@@ -1,5 +1,6 @@
+"use server";
+
 import { hasGrant } from "../auth/management.ts";
-("use server");
 
 /**
  * P3 — 01 §5.1 / 09 §2.1–2.2 / D66 / D69 门廊与首页配置写动作。
