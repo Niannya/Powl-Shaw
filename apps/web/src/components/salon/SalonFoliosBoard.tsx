@@ -38,7 +38,7 @@ const MODE_LABELS: Record<(typeof SALON_FOLIOS_MODES)[number], string> = {
 };
 
 const FILTER_LINK_BASE =
-  "inline-flex min-h-[24px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px]";
+  "ps-tap-44 inline-flex min-h-[24px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px]";
 const FILTER_LINK_ON =
   "text-[var(--zone-accent-ink)] underline decoration-[var(--border-subtle-strong)]";
 const FILTER_LINK_OFF =

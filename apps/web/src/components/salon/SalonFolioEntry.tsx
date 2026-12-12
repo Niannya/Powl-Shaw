@@ -135,7 +135,7 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
       >
         <Link
           href={`/works/${encodeURIComponent(entry.slug)}`}
-          className="text-inherit no-underline underline-offset-[0.22em] transition-colors duration-[120ms] hover:underline hover:decoration-[var(--border-subtle-strong)]"
+          className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center text-inherit no-underline underline-offset-[0.22em] transition-colors duration-[120ms] hover:underline hover:decoration-[var(--border-subtle-strong)]"
         >
           {entry.title}
         </Link>

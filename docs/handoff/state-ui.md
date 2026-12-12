@@ -2,8 +2,15 @@ Status: approved (2026-12-09)
 
 # PowlShaw（破晓）UI 工作树阶段状态指针（`powlshaw-ui` · `feat/ui`）
 
-> 规格真源：`docs/superpowers/specs/v6/00-master.md` – `10-legacy-migration.md`（V6.0 终审定稿，含 `D68–D75`）
+> 规格真源：`docs/superpowers/specs/v6/00-master.md` – `10-legacy-migration.md`（V6.0 终审定稿，含 `D76–D85` 优先修订）
 > 执行契约：`docs/handoff/CARBON-EXECUTION-SPEC.md`
+
+
+## 2026-12-13 更新
+
+当期双入口保留筹备和零稿活动，往期按归档列出。管理台按权限显示操作，工作室支持草稿重开、中文链接、逐场投稿和撤回。新增批量代收、笔名管理、主页资料编辑、月窗头像与展厅 FOLIOS。评议支持丝线图、点阵、读本和署名选择。
+
+Chrome 本地生产预览已走查活动切换、共读恢复、笔名与多投、三篇 DOCX 代收认领、头像、展厅空态与首次发表、评议交互。走查使用合成数据。最终门禁与覆盖范围见 docs/superpowers/plans/2026-12-13-admin-renewal.md。以下保留历史状态。
 
 ---
 

@@ -180,7 +180,7 @@ function ActivityDirectory({
                   <Link
                     aria-current={item.id === activeId ? "page" : undefined}
                     href={item.href}
-                    className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)] underline decoration-[var(--border-control)] underline-offset-4"
+                    className="ps-tap-44 inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)] underline decoration-[var(--border-control)] underline-offset-4"
                   >
                     {item.title ?? item.label}
                   </Link>

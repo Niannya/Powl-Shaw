@@ -279,6 +279,21 @@ export async function verifyTokensContrast() {
       const palette = p[theme],
         dark = theme === "night",
         red = dark ? "#cc6258" : "#b2342c";
+      runContrast(
+        "[" + p.key + " " + theme + "] FOLIOS double rule",
+        wcagContrast(dark ? "#65a89b" : "#35786c", palette.sheet),
+        3,
+      );
+      runContrast(
+        "[" + p.key + " " + theme + "] avatar focus ring",
+        wcagContrast(dark ? "#7e786e" : "#807b73", palette.sheet),
+        3,
+      );
+      runContrast(
+        "[" + p.key + " " + theme + "] avatar fallback",
+        wcagContrast(palette.ink2, palette.whisper),
+        4.5,
+      );
       const silk = toRgb(mixOklabOnBackdrop(red, dark ? 64 : 58, dark ? palette.ink2 : "#264663"));
       const sheet = toRgb(palette.sheet),
         alpha = dark ? 0.78 : 0.72;

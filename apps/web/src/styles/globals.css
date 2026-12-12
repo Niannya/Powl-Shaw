@@ -1809,6 +1809,10 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
   .ps-ritual-unmask-bar {
     animation: none;
   }
+  .ps-spine-action,
+  .ps-spine-action::before,
+  .ps-spine-action::after,
+  .ps-spine-action__arrow,
   .ps-icon-action,
   .ps-gate-btn,
   .ps-gate-btn::before,

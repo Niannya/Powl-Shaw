@@ -549,7 +549,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                         ? `/works/${encodeURIComponent(selectedMark.slug)}`
                         : `/reading/${encodeURIComponent(selectedMark.slug)}`
                     }
-                    className="font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)] no-underline hover:underline"
+                    className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)] no-underline hover:underline"
                   >
                     《{selectedMark.title}》
                   </Link>

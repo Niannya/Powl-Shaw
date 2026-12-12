@@ -51,7 +51,7 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
                   <Link
                     href={salonFoliosHref(query, { motif: active ? null : motif.tag })}
                     aria-current={active ? "true" : undefined}
-                    className={`inline-flex min-h-[24px] items-baseline gap-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px] ${
+                    className={`ps-tap-44 inline-flex min-h-[24px] items-baseline gap-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px] ${
                       active
                         ? "text-[var(--zone-accent-ink)] underline decoration-[var(--border-subtle-strong)]"
                         : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline hover:decoration-[var(--border-hair)]"
