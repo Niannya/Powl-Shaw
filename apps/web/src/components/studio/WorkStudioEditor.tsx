@@ -832,7 +832,11 @@ export function WorkStudioEditor({
       const targetEndpoint = `/api/desk/works/${encodeURIComponent(workId ?? "new")}/publish`;
       const payload: Record<string, unknown> = {
         ...(workId ? { workId, expectedVersion: version } : {}),
-        ...(!slugLocked && slug.trim().length >= 2 ? { slug: slug.trim().toLowerCase() } : {}),
+        // Generated addresses can contain Han characters. Leave an unchanged
+        // server address out of the optional, ASCII-only custom slug field.
+        ...(!slugLocked && slug !== existing?.slug && slug.trim().length >= 2
+          ? { slug: slug.trim().toLowerCase() }
+          : {}),
         title: title.trim(),
         subtitleHook: subtitleHook.trim(),
         motifTag: motifTag.trim(),

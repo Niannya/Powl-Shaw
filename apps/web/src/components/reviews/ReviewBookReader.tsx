@@ -6,7 +6,7 @@ import { deleteReviewAction } from "@/app/(editorial)/reviews/[eventSlug]/action
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D74`, `D75`):
  * - Primary content: Frameless single-column magazine reader on elevated pure-white sheet (`max-w-[650px]` measure), heavy reviews elevated via `2px` vermilion left border + vermilion display name.
- * - Secondary content: Left 3-col work rail on `--bg-page` (`2px` vermilion active bar, `J/K` keyboard jumping disabled in inputs), `[并读原文 ◫]` drawer, collapsible `ReviewCrossMatrix`, reader `.xlsx` export, pre-deadline anti-conformity fold banner, hot-cited paragraph banner (`::highlight(ps-citation)`), desktop singleton `WorkHoverPreviewScope`.
+ * - Secondary content: Left 3-col work rail on `--bg-page` (`2px` vermilion active bar, `J/K` keyboard jumping disabled in inputs), `[并读原文 ◫]` drawer, collapsible `ReviewCrossMatrix`, reader `.xlsx` export, hot-cited paragraph banner (`::highlight(ps-citation)`), desktop singleton `WorkHoverPreviewScope`.
  * - Tertiary content: Non-scoring filters (`全部 / 仅看重评 ◉ / 被引述或有附议 / 我未评`), single-layer postscripts (`> 3` auto-collapsed), member text-selection citation trigger.
  */
 
@@ -70,7 +70,7 @@ export interface ReviewBookReaderProps {
     readonly myEditableReviewRefs: readonly string[];
     readonly mySelfWorkSlugs: readonly string[];
   } | null;
-  readonly viewerRole: "member" | "curator" | "admin" | null;
+  readonly canPlanEvents: boolean;
   readonly viewerOwnAuthors: readonly { readonly slug: string; readonly displayName: string }[];
   readonly viewerReviewedWorkSlugs: readonly string[];
   readonly onStartCite: (citation: ReviewDraftCitation, targetWorkSlug: string) => void;
@@ -114,7 +114,7 @@ export function ReviewBookReader({
   onSelectReview,
   onLoadMore,
   viewerState,
-  viewerRole,
+  canPlanEvents,
   viewerOwnAuthors,
   viewerReviewedWorkSlugs,
   onStartCite,
@@ -449,9 +449,7 @@ export function ReviewBookReader({
 
   const isSelfActiveWork =
     activeWorkSlug !== null && Boolean(viewerState?.mySelfWorkSlugs.includes(activeWorkSlug));
-  const canPostscript =
-    viewerState !== null &&
-    (isSelfActiveWork || viewerRole === "curator" || viewerRole === "admin");
+  const canPostscript = viewerState !== null && (isSelfActiveWork || canPlanEvents);
 
   return (
     <div className="flex flex-col gap-6">
@@ -582,7 +580,7 @@ export function ReviewBookReader({
         </aside>
 
         {/* Right 9 Cols Elevated Pure-White Frameless Magazine Book Sheet (`max-w-[650px]` measure) */}
-        <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9">
+        <section className="min-w-0 bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9">
           {!activeGroup || activeGroup.work.kind !== "work" ? (
             teaRoomReviews.length === 0 ? (
               <EmptyState message={siteCopy.empty.reviewsEventEmpty} />

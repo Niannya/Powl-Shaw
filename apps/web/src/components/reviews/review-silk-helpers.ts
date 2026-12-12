@@ -1,7 +1,7 @@
 import type { ReviewEntryViewDto, SiteCopyCatalog } from "@powlshaw/contracts";
 
 export function resolveDisplayTrailId(review: ReviewEntryViewDto): string {
-  if (review.isBoundJudge) return `bound:${review.reviewerTrailKey}`;
+  if (review.asSelf || review.isBoundJudge) return `bound:${review.reviewerTrailKey}`;
   const name = review.judgeDisplayName.trim().normalize("NFC").toLowerCase();
   return name ? `alias:${name}` : `review:${review.reviewRef}`;
 }

@@ -1,4 +1,5 @@
 import "server-only";
+import { canPlanEvents } from "@/server/auth/management";
 
 import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
@@ -78,7 +79,7 @@ export interface ReviewEventPageBundle {
    * `offset` from the rendered batch, so an injected group would shift the cursor.
    */
   readonly pinnedGroup: ReviewWorkGroupDto | null;
-  readonly viewerRole: "member" | "curator" | "admin" | null;
+  readonly canPlanEvents: boolean;
   readonly viewerOwnAuthors: readonly {
     readonly slug: string;
     readonly displayName: string;
@@ -302,7 +303,7 @@ export async function loadReviewEventPageBundle(options: {
     totalWorksInTrack,
     hasMoreGroups: totalWorksInTrack > view.workGroups.length,
     pinnedGroup,
-    viewerRole: options.actor?.role ?? null,
+    canPlanEvents: options.actor ? await canPlanEvents(client, options.actor.id) : false,
     viewerOwnAuthors,
     viewerReviewedWorkSlugs,
     askboxItems,

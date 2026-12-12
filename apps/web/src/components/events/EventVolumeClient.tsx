@@ -275,6 +275,7 @@ export function EventVolumeClient({
   // A single live event has nothing to switch between; multiple live events keep
   // the same desktop wheel + mobile strip pair as the archive.
   const showPeriodSwitcher = !isCurrentPeriod || wheelItems.length > 1;
+  const switcherClass = "[&_a]:min-h-[44px] [&_a]:min-w-[44px] motion-reduce:[&_a]:transition-none";
   const activeWheelItem = wheelItems.find((item) => item.id === activeWheelId);
   const { event, sections, keywords, reviewsHref, reviewCount } = volume;
 
@@ -317,7 +318,13 @@ export function EventVolumeClient({
         items={[
           { label: "首页", href: "/home" },
           {
-            label: isMain ? powlshawCopy.title : eventsCopy.title,
+            label: isCurrentPeriod
+              ? isMain
+                ? p4Copy.currentPeriodPowlshawTitle
+                : p4Copy.currentPeriodEventsTitle
+              : isMain
+                ? powlshawCopy.title
+                : eventsCopy.title,
             href: (isMain ? "/powlshaw" : "/events") + (isCurrentPeriod ? "/current" : ""),
           },
           { label: event.title },
@@ -331,6 +338,7 @@ export function EventVolumeClient({
           activeId={activeWheelId}
           mode={wheelMode}
           ariaLabel={wheelAriaLabel}
+          className={switcherClass}
         />
       ) : null}
 
@@ -343,13 +351,14 @@ export function EventVolumeClient({
               activeId={activeWheelId}
               mode={wheelMode}
               ariaLabel={wheelAriaLabel}
+              className={switcherClass}
               focusViewTransitionName={focusViewTransitionName}
             />
           </div>
         ) : activeWheelItem ? (
           <div
             aria-label={activeWheelItem.ariaLabel}
-            className={`flex items-start text-[44px] font-semibold leading-[0.88] text-[var(--accent-vermilion)] lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:pt-8 lg:text-[108px] ${isMain ? "font-[family-name:var(--font-en)] tabular-nums" : "font-[family-name:var(--font-display-serif)]"}`}
+            className={`flex min-h-[44px] min-w-[44px] items-start text-[44px] font-semibold leading-[0.88] text-[var(--accent-vermilion)] lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:pt-8 lg:text-[108px] ${isMain ? "font-[family-name:var(--font-en)] tabular-nums" : "font-[family-name:var(--font-display-serif)]"}`}
           >
             {activeWheelItem.label}
             {activeWheelItem.sup ? (

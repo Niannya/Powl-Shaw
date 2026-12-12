@@ -160,9 +160,12 @@ export default async function ReviewEventPage({
   }
 
   const volumeHref =
-    eventHeader.category === "powlshaw_main" && eventHeader.editionNumber !== null
-      ? `/powlshaw/${eventHeader.editionNumber}`
-      : `/events/${encodeURIComponent(eventHeader.slug)}`;
+    eventHeader.status !== "archived"
+      ? (eventHeader.category === "powlshaw_main" ? "/powlshaw/current?e=" : "/events/current?e=") +
+        encodeURIComponent(eventHeader.slug)
+      : eventHeader.category === "powlshaw_main" && eventHeader.editionNumber !== null
+        ? `/powlshaw/${eventHeader.editionNumber}`
+        : `/events/${encodeURIComponent(eventHeader.slug)}`;
 
   return (
     <div data-zone="core" className="flex flex-col gap-6">
@@ -174,14 +177,14 @@ export default async function ReviewEventPage({
           <div className="mb-1.5 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
             <Link
               href="/reviews"
-              className="text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
+              className="ps-tap-44 inline-flex items-center text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
             >
               {siteCopy.pages.reviews.overviewTitle}
             </Link>
             <span aria-hidden="true">/</span>
             <Link
               href={volumeHref}
-              className="text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
+              className="ps-tap-44 inline-flex items-center text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
             >
               {eventHeader.title}
             </Link>

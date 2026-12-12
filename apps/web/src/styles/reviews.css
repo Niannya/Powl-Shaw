@@ -179,7 +179,7 @@
   min-width: 36px;
 }
 .ps-matrix-cell--unreviewed {
-  color: color-mix(in oklab, var(--border-control) 72%, transparent);
+  color: var(--border-control);
 }
 .ps-matrix-cell--reviewed {
   color: var(--ink-secondary);
@@ -373,4 +373,16 @@
     transform-origin: 8px 46px;
     animation: ps-wind-tip 5.3s ease-in-out infinite alternate;
   }
+}
+
+.ps-mode-silk > span,
+.ps-mode-reader > span,
+.ps-arictia-btn > span:has(svg) {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45em;
+}
+.ps-matrix-col--active,
+.ps-matrix-cell--hovered {
+  background: var(--surface-review-selected);
 }

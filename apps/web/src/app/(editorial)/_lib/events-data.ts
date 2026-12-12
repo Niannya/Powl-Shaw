@@ -84,6 +84,8 @@ function extractSeasonGlyph(row: EventCatalogEntry): string {
  * arbitrary first character from the title.
  */
 function currentSeasonGlyph(row: EventCatalogEntry): string {
+  const glyph = row.coverNumeral?.trim();
+  if (glyph && Array.from(glyph).length === 1) return glyph;
   const meta = EVENT_ACTIVITY_META[row.slug];
   if (meta !== undefined) return meta.season;
 
@@ -121,6 +123,30 @@ function extractTwoDigitYear(row: EventCatalogEntry): string | undefined {
 function currentPeriodHref(category: EventCategory, slug: string): string {
   const path = category === "powlshaw_main" ? "/powlshaw/current" : "/events/current";
   return `${path}?${new URLSearchParams({ e: slug })}`;
+}
+
+// D82. A round or season may have multiple open slots. Keep the large
+// numeral/glyph intact and distinguish only coinciding labels in superscript.
+function labelCurrentSlots(items: CycleWheelItem[], rows: readonly EventCatalogEntry[]) {
+  const rounds = new Map(rows.map((row) => [row.slug, row.roundCode?.trim()]));
+  const counts = new Map<string, number>();
+  const key = (item: CycleWheelItem) => JSON.stringify([item.label, item.sup]);
+  for (const item of items) counts.set(key(item), (counts.get(key(item)) ?? 0) + 1);
+  const sequence = new Map<string, number>();
+  const used = new Set<string>();
+  return items.map((item) => {
+    const group = key(item);
+    if (counts.get(group) === 1) return item;
+    const index = (sequence.get(group) ?? 0) + 1;
+    sequence.set(group, index);
+    const round = rounds.get(item.id);
+    const suffix =
+      round && /^[a-z][a-z0-9]{0,3}$/iu.test(round) && !used.has(group + round)
+        ? round
+        : String(index);
+    used.add(group + suffix);
+    return { ...item, sup: item.sup ? `${item.sup}·${suffix}` : suffix };
+  });
 }
 
 interface WheelItemOptions {
@@ -300,7 +326,7 @@ async function loadPublicEventVolumeCached(eventSlug: string): Promise<{
   "use cache";
   cacheLife("hours");
   try {
-    cacheTag(CACHE_TAGS.event(eventSlug), CACHE_TAGS.eventsIndex());
+    cacheTag(CACHE_TAGS.event(eventSlug), CACHE_TAGS.eventsIndex(), CACHE_TAGS.publicProfiles());
   } catch {
     cacheTag(CACHE_TAGS.eventsIndex());
   }
@@ -553,7 +579,10 @@ export function selectCurrentPeriodTarget(options: {
   const currentRows = options.catalog.filter(
     (row) => row.category === options.category && row.status !== "archived",
   );
-  const items = buildCategoryWheelItems(currentRows, options.category, { scope: "current" });
+  const items = labelCurrentSlots(
+    buildCategoryWheelItems(currentRows, options.category, { scope: "current" }),
+    currentRows,
+  );
   const target = options.targetParam?.trim() || items[0]?.id;
   if (!target) return { kind: "empty", items };
   const entry = options.catalog.find((row) => row.slug === target);

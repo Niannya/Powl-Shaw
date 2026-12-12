@@ -81,9 +81,10 @@ export function ReviewCrossMatrix({
 
       for (const review of group.reviews) {
         reviewTotal += 1;
-        const columnKey = review.isBoundJudge
-          ? review.reviewerTrailKey
-          : `alias:${review.judgeDisplayName.trim().toLowerCase() || review.reviewRef}`;
+        const columnKey =
+          review.asSelf || review.isBoundJudge
+            ? review.reviewerTrailKey
+            : `alias:${review.judgeDisplayName.trim().toLowerCase() || review.reviewRef}`;
         const column = columnCounts.get(columnKey);
         columnCounts.set(columnKey, {
           label: review.judgeDisplayName || p4.freeAliasBadge,
@@ -297,7 +298,7 @@ export function ReviewCrossMatrix({
           </tbody>
         </table>
       </div>
-      <p className="mt-2 mb-0 font-[family-name:var(--font-ui)] text-[11.5px] font-medium text-[var(--ink-muted)]">
+      <p className="mt-2 mb-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
         {local.columnHint}
       </p>
     </section>

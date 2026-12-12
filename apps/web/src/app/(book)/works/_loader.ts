@@ -6,6 +6,7 @@ import { connection } from "next/server";
 import { CACHE_TAGS, isCacheTag, type WorkReadingViewDto } from "@powlshaw/contracts";
 import { getDatabase } from "@/server/db";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
+import { tryDecodeURIComponent } from "@/server/http/percent-decode";
 import { loadWorkReadingView } from "@/server/works/reading";
 
 async function loadCachedPublicWorkView(
@@ -80,9 +81,15 @@ async function isWorkPublicAndRevealed(slug: string, chapterSlug?: string): Prom
 }
 
 export async function resolveWorkReadingPageBundle(
-  slug: string,
-  chapterSlug?: string,
+  routeSlug: string,
+  routeChapterSlug?: string,
 ): Promise<WorkReadingPageBundle | null> {
+  // App Router may pass percent-encoded segments to the page. Cache and
+  // database lookups both use the original, unescaped permanent address.
+  const slug = tryDecodeURIComponent(routeSlug);
+  const chapterSlug =
+    routeChapterSlug === undefined ? undefined : tryDecodeURIComponent(routeChapterSlug);
+  if (slug === null || chapterSlug === null) return null;
   await connection();
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value ?? null;
@@ -121,11 +128,13 @@ export async function resolveWorkReadingPageView(
   return bundle?.view ?? null;
 }
 
-export async function resolveCachedPublicWorkMetadata(slug: string): Promise<{
+export async function resolveCachedPublicWorkMetadata(routeSlug: string): Promise<{
   readonly title: string;
   readonly description: string;
   readonly allowRobotsIndex: boolean;
 } | null> {
+  const slug = tryDecodeURIComponent(routeSlug);
+  if (slug === null) return null;
   const view = await resolveCachedPublicWorkViewSafe(slug);
   if (!view) return null;
   return {

@@ -287,7 +287,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     <div className="flex flex-wrap items-baseline gap-2.5">
                       <Link
                         href={`/works/${encodeURIComponent(item.slug)}`}
-                        className="ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                        className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
                       >
                         {item.title}
                       </Link>
@@ -380,7 +380,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
               <div className="flex flex-wrap items-baseline gap-2">
                 <Link
                   href={`/reviews/${encodeURIComponent(rev.eventSlug)}`}
-                  className="text-[var(--ink-muted)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                  className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center text-[var(--ink-muted)] no-underline hover:text-[var(--ink-primary)] hover:underline"
                 >
                   {rev.eventTitle}
                 </Link>
@@ -390,7 +390,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                 {rev.workSlug ? (
                   <Link
                     href={`/works/${encodeURIComponent(rev.workSlug)}`}
-                    className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)] no-underline hover:underline"
+                    className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)] no-underline hover:underline"
                   >
                     《{rev.workTitle}》
                   </Link>
@@ -709,7 +709,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                   <div className="flex flex-wrap items-baseline gap-2">
                     <Link
                       href={`/reading/${encodeURIComponent(essay.bookSlug)}`}
-                      className="font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] no-underline hover:underline"
+                      className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] no-underline hover:underline"
                     >
                       {essay.title}
                     </Link>
@@ -847,7 +847,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
           <div className="flex shrink-0 flex-wrap items-center gap-4">
             <Link
               href="/authors/me/profile"
-              className="inline-flex min-h-[44px] items-center gap-1.5 border-b border-[var(--border-hair)] px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
+              className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center inline-flex min-h-[44px] items-center gap-1.5 border-b border-[var(--border-hair)] px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
             >
               {labels.edit}
             </Link>

@@ -215,7 +215,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
 
                         <Link
                           href={`/salon/threads/${encodeURIComponent(item.postRef)}`}
-                          className="mt-2 block font-[family-name:var(--font-display-serif)] text-[1.06rem] leading-[1.4] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
+                          className="ps-tap-44 mt-2 flex items-center font-[family-name:var(--font-display-serif)] text-[1.06rem] leading-[1.4] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
                         >
                           {item.post.title || salonCopy.threadsHeading}
                         </Link>

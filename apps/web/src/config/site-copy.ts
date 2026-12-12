@@ -74,7 +74,7 @@ export const DEFAULT_PROLOGUE_AUDIO_ASSET_KEY: string | null = null;
 export const DEFAULT_CHARTER_MD = `## 破晓章程
 
 - **组织与评议**：破晓写作组（创社于 2017 年）由写作组与评委组组成。评委由组员自愿报名，在截稿后一至两周内完成评议，并于周末举行线上或线下创作谈。
-- **正赛与外场**：正赛以关键词抽签写作，写作期通常三至四周；自第 10 届起取消硬二分分类，回归自由文学创作。错过截稿的稿件进入「破晓外场」，由评委决定是否评议。
+- **正赛与外场**：正赛以关键词抽签写作，写作期通常三至四周；自第 10 届起取消硬二分分类，回归自由文学创作。各场是否接收投稿，以活动页的收稿状态为准。
 - **赛制与节律**：正赛避开期中与期末，秋季招新后开赛，春季期末前完成决赛；寒暑假与空档期举办冬活、夏活和实验企划，筹备中的企划陈列于「实验室」。
 `;
 
@@ -420,8 +420,8 @@ export const SITE_COPY = {
       groupMainEvents: "正赛评议",
       groupSpecialEvents: "活动评议",
       titleSuffix: "评议",
-      modeSilkCanvas: "实验性展示",
-      modeBookReader: "书评读本与审稿工作",
+      modeSilkCanvas: "丝线图",
+      modeBookReader: "评议读本",
       allTrailsLabel: "全部星轨",
       toggleVerticalShortOn: "混排短竖",
       toggleVerticalShortOff: "全部横排",
@@ -436,7 +436,7 @@ export const SITE_COPY = {
       promptDimensionsList: "结构与节奏 · 人物与视角 · 意象与语言 · 留白与余韵 · 概念完成度",
       hotCitedParagraphsTemplate: "本篇有 {count} 处段落被多位评委引述 · 点击直达",
       submitReviewAction: "提交评议",
-      antiConformityFoldTemplate: "你尚未提交本篇评议，已暂为折叠 {count} 则同僚评语防先入为主",
+      antiConformityFoldTemplate: "共 {count} 则评议",
       expandPeerReviewsAction: "手动展开查看",
       matrixDrawerTrigger: "展开交叉点阵",
       matrixStatsTemplate: "共 {works} 篇作品 · {judges} 位评委 · {reviews} 则有效评议",

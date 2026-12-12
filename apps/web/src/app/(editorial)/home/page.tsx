@@ -117,7 +117,7 @@ async function getChronicleRowsCached(): Promise<{
 }> {
   "use cache";
   cacheLife("minutes");
-  cacheTag(CACHE_TAGS.home());
+  cacheTag(CACHE_TAGS.home(), CACHE_TAGS.eventsIndex());
 
   const handle = await getDatabase();
   const res = await handle.client.execute({

@@ -92,7 +92,7 @@ export function BreadcrumbBar({
                       {item.href && !isLast ? (
                         <Link
                           href={item.href}
-                          className="truncate text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] transition-colors duration-[140ms] hover:text-[var(--ink-primary)] hover:underline"
+                          className="ps-tap-44 inline-flex items-center truncate text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] transition-colors duration-[140ms] hover:text-[var(--ink-primary)] hover:underline"
                         >
                           {item.label}
                         </Link>

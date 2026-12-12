@@ -224,73 +224,75 @@ export function ReviewWorkspaceClient({
   return (
     <div className="flex min-h-[68vh] flex-col gap-6">
       {/* Top Dual-Mode Switcher + Track Switcher + Strictly Member-Only Write Review CTA */}
-      <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-2">
-        <div className="flex flex-wrap items-center gap-4">
-          {!isEventCompletelyEmpty ? (
-            <div role="tablist" aria-label={revCopy.eyebrow} className="flex items-center gap-1">
-              <IndexTab
-                active={activeMode === "silk"}
-                className="ps-mode-silk"
-                onClick={() => setManualMode("silk")}
-              >
-                <ReviewIcon name="mode-silk" size={15} />
-                {revCopy.modeSilkCanvas}
-              </IndexTab>
-              <IndexTab
-                active={activeMode === "reader"}
-                className="ps-mode-reader"
-                onClick={() => setManualMode("reader")}
-              >
-                <ReviewIcon name="mode-reader" size={15} />
-                {revCopy.modeBookReader}
-              </IndexTab>
-            </div>
-          ) : null}
+      {(!isEventCompletelyEmpty || view.tracks.length > 1) && (
+        <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-2">
+          <div className="flex flex-wrap items-center gap-4">
+            {!isEventCompletelyEmpty ? (
+              <div role="tablist" aria-label={revCopy.eyebrow} className="flex items-center gap-1">
+                <IndexTab
+                  active={activeMode === "silk"}
+                  className="ps-mode-silk"
+                  onClick={() => setManualMode("silk")}
+                >
+                  <ReviewIcon name="mode-silk" size={15} />
+                  {revCopy.modeSilkCanvas}
+                </IndexTab>
+                <IndexTab
+                  active={activeMode === "reader"}
+                  className="ps-mode-reader"
+                  onClick={() => setManualMode("reader")}
+                >
+                  <ReviewIcon name="mode-reader" size={15} />
+                  {revCopy.modeBookReader}
+                </IndexTab>
+              </div>
+            ) : null}
 
-          {view.tracks.length > 1 ? (
-            <span
-              aria-hidden="true"
-              className="hidden h-4 w-px bg-[var(--border-hair)] sm:inline-block"
-            />
-          ) : null}
-          {view.tracks.length > 1 ? (
-            <nav aria-label="赛道切换" className="flex flex-wrap items-center gap-1.5">
-              {view.tracks.map((track) => {
-                const isActive = track.slug === view.activeTrackSlug;
-                return (
-                  <Link
-                    key={track.slug}
-                    href={`/reviews/${encodeURIComponent(view.event.slug)}?track=${encodeURIComponent(track.slug)}`}
-                    aria-current={isActive ? "page" : undefined}
-                    className={`inline-flex min-h-[44px] items-center border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium no-underline transition-colors duration-[140ms] lg:min-h-[38px] ${
-                      isActive
-                        ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                        : "border-[var(--border-hair)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    {track.name}
-                  </Link>
-                );
-              })}
-            </nav>
+            {view.tracks.length > 1 ? (
+              <span
+                aria-hidden="true"
+                className="hidden h-4 w-px bg-[var(--border-hair)] sm:inline-block"
+              />
+            ) : null}
+            {view.tracks.length > 1 ? (
+              <nav aria-label="赛道切换" className="flex flex-wrap items-center gap-1.5">
+                {view.tracks.map((track) => {
+                  const isActive = track.slug === view.activeTrackSlug;
+                  return (
+                    <Link
+                      key={track.slug}
+                      href={`/reviews/${encodeURIComponent(view.event.slug)}?track=${encodeURIComponent(track.slug)}`}
+                      aria-current={isActive ? "page" : undefined}
+                      className={`inline-flex min-h-[44px] items-center border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium no-underline transition-colors duration-[140ms] lg:min-h-[38px] ${
+                        isActive
+                          ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
+                          : "border-[var(--border-hair)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      {track.name}
+                    </Link>
+                  );
+                })}
+              </nav>
+            ) : null}
+          </div>
+
+          {/* STRICTLY MEMBER-ONLY WRITE REVIEW CTA: ZERO button & ZERO blank spacer in guest DOM (`06 §3.1`, `D71`) */}
+          {canMemberWrite && !isEventCompletelyEmpty ? (
+            <ArictiaButton
+              type="button"
+              tone="zone"
+              onClick={() => {
+                setEditingSeed(null);
+                setComposerOpen((prev) => !prev);
+              }}
+            >
+              <ReviewIcon name="compose" size={16} />
+              {revCopy.writeReviewAction}
+            </ArictiaButton>
           ) : null}
         </div>
-
-        {/* STRICTLY MEMBER-ONLY WRITE REVIEW CTA: ZERO button & ZERO blank spacer in guest DOM (`06 §3.1`, `D71`) */}
-        {canMemberWrite && !isEventCompletelyEmpty ? (
-          <ArictiaButton
-            type="button"
-            tone="zone"
-            onClick={() => {
-              setEditingSeed(null);
-              setComposerOpen((prev) => !prev);
-            }}
-          >
-            <ReviewIcon name="compose" size={16} />
-            {revCopy.writeReviewAction}
-          </ArictiaButton>
-        ) : null}
-      </div>
+      )}
 
       {/* Member-Only In-Place Wide Stationery Composer (slides out above content) */}
       {canMemberWrite && composerOpen && view.viewerState ? (
@@ -369,7 +371,7 @@ export function ReviewWorkspaceClient({
           onSelectWorkSlug={(slug) => setSelectedWorkSlug(slug)}
           onLoadMore={() => void handleLoadMore()}
           viewerState={view.viewerState}
-          viewerRole={initialBundle.viewerRole}
+          canPlanEvents={initialBundle.canPlanEvents}
           viewerOwnAuthors={initialBundle.viewerOwnAuthors}
           viewerReviewedWorkSlugs={reviewedWorkSlugs}
           onStartCite={handleStartCite}

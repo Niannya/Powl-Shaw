@@ -1,10 +1,8 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { loadSalonFoliosPageData } from "@/app/(editorial)/salon/_data";
 import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import { SalonFoliosBoard } from "@/components/salon/SalonFoliosBoard";
-import { SalonLoadingFallback } from "@/components/salon/SalonLoadingFallback";
 import type { SalonFoliosSearchParams } from "@/server/salon/folios";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
@@ -58,9 +56,5 @@ async function SalonFoliosStream({ searchParams }: Readonly<SalonFoliosPageProps
  */
 export default async function SalonFoliosPage({ searchParams }: Readonly<SalonFoliosPageProps>) {
   await connection();
-  return (
-    <Suspense fallback={<SalonLoadingFallback variant="folios" />}>
-      <SalonFoliosStream searchParams={searchParams} />
-    </Suspense>
-  );
+  return <SalonFoliosStream searchParams={searchParams} />;
 }

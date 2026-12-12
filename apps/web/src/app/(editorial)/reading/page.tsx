@@ -1,7 +1,5 @@
-import { Suspense } from "react";
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { DelayedLoadingText } from "@/components/primitives";
 import { ReadingHallClient } from "@/components/reading/ReadingHallClient";
 import { SITE_COPY } from "@/config/site-copy";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
@@ -23,15 +21,5 @@ async function ReadingHallStream() {
 
 export default async function ReadingHallPage() {
   await connection();
-  return (
-    <Suspense
-      fallback={
-        <div className="min-h-[40vh] py-12">
-          <DelayedLoadingText />
-        </div>
-      }
-    >
-      <ReadingHallStream />
-    </Suspense>
-  );
+  return <ReadingHallStream />;
 }
