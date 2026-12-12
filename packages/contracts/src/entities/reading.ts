@@ -39,6 +39,7 @@ export interface MarginBubbleReactionRow {
 }
 
 export interface ReadingBookRow {
+  deleted_from_status?: ReadingBookRow["status"] | null;
   deleted_at?: string | null;
   id: string;
   slug: string;

@@ -1,5 +1,6 @@
 // Stored rows (04 §5). JSON TEXT remains serialized at the database boundary.
 export interface WorkRow {
+  draft_owner_user_id?: string | null;
   id: string;
   slug: string;
   title: string;

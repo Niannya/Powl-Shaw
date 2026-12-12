@@ -13,6 +13,7 @@ export type AskboxStatus =
  *   serialized into any public/member DTO, HTML, `.xlsx`, or sovereign backup.
  */
 export interface ReviewRow {
+  edit_history_json?: string;
   as_self?: 0 | 1;
   last_editor_id?: string | null;
   id: string;
@@ -59,6 +60,7 @@ export interface ReviewPostscriptRow {
 
 /** askbox_items */
 export interface AskboxItemRow {
+  sender_author_id?: string | null;
   id: string;
   scope_type: AskboxScopeType;
   target_event_id: string | null;
