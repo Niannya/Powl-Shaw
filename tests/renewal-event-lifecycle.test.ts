@@ -1,4 +1,9 @@
 import { describe, expect, it } from "vitest";
+import { createMailIntakeBatch } from "../apps/web/src/server/works/intake.ts";
+import { getReviewEventView } from "../apps/web/src/server/reviews/queries.ts";
+import { getEventVolumeView } from "../apps/web/src/server/events/queries.ts";
+import { loadHomePageData } from "../apps/web/src/server/queries/home.ts";
+import { loadSalonFoliosPreview } from "../apps/web/src/server/salon/folios.ts";
 
 import {
   advanceEvent,
@@ -467,4 +472,74 @@ describe("D76 and D78 event administration", () => {
     });
     expect(afterReview.rows[0]).toMatchObject({ visibility: "submitted_sealed", is_revealed: 0 });
   });
+});
+
+it("keeps mailed works and review matrix in sync across archive, removal and restore", async () => {
+  const { client } = await fixture();
+  try {
+    const actorId = await seedUser(client, { role: "admin" });
+    const eventSlug = "river-mail";
+    const eventId = await seedEvent(client, { slug: eventSlug, status: "review" });
+    await seedTrack(client, { eventId, slug: "prose" });
+    const required = [
+      "events-index",
+      "event:" + eventSlug,
+      "home",
+      "reviews-index",
+      "reviews:" + eventId,
+      "salon:folios",
+      "public-profiles",
+    ];
+    const intake = await createMailIntakeBatch(
+      client,
+      { operatorId: actorId, eventSlug, now: new Date(P2_NOW) },
+      [
+        {
+          idempotencyKey: "mail-life",
+          title: "河灯",
+          byline: "灯船",
+          contentText: "岁末顺流而下。",
+        },
+      ],
+    );
+    expect(intake.ok).toBe(true);
+    if (!intake.ok) return;
+    expect(intake.result.createdCount).toBe(1);
+    expect(intake.result.cacheTags).toEqual(expect.arrayContaining(required));
+    const row = intake.result.rows[0];
+    if (row?.status !== "created") throw Error("Expected one mailed title");
+    const { workSlug } = row;
+    const check = async (hidden: boolean) => {
+      const [volume, view, home, folios] = await Promise.all([
+        getEventVolumeView(client, { eventSlug }),
+        getReviewEventView(client, { eventSlug }),
+        loadHomePageData(client),
+        loadSalonFoliosPreview(client, null),
+      ]);
+      expect(home.recentWorks[0]?.slug).toBe(workSlug);
+      expect(folios.entries).toEqual([]);
+      if (hidden) {
+        expect(volume).toBeNull();
+        expect(view).toBeNull();
+        expect(home.recentWorks[0]?.eventBadge).toBeNull();
+      } else {
+        expect(JSON.stringify(volume?.sections)).toContain(workSlug);
+        expect(view?.matrixRows[0]?.entry).toMatchObject({ kind: "work", workSlug });
+        expect(home.recentWorks[0]?.eventBadge?.slug).toBe(eventSlug);
+      }
+    };
+    await check(false);
+    const options = { actorId, eventSlug };
+    const archived = await archiveEvent(client, { ...options, expectedVersion: 1 });
+    expect(archived).toMatchObject({ ok: true, cacheTags: expect.arrayContaining(required) });
+    await check(false);
+    const removed = await takeDownEvent(client, { ...options, expectedVersion: 2, reason: "复核" });
+    expect(removed).toMatchObject({ ok: true, cacheTags: expect.arrayContaining(required) });
+    await check(true);
+    const restored = await restoreEvent(client, { ...options, expectedVersion: 3 });
+    expect(restored).toMatchObject({ ok: true, cacheTags: expect.arrayContaining(required) });
+    await check(false);
+  } finally {
+    client.close();
+  }
 });
