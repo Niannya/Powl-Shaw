@@ -37,7 +37,11 @@ import {
   toEventRow,
   toWorkRow,
 } from "../works/adjacent.ts";
-import { loadWorkCreditsByWorkIds, type WorkCredit } from "../works/credits.ts";
+import {
+  ALL_WORK_CREDITS_REVEALED_SQL,
+  loadWorkCreditsByWorkIds,
+  type WorkCredit,
+} from "../works/credits.ts";
 import { loadPublicWorkTags } from "./search-directory.ts";
 
 type RowRecord = Record<string, unknown>;
@@ -132,8 +136,10 @@ async function loadCoverKeywords(client: LibsqlClient, eventId: string): Promise
   const selected = await client.execute({
     sql: `SELECT DISTINCT CAST(je.value AS TEXT) AS keyword
             FROM event_submissions es
+            JOIN works w ON w.id = es.work_id AND w.visibility='published'
             JOIN json_each(es.selected_keywords_json) AS je
            WHERE es.event_id = ?
+             AND es.advancement_status <> 'withdrawn' AND ${ALL_WORK_CREDITS_REVEALED_SQL}
              AND je.type = 'text'
              AND trim(CAST(je.value AS TEXT)) <> ''
            ORDER BY je.value ASC
@@ -286,7 +292,7 @@ function mapRecentWorks(
       bylines,
       trackVariant: event?.trackVariant ?? "literary",
       trackName: event?.trackName ?? null,
-      publishedDateLabel: isoDay(work.initial_published_at),
+      publishedDateLabel: bylines.kind === "anonymous" ? null : isoDay(work.initial_published_at),
       isFinalist: event?.advancementStatus === "finalist",
       eventBadge:
         event === undefined
@@ -339,7 +345,7 @@ async function loadChronicleEditions(
   const result = await client.execute({
     sql: `SELECT edition_number, title, created_at
             FROM events
-           WHERE taken_down_at IS NULL AND category = 'powlshaw_main' AND edition_number IS NOT NULL
+           WHERE taken_down_at IS NULL AND status='archived' AND category = 'powlshaw_main' AND edition_number IS NOT NULL
            ORDER BY edition_number ASC, created_at ASC, id ASC`,
     args: [],
   });
@@ -367,7 +373,7 @@ async function loadChronicleSpecialYears(
     sql: `SELECT substr(COALESCE(writing_deadline_at, created_at), 1, 4) AS event_year,
                  COUNT(*) AS event_count
             FROM events
-           WHERE category = 'special_event' AND taken_down_at IS NULL
+           WHERE category = 'special_event' AND status='archived' AND taken_down_at IS NULL
              AND COALESCE(writing_deadline_at, created_at) IS NOT NULL
            GROUP BY event_year
            ORDER BY event_year DESC`,
@@ -430,11 +436,11 @@ export async function loadHomePageData(
   };
 }
 
-/** `'home'` is the only tag `/home` renders from (`01 §4`). */
+/** The cover and the archive rail share event invalidation. */
 async function getHomePageDataCached(): Promise<HomePageViewDto> {
   "use cache";
   cacheLife("minutes");
-  cacheTag("home");
+  cacheTag("home", "events-index", "public-profiles");
   const handle = await getDatabase();
   return loadHomePageData(handle.client);
 }

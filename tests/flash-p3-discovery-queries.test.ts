@@ -243,6 +243,7 @@ describe("loadHomePageData", () => {
     await seedEventExtra(client, {
       id: "event-main-1",
       slug: "powlshaw-1",
+      status: "archived",
       title: "第一期",
       editionNumber: 1,
       createdAt: "2024-02-01T00:00:00.000Z",
@@ -250,6 +251,7 @@ describe("loadHomePageData", () => {
     await seedEventExtra(client, {
       id: "event-main-2",
       slug: "powlshaw-2",
+      status: "archived",
       title: "第二期",
       editionNumber: 2,
       createdAt: "2024-06-01T00:00:00.000Z",
@@ -273,6 +275,7 @@ describe("loadHomePageData", () => {
     await seedEventExtra(client, {
       id: "event-special-2023a",
       slug: "special-a",
+      status: "archived",
       title: "特别企划甲",
       category: "special_event",
       createdAt: "2023-05-01T00:00:00.000Z",
@@ -281,6 +284,7 @@ describe("loadHomePageData", () => {
     await seedEventExtra(client, {
       id: "event-special-2023b",
       slug: "special-b",
+      status: "archived",
       title: "特别企划乙",
       category: "special_event",
       createdAt: "2023-09-01T00:00:00.000Z",
@@ -393,21 +397,18 @@ describe("loadHomePageData", () => {
     expect(home.bulletins.map((bulletin) => bulletin.bodyHtml)).not.toContain("<p>尚未到点</p>");
   });
 
-  it("lists main-event editions ascending with a stable href", async () => {
+  it("lists only archived main-event editions in ascending order", async () => {
     await seedHomeFixtures();
     const home = await loadHomePageData(client);
-    expect(home.chronicleEditions.map((edition) => edition.editionNumber)).toEqual([1, 2, 3, 4]);
+    expect(home.chronicleEditions.map((edition) => edition.editionNumber)).toEqual([1, 2, 4]);
     expect(home.chronicleEditions.every((edition) => edition.href === "/powlshaw")).toBe(true);
     expect(home.chronicleEditions[0]?.year).toBe(2024);
   });
 
-  it("groups special events by UTC year", async () => {
+  it("groups archived special events by UTC year", async () => {
     await seedHomeFixtures();
     const home = await loadHomePageData(client);
-    expect(home.chronicleSpecialYears).toEqual([
-      { year: 2024, eventCount: 1, href: "/events" },
-      { year: 2023, eventCount: 2, href: "/events" },
-    ]);
+    expect(home.chronicleSpecialYears).toEqual([{ year: 2023, eventCount: 2, href: "/events" }]);
   });
 
   it("exposes no total counters anywhere in the DTO", async () => {
@@ -828,11 +829,11 @@ describe("searchDirectoryWorks", () => {
     expect(itemSlugs(motif)).toEqual(["work-lamp"]);
   });
 
-  it("include_author matches only revealed credits", async () => {
+  it("include_author requires every credit to have been revealed", async () => {
     await seedSearchFixtures();
     const page = await searchDirectoryWorks(client, filterOf({ includeAuthorSlugs: ["author-a"] }));
-    expect(itemSlugs(page).sort()).toEqual(["work-gamma", "work-lamp"]);
-    expect(page.totalCount).toBe(2);
+    expect(itemSlugs(page)).toEqual(["work-lamp"]);
+    expect(page.totalCount).toBe(1);
   });
 
   it("exclude_author uses NOT EXISTS: an unrevealed credit cannot change the result", async () => {
@@ -858,8 +859,8 @@ describe("searchDirectoryWorks", () => {
       filterOf({ includeAuthorSlugs: ["author-a"], excludeAuthorSlugs: ["author-a"] }),
     );
     expect(page.hasIncludeExcludeConflict).toBe(true);
-    expect(page.totalCount).toBe(2);
-    expect(itemSlugs(page).sort()).toEqual(["work-beta", "work-delta"]);
+    expect(page.totalCount).toBe(3);
+    expect(itemSlugs(page).sort()).toEqual(["work-beta", "work-delta", "work-gamma"]);
   });
 
   it("filters by edition, track and event category", async () => {
@@ -875,6 +876,36 @@ describe("searchDirectoryWorks", () => {
       filterOf({ eventCategories: ["special_event"] }),
     );
     expect(itemSlugs(special)).toEqual(["work-beta"]);
+  });
+
+  it("keeps works visible when an event is removed or an entry withdrawn, without its facets or badge", async () => {
+    await seedSearchFixtures();
+    await client.execute("UPDATE events SET taken_down_at='2026-12-13' WHERE id='event-ed3'");
+    await client.execute(
+      "UPDATE event_submissions SET advancement_status='withdrawn' WHERE id='sub-beta'",
+    );
+    const hidden = await searchDirectoryWorks(client, filterOf({ sort: "edition_desc" }));
+    expect(itemSlugs(hidden).sort()).toEqual([
+      "work-beta",
+      "work-delta",
+      "work-gamma",
+      "work-lamp",
+    ]);
+    expect(hidden.facets.editions).toEqual([]);
+    expect(JSON.stringify(hidden.groups)).not.toMatch(/powlshaw-3|special-1/);
+    for (const filter of [
+      filterOf({ editions: [3] }),
+      filterOf({ includeTracks: ["fantasy"] }),
+      filterOf({ eventCategories: ["special_event"] }),
+    ]) {
+      expect((await searchDirectoryWorks(client, filter)).totalCount).toBe(0);
+    }
+    const home = await loadHomePageData(client);
+    expect(JSON.stringify(home.recentWorks)).not.toMatch(/powlshaw-3|special-1/);
+    await client.execute("UPDATE events SET taken_down_at=NULL WHERE id='event-ed3'");
+    const visible = await searchDirectoryWorks(client, filterOf({ editions: [3] }));
+    expect(itemSlugs(visible).sort()).toEqual(["work-gamma", "work-lamp"]);
+    expect(visible.facets.editions).toEqual([3]);
   });
 
   it("filters motif tags and word ranges", async () => {

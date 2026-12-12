@@ -35,7 +35,11 @@ import {
   toWorkRow,
 } from "../works/adjacent.ts";
 import type { SessionActor } from "../auth/session.ts";
-import { loadWorkCreditsByWorkIds, type WorkCredit } from "../works/credits.ts";
+import {
+  ALL_WORK_CREDITS_REVEALED_SQL,
+  loadWorkCreditsByWorkIds,
+  type WorkCredit,
+} from "../works/credits.ts";
 
 type RowRecord = Record<string, unknown>;
 type SearchParamsInput = URLSearchParams | Record<string, string | string[] | undefined>;
@@ -192,7 +196,8 @@ function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = 
       `${negate ? "NOT " : ""}EXISTS (
         SELECT 1
           FROM event_submissions es
-          JOIN event_tracks et ON et.id = es.track_id
+          JOIN event_tracks et ON et.id = es.track_id AND et.event_id = es.event_id
+          JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
          WHERE es.work_id = w.id
            AND et.track_variant IN (${placeholders(values.length)})
       )`,
@@ -207,7 +212,7 @@ function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = 
           FROM work_authors wa
           JOIN authors a ON a.id = wa.author_id
          WHERE wa.work_id = w.id
-           AND wa.is_revealed = 1
+           AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
            AND a.slug IN (${placeholders(slugs.length)})
       )`,
     );
@@ -219,7 +224,7 @@ function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = 
       `EXISTS (
         SELECT 1
           FROM event_submissions es
-          JOIN events e ON e.id = es.event_id
+          JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
          WHERE es.work_id = w.id
            AND e.edition_number IN (${placeholders(filter.editions.length)})
       )`,
@@ -232,7 +237,7 @@ function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = 
       `EXISTS (
         SELECT 1
           FROM event_submissions es
-          JOIN events e ON e.id = es.event_id
+          JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
          WHERE es.work_id = w.id
            AND e.category IN (${placeholders(filter.eventCategories.length)})
       )`,
@@ -293,6 +298,7 @@ const ORDERED_EDITION = `(
     FROM event_submissions es_ord
     JOIN events e_ord ON e_ord.id = es_ord.event_id
    WHERE es_ord.work_id = w.id AND e_ord.edition_number IS NOT NULL
+     AND e_ord.taken_down_at IS NULL AND es_ord.advancement_status <> 'withdrawn'
 )`;
 
 function orderByFor(sort: SearchSortKey): string {
@@ -345,7 +351,7 @@ async function loadWorkEventFacets(
                        ORDER BY e.created_at DESC, e.id DESC
                      ) AS row_number
                 FROM event_submissions es
-                JOIN events e ON e.id = es.event_id
+                JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
                 LEFT JOIN event_tracks et ON et.id = es.track_id
                WHERE es.work_id IN (${placeholders(workIds.length)})
             )
@@ -382,7 +388,7 @@ function mapDirectoryRow(
     bylines,
     trackVariant: event?.trackVariant ?? "literary",
     trackName: event?.trackName ?? null,
-    publishedDateLabel: isoDay(work.initial_published_at),
+    publishedDateLabel: bylines.kind === "anonymous" ? null : isoDay(work.initial_published_at),
     eventBadge:
       event === undefined
         ? null
@@ -433,6 +439,7 @@ async function loadFacets(client: LibsqlClient): Promise<SearchPageViewDto["face
               JOIN event_submissions es ON es.event_id = e.id
               JOIN works w ON w.id = es.work_id
              WHERE w.visibility = 'published' AND e.edition_number IS NOT NULL
+               AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
              ORDER BY e.edition_number DESC`,
       args: [],
     }),
@@ -441,7 +448,7 @@ async function loadFacets(client: LibsqlClient): Promise<SearchPageViewDto["face
               FROM authors a
               JOIN work_authors wa ON wa.author_id = a.id
               JOIN works w ON w.id = wa.work_id
-             WHERE w.visibility = 'published' AND wa.is_revealed = 1
+             WHERE w.visibility = 'published' AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                AND a.claimed_by_user_id IS NOT NULL
              ORDER BY a.display_name ASC, a.slug ASC`,
       args: [],
@@ -544,7 +551,7 @@ export async function getSearchDirectoryWorks(
 ): Promise<SearchPageViewDto> {
   "use cache";
   cacheLife("minutes");
-  cacheTag("search-facets");
+  cacheTag("search-facets", "public-profiles", "events-index");
   const handle = await getDatabase();
   return searchDirectoryWorks(handle.client, filter);
 }

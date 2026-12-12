@@ -1,5 +1,6 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, readdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { DEFAULT_MIGRATIONS_DIR, migrate } from "../../migrate";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { runDbMigrateCli } from "../../../../../apps/web/scripts/db-migrate";
@@ -75,4 +76,54 @@ describe("db-migrate CLI", () => {
       client.close();
     }
   }, 60_000);
+});
+
+it("upgrades a populated 0004 database once without disclosing an old manuscript or altering its URL", async () => {
+  const old = await mkdtemp(join(tmpdir(), "powlshaw-v6-upgrade-"));
+  tempDirs.push(old);
+  for (const name of await readdir(DEFAULT_MIGRATIONS_DIR)) {
+    if (/^000[0-4]_.*\.sql$/.test(name))
+      await copyFile(join(DEFAULT_MIGRATIONS_DIR, name), join(old, name));
+  }
+  const client = createLibsqlClient({ url: await tempDatabaseUrl() });
+  try {
+    expect(await migrate(client, old)).toHaveLength(5);
+    await client.execute(
+      "INSERT INTO users(id,username,password_hash,role,created_at) VALUES ('u1','legacy-editor','fixture','curator','2025-01-01'),('u2','legacy-member','fixture','member','2025-01-02')",
+    );
+    await client.execute(
+      "INSERT INTO authors(id,slug,display_name,claimed_by_user_id,created_at) VALUES ('a1','old-pen','青江','u2','2025-01-02')",
+    );
+    await client.execute(
+      "INSERT INTO works(id,slug,title,visibility,created_at) VALUES ('w1','old-address','旧信','submitted_sealed','2025-01-02')",
+    );
+    await client.execute(
+      "INSERT INTO events(id,slug,title,status,category,created_at) VALUES ('e1','old-festival','春','writing','special_event','2025-01-02')",
+    );
+    expect(await migrate(client)).toEqual(["0005_admin_rewrite.sql"]);
+    expect(
+      (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],
+    ).toMatchObject({ slug: "old-address", visibility: "submitted_sealed", folio_listed: 0 });
+    expect(
+      (await client.execute("SELECT profile_nickname,public_profile_slug FROM users WHERE id='u2'"))
+        .rows[0],
+    ).toMatchObject({
+      profile_nickname: "青江",
+      public_profile_slug: expect.stringMatching(/^[a-f0-9]{8}$/),
+    });
+    expect((await client.execute("SELECT intake_open FROM events")).rows[0]?.["intake_open"]).toBe(
+      1,
+    );
+    expect(
+      (await client.execute("SELECT grant_key FROM user_grants ORDER BY grant_key")).rows.map(
+        (row) => row["grant_key"],
+      ),
+    ).toEqual(["content", "events"]);
+    await client.execute("DELETE FROM user_grants WHERE grant_key='events'");
+    expect(await migrate(client)).toEqual([]);
+    expect((await client.execute("SELECT grant_key FROM user_grants")).rows).toHaveLength(1);
+    expect((await client.execute("PRAGMA foreign_key_check")).rows).toHaveLength(0);
+  } finally {
+    client.close();
+  }
 });

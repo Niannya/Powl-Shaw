@@ -1,9 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DatabaseHandle } from "../packages/db/src/client";
+import { evaluateGate } from "../apps/web/src/server/proxy/gate";
 import { saveWorkDraft } from "../apps/web/src/server/works/drafts";
 import {
   createP2Database,
   seedAuthor,
+  seedChapter,
   seedEvent,
   seedSubmission,
   seedTrack,
@@ -52,6 +54,28 @@ function save(workId: string, actorId: string, baseVersion = 1) {
 }
 
 describe("event manuscript editing", () => {
+  it("gates encoded work and chapter paths against their actual Unicode slugs", async () => {
+    const slug = "夜航船-台风";
+    const chapter = "第三章";
+    const sealedSlug = "逢春-封存";
+    const workId = await seedWork(db.client, { slug, visibility: "published" });
+    await seedChapter(db.client, { workId, slug: chapter, visibility: "draft" });
+    await seedWork(db.client, { slug: sealedSlug, visibility: "submitted_sealed" });
+    const gate = (pathname: string) =>
+      evaluateGate({ client: db.client, pathname, sessionToken: null, nowSeconds: 0 });
+    const publicUrl = "/works/" + encodeURIComponent(slug);
+    expect(await gate(publicUrl)).toMatchObject({ kind: "pass", reason: "work_public" });
+    expect(await gate(publicUrl + "/" + encodeURIComponent(chapter))).toMatchObject({
+      kind: "rewrite",
+      status: 403,
+      reason: "chapter_unpublished",
+    });
+    expect(await gate("/works/" + encodeURIComponent(sealedSlug))).toMatchObject({
+      kind: "rewrite",
+      status: 403,
+      reason: "work_sealed_guest",
+    });
+  });
   it.each(["powlshaw_main", "special_event"])(
     "allows an administrator to edit a %s archive without taking its byline",
     async (category) => {

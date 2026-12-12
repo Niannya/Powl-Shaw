@@ -207,7 +207,7 @@ async function gateWorks(
 ): Promise<ProxyDecision | null> {
   if (!matchesPrefix(pathname, "/works")) return null;
   const segments = segmentsOf(pathname);
-  const slug = segments[1];
+  const slug = segments[1] && decodePathSegment(segments[1]);
   if (!slug) return pass(actor, "works_index");
   const works = await client.execute({
     sql: "SELECT id, visibility FROM works WHERE slug = ? LIMIT 1",
@@ -239,7 +239,7 @@ async function gateWorks(
     return forbidden("work_sealed_conflict");
   }
 
-  const chapterSlug = segments[2];
+  const chapterSlug = segments[2] && decodePathSegment(segments[2]);
   if (chapterSlug) {
     const chapters = await client.execute({
       sql: "SELECT visibility FROM work_chapters WHERE work_id = ? AND slug = ? LIMIT 1",

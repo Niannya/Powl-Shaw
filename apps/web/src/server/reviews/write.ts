@@ -260,7 +260,12 @@ async function loadReviewById(
   const result = await tx.execute({
     sql: `SELECT id, event_id, version, submission_id, judge_id, reviewer_user_id, pass_vote,
                  deleted_at, track_id
-            FROM reviews WHERE id = ? LIMIT 1`,
+            FROM reviews WHERE id = ?
+              AND EXISTS (SELECT 1 FROM events WHERE id=reviews.event_id AND taken_down_at IS NULL)
+              AND (submission_id IS NULL OR EXISTS (
+                SELECT 1 FROM event_submissions s JOIN works w ON w.id=s.work_id
+                WHERE s.id=reviews.submission_id AND s.event_id=reviews.event_id AND s.advancement_status<>'withdrawn'
+                AND w.visibility IN ('published','members_only'))) LIMIT 1`,
     args: [reviewId],
   });
   const row = result.rows[0];
@@ -690,7 +695,7 @@ export async function createReviewPostscript(
       authorId = s(row["id"]);
       isWorkAuthor = 1;
       displayAlias = input.asAnonymousWorkAuthor ? "匿名作者" : s(row["display_name"]);
-    } else if (actor.role !== "admin" && actor.role !== "curator") {
+    } else if (!(await canPlanEvents(tx, actorId))) {
       return reviewWriteFailure("forbidden", 403);
     }
 
