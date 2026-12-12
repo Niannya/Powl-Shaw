@@ -566,12 +566,15 @@ async function loadEchoes(client: LibsqlClient, isMember: boolean): Promise<Salo
            LIMIT ${SALON_FOLIOS_ECHO_LIMIT}`,
     args: parts.args,
   });
-  const badges = await loadPublicBadgesForRows(client, result.rows.map((row) => ({
-    key: readString(rowValue(row,"id")),
-    userId: readString(rowValue(row,"user_id")) || null,
-    authorId: readString(rowValue(row,"author_id")) || null,
-    anonymous: readCount(rowValue(row,"is_work_author_anon")) === 1,
-  })));
+  const badges = await loadPublicBadgesForRows(
+    client,
+    result.rows.map((row) => ({
+      key: readString(rowValue(row, "id")),
+      userId: readString(rowValue(row, "user_id")) || null,
+      authorId: readString(rowValue(row, "author_id")) || null,
+      anonymous: readCount(rowValue(row, "is_work_author_anon")) === 1,
+    })),
+  );
   const echoes: SalonFoliosEcho[] = [];
   for (const raw of result.rows) {
     const workSlug = readString(rowValue(raw, "work_slug"));
@@ -580,8 +583,15 @@ async function loadEchoes(client: LibsqlClient, isMember: boolean): Promise<Salo
     const excerpt = toSalonFolioPlainText(readString(rowValue(raw, "content_html")), 80);
     const createdAt = readString(rowValue(raw, "created_at"));
     if (!isPublicWorkSlug(workSlug) || workTitle.length === 0 || excerpt.length === 0) continue;
-    const badge = badges.get(readString(rowValue(raw,"id")));
-    echoes.push({ workSlug, workTitle, displayName: !rowValue(raw,"author_id") && badge ? badge.nickname : displayName, ...(badge ? {badge}:{}), excerpt, createdAt });
+    const badge = badges.get(readString(rowValue(raw, "id")));
+    echoes.push({
+      workSlug,
+      workTitle,
+      displayName: !rowValue(raw, "author_id") && badge ? badge.nickname : displayName,
+      ...(badge ? { badge } : {}),
+      excerpt,
+      createdAt,
+    });
   }
   return echoes;
 }
@@ -735,23 +745,27 @@ export async function loadSalonFoliosPreview(
 // ---------------------------------------------------------------------------
 // 缓存外壳：guest 才进 `'use cache'`；成员始终直读数据库。
 // Profile keys stay server-side. The aggregate tag covers batches exceeding the tag limit.
-async function tagFolioProfiles(client: LibsqlClient, view: SalonFoliosPreview | SalonFoliosViewDto) {
+async function tagFolioProfiles(
+  client: LibsqlClient,
+  view: SalonFoliosPreview | SalonFoliosViewDto,
+) {
   const slugs = new Set<string>();
-  for(const entry of view.entries) {
-    for(const pen of entry.byline) {
-      if(pen.profileSlug) slugs.add(pen.profileSlug);
+  for (const entry of view.entries) {
+    for (const pen of entry.byline) {
+      if (pen.profileSlug) slugs.add(pen.profileSlug);
     }
   }
-  if ("echoes" in view) for(const echo of view.echoes) {
-    if(echo.badge) slugs.add(echo.badge.slug);
-  }
-  if(slugs.size === 0) return;
+  if ("echoes" in view)
+    for (const echo of view.echoes) {
+      if (echo.badge) slugs.add(echo.badge.slug);
+    }
+  if (slugs.size === 0) return;
   const ids = await client.execute({
-    sql:`SELECT id FROM users WHERE public_profile_slug IN (${placeholders(slugs.size)}) LIMIT 100`,
-    args:[...slugs],
+    sql: `SELECT id FROM users WHERE public_profile_slug IN (${placeholders(slugs.size)}) LIMIT 100`,
+    args: [...slugs],
   });
-  const {cacheTag} = await import("next/cache");
-  for(const row of ids.rows) cacheTag(salonCacheTag.user(readString(rowValue(row,"id"))));
+  const { cacheTag } = await import("next/cache");
+  for (const row of ids.rows) cacheTag(salonCacheTag.user(readString(rowValue(row, "id"))));
 }
 
 async function getSalonFoliosViewCached(
@@ -761,10 +775,10 @@ async function getSalonFoliosViewCached(
   "use cache";
   const { cacheTag, cacheLife } = await import("next/cache");
   cacheLife("minutes");
-  cacheTag(salonCacheTag.salon(), salonCacheTag.salon("folios"),salonCacheTag.publicProfiles());
+  cacheTag(salonCacheTag.salon(), salonCacheTag.salon("folios"), salonCacheTag.publicProfiles());
   const handle = await getDatabase();
-  const view=await loadSalonFoliosView(handle.client, null, query, limit);
-  await tagFolioProfiles(handle.client,view);
+  const view = await loadSalonFoliosView(handle.client, null, query, limit);
+  await tagFolioProfiles(handle.client, view);
   return view;
 }
 
@@ -784,10 +798,10 @@ async function getSalonFoliosPreviewCached(limit: number): Promise<SalonFoliosPr
   "use cache";
   const { cacheTag, cacheLife } = await import("next/cache");
   cacheLife("minutes");
-  cacheTag(salonCacheTag.salon(), salonCacheTag.salon("folios"),salonCacheTag.publicProfiles());
+  cacheTag(salonCacheTag.salon(), salonCacheTag.salon("folios"), salonCacheTag.publicProfiles());
   const handle = await getDatabase();
-  const view=await loadSalonFoliosPreview(handle.client, null, limit);
-  await tagFolioProfiles(handle.client,view);
+  const view = await loadSalonFoliosPreview(handle.client, null, limit);
+  await tagFolioProfiles(handle.client, view);
   return view;
 }
 

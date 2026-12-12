@@ -252,8 +252,15 @@ describe("salon feed", () => {
     });
     // `seedSalonPost` treats a null title as "use the default", so clear it explicitly.
     await client.execute("UPDATE salon_posts SET title = NULL WHERE id = 'post-note'");
-    const authorId=await seedAuthor(client,{slug:"salon-pen",claimedByUserId:user,displayName:"沈舟"});
-    await client.execute({sql:"UPDATE users SET profile_nickname='新昵称' WHERE id=?", args:[user]});
+    const authorId = await seedAuthor(client, {
+      slug: "salon-pen",
+      claimedByUserId: user,
+      displayName: "沈舟",
+    });
+    await client.execute({
+      sql: "UPDATE users SET profile_nickname='新昵称' WHERE id=?",
+      args: [user],
+    });
     await seedSalonPost(client, {
       id: "post-thread",
       authorId,

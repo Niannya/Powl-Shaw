@@ -508,7 +508,9 @@ describe("searchPublicGroups — legacy sealed work and public reviews", () => {
   it("shows public discussion despite a historical deadline, excluding legacy sealed entries", async () => {
     const groups = await searchPublicGroups(handle.client, null, "盲");
     expect(groups.reviews).toHaveLength(1);
-    expect(groups.reviews?.[0]?.excerptSegments.map(part=>part.text).join("")).toBe("盲审评议正文");
+    expect(groups.reviews?.[0]?.excerptSegments.map((part) => part.text).join("")).toBe(
+      "盲审评议正文",
+    );
   });
 
   it("shows the same reviews to curators", async () => {
@@ -518,26 +520,50 @@ describe("searchPublicGroups — legacy sealed work and public reviews", () => {
 });
 
 describe("searchPublicGroups — event origin", () => {
- it("drops removed events and their reviews without removing independent works",async()=>{
- const handle=await createMemoryDatabase();
- try {
-  await migrate(handle.client); await ensureFtsTable(handle.db);
-  const eventId=await seedEvent(handle.client,{slug:"event-search"});
-  const trackId=await seedTrack(handle.client,{eventId,trackVariant:"literary"});
-  const workId=await seedWork(handle.client,{slug:"event-search-work",title:"追月"});
-  const submissionId=await seedSubmission(handle.client,{eventId,trackId,workId});
-  const reviewId=await seedReview(handle.client,{eventId,trackId,submissionId,bodyMarkdown:"追月"});
-  await upsertDocument(handle,{rowid:1,docType:"work",entityId:workId,scope:"public",text:"追月"});
-  await upsertDocument(handle,{rowid:2,docType:"review",entityId:reviewId,relatedWorkId:workId,scope:"public",text:"追月"});
-  for (const timestamp of [null,isoAt(1),null]) {
-    await handle.client.execute({sql:"UPDATE events SET taken_down_at=? WHERE id=?",args:[timestamp,eventId]});
-    const groups=await searchPublicGroups(handle.client,null,"追");
-    expect(groups.works).toHaveLength(1);
-    expect(groups.works?.[0]?.trackVariant).toBe(timestamp?null:"literary");
-    expect(groups.reviews).toHaveLength(timestamp?0:1);
-  }
- } finally { handle.client.close(); }
- });
+  it("drops removed events and their reviews without removing independent works", async () => {
+    const handle = await createMemoryDatabase();
+    try {
+      await migrate(handle.client);
+      await ensureFtsTable(handle.db);
+      const eventId = await seedEvent(handle.client, { slug: "event-search" });
+      const trackId = await seedTrack(handle.client, { eventId, trackVariant: "literary" });
+      const workId = await seedWork(handle.client, { slug: "event-search-work", title: "追月" });
+      const submissionId = await seedSubmission(handle.client, { eventId, trackId, workId });
+      const reviewId = await seedReview(handle.client, {
+        eventId,
+        trackId,
+        submissionId,
+        bodyMarkdown: "追月",
+      });
+      await upsertDocument(handle, {
+        rowid: 1,
+        docType: "work",
+        entityId: workId,
+        scope: "public",
+        text: "追月",
+      });
+      await upsertDocument(handle, {
+        rowid: 2,
+        docType: "review",
+        entityId: reviewId,
+        relatedWorkId: workId,
+        scope: "public",
+        text: "追月",
+      });
+      for (const timestamp of [null, isoAt(1), null]) {
+        await handle.client.execute({
+          sql: "UPDATE events SET taken_down_at=? WHERE id=?",
+          args: [timestamp, eventId],
+        });
+        const groups = await searchPublicGroups(handle.client, null, "追");
+        expect(groups.works).toHaveLength(1);
+        expect(groups.works?.[0]?.trackVariant).toBe(timestamp ? null : "literary");
+        expect(groups.reviews).toHaveLength(timestamp ? 0 : 1);
+      }
+    } finally {
+      handle.client.close();
+    }
+  });
 });
 
 describe("searchMyBubbles", () => {

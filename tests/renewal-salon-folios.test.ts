@@ -456,23 +456,40 @@ describe("salon folios · 摘录、回声与计数", () => {
     expect(memberView.echoes.map((echo) => echo.workSlug)).not.toContain("hidden-work");
   });
 
-  it("账号发言采用实时昵称，署名和匿名回声保留原名，私密身份及剧透不进入回声栏",async()=>{
-    const db=await createFoliosDatabase();
-    const userId=await seedUser(db,{username:"folio-owner"});
-    await db.execute({sql:"UPDATE users SET public_profile_slug='one-profile', profile_nickname='新昵称' WHERE id=?",args:[userId]});
-    const authorId=await seedAuthor(db,{slug:"echo-legacy",displayName:"署名",claimedByUserId:userId,linkVisibility:"strictly_isolated"});
-    const {workId}=await seedFolio(db,authorId,{slug:"echo-nickname"});
-    await seedComment(db,{workId,userId,displayName:"旧昵称"});
-    await seedComment(db,{workId,userId,authorId,displayName:"署名"});
-    await seedComment(db,{workId,userId,authorId,displayName:"匿名",isWorkAuthorAnon:1});
-    await seedComment(db,{workId,userId,displayName:"剧透",hasHeimuSpoiler:1,contentHtml:"<p>谜底</p>"});
-    const view=await loadSalonFoliosView(db, GUEST, query());
-    expect(view.entries[0]?.byline[0]).toMatchObject({displayName:"署名",profileSlug:"one-profile"});
+  it("账号发言采用实时昵称，署名和匿名回声保留原名，私密身份及剧透不进入回声栏", async () => {
+    const db = await createFoliosDatabase();
+    const userId = await seedUser(db, { username: "folio-owner" });
+    await db.execute({
+      sql: "UPDATE users SET public_profile_slug='one-profile', profile_nickname='新昵称' WHERE id=?",
+      args: [userId],
+    });
+    const authorId = await seedAuthor(db, {
+      slug: "echo-legacy",
+      displayName: "署名",
+      claimedByUserId: userId,
+      linkVisibility: "strictly_isolated",
+    });
+    const { workId } = await seedFolio(db, authorId, { slug: "echo-nickname" });
+    await seedComment(db, { workId, userId, displayName: "旧昵称" });
+    await seedComment(db, { workId, userId, authorId, displayName: "署名" });
+    await seedComment(db, { workId, userId, authorId, displayName: "匿名", isWorkAuthorAnon: 1 });
+    await seedComment(db, {
+      workId,
+      userId,
+      displayName: "剧透",
+      hasHeimuSpoiler: 1,
+      contentHtml: "<p>谜底</p>",
+    });
+    const view = await loadSalonFoliosView(db, GUEST, query());
+    expect(view.entries[0]?.byline[0]).toMatchObject({
+      displayName: "署名",
+      profileSlug: "one-profile",
+    });
     expect(view.echoes).toHaveLength(3);
-    for (const name of ["新昵称","署名"]) {
-      expect(view.echoes.find(e=>e.displayName===name)?.badge?.slug).toBe("one-profile");
+    for (const name of ["新昵称", "署名"]) {
+      expect(view.echoes.find((e) => e.displayName === name)?.badge?.slug).toBe("one-profile");
     }
-    expect(view.echoes.find(e=>e.displayName==="匿名")).not.toHaveProperty("badge");
+    expect(view.echoes.find((e) => e.displayName === "匿名")).not.toHaveProperty("badge");
     expect(JSON.stringify(view)).not.toContain(userId);
     expect(JSON.stringify(view.echoes)).not.toContain("谜底");
   });

@@ -1,3 +1,5 @@
+import { manuscriptAccess } from "../works/manuscript-access.ts";
+import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import { hasGrant } from "../auth/management.ts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { SessionActor } from "../auth/session";
@@ -37,7 +39,16 @@ export async function authorizeUploadTarget(
       const visibility = await workVisibility(client, targetEntityId);
       if (visibility === null) return { ok: false, reason: "target_not_found" };
       const author = await isWorkAuthor(client, targetEntityId, actor.id);
-      if (admin) {
+      if (
+        !author &&
+        visibility === "submitted_sealed" &&
+        (await isAdminEngagedWithWork(client, targetEntityId, actor.id))
+      )
+        return { ok: false, reason: "forbidden" };
+      if (
+        admin ||
+        (!author && (await manuscriptAccess(client, targetEntityId, actor.id)) === "editor")
+      ) {
         return { ok: true };
       }
       return author ? { ok: true } : { ok: false, reason: "forbidden" };
