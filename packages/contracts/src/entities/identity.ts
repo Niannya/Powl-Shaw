@@ -1,5 +1,6 @@
 // Stored rows (03 §5). Keep SQL names and nullable columns separate from DTOs.
 export interface UserRow {
+  profile_merged_slugs_json?: string;
   public_profile_slug?: string | null;
   profile_nickname?: string;
   profile_avatar_key?: string | null;

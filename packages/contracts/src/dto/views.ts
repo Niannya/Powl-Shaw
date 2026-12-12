@@ -790,6 +790,7 @@ export interface ReviewEntryViewDto {
   readonly judgeAuthorLink: PublicAuthorLinkDto | null;
   readonly publicProfile?: PublicAccountBadgeDto;
   readonly asSelf?: boolean;
+  readonly editSource?: { readonly version: number; readonly markdown: string };
   readonly publishedDateLabel: string;
   readonly bodyHtml: string;
   readonly excerpt60To85: string;
