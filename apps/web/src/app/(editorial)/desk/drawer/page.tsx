@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { loadDeskOverviewData, requireDeskActor } from "@/app/(editorial)/desk/_data";
 import {
@@ -88,12 +89,14 @@ export default async function DeskDrawerPage() {
   }));
 
   return (
-    <PrivateDrawerClient
-      workDrafts={workDrafts}
-      drawer={drawer}
-      authors={authors}
-      bubbleSources={bubbleSources}
-      actor={{ role: actor.role, username: actor.username }}
-    />
+    <DeskNavigation actor={actor}>
+      <PrivateDrawerClient
+        workDrafts={workDrafts}
+        drawer={drawer}
+        authors={authors}
+        bubbleSources={bubbleSources}
+        actor={{ role: actor.role, username: actor.username }}
+      />
+    </DeskNavigation>
   );
 }

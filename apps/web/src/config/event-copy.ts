@@ -40,6 +40,7 @@ export const EVENT_COPY = {
   reviews: "管理评议 ↗",
   submit: "投稿与晋级",
   workbook: "编务工作簿",
+  workbookIdentityConflict: "既有评议只允许修订正文，请保留原有署名与投票。",
   intakePage: "批量代收稿 ↗",
   template: "沿用已有活动的配置",
   reset: "空白新建",

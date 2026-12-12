@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import Forbidden from "@/app/forbidden";
 import {
@@ -21,5 +22,9 @@ export default async function DeskCuratorPage() {
   }
 
   const dashboard = await loadCuratorDashboardData(actor);
-  return <CuratorConsoleClient mode="dashboard" dashboard={dashboard} />;
+  return (
+    <DeskNavigation actor={actor}>
+      <CuratorConsoleClient mode="dashboard" dashboard={dashboard} />
+    </DeskNavigation>
+  );
 }

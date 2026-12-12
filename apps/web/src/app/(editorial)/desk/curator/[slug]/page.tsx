@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import Forbidden from "@/app/forbidden";
@@ -33,5 +34,9 @@ export default async function DeskCuratorDetailPage({
     notFound();
   }
 
-  return <CuratorConsoleClient mode="detail" detail={detail} dashboard={dashboard} />;
+  return (
+    <DeskNavigation actor={actor}>
+      <CuratorConsoleClient mode="detail" detail={detail} dashboard={dashboard} />
+    </DeskNavigation>
+  );
 }

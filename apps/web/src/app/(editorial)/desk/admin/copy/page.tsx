@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import {
@@ -86,12 +87,14 @@ export default async function DeskAdminCopyPage() {
   const initialAudioAssetKey = parsedAudio.success ? parsedAudio.data : null;
 
   return (
-    <AdminCopyClient
-      actor={{ username: actor.username, role: actor.role }}
-      initialOverrides={initialOverrides}
-      initialEpigraphs={initialEpigraphs}
-      initialAudioAssetKey={initialAudioAssetKey}
-      builtInAudioPath={STATIC_PROLOGUE_AUDIO_PATH}
-    />
+    <DeskNavigation actor={actor}>
+      <AdminCopyClient
+        actor={{ username: actor.username, role: actor.role }}
+        initialOverrides={initialOverrides}
+        initialEpigraphs={initialEpigraphs}
+        initialAudioAssetKey={initialAudioAssetKey}
+        builtInAudioPath={STATIC_PROLOGUE_AUDIO_PATH}
+      />
+    </DeskNavigation>
   );
 }

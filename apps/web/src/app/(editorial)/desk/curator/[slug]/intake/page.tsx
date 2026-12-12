@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import { STUDIO_COPY } from "@/config/studio-copy";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -33,25 +34,27 @@ export default async function DeskCuratorMailIntakePage({
   }
 
   return (
-    <DeskAdminShell
-      activeSection="curator"
-      role={actor.role}
-      username={actor.username}
-      eyebrow="批量代收"
-      title={data.event.title}
-      breadcrumbs={[
-        { label: "编务台", href: "/desk/curator" },
-        { label: data.event.title, href: `/desk/curator/${data.event.slug}` },
-        { label: STUDIO_COPY.intake.title },
-      ]}
-    >
-      <MailIntakeClient
-        eventSlug={data.event.slug}
-        intakeOpen={data.event.intakeOpen}
-        reviewOpen={data.event.reviewOpen}
-        tracks={data.tracks}
-        rows={data.rows}
-      />
-    </DeskAdminShell>
+    <DeskNavigation actor={actor}>
+      <DeskAdminShell
+        activeSection="curator"
+        role={actor.role}
+        username={actor.username}
+        eyebrow="批量代收"
+        title={data.event.title}
+        breadcrumbs={[
+          { label: "编务台", href: "/desk/curator" },
+          { label: data.event.title, href: `/desk/curator/${data.event.slug}` },
+          { label: STUDIO_COPY.intake.title },
+        ]}
+      >
+        <MailIntakeClient
+          eventSlug={data.event.slug}
+          intakeOpen={data.event.intakeOpen}
+          reviewOpen={data.event.reviewOpen}
+          tracks={data.tracks}
+          rows={data.rows}
+        />
+      </DeskAdminShell>
+    </DeskNavigation>
   );
 }

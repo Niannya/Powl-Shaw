@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { AdminConsoleClient } from "@/components/desk/AdminConsoleClient";
@@ -17,5 +18,9 @@ export default async function DeskAdminPage() {
   if (!data) {
     redirect("/home");
   }
-  return <AdminConsoleClient initialData={data} />;
+  return (
+    <DeskNavigation actor={actor}>
+      <AdminConsoleClient initialData={data} />
+    </DeskNavigation>
+  );
 }

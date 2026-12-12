@@ -593,7 +593,7 @@ export function ClaimsFormClient({
             </h2>
             <Link
               href="/desk/claims"
-              className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+              className="ps-tap-44 inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
             >
               共 {claims.length} 条{" "}
               <Icon name="arrow-up-right" size={12} className="ml-0.5 inline" />

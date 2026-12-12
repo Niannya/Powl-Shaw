@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { InboxClient, type InboxAuthorMeta } from "@/components/inbox/InboxClient";
@@ -46,10 +47,12 @@ export default async function InboxPage() {
       };
 
   return (
-    <InboxClient
-      initialInbox={resolvedInbox}
-      initialAuthors={authorMeta}
-      actor={{ role: actor.role, username: actor.username }}
-    />
+    <DeskNavigation actor={actor}>
+      <InboxClient
+        initialInbox={resolvedInbox}
+        initialAuthors={authorMeta}
+        actor={{ role: actor.role, username: actor.username }}
+      />
+    </DeskNavigation>
   );
 }

@@ -388,7 +388,10 @@ export function MailIntakeClient({
           </div>
           <p className="max-w-[34rem] font-[family-name:var(--font-ui)] text-[13px] font-medium leading-[1.7] text-[var(--ink-secondary)]">
             {COPY.description}
-            <Link className="underline underline-offset-2" href="/desk/claims">
+            <Link
+              className="ps-tap-44 inline-flex min-h-[44px] items-center underline underline-offset-2"
+              href="/desk/claims"
+            >
               认领页
             </Link>{" "}
             逐篇申请。
@@ -419,7 +422,7 @@ export function MailIntakeClient({
           >
             {importing ? COPY.upload : COPY.fileAction}
           </ArictiaButton>
-          <label className="flex items-center gap-2 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
+          <label className="ps-tap-44 flex min-h-[44px] items-center gap-2 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
             <input
               type="checkbox"
               checked={splitOnRule}
@@ -510,7 +513,7 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { title: event.target.value })
                               }
-                              className="min-w-0 basis-56 flex-1 border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] text-[var(--ink-primary)]"
+                              className="min-h-[44px] min-w-0 basis-56 flex-1 border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] text-[var(--ink-primary)]"
                             />
                             <input
                               aria-label={`第 ${index + 1} 篇署名（可留空）`}
@@ -520,7 +523,7 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { byline: event.target.value })
                               }
-                              className="w-[11rem] border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] text-[var(--ink-primary)]"
+                              className="min-h-[44px] w-[11rem] border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] text-[var(--ink-primary)]"
                             />
                             <select
                               aria-label={`${COPY.layout} ${index + 1}`}
@@ -562,7 +565,7 @@ export function MailIntakeClient({
                             <button
                               type="button"
                               onClick={() => removeDraft(draft.draftId)}
-                              className="min-h-[44px] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] underline underline-offset-2"
+                              className="ps-tap-44 min-h-[44px] min-w-[44px] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] underline underline-offset-2"
                               aria-label={`移除第 ${index + 1} 篇`}
                             >
                               移除
@@ -714,7 +717,7 @@ export function MailIntakeClient({
                       <td className="py-3 pr-3">
                         <Link
                           href={`/works/${row.workSlug}`}
-                          className="font-[family-name:var(--font-serif)] text-[0.94rem] text-[var(--ink-primary)] underline-offset-4 hover:underline"
+                          className="ps-tap-44 inline-flex min-h-[44px] items-center font-[family-name:var(--font-serif)] text-[0.94rem] text-[var(--ink-primary)] underline-offset-4 hover:underline"
                         >
                           {row.title}
                         </Link>

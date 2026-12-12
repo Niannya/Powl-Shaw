@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { siteSettingSchemas } from "@powlshaw/contracts";
@@ -79,10 +80,12 @@ export default async function DeskAdminBulletinsPage() {
   }
 
   return (
-    <AdminBulletinsClient
-      actor={{ username: actor.username, role: actor.role }}
-      initialBulletins={initialBulletins}
-      initialCharterMd={initialCharterMd}
-    />
+    <DeskNavigation actor={actor}>
+      <AdminBulletinsClient
+        actor={{ username: actor.username, role: actor.role }}
+        initialBulletins={initialBulletins}
+        initialCharterMd={initialCharterMd}
+      />
+    </DeskNavigation>
   );
 }

@@ -21,7 +21,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
   EXPERIMENTAL_BLOCK_TYPES,
@@ -106,6 +106,24 @@ function readOfflineSnapshot(): boolean {
   return typeof navigator !== "undefined" && !navigator.onLine;
 }
 
+type LocalPublicationDraft = LocalStudioDraftRecord & {
+  readonly settings?: PublicationSettings;
+  readonly baseVersion?: number;
+};
+
+function restoreDraftContent(editor: Editor, rawDoc: string | null | undefined) {
+  if (!rawDoc) return false;
+  try {
+    const doc = editor.schema.nodeFromJSON(JSON.parse(rawDoc));
+    if (doc.type !== editor.schema.topNodeType) return false;
+    doc.check();
+    return editor.commands.setContent(doc, { emitUpdate: false });
+  } catch {
+    // Older drafts may use unsupported nodes. Preserve the current body.
+    return false;
+  }
+}
+
 export interface WorkStudioEditorProps {
   initialData: StudioInitialData;
   /** Opened from pen-name management via `?byline=1`: reveal the byline controls. */
@@ -122,18 +140,18 @@ export function WorkStudioEditor({
   const studioCopy = P2_UI_COPY.studio;
   const deskCopy = P2_UI_COPY.desk;
 
-  const initialDraftForRoot = useMemo(
-    () => existing?.drafts.find((d) => d.chapterId === null) ?? null,
-    [existing],
+  const firstChapterId =
+    existing?.structureMode === "multi_chapter" ? (existing.chapters[0]?.id ?? null) : null;
+  const initialDraft = existing?.drafts.find(
+    (draft) => draft.chapterId === firstChapterId && draft.baseVersion === existing.version,
   );
+  const visitedChapters = useRef(new Set([firstChapterId]));
 
   const [workId, setWorkId] = useState<string | null>(existing?.id ?? null);
   const [version, setVersion] = useState<number>(existing?.version ?? 1);
   const [slug, setSlug] = useState<string>(existing?.slug ?? "");
   const [slugLocked, setSlugLocked] = useState<boolean>(existing?.slugLocked ?? false);
-  const [title, setTitle] = useState<string>(
-    initialDraftForRoot?.draftTitle || existing?.title || "",
-  );
+  const [title, setTitle] = useState<string>(initialDraft?.draftTitle ?? existing?.title ?? "");
   const [subtitleHook, setSubtitleHook] = useState<string>(existing?.subtitleHook ?? "");
   const [motifTag, setMotifTag] = useState<string>(existing?.motifTag ?? "");
   const [structureMode, setStructureMode] = useState<"single" | "multi_chapter">(
@@ -142,9 +160,7 @@ export function WorkStudioEditor({
   const [chapters, setChapters] = useState<StudioChapterRecord[]>(() =>
     existing?.chapters ? [...existing.chapters] : [],
   );
-  const [activeChapterId, setActiveChapterId] = useState<string | null>(
-    existing?.structureMode === "multi_chapter" ? (existing.chapters[0]?.id ?? null) : null,
-  );
+  const [activeChapterId, setActiveChapterId] = useState<string | null>(firstChapterId);
   const [layoutPreset, setLayoutPreset] = useState<WorkLayout>(
     existing?.layoutPreset ?? "classic_book",
   );
@@ -185,7 +201,7 @@ export function WorkStudioEditor({
   );
 
   const [rawCustomCss, setRawCustomCss] = useState<string>(
-    initialDraftForRoot?.draftRawCss || existing?.rawCustomCss || "",
+    initialDraft?.draftRawCss ?? existing?.rawCustomCss ?? "",
   );
   const [compiledPreviewCss, setCompiledPreviewCss] = useState<string>("");
   const [cssWarnings, setCssWarnings] = useState<readonly CssSandboxWarningDto[]>([]);
@@ -245,8 +261,9 @@ export function WorkStudioEditor({
   const dirtyRef = useRef<boolean>(false);
   const idbKey = `${initialData.actor.id}:${workId ?? "new"}:${activeChapterId ?? "root"}`;
   const localSnapshot = useCallback(
-    (docJson: string | null): LocalStudioDraftRecord & { settings: PublicationSettings } => ({
+    (docJson: string | null): LocalPublicationDraft => ({
       key: idbKey,
+      baseVersion: version,
       title,
       subtitleHook,
       motifTag,
@@ -257,7 +274,17 @@ export function WorkStudioEditor({
       updatedAt: new Date().toISOString(),
       settings,
     }),
-    [idbKey, title, subtitleHook, motifTag, contentHtml, rawCustomCss, sidenotes, settings],
+    [
+      idbKey,
+      version,
+      title,
+      subtitleHook,
+      motifTag,
+      contentHtml,
+      rawCustomCss,
+      sidenotes,
+      settings,
+    ],
   );
 
   const editor = useEditor({
@@ -313,6 +340,9 @@ export function WorkStudioEditor({
         return false;
       },
     },
+    onCreate: ({ editor: ed }) => {
+      if (restoreDraftContent(ed, initialDraft?.draftDocJson)) setContentHtml(ed.getHTML());
+    },
     onUpdate: ({ editor: ed }) => {
       dirtyRef.current = true;
       const html = ed.getHTML();
@@ -346,9 +376,17 @@ export function WorkStudioEditor({
     let active = true;
     void loadLocalStudioDraft(idbKey).then((rec) => {
       if (!active || !rec) return;
-      const serverStamp = initialDraftForRoot?.updatedAt ?? "";
-      const saved = (rec as LocalStudioDraftRecord & { settings?: PublicationSettings }).settings;
-      if (saved && !fixedCredits) {
+      const serverStamp =
+        existing?.drafts.find((draft) => draft.chapterId === activeChapterId)?.updatedAt ?? "";
+      const { settings: saved, baseVersion } = rec as LocalPublicationDraft;
+      // Keep only choices still available on the same work revision. A
+      // withdrawal must be confirmed afresh after reopening a manuscript.
+      if (
+        saved &&
+        (baseVersion === undefined || baseVersion === version) &&
+        !dirtyRef.current &&
+        !fixedCredits
+      ) {
         setSettings({
           ...saved,
           submissions: saved.submissions.filter(
@@ -885,8 +923,12 @@ export function WorkStudioEditor({
       setIsMilestone(false);
       if (draft && nextId) {
         const nextKey = `${initialData.actor.id}:${nextId}:${activeChapterId ?? "root"}`;
-        await saveLocalStudioDraft({ ...localSnapshot(docJson), key: nextKey });
-        if (nextKey !== idbKey) await clearLocalStudioDraft(idbKey);
+        const transferred = await saveLocalStudioDraft({
+          ...localSnapshot(docJson),
+          key: nextKey,
+          baseVersion: nextVersion,
+        } as LocalPublicationDraft);
+        if (transferred && nextKey !== idbKey) await clearLocalStudioDraft(idbKey);
       } else {
         await clearLocalStudioDraft(idbKey);
         setSettings((current) => ({ ...current, submissions: [], withdrawEventSlugs: [] }));
@@ -955,8 +997,17 @@ export function WorkStudioEditor({
     const target = chapters.find((ch) => ch.id === chapterId);
     if (!target) return;
     setActiveChapterId(chapterId);
-    editor.commands.setContent(target.contentHtml || "<p></p>");
-    setContentHtml(target.contentHtml);
+    const draft = existing?.drafts.find(
+      (d) => d.chapterId === chapterId && d.baseVersion === version,
+    );
+    if (
+      visitedChapters.current.has(chapterId) ||
+      !restoreDraftContent(editor, draft?.draftDocJson)
+    ) {
+      editor.commands.setContent(target.contentHtml || "<p></p>", { emitUpdate: false });
+    }
+    visitedChapters.current.add(chapterId);
+    setContentHtml(editor.getHTML());
   };
 
   const moveChapter = (index: number, delta: -1 | 1) => {

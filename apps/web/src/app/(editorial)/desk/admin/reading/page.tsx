@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
@@ -62,9 +63,11 @@ export default async function DeskAdminReadingPage() {
   }));
 
   return (
-    <AdminReadingClient
-      actor={{ username: actor.username, role: actor.role }}
-      initialBooks={initialBooks}
-    />
+    <DeskNavigation actor={actor}>
+      <AdminReadingClient
+        actor={{ username: actor.username, role: actor.role }}
+        initialBooks={initialBooks}
+      />
+    </DeskNavigation>
   );
 }

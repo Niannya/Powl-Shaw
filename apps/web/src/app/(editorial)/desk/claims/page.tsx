@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { ClaimsFormClient } from "@/components/desk/ClaimsFormClient";
 import { SITE_COPY } from "@/config/site-copy";
@@ -76,13 +77,15 @@ export default async function DeskClaimsPage({
   }
 
   return (
-    <ClaimsFormClient
-      actor={{ role: actor.role, username: actor.username }}
-      initialQuery={typeof q === "string" ? q.slice(0, 200) : ""}
-      initialClaims={claims}
-      initialOwnPenNames={ownPenNames}
-      initialWorkTitlesById={workTitleById}
-      initialBylinedWorks={bylinedWorks}
-    />
+    <DeskNavigation actor={actor}>
+      <ClaimsFormClient
+        actor={{ role: actor.role, username: actor.username }}
+        initialQuery={typeof q === "string" ? q.slice(0, 200) : ""}
+        initialClaims={claims}
+        initialOwnPenNames={ownPenNames}
+        initialWorkTitlesById={workTitleById}
+        initialBylinedWorks={bylinedWorks}
+      />
+    </DeskNavigation>
   );
 }

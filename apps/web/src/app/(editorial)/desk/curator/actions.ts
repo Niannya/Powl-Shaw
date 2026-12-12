@@ -120,6 +120,18 @@ function validateWorkbookCommitRow(
   };
 }
 
+// Export, preview and commit must agree even when the workbook is stale.
+function workbookReviewInScope(alias: "r" | "tr" | "reviews") {
+  return `(${alias}.submission_id IS NULL OR EXISTS (
+   SELECT 1 FROM event_submissions ws
+   JOIN works ww ON ww.id=ws.work_id
+   WHERE ws.id=${alias}.submission_id AND ws.event_id=${alias}.event_id
+      AND ws.track_id=${alias}.track_id AND ws.advancement_status <> 'withdrawn'
+      AND ww.visibility IN ('published','members_only')
+      AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=ww.id AND wa.is_revealed=0)
+ ))`;
+}
+
 async function isEventBlindConflictBlocked(
   client: Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">,
   eventSlug: string,
@@ -642,20 +654,18 @@ export async function exportEditorialWorkbookAction(
     }
 
     const rowsRes = await staff.client.execute({
-      sql: `SELECT r.id, r.judge_display_name, r.body_markdown, r.pass_vote,
+      sql: `SELECT r.id, COALESCE(NULLIF(u.profile_nickname,''),r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
                    r.is_long_review, r.version, r.created_at,
                    et.slug AS track_slug, et.name AS track_name,
                    w.slug AS work_slug, w.title AS work_title,
                    (SELECT COUNT(*) FROM review_seconds rs WHERE rs.review_id = r.id) AS seconds_count
               FROM reviews r
               JOIN event_tracks et ON et.id = r.track_id
+              LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.status='active' AND u.is_active=1
               LEFT JOIN event_submissions es ON es.id = r.submission_id
               LEFT JOIN works w ON w.id = es.work_id
              WHERE r.event_id = ? AND r.deleted_at IS NULL
-               AND (r.submission_id IS NULL OR (
-                 es.advancement_status <> 'withdrawn'
-                 AND w.visibility IN ('published', 'members_only')
-               ))
+               AND ${workbookReviewInScope("r")}
              ORDER BY et.sort_order ASC, r.created_at ASC, r.id ASC
              LIMIT 3000`,
       args: [eventId],
@@ -664,19 +674,18 @@ export async function exportEditorialWorkbookAction(
     const [citRes, psRes] = await Promise.all([
       staff.client.execute({
         sql: `SELECT c.from_review_id, c.quoted_excerpt,
-                     tr.judge_display_name AS target_judge,
+                     COALESCE(NULLIF(tu.profile_nickname,''),tr.judge_display_name) AS target_judge,
                      tw.title AS target_work_title
                 FROM review_citations c
                 JOIN reviews fr ON fr.id = c.from_review_id
                 JOIN reviews tr ON tr.id = c.to_review_id
+                LEFT JOIN users tu ON tr.as_self=1 AND tu.id=tr.reviewer_user_id AND tu.status='active' AND tu.is_active=1
                 LEFT JOIN event_submissions tes ON tes.id = tr.submission_id
                 LEFT JOIN works tw ON tw.id = tes.work_id
                WHERE fr.event_id = ? AND fr.deleted_at IS NULL
                  AND tr.deleted_at IS NULL
-                 AND (tr.submission_id IS NULL OR (
-                   tes.advancement_status <> 'withdrawn'
-                   AND tw.visibility IN ('published', 'members_only')
-                 ))`,
+                 AND tr.event_id=fr.event_id
+                 AND ${workbookReviewInScope("tr")}`,
         args: [eventId],
       }),
       staff.client.execute({
@@ -800,9 +809,10 @@ export async function previewEditorialWorkbookImportAction(
 
     const [existingRes, tracksRes] = await Promise.all([
       staff.client.execute({
-        sql: `SELECT id, judge_display_name, body_markdown, pass_vote, version, deleted_at
-                FROM reviews
-               WHERE event_id = ?`,
+        sql: `SELECT r.id, COALESCE(NULLIF(u.profile_nickname,''),r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote, r.version, r.deleted_at
+                FROM reviews r
+                LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.status='active' AND u.is_active=1
+               WHERE r.event_id = ? AND ${workbookReviewInScope("r")}`,
         args: [eventId],
       }),
       staff.client.execute({
@@ -849,7 +859,9 @@ export async function previewEditorialWorkbookImportAction(
       const resolvedTrackSlug =
         (rec.trackSlug && validTrackSlugs.has(rec.trackSlug) ? rec.trackSlug : null) ??
         trackSlugByName.get(rec.trackName) ??
-        [...validTrackSlugs][0] ??
+        (validTrackSlugs.size === 1 && !rec.trackSlug && !rec.trackName
+          ? [...validTrackSlugs][0]
+          : undefined) ??
         "";
 
       if (rec.eventSlug && rec.eventSlug !== eventSlug) {
@@ -888,7 +900,7 @@ export async function previewEditorialWorkbookImportAction(
             version: rec.version,
             status: "conflict",
             reason: "原评议已被软删除，不可覆盖恢复",
-            oldBodyMarkdown: existing.bodyMarkdown,
+            oldBodyMarkdown: "",
             newBodyMarkdown: rec.bodyMarkdown,
           });
           return;
@@ -912,11 +924,29 @@ export async function previewEditorialWorkbookImportAction(
           });
           return;
         }
-        const same =
-          existing.bodyMarkdown === rec.bodyMarkdown &&
-          existing.judgeDisplayName === rec.judgeDisplayName &&
-          existing.passVote === rec.passVote;
-        if (same) {
+        if (
+          existing.judgeDisplayName !== rec.judgeDisplayName ||
+          existing.passVote !== rec.passVote
+        ) {
+          errorCount += 1;
+          previewRows.push({
+            rowIndex: idx + 2,
+            reviewRef: rec.reviewRef,
+            workSlug: rec.workSlug,
+            workTitle: rec.workTitle,
+            trackSlug: resolvedTrackSlug,
+            trackName: rec.trackName,
+            judgeDisplayName: rec.judgeDisplayName,
+            passVote: rec.passVote,
+            version: rec.version,
+            status: "conflict",
+            reason: EVENT_COPY.workbookIdentityConflict,
+            oldBodyMarkdown: existing.bodyMarkdown,
+            newBodyMarkdown: rec.bodyMarkdown,
+          });
+          return;
+        }
+        if (existing.bodyMarkdown === rec.bodyMarkdown) {
           unchangedCount += 1;
           previewRows.push({
             rowIndex: idx + 2,
@@ -1090,10 +1120,12 @@ export async function commitEditorialWorkbookImportAction(options: {
           args: [eventId],
         }),
         tx.execute({
-          sql: `SELECT es.id, w.slug AS work_slug, w.title AS work_title
+          sql: `SELECT es.id, es.track_id, w.slug AS work_slug, w.title AS work_title
                   FROM event_submissions es
                   JOIN works w ON w.id = es.work_id
-                 WHERE es.event_id = ? AND es.advancement_status <> 'withdrawn' AND w.visibility='published'`,
+                 WHERE es.event_id = ? AND es.advancement_status <> 'withdrawn'
+                   AND w.visibility IN ('published','members_only')
+                   AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)`,
           args: [eventId],
         }),
       ]);
@@ -1101,10 +1133,12 @@ export async function commitEditorialWorkbookImportAction(options: {
       const trackIdBySlug = new Map<string, string>();
       for (const t of tracksRes.rows) trackIdBySlug.set(String(t["slug"]), String(t["id"]));
       const subIdByWorkSlug = new Map<string, string>();
-      const subIdByTitle = new Map<string, string>();
-      for (const s of subsRes.rows) {
-        subIdByWorkSlug.set(String(s["work_slug"]), String(s["id"]));
-        subIdByTitle.set(String(s["work_title"]), String(s["id"]));
+      const subIdByTitle = new Map<string, string | null>();
+      for (const sub of subsRes.rows) {
+        const trackId = String(sub["track_id"]);
+        const titleKey = JSON.stringify([trackId, sub["work_title"]]);
+        subIdByWorkSlug.set(JSON.stringify([trackId, sub["work_slug"]]), String(sub["id"]));
+        subIdByTitle.set(titleKey, subIdByTitle.has(titleKey) ? null : String(sub["id"]));
       }
 
       let created = 0;
@@ -1124,7 +1158,8 @@ export async function commitEditorialWorkbookImportAction(options: {
                          is_long_review = ?,
                          version = version + 1,
                          updated_at = ?
-                   WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL`,
+                   WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL
+                     AND ${workbookReviewInScope("reviews")}`,
             args: [
               row.newBodyMarkdown,
               bodyHtml,
@@ -1143,10 +1178,17 @@ export async function commitEditorialWorkbookImportAction(options: {
             skipped += 1;
             continue;
           }
-          const submissionId =
-            (row.workSlug ? subIdByWorkSlug.get(row.workSlug) : undefined) ??
-            subIdByTitle.get(row.workTitle) ??
-            null;
+          const teaRoom =
+            !row.workSlug && (row.workTitle === "" || row.workTitle === EVENT_COPY.tea);
+          const submissionId = teaRoom
+            ? null
+            : row.workSlug
+              ? subIdByWorkSlug.get(JSON.stringify([trackId, row.workSlug]))
+              : subIdByTitle.get(JSON.stringify([trackId, row.workTitle]));
+          if (!teaRoom && !submissionId) {
+            skipped += 1;
+            continue;
+          }
           const dedupHash = createHash("sha256")
             .update(
               `${eventId}:${trackId}:${submissionId ?? "tea"}:${row.judgeDisplayName}:${row.newBodyMarkdown}`,
@@ -1163,7 +1205,7 @@ export async function commitEditorialWorkbookImportAction(options: {
               insertId,
               eventId,
               trackId,
-              submissionId,
+              submissionId ?? null,
               row.judgeDisplayName.trim() || "匿名评委",
               row.newBodyMarkdown,
               bodyHtml,

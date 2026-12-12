@@ -1,3 +1,4 @@
+import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { DeskOverviewClient } from "@/components/desk/DeskOverviewClient";
 import { SITE_COPY } from "@/config/site-copy";
@@ -22,13 +23,15 @@ export default async function DeskPage() {
     hasGrant(handle.client, actor.id, "moderation"),
   ]);
   return (
-    <DeskOverviewClient
-      initialData={data}
-      management={{
-        canManageReading: canManageReadingBooks,
-        canPlanEvents: canPlan,
-        manageAccounts: members || moderation,
-      }}
-    />
+    <DeskNavigation actor={actor}>
+      <DeskOverviewClient
+        initialData={data}
+        management={{
+          canManageReading: canManageReadingBooks,
+          canPlanEvents: canPlan,
+          manageAccounts: members || moderation,
+        }}
+      />
+    </DeskNavigation>
   );
 }
