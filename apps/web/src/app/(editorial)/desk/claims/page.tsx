@@ -12,7 +12,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function DeskClaimsPage() {
+export default async function DeskClaimsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ q?: string | string[] }>;
+}) {
+  const { q } = await searchParams;
   const actor = await requireDeskActor("/desk/claims");
   const handle = await getDatabase();
   const [claims, ownPenNames] = await Promise.all([
@@ -22,10 +27,45 @@ export default async function DeskClaimsPage() {
 
   const workIds = [...new Set(claims.flatMap((claim) => claim.targetWorkIds))];
   const workTitleById: Record<string, string> = {};
+  const ownPenSlugs = ownPenNames.map((pen) => pen.slug);
+  let bylinedWorks: {
+    id: string;
+    title: string;
+    penNames: string;
+    isOwner: boolean;
+    canEdit: boolean;
+  }[] = [];
+  if (ownPenSlugs.length > 0) {
+    const placeholders = ownPenSlugs.map(() => "?").join(", ");
+    const bylined = await handle.client.execute({
+      sql: `SELECT w.id, w.title,
+                   GROUP_CONCAT(a.display_name, '、') AS pen_names,
+                   MAX(CASE WHEN wa.role = 'owner' AND a.claimed_by_user_id = ? THEN 1 ELSE 0 END)
+                     AS is_owner
+              FROM works w
+              JOIN work_authors wa ON wa.work_id = w.id
+              JOIN authors a ON a.id = wa.author_id
+             WHERE a.slug IN (${placeholders})
+             GROUP BY w.id
+             ORDER BY COALESCE(w.content_updated_at, w.created_at) DESC, w.id DESC
+             LIMIT 200`,
+      args: [actor.id, ...ownPenSlugs],
+    });
+    bylinedWorks = bylined.rows.map((row) => {
+      const isOwner = Number(row["is_owner"]) === 1;
+      return {
+        id: typeof row["id"] === "string" ? row["id"] : "",
+        title: typeof row["title"] === "string" ? row["title"] : "",
+        penNames: typeof row["pen_names"] === "string" ? row["pen_names"] : "",
+        isOwner,
+        canEdit: isOwner,
+      };
+    });
+  }
   if (workIds.length > 0) {
     const placeholders = workIds.map(() => "?").join(", ");
     const titles = await handle.client.execute({
-      sql: `SELECT id, title FROM works WHERE id IN (${placeholders})`,
+      sql: `SELECT id, title FROM works WHERE visibility IN ('published','members_only') AND id IN (${placeholders})`,
       args: workIds,
     });
     for (const row of titles.rows) {
@@ -38,9 +78,11 @@ export default async function DeskClaimsPage() {
   return (
     <ClaimsFormClient
       actor={{ role: actor.role, username: actor.username }}
+      initialQuery={typeof q === "string" ? q.slice(0, 200) : ""}
       initialClaims={claims}
       initialOwnPenNames={ownPenNames}
       initialWorkTitlesById={workTitleById}
+      initialBylinedWorks={bylinedWorks}
     />
   );
 }

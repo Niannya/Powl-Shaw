@@ -1,4 +1,5 @@
 "use client";
+import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
 
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D71`, `D72`, `D75`):
@@ -44,6 +45,7 @@ export interface ComposerWorkOption {
 }
 
 export interface ComposerEditingSeed {
+  readonly version: number;
   readonly reviewRef: string;
   readonly workSlug: string | null;
   readonly judgeDisplayName: string;
@@ -101,7 +103,6 @@ export function ReviewComposerPanel({
   workOptions,
   initialWorkSlug,
   mySelfWorkSlugs,
-  ownAuthors,
   pendingCitations,
   onRemoveCitation,
   editingSeed = null,
@@ -122,10 +123,7 @@ export function ReviewComposerPanel({
   const [judgeDisplayName, setJudgeDisplayName] = useState(editingSeed?.judgeDisplayName ?? "");
   const [bodyMarkdown, setBodyMarkdown] = useState(editingSeed?.bodyMarkdown ?? "");
   const [passVote, setPassVote] = useState<ReviewPassVote | null>(editingSeed?.passVote ?? null);
-  const [bindProfile, setBindProfile] = useState(editingSeed?.isBoundJudge ?? false);
-  const [bindAuthorSlug, setBindAuthorSlug] = useState<string>(
-    editingSeed?.boundAuthorSlug ?? ownAuthors[0]?.slug ?? "",
-  );
+  const [asSelf, setAsSelf] = useState(false);
   const [dimensionsOpen, setDimensionsOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [originalPreview, setOriginalPreview] = useState<OriginalPreviewState | null>(null);
@@ -141,7 +139,7 @@ export function ReviewComposerPanel({
   const activeWork = workOptions.find((w) => w.slug === selectedWorkSlug) ?? null;
   const isSelfWork = selectedWorkSlug !== null && mySelfWorkSlugs.includes(selectedWorkSlug);
   const showPassVoteControls =
-    enablePassTicket && !isTeaRoomTrack && selectedWorkSlug !== null && !isSelfWork;
+    !editingSeed && enablePassTicket && !isTeaRoomTrack && selectedWorkSlug !== null && !isSelfWork;
   const netWords = countNetWords(bodyMarkdown);
 
   // Load local draft on target switch (skip when editing an existing server review)
@@ -159,8 +157,7 @@ export function ReviewComposerPanel({
         setJudgeDisplayName(saved.judgeDisplayName);
         setBodyMarkdown(saved.bodyMarkdown);
         setPassVote(saved.passVote);
-        setBindProfile(saved.bindPublicJudgeProfile);
-        if (saved.bindAuthorSlug) setBindAuthorSlug(saved.bindAuthorSlug);
+        setAsSelf(saved.asSelf === true);
         setDraftStatus(p4.composerDraftRestored);
       } else {
         setBodyMarkdown("");
@@ -183,8 +180,9 @@ export function ReviewComposerPanel({
         judgeDisplayName,
         bodyMarkdown,
         passVote,
-        bindPublicJudgeProfile: bindProfile,
-        bindAuthorSlug: bindProfile ? bindAuthorSlug : null,
+        bindPublicJudgeProfile: false,
+        bindAuthorSlug: null,
+        asSelf,
         citations: pendingCitations,
         updatedAt: new Date().toISOString(),
       }).then((ok) => {
@@ -193,8 +191,7 @@ export function ReviewComposerPanel({
     }, 500);
     return () => window.clearTimeout(timer);
   }, [
-    bindAuthorSlug,
-    bindProfile,
+    asSelf,
     bodyMarkdown,
     draftKey,
     editingSeed,
@@ -281,7 +278,7 @@ export function ReviewComposerPanel({
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     if (submitting || cooldownSeconds > 0) return;
-    const trimmedAlias = judgeDisplayName.trim();
+    const trimmedAlias = asSelf ? renewal.asSelf : judgeDisplayName.trim();
     const trimmedBody = bodyMarkdown.trim();
     if (trimmedAlias.length === 0) {
       setNotice({ variant: "error", text: revCopy.freeAliasPlaceholder });
@@ -299,10 +296,12 @@ export function ReviewComposerPanel({
         eventSlug,
         trackSlug,
         workSlug: isTeaRoomTrack ? null : selectedWorkSlug,
-        ...(editingSeed ? { reviewRef: editingSeed.reviewRef } : {}),
+        ...(editingSeed
+          ? { reviewRef: editingSeed.reviewRef, expectedVersion: editingSeed.version }
+          : {}),
         judgeDisplayName: trimmedAlias,
-        bindPublicJudgeProfile: bindProfile && ownAuthors.length > 0,
-        bindAuthorSlug: bindProfile && ownAuthors.length > 0 ? bindAuthorSlug : null,
+        bindPublicJudgeProfile: false,
+        asSelf,
         bodyMarkdown: trimmedBody,
         passVote: showPassVoteControls ? passVote : null,
         citations: pendingCitations.map((c) => ({
@@ -379,7 +378,11 @@ export function ReviewComposerPanel({
               }`}
             >
               <Icon name="columns-2" size={14} />
-              <span>{compareOpen ? "[ 收起原文 ]" : "[ 对照原文 ]"}</span>
+              <span>
+                {compareOpen
+                  ? `[ ${p4.composerOriginalToggleOpen} ]`
+                  : `[ ${revCopy.compareOriginalAction} ]`}
+              </span>
             </button>
           ) : null}
 
@@ -409,7 +412,7 @@ export function ReviewComposerPanel({
           {/* Target Work & Free Alias Row */}
           <div className="grid grid-cols-1 gap-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4 sm:grid-cols-2">
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)] sm:col-span-2">
-              评议篇目与署名
+              {p4.composerTargetHeading}
             </p>
             {!isTeaRoomTrack && workOptions.length > 0 ? (
               <HairlineSelect
@@ -443,7 +446,8 @@ export function ReviewComposerPanel({
               <div className="min-w-0 flex-1">
                 <HairlineInput
                   label={p4.freeAliasBadge}
-                  value={judgeDisplayName}
+                  disabled={asSelf || Boolean(editingSeed)}
+                  value={asSelf ? renewal.asSelf : judgeDisplayName}
                   maxLength={REVIEW_DISPLAY_NAME_MAX_LENGTH}
                   onChange={(e) => setJudgeDisplayName(e.target.value)}
                   placeholder={revCopy.freeAliasPlaceholder}
@@ -452,20 +456,35 @@ export function ReviewComposerPanel({
               </div>
               <button
                 type="button"
+                disabled={asSelf || Boolean(editingSeed)}
                 onClick={handleSwapAlias}
                 className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
               >
                 <Icon name="shuffle" size={13} />
-                <span>[换名]</span>
+                <span>[{p4.composerSwapAliasLabel}]</span>
               </button>
             </div>
           </div>
 
+          {editingSeed ? (
+            <p>{renewal.locked}</p>
+          ) : (
+            <label className="inline-flex min-h-[44px] cursor-pointer flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={asSelf}
+                onChange={(e) => setAsSelf(e.target.checked)}
+                className="size-4 accent-[var(--ink-primary)]"
+              />
+              {renewal.asSelf}
+              <span className="text-[var(--ink-secondary)]">{renewal.selfHint}</span>
+            </label>
+          )}
           {/* Optional Pass Vote Row (Silently hidden when `isSelfWork === true`, D09/R1) */}
           {showPassVoteControls ? (
             <div className="flex flex-wrap items-center gap-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
               <p className="m-0 w-full font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
-                评审投票（可选）
+                {p4.composerPassVoteHeading}
               </p>
               {(
                 [
@@ -526,32 +545,32 @@ export function ReviewComposerPanel({
           <div className="flex flex-col gap-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2">
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
-                评议正文
+                {p4.composerBodyShortLabel}
               </span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
-                  aria-label="加粗"
-                  title="加粗"
-                  onClick={() => applyMarkdown("**", "**", "加粗文字")}
+                  aria-label={p4.composerMarkdownBoldLabel}
+                  title={p4.composerMarkdownBoldLabel}
+                  onClick={() => applyMarkdown("**", "**", p4.composerMarkdownBoldSample)}
                   className="inline-flex min-h-[34px] min-w-[34px] cursor-pointer items-center justify-center border border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                 >
                   <Icon name="bold" size={14} />
                 </button>
                 <button
                   type="button"
-                  aria-label="斜体"
-                  title="斜体"
-                  onClick={() => applyMarkdown("*", "*", "斜体文字")}
+                  aria-label={p4.composerMarkdownItalicLabel}
+                  title={p4.composerMarkdownItalicLabel}
+                  onClick={() => applyMarkdown("*", "*", p4.composerMarkdownItalicSample)}
                   className="inline-flex min-h-[34px] min-w-[34px] cursor-pointer items-center justify-center border border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                 >
                   <Icon name="italic" size={14} />
                 </button>
                 <button
                   type="button"
-                  aria-label="引用"
-                  title="引用"
-                  onClick={() => applyMarkdown("> ", "", "引述段落")}
+                  aria-label={p4.composerMarkdownQuoteLabel}
+                  title={p4.composerMarkdownQuoteLabel}
+                  onClick={() => applyMarkdown("> ", "", p4.composerMarkdownQuoteSample)}
                   className="inline-flex min-h-[34px] min-w-[34px] cursor-pointer items-center justify-center border border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                 >
                   <Icon name="quote" size={14} />
@@ -560,7 +579,7 @@ export function ReviewComposerPanel({
             </div>
             <HairlineTextarea
               id="review-body-textarea"
-              label="正文"
+              label={p4.composerBodyFieldLabel}
               rows={7}
               value={bodyMarkdown}
               onChange={(e) => setBodyMarkdown(e.target.value)}
@@ -594,38 +613,6 @@ export function ReviewComposerPanel({
               </p>
             ) : null}
           </div>
-
-          {/* Optional Explicit Public Judge Profile Binding (Off by Default, `D72`) */}
-          {ownAuthors.length > 0 ? (
-            <div className="flex flex-col gap-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
-              <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
-                公开署名关联（可选）
-              </p>
-              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                <input
-                  type="checkbox"
-                  checked={bindProfile}
-                  onChange={(e) => setBindProfile(e.target.checked)}
-                  className="accent-[var(--accent-vermilion)]"
-                />
-                <span>{revCopy.bindProfileOption}</span>
-              </label>
-
-              {bindProfile ? (
-                <HairlineSelect
-                  label={p4.composerBindAuthorLabel}
-                  value={bindAuthorSlug}
-                  onChange={(e) => setBindAuthorSlug(e.target.value)}
-                >
-                  {ownAuthors.map((a) => (
-                    <option key={a.slug} value={a.slug}>
-                      {a.displayName}
-                    </option>
-                  ))}
-                </HairlineSelect>
-              ) : null}
-            </div>
-          ) : null}
 
           {cooldownSeconds > 0 ? (
             <StatusNotice variant="error">{formatRetryAfterMessage(cooldownSeconds)}</StatusNotice>
@@ -688,7 +675,7 @@ export function ReviewComposerPanel({
                       {currentOriginalPreview.wordCount.toLocaleString("en-US")}
                     </span>
                     <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                      字
+                      {p4.composerWordUnit}
                     </span>
                   </p>
                 ) : null}

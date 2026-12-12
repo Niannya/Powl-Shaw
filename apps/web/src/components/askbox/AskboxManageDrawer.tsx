@@ -22,6 +22,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { Avatar } from "@/components/primitives/Avatar";
 import type { AskboxInboxItem } from "@/server/askbox/queries";
 
 export interface AskboxManageAuthorOption {
@@ -481,6 +482,12 @@ export function AskboxManageDrawer({
                             aria-label={`${senderLabel} ${item.createdAt.slice(0, 10)}`}
                             className="h-4 w-4 shrink-0 cursor-pointer accent-[var(--ink-primary)]"
                           />
+                          {item.publicProfile && !item.isAnonymous ? (
+                            <Avatar
+                              nickname={item.publicProfile.nickname}
+                              avatarUrl={item.publicProfile.avatarUrl}
+                            />
+                          ) : null}
                           <span className="truncate">{senderLabel}</span>
                         </label>
                         <time

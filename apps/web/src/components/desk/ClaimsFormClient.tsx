@@ -13,11 +13,18 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
-import { searchClaimableWorksAction } from "@/app/(editorial)/desk/claims/actions";
-import type { ClaimableWork, OwnPenName, OwnPenNameClaim } from "@/server/auth/claims";
+import { STUDIO_COPY } from "@/config/studio-copy";
+import {
+  searchClaimableWorksAction,
+  type ClaimPickerWork as ClaimableWork,
+} from "@/app/(editorial)/desk/claims/actions";
+import type { OwnPenName, OwnPenNameClaim } from "@/server/auth/claims";
 import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
 
+const COPY = STUDIO_COPY.claims;
+
 export interface ClaimsFormClientProps {
+  readonly initialQuery: string;
   readonly actor: {
     readonly role: "member" | "curator" | "admin";
     readonly username: string;
@@ -25,6 +32,13 @@ export interface ClaimsFormClientProps {
   readonly initialClaims: readonly OwnPenNameClaim[];
   readonly initialOwnPenNames: readonly OwnPenName[];
   readonly initialWorkTitlesById: Readonly<Record<string, string>>;
+  readonly initialBylinedWorks: readonly {
+    readonly id: string;
+    readonly title: string;
+    readonly penNames: string;
+    readonly isOwner: boolean;
+    readonly canEdit: boolean;
+  }[];
 }
 
 function claimStatusLabel(status: OwnPenNameClaim["status"]): string {
@@ -70,14 +84,18 @@ function mapSubmitClaimError(
 
 function workMeta(work: ClaimableWork): string {
   const year = work.createdAt.slice(0, 4);
-  return [work.eventTitle, year].filter((part): part is string => Boolean(part)).join(" · ");
+  return [work.intake ? COPY.received : null, work.byline, work.eventTitle, year]
+    .filter((part): part is string => Boolean(part))
+    .join(" · ");
 }
 
 export function ClaimsFormClient({
   actor,
+  initialQuery,
   initialClaims,
   initialOwnPenNames,
   initialWorkTitlesById,
+  initialBylinedWorks,
 }: Readonly<ClaimsFormClientProps>) {
   const router = useRouter();
 
@@ -86,7 +104,7 @@ export function ClaimsFormClient({
     ...initialWorkTitlesById,
   });
 
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [searchResults, setSearchResults] = useState<readonly ClaimableWork[]>([]);
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
@@ -105,8 +123,8 @@ export function ClaimsFormClient({
   const [submitSuccess, setSubmitSuccess] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
 
-  const selectedSlugSet = useMemo(
-    () => new Set(selectedWorks.map((work) => work.workSlug)),
+  const selectedIdSet = useMemo(
+    () => new Set(selectedWorks.map((work) => work.workId)),
     [selectedWorks],
   );
 
@@ -161,10 +179,14 @@ export function ClaimsFormClient({
   const toggleWork = (work: ClaimableWork) => {
     setSubmitSuccess(null);
     setSubmitError(null);
-    setSelectedWorks((prev) => {
-      const exists = prev.some((item) => item.workSlug === work.workSlug);
-      return exists ? prev.filter((item) => item.workSlug !== work.workSlug) : [...prev, work];
-    });
+    if (selectedIdSet.has(work.workId)) {
+      setSelectedWorks((prev) => prev.filter((item) => item.workId !== work.workId));
+    } else if (selectedWorks.length && (work.intake || selectedWorks.some((item) => item.intake))) {
+      setSearchError(COPY.onlyOne);
+    } else {
+      setSelectedWorks((prev) => [...prev, work]);
+    }
+    if (selectedIdSet.has(work.workId)) setSearchError(null);
   };
 
   const refreshOwnClaims = async () => {
@@ -200,7 +222,7 @@ export function ClaimsFormClient({
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
-          targetWorkSlugs: selectedWorks.map((work) => work.workSlug),
+          targetWorkIds: selectedWorks.map((work) => work.workId),
           preferredPenName,
           proofNote: proofNote.trim(),
         }),
@@ -238,7 +260,7 @@ export function ClaimsFormClient({
       activeSection="claims"
       role={actor.role}
       username={actor.username}
-      title="历史作品认领"
+      title={COPY.title}
     >
       <div className="space-y-5">
         <section
@@ -254,10 +276,10 @@ export function ClaimsFormClient({
                 <span className="inline-flex h-6 w-6 items-center justify-center border border-[var(--border-control)] font-[family-name:var(--font-mono)] text-[12px]">
                   1
                 </span>
-                搜索并勾选你的历史作品
+                {COPY.select}
               </h2>
               <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
-                按作品标题或活动名称搜索。先选作品，再决定这些作品归到哪个笔名下。
+                {COPY.instructions}
               </p>
             </div>
             <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
@@ -270,8 +292,8 @@ export function ClaimsFormClient({
             className="flex flex-col gap-3 sm:flex-row sm:items-end"
           >
             <HairlineInput
-              label="搜索历史作品"
-              placeholder="输入作品标题或活动名称"
+              label={COPY.search}
+              placeholder={COPY.placeholder}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               containerClassName="flex-1"
@@ -293,7 +315,7 @@ export function ClaimsFormClient({
                     <button
                       type="button"
                       onClick={() => toggleWork(work)}
-                      className="inline-flex min-h-[38px] ps-tap-44 cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)]"
+                      className="ps-tap-44 inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--ink-primary)]"
                     >
                       <span>《{work.workTitle}》</span>
                       <Icon name="x" size={12} />
@@ -318,14 +340,19 @@ export function ClaimsFormClient({
             ) : (
               <ul className="m-0 mt-4 grid list-none grid-cols-1 gap-2.5 p-0 sm:grid-cols-2">
                 {searchResults.map((work) => {
-                  const selected = selectedSlugSet.has(work.workSlug);
+                  const selected = selectedIdSet.has(work.workId);
+                  const pending = claims.some(
+                    (claim) =>
+                      claim.status === "pending" && claim.targetWorkIds.includes(work.workId),
+                  );
                   return (
                     <li key={work.workSlug}>
                       <button
                         type="button"
+                        disabled={pending}
                         aria-pressed={selected}
                         onClick={() => toggleWork(work)}
-                        className={`flex min-h-[64px] w-full cursor-pointer items-start gap-3 border p-3 text-left transition-colors duration-[120ms] ${
+                        className={`ps-tap-44 flex min-h-[64px] w-full cursor-pointer items-start gap-3 border p-3 text-left transition-colors duration-[120ms] ${
                           selected
                             ? "border-[var(--ink-primary)] bg-[var(--bg-panel)] shadow-[var(--shadow-sheet-subtle)]"
                             : "border-[var(--border-hair)] bg-[var(--bg-panel)] hover:border-[var(--border-control)]"
@@ -339,10 +366,17 @@ export function ClaimsFormClient({
                             《{work.workTitle}》
                           </span>
                           <span className="mt-1 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {workMeta(work) || "历史作品"}
+                            {workMeta(work) || "历史作品"} {pending ? COPY.pending : null}
                           </span>
                         </span>
                       </button>
+                      <Link
+                        target="_blank"
+                        className="ps-tap-44 inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12px] font-medium underline underline-offset-4"
+                        href={`/works/${encodeURIComponent(work.workSlug)}`}
+                      >
+                        {COPY.read} · {work.workSlug}
+                      </Link>
                     </li>
                   );
                 })}
@@ -388,7 +422,7 @@ export function ClaimsFormClient({
                           setPenMode("existing");
                           setSelectedPenSlug(pen.slug);
                         }}
-                        className={`inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-b-2 px-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium ${
+                        className={`ps-tap-44 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-b-2 px-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium ${
                           active
                             ? "border-[var(--accent-vermilion-ink)] text-[var(--accent-vermilion-ink)]"
                             : "border-transparent text-[var(--ink-primary)] hover:border-[var(--border-control)]"
@@ -402,7 +436,7 @@ export function ClaimsFormClient({
                     type="button"
                     aria-pressed={penMode === "new"}
                     onClick={() => setPenMode("new")}
-                    className={`inline-flex min-h-[44px] cursor-pointer items-center gap-2 border-b-2 px-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium ${
+                    className={`ps-tap-44 inline-flex min-h-[44px] cursor-pointer items-center gap-2 border-b-2 px-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium ${
                       penMode === "new"
                         ? "border-[var(--accent-vermilion-ink)] text-[var(--accent-vermilion-ink)]"
                         : "border-transparent text-[var(--ink-primary)] hover:border-[var(--border-control)]"
@@ -422,8 +456,8 @@ export function ClaimsFormClient({
             <div className={penMode === "new" ? "block" : "opacity-80"}>
               <HairlineInput
                 label="新笔名"
-                hint="可自由填写，最多 64 个字符。"
-                maxLength={64}
+                hint={STUDIO_COPY.penHint}
+                maxLength={24}
                 value={newPenName}
                 placeholder="例如：夜航船"
                 onFocus={() => setPenMode("new")}
@@ -441,6 +475,60 @@ export function ClaimsFormClient({
               </span>
             </p>
           </div>
+        </section>
+
+        <section
+          aria-labelledby="claims-bylined-heading"
+          className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)]"
+        >
+          <div className="mb-4 border-b border-[var(--border-hair)] pb-2.5">
+            <h2
+              id="claims-bylined-heading"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
+            >
+              {P2_UI_COPY.desk.claimsBylinedHeading}
+            </h2>
+            <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
+              {P2_UI_COPY.desk.claimsBylinedHint}
+            </p>
+          </div>
+
+          {initialBylinedWorks.length === 0 ? (
+            <p className="m-0 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-3 py-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+              {P2_UI_COPY.desk.claimsBylinedEmpty}
+            </p>
+          ) : (
+            <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0 sm:grid-cols-2">
+              {initialBylinedWorks.map((work) => (
+                <li
+                  key={work.id}
+                  className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3"
+                >
+                  <div className="min-w-0">
+                    <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.45] text-[var(--ink-primary)]">
+                      《{work.title}》
+                    </p>
+                    <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      {work.penNames || P2_UI_COPY.desk.claimsBylinedPenFallback}
+                    </p>
+                  </div>
+                  {work.canEdit ? (
+                    <Link
+                      href={`/desk/editor/${work.id}${work.isOwner ? "?byline=1#studio-byline" : ""}`}
+                      className="ps-tap-44 inline-flex min-h-[44px] items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
+                    >
+                      {work.isOwner ? P2_UI_COPY.desk.claimsBylinedEditAction : "编辑作品"}
+                      <Icon name="arrow-up-right" size={12} />
+                    </Link>
+                  ) : (
+                    <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      {P2_UI_COPY.desk.claimsBylinedOwnerOnly}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section

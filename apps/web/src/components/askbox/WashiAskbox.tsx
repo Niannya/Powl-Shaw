@@ -10,6 +10,8 @@
 
 import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
+import type { PublicAccountBadgeDto } from "@powlshaw/contracts";
 import { ASKBOX_MAX_QUESTION_LENGTH, type AskboxItemDto } from "@powlshaw/contracts";
 import {
   loadViewerAskboxContextAction,
@@ -42,7 +44,10 @@ export interface WashiAskboxProps {
   readonly workOptions?: readonly WashiAskboxWorkOption[];
   readonly askboxEnabled?: boolean;
   readonly askboxAllowAnonymous?: boolean;
-  readonly publicItems: readonly (AskboxItemDto & { readonly answeredAt?: string | null })[];
+  readonly publicItems: readonly (AskboxItemDto & {
+    readonly publicProfile?: PublicAccountBadgeDto;
+    readonly answeredAt?: string | null;
+  })[];
   readonly initialComposeOpen?: boolean;
   /** Optional owner trigger to open the Tier-B Askbox Management Drawer. */
   readonly onOpenManageDrawer?: (() => void) | undefined;
@@ -374,7 +379,13 @@ export function WashiAskbox({
                     {item.questionText}
                   </p>
                   <p className="m-0 mt-1 flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                    <span>— {item.senderDisplayName ?? reviewCopy.askboxAnonymousDisplayName}</span>
+                    <span>
+                      —{" "}
+                      <PublicSignature
+                        name={item.senderDisplayName ?? reviewCopy.askboxAnonymousDisplayName}
+                        publicProfile={item.publicProfile}
+                      />
+                    </span>
                     {item.answeredAt ? (
                       <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
                         {item.answeredAt.slice(0, 10)}

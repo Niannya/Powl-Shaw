@@ -10,6 +10,7 @@ import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { AdminCopyClient } from "@/components/desk/AdminCopyClient";
 import { P3_UI_COPY, PROLOGUE_CURATED_EPIGRAPH_POOL } from "@/config/site-copy";
 import { STATIC_PROLOGUE_AUDIO_PATH } from "@/lib/ui/prologue-audio-manifest.generated";
+import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 
 export const instant = false;
@@ -49,7 +50,7 @@ function sanitizeCopyOverrides(raw: unknown): CopyOverridesMap {
 
 export default async function DeskAdminCopyPage() {
   const actor = await requireDeskActor("/desk/admin/copy");
-  if (actor.role !== "admin" && actor.role !== "curator") {
+  if (!(await hasGrant((await getDatabase()).client, actor.id, "content"))) {
     redirect("/home");
   }
 

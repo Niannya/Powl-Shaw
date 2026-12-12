@@ -37,6 +37,8 @@ import {
   type WorkTypographyConfigDto,
   type WorkVisibility,
 } from "@powlshaw/contracts";
+import { STUDIO_COPY as COPY } from "@/config/studio-copy";
+import { StudioPublicationFields, type PublicationSettings } from "./StudioPublicationFields";
 import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
@@ -106,9 +108,14 @@ function readOfflineSnapshot(): boolean {
 
 export interface WorkStudioEditorProps {
   initialData: StudioInitialData;
+  /** Opened from pen-name management via `?byline=1`: reveal the byline controls. */
+  initialBylineFocus?: boolean;
 }
 
-export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps>) {
+export function WorkStudioEditor({
+  initialData,
+  initialBylineFocus = false,
+}: Readonly<WorkStudioEditorProps>) {
   const router = useRouter();
   const existing = initialData.existingWork;
   const editorCopy = SITE_COPY.desk.editor;
@@ -147,18 +154,30 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
   const [colorSchemePolicy, setColorSchemePolicy] = useState<
     "follow_site" | "light_only" | "custom_only"
   >(existing?.colorSchemePolicy ?? "follow_site");
-  const [visibility, setVisibility] = useState<WorkVisibility>(existing?.visibility ?? "draft");
+  const [visibility, setVisibility] = useState<WorkVisibility>(
+    existing?.visibility === "draft" ? "published" : (existing?.visibility ?? "published"),
+  );
   const [allowRobotsIndex, setAllowRobotsIndex] = useState<boolean>(
     existing?.allowRobotsIndex ?? false,
   );
-  const [authorSlugs, setAuthorSlugs] = useState<string[]>(() => {
-    if (existing && existing.authorSlugs.length > 0) return [...existing.authorSlugs];
-    const firstOwn = initialData.ownAuthors[0]?.slug;
-    return firstOwn ? [firstOwn] : [];
+  const isOwner = existing?.isOwner ?? true;
+  const fixedCredits =
+    !isOwner || existing?.hiddenCredits === true || existing?.visibility === "submitted_sealed";
+  const [folioListed, setFolioListed] = useState(existing?.folioListed ?? true);
+  const [folioStatus, setFolioStatus] = useState<"completed" | "serializing" | "wip">(
+    existing?.folioStatus ?? "completed",
+  );
+  const [settings, setSettings] = useState<PublicationSettings>(() => {
+    const names =
+      existing?.authorSlugs.flatMap((slug) =>
+        initialData.ownAuthors.filter((a) => a.slug === slug).map((a) => a.displayName),
+      ) ?? [];
+    return {
+      names: names.length ? names : [initialData.ownAuthors[0]?.displayName ?? ""],
+      submissions: [],
+      withdrawEventSlugs: [],
+    };
   });
-  const [coauthorDraft, setCoauthorDraft] = useState("");
-  const [eventSlug, setEventSlug] = useState<string>(existing?.eventSlug ?? "");
-  const [trackSlug, setTrackSlug] = useState<string>(existing?.trackSlug ?? "");
   const [changeNote, setChangeNote] = useState<string>("");
   const [isMilestone, setIsMilestone] = useState<boolean>(false);
   const [canSelfWithdraw, setCanSelfWithdraw] = useState<boolean>(
@@ -183,7 +202,20 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
   const [drawerOpenDesktop, setDrawerOpenDesktop] = useState<boolean>(true);
   const [drawerOpenMobile, setDrawerOpenMobile] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<StudioDrawerTab>("skins");
-  const [metaExpanded, setMetaExpanded] = useState<boolean>(false);
+  const [metaExpanded, setMetaExpanded] = useState<boolean>(
+    initialBylineFocus || !existing || existing.visibility === "draft",
+  );
+
+  // Entry from pen-name management lands directly on the byline controls even
+  // when the metadata drawer is collapsed by default. The server page reads
+  // `?byline=1` and seeds the open state, so no state is set from this effect.
+  useEffect(() => {
+    if (!initialBylineFocus) return;
+    const timer = window.setTimeout(() => {
+      document.getElementById("studio-byline")?.scrollIntoView({ block: "start" });
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [initialBylineFocus]);
 
   const [slashMenuOpen, setSlashMenuOpen] = useState<boolean>(false);
   const [slashIndex, setSlashIndex] = useState<number>(0);
@@ -211,7 +243,22 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dirtyRef = useRef<boolean>(false);
-  const idbKey = `${workId ?? "new"}:${activeChapterId ?? "root"}`;
+  const idbKey = `${initialData.actor.id}:${workId ?? "new"}:${activeChapterId ?? "root"}`;
+  const localSnapshot = useCallback(
+    (docJson: string | null): LocalStudioDraftRecord & { settings: PublicationSettings } => ({
+      key: idbKey,
+      title,
+      subtitleHook,
+      motifTag,
+      contentHtml,
+      contentDocJson: docJson,
+      rawCustomCss,
+      sidenotesJson: JSON.stringify(sidenotes),
+      updatedAt: new Date().toISOString(),
+      settings,
+    }),
+    [idbKey, title, subtitleHook, motifTag, contentHtml, rawCustomCss, sidenotes, settings],
+  );
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -300,6 +347,21 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
     void loadLocalStudioDraft(idbKey).then((rec) => {
       if (!active || !rec) return;
       const serverStamp = initialDraftForRoot?.updatedAt ?? "";
+      const saved = (rec as LocalStudioDraftRecord & { settings?: PublicationSettings }).settings;
+      if (saved && !fixedCredits) {
+        setSettings({
+          ...saved,
+          submissions: saved.submissions.filter(
+            (s) =>
+              initialData.events.some(
+                (event) =>
+                  event.slug === s.eventSlug &&
+                  event.tracks.some((track) => track.slug === s.trackSlug),
+              ) && !existing?.submissions.some((active) => active.eventSlug === s.eventSlug),
+          ),
+          withdrawEventSlugs: [],
+        });
+      }
       if (
         rec.contentHtml &&
         rec.contentHtml !== contentHtml &&
@@ -351,17 +413,7 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
     if (!dirtyRef.current) return;
     const localTimer = window.setTimeout(() => {
       const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
-      void saveLocalStudioDraft({
-        key: idbKey,
-        title,
-        subtitleHook,
-        motifTag,
-        contentHtml,
-        contentDocJson: docJson,
-        rawCustomCss,
-        sidenotesJson: JSON.stringify(sidenotes),
-        updatedAt: new Date().toISOString(),
-      });
+      void saveLocalStudioDraft(localSnapshot(docJson));
     }, 1200);
 
     const serverTimer = window.setTimeout(() => {
@@ -403,6 +455,7 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
     };
   }, [
     idbKey,
+    localSnapshot,
     workId,
     activeChapterId,
     version,
@@ -680,18 +733,7 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
 
   const handleSaveDraftManual = async () => {
     const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
-    await saveLocalStudioDraft({
-      key: idbKey,
-      title,
-      subtitleHook,
-      motifTag,
-      contentHtml,
-      contentDocJson: docJson,
-      rawCustomCss,
-      sidenotesJson: JSON.stringify(sidenotes),
-      updatedAt: new Date().toISOString(),
-    });
-
+    await saveLocalStudioDraft(localSnapshot(docJson));
     if (!workId) {
       // Create initial draft row on server via publish(visibility: "draft")
       await handlePublish("draft");
@@ -732,12 +774,15 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
 
   const handlePublish = async (overrideVisibility?: WorkVisibility) => {
     const targetVisibility = overrideVisibility ?? visibility;
+    const draft = targetVisibility === "draft";
     if (!title.trim()) {
-      setFeedback({ variant: "error", text: "请先填写作品标题后再保存或发布。" });
+      setFeedback({ variant: "error", text: COPY.titleRequired });
       return;
     }
-    if (authorSlugs.length === 0) {
-      setFeedback({ variant: "error", text: "请至少选择一个署名笔名。" });
+    const names = settings.names.map((name) => name.trim()).filter(Boolean);
+    if (!draft && !fixedCredits && (!names.length || names.length !== new Set(names).size)) {
+      setMetaExpanded(true);
+      setFeedback({ variant: "error", text: names.length ? COPY.duplicates : COPY.penRequired });
       return;
     }
 
@@ -762,9 +807,18 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
         colorSchemePolicy,
         visibility: targetVisibility,
         allowRobotsIndex,
-        authorSlugs,
-        eventSlug: eventSlug || null,
-        trackSlug: eventSlug && trackSlug ? trackSlug : null,
+        ...(fixedCredits
+          ? { authorSlugs: existing?.authorSlugs ?? [] }
+          : {
+              bylines: draft ? [] : names.map((penName) => ({ penName })),
+              ...(!draft
+                ? {
+                    submissions: settings.submissions,
+                    withdrawEventSlugs: settings.withdrawEventSlugs,
+                  }
+                : {}),
+            }),
+        ...(isOwner ? { folioListed, folioStatus } : {}),
         isMilestone,
         changeNote: changeNote.trim(),
       };
@@ -783,9 +837,10 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
         visibility?: WorkVisibility;
         cssWarnings?: CssSandboxWarningDto[];
         error?: string;
+        currentVersion?: number;
       };
 
-      if (res.status === 409) {
+      if (body.error === "version_conflict") {
         setSaveState("conflict");
         setFeedback({ variant: "error", text: SITE_COPY.errors.versionConflict });
         return;
@@ -802,7 +857,11 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
         return;
       }
       if (!res.ok || !body.ok) {
-        setFeedback({ variant: "error", text: "发布未能完成，请稍后重试。" });
+        setMetaExpanded(true);
+        setFeedback({
+          variant: "error",
+          text: COPY.errors[body.error ?? ""] ?? COPY.errors["fallback"]!,
+        });
         return;
       }
 
@@ -815,8 +874,8 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
       setWorkId(nextId ?? null);
       setSlug(nextSlug);
       setVersion(nextVersion);
-      setVisibility(nextVis);
-      if (nextVis === "published" || nextVis === "submitted_sealed") {
+      if (nextVis !== "draft") setVisibility(nextVis);
+      if (nextVis === "published" || nextVis === "members_only" || nextVis === "submitted_sealed") {
         setSlugLocked(true);
       }
       if (body.cssWarnings) {
@@ -824,12 +883,20 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
       }
       setChangeNote("");
       setIsMilestone(false);
-      await clearLocalStudioDraft(idbKey);
+      if (draft && nextId) {
+        const nextKey = `${initialData.actor.id}:${nextId}:${activeChapterId ?? "root"}`;
+        await saveLocalStudioDraft({ ...localSnapshot(docJson), key: nextKey });
+        if (nextKey !== idbKey) await clearLocalStudioDraft(idbKey);
+      } else {
+        await clearLocalStudioDraft(idbKey);
+        setSettings((current) => ({ ...current, submissions: [], withdrawEventSlugs: [] }));
+      }
 
       setFeedback({
         variant: "success",
-        text:
-          nextVis === "submitted_sealed"
+        text: draft
+          ? editorCopy.autosaveSavedHint
+          : nextVis === "submitted_sealed"
             ? studioCopy.publishSealedNotice
             : studioCopy.publishSuccessTemplate.replace("{version}", String(nextVersion)),
       });
@@ -857,7 +924,7 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
       return;
     }
     const body = (await res.json()) as { version?: number };
-    setVisibility("draft");
+    setVisibility("published");
     setCanSelfWithdraw(false);
     if (body.version) setVersion(body.version);
     setFeedback({ variant: "success", text: deskCopy.withdrawSuccessNotice });
@@ -921,11 +988,6 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
   };
 
   const wordCount = useMemo(() => countNetWords(contentHtml), [contentHtml]);
-  const selectedEventObj = useMemo(
-    () => initialData.events.find((ev) => ev.slug === eventSlug) ?? null,
-    [initialData.events, eventSlug],
-  );
-
   const previewCanvasStyle = {
     "--ws-display-font": FONT_CSS_MAP[typography.displayFont],
     "--ws-body-font": FONT_CSS_MAP[typography.bodyFont],
@@ -933,6 +995,7 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
   } as CSSProperties;
 
   const drawerProps = {
+    isOwner,
     activeTab: drawerTab,
     onTabChange: setDrawerTab,
     layoutPreset,
@@ -1125,7 +1188,9 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
           <StatusNotice variant={feedback.variant}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>{feedback.text}</span>
-              {slug && (visibility === "published" || visibility === "members_only") ? (
+              {slugLocked &&
+              slug &&
+              (visibility === "published" || visibility === "members_only") ? (
                 <Link
                   href={`/works/${encodeURIComponent(slug)}`}
                   className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] underline"
@@ -1287,9 +1352,13 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
                     <HairlineSelect
                       label={studioCopy.visibilityLabel}
                       value={visibility}
+                      disabled={!isOwner || visibility === "submitted_sealed"}
                       onChange={(e) => setVisibility(e.target.value as WorkVisibility)}
                     >
-                      {WORK_VISIBILITIES.map((vis) => (
+                      {WORK_VISIBILITIES.filter(
+                        (vis) =>
+                          vis === "published" || vis === "members_only" || vis === visibility,
+                      ).map((vis) => (
                         <option key={vis} value={vis}>
                           {vis === "draft"
                             ? deskCopy.visibilityDraft
@@ -1334,95 +1403,44 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
                   <HairlineSelect
                     label="作品结构模式"
                     value={structureMode}
+                    disabled={!isOwner}
                     onChange={(e) => setStructureMode(e.target.value as "single" | "multi_chapter")}
                   >
                     <option value="single">{editorCopy.structureSingle}</option>
                     <option value="multi_chapter">{editorCopy.structureMultiChapter}</option>
                   </HairlineSelect>
 
-                  {/* Author / Coauthor Selection */}
-                  <div className="flex flex-col gap-2 sm:col-span-2">
-                    <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      {studioCopy.bylineLabel}
-                    </span>
-                    <div className="flex flex-wrap items-center gap-2">
-                      {initialData.ownAuthors.map((au) => {
-                        const checked = authorSlugs.includes(au.slug);
-                        return (
-                          <button
-                            key={au.id}
-                            type="button"
-                            aria-pressed={checked}
-                            onClick={() => {
-                              setAuthorSlugs((prev) =>
-                                prev.includes(au.slug)
-                                  ? prev.filter((s) => s !== au.slug)
-                                  : [...prev, au.slug],
-                              );
-                            }}
-                            className={`inline-flex min-h-[38px] cursor-pointer items-center gap-1.5 border px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] ${
-                              checked
-                                ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                                : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                            }`}
-                          >
-                            <span>{au.displayName}</span>
-                          </button>
-                        );
-                      })}
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="text"
-                          value={coauthorDraft}
-                          onChange={(e) => setCoauthorDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              const clean = coauthorDraft.trim().toLowerCase();
-                              if (clean && !authorSlugs.includes(clean)) {
-                                setAuthorSlugs((prev) => [...prev, clean]);
-                              }
-                              setCoauthorDraft("");
-                            }
-                          }}
-                          placeholder={studioCopy.coauthorInputPlaceholder}
-                          className="min-h-[38px] w-[190px] border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
-                        />
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Event & Track Attach (supports 'literary' unclassified track) */}
-                  <HairlineSelect
-                    label={studioCopy.eventAttachLabel}
-                    value={eventSlug}
-                    onChange={(e) => {
-                      const nextEv = e.target.value;
-                      setEventSlug(nextEv);
-                      const ev = initialData.events.find((item) => item.slug === nextEv);
-                      setTrackSlug(ev?.tracks[0]?.slug ?? "");
+                  <StudioPublicationFields
+                    initialData={initialData}
+                    value={settings}
+                    onChange={(next) => {
+                      dirtyRef.current = true;
+                      setSettings(next);
                     }}
-                  >
-                    <option value="">{studioCopy.eventNoneOption}</option>
-                    {initialData.events.map((ev) => (
-                      <option key={ev.slug} value={ev.slug}>
-                        {ev.title}
-                      </option>
-                    ))}
-                  </HairlineSelect>
-
-                  {selectedEventObj && selectedEventObj.tracks.length > 0 ? (
-                    <HairlineSelect
-                      label={studioCopy.trackLabel}
-                      value={trackSlug}
-                      onChange={(e) => setTrackSlug(e.target.value)}
-                    >
-                      {selectedEventObj.tracks.map((tr) => (
-                        <option key={tr.slug} value={tr.slug}>
-                          {tr.name}
-                        </option>
-                      ))}
-                    </HairlineSelect>
+                  />
+                  {isOwner ? (
+                    <>
+                      <label className="flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                        <input
+                          type="checkbox"
+                          checked={folioListed}
+                          onChange={(e) => setFolioListed(e.target.checked)}
+                          className="h-4 w-4 accent-[var(--accent-vermilion)]"
+                        />
+                        <span>{studioCopy.folioListedLabel}</span>
+                      </label>
+                      <HairlineSelect
+                        label={studioCopy.folioStatusLabel}
+                        value={folioStatus}
+                        onChange={(e) =>
+                          setFolioStatus(e.target.value as "completed" | "serializing" | "wip")
+                        }
+                      >
+                        <option value="completed">{studioCopy.folioStatusCompleted}</option>
+                        <option value="serializing">{studioCopy.folioStatusSerializing}</option>
+                        <option value="wip">{studioCopy.folioStatusWip}</option>
+                      </HairlineSelect>
+                    </>
                   ) : null}
 
                   <HairlineSelect
@@ -1447,16 +1465,17 @@ export function WorkStudioEditor({ initialData }: Readonly<WorkStudioEditorProps
                   />
 
                   <div className="flex flex-col gap-2 sm:col-span-2">
-                    <label className="flex min-h-[38px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    <label className="flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                       <input
                         type="checkbox"
+                        disabled={!isOwner}
                         checked={allowRobotsIndex}
                         onChange={(e) => setAllowRobotsIndex(e.target.checked)}
                         className="h-4 w-4 accent-[var(--accent-vermilion)]"
                       />
                       <span>{studioCopy.allowRobotsLabel}</span>
                     </label>
-                    <label className="flex min-h-[38px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    <label className="flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                       <input
                         type="checkbox"
                         checked={isMilestone}

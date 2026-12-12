@@ -1,16 +1,20 @@
 "use client";
 
 import Link from "next/link";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
+import type { ReactNode } from "react";
 import type { SalonPortalViewDto } from "@powlshaw/contracts";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { formatSiteCopy, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P6_UI_COPY, SALON_FOLIOS_COPY, SITE_COPY, formatSiteCopy } from "@/config/site-copy";
 
 export interface SalonPortalClientProps {
   readonly view: SalonPortalViewDto;
+  /** 服务端渲染好的 `FOLIOS` 预览舱，排在 NOTES 之上；不传则完全省略。 */
+  readonly foliosSlot?: ReactNode;
 }
 
 function plainExcerpt(html: string | null, limit = 160): string {
@@ -28,12 +32,7 @@ function plainExcerpt(html: string | null, limit = 160): string {
   return text.length > limit ? `${text.slice(0, limit)}…` : text;
 }
 
-/**
- * `/salon` dual-cabin reading room (`08 §3.1`, `D68`, `D71`).
- * A softly tinted outer canvas carries two columns of crisp white message cards;
- * citations sit beneath the prose as quiet footnote-like attachments.
- */
-export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
+export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClientProps>) {
   const salonCopy = SITE_COPY.pages.salon;
   const emptyCopy = SITE_COPY.empty;
   const p6 = P6_UI_COPY.salon;
@@ -43,7 +42,7 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
       <div data-zone="salon" className="flex flex-col gap-6">
         <RouteHeadingFocus targetId="salon-portal-heading" />
 
-        <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: "讨论室" }]} />
+        <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: salonCopy.title }]} />
 
         <header className="border-b border-[var(--border-hair)] pb-5">
           <p className="m-0 mb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--zone-accent-ink)]">
@@ -62,6 +61,7 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
         </header>
 
         <div className="flex flex-col gap-6">
+          {foliosSlot ?? null}
           <section
             aria-labelledby="salon-notes-cabin-heading"
             className="flex min-w-0 flex-col gap-3 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 py-6 sm:px-7"
@@ -72,14 +72,14 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
                 lang="en"
                 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
               >
-                NOTES
+                {salonCopy.notesHeading}
               </h2>
               <Link
                 href="/salon/notes"
                 className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                查看全部 →
+                {SALON_FOLIOS_COPY.enterFoliosAction}
               </Link>
             </div>
 
@@ -92,7 +92,11 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
                     <article>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                          <span className="text-[var(--ink-primary)]">{item.post.displayName}</span>
+                          <PublicSignature
+                            name={item.post.displayName}
+                            publicProfile={item.post.publicProfile}
+                            nameClassName="text-[var(--ink-primary)]"
+                          />
                           <span aria-hidden="true">·</span>
                           <span className="font-[family-name:var(--font-mono)] tabular-nums">
                             {item.post.postedOn}
@@ -160,14 +164,14 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
                 lang="en"
                 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
               >
-                THREADS
+                {salonCopy.threadsHeading}
               </h2>
               <Link
                 href="/salon/threads"
                 className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                查看全部 →
+                {SALON_FOLIOS_COPY.enterFoliosAction}
               </Link>
             </div>
 
@@ -192,9 +196,11 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
                                 {salonCopy.pinnedBadge}
                               </span>
                             ) : null}
-                            <span className="text-[var(--ink-primary)]">
-                              {item.post.displayName}
-                            </span>
+                            <PublicSignature
+                              name={item.post.displayName}
+                              publicProfile={item.post.publicProfile}
+                              nameClassName="text-[var(--ink-primary)]"
+                            />
                             <span aria-hidden="true">·</span>
                             <span className="font-[family-name:var(--font-mono)] tabular-nums">
                               {item.post.postedOn}
@@ -246,7 +252,7 @@ export function SalonPortalClient({ view }: Readonly<SalonPortalClientProps>) {
                 className="ps-btn-editorial-rule font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                发起讨论
+                {salonCopy.newThreadAction}
               </Link>
             </div>
           </section>

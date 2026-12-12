@@ -44,7 +44,7 @@ interface FeedbackState {
 export interface AdminCopyClientProps {
   readonly actor: {
     readonly username: string;
-    readonly role: "admin" | "curator";
+    readonly role: "admin" | "curator" | "member";
   };
   readonly initialOverrides: CopyOverridesMap;
   readonly initialEpigraphs: readonly string[];

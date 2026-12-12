@@ -275,6 +275,19 @@ export async function verifyTokensContrast() {
 
     // Day sheet semi-transparent state tokens (`02 §3.3`)
     const dSheet = p.day.sheet;
+    for (const theme of ["day", "night"]) {
+      const palette = p[theme],
+        dark = theme === "night",
+        red = dark ? "#cc6258" : "#b2342c";
+      const silk = toRgb(mixOklabOnBackdrop(red, dark ? 64 : 58, dark ? palette.ink2 : "#264663"));
+      const sheet = toRgb(palette.sheet),
+        alpha = dark ? 0.78 : 0.72;
+      const composite = { mode: "rgb" };
+      for (const channel of ["r", "g", "b"])
+        composite[channel] = silk[channel] * alpha + sheet[channel] * (1 - alpha);
+      runContrast(`[${p.key} ${theme}] silk selected`, wcagContrast(composite, sheet), 3);
+      runContrast(`[${p.key} ${theme}] silk pulse`, wcagContrast(red, sheet), 3);
+    }
     const dDoneBg = mixOklabOnBackdrop("#2b665b", 12, dSheet);
     const dDoneBd = mixOklabOnBackdrop("#2b665b", 64, dSheet);
     const dWantBg = mixOklabOnBackdrop("#80603f", 8, dSheet);

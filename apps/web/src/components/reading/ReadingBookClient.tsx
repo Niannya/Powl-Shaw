@@ -16,6 +16,7 @@ import {
 } from "@/components/primitives";
 import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
+import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
 import { ProgressMatrixSection } from "./ProgressMatrixSection";
 
@@ -293,12 +294,18 @@ export function ReadingBookClient({
                   </div>
 
                   <div className="mt-1.5 flex flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                    <Link
-                      href={`/authors/${encodeURIComponent(item.author.slug)}`}
-                      className="text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-                    >
-                      {item.author.displayName}
-                    </Link>
+                    {/* 共读论文作者：仅服务端投影的合法 profileSlug 链到账号主页，否则纯文本 */}
+                    <PublicSignature
+                      name={item.author.displayName}
+                      profileSlug={projectedProfileSlug(item.author)}
+                      avatarUrl={
+                        "avatarUrl" in item.author && typeof item.author.avatarUrl === "string"
+                          ? item.author.avatarUrl
+                          : null
+                      }
+                      nameClassName="text-[var(--ink-secondary)]"
+                      linkClassName="text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                    />
                     {spoilerChapter !== null ? (
                       <span>
                         {formatSiteCopy(p5.matrixChapterColTemplate, { chapter: spoilerChapter })}

@@ -7,6 +7,7 @@ import {
   type AdminBulletinItem,
 } from "@/components/desk/AdminBulletinsClient";
 import { P3_UI_COPY } from "@/config/site-copy";
+import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 
 export const instant = false;
@@ -33,7 +34,7 @@ function boolFromInt(row: Record<string, unknown>, key: string): boolean {
 
 export default async function DeskAdminBulletinsPage() {
   const actor = await requireDeskActor("/desk/admin/bulletins");
-  if (actor.role !== "admin" && actor.role !== "curator") {
+  if (!(await hasGrant((await getDatabase()).client, actor.id, "content"))) {
     redirect("/home");
   }
 

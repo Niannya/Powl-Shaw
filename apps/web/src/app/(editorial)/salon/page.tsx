@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import { connection } from "next/server";
 import { loadSalonPortalPageData } from "@/app/(editorial)/salon/_data";
 import { SalonLoadingFallback } from "@/components/salon/SalonLoadingFallback";
+import { SalonFoliosPreviewBlock } from "@/components/salon/SalonFoliosPreviewBlock";
 import { SalonPortalClient } from "@/components/salon/SalonPortalClient";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
@@ -18,8 +19,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 async function SalonPortalStream() {
-  const { view } = await loadSalonPortalPageData();
-  return <SalonPortalClient view={view} />;
+  const { view, folios } = await loadSalonPortalPageData();
+  return (
+    <SalonPortalClient view={view} foliosSlot={<SalonFoliosPreviewBlock preview={folios} />} />
+  );
 }
 
 export default async function SalonPortalPage() {

@@ -1,3 +1,4 @@
+import { loadEventNavigation } from "@/app/(editorial)/_lib/events-data";
 import type { Metadata } from "next";
 import { cacheLife, cacheTag } from "next/cache";
 import { CACHE_TAGS, EVENT_ACTIVITY_META, FOUNDED_YEAR } from "@powlshaw/contracts";
@@ -125,8 +126,8 @@ async function getChronicleRowsCached(): Promise<{
                  event.round_code, event.parent_event_id,
                  COALESCE(event.writing_deadline_at, event.created_at) AS ref_date
             FROM events AS event
-            LEFT JOIN events AS parent ON parent.id = event.parent_event_id
-           WHERE event.category IN ('powlshaw_main', 'special_event')
+            LEFT JOIN events AS parent ON parent.id = event.parent_event_id AND parent.taken_down_at IS NULL
+           WHERE event.taken_down_at IS NULL AND event.status='archived' AND event.category IN ('powlshaw_main', 'special_event')
            ORDER BY edition_number DESC, ref_date ASC, event.id ASC`,
     args: [],
   });
@@ -257,15 +258,18 @@ async function getChronicleRowsCached(): Promise<{
 }
 
 export default async function HomePage() {
-  const [data, { mainChronicleRows, specialActivityRows }, siteCopy] = await Promise.all([
-    getHomePageData(),
-    getChronicleRowsCached(),
-    getResolvedSiteCopyCached(),
-  ]);
+  const [data, { mainChronicleRows, specialActivityRows }, siteCopy, navigation] =
+    await Promise.all([
+      getHomePageData(),
+      getChronicleRowsCached(),
+      getResolvedSiteCopyCached(),
+      loadEventNavigation(),
+    ]);
 
   return (
     <HomeEditorialExperience
       data={data}
+      navigation={navigation}
       mainChronicleRows={mainChronicleRows}
       specialActivityRows={specialActivityRows}
       initialClockQuote={null}

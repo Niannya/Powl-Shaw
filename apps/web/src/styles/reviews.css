@@ -1,0 +1,376 @@
+/* ─────────────────────────────────────────────────────────────
+   评议详情 · 风羽线轴 × 四态审稿（本模块新增样式唯一登记处）
+   颜色全部取自 tokens.css；允许 color-mix()，禁止裸 rgba / 手工 hex。
+   ───────────────────────────────────────────────────────────── */
+
+.ps-reviews-scope {
+  container-type: inline-size;
+}
+
+/* ── 风羽线轴舞台 ─────────────────────────────────────────── */
+
+.ps-silk-stage {
+  position: relative;
+  width: 100%;
+  height: 410px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--border-hair);
+  background: var(--bg-sheet);
+}
+@media (min-width: 640px) {
+  .ps-silk-stage {
+    height: 470px;
+  }
+}
+@media (min-width: 1024px) {
+  .ps-silk-stage {
+    height: 520px;
+  }
+}
+
+.ps-silk-canvas {
+  position: relative;
+  margin-inline: auto;
+}
+
+.ps-silk-wind {
+  pointer-events: none;
+}
+.ps-silk-wind path {
+  fill: none;
+  vector-effect: non-scaling-stroke;
+}
+
+.ps-silk-thread {
+  fill: none;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  transition:
+    stroke 160ms ease-out,
+    stroke-width 160ms ease-out;
+}
+
+.ps-silk-thread-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 12;
+  pointer-events: stroke;
+  cursor: pointer;
+  vector-effect: non-scaling-stroke;
+}
+.ps-silk-thread-hit:focus-visible {
+  outline: none;
+  stroke: color-mix(in oklab, var(--border-control) 60%, transparent);
+}
+@media (pointer: coarse) {
+  .ps-silk-thread-hit {
+    stroke-width: 44;
+  }
+}
+
+/* 羽印：悬浮的呼吸与轻摆 */
+@keyframes ps-silk-featherfloat {
+  0% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+  35% {
+    transform: translateY(-5px) rotate(2.5deg);
+  }
+  70% {
+    transform: translateY(2px) rotate(-1.2deg);
+  }
+  100% {
+    transform: translateY(0px) rotate(-3deg);
+  }
+}
+.ps-silk-featherfloat {
+  animation: ps-silk-featherfloat var(--float-dur, 7s) ease-in-out infinite;
+  animation-delay: var(--float-delay, 0s);
+}
+
+/* 选中丝线的单道流光（不追踪文字，只走线） */
+@keyframes ps-silk-pulse {
+  from {
+    stroke-dashoffset: 240;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+.ps-silk-pulse {
+  animation: ps-silk-pulse 3.2s linear infinite;
+}
+
+.ps-silk-node {
+  transition:
+    opacity 180ms ease-out,
+    color 160ms ease-out;
+}
+.ps-silk-node[data-dimmed="true"] {
+  opacity: 0.3;
+}
+.ps-silk-node[data-dragging="true"] {
+  cursor: grabbing;
+}
+.ps-silk-node[data-dragging="true"] .ps-silk-featherfloat {
+  animation: none;
+}
+.ps-silk-node-label {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--bg-page);
+  padding-inline: 0.25rem;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 17px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-silk-featherfloat,
+  .ps-silk-pulse,
+  .ps-silk-node,
+  .ps-silk-thread {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* ── 四态交叉点阵 ─────────────────────────────────────────── */
+
+.ps-matrix-wrap {
+  max-height: min(560px, 72vh);
+  overflow: auto;
+  border: 1px solid var(--border-control);
+}
+.ps-matrix-table {
+  min-width: 100%;
+  width: max-content;
+  border-collapse: separate;
+  border-spacing: 0;
+  font-family: var(--font-ui);
+}
+.ps-matrix-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-sheet);
+  border-bottom: 1px solid var(--border-control);
+}
+.ps-matrix-table th.ps-matrix-corner {
+  left: 0;
+  z-index: 4;
+}
+.ps-matrix-table tbody th {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--bg-sheet);
+  border-right: 1px solid var(--border-hair);
+}
+.ps-matrix-table tbody tr:hover > * {
+  background: var(--bg-whisper);
+}
+.ps-matrix-table .ps-matrix-cell {
+  min-height: 36px;
+  min-width: 36px;
+}
+.ps-matrix-cell--unreviewed {
+  color: color-mix(in oklab, var(--border-control) 72%, transparent);
+}
+.ps-matrix-cell--reviewed {
+  color: var(--ink-secondary);
+}
+.ps-matrix-cell--pass {
+  color: var(--zone-salon-ink);
+}
+.ps-matrix-cell--fail {
+  color: var(--accent-vermilion-ink);
+}
+.ps-matrix-col--active {
+  background: var(--bg-whisper);
+}
+.ps-matrix-colhead--active {
+  box-shadow: inset 0 -2px 0 var(--accent-vermilion);
+  color: var(--ink-primary);
+}
+/* 键盘/触摸同等反馈：行焦点与悬停共用一条行底，交叉格只提亮自身。 */
+.ps-matrix-table tbody tr.ps-matrix-row--active > * {
+  background: var(--bg-whisper);
+}
+.ps-matrix-cell--hovered {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: -2px;
+  background: var(--bg-whisper);
+}
+@media (pointer: coarse) {
+  .ps-matrix-table .ps-matrix-cell {
+    min-height: 44px;
+    min-width: 44px;
+  }
+}
+
+/* ── 读本 ─────────────────────────────────────────────────── */
+
+.ps-review-masthead {
+  position: relative;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid var(--ink-primary);
+}
+.ps-review-masthead::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 4px;
+  left: 0;
+  border-bottom: 1px solid var(--border-hair);
+}
+
+.ps-review-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+@media (min-width: 640px) {
+  .ps-review-row {
+    grid-template-columns: 148px minmax(0, 1fr);
+    gap: 1.5rem;
+  }
+}
+
+.ps-review-rail {
+  max-height: 56vh;
+}
+@media (min-width: 1024px) {
+  .ps-review-rail {
+    max-height: min(76vh, 46rem);
+  }
+}
+
+.ps-tea-note {
+  border: 1px solid var(--border-hair);
+  background: var(--bg-page);
+  padding: 0.625rem 1rem;
+}
+
+.ps-filter-capsule {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  cursor: pointer;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-sheet);
+  padding-inline: 0.65rem;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+.ps-filter-capsule[aria-pressed="true"] {
+  border-color: var(--accent-vermilion);
+  background: var(--bg-whisper);
+  color: var(--accent-vermilion-ink);
+}
+
+.ps-vote-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  border: 1px solid var(--border-hair);
+  background: var(--bg-sheet);
+  padding: 0.1rem 0.45rem;
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.ps-vote-chip--reviewed {
+  color: var(--ink-secondary);
+}
+.ps-vote-chip--pass {
+  border-color: color-mix(in oklab, var(--zone-salon-ink) 42%, var(--border-hair));
+  color: var(--zone-salon-ink);
+}
+.ps-vote-chip--fail {
+  border-color: color-mix(in oklab, var(--accent-vermilion-ink) 42%, var(--border-hair));
+  color: var(--accent-vermilion-ink);
+}
+
+@media (pointer: coarse) {
+  .ps-filter-capsule {
+    min-height: 44px;
+  }
+}
+
+/* ── 读本：刊头双细线与细滚动条 ───────────────────────────── */
+
+.ps-reader-masthead {
+  position: relative;
+  margin: 0 0 20px;
+  padding: 4px 0 16px;
+  border-bottom: 1px solid var(--border-hair);
+}
+.ps-reader-masthead::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  bottom: -3px;
+  height: 1px;
+  background: color-mix(in oklab, var(--border-hair) 70%, transparent);
+}
+
+.ps-thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in oklab, var(--ink-muted) 45%, transparent) transparent;
+}
+
+/* ── 读本：模式切换（线轴 / 读本）与执笔入口 ───────────────── */
+
+.ps-mode-silk[aria-selected="true"] {
+  color: var(--ink-muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.ps-mode-reader[aria-selected="true"] {
+  color: var(--ink-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+@keyframes ps-wind-current {
+  to {
+    stroke-dashoffset: -200;
+  }
+}
+@keyframes ps-wind-string {
+  from {
+    transform: rotate(-2.5deg);
+  }
+  to {
+    transform: rotate(2.5deg);
+  }
+}
+@keyframes ps-wind-tip {
+  from {
+    transform: rotate(-5deg);
+  }
+  to {
+    transform: rotate(6deg);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ps-wind-current {
+    animation: ps-wind-current 18s linear infinite;
+  }
+  .ps-wind-string {
+    transform-origin: 55px 141px;
+    animation: ps-wind-string 7.2s ease-in-out infinite alternate;
+  }
+  .ps-wind-tip {
+    transform-origin: 8px 46px;
+    animation: ps-wind-tip 5.3s ease-in-out infinite alternate;
+  }
+}

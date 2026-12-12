@@ -19,6 +19,7 @@ import { WorkIndexRow } from "@/components/editorial/WorkIndexRow";
 import {
   ArictiaButton,
   CycleWheel,
+  Stamp,
   EditionStrip,
   EmptyState,
   Icon,
@@ -28,6 +29,7 @@ import {
   TowerPlate,
   type CycleWheelItem,
 } from "@/components/primitives";
+import { EVENT_COPY } from "@/config/event-copy";
 import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import type { EventVolumeViewDto, WorkIndexListEntryDto } from "@powlshaw/contracts";
@@ -43,6 +45,12 @@ export interface EventVolumeClientProps {
   readonly isBlindImmediate: boolean;
   readonly focusViewTransitionName?: string | undefined;
   readonly siteCopy?: SiteCopyCatalog;
+  /**
+   * `"current"` renders `/events/current` and `/powlshaw/current`:
+   * a single live event drops the archive switcher entirely, while multiple live
+   * events keep the existing two responsive controls.
+   */
+  readonly periodScope?: "archive" | "current";
 }
 
 function statusBadgeLabel(
@@ -248,6 +256,7 @@ export function EventVolumeClient({
   isBlindImmediate,
   focusViewTransitionName,
   siteCopy = SITE_COPY,
+  periodScope = "archive",
 }: Readonly<EventVolumeClientProps>) {
   const powlshawCopy = siteCopy.pages.powlshaw;
   const eventsCopy = siteCopy.pages.events;
@@ -262,6 +271,11 @@ export function EventVolumeClient({
   const isMain = category === "powlshaw_main";
   const wheelMode = isMain ? "edition" : "season";
   const wheelAriaLabel = isMain ? powlshawCopy.wheelAriaLabel : eventsCopy.wheelAriaLabel;
+  const isCurrentPeriod = periodScope === "current";
+  // A single live event has nothing to switch between; multiple live events keep
+  // the same desktop wheel + mobile strip pair as the archive.
+  const showPeriodSwitcher = !isCurrentPeriod || wheelItems.length > 1;
+  const activeWheelItem = wheelItems.find((item) => item.id === activeWheelId);
   const { event, sections, keywords, reviewsHref, reviewCount } = volume;
 
   const totalVisibleWorks = sections.reduce(
@@ -304,38 +318,54 @@ export function EventVolumeClient({
           { label: "首页", href: "/home" },
           {
             label: isMain ? powlshawCopy.title : eventsCopy.title,
-            href: isMain ? "/powlshaw" : "/events",
+            href: (isMain ? "/powlshaw" : "/events") + (isCurrentPeriod ? "/current" : ""),
           },
           { label: event.title },
         ]}
       />
 
       {/* `< 1024px` Independent Horizontal Scrollable EditionStrip (unmounts cleanly on desktop) */}
-      <EditionStrip
-        items={wheelItems}
-        activeId={activeWheelId}
-        mode={wheelMode}
-        ariaLabel={wheelAriaLabel}
-      />
+      {showPeriodSwitcher ? (
+        <EditionStrip
+          items={wheelItems}
+          activeId={activeWheelId}
+          mode={wheelMode}
+          ariaLabel={wheelAriaLabel}
+        />
+      ) : null}
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
         {/* `>= 1024px` Left 3 Cols Sticky Vertical 7-Slot CycleWheel (zero header above wheel) */}
-        <div className="hidden lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:block lg:self-start">
-          <CycleWheel
-            items={wheelItems}
-            activeId={activeWheelId}
-            mode={wheelMode}
-            ariaLabel={wheelAriaLabel}
-            focusViewTransitionName={focusViewTransitionName}
-          />
-        </div>
+        {showPeriodSwitcher ? (
+          <div className="hidden lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:block lg:self-start">
+            <CycleWheel
+              items={wheelItems}
+              activeId={activeWheelId}
+              mode={wheelMode}
+              ariaLabel={wheelAriaLabel}
+              focusViewTransitionName={focusViewTransitionName}
+            />
+          </div>
+        ) : activeWheelItem ? (
+          <div
+            aria-label={activeWheelItem.ariaLabel}
+            className={`flex items-start text-[44px] font-semibold leading-[0.88] text-[var(--accent-vermilion)] lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:pt-8 lg:text-[108px] ${isMain ? "font-[family-name:var(--font-en)] tabular-nums" : "font-[family-name:var(--font-display-serif)]"}`}
+          >
+            {activeWheelItem.label}
+            {activeWheelItem.sup ? (
+              <sup className="relative top-0 ml-1 font-[family-name:var(--font-edition-numeral)] text-[14px] font-medium leading-none lg:text-[24px]">
+                {activeWheelItem.sup}
+              </sup>
+            ) : null}
+          </div>
+        ) : null}
 
         {/* Right 9 Cols Elevated Pure-White Continuous Anthology Sheet (`2px` vermilion or special-event palette top rule) */}
         <article className="relative min-w-0 overflow-x-clip border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-10 lg:col-span-9">
           {/* Subtle Controlled 5-Tone Inverted Tokyo Tower Plate (optional visual emblem) */}
-          {event.emblemAssetKey ? (
+          {isCurrentPeriod ? (
             <TowerPlate
-              tone={event.emblemAssetKey}
+              tone={event.emblemAssetKey ?? "vermilion"}
               size="masthead"
               placement="overhang"
               className="opacity-20"
@@ -345,7 +375,7 @@ export function EventVolumeClient({
           {/* Volume Masthead */}
           <header
             className={`relative z-[2] border-b border-[var(--border-hair)] pb-6 ${
-              event.emblemAssetKey ? "pr-[7.25rem] sm:pr-[9rem] lg:pr-[10.5rem]" : ""
+              isCurrentPeriod ? "pr-[7.25rem] sm:pr-[9rem] lg:pr-[10.5rem]" : ""
             }`.trim()}
           >
             <div className="mb-2 flex flex-wrap items-center gap-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
@@ -355,9 +385,9 @@ export function EventVolumeClient({
               <span aria-hidden="true" className="text-[var(--ink-muted)]">
                 ·
               </span>
-              <span className="border border-[var(--border-control)] px-2 py-0.5 text-[var(--ink-secondary)]">
-                {statusBadgeLabel(event.status, eventsCopy)}
-              </span>
+              <Stamp variant={isCurrentPeriod ? "vermilion-ink" : "ink"}>
+                {isCurrentPeriod ? EVENT_COPY.live : statusBadgeLabel(event.status, eventsCopy)}
+              </Stamp>
               {event.roundCode ? (
                 <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                   {event.roundCode}
@@ -388,6 +418,30 @@ export function EventVolumeClient({
                 reviews: reviewCount,
               })}
             </p>
+
+            {event.writingDeadlineAt || event.reviewDeadlineAt ? (
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                {(
+                  [
+                    [EVENT_COPY.writingDeadline, event.writingDeadlineAt],
+                    [EVENT_COPY.reviewDeadline, event.reviewDeadlineAt],
+                  ] as const
+                ).map(([label, iso]) =>
+                  iso && Number.isFinite(Date.parse(iso)) ? (
+                    <span key={label}>
+                      {label}{" "}
+                      <time dateTime={iso}>
+                        {new Intl.DateTimeFormat("zh-CN", {
+                          timeZone: "Asia/Shanghai",
+                          dateStyle: "medium",
+                          timeStyle: "short",
+                        }).format(new Date(iso))}
+                      </time>
+                    </span>
+                  ) : null,
+                )}
+              </div>
+            ) : null}
 
             {/* Offline Keywords & Plain-Text Manifesto (`D73` pure prose, zero structured rule cards) */}
             {keywords.length > 0 ? (
@@ -464,13 +518,13 @@ export function EventVolumeClient({
             ) : null}
           </header>
 
-          {
+          {showPeriodSwitcher ? (
             <ActivityDirectory
               items={wheelItems}
               activeId={activeWheelId}
               mode={isMain ? "editions" : "activities"}
             />
-          }
+          ) : null}
           {/* Continuous anthology; no tabs or repeated stage headings. */}
           <div className="mt-3 flex flex-col gap-10">
             {!hasAnyEntries ? (

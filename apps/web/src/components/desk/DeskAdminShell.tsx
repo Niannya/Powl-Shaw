@@ -1,11 +1,26 @@
 "use client";
 
-import type { ReactNode } from "react";
+import { createContext, useContext, type ReactNode } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/primitives/Icon";
 import { BreadcrumbBar, type BreadcrumbItem } from "@/components/editorial/BreadcrumbBar";
 
+import type { GrantKey } from "@powlshaw/contracts";
+import { DESK_RENEWAL_COPY as copy } from "@/config/site-copy";
+const GrantsContext = createContext<readonly GrantKey[]>([]);
+export function DeskGrants({
+  value,
+  children,
+}: {
+  value: readonly GrantKey[];
+  children: ReactNode;
+}) {
+  return <GrantsContext value={value}>{children}</GrantsContext>;
+}
 export type DeskSectionId =
+  | "pen-names"
+  | "bookshelf"
+  | "profile"
   | "overview"
   | "claims"
   | "drawer"
@@ -33,7 +48,6 @@ interface NavEntry {
   readonly href: string;
   readonly icon: IconName;
   readonly group: "personal" | "editorial" | "club";
-  readonly minRole: "member" | "curator" | "admin";
 }
 
 const DESK_NAV_ITEMS: readonly NavEntry[] = [
@@ -43,7 +57,27 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk",
     icon: "user-check",
     group: "personal",
-    minRole: "member",
+  },
+  {
+    id: "profile",
+    label: copy.profile,
+    href: "/authors/me/profile",
+    icon: "user-check",
+    group: "personal",
+  },
+  {
+    id: "pen-names",
+    label: copy.pens,
+    href: "/desk/pen-names",
+    icon: "file-text",
+    group: "personal",
+  },
+  {
+    id: "bookshelf",
+    label: copy.bookshelf,
+    href: "/desk/bookshelf",
+    icon: "layers",
+    group: "personal",
   },
   {
     id: "claims",
@@ -51,7 +85,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/claims",
     icon: "file-text",
     group: "personal",
-    minRole: "member",
   },
   {
     id: "drawer",
@@ -59,7 +92,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/drawer",
     icon: "lock",
     group: "personal",
-    minRole: "member",
   },
   {
     id: "inbox",
@@ -67,7 +99,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/inbox",
     icon: "inbox",
     group: "personal",
-    minRole: "member",
   },
   {
     id: "curator",
@@ -75,7 +106,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/curator",
     icon: "layers",
     group: "editorial",
-    minRole: "curator",
   },
   {
     id: "copy",
@@ -83,7 +113,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/admin/copy",
     icon: "sliders-horizontal",
     group: "editorial",
-    minRole: "curator",
   },
   {
     id: "bulletins",
@@ -91,7 +120,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/admin/bulletins",
     icon: "archive",
     group: "editorial",
-    minRole: "curator",
   },
   {
     id: "admin",
@@ -99,7 +127,6 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/admin",
     icon: "shield",
     group: "club",
-    minRole: "admin",
   },
   {
     id: "reading",
@@ -107,20 +134,13 @@ const DESK_NAV_ITEMS: readonly NavEntry[] = [
     href: "/desk/admin/reading",
     icon: "book-open",
     group: "club",
-    minRole: "admin",
   },
 ];
-
-const ROLE_WEIGHT: Record<"member" | "curator" | "admin", number> = {
-  member: 1,
-  curator: 2,
-  admin: 3,
-};
 
 const ROLE_LABEL: Record<"member" | "curator" | "admin", string> = {
   member: "成员",
   curator: "策划人",
-  admin: "管理员",
+  admin: copy.admin,
 };
 
 /**
@@ -139,8 +159,12 @@ export function DeskAdminShell({
   headerActions,
   children,
 }: Readonly<DeskAdminShellProps>) {
-  const allowedWeight = ROLE_WEIGHT[role];
-  const visibleItems = DESK_NAV_ITEMS.filter((item) => ROLE_WEIGHT[item.minRole] <= allowedWeight);
+  const grants = useContext(GrantsContext);
+  const visibleItems = DESK_NAV_ITEMS.filter(({ id, group }) => {
+    if (group === "personal" || role === "admin") return true;
+    if (id === "admin") return grants.includes("members") || grants.includes("moderation");
+    return grants.includes(id === "curator" ? "events" : id === "reading" ? "reading" : "content");
+  });
 
   const personalItems = visibleItems.filter((item) => item.group === "personal");
   const manageItems = visibleItems.filter((item) => item.group !== "personal");

@@ -10,7 +10,15 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { APPEARANCE_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import {
+  ACCOUNT_PROFILE_COPY,
+  APPEARANCE_COPY,
+  P4_UI_COPY,
+  SALON_FOLIOS_COPY,
+  SITE_COPY,
+} from "@/config/site-copy";
+import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
+import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { Icon } from "@/components/primitives/Icon";
@@ -29,7 +37,10 @@ import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
 
 export interface EditorialHeaderProps {
   /** Optional display name for logged-in user when hydrated inside a private shell. */
+  navigation?: EventNavigation;
   accountDisplayName?: string;
+  accountAvatarUrl?: string | null;
+  accountSlug?: string;
   unreadInboxCount?: number;
 }
 
@@ -37,6 +48,7 @@ interface ChannelSubItem {
   readonly label: string;
   readonly href: string;
   readonly status?: string;
+  readonly live?: boolean;
 }
 
 interface PrimaryChannel {
@@ -65,13 +77,16 @@ function getSupportsAnchorServer(): boolean {
 
 /**
  * V6.0 Single-Layer 58px Sticky Translucent Masthead (`00 §4.2`, `02 §2.1`, `D70`, `D74`):
- * - Desktop (`>= 1024px`): Brand + `EST. 2017` + 6 primary channels (`正赛 / 活动 / 共读 / 实验室 ▾ / 评议 ▾ / 讨论室 ▾`)
+ * - Desktop (`>= 1024px`): Brand + `EST. 2017` + 6 primary channels (`正赛 / 活动 / 共读 / 实验室 ▾ / 评议 ▾ / 展厅 ▾`)
  *   + fine vertical divider + independent `空房间` (`/wander`)
  * - Right fixed order: frameless icon group (`搜索` · `素纸` · `昼/夜`) | `消息` (logged-in only, zero red dot) · `个人ID▾` (`max-w-[8em]` ellipsis via `useSyncExternalStore` on `ps_logged_in=1`, zero anonymous fetch)
  * - `< 1024px`: Collapses into right-sliding pure-white `PaperDrawer` with `>= 44×44px` hit areas.
  */
 export function EditorialHeader({
   accountDisplayName,
+  accountAvatarUrl,
+  accountSlug,
+  navigation = { main: "/powlshaw", special: "/events" },
   unreadInboxCount,
 }: Readonly<EditorialHeaderProps>) {
   useRoutePopoverCleanup();
@@ -230,12 +245,34 @@ export function EditorialHeader({
     {
       key: "powlshaw",
       label: nav.powlshaw,
-      href: "/powlshaw",
+      href: navigation.main,
+      subItems: [
+        {
+          label: P4_UI_COPY.events.currentPeriodPowlshawTitle,
+          live: navigation.main === "/powlshaw/current",
+          href: "/powlshaw/current",
+        },
+        {
+          label: P4_UI_COPY.events.archivedPeriodLink + nav.powlshaw,
+          href: "/powlshaw",
+        },
+      ],
     },
     {
       key: "events",
       label: nav.events,
-      href: "/events",
+      href: navigation.special,
+      subItems: [
+        {
+          label: P4_UI_COPY.events.currentPeriodEventsTitle,
+          live: navigation.special === "/events/current",
+          href: "/events/current",
+        },
+        {
+          label: P4_UI_COPY.events.archivedPeriodLink + nav.events,
+          href: "/events",
+        },
+      ],
     },
     {
       key: "reading",
@@ -293,6 +330,7 @@ export function EditorialHeader({
       label: nav.salon,
       href: "/salon",
       subItems: [
+        { label: SALON_FOLIOS_COPY.foliosHeading, href: "/salon/folios" },
         { label: pages.salon.notesHeading, href: "/salon/notes" },
         { label: pages.salon.threadsHeading, href: "/salon/threads" },
       ],
@@ -350,7 +388,8 @@ export function EditorialHeader({
               className="hidden items-center gap-3.5 font-[family-name:var(--font-ui)] text-[13px] font-medium lg:flex xl:gap-5"
             >
               {primaryChannels.map((ch) => {
-                const isActive = pathname === ch.href || pathname.startsWith(`${ch.href}/`);
+                const root = ch.href.replace(/\/current$/, "");
+                const isActive = pathname === root || pathname.startsWith(`${root}/`);
                 const hasSub = Boolean(ch.subItems && ch.subItems.length > 0);
                 const isSubOpen = openSubmenuKey === ch.key;
 
@@ -374,7 +413,7 @@ export function EditorialHeader({
                       href={ch.href}
                       aria-current={isActive ? "page" : undefined}
                       onFocus={hasSub ? () => setOpenSubmenuKey(ch.key) : undefined}
-                      className={`py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                      className={`ps-tap-44 inline-flex items-center py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
                         isActive
                           ? "border-b-2 border-[var(--zone-accent)] text-[var(--ink-primary)]"
                           : "border-b-2 border-transparent text-[var(--ink-secondary)] hover:text-[var(--zone-accent-ink)]"
@@ -398,11 +437,17 @@ export function EditorialHeader({
                               key={`${ch.key}-${sub.label}`}
                               href={sub.href}
                               onClick={() => setOpenSubmenuKey(null)}
-                              className="flex min-h-[34px] items-center justify-between gap-3 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)] no-underline hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                              className="ps-tap-44 flex min-h-[34px] items-center justify-between gap-3 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)] no-underline hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
                             >
                               <span>{sub.label}</span>
+                              {sub.live ? (
+                                <span
+                                  aria-hidden="true"
+                                  className="ml-2 inline-block size-1.5 rounded-full bg-[var(--accent-vermilion)]"
+                                />
+                              ) : null}
                               {sub.status ? (
-                                <span className="shrink-0 font-[family-name:var(--font-ui)] text-[11px] text-[var(--ink-muted)]">
+                                <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] text-[var(--ink-muted)]">
                                   {sub.status}
                                 </span>
                               ) : null}
@@ -420,7 +465,7 @@ export function EditorialHeader({
               <Link
                 href="/wander"
                 aria-current={pathname === "/wander" ? "page" : undefined}
-                className={`py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                className={`ps-tap-44 inline-flex items-center py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
                   pathname === "/wander"
                     ? "border-b-2 border-[var(--zone-wander-ink)] text-[var(--ink-primary)]"
                     : "border-b-2 border-transparent text-[var(--zone-wander-ink)] hover:text-[var(--ink-primary)]"
@@ -480,6 +525,13 @@ export function EditorialHeader({
                   style={accountTriggerStyle}
                   className="inline-flex min-h-[34px] max-w-[10.5rem] cursor-pointer items-center gap-1 border border-transparent bg-transparent px-1.5 text-[var(--ink-primary)] hover:border-[var(--border-hair)] [@media(pointer:coarse)]:min-h-[44px]"
                 >
+                  {accountDisplayName ? (
+                    <Avatar
+                      nickname={displayAccount}
+                      avatarUrl={accountAvatarUrl ?? null}
+                      size={32}
+                    />
+                  ) : null}
                   <span className="max-w-[8em] truncate">{displayAccount}</span>
                   <Icon name="chevron-down" size={13} />
                 </button>
@@ -493,23 +545,32 @@ export function EditorialHeader({
                 >
                   <div className="flex flex-col gap-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium">
                     <Link
-                      href="/authors/me"
+                      href={
+                        accountSlug ? `/authors/${encodeURIComponent(accountSlug)}` : "/authors/me"
+                      }
                       onClick={closeAccountPopover}
-                      className="flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
+                      className="ps-tap-44 flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
                     >
                       {topbar.accountMenuProfile}
                     </Link>
                     <Link
+                      href="/authors/me/profile"
+                      onClick={closeAccountPopover}
+                      className="ps-tap-44 flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
+                    >
+                      {ACCOUNT_PROFILE_COPY.editAction}
+                    </Link>
+                    <Link
                       href="/desk/editor"
                       onClick={closeAccountPopover}
-                      className="flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
+                      className="ps-tap-44 flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
                     >
                       {topbar.accountMenuUpload}
                     </Link>
                     <Link
                       href="/desk/drawer"
                       onClick={closeAccountPopover}
-                      className="flex min-h-[34px] items-center gap-1.5 px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
+                      className="ps-tap-44 flex min-h-[34px] items-center gap-1.5 px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
                     >
                       <Icon name="lock" size={12} />
                       <span>{topbar.accountMenuDrawer}</span>
@@ -517,7 +578,7 @@ export function EditorialHeader({
                     <Link
                       href="/desk"
                       onClick={closeAccountPopover}
-                      className="flex min-h-[34px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                      className="ps-tap-44 flex min-h-[34px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
                     >
                       {topbar.accountMenuManage}
                     </Link>
@@ -526,7 +587,7 @@ export function EditorialHeader({
                       type="button"
                       disabled={loggingOut}
                       onClick={() => void handleLogout()}
-                      className="flex min-h-[34px] w-full cursor-pointer items-center border-0 bg-transparent px-2 text-left text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed"
+                      className="ps-tap-44 flex min-h-[34px] w-full cursor-pointer items-center border-0 bg-transparent px-2 text-left text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed"
                     >
                       {nav.logout}
                     </button>
@@ -572,16 +633,27 @@ export function EditorialHeader({
               >
                 <span>{ch.label}</span>
               </Link>
-              {ch.key === "salon" && ch.subItems ? (
-                <div className="flex gap-2 pb-2 pl-3">
+              {ch.subItems ? (
+                <div className="flex flex-wrap gap-2 pb-2 pl-3">
                   {ch.subItems.map((sub) => (
                     <Link
-                      key={sub.href}
+                      key={`${ch.key}-${sub.href}-${sub.label}`}
                       href={sub.href}
                       onClick={() => setDrawerOpen(false)}
-                      className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 font-[family-name:var(--font-mono)] text-[12px] text-[var(--zone-salon-ink)] no-underline hover:border-[var(--zone-salon-accent)]"
+                      className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
                     >
                       {sub.label}
+                      {sub.live ? (
+                        <span
+                          aria-hidden="true"
+                          className="ml-2 inline-block size-1.5 rounded-full bg-[var(--accent-vermilion)]"
+                        />
+                      ) : null}
+                      {sub.status ? (
+                        <span className="ml-1.5 text-[12px] text-[var(--ink-muted)]">
+                          {sub.status}
+                        </span>
+                      ) : null}
                     </Link>
                   ))}
                 </div>
@@ -608,11 +680,29 @@ export function EditorialHeader({
                   {inboxLabel}
                 </Link>
                 <Link
-                  href="/authors/me"
+                  href={accountSlug ? `/authors/${encodeURIComponent(accountSlug)}` : "/authors/me"}
                   onClick={() => setDrawerOpen(false)}
                   className="inline-flex min-h-[44px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
                 >
-                  {topbar.accountMenuProfile}
+                  {accountDisplayName ? (
+                    <span className="inline-flex items-center gap-2">
+                      <Avatar
+                        nickname={displayAccount}
+                        avatarUrl={accountAvatarUrl ?? null}
+                        size={32}
+                      />
+                      {displayAccount}
+                    </span>
+                  ) : (
+                    topbar.accountMenuProfile
+                  )}
+                </Link>
+                <Link
+                  href="/authors/me/profile"
+                  onClick={() => setDrawerOpen(false)}
+                  className="inline-flex min-h-[44px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
+                >
+                  {ACCOUNT_PROFILE_COPY.editAction}
                 </Link>
                 <Link
                   href="/desk"

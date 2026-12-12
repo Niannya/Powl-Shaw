@@ -12,6 +12,7 @@ import {
 } from "@/app/(editorial)/salon/actions";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { Icon, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
@@ -201,7 +202,7 @@ export function SalonThreadDetailClient({
         <BreadcrumbBar
           items={[
             { label: "首页", href: "/home" },
-            { label: "讨论室", href: "/salon" },
+            { label: salonCopy.title, href: "/salon" },
             { label: "THREADS", href: "/salon/threads" },
             { label: threadTitle },
           ]}
@@ -230,9 +231,11 @@ export function SalonThreadDetailClient({
             <header className="border-b border-[var(--border-hair)] pb-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 <div className="flex flex-wrap items-baseline gap-2.5">
-                  <span className="text-[var(--ink-primary)] font-medium">
-                    {item.post.displayName}
-                  </span>
+                  <PublicSignature
+                    name={item.post.displayName}
+                    publicProfile={item.post.publicProfile}
+                    nameClassName="text-[var(--ink-primary)] font-medium"
+                  />
                   <span aria-hidden="true">·</span>
                   <span className="font-[family-name:var(--font-mono)] tabular-nums">
                     {item.post.postedOn}
@@ -393,9 +396,11 @@ export function SalonThreadDetailClient({
                                     <span aria-hidden="true">↩</span> 回复他人
                                   </span>
                                 ) : null}
-                                <span className="text-[var(--ink-primary)] font-medium">
-                                  {floor.reply.displayName}
-                                </span>
+                                <PublicSignature
+                                  name={floor.reply.displayName}
+                                  publicProfile={floor.reply.publicProfile}
+                                  nameClassName="text-[var(--ink-primary)] font-medium"
+                                />
                                 {floor.isOriginalPoster ? (
                                   <span className="rounded-full border border-[var(--border-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
                                     {p6.opBadge}

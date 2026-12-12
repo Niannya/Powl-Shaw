@@ -1,24 +1,13 @@
 "use client";
 
-/**
- * Unified Dual-Mode Review Workspace (`/reviews/[eventSlug]`, `06 §3.1`, `D71`, `D72`, `D74`, `D75`):
- * - Desktop `>= 1024px` defaults to Mode 1 (2D Catenary Red Silk Canvas); `< 1024px` defaults to Mode 2 (Frameless Magazine Book Reader).
- * - Guest DOM strictly renders ZERO write-review CTA buttons and ZERO blank spacer (`viewerState === null`).
- * - Member-only `ArictiaButton` `✥ 执笔评议` expands `ReviewComposerPanel` in-place above the main content.
- */
-
 import { useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
 import type { ReviewEventPageBundle } from "@/app/(editorial)/reviews/_data";
-import {
-  loadMoreReviewGroupsAction,
-  revealPeerReviewsAction,
-} from "@/app/(editorial)/reviews/[eventSlug]/actions";
+import { loadMoreReviewGroupsAction } from "@/app/(editorial)/reviews/[eventSlug]/actions";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
-import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { ArictiaButton, EmptyState, IndexTab } from "@/components/primitives";
+import { ArictiaButton, IndexTab } from "@/components/primitives";
 import { ReviewBookReader } from "@/components/reviews/ReviewBookReader";
 import {
   ReviewComposerPanel,
@@ -26,7 +15,9 @@ import {
   type ComposerWorkOption,
 } from "@/components/reviews/ReviewComposerPanel";
 import { ReviewSilkCanvas } from "@/components/reviews/ReviewSilkCanvas";
-import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { ReviewIcon } from "./ReviewIcons";
+import { WindIllustration } from "./WindIllustration";
+import { REVIEW_RENEWAL_COPY as renewal, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { ReviewDraftCitation } from "@/lib/ui/review-draft-idb";
 
 export interface ReviewWorkspaceClientProps {
@@ -34,51 +25,10 @@ export interface ReviewWorkspaceClientProps {
   readonly initialWorkSlug?: string | undefined;
   /** Deep-linked target that sits past the continuous first batch. */
   readonly pinnedGroup?: ReviewWorkGroupDto | null;
-  /** Server-accepted unfold state of this page, seeded from the verified session. */
-  readonly initialPeersRevealed?: boolean | undefined;
   readonly siteCopy?: SiteCopyCatalog;
 }
 
 type ReviewMode = "silk" | "reader";
-
-/** Explicit, user-initiated unfold of the *same* verified deep link. No new route or
- *  API: it only re-enters the existing dynamic page with the already-supported flag. */
-export function reviewRevealHref(input: {
-  readonly eventSlug: string;
-  readonly trackSlug: string;
-  readonly workSlug?: string | undefined;
-}): string {
-  const params = new URLSearchParams({ track: input.trackSlug, reveal: "1" });
-  if (input.workSlug !== undefined && input.workSlug.length > 0) params.set("work", input.workSlug);
-  return `/reviews/${encodeURIComponent(input.eventSlug)}?${params.toString()}`;
-}
-
-/**
- * After an in-place unfold the action returns a refreshed first batch. A target that
- * "加载更多" already absorbed into the continuous batch is simply part of that batch,
- * so the honest decision must come from the refreshed groups and the work the reader
- * currently has selected — never from the pre-click pin. Re-entering the existing
- * reveal entry is only needed when that selected work is still outside the batch, and
- * it always keeps the same event/track/work instead of the original bookmark.
- */
-export function reviewRevealReentryHref(input: {
-  readonly eventSlug: string;
-  readonly trackSlug: string;
-  readonly selectedWorkSlug: string | null | undefined;
-  readonly refreshedGroups: readonly ReviewWorkGroupDto[];
-}): string | null {
-  const workSlug = input.selectedWorkSlug;
-  if (typeof workSlug !== "string" || workSlug.length === 0) return null;
-  const insideRefreshedBatch = input.refreshedGroups.some(
-    (group) => group.work.kind === "work" && group.work.workSlug === workSlug,
-  );
-  if (insideRefreshedBatch) return null;
-  return reviewRevealHref({
-    eventSlug: input.eventSlug,
-    trackSlug: input.trackSlug,
-    workSlug,
-  });
-}
 
 function subscribeDesktop(onChange: () => void) {
   if (typeof window === "undefined") return () => {};
@@ -95,7 +45,6 @@ function getDesktopSnapshot(): boolean {
 export function ReviewWorkspaceClient({
   initialBundle,
   initialWorkSlug,
-  initialPeersRevealed = false,
   pinnedGroup,
   siteCopy = SITE_COPY,
 }: Readonly<ReviewWorkspaceClientProps>) {
@@ -103,13 +52,10 @@ export function ReviewWorkspaceClient({
   const revCopy = siteCopy.pages.reviews;
   const isDesktop = useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, () => true);
 
-  const [revealedView, setRevealedView] = useState<typeof initialBundle.view | null>(null);
   const [extraGroups, setExtraGroups] = useState<readonly ReviewWorkGroupDto[]>([]);
   const [totalWorksOverride, setTotalWorksOverride] = useState<number | null>(null);
   const [hasMoreOverride, setHasMoreOverride] = useState<boolean | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [peersRevealed, setPeersRevealed] = useState(initialPeersRevealed);
-  const [revealingPeers, setRevealingPeers] = useState(false);
 
   const [manualMode, setManualMode] = useState<ReviewMode | null>(
     initialWorkSlug ? "reader" : null,
@@ -125,7 +71,7 @@ export function ReviewWorkspaceClient({
   const [pendingCitations, setPendingCitations] = useState<readonly ReviewDraftCitation[]>([]);
   const [localReviewedSlugs, setLocalReviewedSlugs] = useState<readonly string[]>([]);
 
-  const view = revealedView ?? initialBundle.view;
+  const view = initialBundle.view;
   const workGroups = useMemo(() => {
     if (extraGroups.length === 0) return view.workGroups;
     const existingKeys = new Set(view.workGroups.map((g) => g.groupKey));
@@ -205,7 +151,6 @@ export function ReviewWorkspaceClient({
         eventSlug: view.event.slug,
         trackSlug: view.activeTrackSlug,
         offset: workGroups.length,
-        revealFolded: peersRevealed,
       });
       if (res.ok) {
         setExtraGroups((prev) => {
@@ -224,31 +169,6 @@ export function ReviewWorkspaceClient({
     }
   };
 
-  const handleRevealPeerReviews = async () => {
-    if (revealingPeers) return;
-    setRevealingPeers(true);
-    try {
-      const res = await revealPeerReviewsAction(view.event.slug, view.activeTrackSlug);
-      if (res.ok) {
-        setRevealedView(res.data.view);
-        setExtraGroups([]);
-        setHasMoreOverride(totalWorksInTrack > res.data.view.workGroups.length);
-        setPeersRevealed(true);
-        // The action refreshes only the first Core batch, so a target outside it would
-        // keep its folded DTO. Re-enter the same verified page explicitly for it.
-        const reentry = reviewRevealReentryHref({
-          eventSlug: view.event.slug,
-          trackSlug: view.activeTrackSlug,
-          selectedWorkSlug,
-          refreshedGroups: res.data.view.workGroups,
-        });
-        if (reentry !== null) router.replace(reentry);
-      }
-    } finally {
-      setRevealingPeers(false);
-    }
-  };
-
   const handleComposerSubmitted = (submittedWorkSlug: string | null) => {
     if (submittedWorkSlug && !reviewedWorkSlugs.includes(submittedWorkSlug)) {
       setLocalReviewedSlugs((prev) => [...prev, submittedWorkSlug]);
@@ -256,18 +176,14 @@ export function ReviewWorkspaceClient({
     setComposerOpen(false);
     setEditingSeed(null);
     setPendingCitations([]);
-    // Unfold peer reviews immediately after submitting own review (`06 §3.1`)
-    void handleRevealPeerReviews();
     router.refresh();
   };
 
   const handleStartEdit = (review: ReviewEntryViewDto, workSlug: string | null) => {
-    const plainBody = review.bodyHtml
-      .replace(/<\/p>\s*<p[^>]*>/gi, "\n\n")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<[^>]+>/g, "")
-      .trim();
+    if (!review.editSource) return;
+    const plainBody = review.editSource.markdown;
     setEditingSeed({
+      version: review.editSource.version,
       reviewRef: review.reviewRef,
       workSlug,
       judgeDisplayName: review.judgeDisplayName,
@@ -306,31 +222,37 @@ export function ReviewWorkspaceClient({
   }
 
   return (
-    <div
-      data-review-reveal-accepted={peersRevealed ? "1" : "0"}
-      className="flex min-h-[68vh] flex-col gap-6"
-    >
-      <BreadcrumbBar
-        items={[
-          { label: "首页", href: "/home" },
-          { label: SITE_COPY.pages.reviews.overviewTitle, href: "/reviews" },
-          { label: view.event.title },
-        ]}
-      />
+    <div className="flex min-h-[68vh] flex-col gap-6">
       {/* Top Dual-Mode Switcher + Track Switcher + Strictly Member-Only Write Review CTA */}
       <div className="flex min-h-[52px] flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-2">
         <div className="flex flex-wrap items-center gap-4">
           {!isEventCompletelyEmpty ? (
             <div role="tablist" aria-label={revCopy.eyebrow} className="flex items-center gap-1">
-              <IndexTab active={activeMode === "silk"} onClick={() => setManualMode("silk")}>
-                ✦ {revCopy.modeSilkCanvas}
+              <IndexTab
+                active={activeMode === "silk"}
+                className="ps-mode-silk"
+                onClick={() => setManualMode("silk")}
+              >
+                <ReviewIcon name="mode-silk" size={15} />
+                {revCopy.modeSilkCanvas}
               </IndexTab>
-              <IndexTab active={activeMode === "reader"} onClick={() => setManualMode("reader")}>
-                ☰ {revCopy.modeBookReader}
+              <IndexTab
+                active={activeMode === "reader"}
+                className="ps-mode-reader"
+                onClick={() => setManualMode("reader")}
+              >
+                <ReviewIcon name="mode-reader" size={15} />
+                {revCopy.modeBookReader}
               </IndexTab>
             </div>
           ) : null}
 
+          {view.tracks.length > 1 ? (
+            <span
+              aria-hidden="true"
+              className="hidden h-4 w-px bg-[var(--border-hair)] sm:inline-block"
+            />
+          ) : null}
           {view.tracks.length > 1 ? (
             <nav aria-label="赛道切换" className="flex flex-wrap items-center gap-1.5">
               {view.tracks.map((track) => {
@@ -355,15 +277,16 @@ export function ReviewWorkspaceClient({
         </div>
 
         {/* STRICTLY MEMBER-ONLY WRITE REVIEW CTA: ZERO button & ZERO blank spacer in guest DOM (`06 §3.1`, `D71`) */}
-        {canMemberWrite ? (
+        {canMemberWrite && !isEventCompletelyEmpty ? (
           <ArictiaButton
             type="button"
-            leadingGlyph="✥"
+            tone="zone"
             onClick={() => {
               setEditingSeed(null);
               setComposerOpen((prev) => !prev);
             }}
           >
+            <ReviewIcon name="compose" size={16} />
             {revCopy.writeReviewAction}
           </ArictiaButton>
         ) : null}
@@ -397,24 +320,24 @@ export function ReviewWorkspaceClient({
 
       {/* Main Content Area: Empty State vs Silk Canvas vs Magazine Book Reader */}
       {isEventCompletelyEmpty && !composerOpen ? (
-        <div className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-12">
-          <EmptyState
-            message={siteCopy.empty.reviewsEventEmpty}
-            action={
-              canMemberWrite ? (
-                <ArictiaButton
-                  type="button"
-                  leadingGlyph="✥"
-                  onClick={() => {
-                    setEditingSeed(null);
-                    setComposerOpen(true);
-                  }}
-                >
-                  {revCopy.writeReviewAction}
-                </ArictiaButton>
-              ) : undefined
-            }
-          />
+        <div className="flex flex-col items-center gap-5 border-y border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-12">
+          <WindIllustration />
+          <p className="font-[family-name:var(--font-display-serif)] text-lg tracking-wider">
+            {renewal.empty}
+          </p>
+          {canMemberWrite && (
+            <ArictiaButton
+              type="button"
+              tone="zone"
+              onClick={() => {
+                setEditingSeed(null);
+                setComposerOpen(true);
+              }}
+            >
+              <ReviewIcon name="compose" size={16} />
+              {renewal.write}
+            </ArictiaButton>
+          )}
         </div>
       ) : activeMode === "silk" ? (
         <ReviewSilkCanvas
@@ -435,7 +358,6 @@ export function ReviewWorkspaceClient({
           eventSlug={view.event.slug}
           activeTrackSlug={view.activeTrackSlug}
           enablePassTicket={view.enablePassTicket}
-          isBeforeReviewDeadline={view.isBeforeReviewDeadline}
           workGroups={workGroups}
           pinnedGroup={pinnedSelectable}
           matrixRows={view.matrixRows}
@@ -450,12 +372,9 @@ export function ReviewWorkspaceClient({
           viewerRole={initialBundle.viewerRole}
           viewerOwnAuthors={initialBundle.viewerOwnAuthors}
           viewerReviewedWorkSlugs={reviewedWorkSlugs}
-          revealingPeers={revealingPeers}
-          onRevealPeerReviews={() => void handleRevealPeerReviews()}
           onStartCite={handleStartCite}
           onStartEditReview={handleStartEdit}
           onRefreshAfterWrite={() => {
-            void handleRevealPeerReviews();
             router.refresh();
           }}
           siteCopy={siteCopy}

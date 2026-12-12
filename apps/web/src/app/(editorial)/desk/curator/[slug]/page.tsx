@@ -27,16 +27,11 @@ export default async function DeskCuratorDetailPage({
     return <Forbidden />;
   }
 
-  const [detail, dashboard] = await Promise.all([
-    loadCuratorEventDetailData(actor, slug),
-    loadCuratorDashboardData(actor),
-  ]);
-
+  const dashboard = await loadCuratorDashboardData(actor);
+  const detail = await loadCuratorEventDetailData(actor, slug, dashboard);
   if (!detail) {
     notFound();
   }
 
-  return (
-    <CuratorConsoleClient mode="detail" detail={detail} salonThreads={dashboard.salonThreads} />
-  );
+  return <CuratorConsoleClient mode="detail" detail={detail} dashboard={dashboard} />;
 }

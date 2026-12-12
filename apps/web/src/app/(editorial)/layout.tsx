@@ -1,9 +1,34 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { BackToTopButton } from "@/components/editorial/BackToTopButton";
 import { Colophon } from "@/components/editorial/Colophon";
 import { EditorialHeader } from "@/components/editorial/EditorialHeader";
 import { EditorialZoneScope } from "@/components/editorial/EditorialZoneScope";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+
+import { loadEventNavigation, type EventNavigation } from "./_lib/events-data";
+import { getOptionalServerActor } from "./desk/_data";
+import { getDatabase } from "@/server/db";
+import { loadPublicAccountBadges } from "@/server/auth/public-badges";
+
+async function AccountHeader({ navigation }: { navigation: EventNavigation }) {
+  const actor = await getOptionalServerActor();
+  if (!actor) return <EditorialHeader navigation={navigation} />;
+  const badge = (await loadPublicAccountBadges((await getDatabase()).client, [actor.id])).get(
+    actor.id,
+  );
+  return (
+    <EditorialHeader
+      navigation={navigation}
+      {...(badge
+        ? {
+            accountDisplayName: badge.nickname,
+            accountAvatarUrl: badge.avatarUrl,
+            accountSlug: badge.slug,
+          }
+        : {})}
+    />
+  );
+}
 
 /**
  * V6 `(editorial)` shell (`02 §2.1, §3.1`, `D70`, `D74`):
@@ -12,11 +37,16 @@ import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
  * - Zero `headers()` / `cookies()` / `usePathname()` calls in layout; reads cached `'use cache'` site copy safely
  */
 export default async function EditorialLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const siteCopy = await getResolvedSiteCopyCached();
+  const [siteCopy, navigation] = await Promise.all([
+    getResolvedSiteCopyCached(),
+    loadEventNavigation(),
+  ]);
 
   return (
     <EditorialZoneScope>
-      <EditorialHeader />
+      <Suspense fallback={<EditorialHeader navigation={navigation} />}>
+        <AccountHeader navigation={navigation} />
+      </Suspense>
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-[var(--spacing-1)] pb-[var(--spacing-2)] sm:px-6">
         {children}
       </main>

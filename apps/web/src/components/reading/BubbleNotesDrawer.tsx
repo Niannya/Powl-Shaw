@@ -20,6 +20,7 @@ import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
 
 export interface BubbleNotesDrawerProps {
   readonly open: boolean;
@@ -282,7 +283,11 @@ export function BubbleNotesDrawer({
       >
         <div className="flex flex-wrap items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[var(--ink-primary)]">{bubble.displayName}</span>
+            <PublicSignature
+              name={bubble.displayName}
+              publicProfile={bubble.publicProfile}
+              nameClassName="text-[var(--ink-primary)]"
+            />
             {bubble.visibility === "private_self" ? (
               <span
                 data-private-lock-badge="true"
@@ -391,7 +396,11 @@ export function BubbleNotesDrawer({
                 className="border-l border-[var(--border-hair)] pl-2.5 text-[0.86rem]"
               >
                 <div className="flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                  <span className="text-[var(--ink-primary)]">{reply.displayName}</span>
+                  <PublicSignature
+                    name={reply.displayName}
+                    publicProfile={reply.publicProfile}
+                    nameClassName="text-[var(--ink-primary)]"
+                  />
                   <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
                     {reply.createdDateLabel}
                   </span>

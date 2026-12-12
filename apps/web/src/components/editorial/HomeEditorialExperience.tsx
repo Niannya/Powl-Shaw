@@ -1,3 +1,4 @@
+import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import Link from "next/link";
 import type { HomePageViewDto, LiteraryClockQuoteDto, SiteCopyCatalog } from "@powlshaw/contracts";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
@@ -27,6 +28,7 @@ export interface SpecialActivityYearRow {
 
 export interface HomeEditorialExperienceProps {
   readonly data: HomePageViewDto;
+  readonly navigation?: EventNavigation;
   readonly mainChronicleRows: readonly MainChronicleYearRow[];
   readonly specialActivityRows: readonly SpecialActivityYearRow[];
   readonly initialClockQuote: LiteraryClockQuoteDto | null;
@@ -80,6 +82,7 @@ function ChronicleRow({
  */
 export function HomeEditorialExperience({
   data,
+  navigation = { main: "/powlshaw", special: "/events" },
   mainChronicleRows,
   specialActivityRows,
   initialClockQuote,
@@ -93,7 +96,7 @@ export function HomeEditorialExperience({
   const coverEyebrow = homeCopy.mainEventEyebrow;
   const coverNumeral = "10";
   const coverTitle = homeCopy.offseasonTitle;
-  const directoryHref = cover.links[0]?.href ?? "/powlshaw";
+  const directoryHref = cover.kind === "special_event" ? navigation.special : navigation.main;
   const reviewsHref = cover.eventSlug
     ? `/reviews/${encodeURIComponent(cover.eventSlug)}`
     : "/reviews";
@@ -320,7 +323,7 @@ export function HomeEditorialExperience({
             >
               {homeCopy.chronicleEyebrow}
             </h2>
-            <Link href="/powlshaw" className="ps-spine-action">
+            <Link href={navigation.main} className="ps-spine-action ps-tap-44">
               <span>{p3.chronicleAllMainLink}</span>
               <span aria-hidden="true" className="ps-spine-action__arrow">
                 →
@@ -345,7 +348,7 @@ export function HomeEditorialExperience({
             >
               {homeCopy.chronicleSpecialLabel}
             </h2>
-            <Link href="/events" className="ps-spine-action">
+            <Link href={navigation.special} className="ps-spine-action ps-tap-44">
               <span>{p3.chronicleAllEventsLink}</span>
               <span aria-hidden="true" className="ps-spine-action__arrow">
                 →

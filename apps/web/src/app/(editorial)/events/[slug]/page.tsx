@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound, permanentRedirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
   loadEventVolumePageBundle,
@@ -44,14 +44,23 @@ export default async function EventSlugPage({
     const handle = await getDatabase();
     const fallbackRow = await loadEventRowBySlug(handle.client, slug);
     if (fallbackRow && fallbackRow.category === "powlshaw_main") {
+      if (fallbackRow.status !== "archived") {
+        redirect(`/powlshaw/current?${new URLSearchParams({ e: fallbackRow.slug })}`);
+      }
       let target = fallbackRow.slug;
       if (fallbackRow.edition_number !== null) {
         const editionEntry = await loadMainEditionEntry(fallbackRow.edition_number);
         target = editionEntry === null ? fallbackRow.slug : String(fallbackRow.edition_number);
       }
-      permanentRedirect(`/powlshaw/${encodeURIComponent(target)}`);
+      redirect(`/powlshaw/${encodeURIComponent(target)}`);
     }
     notFound();
+  }
+
+  // `/events/:slug` is an archive permalink now; a live event always lives at
+  // the current-period URL so the archive index never shows an in-progress run.
+  if (bundle.volume.event.status !== "archived") {
+    redirect(`/events/current?${new URLSearchParams({ e: bundle.volume.event.slug })}`);
   }
 
   return (

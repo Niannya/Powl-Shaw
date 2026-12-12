@@ -3,6 +3,7 @@
 import { cookies } from "next/headers";
 import { siteSettingSchemas, type ActionResult } from "@powlshaw/contracts";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
+import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 
 const ABOUT_CHARTER_MAX_CHARS = 50_000;
@@ -17,7 +18,7 @@ export async function saveAboutCharterAction(
 
     const handle = await getDatabase();
     const actor = await getSessionActor(handle.client, token);
-    if (!actor || (actor.role !== "admin" && actor.role !== "curator")) {
+    if (!actor || !(await hasGrant((await getDatabase()).client, actor.id, "content"))) {
       return {
         ok: false,
         error: {

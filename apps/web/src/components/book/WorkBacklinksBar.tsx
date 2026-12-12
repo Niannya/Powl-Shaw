@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import Link from "next/link";
 import type {
   PrivateWorkViewerStateDto,
@@ -54,7 +54,24 @@ export function WorkBacklinksBar({
   );
   const [tagsInput, setTagsInput] = useState<string>(viewerState?.myMark?.tags.join(" ") ?? "");
   const [shortMemo, setShortMemo] = useState<string>(viewerState?.myMark?.shortMemo ?? "");
-  const [isPublic, setIsPublic] = useState<boolean>(viewerState?.myMark?.isPublic ?? true);
+  const [publicChoice, setIsPublic] = useState<boolean | null>(
+    viewerState?.myMark?.isPublic ?? null,
+  );
+  const [publicDefault, setPublicDefault] = useState(false);
+  const isPublic = publicChoice ?? publicDefault;
+  useEffect(() => {
+    if (!isLoggedIn || viewerState?.myMark) return;
+    const controller = new AbortController();
+    void fetch("/api/profile?preferences", { signal: controller.signal, cache: "no-store" })
+      .then(async (res) => {
+        if (res.ok) {
+          const pref: { defaultMarkPublic: boolean } = await res.json();
+          if (!controller.signal.aborted) setPublicDefault(pref.defaultMarkPublic);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [isLoggedIn, viewerState?.myMark]);
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string>(
     viewerState?.myMark?.authorSlug ?? viewerState?.ownAuthors[0]?.slug ?? "",
   );
@@ -73,7 +90,7 @@ export function WorkBacklinksBar({
       setReadStatus(viewerState.myMark?.readStatus ?? null);
       setTagsInput(viewerState.myMark?.tags.join(" ") ?? "");
       setShortMemo(viewerState.myMark?.shortMemo ?? "");
-      setIsPublic(viewerState.myMark?.isPublic ?? true);
+      setIsPublic(viewerState.myMark?.isPublic ?? null);
       setSelectedAuthorSlug(
         viewerState.myMark?.authorSlug ?? viewerState.ownAuthors[0]?.slug ?? "",
       );
@@ -109,7 +126,7 @@ export function WorkBacklinksBar({
           readStatus: nextStatus,
           tags: parsedTags,
           shortMemo: shortMemo.trim(),
-          isPublic,
+          ...(publicChoice === null ? {} : { isPublic }),
         }),
       });
       if (!res.ok) {
@@ -212,7 +229,7 @@ export function WorkBacklinksBar({
             className="flex w-full cursor-pointer items-center gap-x-3 gap-y-1 border-y border-[var(--border-hair)] bg-[var(--surface-notes-fold)] px-3.5 py-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium"
           >
             <span className="shrink-0 text-[var(--ink-muted)]">
-              讨论室提及（{backlinks.totalSalonEchoCount}）
+              展厅提及（{backlinks.totalSalonEchoCount}）
             </span>
             {!salonExpanded ? (
               <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-marginalia)] text-[0.86rem] font-normal text-[var(--ink-muted)]">

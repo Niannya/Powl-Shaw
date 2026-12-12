@@ -7,14 +7,16 @@ import {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type CSSProperties,
   type PointerEvent,
 } from "react";
 import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
-import { EmptyState } from "@/components/primitives";
+import { ArictiaButton, EmptyState } from "@/components/primitives";
 import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { ReviewIcon } from "./ReviewIcons";
+import { REVIEW_WORKSPACE_COPY } from "@/config/site-copy";
 import { resolveDisplayTrailId, reviewParagraphs, voteLabel } from "./review-silk-helpers";
+import "@/styles/reviews.css";
 
 export interface ReviewSilkCanvasProps {
   readonly workGroups: readonly ReviewWorkGroupDto[];
@@ -28,8 +30,36 @@ export interface ReviewSilkCanvasProps {
 }
 
 const copy = P4_UI_COPY.reviews.silk;
+const local = REVIEW_WORKSPACE_COPY.silk;
 const control =
   "inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)] aria-pressed:border-[var(--accent-vermilion)] aria-pressed:text-[var(--accent-vermilion-ink)] aria-pressed:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]";
+
+/** 设计空间：与已审对蓝图一致，横向 1000 单位、纵向 520 单位。 */
+const STAGE_W = 1000;
+const STAGE_H = 520;
+const WORK_TOP = 48;
+const WORK_BOTTOM = 318;
+const MIN_WORK_GAP = 88;
+
+/**
+ * 流风等高风场：逐条移自蓝图的 6 条主风弧（原值未改），替代旧版世界地图折线。
+ * 颜色取令牌，透明度沿用蓝图逐条设定。
+ */
+const WIND_FIELD: readonly { d: string; opacity?: number; dash?: string }[] = [
+  { d: "M-40 430 C 180 390, 290 250, 520 215 C 720 185, 860 120, 1040 40" },
+  { d: "M-40 465 C 210 420, 320 285, 560 250 C 760 220, 890 155, 1040 85", dash: "4 6" },
+  { d: "M-20 340 C 190 290, 310 155, 540 125 C 740 100, 880 50, 1040 -10", opacity: 0.045 },
+  { d: "M40 520 C 270 475, 420 365, 660 335 C 830 315, 930 265, 1040 210", opacity: 0.05 },
+  {
+    d: "M120 520 C 190 430, 390 410, 540 465 C 650 505, 760 465, 860 520",
+    opacity: 0.055,
+  },
+  {
+    d: "M220 520 C 280 465, 410 455, 520 490 C 600 515, 690 490, 770 520",
+    opacity: 0.045,
+    dash: "2 5",
+  },
+];
 
 type InkNode = { id: string; kind: "work" | "judge"; label: string; refs: string[] };
 type Thread = {
@@ -86,125 +116,106 @@ function buildGraph(groups: readonly ReviewWorkGroupDto[]) {
   return { nodes, edges, order };
 }
 
-const layoutQueries = ["(min-width: 640px)", "(min-width: 1024px)", "(min-width: 1280px)"];
-function subscribeLayout(notify: () => void) {
-  const queries = layoutQueries.map((query) => window.matchMedia(query));
-  queries.forEach((query) => query.addEventListener("change", notify));
-  return () => queries.forEach((query) => query.removeEventListener("change", notify));
+/**
+ * 「流风拱带 × 弧岸线轴」有机坐标：作品沿 2–3 条自左下向右上起势的风带舒展，
+ * 评委落在下方弧岸（居中略低、两侧微扬），确定性哈希微扰 + 最小间距排斥。
+ */
+function layoutPoints(order: readonly string[], nodes: Map<string, InkNode>): Map<string, Point> {
+  const works = order.filter((id) => nodes.get(id)?.kind === "work");
+  const judges = order.filter((id) => nodes.get(id)?.kind === "judge");
+  const points = new Map<string, Point>();
+
+  const bands = works.length > 14 ? 3 : works.length > 6 ? 2 : 1;
+  const perBand = Math.max(1, Math.ceil(works.length / bands));
+  const slots: { id: string; x: number; y: number }[] = [];
+
+  works.forEach((id, index) => {
+    const band = index % bands;
+    const column = Math.floor(index / bands);
+    const spread = perBand === 1 ? 0.5 : (column + 0.5) / perBand;
+    const x = 70 + 860 * spread;
+    const baseY = 300 - 0.14 * (x - 70);
+    const jitter = (hash(id) % 57) - 28;
+    slots.push({ id, x, y: baseY - band * 58 + jitter });
+  });
+
+  for (let pass = 0; pass < 40; pass += 1) {
+    let moved = false;
+    for (let i = 0; i < slots.length; i += 1) {
+      for (let j = i + 1; j < slots.length; j += 1) {
+        const a = slots[i]!,
+          b = slots[j]!;
+        let dx = b.x - a.x,
+          dy = b.y - a.y;
+        let distance = Math.hypot(dx, dy);
+        if (distance >= MIN_WORK_GAP) continue;
+        if (distance < 0.001) {
+          dx = 1;
+          dy = 0;
+          distance = 1;
+        }
+        const push = (MIN_WORK_GAP - distance) / 2;
+        const ux = dx / distance,
+          uy = dy / distance;
+        a.x -= ux * push;
+        a.y -= uy * push;
+        b.x += ux * push;
+        b.y += uy * push;
+        moved = true;
+      }
+    }
+    for (const slot of slots) {
+      slot.x = Math.min(930, Math.max(70, slot.x));
+      slot.y = Math.min(WORK_BOTTOM, Math.max(WORK_TOP, slot.y));
+    }
+    if (!moved) break;
+  }
+
+  for (const slot of slots) points.set(slot.id, { x: slot.x, y: slot.y });
+
+  judges.forEach((id, index) => {
+    const t = judges.length === 1 ? 0.5 : 0.12 + (0.76 * index) / (judges.length - 1);
+    points.set(id, { x: 90 + 820 * t, y: 392 + 42 * Math.sin(Math.PI * t) });
+  });
+
+  return points;
 }
-function getColumns() {
-  return window.matchMedia(layoutQueries[2]!).matches
-    ? 6
-    : window.matchMedia(layoutQueries[1]!).matches
-      ? 5
-      : window.matchMedia(layoutQueries[0]!).matches
-        ? 4
-        : 3;
+
+/** 风筝丝线（judge → work）：近线轴端略下垂紧绷，近飞羽端顺风轻扬。 */
+function threadPath(edge: Thread, judge: Point, work: Point) {
+  const dx = work.x - judge.x,
+    dy = work.y - judge.y,
+    dist = Math.hypot(dx, dy) || 1;
+  const fan = (edge.pairIndex - (edge.pair.length - 1) / 2) * Math.min(22, 110 / edge.pair.length);
+  const sag = Math.min(76, Math.max(24, dist * 0.22));
+  const cx1 = judge.x + dx * 0.28 + sag * 0.35 - (dy / dist) * fan;
+  const cy1 = judge.y + dy * 0.18 + sag * 0.45 + (dx / dist) * fan;
+  const cx2 = work.x - dx * 0.32 - sag * 0.45 - (dy / dist) * fan;
+  const cy2 = work.y - dy * 0.15 - sag * 0.3 + (dx / dist) * fan;
+  return `M ${judge.x} ${judge.y} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${work.x} ${work.y}`;
 }
-function rowsFor(count: number, columns: number) {
-  return Math.max(1, Math.ceil(count / columns));
-}
-function layoutHeight(count: number, columns: number) {
-  return Math.max(columns === 3 ? 410 : 510, rowsFor(count, columns) * 76 + 16);
-}
-function pointFor(slot: number, columns: number, count: number): Point {
-  const row = Math.floor(slot / columns),
-    col = slot % columns,
-    rows = rowsFor(count, columns);
-  // Each label owns a cell. Slight offsets keep the field airy without breaking its gutters.
-  return {
-    x: (1000 * (col + 0.5 + (row % 2 === 0 ? -0.045 : 0.045))) / columns,
-    y: (1000 * (row + 0.5 + (col % 2 === 0 ? -0.09 : 0.09))) / rows,
-  };
-}
-function threadPath(edge: Thread, a: Point, b: Point) {
-  const dx = b.x - a.x,
-    dy = b.y - a.y,
-    len = Math.hypot(dx, dy) || 1;
-  const bend =
-    (hash(edge.work.id + edge.judge.id) % 2 ? 1 : -1) * Math.min(88, Math.max(26, len * 0.16)) +
-    (edge.pairIndex - (edge.pair.length - 1) / 2) * Math.min(19, 110 / edge.pair.length);
-  return `M${a.x},${a.y} Q${(a.x + b.x) / 2 - (dy / len) * bend},${(a.y + b.y) / 2 + (dx / len) * bend} ${b.x},${b.y}`;
-}
+
 function edgeLabel(e: Thread) {
   const label = formatSiteCopy(copy.edge, { work: e.work.label, judge: e.review.judgeDisplayName });
   return e.pair.length > 1
     ? `${label}（${formatSiteCopy(copy.parallelPosition, { n: e.pairIndex + 1, total: e.pair.length })}）`
     : label;
 }
+
 function nodeLabel(n: InkNode) {
   return n.kind === "work"
     ? `《${n.label}》`
     : formatSiteCopy(copy.reviewer, { name: n.label, n: n.refs.length });
 }
-function Mark({ kind, active = false }: { kind: InkNode["kind"]; active?: boolean }) {
-  return (
-    <svg
-      aria-hidden="true"
-      focusable="false"
-      width="24"
-      height="24"
-      viewBox="0 0 24 24"
-      className="shrink-0"
-    >
-      {kind === "work" ? (
-        <g className="ps-silk-feather">
-          <path
-            d="M17.2 4.7c.6 3.5-.8 7.2-3.6 10-2.8 2.8-6.5 4.2-10 3.6-.6-3.5.8-7.2 3.6-10 2.8-2.8 6.5-4.2 10-3.6Z"
-            fill="color-mix(in oklab, var(--accent-vermilion) 9%, transparent)"
-            stroke="color-mix(in oklab, var(--ink-primary) 55%, transparent)"
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M4.7 17.3 17 5"
-            stroke="color-mix(in oklab, var(--accent-vermilion) 52%, transparent)"
-            strokeWidth="0.8"
-            strokeLinecap="round"
-          />
-          <g
-            stroke="color-mix(in oklab, var(--ink-primary) 32%, transparent)"
-            strokeWidth="0.6"
-            strokeLinecap="round"
-          >
-            <path d="M8.3 13.7h2.2M10.3 11.6h2.1M12.4 9.6h2" />
-          </g>
-        </g>
-      ) : (
-        <g>
-          <path
-            d="M12 12.2 15.4 6.4A3.8 3.8 0 0 0 8.6 6.4Z"
-            fill="var(--bg-page)"
-            stroke="color-mix(in oklab, var(--accent-vermilion-ink) 58%, transparent)"
-            strokeWidth="0.9"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M12 11.9V8"
-            stroke="color-mix(in oklab, var(--accent-vermilion-ink) 45%, transparent)"
-            strokeWidth="0.7"
-          />
-          <circle
-            cx="12"
-            cy="9"
-            r="0.75"
-            fill="color-mix(in oklab, var(--accent-vermilion-ink) 45%, transparent)"
-          />
-        </g>
-      )}
-      {active && (
-        <circle
-          cx="12"
-          cy="12"
-          r="10.4"
-          fill="none"
-          stroke="color-mix(in oklab, var(--accent-vermilion) 35%, transparent)"
-          strokeWidth="1"
-        />
-      )}
-    </svg>
-  );
+
+function floatStyle(id: string): CSSProperties {
+  const seed = hash(id);
+  return {
+    "--float-dur": `${6.4 + (seed % 17) / 10}s`,
+    "--float-delay": `-${((seed >>> 3) % 70) / 10}s`,
+  } as CSSProperties;
 }
+
 function Prose({ review }: { review: ReviewEntryViewDto }) {
   const parts = useMemo(() => reviewParagraphs(review.bodyHtml), [review.bodyHtml]);
   return (
@@ -229,32 +240,18 @@ export function ReviewSilkCanvas({
   siteCopy = SITE_COPY,
 }: Readonly<ReviewSilkCanvasProps>) {
   const graph = useMemo(() => buildGraph(workGroups), [workGroups]);
-  const cols = useSyncExternalStore(subscribeLayout, getColumns, () => 3);
-  const [manualOrder, setOrder] = useState<readonly string[]>([]);
-  /** Free placement in canvas units (0–1000); a moved mark keeps where the pointer left it. */
-  const [freePositions, setFreePositions] = useState<Record<string, { x: number; y: number }>>({});
-  const ids = useMemo(() => {
-    const known = new Set(manualOrder);
-    return [
-      ...manualOrder.filter((id) => graph.nodes.has(id)),
-      ...graph.order.filter((id) => !known.has(id)),
-    ];
-  }, [manualOrder, graph]);
-  const points = useMemo(
-    () =>
-      new Map(
-        ids.map((id, i) => [
-          id,
-          { ...pointFor(i, cols, ids.length), ...freePositions[id], slot: i },
-        ]),
-      ),
-    [ids, cols, freePositions],
-  );
+  /** 自由摆放坐标（设计空间 1000×520）；被拖动的节点保持落点。 */
+  const [freePositions, setFreePositions] = useState<Record<string, Point>>({});
+  const basePoints = useMemo(() => layoutPoints(graph.order, graph.nodes), [graph]);
+  const points = useMemo(() => {
+    const merged = new Map<string, Point>();
+    for (const [id, point] of basePoints) merged.set(id, { ...point, ...freePositions[id] });
+    return merged;
+  }, [basePoints, freePositions]);
   const [selection, setSelection] = useState<readonly string[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
   const [onlySelected, setOnlySelected] = useState(false);
-  const [arranging, setArranging] = useState(false);
-  const [picked, setPicked] = useState<string | null>(null);
+  const [dragging, setDragging] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
   const [zoom, setZoom] = useState(100);
   const [readerOpen, setReaderOpen] = useState(false);
@@ -299,13 +296,8 @@ export function ReviewSilkCanvas({
   const visibleEdges = [...graph.edges.values()].filter(
     (e) => !onlySelected || selected.has(e.review.reviewRef),
   );
-  const count = ids.length;
-  const boxStyle = {
-    "--silk-xs": `${layoutHeight(count, 3)}px`,
-    "--silk-sm": `${layoutHeight(count, 4)}px`,
-    "--silk-lg": `${layoutHeight(count, 5)}px`,
-    "--silk-xl": `${layoutHeight(count, 6)}px`,
-  } as CSSProperties;
+  const count = graph.order.length;
+  const dimmedMode = highlighted.size > 0;
 
   function toggle(refs: readonly string[]) {
     setSelection((previous) => {
@@ -318,37 +310,9 @@ export function ReviewSilkCanvas({
       return [...next];
     });
   }
-  function swap(a: string, b: string) {
-    if (a === b) return;
-    setOrder((previous) => {
-      const known = new Set(previous);
-      const order = [
-        ...previous.filter((id) => graph.nodes.has(id)),
-        ...graph.order.filter((id) => !known.has(id)),
-      ];
-      const i = order.indexOf(a),
-        j = order.indexOf(b);
-      if (i < 0 || j < 0) return previous;
-      order[i] = b;
-      order[j] = a;
-      return order;
-    });
-  }
-  function takeOrPlace(node: InkNode) {
-    if (!picked) {
-      setPicked(node.id);
-      setAnnouncement(formatSiteCopy(copy.moving, { name: node.label }));
-    } else {
-      swap(picked, node.id);
-      setPicked(null);
-      setAnnouncement(
-        formatSiteCopy(copy.moved, { name: graph.nodes.get(picked)?.label ?? node.label }),
-      );
-    }
-  }
   function beginDrag(e: PointerEvent<HTMLButtonElement>, id: string) {
     suppressClick.current = null;
-    if (!arranging || e.button !== 0 || !e.isPrimary || !drawing.current) return;
+    if (e.button !== 0 || !e.isPrimary || !drawing.current) return;
     const start = points.get(id);
     if (!start) return;
     drag.current = {
@@ -364,28 +328,47 @@ export function ReviewSilkCanvas({
   }
   function moveDrag(e: PointerEvent<HTMLButtonElement>) {
     const d = drag.current;
-    if (!d || e.pointerId !== d.pointer || !arranging) return;
+    if (!d || e.pointerId !== d.pointer) return;
     const dx = e.clientX - d.x,
       dy = e.clientY - d.y;
     if (!d.moved && Math.hypot(dx, dy) < 6) return;
     d.moved = true;
-    setPicked(null);
-    const x = Math.min(970, Math.max(30, d.start.x + (1000 * dx) / d.rect.width)),
-      y = Math.min(970, Math.max(30, d.start.y + (1000 * dy) / d.rect.height));
+    setDragging(d.id);
+    const x = Math.min(960, Math.max(40, d.start.x + (STAGE_W * dx) / d.rect.width)),
+      y = Math.min(500, Math.max(28, d.start.y + (STAGE_H * dy) / d.rect.height));
     setFreePositions((previous) => ({ ...previous, [d.id]: { x, y } }));
   }
   function endDrag(e: PointerEvent<HTMLButtonElement>) {
     const d = drag.current;
     if (!d || e.pointerId !== d.pointer) return;
+    setDragging(null);
     if (d.moved) {
       suppressClick.current = d.id;
-      setAnnouncement(formatSiteCopy(copy.moved, { name: graph.nodes.get(d.id)?.label ?? "" }));
+      setAnnouncement(
+        formatSiteCopy(local.movedNode, { name: graph.nodes.get(d.id)?.label ?? "" }),
+      );
     }
     drag.current = null;
+  }
+  function nudge(id: string, dx: number, dy: number) {
+    const start = points.get(id);
+    if (!start) return;
+    const x = Math.min(960, Math.max(40, start.x + dx)),
+      y = Math.min(500, Math.max(28, start.y + dy));
+    setFreePositions((previous) => ({ ...previous, [id]: { x, y } }));
+    setAnnouncement(formatSiteCopy(local.movedNode, { name: graph.nodes.get(id)?.label ?? "" }));
   }
   function fit() {
     setZoom(100);
     viewport.current?.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }
+  function windReset() {
+    fit();
+    setFreePositions({});
+    setSelection([]);
+    setPreview(null);
+    setOnlySelected(false);
+    setAnnouncement("");
   }
   function openReader() {
     if (!chosen.length || !reader.current || reader.current.open) return;
@@ -465,14 +448,14 @@ export function ReviewSilkCanvas({
   );
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="ps-reviews-scope min-w-0 space-y-5">
       {count > 0 ? (
         <section
           aria-label={copy.title}
           className="relative min-w-0 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)]"
         >
           <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2 border-b border-[var(--border-hair)] px-4 py-3">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
               <h2
                 tabIndex={-1}
                 ref={stageHeading}
@@ -480,21 +463,23 @@ export function ReviewSilkCanvas({
               >
                 {copy.title}
               </h2>
-              <span className="inline-flex items-center">
-                <Mark kind="work" />
+              <span className="inline-flex items-center gap-1.5">
+                <ReviewIcon name="work-feather" size={16} className="text-[var(--ink-primary)]" />
                 {copy.work}{" "}
                 {Array.from(graph.nodes.values()).filter((n) => n.kind === "work").length}/
                 {totalWorksInTrack}
               </span>
-              <span className="inline-flex items-center">
-                <Mark kind="judge" />
-                {copy.judge}
+              <span className="inline-flex items-center gap-1.5">
+                <ReviewIcon
+                  name="judge-spool"
+                  size={16}
+                  className="text-[var(--accent-vermilion-ink)]"
+                />
+                {copy.judge}{" "}
+                {Array.from(graph.nodes.values()).filter((n) => n.kind === "judge").length}
               </span>
             </div>
-            <span
-              role="status"
-              className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
-            >
+            <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
               {formatSiteCopy(copy.selected, { n: chosen.length })}
             </span>
           </header>
@@ -503,63 +488,45 @@ export function ReviewSilkCanvas({
               <button
                 type="button"
                 className={control}
-                disabled={zoom >= 200}
-                onClick={() => setZoom((z) => Math.min(200, z + 25))}
-              >
-                {copy.zoomIn}
-              </button>
-              <button
-                type="button"
-                className={control}
+                aria-label={copy.zoomOut}
                 disabled={zoom <= 75}
                 onClick={() => setZoom((z) => Math.max(75, z - 25))}
               >
-                {copy.zoomOut}
+                −
               </button>
               <output className="min-w-[4ch] text-center font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
                 {zoom}%
               </output>
+              <button
+                type="button"
+                className={control}
+                aria-label={copy.zoomIn}
+                disabled={zoom >= 200}
+                onClick={() => setZoom((z) => Math.min(200, z + 25))}
+              >
+                +
+              </button>
               <button type="button" className={control} onClick={fit}>
                 {copy.fit}
               </button>
-              <button
-                type="button"
-                className={control}
-                onClick={() => {
-                  fit();
-                  setOrder([]);
-                  setPicked(null);
-                  setAnnouncement("");
-                }}
-              >
-                {copy.reset}
+              <button type="button" className={control} onClick={windReset}>
+                <ReviewIcon name="wind-reset" size={14} />
+                {local.windReset}
               </button>
             </div>
-            <div className="flex flex-wrap items-center gap-1">
-              <button
-                type="button"
-                className={control}
-                aria-pressed={arranging}
-                onClick={() => {
-                  setArranging(!arranging);
-                  setPicked(null);
-                  setPreview(null);
-                  setAnnouncement("");
-                }}
-              >
-                {copy.arrange}
-              </button>
+            <div className="flex flex-wrap items-center gap-1.5">
               <button
                 type="button"
                 className={control}
                 aria-pressed={onlySelected}
                 onClick={() => setOnlySelected(!onlySelected)}
               >
+                <ReviewIcon name="isolate-silk" size={14} />
                 {copy.selectedOnly}
               </button>
               <button
                 type="button"
-                className={control}
+                className="inline-flex min-h-[32px] cursor-pointer items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] underline-offset-2 hover:text-[var(--accent-vermilion-ink)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] disabled:cursor-not-allowed disabled:text-[var(--ink-muted)] disabled:no-underline [@media(pointer:coarse)]:min-h-[44px]"
                 disabled={!chosen.length}
                 onClick={() => {
                   setSelection([]);
@@ -568,10 +535,10 @@ export function ReviewSilkCanvas({
               >
                 {copy.clear}
               </button>
-              <button
-                ref={openButton}
+              <ArictiaButton
+                buttonRef={openButton}
                 type="button"
-                className={`${control} border-[var(--accent-vermilion)]`}
+                tone="zone"
                 aria-expanded={readerOpen}
                 aria-controls={readerId}
                 aria-haspopup="dialog"
@@ -579,199 +546,196 @@ export function ReviewSilkCanvas({
                 onClick={openReader}
               >
                 {formatSiteCopy(copy.open, { n: chosen.length })}
-              </button>
+              </ArictiaButton>
               {moreButton}
             </div>
           </div>
-          {arranging && (
-            <p
-              id={hintId}
-              className="mx-4 mt-0 mb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
-            >
-              {copy.arrangeHint}
-            </p>
-          )}
+          <p
+            id={hintId}
+            className="mx-4 mt-0 mb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]"
+          >
+            {local.stageHint}
+          </p>
           <span role="status" className="sr-only">
             {announcement}
           </span>
           <div className="relative min-w-0">
-            <div
-              ref={viewport}
-              style={boxStyle}
-              data-silk-stage=""
-              className="relative h-[var(--silk-xs)] w-full min-w-0 overflow-auto overscroll-contain border-t border-[var(--border-hair)] bg-[var(--bg-page)] sm:h-[var(--silk-sm)] lg:h-[var(--silk-lg)] xl:h-[var(--silk-xl)]"
-            >
+            <div ref={viewport} data-silk-stage="" className="ps-silk-stage">
               <div
                 ref={drawing}
                 style={{ width: `${zoom}%`, height: `${zoom}%` }}
-                className="relative mx-auto [container-type:inline-size]"
+                className="ps-silk-canvas [container-type:inline-size]"
               >
                 <svg
-                  viewBox="0 0 1000 1000"
+                  viewBox={`0 0 ${STAGE_W} ${STAGE_H}`}
                   preserveAspectRatio="none"
                   aria-label={copy.title}
                   className="pointer-events-none absolute inset-0 h-full w-full"
                 >
-                  {/* Faint world map watermark replaces the old double ellipse. */}
                   <g
                     aria-hidden="true"
+                    className="ps-silk-wind"
                     fill="none"
                     stroke="var(--ink-primary)"
-                    strokeOpacity="0.12"
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke"
+                    strokeOpacity="0.065"
+                    strokeWidth="1"
                   >
-                    <g transform="translate(0 150)">
-                      <path d="M95 265 140 235 200 230 235 205 300 215 300 250 270 268 255 300 225 315 215 350 190 372 170 345 150 318 118 305Z" />
-                      <path d="M330 175 390 168 410 200 375 228 340 215Z" />
-                      <path d="M262 392 300 378 330 395 322 440 300 480 285 530 268 556 255 520 250 470 245 430Z" />
-                      <path d="M455 255 500 240 540 248 556 272 530 292 500 286 470 292 452 278Z" />
-                      <path d="M470 320 520 305 556 320 566 360 548 410 525 455 500 478 482 440 470 395 460 355Z" />
-                      <path d="M556 240 620 215 700 225 780 240 820 270 800 300 760 300 720 320 690 350 650 340 620 310 580 300 556 275Z" />
-                      <path d="M650 350 676 344 688 372 668 392 652 374Z" />
-                      <path d="M740 352 780 348 800 368 770 382 742 368Z" />
-                      <path d="M790 440 840 428 872 450 866 486 830 500 796 486 782 458Z" />
-                      <path d="M886 510 900 500 906 520 892 530Z" />
-                      <path d="M826 300 842 292 848 308 832 318Z" />
-                    </g>
+                    {WIND_FIELD.map((wind) => (
+                      <path
+                        key={wind.d}
+                        d={wind.d}
+                        strokeOpacity={wind.opacity ?? 0.065}
+                        strokeDasharray={wind.dash}
+                      />
+                    ))}
                   </g>
                   {visibleEdges.map((edge) => {
                     const ref = edge.review.reviewRef,
-                      d = threadPath(edge, points.get(edge.work.id)!, points.get(edge.judge.id)!);
+                      d = threadPath(edge, points.get(edge.judge.id)!, points.get(edge.work.id)!),
+                      isSelected = selected.has(ref),
+                      isHighlighted = highlighted.has(ref);
                     return (
                       <g key={ref}>
-                        <path
-                          d={d}
-                          fill="none"
-                          stroke={
-                            selected.has(ref)
-                              ? "color-mix(in oklab, var(--accent-vermilion) 34%, transparent)"
-                              : highlighted.has(ref)
-                                ? "color-mix(in oklab, var(--ink-muted) 40%, transparent)"
-                                : "color-mix(in oklab, var(--ink-muted) 26%, transparent)"
-                          }
-                          strokeWidth={selected.has(ref) ? 1.1 : 0.7}
-                          strokeDasharray={selected.has(ref) ? undefined : "1.5 6"}
-                          strokeLinecap="round"
-                          vectorEffect="non-scaling-stroke"
-                        />
-                        {selected.has(ref) && (
+                        {isSelected ? (
+                          <>
+                            <path
+                              d={d}
+                              className="ps-silk-thread"
+                              stroke="var(--silk-thread-selected)"
+                              strokeWidth={1.25}
+                            />
+                            <path
+                              d={d}
+                              className="ps-silk-pulse"
+                              stroke="var(--silk-pulse-glow)"
+                              strokeWidth={3.6}
+                              strokeDasharray="26 214"
+                            />
+                            <path
+                              d={d}
+                              className="ps-silk-pulse"
+                              stroke="var(--silk-pulse-core)"
+                              strokeWidth={1.8}
+                              strokeDasharray="16 224"
+                            />
+                          </>
+                        ) : (
                           <path
                             d={d}
-                            fill="none"
-                            stroke="var(--accent-vermilion)"
-                            strokeWidth={1.6}
-                            strokeDasharray="10 190"
-                            strokeLinecap="round"
-                            vectorEffect="non-scaling-stroke"
-                            className="ps-silk-travel"
+                            className="ps-silk-thread"
+                            stroke={
+                              isHighlighted ? "var(--silk-thread-hover)" : "var(--silk-thread-idle)"
+                            }
+                            strokeWidth={isHighlighted ? 1.1 : 0.9}
+                            strokeDasharray="2 5"
                           />
                         )}
-                        {!arranging && (
-                          <path
-                            d={d}
-                            data-silk-thread={ref}
-                            fill="none"
-                            stroke="transparent"
-                            strokeWidth="12"
-                            vectorEffect="non-scaling-stroke"
-                            role="button"
-                            tabIndex={0}
-                            aria-label={edgeLabel(edge)}
-                            aria-pressed={selected.has(ref)}
-                            className="cursor-pointer [pointer-events:stroke] focus-visible:stroke-[var(--border-control)] [@media(pointer:coarse)]:stroke-[44px]"
-                            onPointerEnter={(e) => {
-                              if (e.pointerType !== "touch")
-                                setPreview({ kind: "thread", id: ref });
-                            }}
-                            onPointerLeave={() => setPreview(null)}
-                            onFocus={() => setPreview({ kind: "thread", id: ref })}
-                            onBlur={() => setPreview(null)}
-                            onClick={() => toggle([ref])}
-                            onKeyDown={(e) => {
-                              if (e.key === " " || e.key === "Enter") {
-                                e.preventDefault();
-                                if (!e.repeat) toggle([ref]);
-                              }
-                            }}
-                          >
-                            <title>{edgeLabel(edge)}</title>
-                          </path>
-                        )}
+                        <path
+                          d={d}
+                          data-silk-thread={ref}
+                          className="ps-silk-thread-hit"
+                          role="button"
+                          tabIndex={0}
+                          aria-label={edgeLabel(edge)}
+                          aria-pressed={isSelected}
+                          onPointerEnter={(e) => {
+                            if (e.pointerType !== "touch") setPreview({ kind: "thread", id: ref });
+                          }}
+                          onPointerLeave={() => setPreview(null)}
+                          onFocus={() => setPreview({ kind: "thread", id: ref })}
+                          onBlur={() => setPreview(null)}
+                          onClick={() => toggle([ref])}
+                          onKeyDown={(e) => {
+                            if (e.key === " " || e.key === "Enter") {
+                              e.preventDefault();
+                              if (!e.repeat) toggle([ref]);
+                            }
+                          }}
+                        ></path>
                       </g>
                     );
                   })}
                 </svg>
-                {/* Keep DOM handles in stable order: moving a captured/focused element can cancel its pointer capture. */}
                 {graph.order.map((id) => {
                   const n = graph.nodes.get(id)!,
                     p = points.get(id)!,
-                    i = p.slot,
                     active = activeNodes.has(id),
-                    held = arranging && picked === id;
+                    dimmed = dimmedMode && !active,
+                    isDragging = dragging === id,
+                    allSelected = n.refs.every((ref) => selected.has(ref));
                   return (
                     <button
                       key={id}
                       data-silk-node={id}
+                      data-kind={n.kind}
+                      data-dimmed={dimmed ? "true" : "false"}
+                      data-dragging={isDragging ? "true" : "false"}
                       type="button"
                       title={nodeLabel(n)}
                       aria-label={nodeLabel(n)}
-                      aria-pressed={arranging ? held : n.refs.every((ref) => selected.has(ref))}
-                      aria-describedby={arranging ? hintId : undefined}
+                      aria-pressed={allSelected}
+                      aria-describedby={hintId}
                       style={{
-                        left: `${p.x / 10}%`,
-                        top: `${p.y / 10}%`,
-                        width: `min(164px, ${83 / cols}cqw)`,
+                        left: `${(p.x / STAGE_W) * 100}%`,
+                        top: `${(p.y / STAGE_H) * 100}%`,
                       }}
-                      className={`absolute flex h-[48px] min-w-[44px] -translate-x-1/2 -translate-y-[12px] flex-col items-center justify-start border-0 bg-transparent p-0 focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-vermilion-ink)] ${arranging ? "touch-none cursor-grab select-none active:cursor-grabbing" : "cursor-pointer"}`}
+                      className={`ps-silk-node absolute flex h-[48px] max-w-[min(148px,20cqw)] min-w-[44px] -translate-x-1/2 -translate-y-[12px] touch-none flex-col items-center justify-start border-0 bg-transparent p-0 select-none focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-vermilion-ink)] ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
                       onPointerDown={(e) => beginDrag(e, id)}
                       onPointerMove={moveDrag}
                       onPointerUp={endDrag}
                       onPointerCancel={endDrag}
                       onLostPointerCapture={endDrag}
                       onPointerEnter={(e) => {
-                        if (e.pointerType !== "touch" && !arranging)
-                          setPreview({ kind: "node", id });
+                        if (e.pointerType !== "touch") setPreview({ kind: "node", id });
                       }}
                       onPointerLeave={() => setPreview(null)}
-                      onFocus={() => {
-                        if (!arranging) setPreview({ kind: "node", id });
-                      }}
+                      onFocus={() => setPreview({ kind: "node", id })}
                       onBlur={() => setPreview(null)}
                       onClick={(e) => {
                         if (e.detail > 0 && suppressClick.current === id) {
                           suppressClick.current = null;
                           return;
                         }
-                        if (arranging) takeOrPlace(n);
-                        else toggle(n.refs);
+                        toggle(n.refs);
                       }}
                       onKeyDown={(e) => {
-                        if (!arranging) return;
-                        const next =
-                          e.key === "ArrowLeft" && i % cols > 0
-                            ? i - 1
-                            : e.key === "ArrowRight" && i % cols < cols - 1
-                              ? i + 1
+                        const step = e.shiftKey ? 24 : 8;
+                        const delta =
+                          e.key === "ArrowLeft"
+                            ? [-step, 0]
+                            : e.key === "ArrowRight"
+                              ? [step, 0]
                               : e.key === "ArrowUp"
-                                ? i - cols
+                                ? [0, -step]
                                 : e.key === "ArrowDown"
-                                  ? i + cols
+                                  ? [0, step]
                                   : null;
-                        if (next === null) return;
+                        if (!delta) return;
                         e.preventDefault();
-                        const other = ids[next];
-                        if (other) {
-                          swap(id, other);
-                          setPicked(null);
-                          setAnnouncement(formatSiteCopy(copy.moved, { name: n.label }));
-                        }
+                        nudge(id, delta[0]!, delta[1]!);
                       }}
                     >
-                      <Mark kind={n.kind} active={active || held} />
+                      <span
+                        className={`inline-flex items-center justify-center ${
+                          n.kind === "work" ? "ps-silk-featherfloat" : ""
+                        }`}
+                        style={floatStyle(id)}
+                      >
+                        <ReviewIcon
+                          name={n.kind === "work" ? "work-feather" : "judge-spool"}
+                          size={26}
+                          className={
+                            active || allSelected
+                              ? "text-[var(--accent-vermilion-ink)]"
+                              : n.kind === "work"
+                                ? "text-[var(--ink-primary)]"
+                                : "text-[var(--accent-vermilion-ink)]"
+                          }
+                        />
+                      </span>
                       <span
                         data-silk-label=""
-                        className={`max-w-full truncate bg-[var(--bg-page)] px-1 font-[family-name:var(--font-ui)] text-[12px] leading-[17px] font-medium ${active || held ? "text-[var(--accent-vermilion-ink)] underline underline-offset-2" : "text-[var(--ink-primary)]"}`}
+                        className={`ps-silk-node-label mt-0.5 ${active || allSelected ? "text-[var(--accent-vermilion-ink)] underline underline-offset-2" : "text-[var(--ink-primary)]"}`}
                       >
                         {n.kind === "work" ? `《${n.label}》` : n.label}
                       </span>

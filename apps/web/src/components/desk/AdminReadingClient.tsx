@@ -32,6 +32,7 @@ export interface AdminReadingBookItem {
   readonly accessMode: "enrolled_only" | "concluded_members_readonly";
   readonly copyrightBasis: "public_domain" | "licensed" | "club_internal_study";
   readonly copyrightNote: string;
+  readonly deletedAt: string | null;
   readonly takenDownAt: string | null;
   readonly totalChapters: number;
   readonly enrolledMemberCount: number;
@@ -42,7 +43,7 @@ export interface AdminReadingBookItem {
 export interface AdminReadingClientProps {
   readonly actor: {
     readonly username: string;
-    readonly role: "admin";
+    readonly role: "admin" | "curator" | "member";
   };
   readonly initialBooks: readonly AdminReadingBookItem[];
 }
@@ -57,9 +58,10 @@ interface ScheduleRowDraft {
   readonly weekNumber: string;
   readonly label: string;
   readonly targetChapterIndex: string;
+  readonly dueAt?: string;
 }
 
-type EditableStatus = "recruiting" | "active" | "concluded";
+type EditableStatus = AdminReadingBookItem["status"];
 type AccessMode = AdminReadingBookItem["accessMode"];
 type CopyrightBasis = AdminReadingBookItem["copyrightBasis"];
 
@@ -113,6 +115,7 @@ function normalizeBooksPayload(raw: unknown): AdminReadingBookItem[] {
       accessMode: normalizeAccessMode(record["accessMode"]),
       copyrightBasis: normalizeCopyrightBasis(record["copyrightBasis"]),
       copyrightNote: String(record["copyrightNote"] ?? ""),
+      deletedAt: typeof record["deletedAt"] === "string" ? record["deletedAt"] : null,
       takenDownAt: typeof record["takenDownAt"] === "string" ? record["takenDownAt"] : null,
       totalChapters: Number(record["totalChapters"] ?? 0),
       enrolledMemberCount: Number(record["enrolledMemberCount"] ?? 0),
@@ -142,6 +145,12 @@ function toScheduleDrafts(
     weekNumber: String(week.weekNumber),
     label: week.label,
     targetChapterIndex: String(week.targetChapterIndex),
+    dueAt:
+      week.dueAt && Number.isFinite(Date.parse(week.dueAt))
+        ? new Date(Date.parse(week.dueAt) - new Date(week.dueAt).getTimezoneOffset() * 60000)
+            .toISOString()
+            .slice(0, 19)
+        : "",
   }));
 }
 
@@ -169,7 +178,8 @@ function resolveApiErrorMessage(
   if (errorCode === "not_found" || errorCode === "target_not_found" || status === 404) {
     return SITE_COPY.errors.notFoundTitle;
   }
-  if (errorCode === "slug_taken" || status === 409) {
+  if (errorCode === "slug_taken") return P5_UI_COPY.adminReading.slugTaken;
+  if (status === 409) {
     return SITE_COPY.errors.versionConflict;
   }
   if (errorCode === "rate_limited" || status === 429) {
@@ -288,8 +298,37 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     return normalized;
   };
 
+  async function changeDeleted(book: AdminReadingBookItem) {
+    if (!book.deletedAt && !window.confirm(P5_UI_COPY.adminReading.deleteHint)) return;
+    setSavingBook(true);
+    try {
+      const res = await fetch("/api/admin/reading", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ slug: book.slug, deleted: !book.deletedAt }),
+      });
+      if (!res.ok) {
+        setFeedback({
+          variant: "error",
+          message: resolveApiErrorMessage(res.status, (await res.json()).error),
+        });
+        return;
+      }
+      await refreshBooksFromApi();
+      if (editingSlug === book.slug) {
+        setEditingSlug(null);
+        setSelectedBookId(null);
+      }
+      setFeedback({ variant: "success", message: P5_UI_COPY.adminReading.saved });
+    } catch {
+      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setSavingBook(false);
+    }
+  }
+
   const handleSelectBook = (book: AdminReadingBookItem) => {
-    if (book.status === "taken_down") return;
+    if (book.deletedAt) return;
     setEditingSlug(book.slug);
     setSlugInput(book.slug);
     setTitleInput(book.title);
@@ -348,7 +387,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
   const handleUpdateScheduleRow = (
     rowKey: string,
-    patch: Partial<Pick<ScheduleRowDraft, "weekNumber" | "label" | "targetChapterIndex">>,
+    patch: Partial<Pick<ScheduleRowDraft, "weekNumber" | "label" | "targetChapterIndex" | "dueAt">>,
   ) => {
     setScheduleRows((prev) =>
       prev.map((row) => (row.rowKey === rowKey ? { ...row, ...patch } : row)),
@@ -400,6 +439,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         weekNumber,
         label,
         targetChapterIndex,
+        ...(row.dueAt ? { dueAt: new Date(row.dueAt).toISOString() } : {}),
       });
     }
 
@@ -416,6 +456,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           title,
           bookAuthor,
           introMarkdown,
+          createOnly: !editingSlug,
           scheduleWeeks: parsedScheduleWeeks,
           status: statusInput,
           accessMode: accessModeInput,
@@ -745,7 +786,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   {books.map((book) => {
                     const isTakenDown = book.status === "taken_down";
                     const isSelected = selectedBookId === book.id;
-                    const statusLabel = formatStatusLabel(book.status);
+                    const statusLabel = book.deletedAt
+                      ? P5_UI_COPY.adminReading.deleted
+                      : formatStatusLabel(book.status);
                     const copyrightLabel = formatCopyrightBasisLabel(book.copyrightBasis);
 
                     return (
@@ -803,14 +846,14 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               </span>
                             </div>
 
-                            {isTakenDown ? (
+                            {isTakenDown && !book.deletedAt ? (
                               <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                                 {P5_UI_COPY.adminReading.takenDownReadonlyNotice}
                               </p>
                             ) : null}
                           </div>
 
-                          {!isTakenDown ? (
+                          {!book.deletedAt ? (
                             <div className="flex flex-wrap items-center gap-2">
                               <button
                                 type="button"
@@ -818,17 +861,31 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                                 data-tone="core"
                                 onClick={() => handleSelectBook(book)}
                               >
-                                {`${P3_UI_COPY.adminP3.bulletinEditAction} / ${P5_UI_COPY.adminReading.uploadStartAction}`}
+                                {isTakenDown
+                                  ? P5_UI_COPY.adminReading.edit
+                                  : `${P3_UI_COPY.adminP3.bulletinEditAction} / ${P5_UI_COPY.adminReading.uploadStartAction}`}
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenTakedownDialog(book)}
-                                className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium tracking-[0.02em] text-[var(--accent-vermilion-ink)] underline decoration-1 underline-offset-[0.2em] hover:decoration-2"
-                              >
-                                下架本书
-                              </button>
+                              {!isTakenDown && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenTakedownDialog(book)}
+                                  className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium tracking-[0.02em] text-[var(--accent-vermilion-ink)] underline decoration-1 underline-offset-[0.2em] hover:decoration-2"
+                                >
+                                  {P5_UI_COPY.adminReading.down}
+                                </button>
+                              )}
                             </div>
                           ) : null}
+                          <ArictiaButton
+                            type="button"
+                            tone="secondary"
+                            disabled={savingBook}
+                            onClick={() => void changeDeleted(book)}
+                          >
+                            {book.deletedAt
+                              ? P5_UI_COPY.adminReading.restore
+                              : P5_UI_COPY.adminReading.deleteAction}
+                          </ArictiaButton>
                         </div>
                       </li>
                     );
@@ -906,6 +963,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value as EditableStatus)}
                 >
+                  {selectedBook?.status === "taken_down" && editingSlug && (
+                    <option value="taken_down">
+                      {P5_UI_COPY.adminReading.takedownStatusBadge}
+                    </option>
+                  )}
                   <option value="recruiting">{SITE_COPY.pages.reading.statusRecruiting}</option>
                   <option value="active">{SITE_COPY.pages.reading.statusActive}</option>
                   <option value="concluded">{SITE_COPY.pages.reading.statusConcluded}</option>
@@ -1008,6 +1070,15 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                             })
                           }
                           className="font-[family-name:var(--font-mono)]"
+                        />
+                        <HairlineInput
+                          type="datetime-local"
+                          step="1"
+                          label={P5_UI_COPY.adminReading.due}
+                          value={row.dueAt ?? ""}
+                          onChange={(e) =>
+                            handleUpdateScheduleRow(row.rowKey, { dueAt: e.target.value })
+                          }
                         />
                         <button
                           type="button"

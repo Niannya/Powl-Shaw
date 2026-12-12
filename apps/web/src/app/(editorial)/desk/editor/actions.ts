@@ -2,6 +2,7 @@
 
 import { cookies } from "next/headers";
 import type { CssSandboxWarningDto } from "@powlshaw/contracts";
+import { historicalPenMatches } from "@/server/works/bylines";
 import { getDatabase } from "@/server/db";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import { scopeWorkskinCss } from "@/lib/server/workskin-sandbox";
@@ -72,4 +73,21 @@ export async function importDocxAction(
       error: error instanceof Error ? error.message : "docx_import_failed",
     };
   }
+}
+
+export async function findHistoricalPenNamesAction(names: readonly string[]): Promise<string[]> {
+  if (
+    !Array.isArray(names) ||
+    !names.length ||
+    names.length > 12 ||
+    names.some((name) => typeof name !== "string" || name.length > 24)
+  )
+    return [];
+  const handle = await getDatabase();
+  const actor = await getSessionActor(
+    handle.client,
+    (await cookies()).get(SESSION_COOKIE)?.value ?? null,
+  );
+  if (!actor) return [];
+  return historicalPenMatches(handle.client, names);
 }

@@ -15,6 +15,8 @@ import {
   type ReviewPassVote,
   type UpsertEventInput,
 } from "@powlshaw/contracts";
+import { EVENT_COPY } from "@/config/event-copy";
+import { isAdminEngagedWithEvent } from "@/server/events/conflicts";
 import { SITE_COPY } from "@/config/site-copy";
 import { renderReviewBodyHtml } from "@/lib/server/review-body-html";
 import {
@@ -25,16 +27,23 @@ import {
   type ReviewWorkbookRecord,
 } from "@/lib/server/xlsx-bridge";
 import { withWriteTransaction } from "@/server/auth/identity";
+import { canManageEvent, canPlanEvents } from "@/server/auth/management";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import { mergePendingTagsInTransaction } from "@/server/cache/pending-tags";
 import { getDatabase } from "@/server/db";
-import { advanceEvent, appendEventErratum, createEvent, updateEvent } from "@/server/events/state";
-
-export type CuratorTracksPreset = "tenth_literary" | "legacy_dual" | "special_single";
+import {
+  advanceEvent,
+  appendEventErratum,
+  createEvent,
+  restoreEvent,
+  setEventIntake,
+  decideSubmission,
+  takeDownEvent,
+  updateEvent,
+} from "@/server/events/state";
 
 export interface SaveCuratorEventPayload extends UpsertEventInput {
   readonly mode: "create" | "update";
-  readonly tracksPreset?: CuratorTracksPreset;
 }
 
 export interface WorkbookDiffPreviewRow {
@@ -114,23 +123,45 @@ function validateWorkbookCommitRow(
 async function isEventBlindConflictBlocked(
   client: Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">,
   eventSlug: string,
-  _actorId: string,
+  actorId: string,
 ): Promise<{
   readonly eventId: string | null;
   readonly eventTitle: string;
   readonly blocked: boolean;
 }> {
   const evRes = await client.execute({
-    sql: "SELECT id, title, status, blind_release_mode, capabilities_config_json FROM events WHERE slug = ? LIMIT 1",
+    sql: "SELECT id, title FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
     args: [eventSlug],
   });
-  void _actorId;
   const ev = evRes.rows[0];
   if (!ev) return { eventId: null, eventTitle: "", blocked: false };
   const eventId = String(ev["id"]);
   const eventTitle = String(ev["title"] ?? "");
-  // Product decision: staff engagement never blinds editorial work.
-  return { eventId, eventTitle, blocked: false };
+  return { eventId, eventTitle, blocked: await isAdminEngagedWithEvent(client, eventId, actorId) };
+}
+
+type ManagementClient = Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">;
+// Lifecycle writes open their own transaction, so they need the full client
+// (execute + batch + transaction), not the read-only management slice.
+type LifecycleClient = Awaited<ReturnType<typeof getDatabase>>["client"];
+
+/**
+ * Per-event authorization for every write path. The page gate already hides
+ * events the actor cannot manage, but a server action is its own entry point:
+ * URL tampering or a stale tab must not be able to mutate another event.
+ */
+async function canManageEventBySlug(
+  client: ManagementClient,
+  actorId: string,
+  eventSlug: string,
+): Promise<boolean> {
+  const res = await client.execute({
+    sql: "SELECT id FROM events WHERE slug = ? LIMIT 1",
+    args: [eventSlug],
+  });
+  const row = res.rows[0];
+  if (!row) return false;
+  return canManageEvent(client, actorId, String(row["id"]));
 }
 
 async function revalidateBestEffort(tags: readonly string[]): Promise<void> {
@@ -151,215 +182,48 @@ async function requireStaffSession() {
   if (!token) return null;
   const handle = await getDatabase();
   const actor = await getSessionActor(handle.client, token);
-  if (!actor || (actor.role !== "curator" && actor.role !== "admin")) return null;
+  if (!actor || !(await canPlanEvents(handle.client, actor.id))) return null;
   return { actor, client: handle.client };
 }
 
-function buildTracksForPreset(
-  eventSlug: string,
-  preset: CuratorTracksPreset,
-): readonly {
-  readonly slug: string;
-  readonly name: string;
-  readonly variant: "literary" | "fantasy" | "scifi" | "out_of_comp" | "special";
-  readonly isOutOfComp: number;
-  readonly isTeaRoom: number;
-  readonly sortOrder: number;
-}[] {
-  if (preset === "legacy_dual") {
-    return [
-      {
-        slug: `${eventSlug}-fantasy`,
-        name: "奇幻组",
-        variant: "fantasy",
-        isOutOfComp: 0,
-        isTeaRoom: 0,
-        sortOrder: 1,
-      },
-      {
-        slug: `${eventSlug}-scifi`,
-        name: "科幻组",
-        variant: "scifi",
-        isOutOfComp: 0,
-        isTeaRoom: 0,
-        sortOrder: 2,
-      },
-      {
-        slug: `${eventSlug}-out-of-comp`,
-        name: "破晓外场",
-        variant: "out_of_comp",
-        isOutOfComp: 1,
-        isTeaRoom: 0,
-        sortOrder: 3,
-      },
-    ];
-  }
-  if (preset === "special_single") {
-    return [
-      {
-        slug: `${eventSlug}-special`,
-        name: "活动主赛道",
-        variant: "special",
-        isOutOfComp: 0,
-        isTeaRoom: 0,
-        sortOrder: 1,
-      },
-      {
-        slug: `${eventSlug}-tearoom`,
-        name: "茶水间",
-        variant: "special",
-        isOutOfComp: 0,
-        isTeaRoom: 1,
-        sortOrder: 2,
-      },
-    ];
-  }
-  return [
-    {
-      slug: `${eventSlug}-literary`,
-      name: "文学组",
-      variant: "literary",
-      isOutOfComp: 0,
-      isTeaRoom: 0,
-      sortOrder: 1,
-    },
-    {
-      slug: `${eventSlug}-out-of-comp`,
-      name: "破晓外场",
-      variant: "out_of_comp",
-      isOutOfComp: 1,
-      isTeaRoom: 0,
-      sortOrder: 2,
-    },
-  ];
-}
-
-function mapEventError(code: string, reason?: string): string {
-  switch (code) {
-    case "forbidden":
-      return SITE_COPY.desk.curator.conflictOfInterestBanner;
-    case "version_conflict":
-      return SITE_COPY.errors.versionConflict;
-    case "no_eligible_curator":
-      return SITE_COPY.errors.missingNonCompetingTrustee;
-    case "deferred_dimension":
-      return SITE_COPY.errors.capabilityDeferredBlocked;
-    case "slug_taken":
-      return "该活动 Slug 已被占用，请更换一个新的唯一标识。";
-    case "parent_not_found":
-      return "指定的父活动 Slug 不存在。";
-    case "deadline_not_reached":
-      return "尚未到达该阶段对应的 UTC 截止时间，暂不可推进。";
-    case "deadline_not_extended":
-      return "改期重开征稿必须填写晚于当前时间及原截稿时间的 UTC 毫秒时间戳。";
-    case "has_submissions":
-      return "当前活动已有投稿，不允许回退至筹备状态。";
-    case "immutable_after_start":
-      return `开赛后关键属性不可更改（${reason ?? "locked"}）。`;
-    default:
-      return reason
-        ? `${SITE_COPY.errors.unexpectedErrorTitle}（${reason}）`
-        : SITE_COPY.errors.unexpectedErrorDescription;
-  }
+function mapEventError(code: string): string {
+  return (
+    EVENT_COPY.errors[code as keyof typeof EVENT_COPY.errors] ??
+    SITE_COPY.errors.unexpectedErrorDescription
+  );
 }
 
 export async function saveCuratorEventAction(
   payload: SaveCuratorEventPayload,
-): Promise<ActionResult<{ readonly eventSlug: string; readonly version: number }>> {
+): Promise<ActionResult<{ eventSlug: string; version: number; status: EventStatus }>> {
   try {
     const staff = await requireStaffSession();
-    if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
-    }
-
-    // D73 strict capability allowlist: ONLY visibilityMode, allowOfflineKeywordsDisplay, talkSummaryThreadId
-    const sanitizedInput: UpsertEventInput = {
-      ...payload,
-      capabilities: {
-        visibilityMode: payload.capabilities.visibilityMode,
-        allowOfflineKeywordsDisplay: Boolean(payload.capabilities.allowOfflineKeywordsDisplay),
-        talkSummaryThreadId:
-          payload.capabilities.talkSummaryThreadId &&
-          payload.capabilities.talkSummaryThreadId.trim().length > 0
-            ? payload.capabilities.talkSummaryThreadId.trim()
-            : null,
-      },
-    };
-
-    const parsed = upsertEventInputSchema.safeParse(sanitizedInput);
-    if (!parsed.success) {
+    if (!staff)
+      return { ok: false, error: { code: "forbidden", message: mapEventError("forbidden") } };
+    const parsed = upsertEventInputSchema.safeParse(payload);
+    if (
+      !parsed.success ||
+      (payload.mode !== "create" && payload.mode !== "update") ||
+      (payload.mode === "update" && (!parsed.data.eventId || !parsed.data.expectedVersion))
+    )
       return {
         ok: false,
-        error: {
-          code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
-        },
+        error: { code: "invalid_input", message: mapEventError("invalid_input") },
       };
-    }
-
-    if (payload.mode === "create") {
-      const outcome = await createEvent(staff.client, staff.actor.id, parsed.data);
-      if (!outcome.ok) {
-        return {
-          ok: false,
-          error: { code: outcome.code, message: mapEventError(outcome.code, outcome.reason) },
-        };
-      }
-
-      const preset: CuratorTracksPreset =
-        payload.tracksPreset ??
-        (parsed.data.category === "special_event" ? "special_single" : "tenth_literary");
-      const defaultTracks = buildTracksForPreset(outcome.eventSlug, preset);
-
-      await withWriteTransaction(staff.client, async (tx) => {
-        for (const t of defaultTracks) {
-          await tx.execute({
-            sql: `INSERT OR IGNORE INTO event_tracks
-                    (id, event_id, slug, name, track_variant, is_out_of_comp_bucket, is_tea_room, sort_order)
-                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-            args: [
-              randomUUID(),
-              outcome.eventId,
-              t.slug,
-              t.name,
-              t.variant,
-              t.isOutOfComp,
-              t.isTeaRoom,
-              t.sortOrder,
-            ],
+    const result =
+      payload.mode === "create"
+        ? await createEvent(staff.client, staff.actor.id, parsed.data)
+        : await updateEvent(staff.client, staff.actor.id, {
+            ...parsed.data,
+            expectedVersion: parsed.data.expectedVersion!,
           });
-        }
-      });
-
-      await revalidateBestEffort(outcome.cacheTags);
-      return { ok: true, data: { eventSlug: outcome.eventSlug, version: outcome.version } };
-    }
-
-    const conflictCheck = await isEventBlindConflictBlocked(
-      staff.client,
-      parsed.data.slug,
-      staff.actor.id,
-    );
-    if (conflictCheck.blocked) {
-      return {
-        ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
-      };
-    }
-
-    const expectedVersion = parsed.data.expectedVersion ?? 1;
-    const outcome = await updateEvent(staff.client, staff.actor.id, {
-      ...parsed.data,
-      expectedVersion,
-    });
-    if (!outcome.ok) {
-      return {
-        ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code, outcome.reason) },
-      };
-    }
-    await revalidateBestEffort(outcome.cacheTags);
-    return { ok: true, data: { eventSlug: outcome.eventSlug, version: outcome.version } };
+    if (!result.ok)
+      return { ok: false, error: { code: result.code, message: mapEventError(result.code) } };
+    await revalidateBestEffort(result.cacheTags);
+    return {
+      ok: true,
+      data: { eventSlug: result.eventSlug, version: result.version, status: result.status },
+    };
   } catch {
     return {
       ok: false,
@@ -376,51 +240,8 @@ const VALID_EVENT_STATUSES = new Set<EventStatus>([
   "archived",
 ]);
 const VALID_ADVANCEMENT_STATUSES = new Set<
-  "none" | "passed" | "finalist" | "loss_once" | "eliminated"
->(["none", "passed", "finalist", "loss_once", "eliminated"]);
-
-function parseCloneCuratorEventInput(raw: unknown):
-  | {
-      readonly ok: true;
-      readonly data: {
-        readonly sourceSlug: string;
-        readonly newSlug: string;
-        readonly newTitle: string;
-        readonly editionNumber: number | null;
-      };
-    }
-  | { readonly ok: false; readonly message: string } {
-  if (typeof raw !== "object" || raw === null) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
-  }
-  const obj = raw as Record<string, unknown>;
-  const sourceSlug = typeof obj["sourceSlug"] === "string" ? obj["sourceSlug"].trim() : "";
-  const newSlug = typeof obj["newSlug"] === "string" ? obj["newSlug"].trim() : "";
-  const newTitle = typeof obj["newTitle"] === "string" ? obj["newTitle"].trim() : "";
-  const ed = obj["editionNumber"];
-  const editionOk =
-    ed === null || (typeof ed === "number" && Number.isInteger(ed) && ed >= 1 && ed <= 999);
-  if (
-    !sourceSlug ||
-    sourceSlug.length > 128 ||
-    !newSlug ||
-    newSlug.length > 128 ||
-    !newTitle ||
-    newTitle.length > 200 ||
-    !editionOk
-  ) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
-  }
-  return {
-    ok: true,
-    data: {
-      sourceSlug,
-      newSlug,
-      newTitle,
-      editionNumber: ed as number | null,
-    },
-  };
-}
+  "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn"
+>(["none", "passed", "finalist", "loss_once", "eliminated", "withdrawn"]);
 
 function parseAdvanceCuratorEventInput(raw: unknown):
   | {
@@ -429,7 +250,6 @@ function parseAdvanceCuratorEventInput(raw: unknown):
         readonly eventSlug: string;
         readonly targetStatus: EventStatus;
         readonly expectedVersion: number;
-        readonly newWritingDeadlineAt: string | null;
       };
     }
   | { readonly ok: false; readonly message: string } {
@@ -440,7 +260,6 @@ function parseAdvanceCuratorEventInput(raw: unknown):
   const eventSlug = typeof obj["eventSlug"] === "string" ? obj["eventSlug"].trim() : "";
   const targetStatus = obj["targetStatus"];
   const expectedVersion = obj["expectedVersion"];
-  const newWritingDeadlineAt = obj["newWritingDeadlineAt"];
   if (
     !eventSlug ||
     eventSlug.length > 128 ||
@@ -448,10 +267,7 @@ function parseAdvanceCuratorEventInput(raw: unknown):
     !VALID_EVENT_STATUSES.has(targetStatus as EventStatus) ||
     typeof expectedVersion !== "number" ||
     !Number.isInteger(expectedVersion) ||
-    expectedVersion < 1 ||
-    (newWritingDeadlineAt !== undefined &&
-      newWritingDeadlineAt !== null &&
-      typeof newWritingDeadlineAt !== "string")
+    expectedVersion < 1
   ) {
     return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
   }
@@ -461,7 +277,6 @@ function parseAdvanceCuratorEventInput(raw: unknown):
       eventSlug,
       targetStatus: targetStatus as EventStatus,
       expectedVersion,
-      newWritingDeadlineAt: typeof newWritingDeadlineAt === "string" ? newWritingDeadlineAt : null,
     },
   };
 }
@@ -472,7 +287,8 @@ function parseConfirmSubmissionAdvancementInput(raw: unknown):
       readonly data: {
         readonly eventSlug: string;
         readonly submissionId: string;
-        readonly advancementStatus: "none" | "passed" | "finalist" | "loss_once" | "eliminated";
+        readonly advancementStatus:
+          "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn";
         readonly manualResultLabel: string;
       };
     }
@@ -492,7 +308,8 @@ function parseConfirmSubmissionAdvancementInput(raw: unknown):
     submissionId.length > 128 ||
     typeof advancementStatus !== "string" ||
     !VALID_ADVANCEMENT_STATUSES.has(
-      advancementStatus as "none" | "passed" | "finalist" | "loss_once" | "eliminated",
+      advancementStatus as
+        "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn",
     ) ||
     typeof manualResultLabel !== "string" ||
     manualResultLabel.length > 200
@@ -505,130 +322,16 @@ function parseConfirmSubmissionAdvancementInput(raw: unknown):
       eventSlug,
       submissionId,
       advancementStatus: advancementStatus as
-        "none" | "passed" | "finalist" | "loss_once" | "eliminated",
+        "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn",
       manualResultLabel,
     },
   };
-}
-
-export async function cloneCuratorEventAction(options: {
-  readonly sourceSlug: string;
-  readonly newSlug: string;
-  readonly newTitle: string;
-  readonly editionNumber: number | null;
-}): Promise<ActionResult<{ readonly eventSlug: string }>> {
-  try {
-    const staff = await requireStaffSession();
-    if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
-    }
-    const parsed = parseCloneCuratorEventInput(options);
-    if (!parsed.ok) {
-      return {
-        ok: false,
-        error: {
-          code: "invalid_input",
-          message: parsed.message,
-        },
-      };
-    }
-    const srcRes = await staff.client.execute({
-      sql: "SELECT * FROM events WHERE slug = ? LIMIT 1",
-      args: [parsed.data.sourceSlug],
-    });
-    const src = srcRes.rows[0];
-    if (!src) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
-    }
-    const srcTracksRes = await staff.client.execute({
-      sql: "SELECT slug, name, track_variant, is_out_of_comp_bucket, is_tea_room, sort_order FROM event_tracks WHERE event_id = ? ORDER BY sort_order ASC",
-      args: [String(src["id"])],
-    });
-
-    let visibilityMode: "public_signed" | "stage_anonymous" = "public_signed";
-    let allowOfflineKeywordsDisplay = false;
-    try {
-      const parsed = JSON.parse(String(src["capabilities_config_json"] ?? "{}")) as Record<
-        string,
-        unknown
-      >;
-      if (parsed["visibilityMode"] === "stage_anonymous") visibilityMode = "stage_anonymous";
-      allowOfflineKeywordsDisplay = Boolean(parsed["allowOfflineKeywordsDisplay"]);
-    } catch {
-      // ignore
-    }
-
-    const createOutcome = await createEvent(staff.client, staff.actor.id, {
-      parentEventSlug: null,
-      slug: parsed.data.newSlug.toLowerCase(),
-      title: parsed.data.newTitle,
-      category: src["category"] === "powlshaw_main" ? "powlshaw_main" : "special_event",
-      editionNumber: parsed.data.editionNumber,
-      roundCode: typeof src["round_code"] === "string" ? src["round_code"] : null,
-      blindReleaseMode: src["blind_release_mode"] === "at_deadline" ? "at_deadline" : "immediate",
-      requireSubmissionAudit: Number(src["require_submission_audit"] ?? 0) === 1,
-      enablePassTicket: Number(src["enable_pass_ticket"] ?? 0) === 1,
-      capabilities: {
-        visibilityMode,
-        allowOfflineKeywordsDisplay,
-        talkSummaryThreadId: null,
-      },
-      manifestoMarkdown: String(src["manifesto_markdown"] ?? ""),
-      writingDeadlineAt: null,
-      reviewDeadlineAt: null,
-      emblemAssetKey: (typeof src["emblem_asset_key"] === "string"
-        ? src["emblem_asset_key"]
-        : null) as UpsertEventInput["emblemAssetKey"],
-      coverNumeral: typeof src["cover_numeral"] === "string" ? src["cover_numeral"] : null,
-    });
-
-    if (!createOutcome.ok) {
-      return {
-        ok: false,
-        error: {
-          code: createOutcome.code,
-          message: mapEventError(createOutcome.code, createOutcome.reason),
-        },
-      };
-    }
-
-    await withWriteTransaction(staff.client, async (tx) => {
-      for (const t of srcTracksRes.rows) {
-        const suffix = String(t["slug"]).replace(`${parsed.data.sourceSlug}-`, "");
-        const nextTrackSlug = `${createOutcome.eventSlug}-${suffix}`.slice(0, 80);
-        await tx.execute({
-          sql: `INSERT OR IGNORE INTO event_tracks
-                  (id, event_id, slug, name, track_variant, is_out_of_comp_bucket, is_tea_room, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          args: [
-            randomUUID(),
-            createOutcome.eventId,
-            nextTrackSlug,
-            String(t["name"]),
-            String(t["track_variant"]),
-            Number(t["is_out_of_comp_bucket"] ?? 0),
-            Number(t["is_tea_room"] ?? 0),
-            Number(t["sort_order"] ?? 0),
-          ],
-        });
-      }
-    });
-
-    await revalidateBestEffort(createOutcome.cacheTags);
-    return { ok: true, data: { eventSlug: createOutcome.eventSlug } };
-  } catch {
-    return {
-      ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
-    };
-  }
 }
 
 export async function advanceCuratorEventAction(options: {
   readonly eventSlug: string;
   readonly targetStatus: EventStatus;
   readonly expectedVersion: number;
-  readonly newWritingDeadlineAt?: string | null;
 }): Promise<
   ActionResult<{
     readonly status: EventStatus;
@@ -652,29 +355,16 @@ export async function advanceCuratorEventAction(options: {
         },
       };
     }
-    const conflictCheck = await isEventBlindConflictBlocked(
-      staff.client,
-      parsed.data.eventSlug,
-      staff.actor.id,
-    );
-    if (conflictCheck.blocked) {
-      return {
-        ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
-      };
-    }
-
     const outcome = await advanceEvent(staff.client, {
       actorId: staff.actor.id,
       eventSlug: parsed.data.eventSlug,
       targetStatus: parsed.data.targetStatus,
       expectedVersion: parsed.data.expectedVersion,
-      newWritingDeadlineAt: parsed.data.newWritingDeadlineAt ?? null,
     });
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code, outcome.reason) },
+        error: { code: outcome.code, message: mapEventError(outcome.code) },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -695,6 +385,142 @@ export async function advanceCuratorEventAction(options: {
   }
 }
 
+export interface CuratorLifecycleWriteOptions {
+  readonly eventSlug: string;
+  readonly expectedVersion: number;
+}
+
+function parseLifecycleWriteOptions(raw: unknown):
+  | {
+      readonly ok: true;
+      readonly data: CuratorLifecycleWriteOptions;
+    }
+  | { readonly ok: false; readonly message: string } {
+  const message = SITE_COPY.errors.unexpectedErrorDescription;
+  if (typeof raw !== "object" || raw === null) return { ok: false, message };
+  const obj = raw as Record<string, unknown>;
+  const eventSlug = typeof obj["eventSlug"] === "string" ? obj["eventSlug"].trim() : "";
+  const expectedVersion = obj["expectedVersion"];
+  if (
+    eventSlug.length === 0 ||
+    eventSlug.length > 128 ||
+    typeof expectedVersion !== "number" ||
+    !Number.isInteger(expectedVersion) ||
+    expectedVersion < 1
+  ) {
+    return { ok: false, message };
+  }
+  return { ok: true, data: { eventSlug, expectedVersion } };
+}
+
+async function runLifecycleWrite(
+  write: (
+    client: LifecycleClient,
+    actorId: string,
+  ) => Promise<
+    | { readonly ok: true; readonly version: number; readonly cacheTags: readonly string[] }
+    | { readonly ok: false; readonly code: string; readonly reason?: string }
+  >,
+): Promise<ActionResult<{ readonly version: number }>> {
+  try {
+    const staff = await requireStaffSession();
+    if (!staff) {
+      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+    }
+    const outcome = await write(staff.client, staff.actor.id);
+    if (!outcome.ok) {
+      return {
+        ok: false,
+        error: { code: outcome.code, message: mapEventError(outcome.code) },
+      };
+    }
+    await revalidateBestEffort(outcome.cacheTags);
+    return { ok: true, data: { version: outcome.version } };
+  } catch {
+    return {
+      ok: false,
+      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+    };
+  }
+}
+
+export async function setCuratorEventIntakeAction(
+  options: CuratorLifecycleWriteOptions & { readonly enabled: boolean },
+): Promise<ActionResult<{ readonly version: number }>> {
+  const parsed = parseLifecycleWriteOptions(options);
+  if (!parsed.ok) {
+    return { ok: false, error: { code: "invalid_input", message: parsed.message } };
+  }
+  if (typeof options.enabled !== "boolean") {
+    return {
+      ok: false,
+      error: { code: "invalid_input", message: SITE_COPY.errors.unexpectedErrorDescription },
+    };
+  }
+  return runLifecycleWrite(async (client, actorId) => {
+    if (!(await canManageEventBySlug(client, actorId, parsed.data.eventSlug))) {
+      return { ok: false, code: "forbidden" };
+    }
+    return setEventIntake(client, {
+      actorId,
+      eventSlug: parsed.data.eventSlug,
+      expectedVersion: parsed.data.expectedVersion,
+      enabled: options.enabled,
+    });
+  });
+}
+
+export async function takeDownCuratorEventAction(
+  options: CuratorLifecycleWriteOptions & { readonly reason: string },
+): Promise<ActionResult<{ readonly version: number }>> {
+  const parsed = parseLifecycleWriteOptions(options);
+  if (!parsed.ok) {
+    return { ok: false, error: { code: "invalid_input", message: parsed.message } };
+  }
+  const reason = typeof options.reason === "string" ? options.reason.trim() : "";
+  if (!reason || reason.length > 160) {
+    return {
+      ok: false,
+      error: { code: "invalid_input", message: EVENT_COPY.errors.invalid_input },
+    };
+  }
+  return runLifecycleWrite(async (client, actorId) => {
+    if (!(await canManageEventBySlug(client, actorId, parsed.data.eventSlug))) {
+      return { ok: false, code: "forbidden" };
+    }
+    const check = await client.execute({
+      sql: "SELECT 1 FROM events WHERE slug=? AND title=? AND taken_down_at IS NULL",
+      args: [parsed.data.eventSlug, reason],
+    });
+    if (!check.rows.length) return { ok: false, code: "invalid_input" };
+    return takeDownEvent(client, {
+      actorId,
+      eventSlug: parsed.data.eventSlug,
+      expectedVersion: parsed.data.expectedVersion,
+      reason,
+    });
+  });
+}
+
+export async function restoreCuratorEventAction(
+  options: CuratorLifecycleWriteOptions,
+): Promise<ActionResult<{ readonly version: number }>> {
+  const parsed = parseLifecycleWriteOptions(options);
+  if (!parsed.ok) {
+    return { ok: false, error: { code: "invalid_input", message: parsed.message } };
+  }
+  return runLifecycleWrite(async (client, actorId) => {
+    if (!(await canManageEventBySlug(client, actorId, parsed.data.eventSlug))) {
+      return { ok: false, code: "forbidden" };
+    }
+    return restoreEvent(client, {
+      actorId,
+      eventSlug: parsed.data.eventSlug,
+      expectedVersion: parsed.data.expectedVersion,
+    });
+  });
+}
+
 export async function appendCuratorErratumAction(
   input: AppendEventErratumInput,
 ): Promise<ActionResult<{ readonly version: number; readonly errataCount: number }>> {
@@ -713,11 +539,17 @@ export async function appendCuratorErratumAction(
         },
       };
     }
+    if (!(await canManageEventBySlug(staff.client, staff.actor.id, parsed.data.eventSlug))) {
+      return {
+        ok: false,
+        error: { code: "forbidden", message: mapEventError("forbidden") },
+      };
+    }
     const outcome = await appendEventErratum(staff.client, staff.actor.id, parsed.data);
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code, outcome.reason) },
+        error: { code: outcome.code, message: mapEventError(outcome.code) },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -737,7 +569,8 @@ export async function appendCuratorErratumAction(
 export async function confirmSubmissionAdvancementAction(options: {
   readonly eventSlug: string;
   readonly submissionId: string;
-  readonly advancementStatus: "none" | "passed" | "finalist" | "loss_once" | "eliminated";
+  readonly advancementStatus:
+    "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn";
   readonly manualResultLabel: string;
 }): Promise<ActionResult<{ readonly submissionId: string }>> {
   try {
@@ -755,47 +588,7 @@ export async function confirmSubmissionAdvancementAction(options: {
         },
       };
     }
-    const now = new Date();
-    const trimmedLabel = parsed.data.manualResultLabel.trim().slice(0, 80);
-
-    const outcome = await withWriteTransaction(staff.client, async (tx) => {
-      const evRes = await tx.execute({
-        sql: "SELECT id, slug FROM events WHERE slug = ? LIMIT 1",
-        args: [parsed.data.eventSlug],
-      });
-      const ev = evRes.rows[0];
-      if (!ev) return { ok: false as const, code: "not_found" as const };
-      const eventId = String(ev["id"]);
-
-      const updated = await tx.execute({
-        sql: `UPDATE event_submissions
-                 SET advancement_status = ?,
-                     manual_result_label = ?,
-                     decided_by_id = ?,
-                     decided_at = ?
-               WHERE id = ? AND event_id = ? AND advancement_status <> 'withdrawn'`,
-        args: [
-          parsed.data.advancementStatus,
-          trimmedLabel.length > 0 ? trimmedLabel : null,
-          staff.actor.id,
-          now.toISOString(),
-          parsed.data.submissionId,
-          eventId,
-        ],
-      });
-      if (updated.rowsAffected === 0) {
-        return { ok: false as const, code: "not_found" as const };
-      }
-
-      const tags = [
-        cacheTag.event(parsed.data.eventSlug),
-        cacheTag.eventsIndex(),
-        cacheTag.reviews(eventId),
-        cacheTag.home(),
-      ];
-      const merge = await mergePendingTagsInTransaction(tx, tags, now);
-      return { ok: true as const, cacheTags: merge.requested };
-    });
+    const outcome = await decideSubmission(staff.client, staff.actor.id, parsed.data);
 
     if (!outcome.ok) {
       return {
@@ -841,6 +634,12 @@ export async function exportEditorialWorkbookAction(
     }
     const eventId = conflictCheck.eventId;
     const eventTitle = conflictCheck.eventTitle;
+    if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
+      return {
+        ok: false,
+        error: { code: "forbidden", message: mapEventError("forbidden") },
+      };
+    }
 
     const rowsRes = await staff.client.execute({
       sql: `SELECT r.id, r.judge_display_name, r.body_markdown, r.pass_vote,
@@ -989,6 +788,12 @@ export async function previewEditorialWorkbookImportAction(
       };
     }
     const eventId = conflictCheck.eventId;
+    if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
+      return {
+        ok: false,
+        error: { code: "forbidden", message: mapEventError("forbidden") },
+      };
+    }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
     const parsed = await parseReviewWorkbook(bytes);
@@ -1235,6 +1040,12 @@ export async function commitEditorialWorkbookImportAction(options: {
         error: { code: "forbidden", message: mapEventError("forbidden") },
       };
     }
+    if (!(await canManageEvent(staff.client, staff.actor.id, conflictCheck.eventId!))) {
+      return {
+        ok: false,
+        error: { code: "forbidden", message: mapEventError("forbidden") },
+      };
+    }
 
     const parsedActionable: WorkbookDiffPreviewRow[] = [];
     for (const rawRow of options.rows) {
@@ -1261,13 +1072,18 @@ export async function commitEditorialWorkbookImportAction(options: {
 
     const outcome = await withWriteTransaction(staff.client, async (tx) => {
       const evRes = await tx.execute({
-        sql: "SELECT id, slug FROM events WHERE slug = ? LIMIT 1",
+        sql: "SELECT id, slug FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
         args: [options.eventSlug],
       });
       const ev = evRes.rows[0];
       if (!ev) return null;
       const eventId = String(ev["id"]);
 
+      if (
+        !(await canManageEvent(tx, staff.actor.id, eventId)) ||
+        (await isAdminEngagedWithEvent(tx, eventId, staff.actor.id))
+      )
+        return null;
       const [tracksRes, subsRes] = await Promise.all([
         tx.execute({
           sql: "SELECT id, slug FROM event_tracks WHERE event_id = ?",
@@ -1277,7 +1093,7 @@ export async function commitEditorialWorkbookImportAction(options: {
           sql: `SELECT es.id, w.slug AS work_slug, w.title AS work_title
                   FROM event_submissions es
                   JOIN works w ON w.id = es.work_id
-                 WHERE es.event_id = ?`,
+                 WHERE es.event_id = ? AND es.advancement_status <> 'withdrawn' AND w.visibility='published'`,
           args: [eventId],
         }),
       ]);
@@ -1303,19 +1119,15 @@ export async function commitEditorialWorkbookImportAction(options: {
         if (row.status === "update") {
           const upd = await tx.execute({
             sql: `UPDATE reviews
-                     SET judge_display_name = ?,
-                         body_markdown = ?,
+                     SET body_markdown = ?,
                          body_html = ?,
-                         pass_vote = ?,
                          is_long_review = ?,
                          version = version + 1,
                          updated_at = ?
                    WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL`,
             args: [
-              row.judgeDisplayName.trim() || "匿名评委",
               row.newBodyMarkdown,
               bodyHtml,
-              row.passVote,
               isLong,
               nowIso,
               row.reviewRef,

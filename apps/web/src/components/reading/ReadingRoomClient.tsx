@@ -78,7 +78,29 @@ export function ReadingRoomClient({
   const [advancingChapter, setAdvancingChapter] = useState<boolean>(false);
   const [savingQuickPrivate, setSavingQuickPrivate] = useState<boolean>(false);
   const [markingDone, setMarkingDone] = useState<boolean>(false);
-  const [publishToWall, setPublishToWall] = useState<boolean>(false);
+  const [publishChoice, setPublishToWall] = useState<boolean | null>(null);
+  const [defaultPublic, setDefaultPublic] = useState(false);
+  const publishToWall = publishChoice ?? defaultPublic;
+  useEffect(() => {
+    if (
+      !initialWorkbench.viewerEnrollment.isEnrolled ||
+      !initialWorkbench.currentChapter.isFinalChapter
+    )
+      return;
+    const controller = new AbortController();
+    void fetch("/api/profile?preferences", { signal: controller.signal, cache: "no-store" })
+      .then(async (res) => {
+        if (res.ok) {
+          const pref: { defaultMarkPublic: boolean } = await res.json();
+          if (!controller.signal.aborted) setDefaultPublic(pref.defaultMarkPublic);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [
+    initialWorkbench.viewerEnrollment.isEnrolled,
+    initialWorkbench.currentChapter.isFinalChapter,
+  ]);
   const [bannerNotice, setBannerNotice] = useState<{
     readonly variant: "success" | "error" | "info";
     readonly text: string;
@@ -392,7 +414,7 @@ export function ReadingRoomClient({
               readStatus: "done",
               tags: [],
               shortMemo: "",
-              isPublic: true,
+              ...(publishChoice === null ? {} : { isPublic: true }),
               preserveMarkMetadata: true,
             }),
           });

@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { loadEventVolumePageBundle } from "@/app/(editorial)/_lib/events-data";
 import { EventVolumeClient } from "@/components/events/EventVolumeClient";
@@ -37,6 +37,10 @@ export default async function PowlshawEditionPage({
 
   if (!bundle) {
     notFound();
+  }
+
+  if (bundle.volume.event.status !== "archived") {
+    redirect(`/powlshaw/current?${new URLSearchParams({ e: bundle.volume.event.slug })}`);
   }
 
   const numeral =

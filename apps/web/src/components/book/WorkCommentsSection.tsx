@@ -28,6 +28,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { formatSiteCopy, P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 export interface WorkCommentsSectionProps {
@@ -376,9 +377,11 @@ export function WorkCommentsSection({
                           <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                             {formatFloorLabel(thread.floorNumber)}
                           </span>
-                          <span className="font-[family-name:var(--font-ui)] text-[0.9rem] font-medium text-[var(--ink-primary)]">
-                            {thread.entry.displayName}
-                          </span>
+                          <PublicSignature
+                            name={thread.entry.displayName}
+                            publicProfile={thread.entry.publicProfile}
+                            nameClassName="font-[family-name:var(--font-ui)] text-[0.9rem] font-medium text-[var(--ink-primary)]"
+                          />
                           {thread.entry.isWorkAuthor ? (
                             <span className="inline-flex items-center border border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-primary)]">
                               {workCopy.authorBadge}
@@ -431,9 +434,11 @@ export function WorkCommentsSection({
                           <li key={reply.commentRef} className="pt-1">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-2">
-                                <span className="font-[family-name:var(--font-ui)] text-[0.86rem] font-medium text-[var(--ink-primary)]">
-                                  {reply.entry.displayName}
-                                </span>
+                                <PublicSignature
+                                  name={reply.entry.displayName}
+                                  publicProfile={reply.entry.publicProfile}
+                                  nameClassName="font-[family-name:var(--font-ui)] text-[0.86rem] font-medium text-[var(--ink-primary)]"
+                                />
                                 {reply.entry.isWorkAuthor ? (
                                   <span className="inline-flex items-center border border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-primary)]">
                                     {workCopy.authorBadge}

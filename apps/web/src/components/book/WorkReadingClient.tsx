@@ -39,6 +39,7 @@ import {
 } from "@/components/primitives";
 import { createSalonPostAction } from "@/app/(editorial)/salon/actions";
 import { mapSalonError } from "@/components/salon/SalonComposer";
+import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { BubbleNotesDrawer } from "@/components/reading/BubbleNotesDrawer";
 import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
 import { useAuthCookie } from "@/lib/ui/auth-cookie";
@@ -455,12 +456,16 @@ export function WorkReadingClient({
         {view.bylines.authors.map((au, idx) => (
           <span key={au.slug} className="inline-flex items-baseline gap-1">
             {idx > 0 ? <span aria-hidden="true">·</span> : null}
-            <Link
-              href={`/authors/${encodeURIComponent(au.slug)}`}
-              className="text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
-            >
-              {au.displayName}
-            </Link>
+            {/* 每个合著者各自解析；只有服务端投影出合法 profileSlug 才链到账号主页 */}
+            <PublicSignature
+              name={au.displayName}
+              profileSlug={projectedProfileSlug(au)}
+              avatarUrl={
+                "avatarUrl" in au && typeof au.avatarUrl === "string" ? au.avatarUrl : null
+              }
+              nameClassName="text-[var(--ink-secondary)]"
+              linkClassName="text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
+            />
           </span>
         ))}
       </span>

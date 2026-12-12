@@ -2,6 +2,10 @@ import type { ReactNode } from "react";
 import Link from "next/link";
 
 export interface ArictiaButtonProps {
+  buttonRef?: import("react").Ref<HTMLButtonElement>;
+  "aria-expanded"?: boolean;
+  "aria-controls"?: string;
+  "aria-haspopup"?: "dialog";
   href?: string;
   onClick?: () => void;
   type?: "button" | "submit" | "reset";
@@ -27,6 +31,10 @@ export interface ArictiaButtonProps {
  * and explicit `2px` `:focus-visible` ring. Automatically meets `>= 44×44px` on `pointer: coarse`.
  */
 export function ArictiaButton({
+  buttonRef,
+  "aria-expanded": expanded,
+  "aria-controls": controls,
+  "aria-haspopup": popup,
   href,
   onClick,
   type = "button",
@@ -68,6 +76,10 @@ export function ArictiaButton({
 
   return (
     <button
+      ref={buttonRef}
+      aria-expanded={expanded}
+      aria-controls={controls}
+      aria-haspopup={popup}
       type={type}
       disabled={disabled}
       onClick={onClick}

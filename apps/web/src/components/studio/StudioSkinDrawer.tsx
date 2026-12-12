@@ -39,6 +39,7 @@ export interface StudioSkinDrawerProps {
   onTabChange: (tab: StudioDrawerTab) => void;
   layoutPreset: WorkLayout;
   onLayoutPresetChange: (preset: WorkLayout) => void;
+  isOwner: boolean;
   rawCustomCss: string;
   onRawCustomCssChange: (css: string) => void;
   cssWarnings: readonly CssSandboxWarningDto[];
@@ -89,6 +90,7 @@ export function StudioSkinDrawer({
   onTabChange,
   layoutPreset,
   onLayoutPresetChange,
+  isOwner,
   rawCustomCss,
   onRawCustomCssChange,
   cssWarnings,
@@ -288,89 +290,94 @@ export function StudioSkinDrawer({
               })}
             </div>
 
-            {/* Free CSS Sandbox Editor + Explicit `shareCustomCssSource` Opt-in (`D75`) */}
-            <div className="flex flex-col gap-3 border-t border-[var(--border-hair)] pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="m-0 flex items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
-                  <Icon name="code-2" size={14} />
-                  <span>{studioCopy.cssSandboxHeading}</span>
-                </h2>
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                  {(cssBytes / 1024).toFixed(1)} / {(WORK_CUSTOM_CSS_MAX_BYTES / 1024).toFixed(0)}{" "}
-                  KB
-                </span>
-              </div>
+            {(isOwner || typography.shareCustomCssSource) && (
+              <>
+                {/* Free CSS Sandbox Editor + Explicit `shareCustomCssSource` Opt-in (`D75`) */}
+                <div className="flex flex-col gap-3 border-t border-[var(--border-hair)] pt-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="m-0 flex items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
+                      <Icon name="code-2" size={14} />
+                      <span>{studioCopy.cssSandboxHeading}</span>
+                    </h2>
+                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                      {(cssBytes / 1024).toFixed(1)} /{" "}
+                      {(WORK_CUSTOM_CSS_MAX_BYTES / 1024).toFixed(0)} KB
+                    </span>
+                  </div>
 
-              <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
-                {studioCopy.cssSandboxHint}
-              </p>
-
-              <textarea
-                aria-label={editorCopy.paneCustomCss}
-                rows={8}
-                spellCheck={false}
-                value={rawCustomCss}
-                onChange={(e) => onRawCustomCssChange(e.target.value)}
-                placeholder={`/* 可选设计说明 */\n.verse-box {\n  border-left: 1px solid var(--ws-accent);\n  padding-left: 1.25rem;\n}`}
-                className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-mono)] text-[12.5px] leading-[1.6] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
-              />
-
-              <div className="flex items-center justify-between gap-2">
-                <PaperButton
-                  variant="secondary"
-                  busy={cssChecking}
-                  onClick={onCheckCss}
-                  className="px-2"
-                >
-                  {studioCopy.cssCheckAction}
-                </PaperButton>
-              </div>
-
-              {showColorOnlyWarning ? (
-                <StatusNotice variant="error">{editorCopy.cssColorOnlyWarning}</StatusNotice>
-              ) : null}
-
-              {cssWarnings.length > 0 ? (
-                <div className="flex flex-col gap-1.5 border border-[var(--accent-vermilion-ink)] bg-[var(--bg-whisper)] p-3">
-                  <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
-                    {studioCopy.cssWarningsCountTemplate.replace(
-                      "{count}",
-                      String(cssWarnings.length),
-                    )}
+                  <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
+                    {studioCopy.cssSandboxHint}
                   </p>
-                  <ul className="m-0 list-none space-y-1 p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                    {cssWarnings.map((w, idx) => (
-                      <li key={`${w.code}-${idx}`} className="flex items-baseline gap-1.5">
-                        <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
-                          {w.line !== null ? `L${w.line}` : w.severity}
-                        </span>
-                        <span>{w.message}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ) : rawCustomCss.trim().length > 0 ? (
-                <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                  {studioCopy.cssWarningsEmpty}
-                </p>
-              ) : null}
 
-              {/* Explicit `shareCustomCssSource` Opt-in Toggle (`04 §3.1`, `D75`, default FALSE) */}
-              <label className="flex min-h-[44px] cursor-pointer items-start gap-2.5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-primary)]">
-                <input
-                  type="checkbox"
-                  checked={typography.shareCustomCssSource}
-                  onChange={(e) =>
-                    onTypographyChange({
-                      ...typography,
-                      shareCustomCssSource: e.target.checked,
-                    })
-                  }
-                  className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-vermilion)]"
-                />
-                <span>{editorCopy.shareCustomCssSourceLabel}</span>
-              </label>
-            </div>
+                  <textarea
+                    aria-label={editorCopy.paneCustomCss}
+                    rows={8}
+                    spellCheck={false}
+                    value={rawCustomCss}
+                    onChange={(e) => onRawCustomCssChange(e.target.value)}
+                    placeholder={`/* 可选设计说明 */\n.verse-box {\n  border-left: 1px solid var(--ws-accent);\n  padding-left: 1.25rem;\n}`}
+                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-mono)] text-[12.5px] leading-[1.6] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
+                  />
+
+                  <div className="flex items-center justify-between gap-2">
+                    <PaperButton
+                      variant="secondary"
+                      busy={cssChecking}
+                      onClick={onCheckCss}
+                      className="px-2"
+                    >
+                      {studioCopy.cssCheckAction}
+                    </PaperButton>
+                  </div>
+
+                  {showColorOnlyWarning ? (
+                    <StatusNotice variant="error">{editorCopy.cssColorOnlyWarning}</StatusNotice>
+                  ) : null}
+
+                  {cssWarnings.length > 0 ? (
+                    <div className="flex flex-col gap-1.5 border border-[var(--accent-vermilion-ink)] bg-[var(--bg-whisper)] p-3">
+                      <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
+                        {studioCopy.cssWarningsCountTemplate.replace(
+                          "{count}",
+                          String(cssWarnings.length),
+                        )}
+                      </p>
+                      <ul className="m-0 list-none space-y-1 p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                        {cssWarnings.map((w, idx) => (
+                          <li key={`${w.code}-${idx}`} className="flex items-baseline gap-1.5">
+                            <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
+                              {w.line !== null ? `L${w.line}` : w.severity}
+                            </span>
+                            <span>{w.message}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : rawCustomCss.trim().length > 0 ? (
+                    <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {studioCopy.cssWarningsEmpty}
+                    </p>
+                  ) : null}
+
+                  {/* Explicit `shareCustomCssSource` Opt-in Toggle (`04 §3.1`, `D75`, default FALSE) */}
+                  <label className="flex min-h-[44px] cursor-pointer items-start gap-2.5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-primary)]">
+                    <input
+                      type="checkbox"
+                      disabled={!isOwner}
+                      checked={typography.shareCustomCssSource}
+                      onChange={(e) =>
+                        onTypographyChange({
+                          ...typography,
+                          shareCustomCssSource: e.target.checked,
+                        })
+                      }
+                      className="mt-0.5 h-4 w-4 shrink-0 accent-[var(--accent-vermilion)]"
+                    />
+                    <span>{editorCopy.shareCustomCssSourceLabel}</span>
+                  </label>
+                </div>
+              </>
+            )}
           </div>
         ) : null}
 

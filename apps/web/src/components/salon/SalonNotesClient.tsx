@@ -12,6 +12,7 @@ import {
 } from "@/app/(editorial)/salon/actions";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
@@ -95,7 +96,11 @@ function NoteStreamCard({
       <article className="py-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            <span className="text-[var(--ink-primary)] font-semibold">{item.post.displayName}</span>
+            <PublicSignature
+              name={item.post.displayName}
+              publicProfile={item.post.publicProfile}
+              nameClassName="text-[var(--ink-primary)] font-semibold"
+            />
             <span aria-hidden="true">·</span>
             <span className="font-[family-name:var(--font-mono)] tabular-nums">
               {item.post.postedOn}
@@ -220,7 +225,11 @@ function NoteStreamCard({
                   <li key={r.replyRef}>
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                       <span className="flex flex-wrap items-baseline gap-x-1.5">
-                        <span className="text-[var(--ink-primary)]">{r.reply.displayName}</span>
+                        <PublicSignature
+                          name={r.reply.displayName}
+                          publicProfile={r.reply.publicProfile}
+                          nameClassName="text-[var(--ink-primary)]"
+                        />
                         <span aria-hidden="true">·</span>
                         <span className="font-[family-name:var(--font-mono)] tabular-nums">
                           {r.postedOn}
@@ -296,7 +305,7 @@ export function SalonNotesClient({
         <BreadcrumbBar
           items={[
             { label: "首页", href: "/home" },
-            { label: "讨论室", href: "/salon" },
+            { label: salonCopy.title, href: "/salon" },
             { label: "NOTES" },
           ]}
           backHref="/salon"

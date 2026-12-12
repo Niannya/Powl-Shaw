@@ -16,11 +16,25 @@ import {
 } from "@/components/primitives";
 import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
+import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
-import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import {
+  ACCOUNT_PROFILE_COPY,
+  formatSiteCopy,
+  P2_UI_COPY,
+  P4_UI_COPY,
+  SITE_COPY,
+} from "@/config/site-copy";
+
+export interface DeskManagementCapabilities {
+  readonly canManageReading: boolean;
+  readonly canPlanEvents: boolean;
+  readonly manageAccounts: boolean;
+}
 
 export interface DeskOverviewClientProps {
   readonly initialData: DeskOverviewData;
+  readonly management?: DeskManagementCapabilities;
 }
 
 type VisibilityFilter = "all" | WorkVisibility;
@@ -100,7 +114,7 @@ function mapChangePasswordError(code: string | undefined, retryAfterHeader: stri
   }
 }
 
-export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientProps>) {
+export function DeskOverviewClient({ initialData, management }: Readonly<DeskOverviewClientProps>) {
   const router = useRouter();
   const { actor, authors, claims } = initialData;
 
@@ -332,9 +346,25 @@ export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientP
                                 v{work.version}
                               </span>
                             </div>
+                            {work.canReleaseBody || work.canRevealBylines ? (
+                              <WorkDisclosureActions
+                                workSlug={work.slug}
+                                version={work.version}
+                                canReleaseBody={work.canReleaseBody}
+                                canRevealBylines={work.canRevealBylines}
+                              />
+                            ) : null}
                           </div>
 
                           <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                            {work.isOwner ? (
+                              <Link
+                                href={`/desk/editor/${encodeURIComponent(work.id)}?byline=1#studio-byline`}
+                                className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                              >
+                                {P2_UI_COPY.desk.claimsBylinedEditAction}
+                              </Link>
+                            ) : null}
                             <Link
                               href={`/desk/editor/${encodeURIComponent(work.id)}`}
                               data-tone="core"
@@ -369,6 +399,112 @@ export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientP
           )}
         </section>
 
+        <section aria-labelledby="desk-bookshelf-heading" className={CARD_CLASS}>
+          <div className={CARD_HEADER_CLASS}>
+            <div>
+              <h2
+                id="desk-bookshelf-heading"
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
+              >
+                {P2_UI_COPY.desk.bookshelf.title}
+              </h2>
+              <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                {P2_UI_COPY.desk.bookshelf.entryHint}
+              </p>
+            </div>
+            <ArictiaButton href="/desk/bookshelf" leadingGlyph="❖">
+              {P2_UI_COPY.desk.bookshelf.entryAction}
+            </ArictiaButton>
+          </div>
+          <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.75] text-[var(--ink-secondary)]">
+            {P2_UI_COPY.desk.bookshelf.intro}
+          </p>
+        </section>
+
+        {management &&
+        (management.canManageReading || management.canPlanEvents || management.manageAccounts) ? (
+          <section aria-labelledby="desk-management-heading" className={CARD_CLASS}>
+            <div className={CARD_HEADER_CLASS}>
+              <div>
+                <h2
+                  id="desk-management-heading"
+                  className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
+                >
+                  {P2_UI_COPY.desk.management.heading}
+                </h2>
+                <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  {P2_UI_COPY.desk.management.hint}
+                </p>
+              </div>
+            </div>
+            <ul className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
+              {management.canManageReading ? (
+                <li>
+                  <Link
+                    href="/desk/admin/reading"
+                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                        {P2_UI_COPY.desk.management.readingTitle}
+                      </span>
+                      <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                        {P2_UI_COPY.desk.management.readingHint}
+                      </span>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {P2_UI_COPY.desk.management.action}
+                      <Icon name="arrow-up-right" size={13} />
+                    </span>
+                  </Link>
+                </li>
+              ) : null}
+              {management.canPlanEvents ? (
+                <li>
+                  <Link
+                    href="/desk/curator"
+                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                        {P2_UI_COPY.desk.management.eventTitle}
+                      </span>
+                      <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                        {P2_UI_COPY.desk.management.eventHint}
+                      </span>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {P2_UI_COPY.desk.management.action}
+                      <Icon name="arrow-up-right" size={13} />
+                    </span>
+                  </Link>
+                </li>
+              ) : null}
+              {management.manageAccounts ? (
+                <li>
+                  <Link
+                    href="/desk/admin"
+                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                  >
+                    <span className="min-w-0">
+                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                        {P2_UI_COPY.desk.management.founderTitle}
+                      </span>
+                      <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                        {P2_UI_COPY.desk.management.founderHint}
+                      </span>
+                    </span>
+                    <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {P2_UI_COPY.desk.management.action}
+                      <Icon name="arrow-up-right" size={13} />
+                    </span>
+                  </Link>
+                </li>
+              ) : null}
+            </ul>
+          </section>
+        ) : null}
+
         <section aria-labelledby="desk-pen-names-heading" className={CARD_CLASS}>
           <div className={CARD_HEADER_CLASS}>
             <div>
@@ -383,6 +519,12 @@ export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientP
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <Link
+                href="/authors/me/profile"
+                className="inline-flex min-h-[36px] ps-tap-44 items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
+              >
+                {ACCOUNT_PROFILE_COPY.editAction}
+              </Link>
               <Link
                 href="/authors/me"
                 className="inline-flex min-h-[36px] ps-tap-44 items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
@@ -410,7 +552,14 @@ export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientP
             >
               /authors/me
             </Link>
-            。 新增笔名请前往历史作品认领；资料维护可在个人主页完成。
+            。 新增笔名请前往历史作品认领；资料维护可在
+            <Link
+              href="/authors/me/profile"
+              className="ml-1 text-[var(--ink-primary)] underline underline-offset-[0.18em]"
+            >
+              {ACCOUNT_PROFILE_COPY.editAction}
+            </Link>
+            完成。
           </p>
 
           {authors.length === 0 ? (
@@ -430,20 +579,25 @@ export function DeskOverviewClient({ initialData }: Readonly<DeskOverviewClientP
                     <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)]">
                       {author.displayName}
                     </p>
-                    <p className="m-0 mt-1 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-                      /authors/{author.slug}
-                    </p>
+                    {/* 一个账号一个主页：这里只展示账号主页，不再给出独立的笔名地址 */}
+                    {author.profileSlug === undefined ? null : (
+                      <p className="m-0 mt-1 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
+                        /authors/{author.profileSlug}
+                      </p>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hair)] pt-2">
                     <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                       统一账号署名
                     </span>
-                    <Link
-                      href={`/authors/${encodeURIComponent(author.slug)}`}
-                      className="inline-flex min-h-[36px] ps-tap-44 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-                    >
-                      查看主页 <Icon name="arrow-up-right" size={12} />
-                    </Link>
+                    {author.profileSlug === undefined ? null : (
+                      <Link
+                        href={`/authors/${encodeURIComponent(author.profileSlug)}`}
+                        className="inline-flex min-h-[36px] ps-tap-44 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                      >
+                        查看主页 <Icon name="arrow-up-right" size={12} />
+                      </Link>
+                    )}
                   </div>
                 </li>
               ))}

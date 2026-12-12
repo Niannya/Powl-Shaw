@@ -1,7 +1,7 @@
 import { DelayedLoadingText } from "@/components/primitives";
 
 export interface SalonLoadingFallbackProps {
-  readonly variant: "portal" | "notes" | "threads" | "detail";
+  readonly variant: "portal" | "notes" | "threads" | "detail" | "folios";
 }
 
 /**
@@ -21,6 +21,20 @@ export function SalonLoadingFallback({ variant }: Readonly<SalonLoadingFallbackP
         </div>
         <div className="min-h-[420px] border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-accent)] bg-[var(--bg-sheet)] px-7 py-8 lg:col-span-7">
           <div className="h-4 w-28 bg-[var(--bg-whisper)]" />
+        </div>
+      </div>
+    );
+  }
+
+  if (variant === "folios") {
+    return (
+      <div aria-busy="true" className="flex min-h-[62vh] flex-col gap-6">
+        <div className="h-8 w-40 bg-[var(--bg-whisper)]" />
+        <div className="h-3 w-[min(28rem,80%)] bg-[var(--bg-whisper)]" />
+        <div className="border-t border-[var(--border-hair)] pt-6">
+          <div className="py-14 text-center">
+            <DelayedLoadingText delayMs={400} />
+          </div>
         </div>
       </div>
     );

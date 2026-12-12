@@ -3,7 +3,7 @@
 /**
  * Refactoring UI Constraint Brief (`03 §3.2`, `D74`, `D75`):
  * - Primary content: Author Songti masthead + active stateless tab panel (works chronicle / reviews / 28px soft dot-grid reading wall / max-w-[560px] stationery askbox).
- * - Secondary content: On-demand `12×12` monochrome SVG lock private-drawer button (zero guest fetch), related `public_grouped` pen names, 5-tab bar, dot-grid light-card.
+ * - Secondary content: On-demand `12×12` monochrome SVG lock private-drawer button (zero guest fetch), visible pen names, 6-tab bar, dot-grid light-card.
  * - Tertiary content: Counts, dates, atmosphere tags, empty-state placeholders (hiding inactive view toggles per `refactoring-ui §8.4`).
  * - Tokens: `--bg-sheet`, `--bg-whisper`, `--surface-mark-done/reading/want`, `--border-mark-done/reading/want`, `--accent-vermilion-ink`, `--ink-primary/secondary/muted`.
  */
@@ -11,7 +11,11 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { AuthorOwnershipDto, AuthorProfileViewDto } from "@powlshaw/contracts";
+import { Avatar } from "@/components/primitives/Avatar";
+import { PROFILE_COPY as labels } from "@/config/profile-copy";
+import { loadViewerAskboxContextAction } from "@/app/(editorial)/_actions/askbox";
+import type { AccountHome } from "@/server/auth/author-profile";
+import type { AuthorOwnershipDto } from "@powlshaw/contracts";
 import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
@@ -30,8 +34,15 @@ import {
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
-type ProfileTabKey = "overview" | "works" | "reviews" | "reading" | "askbox";
-const TAB_ORDER: readonly ProfileTabKey[] = ["overview", "works", "reviews", "reading", "askbox"];
+type ProfileTabKey = "overview" | "works" | "reviews" | "reading" | "folios" | "askbox";
+const TAB_ORDER: readonly ProfileTabKey[] = [
+  "overview",
+  "works",
+  "reviews",
+  "reading",
+  "folios",
+  "askbox",
+];
 
 function subscribeAuthCookie(onStoreChange: () => void) {
   if (typeof window === "undefined") return () => {};
@@ -81,7 +92,7 @@ function PadlockGlyph12() {
 }
 
 export interface AuthorProfileClientProps {
-  profile: AuthorProfileViewDto;
+  profile: AccountHome;
 }
 
 export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientProps>) {
@@ -108,6 +119,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
   const [askboxManageOpen, setAskboxManageOpen] = useState<boolean>(false);
   const [ownership, setOwnership] = useState<AuthorOwnershipDto | null>(null);
 
+  const [inboxPens, setInboxPens] = useState<readonly { slug: string; displayName: string }[]>([]);
   const tabRefs = useRef<Partial<Record<ProfileTabKey, HTMLButtonElement | null>>>({});
 
   const isLoggedIn = useSyncExternalStore(
@@ -128,7 +140,15 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
         return (await res.json()) as AuthorOwnershipDto;
       })
       .then((data) => {
-        if (data) setOwnership(data);
+        if (data && !controller.signal.aborted) {
+          setOwnership(data);
+          if (data.isOwner)
+            void loadViewerAskboxContextAction()
+              .then((result) => {
+                if (result.ok && !controller.signal.aborted) setInboxPens(result.data.ownAuthors);
+              })
+              .catch(() => {});
+        }
       })
       .catch(() => {
         // Ignore abort / network errors
@@ -158,12 +178,6 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
 
   const selectedMark = selectedMarkIndex !== null ? (marks[selectedMarkIndex] ?? null) : null;
   const hasAnyReadingData = marks.length > 0 || profile.readingEssays.length > 0;
-  const isCompletelyEmpty =
-    profile.works.length === 0 &&
-    profile.reviews.length === 0 &&
-    !hasAnyReadingData &&
-    profile.askboxItems.length === 0;
-
   const startEditingMemo = () => {
     if (!selectedMark) return;
     setMemoDraft(selectedMark.shortMemo);
@@ -189,12 +203,12 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
         body: JSON.stringify({
           targetType: "work",
           targetSlug: selectedMark.slug,
-          authorSlug: profile.author.slug,
+          authorSlug: null,
           liked: false,
           readStatus: selectedMark.readStatus,
           tags: parsedTags,
           shortMemo: memoDraft.trim(),
-          isPublic: true,
+          memoOnly: true,
         }),
       });
       if (!res.ok) {
@@ -229,98 +243,115 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
     return p2Copy.statusWish;
   };
 
-  const renderWorksSection = (limit?: number) => {
-    const items = limit ? profile.works.slice(0, limit) : profile.works;
+  const renderWorksSection = (limit?: number, folio = false) => {
+    const list = folio ? profile.folios : profile.works;
+    const group = (w: (typeof list)[number]) =>
+      w.bylines.kind === "signed"
+        ? (w.bylines.authors.find((a) => profile.relatedAuthors.some((p) => p.slug === a.slug))
+            ?.displayName ?? "")
+        : "";
+    const items = limit
+      ? list.slice(0, limit)
+      : [...list].sort((a, b) => group(a).localeCompare(group(b), "zh"));
     if (items.length === 0) {
-      return <EmptyState message={emptyCopy.authorWorks} showWatermark={false} />;
+      return (
+        <EmptyState
+          message={folio ? labels.emptyFolios : emptyCopy.authorWorks}
+          showWatermark={false}
+        />
+      );
     }
 
     return (
       <div className="flex flex-col">
         <div className="border-y border-[var(--border-hair)] bg-[var(--bg-panel)]">
-          {items.map((item) => {
+          {items.map((item, idx) => {
             const inBasket = basket.has(item.slug);
             const signedAuthors = item.bylines.kind === "signed" ? item.bylines.authors : [];
             const signatureNames = signedAuthors
               .map((author) => author.displayName)
               .filter((name) => name !== profile.author.displayName);
             return (
-              <div
-                key={item.slug}
-                className="grid grid-cols-1 gap-1 border-b border-[var(--row-rule-l3)] px-3 py-2.5 transition-colors duration-[120ms] last:border-b-0 hover:bg-[var(--bg-panel-hover)] sm:grid-cols-[2.2rem_minmax(0,1fr)_5.5rem_6.5rem_6.5rem] sm:items-center sm:gap-3"
-              >
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                  {item.indexLabel}
-                </span>
+              <div key={item.slug}>
+                {!limit && group(item) && (!idx || group(item) !== group(items[idx - 1]!)) ? (
+                  <h3 className="px-3 py-2 text-sm font-medium text-[var(--accent-vermilion-ink)]">
+                    {group(item)}
+                  </h3>
+                ) : null}
+                <div className="grid grid-cols-1 gap-1 border-b border-[var(--row-rule-l3)] px-3 py-2.5 transition-colors duration-[120ms] last:border-b-0 hover:bg-[var(--bg-panel-hover)] sm:grid-cols-[2.2rem_minmax(0,1fr)_5.5rem_6.5rem_6.5rem] sm:items-center sm:gap-3">
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                    {item.indexLabel}
+                  </span>
 
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-baseline gap-2.5">
-                    <Link
-                      href={`/works/${encodeURIComponent(item.slug)}`}
-                      className="ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-baseline gap-2.5">
+                      <Link
+                        href={`/works/${encodeURIComponent(item.slug)}`}
+                        className="ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                      >
+                        {item.title}
+                      </Link>
+                      {item.motifTag ? (
+                        <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
+                          {item.motifTag}
+                        </span>
+                      ) : null}
+                      {item.isFinalist ? <Stamp variant="finalist" /> : null}
+                      {item.stampBadge === "new" ? <Stamp variant="new" /> : null}
+                      {item.stampBadge === "updated" ? <Stamp variant="updated" /> : null}
+                    </div>
+                    <div className="mt-0.5 flex flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      {item.subtitleHook ? (
+                        <span className="truncate font-[family-name:var(--font-marginalia)] font-normal text-[0.85rem]">
+                          — {item.subtitleHook}
+                        </span>
+                      ) : null}
+                      {signatureNames.length > 0 ? (
+                        <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[12px] text-[var(--ink-muted)]">
+                          署：{signatureNames.join(" · ")}
+                        </span>
+                      ) : null}
+                      {item.bylines.kind === "anonymous" ? (
+                        <span className="font-[family-name:var(--font-mono)] text-[12px] font-normal text-[var(--ink-muted)]">
+                          {item.bylines.stageAliasCode}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums sm:text-right">
+                    {item.wordCount.toLocaleString("en-US")} 字
+                  </span>
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums sm:text-right">
+                    {item.publishedDateLabel ?? "—"}
+                  </span>
+
+                  <div className="flex justify-start sm:justify-end">
+                    <button
+                      type="button"
+                      aria-pressed={inBasket}
+                      onClick={() => basket.toggle(item.slug)}
+                      className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium ${
+                        inBasket
+                          ? "text-[var(--accent-vermilion-ink)] underline"
+                          : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
+                      }`}
                     >
-                      {item.title}
-                    </Link>
-                    {item.motifTag ? (
-                      <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
-                        {item.motifTag}
+                      <Icon name="bookmark" size={12} />
+                      <span>
+                        {inBasket
+                          ? SITE_COPY.pages.search.removeFromBasket
+                          : SITE_COPY.pages.work.addToBasketAction}
                       </span>
-                    ) : null}
-                    {item.isFinalist ? <Stamp variant="finalist" /> : null}
-                    {item.stampBadge === "new" ? <Stamp variant="new" /> : null}
-                    {item.stampBadge === "updated" ? <Stamp variant="updated" /> : null}
+                    </button>
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                    {item.subtitleHook ? (
-                      <span className="truncate font-[family-name:var(--font-marginalia)] font-normal text-[0.85rem]">
-                        — {item.subtitleHook}
-                      </span>
-                    ) : null}
-                    {signatureNames.length > 0 ? (
-                      <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[12px] text-[var(--ink-muted)]">
-                        署：{signatureNames.join(" · ")}
-                      </span>
-                    ) : null}
-                    {item.bylines.kind === "anonymous" ? (
-                      <span className="font-[family-name:var(--font-mono)] text-[12px] font-normal text-[var(--ink-muted)]">
-                        {item.bylines.stageAliasCode}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums sm:text-right">
-                  {item.wordCount.toLocaleString("en-US")} 字
-                </span>
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums sm:text-right">
-                  {item.publishedDateLabel ?? "—"}
-                </span>
-
-                <div className="flex justify-start sm:justify-end">
-                  <button
-                    type="button"
-                    aria-pressed={inBasket}
-                    onClick={() => basket.toggle(item.slug)}
-                    className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium ${
-                      inBasket
-                        ? "text-[var(--accent-vermilion-ink)] underline"
-                        : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
-                    }`}
-                  >
-                    <Icon name="bookmark" size={12} />
-                    <span>
-                      {inBasket
-                        ? SITE_COPY.pages.search.removeFromBasket
-                        : SITE_COPY.pages.work.addToBasketAction}
-                    </span>
-                  </button>
                 </div>
               </div>
             );
           })}
         </div>
 
-        {limit && profile.works.length > limit ? (
+        {limit && !folio && profile.works.length > limit ? (
           <div className="mt-4 flex justify-end">
             <button
               type="button"
@@ -402,7 +433,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
   const renderReadingWallSection = (isOverview = false) => {
     // Empty state hides view switchers & filters (`refactoring-ui §8.4`, `03 §3.2`)
     if (!hasAnyReadingData) {
-      return <EmptyState message={emptyCopy.authorReading} showWatermark={false} />;
+      return <EmptyState message={labels.wallEmpty} showWatermark={false} />;
     }
 
     const displayedMarks = isOverview ? marks.slice(0, 12) : marks;
@@ -729,7 +760,9 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
           askboxAllowAnonymous={profile.author.askboxAllowAnonymous}
           publicItems={items}
           onOpenManageDrawer={
-            effectiveOwnership?.isOwner ? () => setAskboxManageOpen(true) : undefined
+            effectiveOwnership?.isOwner && inboxPens.length
+              ? () => setAskboxManageOpen(true)
+              : undefined
           }
         />
 
@@ -753,12 +786,19 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
       <BreadcrumbBar
         items={[
           { label: "首页", href: "/home" },
-          { label: "个人主页" },
+          { label: labels.title },
           { label: profile.author.displayName },
         ]}
       />
       {/* Author Masthead + On-Demand Monochrome 12×12 Padlock Private Drawer Entry */}
       <header className="flex flex-col justify-between gap-4 border-b border-[var(--border-hair)] pb-6 sm:flex-row sm:items-start [&_button:has(svg)]:[border-width:0_0_1px] [&_button:has(svg)]:border-b-[var(--border-control)] [&_button:has(svg)]:bg-transparent [&_button:has(svg):hover]:border-b-[var(--accent-vermilion)] [&_button:has(svg):hover]:bg-transparent [@media(pointer:coarse)]:[&_button:has(svg)]:min-h-[44px]">
+        {!profile.unclaimed ? (
+          <Avatar
+            nickname={profile.author.displayName}
+            avatarUrl={profile.author.avatarUrl}
+            size={96}
+          />
+        ) : null}
         <div className="min-w-0 flex-1">
           <p className="m-0 mb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--ink-muted)]">
             {copy.eyebrow}
@@ -770,6 +810,11 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
             {profile.author.displayName}
           </h1>
 
+          {profile.signature ? (
+            <p className="mt-2 break-words font-[family-name:var(--font-display-serif)] text-[var(--ink-secondary)]">
+              「{profile.signature}」
+            </p>
+          ) : null}
           {profile.author.bioMarkdown.trim().length > 0 ? (
             <div className="mt-3 max-w-[40rem] space-y-2 font-[family-name:var(--font-marginalia)] text-[0.96rem] leading-[1.82] text-[var(--ink-secondary)]">
               {profile.author.bioMarkdown
@@ -783,163 +828,187 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
             </div>
           ) : null}
 
-          {/* Related `public_grouped` pen names (zero for `strictly_isolated`) */}
-          {profile.relatedAuthors.length > 0 ? (
-            <div className="mt-4 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-              <span>{copy.relatedAuthorsLabel}：</span>
-              {profile.relatedAuthors.map((rel) => (
-                <Link
-                  key={rel.slug}
-                  href={`/authors/${encodeURIComponent(rel.slug)}`}
-                  className="text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
-                >
-                  {rel.displayName}
-                </Link>
-              ))}
-            </div>
+          {profile.relatedAuthors.length ? (
+            <p className="mt-3 text-sm font-medium text-[var(--ink-muted)]">
+              {labels.pens}　{profile.relatedAuthors.map((pen) => pen.displayName).join(" · ")}
+            </p>
           ) : null}
         </div>
-
+        {profile.unclaimed ? (
+          <Link
+            className="ps-spine-action"
+            href={`/desk/claims?author=${encodeURIComponent(profile.author.slug)}`}
+          >
+            {labels.claim}
+          </Link>
+        ) : null}
         {/* Owner-Only Frameless Bottom-Line Private Drawer Button (`12×12` Monochrome SVG Lock) */}
-        {effectiveOwnership?.isOwner && effectiveOwnership.drawerHref ? (
-          <div className="shrink-0">
+        {effectiveOwnership?.isOwner ? (
+          <div className="flex shrink-0 flex-wrap items-center gap-4">
             <Link
-              href={effectiveOwnership.drawerHref}
-              aria-label={p2Copy.privateDrawerAria}
-              className="inline-flex min-h-[44px] items-center gap-1.5 border-b border-[var(--border-control)] px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
+              href="/authors/me/profile"
+              className="inline-flex min-h-[44px] items-center gap-1.5 border-b border-[var(--border-hair)] px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
             >
-              <PadlockGlyph12 />
-              <span>{copy.privateDrawerEntry}</span>
+              {labels.edit}
             </Link>
+            {effectiveOwnership.drawerHref ? (
+              <Link
+                href={effectiveOwnership.drawerHref}
+                aria-label={p2Copy.privateDrawerAria}
+                className="inline-flex min-h-[44px] items-center gap-1.5 border-b border-[var(--border-control)] px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
+              >
+                <PadlockGlyph12 />
+                <span>{copy.privateDrawerEntry}</span>
+              </Link>
+            ) : null}
           </div>
         ) : null}
       </header>
 
-      {/* Stateless Five-Tab `IndexTab` Navigation Bar (`modern-web-guidance` `tabs` single-row scroll) */}
-      <div
-        role="tablist"
-        aria-label={copy.eyebrow}
-        onKeyDown={handleTabKeyDown}
-        className="mb-8 flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--border-hair)]"
-      >
-        <div
-          ref={(el) => {
-            tabRefs.current.overview = el?.querySelector("button") ?? null;
-          }}
-          className="shrink-0"
-        >
-          <IndexTab active={activeTab === "overview"} onClick={() => setActiveTab("overview")}>
-            {copy.tabOverview}
-          </IndexTab>
-        </div>
-        <div
-          ref={(el) => {
-            tabRefs.current.works = el?.querySelector("button") ?? null;
-          }}
-          className="shrink-0"
-        >
-          <IndexTab
-            active={activeTab === "works"}
-            count={profile.works.length}
-            onClick={() => setActiveTab("works")}
+      {profile.unclaimed ? (
+        renderWorksSection()
+      ) : (
+        <>
+          {/* Stateless Six-Tab `IndexTab` Navigation Bar (`modern-web-guidance` `tabs` single-row scroll) */}
+          <div
+            role="tablist"
+            aria-label={copy.eyebrow}
+            onKeyDown={handleTabKeyDown}
+            className="mb-8 flex flex-nowrap items-center gap-1 overflow-x-auto border-b border-[var(--border-hair)]"
           >
-            {copy.tabWorks}
-          </IndexTab>
-        </div>
-        <div
-          ref={(el) => {
-            tabRefs.current.reviews = el?.querySelector("button") ?? null;
-          }}
-          className="shrink-0"
-        >
-          <IndexTab
-            active={activeTab === "reviews"}
-            count={profile.reviews.length}
-            onClick={() => setActiveTab("reviews")}
-          >
-            {copy.tabReviews}
-          </IndexTab>
-        </div>
-        <div
-          ref={(el) => {
-            tabRefs.current.reading = el?.querySelector("button") ?? null;
-          }}
-          className="shrink-0"
-        >
-          <IndexTab active={activeTab === "reading"} onClick={() => setActiveTab("reading")}>
-            {copy.tabReading}
-          </IndexTab>
-        </div>
-        <div
-          ref={(el) => {
-            tabRefs.current.askbox = el?.querySelector("button") ?? null;
-          }}
-          className="shrink-0"
-        >
-          <IndexTab
-            active={activeTab === "askbox"}
-            count={profile.askboxItems.length}
-            onClick={() => setActiveTab("askbox")}
-          >
-            {copy.tabAskbox}
-          </IndexTab>
-        </div>
-      </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.overview = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab active={activeTab === "overview"} onClick={() => setActiveTab("overview")}>
+                {copy.tabOverview}
+              </IndexTab>
+            </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.works = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab
+                active={activeTab === "works"}
+                count={profile.works.length}
+                onClick={() => setActiveTab("works")}
+              >
+                {copy.tabWorks}
+              </IndexTab>
+            </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.reviews = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab
+                active={activeTab === "reviews"}
+                count={profile.reviews.length}
+                onClick={() => setActiveTab("reviews")}
+              >
+                {copy.tabReviews}
+              </IndexTab>
+            </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.reading = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab active={activeTab === "reading"} onClick={() => setActiveTab("reading")}>
+                {labels.wall}
+              </IndexTab>
+            </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.folios = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab
+                active={activeTab === "folios"}
+                count={profile.folios.length}
+                onClick={() => setActiveTab("folios")}
+              >
+                {labels.folios}
+              </IndexTab>
+            </div>
+            <div
+              ref={(el) => {
+                tabRefs.current.askbox = el?.querySelector("button") ?? null;
+              }}
+              className="shrink-0"
+            >
+              <IndexTab
+                active={activeTab === "askbox"}
+                count={profile.askboxItems.length}
+                onClick={() => setActiveTab("askbox")}
+              >
+                {copy.tabAskbox}
+              </IndexTab>
+            </div>
+          </div>
 
-      {/* Tab Panels */}
-      <div role="tabpanel">
-        {activeTab === "overview" ? (
-          isCompletelyEmpty ? (
-            <EmptyState message={emptyCopy.authorProfilePreparing} />
-          ) : (
-            <div className="flex flex-col gap-10">
-              {profile.works.length > 0 ? (
-                <section>
-                  <SectionRule eyebrow={copy.tabWorks} spacingTop="none" className="mb-4" />
-                  {renderWorksSection(6)}
-                </section>
-              ) : null}
+          {/* Tab Panels */}
+          <div role="tabpanel">
+            {activeTab === "overview" ? (
+              <div className="flex flex-col gap-10">
+                {profile.works.length > 0 ? (
+                  <section>
+                    <SectionRule eyebrow={copy.tabWorks} spacingTop="none" className="mb-4" />
+                    {renderWorksSection(6)}
+                  </section>
+                ) : null}
 
-              {profile.reviews.length > 0 ? (
-                <section>
-                  <SectionRule eyebrow={copy.tabReviews} spacingTop="none" className="mb-4" />
-                  {renderReviewsSection(6)}
-                </section>
-              ) : null}
+                {profile.reviews.length > 0 ? (
+                  <section>
+                    <SectionRule eyebrow={copy.tabReviews} spacingTop="none" className="mb-4" />
+                    {renderReviewsSection(6)}
+                  </section>
+                ) : null}
 
-              {hasAnyReadingData ? (
                 <section>
-                  <SectionRule eyebrow={copy.tabReading} spacingTop="none" className="mb-4" />
+                  <SectionRule eyebrow={labels.wall} spacingTop="none" className="mb-4" />
                   {renderReadingWallSection(true)}
                 </section>
-              ) : null}
+                {profile.folios.length ? (
+                  <section>
+                    <SectionRule eyebrow={labels.folios} spacingTop="none" className="mb-4" />
+                    {renderWorksSection(3, true)}
+                  </section>
+                ) : null}
+                {profile.askboxItems.length > 0 || profile.author.askboxEnabled ? (
+                  <section>
+                    <SectionRule eyebrow={copy.tabAskbox} spacingTop="none" className="mb-5" />
+                    {renderAskboxSection(6)}
+                  </section>
+                ) : null}
+              </div>
+            ) : null}
 
-              {profile.askboxItems.length > 0 || profile.author.askboxEnabled ? (
-                <section>
-                  <SectionRule eyebrow={copy.tabAskbox} spacingTop="none" className="mb-5" />
-                  {renderAskboxSection(6)}
-                </section>
-              ) : null}
-            </div>
-          )
-        ) : null}
+            {activeTab === "works" ? renderWorksSection() : null}
+            {activeTab === "reviews" ? renderReviewsSection() : null}
+            {activeTab === "reading" ? renderReadingWallSection(false) : null}
+            {activeTab === "folios" ? renderWorksSection(undefined, true) : null}
+            {activeTab === "askbox" ? renderAskboxSection() : null}
+          </div>
 
-        {activeTab === "works" ? renderWorksSection() : null}
-        {activeTab === "reviews" ? renderReviewsSection() : null}
-        {activeTab === "reading" ? renderReadingWallSection(false) : null}
-        {activeTab === "askbox" ? renderAskboxSection() : null}
-      </div>
-
-      {/* Owner-Only Askbox Management Drawer (strictly gated on verified owner state) */}
-      {effectiveOwnership?.isOwner ? (
-        <AskboxManageDrawer
-          open={askboxManageOpen}
-          onClose={() => setAskboxManageOpen(false)}
-          authors={[{ slug: profile.author.slug, displayName: profile.author.displayName }]}
-          initialAuthorSlug={profile.author.slug}
-          onChanged={() => router.refresh()}
-        />
-      ) : null}
+          {/* Owner-Only Askbox Management Drawer (strictly gated on verified owner state) */}
+          {effectiveOwnership?.isOwner ? (
+            <AskboxManageDrawer
+              open={askboxManageOpen}
+              onClose={() => setAskboxManageOpen(false)}
+              authors={inboxPens}
+              onChanged={() => router.refresh()}
+            />
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

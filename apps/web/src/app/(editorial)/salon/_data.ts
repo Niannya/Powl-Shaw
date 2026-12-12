@@ -20,6 +20,15 @@ import {
   loadSalonThreadsView,
 } from "@/server/salon";
 import { loadViewerAuthors, type ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
+import {
+  getSalonFoliosPreview,
+  getSalonFoliosView,
+  parseSalonFoliosQuery,
+  type SalonFoliosPreview,
+  type SalonFoliosQuery,
+  type SalonFoliosSearchParams,
+  type SalonFoliosViewDto,
+} from "@/server/salon/folios";
 
 export interface SalonViewerContext {
   readonly actor: SessionActor | null;
@@ -44,10 +53,25 @@ export async function loadSalonViewerContext(): Promise<SalonViewerContext> {
 export async function loadSalonPortalPageData(): Promise<{
   readonly view: SalonPortalViewDto;
   readonly viewer: SalonViewerContext;
+  readonly folios: SalonFoliosPreview;
 }> {
   const viewer = await loadSalonViewerContext();
-  const view = await getSalonPortalView(viewer.actor);
-  return { view, viewer };
+  const [view, folios] = await Promise.all([
+    getSalonPortalView(viewer.actor),
+    getSalonFoliosPreview(viewer.actor),
+  ]);
+  return { view, viewer, folios };
+}
+
+export async function loadSalonFoliosPageData(raw: SalonFoliosSearchParams): Promise<{
+  readonly view: SalonFoliosViewDto;
+  readonly viewer: SalonViewerContext;
+  readonly query: SalonFoliosQuery;
+}> {
+  const query = parseSalonFoliosQuery(raw);
+  const viewer = await loadSalonViewerContext();
+  const view = await getSalonFoliosView(viewer.actor, query);
+  return { view, viewer, query };
 }
 
 export async function loadSalonNotesPageData(options: {

@@ -17,6 +17,7 @@ export interface ReviewDraftCitation {
 }
 
 export interface ReviewDraftRecord {
+  readonly asSelf?: boolean;
   readonly key: string;
   readonly judgeDisplayName: string;
   readonly bodyMarkdown: string;

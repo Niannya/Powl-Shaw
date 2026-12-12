@@ -92,7 +92,6 @@ async function ReviewEventServerBody({
   ]);
   const trackSlug = typeof query.track === "string" ? query.track : undefined;
   const initialWorkSlug = typeof query.work === "string" ? query.work : undefined;
-  const revealFolded = query.reveal === "1";
 
   // Two archived fifth-edition friendship works moved to the main edition. Their
   // old bookmarks keep the archived URL, so confirm the target through the same
@@ -115,7 +114,6 @@ async function ReviewEventServerBody({
   const bundle = await loadReviewEventPageBundle({
     eventSlug,
     trackSlug,
-    revealFolded,
     ...(initialWorkSlug ? { initialWorkSlug } : {}),
     actor: actor ? { id: actor.id, role: actor.role } : null,
   });
@@ -130,11 +128,9 @@ async function ReviewEventServerBody({
         eventSlug: bundle.view.event.slug,
         trackSlug: bundle.view.activeTrackSlug,
         workSlug: initialWorkSlug,
-        peersRevealed: bundle.revealAccepted,
       })}
       initialBundle={bundle}
       initialWorkSlug={initialWorkSlug}
-      initialPeersRevealed={bundle.revealAccepted}
       pinnedGroup={bundle.pinnedGroup}
       siteCopy={siteCopy}
     />

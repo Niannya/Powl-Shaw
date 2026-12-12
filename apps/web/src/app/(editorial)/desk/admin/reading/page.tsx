@@ -6,6 +6,7 @@ import {
   type AdminReadingBookItem,
 } from "@/components/desk/AdminReadingClient";
 import { SITE_COPY } from "@/config/site-copy";
+import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 import { listAdminReadingBooks } from "@/server/reading/admin";
 
@@ -29,7 +30,7 @@ function normalizeCopyrightBasis(value: unknown): AdminReadingBookItem["copyrigh
 
 export default async function DeskAdminReadingPage() {
   const actor = await requireDeskActor("/desk/admin/reading");
-  if (actor.role !== "admin") {
+  if (!(await hasGrant((await getDatabase()).client, actor.id, "reading"))) {
     redirect("/home");
   }
 
@@ -52,6 +53,7 @@ export default async function DeskAdminReadingPage() {
     accessMode: normalizeAccessMode((book as { accessMode?: unknown }).accessMode),
     copyrightBasis: normalizeCopyrightBasis(book.copyrightBasis),
     copyrightNote: book.copyrightNote,
+    deletedAt: book.deletedAt,
     takenDownAt: book.takenDownAt,
     totalChapters: book.totalChapters,
     enrolledMemberCount: book.enrolledMemberCount,

@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { loadReviewsOverviewData } from "@/app/(editorial)/reviews/_data";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
+import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
+import { CURRENT_PERIOD_NOTICE, formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { ReviewsIndexItem } from "@/server/reviews/queries";
 
@@ -99,14 +99,19 @@ export default async function ReviewsOverviewPage() {
   ]);
   const copy = siteCopy.pages.reviews;
 
-  const isEmpty = overview.mainEvents.length === 0 && overview.specialEvents.length === 0;
-  // Reverse chronological so latest editions appear first (`06 §3.1`)
-  const mainEventsDesc = [...overview.mainEvents].reverse();
-  const specialEventsDesc = [...overview.specialEvents].reverse();
-  const featured = mainEventsDesc[0] ?? specialEventsDesc[0] ?? null;
-  const pastMain = mainEventsDesc.slice(mainEventsDesc.length > 0 ? 1 : 0);
-  const pastSpecial = mainEventsDesc.length > 0 ? specialEventsDesc : specialEventsDesc.slice(1);
+  // Live windows are the current period; archived runs are the past. The two
+  // groups are decided by `status`, never by "first row", because a quiet current
+  // period must not borrow an archived edition just to fill the featured slot.
+  const currentMain = overview.mainEvents.filter((item) => item.status !== "archived").reverse();
+  const currentSpecial = overview.specialEvents
+    .filter((item) => item.status !== "archived")
+    .reverse();
+  const pastMain = overview.mainEvents.filter((item) => item.status === "archived").reverse();
+  const pastSpecial = overview.specialEvents.filter((item) => item.status === "archived").reverse();
+
+  const hasCurrent = currentMain.length > 0 || currentSpecial.length > 0;
   const hasPast = pastMain.length > 0 || pastSpecial.length > 0;
+  const isEmpty = !hasCurrent && !hasPast;
 
   return (
     <div data-zone="core" className="flex w-full flex-col gap-6">
@@ -134,54 +139,20 @@ export default async function ReviewsOverviewPage() {
         <EmptyState message={siteCopy.empty.reviewsOverview} />
       ) : (
         <div className="flex flex-col gap-10">
-          {featured ? (
-            <section
-              id="current-reviews"
-              aria-label={P4_UI_COPY.reviews.currentReviewsLabel}
-              className="scroll-mt-[calc(var(--shell-total-h)+1.5rem)]"
-            >
-              <div className="mb-3 border-b border-[var(--border-hair)] pb-2">
-                <h2 className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.12em] text-[var(--ink-muted)]">
-                  {P4_UI_COPY.reviews.currentReviewsLabel}
-                </h2>
-              </div>
-
-              <article className="flex flex-col gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-5 py-6 shadow-[var(--shadow-sheet-subtle)] transition-colors duration-[140ms] hover:border-[var(--border-subtle-strong)] sm:px-7">
-                <div className="flex flex-col gap-2">
-                  <p
-                    lang="en"
-                    className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--accent-vermilion-ink)]"
-                  >
-                    PAWLSHAWL
-                  </p>
-                  <div className="flex flex-wrap items-center justify-between gap-4">
-                    <h3 className="m-0 min-w-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.25rem,2.4vw,1.6rem)] leading-[1.35] font-normal text-[var(--ink-primary)]">
-                      <Link
-                        href={featured.href}
-                        className="text-inherit no-underline transition-colors duration-[140ms] hover:text-[var(--accent-vermilion-ink)]"
-                      >
-                        {featured.eventTitle}
-                      </Link>
-                    </h3>
-                    <ArictiaButton
-                      href={featured.href}
-                      tone="zone"
-                      leadingGlyph="✥"
-                      className="shrink-0"
-                    >
-                      进入评议 →
-                    </ArictiaButton>
-                  </div>
-                </div>
-                <p className="m-0 flex flex-wrap items-baseline gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-                  {formatSiteCopy(P4_UI_COPY.reviews.overviewMetaTemplate, {
-                    works: featured.workCount,
-                    reviews: featured.reviewCount,
-                  })}
-                </p>
-              </article>
-            </section>
-          ) : null}
+          <section
+            id="current-reviews"
+            aria-label={P4_UI_COPY.reviews.currentReviewsLabel}
+            className="flex scroll-mt-[calc(var(--shell-total-h)+1.5rem)] flex-col gap-4"
+          >
+            {hasCurrent ? (
+              <ArchiveGroup
+                title={P4_UI_COPY.reviews.currentReviewsLabel}
+                items={[...currentMain, ...currentSpecial]}
+              />
+            ) : (
+              <EmptyState message={CURRENT_PERIOD_NOTICE} />
+            )}
+          </section>
 
           {hasPast ? (
             <section

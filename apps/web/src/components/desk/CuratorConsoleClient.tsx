@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useState, type ReactNode, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   TOWER_TONE_KEYS,
-  type EventBlindReleaseMode,
+  type ActionResult,
+  type EventStatus,
+  type UpsertEventInput,
+  type TrackVariant,
   type EventCategory,
   type EventEmblemAssetKey,
-  type EventStatus,
-  type EventVisibilityMode,
 } from "@powlshaw/contracts";
 import type {
   CuratorDashboardData,
@@ -19,144 +20,114 @@ import type {
 import {
   advanceCuratorEventAction,
   appendCuratorErratumAction,
-  cloneCuratorEventAction,
+  restoreCuratorEventAction,
   saveCuratorEventAction,
-  type CuratorTracksPreset,
+  setCuratorEventIntakeAction,
+  takeDownCuratorEventAction,
 } from "@/app/(editorial)/desk/curator/actions";
-import { CuratorAdvancementPanel } from "@/components/desk/CuratorAdvancementPanel";
-import { CuratorXlsxImportModal } from "@/components/desk/CuratorXlsxImportModal";
-import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
-  DangerConfirmAction,
-  EmptyState,
   HairlineInput,
   HairlineSelect,
   HairlineTextarea,
-  Icon,
   IndexTab,
   PaperButton,
+  PaperDialog,
   RouteHeadingFocus,
-  SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { CuratorAdvancementPanel } from "./CuratorAdvancementPanel";
+import { CuratorXlsxImportModal } from "./CuratorXlsxImportModal";
+import { DeskAdminShell } from "./DeskAdminShell";
+import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { EVENT_COPY as c } from "@/config/event-copy";
 
-export interface CuratorConsoleClientProps {
-  readonly mode?: "dashboard" | "detail";
-  readonly dashboard?: CuratorDashboardData;
-  readonly detail?: CuratorEventDetailData;
-  readonly salonThreads?: readonly { readonly id: string; readonly title: string }[];
+const copy = P4_UI_COPY.curator;
+const grid = "grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2";
+type Filter = keyof typeof c.filters;
+type Tab = "form" | "submit" | "workbook";
+type Track = NonNullable<UpsertEventInput["tracks"]>[number];
+type Judge = NonNullable<UpsertEventInput["judges"]>[number];
+type Feedback = { variant: "success" | "error"; message: string };
+
+function eventHref(row: CuratorEventRecord, status: EventStatus) {
+  const base = row.category === "powlshaw_main" ? "/powlshaw" : "/events";
+  if (status !== "archived") return `${base}/current?e=${encodeURIComponent(row.slug)}`;
+  return `${base}/${row.category === "powlshaw_main" && row.editionNumber !== null ? row.editionNumber : encodeURIComponent(row.slug)}`;
 }
 
-type DetailTabKey = "config" | "advancement" | "workbook";
-type CategoryFilter = "all" | "main" | "legacy";
-type StatusFilter = "all" | EventStatus;
-
-interface FeedbackState {
-  readonly variant: "success" | "error" | "info";
-  readonly message: string;
+function localTime(value: string | null) {
+  if (!value || !Number.isFinite(Date.parse(value))) return "";
+  return new Date(Date.parse(value) + 8 * 3600000).toISOString().slice(0, -1);
 }
 
-interface EventFormState {
-  readonly slug: string;
-  readonly title: string;
-  readonly category: EventCategory;
-  readonly editionNumber: string;
-  readonly roundCode: string;
-  readonly coverNumeral: string;
-  readonly parentEventSlug: string;
-  readonly emblemAssetKey: EventEmblemAssetKey | "";
-  readonly visibilityMode: EventVisibilityMode;
-  readonly blindReleaseMode: EventBlindReleaseMode;
-  readonly allowOfflineKeywordsDisplay: boolean;
-  readonly enablePassTicket: boolean;
-  readonly requireSubmissionAudit: boolean;
-  readonly talkSummaryThreadId: string;
-  readonly manifestoMarkdown: string;
-  readonly writingDeadlineAt: string;
-  readonly reviewDeadlineAt: string;
-  readonly tracksPreset: CuratorTracksPreset;
+function utc(value: string) {
+  return value ? new Date(value + "+08:00").toISOString() : null;
 }
 
-function formatEventStatusLabel(status: EventStatus): string {
-  const eventsCopy = SITE_COPY.pages.events;
-  switch (status) {
-    case "prep":
-      return eventsCopy.statusPrep;
-    case "writing":
-      return eventsCopy.statusWriting;
-    case "review":
-      return eventsCopy.statusReview;
-    case "talk":
-      return eventsCopy.statusTalk;
-    case "archived":
-      return eventsCopy.statusArchived;
-  }
-}
-
-function normalizeUtcIsoInput(raw: string): string | null | "invalid" {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) return "invalid";
-  return parsed.toISOString();
-}
-
-function isoToLocalInput(iso: string | null): string {
-  if (!iso) return "";
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-  const pad = (value: number) => String(value).padStart(2, "0");
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(
-    date.getHours(),
-  )}:${pad(date.getMinutes())}`;
-}
-
-function buildCreateInitialForm(): EventFormState {
+function draft(row?: CuratorEventRecord, clone = false) {
   return {
-    slug: "",
-    title: "",
-    category: "powlshaw_main",
-    editionNumber: "",
-    roundCode: "",
-    coverNumeral: "",
-    parentEventSlug: "",
-    emblemAssetKey: "vermilion",
-    visibilityMode: "stage_anonymous",
-    blindReleaseMode: "at_deadline",
-    allowOfflineKeywordsDisplay: false,
-    enablePassTicket: true,
-    requireSubmissionAudit: false,
-    talkSummaryThreadId: "",
-    manifestoMarkdown: "",
-    writingDeadlineAt: "",
-    reviewDeadlineAt: "",
-    tracksPreset: "tenth_literary",
+    title: clone ? "" : (row?.title ?? ""),
+    slug: clone ? "" : (row?.slug ?? ""),
+    category: row?.category ?? ("powlshaw_main" as EventCategory),
+    edition: row?.editionNumber?.toString() ?? "",
+    round: row?.roundCode ?? "",
+    cover: row?.coverNumeral ?? "",
+    parent: clone ? "" : (row?.parentEventSlug ?? ""),
+    emblem: row?.emblemAssetKey ?? ("vermilion" as EventEmblemAssetKey),
+    writing: localTime(clone ? null : (row?.writingDeadlineAt ?? null)),
+    review: localTime(clone ? null : (row?.reviewDeadlineAt ?? null)),
+    thread: clone ? "" : (row?.talkSummaryThreadId ?? ""),
+    manifesto: row?.manifestoMarkdown ?? "",
+    keywords: row?.allowOfflineKeywordsDisplay ?? false,
+    audit: row?.requireSubmissionAudit ?? false,
+    pass: row?.enablePassTicket ?? true,
+    tracks: (row
+      ? row.tracks.map((t) => (clone ? { ...t, id: undefined } : t))
+      : [{ slug: "main", name: c.mainTrack, trackVariant: "literary" }]) as Track[],
+    judges: (clone ? [] : [...(row?.judges ?? [])]) as Judge[],
   };
 }
 
-function buildFormFromEvent(event: CuratorEventRecord): EventFormState {
-  return {
-    slug: event.slug,
-    title: event.title,
-    category: event.category,
-    editionNumber: event.editionNumber !== null ? String(event.editionNumber) : "",
-    roundCode: event.roundCode ?? "",
-    coverNumeral: event.coverNumeral ?? "",
-    parentEventSlug: event.parentEventSlug ?? "",
-    emblemAssetKey: event.emblemAssetKey ?? "",
-    visibilityMode: event.visibilityMode,
-    blindReleaseMode: event.blindReleaseMode,
-    allowOfflineKeywordsDisplay: event.allowOfflineKeywordsDisplay,
-    enablePassTicket: event.enablePassTicket,
-    requireSubmissionAudit: event.requireSubmissionAudit,
-    talkSummaryThreadId: event.talkSummaryThreadId ?? "",
-    manifestoMarkdown: event.manifestoMarkdown,
-    writingDeadlineAt: isoToLocalInput(event.writingDeadlineAt),
-    reviewDeadlineAt: isoToLocalInput(event.reviewDeadlineAt),
-    tracksPreset: event.category === "special_event" ? "special_single" : "tenth_literary",
-  };
+function move<T>(items: T[], i: number, delta: number) {
+  const next = items.slice();
+  const [current] = next.splice(i, 1);
+  if (delta && current) next.splice(i + delta, 0, current);
+  return next;
+}
+
+function Order({
+  index,
+  count,
+  onChange,
+}: {
+  index: number;
+  count: number;
+  onChange: (delta: number) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <PaperButton
+        type="button"
+        variant="secondary"
+        disabled={index === 0}
+        onClick={() => onChange(-1)}
+      >
+        {c.up}
+      </PaperButton>
+      <PaperButton
+        type="button"
+        variant="secondary"
+        disabled={index === count - 1}
+        onClick={() => onChange(1)}
+      >
+        {c.down}
+      </PaperButton>
+      <PaperButton type="button" variant="secondary" onClick={() => onChange(0)}>
+        {c.remove}
+      </PaperButton>
+    </div>
+  );
 }
 
 function FormCard({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
@@ -181,13 +152,12 @@ function TalkThreadSelector({
   disabled: boolean;
   onChange: (nextValue: string) => void;
 }>) {
-  const copy = P4_UI_COPY.curator;
   const matchedOption = salonThreads.some((t) => t.id === value) ? value : "";
 
   return (
     <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <HairlineInput
-        label={copy.talkSummaryThreadLabel}
+        label={c.threadLabel}
         value={value}
         disabled={disabled}
         placeholder="thread-id"
@@ -211,412 +181,392 @@ function TalkThreadSelector({
   );
 }
 
-function CuratorDashboardView({ dashboard }: Readonly<{ dashboard: CuratorDashboardData }>) {
-  const router = useRouter();
-  const copy = P4_UI_COPY.curator;
-  const [form, setForm] = useState<EventFormState>(() => buildCreateInitialForm());
-  const [createBusy, setCreateBusy] = useState(false);
-  const [createFeedback, setCreateFeedback] = useState<FeedbackState | null>(null);
-  const [deadlineErrors, setDeadlineErrors] = useState<{
-    writing: string | null;
-    review: string | null;
-  }>({ writing: null, review: null });
+export interface CuratorConsoleClientProps {
+  readonly mode: "dashboard" | "detail";
+  readonly dashboard: CuratorDashboardData;
+  readonly detail?: CuratorEventDetailData;
+}
 
-  const [cloneSourceSlug, setCloneSourceSlug] = useState<string>(dashboard.events[0]?.slug ?? "");
-  const [cloneNewSlug, setCloneNewSlug] = useState("");
-  const [cloneNewTitle, setCloneNewTitle] = useState("");
-  const [cloneEdition, setCloneEdition] = useState("");
-  const [cloneBusy, setCloneBusy] = useState(false);
-  const [cloneFeedback, setCloneFeedback] = useState<FeedbackState | null>(null);
-
-  const [eventQuery, setEventQuery] = useState("");
-  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>("all");
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
-
-  const filteredEvents = dashboard.events.filter((ev) => {
-    if (categoryFilter === "main" && ev.category !== "powlshaw_main") return false;
-    if (categoryFilter === "legacy" && ev.category === "powlshaw_main") return false;
-    if (statusFilter !== "all" && ev.status !== statusFilter) return false;
-    const query = eventQuery.trim().toLowerCase();
+export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorConsoleClientProps>) {
+  const [filter, setFilter] = useState<Filter>(detail?.event.takenDownAt ? "deleted" : "all");
+  const [search, setSearch] = useState("");
+  const events = dashboard.events.filter((event) => {
     if (
-      query &&
-      !ev.title.toLowerCase().includes(query) &&
-      !ev.slug.toLowerCase().includes(query)
-    ) {
+      ![event.title, event.slug].some((x) => x.toLowerCase().includes(search.trim().toLowerCase()))
+    )
       return false;
-    }
-    return true;
+    if (filter === "deleted") return !!event.takenDownAt;
+    return (
+      !event.takenDownAt &&
+      (filter === "all" || (filter === "archived") === (event.status === "archived"))
+    );
   });
-
-  const handleCreateEvent = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (createBusy) return;
-
-    const writingIso = normalizeUtcIsoInput(form.writingDeadlineAt);
-    const reviewIso = normalizeUtcIsoInput(form.reviewDeadlineAt);
-    if (writingIso === "invalid" || reviewIso === "invalid") {
-      setDeadlineErrors({
-        writing: writingIso === "invalid" ? P2_UI_COPY.auth.errorInvalidInput : null,
-        review: reviewIso === "invalid" ? P2_UI_COPY.auth.errorInvalidInput : null,
-      });
-      return;
-    }
-
-    setDeadlineErrors({ writing: null, review: null });
-    setCreateFeedback(null);
-    setCreateBusy(true);
-
-    const parsedEdition = form.editionNumber.trim()
-      ? Number.parseInt(form.editionNumber.trim(), 10)
-      : null;
-
-    try {
-      const result = await saveCuratorEventAction({
-        mode: "create",
-        tracksPreset: form.tracksPreset,
-        parentEventSlug: form.parentEventSlug.trim() || null,
-        slug: form.slug.trim().toLowerCase(),
-        title: form.title.trim(),
-        category: form.category,
-        editionNumber:
-          parsedEdition !== null && Number.isInteger(parsedEdition) ? parsedEdition : null,
-        roundCode: form.roundCode.trim() || null,
-        blindReleaseMode: form.blindReleaseMode,
-        requireSubmissionAudit: form.requireSubmissionAudit,
-        enablePassTicket: form.enablePassTicket,
-        capabilities: {
-          visibilityMode: form.visibilityMode,
-          allowOfflineKeywordsDisplay: form.allowOfflineKeywordsDisplay,
-          talkSummaryThreadId: form.talkSummaryThreadId.trim() || null,
-        },
-        manifestoMarkdown: form.manifestoMarkdown,
-        writingDeadlineAt: writingIso,
-        reviewDeadlineAt: reviewIso,
-        emblemAssetKey: form.emblemAssetKey || null,
-        coverNumeral: form.coverNumeral.trim() || null,
-      });
-
-      if (!result.ok) {
-        setCreateFeedback({ variant: "error", message: result.error.message });
-        return;
-      }
-
-      router.push(`/desk/curator/${result.data.eventSlug}`);
-      router.refresh();
-    } catch {
-      setCreateFeedback({
-        variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
-      });
-    } finally {
-      setCreateBusy(false);
-    }
-  };
-
-  const handleCloneEvent = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (cloneBusy || !cloneSourceSlug) return;
-
-    setCloneFeedback(null);
-    setCloneBusy(true);
-    const parsedEdition = cloneEdition.trim() ? Number.parseInt(cloneEdition.trim(), 10) : null;
-
-    try {
-      const result = await cloneCuratorEventAction({
-        sourceSlug: cloneSourceSlug,
-        newSlug: cloneNewSlug.trim().toLowerCase(),
-        newTitle: cloneNewTitle.trim(),
-        editionNumber:
-          parsedEdition !== null && Number.isInteger(parsedEdition) ? parsedEdition : null,
-      });
-
-      if (!result.ok) {
-        setCloneFeedback({ variant: "error", message: result.error.message });
-        return;
-      }
-
-      router.push(`/desk/curator/${result.data.eventSlug}`);
-      router.refresh();
-    } catch {
-      setCloneFeedback({
-        variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
-      });
-    } finally {
-      setCloneBusy(false);
-    }
-  };
-
   return (
     <DeskAdminShell
       activeSection="curator"
       role={dashboard.actor.role}
       username={dashboard.actor.username}
-      title="活动编务"
+      title={c.manage}
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
-
-      <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)] sm:p-6">
-        <SectionRule eyebrow={copy.tabEvents} spacingTop="none" />
-
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(11rem,1fr)_minmax(0,3fr)]">
+        <aside className="min-w-0 border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-3">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-lg font-normal">
+              {c.list}
+            </h2>
+            <Link href="/desk/curator" className="ps-spine-action ps-tap-44">
+              {c.create}
+            </Link>
+          </div>
           <HairlineInput
-            label="搜索活动"
-            placeholder="按标题或 slug 检索……"
-            value={eventQuery}
-            onChange={(e) => setEventQuery(e.target.value)}
-            containerClassName="lg:col-span-2"
+            label={c.search}
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
           />
-          <HairlineSelect
-            label="活动类别"
-            value={categoryFilter}
-            onChange={(e) => setCategoryFilter(e.target.value as CategoryFilter)}
-          >
-            <option value="all">全部</option>
-            <option value="main">破晓正赛</option>
-            <option value="legacy">历年活动</option>
-          </HairlineSelect>
-          <HairlineSelect
-            label="活动状态"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
-          >
-            <option value="all">全部状态</option>
-            <option value="prep">{formatEventStatusLabel("prep")}</option>
-            <option value="writing">{formatEventStatusLabel("writing")}</option>
-            <option value="review">{formatEventStatusLabel("review")}</option>
-            <option value="talk">{formatEventStatusLabel("talk")}</option>
-            <option value="archived">{formatEventStatusLabel("archived")}</option>
-          </HairlineSelect>
-        </div>
-
-        <p className="m-0 mt-4 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-          共 {filteredEvents.length} 场活动
-        </p>
-
-        {filteredEvents.length === 0 ? (
-          <div className="mt-4">
-            <EmptyState message={P4_UI_COPY.events.emptyMainEvents} />
-          </div>
-        ) : (
-          <ul className="m-0 mt-4 grid list-none grid-cols-1 gap-3 p-0 lg:grid-cols-2">
-            {filteredEvents.map((ev) => (
-              <li
-                key={ev.id}
-                className="flex flex-col justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-4 transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:border-[var(--ink-primary)]"
-              >
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {ev.category === "powlshaw_main" ? copy.categoryMain : copy.categorySpecial}
-                    </span>
-                    <span className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      {formatEventStatusLabel(ev.status)}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-baseline gap-2.5">
-                    <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] font-normal text-[var(--ink-primary)]">
-                      {ev.title}
-                    </h2>
-                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-                      {ev.slug}
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                    <span>
-                      {formatSiteCopy(P4_UI_COPY.events.volumeMetaTemplate, {
-                        works: ev.submissionCount,
-                        reviews: ev.reviewCount,
-                      })}
-                    </span>
-                    {ev.emblemAssetKey ? (
-                      <span className="text-[var(--ink-muted)]">
-                        {copy.emblemNames[ev.emblemAssetKey]}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between border-t border-[var(--border-hair)] pt-2.5">
-                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-                    v{ev.version}
-                  </span>
-                  <Link
-                    href={`/desk/curator/${ev.slug}`}
-                    className="inline-flex min-h-[44px] items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline underline-offset-[0.2em] hover:underline"
-                  >
-                    <span>{copy.manageEventLink}</span>
-                  </Link>
-                </div>
-              </li>
+          <div role="tablist" aria-label={c.list} className="flex flex-wrap">
+            {(Object.keys(c.filters) as Filter[]).map((key) => (
+              <IndexTab key={key} active={filter === key} onClick={() => setFilter(key)}>
+                {c.filters[key]}
+              </IndexTab>
             ))}
-          </ul>
-        )}
-      </section>
-
-      <details className="mt-5 border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-5 py-4 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-primary)] [&::-webkit-details-marker]:hidden">
-          <span>新建活动 / 克隆往届</span>
-          <Icon name="plus" size={14} />
-        </summary>
-        <div className="space-y-8 border-t border-[var(--border-hair)] p-5">
-          <div className="space-y-4">
-            <SectionRule eyebrow={copy.cloneFromLabel} spacingTop="none" />
-            {cloneFeedback ? (
-              <StatusNotice variant={cloneFeedback.variant}>{cloneFeedback.message}</StatusNotice>
-            ) : null}
-            <form onSubmit={(e) => void handleCloneEvent(e)} className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-                <HairlineSelect
-                  label="克隆来源"
-                  value={cloneSourceSlug}
-                  disabled={cloneBusy || dashboard.events.length === 0}
-                  onChange={(e) => setCloneSourceSlug(e.target.value)}
-                >
-                  {dashboard.events.map((ev) => (
-                    <option key={ev.id} value={ev.slug}>
-                      {ev.title} ({ev.slug})
-                    </option>
-                  ))}
-                </HairlineSelect>
-
-                <HairlineInput
-                  label={copy.slugLabel}
-                  required
-                  pattern="[a-z0-9-]+"
-                  maxLength={80}
-                  value={cloneNewSlug}
-                  disabled={cloneBusy}
-                  placeholder="powlshaw-11"
-                  onChange={(e) => setCloneNewSlug(e.target.value)}
-                  className="font-[family-name:var(--font-mono)]"
-                />
-
-                <HairlineInput
-                  label={copy.titleLabel}
-                  required
-                  maxLength={160}
-                  value={cloneNewTitle}
-                  disabled={cloneBusy}
-                  onChange={(e) => setCloneNewTitle(e.target.value)}
-                />
-
-                <HairlineInput
-                  label={copy.editionNumberLabel}
-                  type="number"
-                  min={1}
-                  max={999}
-                  value={cloneEdition}
-                  disabled={cloneBusy}
-                  onChange={(e) => setCloneEdition(e.target.value)}
-                  className="font-[family-name:var(--font-mono)]"
-                />
-              </div>
-
-              <PaperButton type="submit" variant="primary" busy={cloneBusy}>
-                <Icon name="copy" size={14} />
-                <span>{copy.cloneAction}</span>
-              </PaperButton>
-            </form>
           </div>
+          <div className="max-h-[36vh] overflow-y-auto lg:max-h-[70vh]">
+            {events.map((row) => (
+              <Link
+                key={row.id}
+                aria-current={row.id === detail?.event.id ? "page" : undefined}
+                href={`/desk/curator/${encodeURIComponent(row.slug)}`}
+                className="flex min-h-[44px] flex-col gap-1 border-t border-[var(--border-hair)] px-2 py-3 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)] aria-[current=page]:text-[var(--accent-vermilion-ink)]"
+              >
+                <span className="font-[family-name:var(--font-display-serif)] text-[15px] [overflow-wrap:anywhere]">
+                  {row.title}
+                </span>
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                  {c.stageLabels[row.status]} ·{" "}
+                  {row.takenDownAt ? c.filters.deleted : row.intakeOpen ? c.open : c.closed}
+                </span>
+              </Link>
+            ))}
+            {!events.length ? <p>{c.empty}</p> : null}
+          </div>
+        </aside>
+        <EventEditor key={detail?.event.id ?? "new"} dashboard={dashboard} detail={detail} />
+      </div>
+    </DeskAdminShell>
+  );
+}
 
-          <div className="space-y-4 border-t border-[var(--border-hair)] pt-6">
-            <SectionRule eyebrow={copy.newEventHeading} spacingTop="none" />
+function EventEditor({
+  dashboard,
+  detail,
+}: {
+  dashboard: CuratorDashboardData;
+  detail: CuratorEventDetailData | undefined;
+}) {
+  const event = detail?.event;
+  const router = useRouter();
+  const [form, setForm] = useState(() => draft(event));
+  const [version, setVersion] = useState(event?.version ?? 1);
+  const [stage, setStage] = useState<EventStatus>(event?.status ?? "prep");
+  const [intake, setIntake] = useState(event?.intakeOpen ?? false);
+  const [busy, setBusy] = useState(false);
+  const [tab, setTab] = useState<Tab>("form");
+  const [dialog, setDialog] = useState<"archive" | "delete" | null>(null);
+  const [titleCheck, setTitleCheck] = useState("");
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
+  const [reason, setReason] = useState("");
+  const [summary, setSummary] = useState("");
+  const [savedVersion, setSavedVersion] = useState<number | null>(null);
+  if (event && savedVersion !== null && event.version >= savedVersion) {
+    setForm(draft(event));
+    setSavedVersion(null);
+  }
+  const fields = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
+  const updateTrack = (index: number, patch: Partial<Track>) =>
+    fields({ tracks: form.tracks.map((t, i) => (i === index ? { ...t, ...patch } : t)) });
+  const updateJudge = (index: number, patch: Partial<Judge>) =>
+    fields({ judges: form.judges.map((j, i) => (i === index ? { ...j, ...patch } : j)) });
+  const options = { eventSlug: event?.slug ?? "", expectedVersion: version };
 
-            {createFeedback ? (
-              <StatusNotice variant={createFeedback.variant}>{createFeedback.message}</StatusNotice>
-            ) : null}
-
-            <form onSubmit={(e) => void handleCreateEvent(e)} className="space-y-5">
-              <FormCard title="基本信息">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <HairlineSelect
-                    label={copy.defaultTracksLabel}
-                    value={form.tracksPreset}
-                    disabled={createBusy}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        tracksPreset: e.target.value as CuratorTracksPreset,
-                      }))
-                    }
-                  >
-                    <option value="tenth_literary">{copy.tracksPresetTenth}</option>
-                    <option value="legacy_dual">{copy.tracksPresetLegacy}</option>
-                    <option value="special_single">{copy.tracksPresetSpecial}</option>
-                  </HairlineSelect>
-
+  async function run<T extends { version: number }>(
+    write: () => Promise<ActionResult<T>>,
+    done: (data: T) => void,
+    message: string = c.saved,
+  ) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await write();
+      if (!result.ok) {
+        setFeedback({ variant: "error", message: result.error.message });
+        return;
+      }
+      setVersion(result.data.version);
+      setFeedback({ variant: "success", message: `${message} · v${result.data.version}` });
+      done(result.data);
+      router.refresh();
+    } catch {
+      setFeedback({ variant: "error", message: SITE_COPY.errors.unexpectedErrorDescription });
+    } finally {
+      setBusy(false);
+      setDialog(null);
+    }
+  }
+  function chooseStage(next: EventStatus, confirmed = false) {
+    if (next === stage) return;
+    if (next === "archived" && !confirmed) {
+      setDialog("archive");
+      return;
+    }
+    if (!event) {
+      setStage(next);
+      setDialog(null);
+      return;
+    }
+    void run(
+      () => advanceCuratorEventAction({ ...options, targetStatus: next }),
+      (data) => setStage(data.status),
+    );
+  }
+  function toggleIntake(enabled: boolean) {
+    if (!event) {
+      setIntake(enabled);
+      return;
+    }
+    void run(
+      () => setCuratorEventIntakeAction({ ...options, enabled }),
+      () => setIntake(enabled),
+    );
+  }
+  function save(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    void run(
+      () =>
+        saveCuratorEventAction({
+          mode: event ? "update" : "create",
+          ...(event ? { eventId: event.id, expectedVersion: version } : {}),
+          title: form.title.trim(),
+          slug: form.slug.trim(),
+          category: form.category,
+          status: stage,
+          acceptingSubmissions: intake,
+          editionNumber: form.edition ? Number(form.edition) : null,
+          roundCode: form.round.trim() || null,
+          coverNumeral: form.cover.trim() || null,
+          parentEventSlug: form.parent || null,
+          emblemAssetKey: form.emblem,
+          writingDeadlineAt: utc(form.writing),
+          reviewDeadlineAt: utc(form.review),
+          capabilities: {
+            visibilityMode: "public_signed",
+            allowOfflineKeywordsDisplay: form.keywords,
+            talkSummaryThreadId: form.thread.trim() || null,
+          },
+          requireSubmissionAudit: form.audit,
+          enablePassTicket: form.pass,
+          manifestoMarkdown: form.manifesto,
+          tracks: form.tracks,
+          judges: form.judges,
+        }),
+      (data) => {
+        setStage(data.status);
+        if (event?.slug !== data.eventSlug)
+          router.replace(`/desk/curator/${encodeURIComponent(data.eventSlug)}`);
+        else setSavedVersion(data.version);
+      },
+    );
+  }
+  const locked = busy || savedVersion !== null;
+  const notice = feedback ? (
+    <StatusNotice variant={feedback.variant}>
+      {feedback.message}
+      {feedback.variant === "error" ? (
+        <button
+          type="button"
+          className="ps-spine-action ps-tap-44 ml-2"
+          onClick={() => window.location.reload()}
+        >
+          {c.retry}
+        </button>
+      ) : null}
+    </StatusNotice>
+  ) : null;
+  if (event?.takenDownAt)
+    return (
+      <FormCard title={event.title}>
+        <p>{c.deletionHint}</p>
+        {notice}
+        <ArictiaButton
+          disabled={busy}
+          onClick={() =>
+            void run(
+              () => restoreCuratorEventAction(options),
+              () => setIntake(event.intakeOpen),
+              c.restored,
+            )
+          }
+        >
+          {c.restore}
+        </ArictiaButton>
+      </FormCard>
+    );
+  return (
+    <section className="min-w-0 space-y-5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
+      <div className="space-y-3 border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5">
+        <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[22px] leading-snug font-normal text-[var(--ink-primary)] [overflow-wrap:anywhere]">
+          {event?.title ?? c.create}
+        </h2>
+        <div role="tablist" aria-label={c.status} className="flex flex-wrap">
+          {(Object.keys(c.stageLabels) as EventStatus[]).map((key) => (
+            <IndexTab
+              key={key}
+              disabled={locked}
+              active={stage === key}
+              onClick={() => chooseStage(key)}
+            >
+              {c.stageLabels[key]}
+            </IndexTab>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4">
+          <label className="inline-flex min-h-[44px] items-center gap-2">
+            <input
+              type="checkbox"
+              checked={intake}
+              disabled={locked}
+              onChange={(e) => toggleIntake(e.target.checked)}
+            />
+            {c.intake}
+          </label>
+          {event ? (
+            <>
+              <Link className="ps-spine-action ps-tap-44" href={eventHref(event, stage)}>
+                {c.view}
+              </Link>
+              <Link
+                className="ps-spine-action ps-tap-44"
+                href={`/reviews/${encodeURIComponent(event.slug)}`}
+              >
+                {c.reviews}
+              </Link>
+              <Link
+                className="ps-spine-action ps-tap-44"
+                href={`/desk/curator/${encodeURIComponent(event.slug)}/intake`}
+              >
+                {c.intakePage}
+              </Link>
+            </>
+          ) : null}
+        </div>
+        {event ? (
+          <div className="flex flex-wrap" role="tablist" aria-label={c.detail}>
+            {(["form", "submit", "workbook"] as const).map((key) => (
+              <IndexTab active={tab === key} key={key} onClick={() => setTab(key)}>
+                {c[key]}
+              </IndexTab>
+            ))}
+          </div>
+        ) : null}
+        {notice}
+      </div>
+      {tab === "form" ? (
+        <>
+          <form onSubmit={save} className="space-y-4">
+            <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-none p-0">
+              <FormCard title={c.form}>
+                <div className={grid}>
+                  {!event ? (
+                    <HairlineSelect
+                      label={c.template}
+                      defaultValue=""
+                      onChange={(e) =>
+                        setForm(
+                          draft(
+                            dashboard.events.find((row) => row.id === e.target.value),
+                            true,
+                          ),
+                        )
+                      }
+                    >
+                      <option value="">{c.reset}</option>
+                      {dashboard.events
+                        .filter((row) => !row.takenDownAt)
+                        .map((row) => (
+                          <option key={row.id} value={row.id}>
+                            {row.title}
+                          </option>
+                        ))}
+                    </HairlineSelect>
+                  ) : null}
                   <HairlineInput
-                    label={copy.slugLabel}
-                    required
-                    pattern="[a-z0-9-]+"
-                    maxLength={80}
-                    value={form.slug}
-                    disabled={createBusy}
-                    placeholder="powlshaw-10"
-                    onChange={(e) => setForm((prev) => ({ ...prev, slug: e.target.value }))}
-                    className="font-[family-name:var(--font-mono)]"
-                  />
-
-                  <HairlineInput
-                    label={copy.titleLabel}
                     required
                     maxLength={160}
+                    label={c.name}
                     value={form.title}
-                    disabled={createBusy}
-                    onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
+                    onChange={(e) => fields({ title: e.target.value })}
                   />
-
+                  <HairlineInput
+                    required
+                    minLength={2}
+                    maxLength={80}
+                    pattern="[a-z0-9\-]+"
+                    label={c.slug}
+                    value={form.slug}
+                    onChange={(e) => fields({ slug: e.target.value })}
+                  />
                   <HairlineSelect
                     label={copy.categoryLabel}
                     value={form.category}
-                    disabled={createBusy}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        category: e.target.value as EventCategory,
-                      }))
-                    }
+                    onChange={(e) => fields({ category: e.target.value as EventCategory })}
                   >
                     <option value="powlshaw_main">{copy.categoryMain}</option>
                     <option value="special_event">{copy.categorySpecial}</option>
                   </HairlineSelect>
-
                   <HairlineInput
-                    label={copy.editionNumberLabel}
                     type="number"
                     min={1}
                     max={999}
-                    value={form.editionNumber}
-                    disabled={createBusy}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, editionNumber: e.target.value }))
-                    }
-                    className="font-[family-name:var(--font-mono)]"
+                    label={c.edition}
+                    value={form.edition}
+                    onChange={(e) => fields({ edition: e.target.value })}
                   />
-
                   <HairlineInput
-                    label={copy.coverNumeralLabel}
-                    maxLength={8}
-                    value={form.coverNumeral}
-                    disabled={createBusy}
-                    onChange={(e) => setForm((prev) => ({ ...prev, coverNumeral: e.target.value }))}
+                    maxLength={32}
+                    label={copy.roundCodeLabel}
+                    value={form.round}
+                    onChange={(e) => fields({ round: e.target.value })}
                   />
-
+                  <HairlineInput
+                    maxLength={8}
+                    label={copy.coverNumeralLabel}
+                    value={form.cover}
+                    onChange={(e) => fields({ cover: e.target.value })}
+                  />
                   <HairlineSelect
-                    label={copy.emblemLabel}
-                    value={form.emblemAssetKey}
-                    disabled={createBusy}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        emblemAssetKey: e.target.value as EventEmblemAssetKey | "",
-                      }))
-                    }
+                    label={copy.parentSlugLabel}
+                    value={form.parent}
+                    onChange={(e) => fields({ parent: e.target.value })}
                   >
                     <option value="">—</option>
+                    {dashboard.events
+                      .filter(
+                        (row) =>
+                          row.id !== event?.id && (!row.takenDownAt || row.slug === form.parent),
+                      )
+                      .map((row) => (
+                        <option key={row.id} value={row.slug}>
+                          {row.title}
+                        </option>
+                      ))}
+                  </HairlineSelect>
+                  <HairlineSelect
+                    label={copy.emblemLabel}
+                    value={form.emblem}
+                    onChange={(e) => fields({ emblem: e.target.value as EventEmblemAssetKey })}
+                  >
                     {TOWER_TONE_KEYS.map((tone) => (
                       <option key={tone} value={tone}>
                         {copy.emblemNames[tone]}
@@ -624,808 +574,303 @@ function CuratorDashboardView({ dashboard }: Readonly<{ dashboard: CuratorDashbo
                     ))}
                   </HairlineSelect>
                 </div>
-              </FormCard>
-
-              <FormCard title="时间安排">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                {event && form.slug !== event.slug ? (
+                  <StatusNotice variant="info">{c.slugWarning}</StatusNotice>
+                ) : null}
+                <div className="my-4 grid gap-4 sm:grid-cols-2">
                   <HairlineInput
-                    label={copy.writingDeadlineLabel}
+                    label={c.writingDeadline}
                     type="datetime-local"
-                    value={form.writingDeadlineAt}
-                    disabled={createBusy}
-                    error={deadlineErrors.writing}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, writingDeadlineAt: e.target.value }))
-                    }
+                    step="any"
+                    value={form.writing}
+                    onChange={(e) => fields({ writing: e.target.value })}
                   />
-
                   <HairlineInput
-                    label={copy.reviewDeadlineLabel}
+                    label={c.reviewDeadline}
                     type="datetime-local"
-                    value={form.reviewDeadlineAt}
-                    disabled={createBusy}
-                    error={deadlineErrors.review}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, reviewDeadlineAt: e.target.value }))
-                    }
+                    step="any"
+                    value={form.review}
+                    onChange={(e) => fields({ review: e.target.value })}
                   />
                 </div>
-              </FormCard>
-
-              <FormCard title="评议与展示设置">
-                <div className="space-y-4">
-                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                    <HairlineSelect
-                      label={copy.visibilityModeLabel}
-                      value={form.visibilityMode}
-                      disabled={createBusy}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          visibilityMode: e.target.value as EventVisibilityMode,
-                        }))
-                      }
-                    >
-                      <option value="public_signed">{copy.visibilityPublicSigned}</option>
-                      <option value="stage_anonymous">{copy.visibilityStageAnonymous}</option>
-                    </HairlineSelect>
-
-                    <HairlineSelect
-                      label={copy.blindReleaseModeLabel}
-                      value={form.blindReleaseMode}
-                      disabled={createBusy}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          blindReleaseMode: e.target.value as EventBlindReleaseMode,
-                        }))
-                      }
-                    >
-                      <option value="immediate">{copy.blindImmediate}</option>
-                      <option value="at_deadline">{copy.blindAtDeadline}</option>
-                    </HairlineSelect>
-                  </div>
-
-                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                    <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={form.allowOfflineKeywordsDisplay}
-                        disabled={createBusy}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            allowOfflineKeywordsDisplay: e.target.checked,
-                          }))
-                        }
-                      />
-                      <span>{copy.allowOfflineKeywordsLabel}</span>
-                    </label>
-
-                    <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={form.enablePassTicket}
-                        disabled={createBusy}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, enablePassTicket: e.target.checked }))
-                        }
-                      />
-                      <span>{copy.enablePassTicketLabel}</span>
-                    </label>
-
-                    <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      <input
-                        type="checkbox"
-                        checked={form.requireSubmissionAudit}
-                        disabled={createBusy}
-                        onChange={(e) =>
-                          setForm((prev) => ({ ...prev, requireSubmissionAudit: e.target.checked }))
-                        }
-                      />
-                      <span>{copy.requireSubmissionAuditLabel}</span>
-                    </label>
-                  </div>
-
-                  <TalkThreadSelector
-                    value={form.talkSummaryThreadId}
-                    salonThreads={dashboard.salonThreads}
-                    disabled={createBusy}
-                    onChange={(talkSummaryThreadId) =>
-                      setForm((prev) => ({ ...prev, talkSummaryThreadId }))
-                    }
-                  />
-                </div>
-              </FormCard>
-
-              <FormCard title="活动导语">
+                <p>{c.deadlineHint}</p>
                 <HairlineTextarea
                   label={copy.manifestoLabel}
                   rows={5}
                   maxLength={20000}
-                  value={form.manifestoMarkdown}
-                  disabled={createBusy}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, manifestoMarkdown: e.target.value }))
-                  }
+                  value={form.manifesto}
+                  onChange={(e) => fields({ manifesto: e.target.value })}
+                />
+                <div className="my-3 flex flex-wrap gap-x-4">
+                  {(
+                    [
+                      ["keywords", copy.allowOfflineKeywordsLabel],
+                      ["audit", copy.requireSubmissionAuditLabel],
+                      ["pass", copy.enablePassTicketLabel],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <label key={key} className="inline-flex min-h-[44px] items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={form[key]}
+                        onChange={(e) => fields({ [key]: e.target.checked })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <TalkThreadSelector
+                  value={form.thread}
+                  onChange={(thread) => fields({ thread })}
+                  disabled={locked}
+                  salonThreads={dashboard.salonThreads}
                 />
               </FormCard>
-
-              <div>
-                <ArictiaButton type="submit" tone="zone" disabled={createBusy}>
-                  <Icon name="plus" size={14} />
-                  <span>
-                    {createBusy ? SITE_COPY.chrome.status.loadingDelayed : copy.createEventAction}
-                  </span>
-                </ArictiaButton>
-              </div>
-            </form>
-          </div>
-        </div>
-      </details>
-    </DeskAdminShell>
-  );
-}
-
-function CuratorDetailView({
-  detail,
-  salonThreads,
-}: Readonly<{
-  detail: CuratorEventDetailData;
-  salonThreads: readonly { readonly id: string; readonly title: string }[];
-}>) {
-  const router = useRouter();
-  const copy = P4_UI_COPY.curator;
-  const { actor, event, submissions } = detail;
-
-  const [activeTab, setActiveTab] = useState<DetailTabKey>("config");
-  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-
-  const [form, setForm] = useState<EventFormState>(() => buildFormFromEvent(event));
-  const [configBusy, setConfigBusy] = useState(false);
-  const [deadlineErrors, setDeadlineErrors] = useState<{
-    writing: string | null;
-    review: string | null;
-    reopenWriting: string | null;
-  }>({ writing: null, review: null, reopenWriting: null });
-
-  const [lifecycleBusy, setLifecycleBusy] = useState(false);
-  const [reopenWritingDeadline, setReopenWritingDeadline] = useState("");
-
-  const [errataReason, setErrataReason] = useState("");
-  const [errataSummary, setErrataSummary] = useState("");
-  const [errataBusy, setErrataBusy] = useState(false);
-
-  const isStarted = event.status !== "prep";
-  const canAppendErrata = event.status === "archived" && actor.role === "admin";
-  const publicEventHref =
-    event.category === "powlshaw_main"
-      ? `/powlshaw/${encodeURIComponent(String(event.editionNumber ?? event.slug))}`
-      : `/events/${encodeURIComponent(event.slug)}`;
-
-  const handleSaveConfig = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (configBusy) return;
-
-    const writingIso = normalizeUtcIsoInput(form.writingDeadlineAt);
-    const reviewIso = normalizeUtcIsoInput(form.reviewDeadlineAt);
-    if (writingIso === "invalid" || reviewIso === "invalid") {
-      setDeadlineErrors((prev) => ({
-        ...prev,
-        writing: writingIso === "invalid" ? P2_UI_COPY.auth.errorInvalidInput : null,
-        review: reviewIso === "invalid" ? P2_UI_COPY.auth.errorInvalidInput : null,
-      }));
-      return;
-    }
-
-    setDeadlineErrors((prev) => ({ ...prev, writing: null, review: null }));
-    setFeedback(null);
-    setConfigBusy(true);
-
-    const parsedEdition = form.editionNumber.trim()
-      ? Number.parseInt(form.editionNumber.trim(), 10)
-      : null;
-
-    try {
-      const result = await saveCuratorEventAction({
-        mode: "update",
-        expectedVersion: event.version,
-        parentEventSlug: form.parentEventSlug.trim() || null,
-        slug: event.slug,
-        title: form.title.trim(),
-        category: event.status === "prep" ? form.category : event.category,
-        editionNumber:
-          event.status === "prep"
-            ? parsedEdition !== null && Number.isInteger(parsedEdition)
-              ? parsedEdition
-              : null
-            : event.editionNumber,
-        roundCode: form.roundCode.trim() || null,
-        blindReleaseMode: event.status === "prep" ? form.blindReleaseMode : event.blindReleaseMode,
-        requireSubmissionAudit: form.requireSubmissionAudit,
-        enablePassTicket: form.enablePassTicket,
-        capabilities: {
-          visibilityMode: event.status === "prep" ? form.visibilityMode : event.visibilityMode,
-          allowOfflineKeywordsDisplay: form.allowOfflineKeywordsDisplay,
-          talkSummaryThreadId: form.talkSummaryThreadId.trim() || null,
-        },
-        manifestoMarkdown: form.manifestoMarkdown,
-        writingDeadlineAt: writingIso,
-        reviewDeadlineAt: reviewIso,
-        emblemAssetKey: form.emblemAssetKey || null,
-        coverNumeral: form.coverNumeral.trim() || null,
-      });
-
-      if (!result.ok) {
-        setFeedback({ variant: "error", message: result.error.message });
-        return;
-      }
-
-      setFeedback({
-        variant: "success",
-        message: `${copy.saveEventAction} · v${result.data.version}`,
-      });
-      router.refresh();
-    } catch {
-      setFeedback({
-        variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
-      });
-    } finally {
-      setConfigBusy(false);
-    }
-  };
-
-  const handleAdvanceStatus = async (targetStatus: EventStatus, newWritingDeadlineRaw?: string) => {
-    if (lifecycleBusy) return;
-
-    let normalizedDeadline: string | null = null;
-    if (targetStatus === "writing" && event.status === "review") {
-      const parsed = normalizeUtcIsoInput(newWritingDeadlineRaw ?? "");
-      if (parsed === "invalid" || parsed === null) {
-        setDeadlineErrors((prev) => ({
-          ...prev,
-          reopenWriting: P2_UI_COPY.auth.errorInvalidInput,
-        }));
-        return;
-      }
-      normalizedDeadline = parsed;
-      setDeadlineErrors((prev) => ({ ...prev, reopenWriting: null }));
-    }
-
-    setFeedback(null);
-    setLifecycleBusy(true);
-
-    try {
-      const result = await advanceCuratorEventAction({
-        eventSlug: event.slug,
-        targetStatus,
-        expectedVersion: event.version,
-        newWritingDeadlineAt: normalizedDeadline,
-      });
-
-      if (!result.ok) {
-        setFeedback({ variant: "error", message: result.error.message });
-        return;
-      }
-
-      if (normalizedDeadline !== null) {
-        setForm((prev) => ({ ...prev, writingDeadlineAt: isoToLocalInput(normalizedDeadline) }));
-      }
-      setReopenWritingDeadline("");
-      setFeedback({
-        variant: "success",
-        message: `${formatEventStatusLabel(result.data.status)} · v${result.data.version}`,
-      });
-      router.refresh();
-    } catch {
-      setFeedback({
-        variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
-      });
-    } finally {
-      setLifecycleBusy(false);
-    }
-  };
-
-  const handleAppendErratum = async (e: FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-    if (errataBusy || !canAppendErrata) return;
-
-    setFeedback(null);
-    setErrataBusy(true);
-    try {
-      const result = await appendCuratorErratumAction({
-        eventSlug: event.slug,
-        expectedVersion: event.version,
-        reason: errataReason.trim(),
-        changesSummary: errataSummary.trim(),
-      });
-      if (!result.ok) {
-        setFeedback({ variant: "error", message: result.error.message });
-        return;
-      }
-
-      setErrataReason("");
-      setErrataSummary("");
-      setFeedback({
-        variant: "success",
-        message: `${copy.errataAppendAction} · #${result.data.errataCount}`,
-      });
-      router.refresh();
-    } catch {
-      setFeedback({
-        variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
-      });
-    } finally {
-      setErrataBusy(false);
-    }
-  };
-
-  return (
-    <DeskAdminShell
-      activeSection="curator"
-      role={actor.role}
-      username={actor.username}
-      title="活动编务"
-    >
-      <RouteHeadingFocus targetId="desk-shell-heading" />
-
-      <div className="sticky top-[58px] z-20 mb-5 flex flex-wrap items-center justify-between gap-3 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--surface-admin-sticky)] px-4 py-3 shadow-[var(--shadow-sheet-subtle)]">
-        <div className="flex min-w-0 flex-wrap items-center gap-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-          <span className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-2.5 py-1 text-[12px] font-medium text-[var(--ink-primary)]">
-            {formatEventStatusLabel(event.status)}
-          </span>
-          <span className="truncate font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)]">
-            {event.title}
-          </span>
-          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-            v{event.version}
-          </span>
-          <Link
-            href={publicEventHref}
-            className="ps-spine-action min-h-[44px] text-[12px] font-medium"
-          >
-            查看公开页面 ↗
-          </Link>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {event.status === "prep" ? (
-            <ArictiaButton
-              type="button"
-              tone="zone"
-              disabled={lifecycleBusy}
-              onClick={() => void handleAdvanceStatus("writing")}
-            >
-              <span>{copy.advanceToWriting}</span>
-            </ArictiaButton>
-          ) : null}
-
-          {event.status === "writing" ? (
-            <>
-              <ArictiaButton
-                type="button"
-                tone="zone"
-                disabled={lifecycleBusy}
-                onClick={() => void handleAdvanceStatus("review")}
-              >
-                <span>{copy.advanceToReview}</span>
-              </ArictiaButton>
-              <PaperButton
-                variant="secondary"
-                busy={lifecycleBusy}
-                disabled={lifecycleBusy || event.submissionCount > 0}
-                onClick={() => void handleAdvanceStatus("prep")}
-              >
-                {copy.rollbackToPrep}
-              </PaperButton>
-            </>
-          ) : null}
-
-          {event.status === "review" ? (
-            <DangerConfirmAction
-              label={SITE_COPY.desk.curator.confirmRevealDanger}
-              confirmTitle={copy.advanceToTalkReveal}
-              confirmDescription={copy.advanceToTalkConfirmDesc}
-              confirmActionLabel={copy.advanceToTalkReveal}
-              disabled={lifecycleBusy}
-              onConfirm={() => handleAdvanceStatus("talk")}
-            />
-          ) : null}
-
-          {event.status === "talk" ? (
-            <PaperButton
-              variant="primary"
-              busy={lifecycleBusy}
-              disabled={lifecycleBusy}
-              onClick={() => void handleAdvanceStatus("archived")}
-            >
-              <Icon name="archive" size={14} />
-              <span>{copy.advanceToArchived}</span>
-            </PaperButton>
-          ) : null}
-
-          {activeTab === "config" ? (
-            <PaperButton
-              type="submit"
-              form="curator-config-form"
-              variant="primary"
-              busy={configBusy}
-              disabled={configBusy}
-            >
-              {copy.saveEventAction}
-            </PaperButton>
-          ) : null}
-        </div>
-      </div>
-
-      {feedback ? (
-        <StatusNotice variant={feedback.variant} className="mb-5">
-          {feedback.message}
-        </StatusNotice>
-      ) : null}
-
-      <div className="mb-5 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 shadow-[var(--shadow-sheet-subtle)]">
-        <div role="tablist" aria-label={event.title} className="flex flex-wrap gap-1">
-          <IndexTab
-            active={activeTab === "config"}
-            onClick={() => {
-              setActiveTab("config");
-              setFeedback(null);
-            }}
-          >
-            {copy.editEventHeading}
-          </IndexTab>
-          <IndexTab
-            active={activeTab === "advancement"}
-            count={submissions.length}
-            onClick={() => {
-              setActiveTab("advancement");
-              setFeedback(null);
-            }}
-          >
-            {copy.tabAdvancement}
-          </IndexTab>
-          <IndexTab
-            active={activeTab === "workbook"}
-            onClick={() => {
-              setActiveTab("workbook");
-              setFeedback(null);
-            }}
-          >
-            {copy.tabWorkbook}
-          </IndexTab>
-        </div>
-      </div>
-
-      {activeTab === "config" ? (
-        <div role="tabpanel" aria-label={copy.editEventHeading}>
-          <form
-            id="curator-config-form"
-            onSubmit={(e) => void handleSaveConfig(e)}
-            className="space-y-5"
-          >
-            <FormCard title="基本信息">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <HairlineInput
-                  label={copy.slugLabel}
-                  value={form.slug}
-                  disabled
-                  className="font-[family-name:var(--font-mono)]"
-                />
-
-                <HairlineInput
-                  label={copy.titleLabel}
-                  required
-                  maxLength={160}
-                  value={form.title}
-                  disabled={configBusy}
-                  onChange={(e) => setForm((prev) => ({ ...prev, title: e.target.value }))}
-                />
-
-                <HairlineSelect
-                  label={copy.categoryLabel}
-                  value={form.category}
-                  disabled={configBusy || isStarted}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      category: e.target.value as EventCategory,
-                    }))
-                  }
-                >
-                  <option value="powlshaw_main">{copy.categoryMain}</option>
-                  <option value="special_event">{copy.categorySpecial}</option>
-                </HairlineSelect>
-
-                <HairlineInput
-                  label={copy.editionNumberLabel}
-                  type="number"
-                  min={1}
-                  max={999}
-                  value={form.editionNumber}
-                  disabled={configBusy || isStarted}
-                  onChange={(e) => setForm((prev) => ({ ...prev, editionNumber: e.target.value }))}
-                  className="font-[family-name:var(--font-mono)]"
-                />
-
-                <HairlineInput
-                  label={copy.coverNumeralLabel}
-                  maxLength={8}
-                  value={form.coverNumeral}
-                  disabled={configBusy}
-                  onChange={(e) => setForm((prev) => ({ ...prev, coverNumeral: e.target.value }))}
-                />
-
-                <HairlineSelect
-                  label={copy.emblemLabel}
-                  value={form.emblemAssetKey}
-                  disabled={configBusy}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      emblemAssetKey: e.target.value as EventEmblemAssetKey | "",
-                    }))
-                  }
-                >
-                  <option value="">—</option>
-                  {TOWER_TONE_KEYS.map((tone) => (
-                    <option key={tone} value={tone}>
-                      {copy.emblemNames[tone]}
-                    </option>
-                  ))}
-                </HairlineSelect>
-              </div>
-            </FormCard>
-
-            <FormCard title="时间安排">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <HairlineInput
-                  label={copy.writingDeadlineLabel}
-                  type="datetime-local"
-                  value={form.writingDeadlineAt}
-                  disabled={configBusy}
-                  error={deadlineErrors.writing}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, writingDeadlineAt: e.target.value }))
-                  }
-                />
-
-                <HairlineInput
-                  label={copy.reviewDeadlineLabel}
-                  type="datetime-local"
-                  value={form.reviewDeadlineAt}
-                  disabled={configBusy}
-                  error={deadlineErrors.review}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, reviewDeadlineAt: e.target.value }))
-                  }
-                />
-              </div>
-
-              {event.status === "review" ? (
-                <div className="mt-4 border-t border-[var(--border-hair)] pt-4">
-                  <div className="flex flex-wrap items-end gap-3">
-                    <HairlineInput
-                      label={copy.newWritingDeadlineLabel}
-                      type="datetime-local"
-                      value={reopenWritingDeadline}
-                      disabled={lifecycleBusy}
-                      error={deadlineErrors.reopenWriting}
-                      onChange={(e) => setReopenWritingDeadline(e.target.value)}
-                      containerClassName="min-w-[240px] flex-1"
+              <FormCard title={c.tracks}>
+                {form.tracks.map((track, i) => (
+                  <div
+                    key={track.id ?? i}
+                    className="mb-4 space-y-2 border-b border-[var(--border-hair)] pb-4"
+                  >
+                    <div className={grid}>
+                      <HairlineInput
+                        label={c.trackName}
+                        required
+                        maxLength={100}
+                        value={track.name}
+                        onChange={(e) => updateTrack(i, { name: e.target.value })}
+                      />
+                      <HairlineInput
+                        label={c.trackSlug}
+                        required
+                        maxLength={80}
+                        value={track.slug}
+                        onChange={(e) => updateTrack(i, { slug: e.target.value })}
+                      />
+                      <HairlineSelect
+                        label={c.variant}
+                        value={track.trackVariant ?? "special"}
+                        onChange={(e) =>
+                          updateTrack(i, { trackVariant: e.target.value as TrackVariant })
+                        }
+                      >
+                        {(Object.keys(c.variants) as TrackVariant[]).map((v) => (
+                          <option key={v} value={v}>
+                            {c.variants[v]}
+                          </option>
+                        ))}
+                      </HairlineSelect>
+                      <div className="flex flex-wrap gap-4">
+                        <label className="inline-flex min-h-[44px] items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={!!track.isOutOfCompBucket}
+                            onChange={(e) =>
+                              updateTrack(i, { isOutOfCompBucket: e.target.checked })
+                            }
+                          />
+                          {c.outside}
+                        </label>
+                        <label className="inline-flex min-h-[44px] items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={!!track.isTeaRoom}
+                            onChange={(e) => updateTrack(i, { isTeaRoom: e.target.checked })}
+                          />
+                          {c.tea}
+                        </label>
+                      </div>
+                    </div>
+                    <Order
+                      index={i}
+                      count={form.tracks.length}
+                      onChange={(dir) => fields({ tracks: move(form.tracks, i, dir) })}
                     />
-                    <PaperButton
-                      type="button"
-                      variant="secondary"
-                      busy={lifecycleBusy}
-                      onClick={() => void handleAdvanceStatus("writing", reopenWritingDeadline)}
-                    >
-                      {copy.reopenWritingAction}
-                    </PaperButton>
                   </div>
-                </div>
-              ) : null}
-            </FormCard>
-
-            <FormCard title="评议与展示设置">
-              <div className="space-y-4">
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <HairlineSelect
-                    label={copy.visibilityModeLabel}
-                    value={form.visibilityMode}
-                    disabled={configBusy || isStarted}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        visibilityMode: e.target.value as EventVisibilityMode,
-                      }))
-                    }
-                  >
-                    <option value="public_signed">{copy.visibilityPublicSigned}</option>
-                    <option value="stage_anonymous">{copy.visibilityStageAnonymous}</option>
-                  </HairlineSelect>
-
-                  <HairlineSelect
-                    label={copy.blindReleaseModeLabel}
-                    value={form.blindReleaseMode}
-                    disabled={configBusy || isStarted}
-                    onChange={(e) =>
-                      setForm((prev) => ({
-                        ...prev,
-                        blindReleaseMode: e.target.value as EventBlindReleaseMode,
-                      }))
-                    }
-                  >
-                    <option value="immediate">{copy.blindImmediate}</option>
-                    <option value="at_deadline">{copy.blindAtDeadline}</option>
-                  </HairlineSelect>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                    <input
-                      type="checkbox"
-                      checked={form.allowOfflineKeywordsDisplay}
-                      disabled={configBusy}
-                      onChange={(e) =>
-                        setForm((prev) => ({
-                          ...prev,
-                          allowOfflineKeywordsDisplay: e.target.checked,
-                        }))
-                      }
-                    />
-                    <span>{copy.allowOfflineKeywordsLabel}</span>
-                  </label>
-
-                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                    <input
-                      type="checkbox"
-                      checked={form.enablePassTicket}
-                      disabled={configBusy}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, enablePassTicket: e.target.checked }))
-                      }
-                    />
-                    <span>{copy.enablePassTicketLabel}</span>
-                  </label>
-
-                  <label className="flex min-h-[44px] cursor-pointer items-center gap-2.5 border border-[var(--border-hair)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                    <input
-                      type="checkbox"
-                      checked={form.requireSubmissionAudit}
-                      disabled={configBusy}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, requireSubmissionAudit: e.target.checked }))
-                      }
-                    />
-                    <span>{copy.requireSubmissionAuditLabel}</span>
-                  </label>
-                </div>
-
-                <TalkThreadSelector
-                  value={form.talkSummaryThreadId}
-                  salonThreads={salonThreads}
-                  disabled={configBusy}
-                  onChange={(talkSummaryThreadId) =>
-                    setForm((prev) => ({ ...prev, talkSummaryThreadId }))
-                  }
-                />
-              </div>
-            </FormCard>
-
-            <FormCard title="活动导语">
-              <HairlineTextarea
-                label={copy.manifestoLabel}
-                rows={6}
-                maxLength={20000}
-                value={form.manifestoMarkdown}
-                disabled={configBusy}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, manifestoMarkdown: e.target.value }))
-                }
-              />
-            </FormCard>
-
-            <div className="flex justify-end">
-              <ArictiaButton type="submit" tone="zone" disabled={configBusy}>
-                <span>
-                  {configBusy ? SITE_COPY.chrome.status.loadingDelayed : copy.saveEventAction}
-                </span>
-              </ArictiaButton>
-            </div>
-          </form>
-        </div>
-      ) : null}
-
-      {activeTab === "config" && (event.errata.length > 0 || canAppendErrata) ? (
-        <div className="mt-5 space-y-4">
-          {event.errata.length > 0 ? (
-            <FormCard title={SITE_COPY.pages.events.errataSectionTitle}>
-              <ul className="m-0 list-none space-y-2 p-0">
-                {event.errata.map((entry, idx) => (
-                  <li
-                    key={idx}
-                    className="border-l-2 border-[var(--border-control)] pl-3 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-secondary)]"
-                  >
-                    <strong className="font-medium text-[var(--ink-primary)]">
-                      {entry.reason}
-                    </strong>
-                    {" — "}
-                    <span>{entry.changesSummary}</span>
-                  </li>
                 ))}
-              </ul>
-            </FormCard>
-          ) : null}
-
-          {canAppendErrata ? (
-            <FormCard title={copy.errataHeading}>
-              <form onSubmit={(e) => void handleAppendErratum(e)} className="space-y-4">
+                <PaperButton
+                  type="button"
+                  variant="secondary"
+                  onClick={() =>
+                    fields({
+                      tracks: [...form.tracks, { name: "", slug: "", trackVariant: "special" }],
+                    })
+                  }
+                >
+                  {c.addTrack}
+                </PaperButton>
+              </FormCard>
+              <FormCard title={c.judges}>
+                {form.judges.map((judge, i) => (
+                  <div
+                    key={judge.id ?? i}
+                    className="mb-4 space-y-2 border-b border-[var(--border-hair)] pb-4"
+                  >
+                    <div className={grid}>
+                      <HairlineInput
+                        label={c.alias}
+                        value={judge.judgePersonaAlias}
+                        maxLength={80}
+                        required
+                        onChange={(e) => updateJudge(i, { judgePersonaAlias: e.target.value })}
+                      />
+                      <HairlineSelect
+                        label={c.account}
+                        value={judge.userId ?? ""}
+                        onChange={(e) =>
+                          updateJudge(i, { userId: e.target.value || null, authorId: null })
+                        }
+                      >
+                        <option value="">{c.unbound}</option>
+                        {dashboard.accounts.map((account) => (
+                          <option key={account.id} value={account.id}>
+                            {account.label}
+                          </option>
+                        ))}
+                      </HairlineSelect>
+                    </div>
+                    <Order
+                      index={i}
+                      count={form.judges.length}
+                      onChange={(dir) => fields({ judges: move(form.judges, i, dir) })}
+                    />
+                  </div>
+                ))}
+                <PaperButton
+                  type="button"
+                  variant="secondary"
+                  onClick={() =>
+                    fields({ judges: [...form.judges, { judgePersonaAlias: "", userId: null }] })
+                  }
+                >
+                  {c.addJudge}
+                </PaperButton>
+              </FormCard>
+              <div className="flex flex-wrap items-center gap-4">
+                <ArictiaButton type="submit" disabled={locked}>
+                  {event ? c.save : c.create}
+                </ArictiaButton>
+                {notice}
+              </div>
+            </fieldset>
+          </form>
+          {event && stage === "archived" ? (
+            <FormCard title={c.errata}>
+              {event.errata.map((entry, i) => (
+                <p key={i}>
+                  {entry.reason} · {entry.changesSummary}
+                </p>
+              ))}
+              <form
+                className="space-y-3"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(
+                    () =>
+                      appendCuratorErratumAction({ ...options, reason, changesSummary: summary }),
+                    () => {
+                      setReason("");
+                      setSummary("");
+                    },
+                  );
+                }}
+              >
                 <HairlineInput
-                  label={P4_UI_COPY.events.errataReasonLabel}
+                  label={c.why}
+                  value={reason}
                   required
                   minLength={2}
                   maxLength={500}
-                  value={errataReason}
-                  disabled={errataBusy}
-                  placeholder={copy.errataReasonPlaceholder}
-                  onChange={(e) => setErrataReason(e.target.value)}
+                  onChange={(e) => setReason(e.target.value)}
                 />
                 <HairlineTextarea
-                  label={P4_UI_COPY.events.errataChangesLabel}
+                  label={c.change}
+                  value={summary}
                   required
                   minLength={2}
                   maxLength={1000}
-                  rows={3}
-                  value={errataSummary}
-                  disabled={errataBusy}
-                  placeholder={copy.errataSummaryPlaceholder}
-                  onChange={(e) => setErrataSummary(e.target.value)}
+                  onChange={(e) => setSummary(e.target.value)}
                 />
-                <PaperButton type="submit" variant="primary" busy={errataBusy}>
-                  <Icon name="history" size={14} />
-                  <span>{copy.errataAppendAction}</span>
+                <PaperButton type="submit" disabled={locked}>
+                  {copy.errataAppendAction}
                 </PaperButton>
               </form>
             </FormCard>
           ) : null}
-        </div>
+          {event ? (
+            <FormCard title={c.danger}>
+              <p>{c.deletionHint}</p>
+              <PaperButton
+                type="button"
+                variant="secondary"
+                disabled={locked}
+                onClick={() => {
+                  setTitleCheck("");
+                  setDialog("delete");
+                }}
+              >
+                {c.delete}
+              </PaperButton>
+            </FormCard>
+          ) : null}
+        </>
+      ) : detail?.blindConflictLocked ? (
+        <StatusNotice variant="info">{c.legacyLock}</StatusNotice>
+      ) : detail && tab === "submit" ? (
+        <CuratorAdvancementPanel eventSlug={detail.event.slug} submissions={detail.submissions} />
+      ) : detail ? (
+        <CuratorXlsxImportModal
+          eventSlug={detail.event.slug}
+          blindConflictLocked={detail.blindConflictLocked}
+          onImported={() => router.refresh()}
+        />
       ) : null}
-
-      {activeTab === "advancement" ? (
-        <div role="tabpanel" aria-label={copy.tabAdvancement}>
-          <CuratorAdvancementPanel eventSlug={event.slug} submissions={submissions} />
-        </div>
-      ) : null}
-
-      {activeTab === "workbook" ? (
-        <div role="tabpanel" aria-label={copy.tabWorkbook}>
-          <CuratorXlsxImportModal
-            eventSlug={event.slug}
-            blindConflictLocked={false}
-            onImported={() => router.refresh()}
-          />
-        </div>
-      ) : null}
-    </DeskAdminShell>
+      <PaperDialog
+        open={dialog !== null}
+        title={dialog === "delete" ? c.delete : c.archive}
+        onClose={() => {
+          if (!busy) setDialog(null);
+        }}
+        footer={
+          <>
+            <PaperButton disabled={busy} variant="secondary" onClick={() => setDialog(null)}>
+              {c.cancel}
+            </PaperButton>
+            {dialog === "delete" ? (
+              <PaperButton
+                disabled={busy || titleCheck !== event?.title}
+                onClick={() =>
+                  void run(
+                    () => takeDownCuratorEventAction({ ...options, reason: titleCheck }),
+                    () => {},
+                    c.removed,
+                  )
+                }
+              >
+                {c.delete}
+              </PaperButton>
+            ) : (
+              <PaperButton disabled={busy} onClick={() => chooseStage("archived", true)}>
+                {c.confirm}
+              </PaperButton>
+            )}
+          </>
+        }
+      >
+        {dialog === "delete" ? (
+          <>
+            <p>{c.deletionHint}</p>
+            <p>{event?.title}</p>
+            <HairlineInput
+              label={c.deletionPrompt}
+              value={titleCheck}
+              onChange={(e) => setTitleCheck(e.target.value)}
+            />
+          </>
+        ) : (
+          <p>{c.archiveHint}</p>
+        )}
+      </PaperDialog>
+    </section>
   );
-}
-
-export function CuratorConsoleClient({
-  mode,
-  dashboard,
-  detail,
-  salonThreads = [],
-}: Readonly<CuratorConsoleClientProps>) {
-  const isDetail = mode === "detail" || (mode !== "dashboard" && detail !== undefined);
-  if (isDetail && detail) {
-    return <CuratorDetailView detail={detail} salonThreads={salonThreads} />;
-  }
-  if (dashboard) {
-    return <CuratorDashboardView dashboard={dashboard} />;
-  }
-  return <EmptyState message={P4_UI_COPY.events.emptyMainEvents} />;
 }

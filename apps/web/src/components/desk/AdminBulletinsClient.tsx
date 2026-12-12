@@ -41,7 +41,7 @@ export interface AdminBulletinItem {
 export interface AdminBulletinsClientProps {
   readonly actor: {
     readonly username: string;
-    readonly role: "admin" | "curator";
+    readonly role: "admin" | "curator" | "member";
   };
   readonly initialBulletins: readonly AdminBulletinItem[];
   readonly initialCharterMd: string;

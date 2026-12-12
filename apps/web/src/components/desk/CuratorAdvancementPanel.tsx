@@ -11,9 +11,12 @@ import {
   HairlineSelect,
   Icon,
   PaperButton,
+  PaperDialog,
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
+import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
+import { EVENT_COPY as c } from "@/config/event-copy";
 import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 
 export interface CuratorAdvancementPanelProps {
@@ -50,6 +53,7 @@ export function CuratorAdvancementPanel({
     {},
   );
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState<CuratorSubmissionRow | null>(null);
   const [savedId, setSavedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
@@ -76,7 +80,7 @@ export function CuratorAdvancementPanel({
     }
   };
 
-  const handleSaveRow = async (row: CuratorSubmissionRow) => {
+  const handleSaveRow = async (row: CuratorSubmissionRow, withdraw = false) => {
     if (busyId !== null) return;
     const draft = getDraft(row);
 
@@ -88,7 +92,7 @@ export function CuratorAdvancementPanel({
       const result = await confirmSubmissionAdvancementAction({
         eventSlug,
         submissionId: row.submissionId,
-        advancementStatus: draft.status,
+        advancementStatus: withdraw ? "withdrawn" : draft.status,
         manualResultLabel: draft.label,
       });
 
@@ -105,7 +109,7 @@ export function CuratorAdvancementPanel({
       setSavedId(row.submissionId);
       setFeedback({
         variant: "success",
-        message: `${copy.advancementSavedNotice}（${row.workTitle}）`,
+        message: `${withdraw ? c.withdrawn : copy.advancementSavedNotice}（${row.workTitle}）`,
       });
       router.refresh();
     } catch {
@@ -115,11 +119,30 @@ export function CuratorAdvancementPanel({
       });
     } finally {
       setBusyId(null);
+      setWithdrawing(null);
     }
   };
 
   return (
     <div className="space-y-5">
+      <PaperDialog
+        open={!!withdrawing}
+        onClose={() => setWithdrawing(null)}
+        title={c.withdraw}
+        footer={
+          <PaperButton
+            disabled={busyId !== null}
+            onClick={() => {
+              if (withdrawing) void handleSaveRow(withdrawing, true);
+            }}
+          >
+            {c.withdraw}
+          </PaperButton>
+        }
+      >
+        <p>{withdrawing?.workTitle}</p>
+        <p>{c.withdrawHint}</p>
+      </PaperDialog>
       <SectionRule eyebrow={SITE_COPY.desk.curator.confirmAdvancementTitle} spacingTop="none" />
 
       <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-secondary)]">
@@ -164,10 +187,41 @@ export function CuratorAdvancementPanel({
                         </Link>
                         <div className="flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                           <span>{row.authorDisplay}</span>
-                          <span className="font-[family-name:var(--font-mono)] text-[11px]">
+                          <span className="font-[family-name:var(--font-mono)] text-[12px]">
                             {row.workSlug}
                           </span>
+                          <Link
+                            className="ps-spine-action ps-tap-44"
+                            href={`/reviews/${encodeURIComponent(eventSlug)}?work=${encodeURIComponent(row.workSlug)}`}
+                          >
+                            {c.commentary}
+                          </Link>
+                          <button
+                            type="button"
+                            className="ps-spine-action ps-tap-44"
+                            disabled={busyId !== null}
+                            onClick={() => setWithdrawing(row)}
+                          >
+                            {c.withdraw}
+                          </button>
+                          {row.canEdit ? (
+                            <Link
+                              href={`/desk/editor/${encodeURIComponent(row.workId)}`}
+                              className="inline-flex min-h-[44px] items-center text-[12px] font-medium text-[var(--ink-primary)] no-underline underline-offset-[0.2em] hover:underline"
+                              title={c.editor}
+                            >
+                              {c.editor}
+                            </Link>
+                          ) : null}
                         </div>
+                        {row.canReleaseBody || row.canRevealBylines ? (
+                          <WorkDisclosureActions
+                            workSlug={row.workSlug}
+                            version={row.workVersion}
+                            canReleaseBody={row.canReleaseBody}
+                            canRevealBylines={row.canRevealBylines}
+                          />
+                        ) : null}
                       </div>
                     </td>
 
@@ -188,8 +242,8 @@ export function CuratorAdvancementPanel({
                       <span>{row.abstainVotes}</span>
                     </td>
 
-                    <td className="px-3.5 py-3.5 font-[family-name:var(--font-mono)] text-[0.82rem] whitespace-nowrap tabular-nums text-[var(--ink-secondary)]">
-                      {row.reviewCount} / {row.longReviewCount}
+                    <td className="px-3.5 py-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap tabular-nums text-[var(--ink-secondary)]">
+                      共 {row.reviewCount} · 长评 {row.longReviewCount}
                     </td>
 
                     <td className="px-3.5 py-2.5 min-w-[190px]">

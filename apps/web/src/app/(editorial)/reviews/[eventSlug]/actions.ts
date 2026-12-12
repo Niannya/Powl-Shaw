@@ -7,7 +7,6 @@ import {
   upsertReviewInputSchema,
   type ActionResult,
   type CreateReviewPostscriptInput,
-  type ReviewEventViewDto,
   type ReviewPassVote,
   type ReviewWorkGroupDto,
   type ToggleReviewSecondInput,
@@ -27,8 +26,12 @@ import {
 } from "@/lib/server/xlsx-bridge";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import { getDatabase } from "@/server/db";
-import { getReviewEventView } from "@/server/reviews/queries";
-import { createReviewPostscript, toggleReviewSecond, upsertReview } from "@/server/reviews/write";
+import {
+  deleteReview,
+  createReviewPostscript,
+  toggleReviewSecond,
+  upsertReview,
+} from "@/server/reviews/write";
 
 export type ReviewActionResult<T> =
   | { readonly ok: true; readonly data: T }
@@ -238,38 +241,28 @@ export async function createReviewPostscriptAction(
   }
 }
 
-/**
- * In-place explicit reveal of pre-deadline anti-conformity folded peer reviews (`06 §3.1`).
- */
-export async function revealPeerReviewsAction(
-  eventSlug: string,
-  trackSlug?: string,
-): Promise<ActionResult<{ readonly view: ReviewEventViewDto }>> {
-  try {
-    const { actor, client } = await resolveOptionalSession();
-    const view = await getReviewEventView(client, {
-      eventSlug,
-      ...(trackSlug ? { trackSlug } : {}),
-      ...(actor ? { actorId: actor.id } : {}),
-      revealFolded: true,
-    });
-    if (!view) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
-    }
-    return { ok: true, data: { view } };
-  } catch {
+export async function deleteReviewAction(reviewRef: string, version: number) {
+  const { actor, client } = await resolveOptionalSession();
+  if (!actor) return { ok: false, message: SITE_COPY.errors.unauthorized };
+  const result = await deleteReview(client, actor.id, reviewRef, version);
+  if (!result.ok)
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      message:
+        result.status === 409
+          ? SITE_COPY.errors.versionConflict
+          : result.status === 403
+            ? SITE_COPY.errors.forbiddenTitle
+            : SITE_COPY.errors.unexpectedErrorDescription,
     };
-  }
+  await revalidateBestEffort(result.cacheTags);
+  return { ok: true, message: "" };
 }
 
 export async function loadMoreReviewGroupsAction(options: {
   readonly eventSlug: string;
   readonly trackSlug: string;
   readonly offset: number;
-  readonly revealFolded?: boolean;
 }): Promise<
   ActionResult<{
     readonly groups: readonly ReviewWorkGroupDto[];
@@ -285,7 +278,6 @@ export async function loadMoreReviewGroupsAction(options: {
       offset: Math.max(0, options.offset),
       limit: REVIEWS_PAGE_BATCH_SIZE,
       actorId: actor?.id,
-      revealFolded: options.revealFolded,
     });
     return { ok: true, data: res };
   } catch {
@@ -307,7 +299,7 @@ export async function exportReaderWorkbookAction(
   try {
     const { actor, client } = await resolveOptionalSession();
     const evRes = await client.execute({
-      sql: "SELECT id, slug, title FROM events WHERE slug = ? LIMIT 1",
+      sql: "SELECT id, slug, title FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
       args: [eventSlug],
     });
     const ev = evRes.rows[0];
@@ -321,12 +313,13 @@ export async function exportReaderWorkbookAction(
       ? "w.visibility IN ('published', 'members_only')"
       : "w.visibility = 'published'";
     const rowsRes = await client.execute({
-      sql: `SELECT r.id, r.judge_display_name, r.body_markdown, r.pass_vote,
+      sql: `SELECT r.id, COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
                    r.is_long_review, r.version, r.created_at,
                    et.slug AS track_slug, et.name AS track_name,
                    w.slug AS work_slug, w.title AS work_title,
                    (SELECT COUNT(*) FROM review_seconds rs WHERE rs.review_id = r.id) AS seconds_count
               FROM reviews r
+              LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.status='active' AND u.is_active=1
               JOIN event_tracks et ON et.id = r.track_id
               LEFT JOIN event_submissions es ON es.id = r.submission_id
               LEFT JOIN works w ON w.id = es.work_id

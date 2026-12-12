@@ -13,12 +13,17 @@ export const metadata: Metadata = {
 
 export default async function EditWorkEditorPage({
   params,
-}: Readonly<{ params: Promise<{ id: string }> }>) {
+  searchParams,
+}: Readonly<{
+  params: Promise<{ id: string }>;
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}>) {
   const { id } = await params;
+  const sp = await searchParams;
   const actor = await requireDeskActor(`/desk/editor/${encodeURIComponent(id)}`);
   const initialData = await loadStudioInitialData(actor, id);
   if (!initialData || !initialData.existingWork) {
     notFound();
   }
-  return <WorkStudioEditor initialData={initialData} />;
+  return <WorkStudioEditor initialData={initialData} initialBylineFocus={sp["byline"] === "1"} />;
 }

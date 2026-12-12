@@ -10,9 +10,12 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function NewWorkEditorPage() {
+export default async function NewWorkEditorPage({
+  searchParams,
+}: Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>) {
+  const sp = await searchParams;
   const actor = await requireDeskActor("/desk/editor");
   const initialData = await loadStudioInitialData(actor, null);
   if (!initialData) return null;
-  return <WorkStudioEditor initialData={initialData} />;
+  return <WorkStudioEditor initialData={initialData} initialBylineFocus={sp["byline"] === "1"} />;
 }

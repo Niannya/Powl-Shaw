@@ -75,7 +75,14 @@ export async function loadViewerAskboxContextAction(): Promise<
       ok: true,
       data: {
         loggedIn: true,
-        username: resolved.actor.username,
+        username: String(
+          (
+            await resolved.client.execute({
+              sql: "SELECT profile_nickname FROM users WHERE id=?",
+              args: [resolved.actor.id],
+            })
+          ).rows[0]?.["profile_nickname"] ?? "",
+        ),
         ownAuthors: res.rows.map((row) => ({
           slug: String(row["slug"] ?? ""),
           displayName: String(row["display_name"] ?? ""),

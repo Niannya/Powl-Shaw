@@ -16,7 +16,7 @@ async function loadCachedPublicWorkView(
   cacheLife("hours");
   try {
     // Sol Ticket #9: also depend on `salon` tag so D22 multi-work salon narrowing invalidates backlinks
-    cacheTag(CACHE_TAGS.work(slug), CACHE_TAGS.salon());
+    cacheTag(CACHE_TAGS.work(slug), CACHE_TAGS.salon(), CACHE_TAGS.publicProfiles());
   } catch {
     return null;
   }

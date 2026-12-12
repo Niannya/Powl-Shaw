@@ -34,10 +34,12 @@ export async function searchClaimableAuthorsAction(
   return { ok: true, authors };
 }
 
+export type ClaimPickerWork = ClaimableWork & { readonly intake: boolean; readonly byline: string };
+
 export async function searchClaimableWorksAction(
   query: string,
 ): Promise<
-  | { readonly ok: true; readonly works: readonly ClaimableWork[] }
+  | { readonly ok: true; readonly works: readonly ClaimPickerWork[] }
   | { readonly ok: false; readonly error: string }
 > {
   const session = await currentActor();
@@ -45,7 +47,25 @@ export async function searchClaimableWorksAction(
     return { ok: false, error: "unauthorized" };
   }
   const works = await listClaimableWorks(session.client, query);
-  return { ok: true, works };
+  const sources = await session.client.execute({
+    sql: `SELECT wa.work_id,a.slug,a.display_name,
+          EXISTS(SELECT 1 FROM event_submissions es WHERE es.work_id=wa.work_id AND es.intake_idempotency_key IS NOT NULL) AS intake
+          FROM work_authors wa JOIN authors a ON a.id=wa.author_id
+          WHERE wa.work_id IN (SELECT value FROM json_each(?)) AND wa.is_revealed=1
+           AND a.claimed_by_user_id IS NULL AND a.is_claimable=1`,
+    args: [JSON.stringify(works.map((work) => work.workId))],
+  });
+  return {
+    ok: true,
+    works: works.flatMap((work) => {
+      const source = sources.rows.find(
+        (row) => row["work_id"] === work.workId && row["slug"] === work.sourceAuthorSlug,
+      );
+      return source
+        ? [{ ...work, intake: source["intake"] === 1, byline: String(source["display_name"]) }]
+        : [];
+    }),
+  };
 }
 
 export async function listOwnPenNamesAction(): Promise<

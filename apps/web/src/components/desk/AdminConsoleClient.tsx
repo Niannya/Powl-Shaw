@@ -16,7 +16,13 @@ import {
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { DeskAdminShell } from "./DeskAdminShell";
-import { formatSiteCopy, P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
+import {
+  formatSiteCopy,
+  P2_UI_COPY,
+  DESK_RENEWAL_COPY as copy,
+  SITE_COPY,
+} from "@/config/site-copy";
 import type {
   AdminClaimRecord,
   AdminConsoleData,
@@ -122,7 +128,9 @@ export interface AdminConsoleClientProps {
 
 export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientProps>) {
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<AdminTabKey>("invites");
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(
+    initialData.members ? "invites" : "takedown",
+  );
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -332,13 +340,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
           if (item.id === claimId) {
             return { ...item, status: action === "approve" ? "approved" : "rejected" };
           }
-          if (
-            action === "approve" &&
-            item.authorSlug === data.authorSlug &&
-            item.status === "pending"
-          ) {
-            return { ...item, status: "rejected" };
-          }
           return item;
         }),
       );
@@ -371,6 +372,41 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     });
   };
 
+  async function saveGrant(user: AdminUserRecord, key: GrantKey, enabled: boolean) {
+    setBusyUserId(user.id);
+    try {
+      const res = await fetch("/api/admin/management/grants", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ userId: user.id, key, enabled }),
+      });
+      if (!res.ok) {
+        setFeedback({
+          variant: "error",
+          message:
+            res.status === 403
+              ? SITE_COPY.errors.forbiddenTitle
+              : SITE_COPY.errors.unexpectedErrorDescription,
+        });
+        return;
+      }
+      setUsers((prev) =>
+        prev.map((row) =>
+          row.id !== user.id
+            ? row
+            : {
+                ...row,
+                grants: enabled ? [...row.grants, key] : row.grants.filter((k) => k !== key),
+              },
+        ),
+      );
+      setFeedback({ variant: "success", message: copy.grantSaved });
+    } catch {
+      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setBusyUserId(null);
+    }
+  }
   const handleSaveUserStatus = async (userId: string) => {
     const draft = userDrafts[userId];
     if (!draft) return;
@@ -387,7 +423,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           status: draft.status,
-          role: draft.role,
           requirePreReview: draft.requirePreReview,
         }),
       });
@@ -407,7 +442,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             ? {
                 ...item,
                 status: draft.status,
-                role: draft.role,
                 requirePreReview: draft.requirePreReview,
               }
             : item,
@@ -521,34 +555,40 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
           aria-label={SITE_COPY.desk.admin.title}
           className="mb-6 flex flex-wrap gap-1 border-b border-[var(--border-hair)]"
         >
-          <IndexTab
-            active={activeTab === "invites"}
-            count={invites.length}
-            onClick={() => handleSwitchTab("invites")}
-          >
-            {"邀请码"}
-          </IndexTab>
-          <IndexTab
-            active={activeTab === "claims"}
-            count={pendingClaimsCount}
-            onClick={() => handleSwitchTab("claims")}
-          >
-            {"作品认领审批"}
-          </IndexTab>
-          <IndexTab
-            active={activeTab === "users"}
-            count={users.length}
-            onClick={() => handleSwitchTab("users")}
-          >
-            {"成员与角色"}
-          </IndexTab>
-          <IndexTab
-            active={activeTab === "takedown"}
-            count={works.length}
-            onClick={() => handleSwitchTab("takedown")}
-          >
-            {"作品下架管理"}
-          </IndexTab>
+          {initialData.members && (
+            <>
+              <IndexTab
+                active={activeTab === "invites"}
+                count={invites.length}
+                onClick={() => handleSwitchTab("invites")}
+              >
+                {"邀请码"}
+              </IndexTab>
+              <IndexTab
+                active={activeTab === "claims"}
+                count={pendingClaimsCount}
+                onClick={() => handleSwitchTab("claims")}
+              >
+                {"作品认领审批"}
+              </IndexTab>
+              <IndexTab
+                active={activeTab === "users"}
+                count={users.length}
+                onClick={() => handleSwitchTab("users")}
+              >
+                {copy.title}
+              </IndexTab>
+            </>
+          )}
+          {initialData.moderation && (
+            <IndexTab
+              active={activeTab === "takedown"}
+              count={works.length}
+              onClick={() => handleSwitchTab("takedown")}
+            >
+              {"作品下架管理"}
+            </IndexTab>
+          )}
         </div>
 
         {feedback ? (
@@ -764,12 +804,18 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                 </span>
                               </div>
 
+                              {claim.workTitles.length > 0 && (
+                                <p>
+                                  {copy.works} · {claim.workTitles.join("、")}
+                                </p>
+                              )}
+                              {claim.own && claim.status === "pending" && <p>{copy.selfClaim}</p>}
                               <p className="m-0 whitespace-pre-wrap break-words bg-[var(--bg-whisper)] px-3.5 py-2.5 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.7] text-[var(--ink-secondary)]">
                                 {claim.proofNote.trim() || "未填写核验说明"}
                               </p>
                             </div>
 
-                            {claim.status === "pending" ? (
+                            {claim.status === "pending" && !claim.own ? (
                               <div className="flex flex-wrap items-center gap-2">
                                 <DangerConfirmAction
                                   label="核准"
@@ -821,7 +867,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         ) : null}
 
         {activeTab === "users" ? (
-          <div role="tabpanel" aria-label={"成员与角色"}>
+          <div role="tabpanel" aria-label={copy.title}>
             <SectionRule eyebrow="成员与角色" spacingTop="none" />
 
             {issuedResetCode ? (
@@ -874,9 +920,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                       status: user.status,
                       requirePreReview: user.requirePreReview,
                     };
-                    const isSelf = user.id === initialData.actor.id;
+                    const isSelf = user.id === initialData.actor.id || user.role === "admin";
                     const isDirty =
-                      draft.role !== user.role ||
                       draft.status !== user.status ||
                       draft.requirePreReview !== user.requirePreReview;
                     const isSaving = busyUserId === user.id;
@@ -891,7 +936,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                             </span>
                             {isSelf ? (
                               <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                                {P2_UI_COPY.desk.roleAdmin}
+                                {copy.admin}
                               </span>
                             ) : null}
                           </div>
@@ -901,20 +946,30 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                         </div>
 
                         <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-[minmax(8rem,1fr)_minmax(9rem,1fr)_auto] sm:items-end">
-                          <HairlineSelect
-                            label="角色"
-                            value={draft.role}
-                            disabled={isSaving || user.status === "deactivated"}
-                            onChange={(e) =>
-                              updateUserDraft(user.id, {
-                                role: e.target.value as AdminUserRecord["role"],
-                              })
-                            }
-                          >
-                            <option value="member">{P2_UI_COPY.desk.roleMember}</option>
-                            <option value="curator">{P2_UI_COPY.desk.roleCurator}</option>
-                            <option value="admin">{P2_UI_COPY.desk.roleAdmin}</option>
-                          </HairlineSelect>
+                          {initialData.actor.role === "admin" && user.role !== "admin" && (
+                            <fieldset
+                              className="flex flex-wrap gap-x-4 sm:col-span-full"
+                              disabled={busyUserId !== null}
+                            >
+                              <legend className="sr-only">
+                                {user.username} · {copy.title}
+                              </legend>
+                              {GRANT_KEYS.map((key) => (
+                                <label
+                                  key={key}
+                                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-sm font-medium"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    className="size-4 accent-[var(--ink-primary)]"
+                                    checked={user.grants.includes(key)}
+                                    onChange={(e) => void saveGrant(user, key, e.target.checked)}
+                                  />
+                                  {copy.grants[key]}
+                                </label>
+                              ))}
+                            </fieldset>
+                          )}
 
                           <HairlineSelect
                             label="账号状态"

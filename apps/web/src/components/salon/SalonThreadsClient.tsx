@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { useRouter } from "next/navigation";
 import type { SalonThreadsViewDto } from "@powlshaw/contracts";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
@@ -73,7 +74,7 @@ export function SalonThreadsClient({
         <BreadcrumbBar
           items={[
             { label: "首页", href: "/home" },
-            { label: "讨论室", href: "/salon" },
+            { label: salonCopy.title, href: "/salon" },
             { label: "THREADS" },
           ]}
           backHref="/salon"
@@ -181,7 +182,11 @@ export function SalonThreadsClient({
                               {proposalLabel}
                             </span>
                           ) : null}
-                          <span className="text-[var(--ink-primary)]">{item.post.displayName}</span>
+                          <PublicSignature
+                            name={item.post.displayName}
+                            publicProfile={item.post.publicProfile}
+                            nameClassName="text-[var(--ink-primary)]"
+                          />
                           <span aria-hidden="true">·</span>
                           <span className="font-[family-name:var(--font-mono)] tabular-nums">
                             {item.post.postedOn}
