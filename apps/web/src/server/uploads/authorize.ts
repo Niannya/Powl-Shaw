@@ -1,3 +1,4 @@
+import { hasGrant } from "../auth/management.ts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { SessionActor } from "../auth/session";
 import { isWorkAuthor } from "../media/access";
@@ -54,16 +55,18 @@ export async function authorizeUploadTarget(
       }
       // 07 §4 R2 — only an admin may upload a reading book, regardless of who
       // registered the book row.
-      return admin ? { ok: true } : { ok: false, reason: "forbidden" };
+      return (await hasGrant(client, actor.id, "reading"))
+        ? { ok: true }
+        : { ok: false, reason: "forbidden" };
     }
     case "reviews_xlsx": {
       const event = await client.execute({
-        sql: "SELECT id FROM events WHERE id = ? LIMIT 1",
+        sql: "SELECT id FROM events WHERE id = ? AND taken_down_at IS NULL LIMIT 1",
         args: [targetEntityId],
       });
       if (event.rows.length === 0) return { ok: false, reason: "target_not_found" };
       // 06 §4 R2 — only the editorial workbench (curator/admin) imports workbooks.
-      if (admin || actor.role === "curator") {
+      if (await hasGrant(client, actor.id, "events")) {
         return { ok: true };
       }
       return { ok: false, reason: "forbidden" };

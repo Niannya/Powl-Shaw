@@ -1,4 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+
+import { cacheTag } from "@powlshaw/contracts";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -7,6 +9,11 @@ import { POST as commentsPOST } from "../apps/web/src/app/api/works/[slug]/comme
 import { DELETE as commentDELETE } from "../apps/web/src/app/api/works/[slug]/comments/[commentId]/route";
 import type { SessionActor } from "../apps/web/src/server/auth/session";
 import { hashSessionToken } from "../apps/web/src/server/auth/session";
+import {
+  loadPendingTags,
+  mergePendingTags,
+  PENDING_TAGS_HARD_LIMIT,
+} from "../apps/web/src/server/cache/pending-tags.ts";
 import { getDatabase } from "../apps/web/src/server/db";
 import { sanitizeCommentHtml } from "../apps/web/src/server/works/comment-html";
 import { createWorkComment, deleteWorkComment } from "../apps/web/src/server/works/comments";
@@ -31,6 +38,12 @@ vi.mock("../apps/web/src/server/db", async (importOriginal) => {
   return { ...actual, getDatabase: vi.fn() };
 });
 
+const cacheMocks = vi.hoisted(() => ({ revalidateTag: vi.fn() }));
+
+vi.mock("../apps/web/node_modules/next/cache.js", () => ({
+  revalidateTag: cacheMocks.revalidateTag,
+}));
+
 type Database = Awaited<ReturnType<typeof createP2Database>>;
 type MarkResult = Awaited<ReturnType<typeof upsertWorkMark>>;
 type CommentResult = Awaited<ReturnType<typeof createWorkComment>>;
@@ -43,6 +56,7 @@ let db: Database;
 
 beforeEach(async () => {
   db = await createP2Database();
+  cacheMocks.revalidateTag.mockClear();
 });
 
 afterEach(async () => {
@@ -98,6 +112,20 @@ function commentBody(
     contentMarkdown: "第一条评论",
     ...overrides,
   };
+}
+
+/** Must stay identical to `commentRef` in the reading loader and comments.ts. */
+function publicRef(commentId: string): string {
+  return `c-${createHash("sha256").update(`comment:${commentId}`).digest("hex").slice(0, 16)}`;
+}
+
+/** Pre-fill the queue to its hard ceiling so the next registration must fail. */
+async function fillPendingTagQueue(prefix: string): Promise<string[]> {
+  const bulk = Array.from({ length: PENDING_TAGS_HARD_LIMIT }, (_, index) =>
+    cacheTag.work(`${prefix}-${index}`),
+  );
+  await mergePendingTags(db.client, bulk);
+  return bulk;
 }
 
 function expectMarkFailure(result: MarkResult): Extract<MarkResult, { ok: false }> {
@@ -594,7 +622,7 @@ describe("comment html", () => {
 });
 
 describe("work comments", () => {
-  it("creates a top-level comment under the account username", async () => {
+  it("creates a top-level comment with the public nickname", async () => {
     const userId = await seedUser(db.client, { username: "plain-reader" });
     const workId = await seedWork(db.client, { slug: "comment-top", visibility: "published" });
 
@@ -604,7 +632,7 @@ describe("work comments", () => {
       now: new Date(P2_NOW),
     });
     if (!result.ok) throw new Error(`unexpected failure: ${result.code}`);
-    expect(result.comment.displayName).toBe("plain-reader");
+    expect(result.comment.displayName).toMatch(/^破晓读者·[a-f0-9]{4}$/u);
     expect(result.comment.isWorkAuthor).toBe(false);
     expect(result.comment.hasHeimuSpoiler).toBe(false);
     expect(result.comment.contentHtml).toBe("第一条评论");
@@ -884,7 +912,7 @@ describe("work comments", () => {
     });
     if (!membersOnly.ok) throw new Error(`unexpected failure: ${membersOnly.code}`);
     expect(membersOnly.comment.kind).toBe("comment");
-    expect(membersOnly.comment.displayName).toBe("inner-reader");
+    expect(membersOnly.comment.displayName).toMatch(/^破晓读者·[a-f0-9]{4}$/u);
     expect(membersOnly.comment.isWorkAuthor).toBe(false);
 
     for (const visibility of ["draft", "submitted_sealed"] as const) {
@@ -1062,13 +1090,66 @@ describe("comment routes", () => {
     expect(body["ok"]).toBe(true);
     const comment = body["comment"] as Record<string, unknown>;
     expect(comment["kind"]).toBe("comment");
-    expect(comment["displayName"]).toBe("route-commenter");
+    expect(comment["displayName"]).toMatch(/^破晓读者·[a-f0-9]{4}$/u);
     expect(comment["contentHtml"]).toBe("路由评论");
 
     const stored = await db.client.execute({
       sql: "SELECT work_id FROM comments LIMIT 1",
     });
     expect(stored.rows[0]?.["work_id"]).toBe(workId);
+  });
+
+  it("replies to a public commentRef through the route and refreshes work + FOLIOS", async () => {
+    const userId = await seedUser(db.client, { username: "route-replier" });
+    const workId = await seedWork(db.client, { slug: "route-reply", visibility: "published" });
+    const parentId = await seedComment(db.client, { workId, userId, displayName: "顶层" });
+    const cookie = await sessionCookie(userId);
+    vi.mocked(getDatabase).mockResolvedValue(db);
+
+    const response = await commentsPOST(
+      jsonRequest(
+        "https://example.test/api/works/route-reply/comments",
+        commentBody("stale-slug", {
+          parentCommentRef: publicRef(parentId),
+          contentMarkdown: "路由回复",
+        }),
+        { headers: { cookie } },
+      ),
+      { params: Promise.resolve({ slug: "route-reply" }) },
+    );
+    expect(response.status).toBe(200);
+
+    const stored = await db.client.execute({
+      sql: "SELECT parent_comment_id FROM comments WHERE content_html = ? LIMIT 1",
+      args: ["路由回复"],
+    });
+    expect(stored.rows[0]?.["parent_comment_id"]).toBe(parentId);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:route-reply", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+
+    // An opaque ref that is not a live top-level floor of this work must not write.
+    cacheMocks.revalidateTag.mockClear();
+    const replyId = await seedComment(db.client, {
+      workId,
+      userId,
+      displayName: "子层",
+      parentCommentId: parentId,
+    });
+    const refused = await commentsPOST(
+      jsonRequest(
+        "https://example.test/api/works/route-reply/comments",
+        commentBody("stale-slug", {
+          parentCommentRef: publicRef(replyId),
+          contentMarkdown: "越级回复",
+        }),
+        { headers: { cookie } },
+      ),
+      { params: Promise.resolve({ slug: "route-reply" }) },
+    );
+    expect(refused.status).toBe(400);
+    expect(await countRows(db.client, "comments", "content_html = ?", ["越级回复"])).toBe(0);
+    expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
   });
 
   it("maps the comment rate limit to 429 with Retry-After", async () => {
@@ -1090,5 +1171,239 @@ describe("comment routes", () => {
     expect(Number(response.headers.get("retry-after"))).toBeGreaterThan(0);
     const body = (await response.json()) as Record<string, unknown>;
     expect(body["error"]).toBe("rate_limited");
+  });
+});
+
+describe("guest FOLIOS refresh", () => {
+  it("refreshes salon:folios after a successful mark, not after a failed one", async () => {
+    const userId = await seedUser(db.client, { username: "echo-marker" });
+    await seedWork(db.client, { slug: "echo-mark", visibility: "published" });
+    const cookie = await sessionCookie(userId);
+    vi.mocked(getDatabase).mockResolvedValue(db);
+
+    const ok = await markPOST(
+      jsonRequest("https://example.test/api/works/echo-mark/mark", markBody("echo-mark"), {
+        headers: { cookie },
+      }),
+      { params: Promise.resolve({ slug: "echo-mark" }) },
+    );
+    expect(ok.status).toBe(200);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:echo-mark", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
+
+    cacheMocks.revalidateTag.mockClear();
+    const missing = await markPOST(
+      jsonRequest("https://example.test/api/works/no-such/mark", markBody("no-such"), {
+        headers: { cookie },
+      }),
+      { params: Promise.resolve({ slug: "no-such" }) },
+    );
+    expect(missing.status).toBe(404);
+    expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
+  });
+
+  it("refreshes salon:folios after comment create and delete, never on failure paths", async () => {
+    const userId = await seedUser(db.client, { username: "echo-commenter" });
+    const otherId = await seedUser(db.client, { username: "echo-other" });
+    const workId = await seedWork(db.client, { slug: "echo-comment", visibility: "published" });
+    const cookie = await sessionCookie(userId);
+    vi.mocked(getDatabase).mockResolvedValue(db);
+
+    const created = await commentsPOST(
+      jsonRequest(
+        "https://example.test/api/works/echo-comment/comments",
+        commentBody("echo-comment", { contentMarkdown: "回声" }),
+        { headers: { cookie } },
+      ),
+      { params: Promise.resolve({ slug: "echo-comment" }) },
+    );
+    expect(created.status).toBe(200);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:echo-comment", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+
+    cacheMocks.revalidateTag.mockClear();
+    const commentId = await seedComment(db.client, { workId, userId, displayName: "回声" });
+    // The reading view only ever exposes the opaque ref; deleting with it must
+    // reach the same row and refresh the same two tags.
+    const deleted = await commentDELETE(
+      new Request(`https://example.test/api/works/echo-comment/comments/${publicRef(commentId)}`, {
+        method: "DELETE",
+        headers: { cookie },
+      }),
+      { params: Promise.resolve({ slug: "echo-comment", commentId: publicRef(commentId) }) },
+    );
+    expect(deleted.status).toBe(200);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:echo-comment", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+    const gone = await db.client.execute({
+      sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ?",
+      args: [commentId],
+    });
+    expect(Number(gone.rows[0]?.["count"] ?? 0)).toBe(0);
+
+    cacheMocks.revalidateTag.mockClear();
+    const otherCookie = await sessionCookie(otherId);
+    // Another user's comment reached through its real public ref: the ref
+    // resolves, ownership refuses, and neither tag may be invalidated.
+    const foreignId = await seedComment(db.client, { workId, userId, displayName: "回声" });
+    const foreignRef = publicRef(foreignId);
+    const forbidden = await commentDELETE(
+      new Request(`https://example.test/api/works/echo-comment/comments/${foreignRef}`, {
+        method: "DELETE",
+        headers: { cookie: otherCookie },
+      }),
+      { params: Promise.resolve({ slug: "echo-comment", commentId: foreignRef }) },
+    );
+    expect(forbidden.status).toBe(403);
+    expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
+    const survived = await db.client.execute({
+      sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ?",
+      args: [foreignId],
+    });
+    expect(Number(survived.rows[0]?.["count"] ?? 0)).toBe(1);
+  });
+});
+
+describe("pending tag registration", () => {
+  it("queues exactly the work page and FOLIOS tags for a work mark", async () => {
+    const userId = await seedUser(db.client, { username: "pending-mark-reader" });
+    await seedWork(db.client, { slug: "pending-mark", visibility: "published" });
+
+    const result = await upsertWorkMark(db.client, {
+      actor: actorFor(userId, "pending-mark-reader"),
+      rawInput: markBody("pending-mark", { liked: true, readStatus: "reading" }),
+      now: new Date(P2_NOW),
+    });
+    expect(result.ok).toBe(true);
+
+    const pending = await loadPendingTags(db.client);
+    expect(pending).toHaveLength(2);
+    expect(pending).toContain(cacheTag.work("pending-mark"));
+    expect(pending).toContain(cacheTag.salon("folios"));
+    expect([...pending].sort()).toEqual(
+      [cacheTag.salon("folios"), cacheTag.work("pending-mark")].sort(),
+    );
+  });
+
+  it("leaves the pending queue untouched for a reading-book mark", async () => {
+    const userId = await seedUser(db.client, { username: "pending-book-reader" });
+    await seedReadingBook(db.client, {
+      slug: "pending-book",
+      status: "active",
+      uploadedById: userId,
+    });
+    await mergePendingTags(db.client, [cacheTag.home()]);
+    const before = await loadPendingTags(db.client);
+
+    const result = await upsertWorkMark(db.client, {
+      actor: actorFor(userId, "pending-book-reader"),
+      rawInput: markBody("pending-book", {
+        targetType: "reading_book",
+        liked: true,
+        readStatus: "wish",
+      }),
+      now: new Date(P2_NOW),
+    });
+    expect(result.ok).toBe(true);
+    // A reading-book mark has no work page or FOLIOS echo: no tag is queued and
+    // the existing queue is not rewritten.
+    expect(await loadPendingTags(db.client)).toEqual(before);
+    expect(await countRows(db.client, "work_marks", "user_id = ?", [userId])).toBe(1);
+  });
+
+  it("queues the work page and FOLIOS tags when a comment is created", async () => {
+    const userId = await seedUser(db.client, { username: "pending-commenter" });
+    await seedWork(db.client, { slug: "pending-comment", visibility: "published" });
+
+    const result = await createWorkComment(db.client, {
+      actor: actorFor(userId, "pending-commenter"),
+      rawInput: {
+        workSlug: "pending-comment",
+        parentCommentRef: null,
+        authorSlug: null,
+        asAnonymousWorkAuthor: false,
+        contentMarkdown: "记号与评论的失效登记",
+      },
+      now: new Date(P2_NOW),
+    });
+    expect(result.ok).toBe(true);
+
+    const pending = await loadPendingTags(db.client);
+    expect(pending).toHaveLength(2);
+    expect(pending).toContain(cacheTag.work("pending-comment"));
+    expect(pending).toContain(cacheTag.salon("folios"));
+  });
+});
+
+describe("route-level pending tag failures", () => {
+  // t31-F1: the 503 paths are observable through the routes too — no cache tag
+  // may be refreshed and no row may be written, not merely "the service returned 503".
+  it("answers 503 pending_tags_capacity on the comment route with no refresh and no queue write", async () => {
+    const userId = await seedUser(db.client, { username: "route-capacity-commenter" });
+    await seedWork(db.client, { slug: "route-capacity-comment", visibility: "published" });
+    const cookie = await sessionCookie(userId);
+    vi.mocked(getDatabase).mockResolvedValue(db);
+    const bulk = await fillPendingTagQueue("route-capacity-bulk");
+    cacheMocks.revalidateTag.mockClear();
+
+    const response = await commentsPOST(
+      jsonRequest(
+        "https://example.test/api/works/route-capacity-comment/comments",
+        commentBody("route-capacity-comment", { contentMarkdown: "路由容量上限" }),
+        { headers: { cookie } },
+      ),
+      { params: Promise.resolve({ slug: "route-capacity-comment" }) },
+    );
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: "pending_tags_capacity" });
+    expect(response.headers.get("cache-control")).toContain("private");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(await countRows(db.client, "comments", "content_html = ?", ["路由容量上限"])).toBe(0);
+    expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
+
+    const pending = await loadPendingTags(db.client);
+    expect(pending).toEqual(bulk);
+    expect(pending).not.toContain(cacheTag.work("route-capacity-comment"));
+    expect(pending).not.toContain(cacheTag.salon("folios"));
+  });
+
+  it("answers 503 pending_tags_unavailable on the mark route and writes no row", async () => {
+    const userId = await seedUser(db.client, { username: "route-unavailable-marker" });
+    await seedWork(db.client, { slug: "route-unavailable-mark", visibility: "published" });
+    const cookie = await sessionCookie(userId);
+    vi.mocked(getDatabase).mockResolvedValue(db);
+    await mergePendingTags(db.client, [cacheTag.home()]);
+    const before = await loadPendingTags(db.client);
+    cacheMocks.revalidateTag.mockClear();
+    await db.client.execute(
+      `CREATE TRIGGER fixture_route_pending_tags_abort
+       BEFORE INSERT ON site_settings
+       WHEN NEW.key = 'cache.pending_tags'
+       BEGIN SELECT RAISE(ABORT, 'fixture pending tag write failure'); END`,
+    );
+
+    try {
+      const response = await markPOST(
+        jsonRequest(
+          "https://example.test/api/works/route-unavailable-mark/mark",
+          markBody("route-unavailable-mark", { liked: true, readStatus: "reading" }),
+          { headers: { cookie } },
+        ),
+        { params: Promise.resolve({ slug: "route-unavailable-mark" }) },
+      );
+
+      expect(response.status).toBe(503);
+      expect(await response.json()).toMatchObject({ error: "pending_tags_unavailable" });
+      expect(await countRows(db.client, "work_marks", "user_id = ?", [userId])).toBe(0);
+      expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
+    } finally {
+      await db.client.execute("DROP TRIGGER fixture_route_pending_tags_abort");
+    }
+    // The aborted queue write left the previous queue as it was.
+    expect(await loadPendingTags(db.client)).toEqual(before);
   });
 });

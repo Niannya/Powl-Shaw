@@ -80,6 +80,11 @@ export function toWorkRow(row: RowRecord): WorkRow {
     title: readString(row, "title"),
     subtitle_hook: readString(row, "subtitle_hook"),
     motif_tag: readString(row, "motif_tag"),
+    folio_listed: readNumber(row, "folio_listed") === 1 ? 1 : 0,
+    folio_status:
+      row["folio_status"] === "serializing" || row["folio_status"] === "wip"
+        ? row["folio_status"]
+        : "completed",
     structure_mode:
       readString(row, "structure_mode") === "multi_chapter" ? "multi_chapter" : "single",
     toc_json: readString(row, "toc_json"),
@@ -172,6 +177,10 @@ export function toEventRow(row: RowRecord): EventRow {
     require_submission_audit: readNumber(row, "require_submission_audit") === 1 ? 1 : 0,
     enable_pass_ticket: readNumber(row, "enable_pass_ticket") === 1 ? 1 : 0,
     capabilities_config_json: readString(row, "capabilities_config_json"),
+    intake_open: readNullableNumber(row, "intake_open") as 0 | 1 | null,
+    review_open: readNullableNumber(row, "review_open") as 0 | 1 | null,
+    taken_down_at: readNullableString(row, "taken_down_at"),
+    taken_down_reason: readNullableString(row, "taken_down_reason"),
     active_rule_snapshot_id: readNullableString(row, "active_rule_snapshot_id"),
     manifesto_markdown: readString(row, "manifesto_markdown"),
     errata_log_json: readString(row, "errata_log_json"),

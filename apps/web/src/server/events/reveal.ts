@@ -135,7 +135,7 @@ async function loadExistingRowids(
  * Any row whose work is not `published` (or has no work) keeps the canonical
  * per-row writer, so sealed aliases and narrowed scopes still converge exactly.
  */
-async function rebuildWorkReviewDocuments(
+export async function rebuildWorkReviewDocuments(
   tx: Executor,
   workIds: readonly string[],
   nowIso: string,
@@ -346,6 +346,8 @@ async function revealPublishedScope(
     CACHE_TAGS.home(),
     CACHE_TAGS.reviewsIndex(),
     CACHE_TAGS.eventsIndex(),
+    CACHE_TAGS.salon(),
+    CACHE_TAGS.salon("folios"),
   ]);
   for (const row of works.rows) cacheTags.add(CACHE_TAGS.work(String(row["slug"])));
   for (const row of authors.rows) cacheTags.add(CACHE_TAGS.author(String(row["slug"])));

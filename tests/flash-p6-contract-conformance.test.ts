@@ -124,6 +124,9 @@ type Row = Record<string, RowValue>;
  */
 const CONTRACT_KEY_UNIVERSE = new Set<string>([
   // PublicSalonPostDto
+  "publicProfile",
+  "nickname",
+  "avatarUrl",
   "channel",
   "prefixTag",
   "proposalStatus",
@@ -573,6 +576,7 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
       | "proposalStatus"
       | "title"
       | "displayName"
+      | "publicProfile"
       | "postedOn"
       | "bodyHtml"
       | "quote"
@@ -584,7 +588,7 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
       | "repliesCount";
     type QuoteKeys = "slug" | "title" | "quoteText" | "authorDisplayName" | "chapterIndex";
     type SourceKeys = QuoteKeys | "workId" | "visibility" | "isRevealed";
-    type ReplyKeys = "displayName" | "contentHtml";
+    type ReplyKeys = "displayName" | "contentHtml" | "publicProfile";
     type FloorKeys =
       "floorNumber" | "replyRef" | "reply" | "isOriginalPoster" | "postedOn" | "canDelete";
     type ListItemKeys =
@@ -778,6 +782,7 @@ const POST_KEYS = [
   "postedOn",
   "prefixTag",
   "proposalStatus",
+  "publicProfile",
   "quote",
   "referencedWorks",
   "repliesCount",
@@ -885,7 +890,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
     expect(quote.chapterIndex).toBe(2);
   });
 
-  it("回复投影：floorNumber 连续、reply 只含 displayName/contentHtml、存储快照不被改写", async () => {
+  it("回复投影：floorNumber 连续、reply 只含 displayName/contentHtml/publicProfile、存储快照不被改写", async () => {
     const author = await seedActor("楼主");
     const replier = await seedActor("回应者");
     const postId = await seedSalonPost(handle.client, { userId: author.id, bodyMarkdown: "正文" });
@@ -923,12 +928,12 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
       "reply",
       "replyRef",
     ]);
-    expect(sortedKeys(first.reply)).toEqual(["contentHtml", "displayName"]);
+    expect(sortedKeys(first.reply)).toEqual(["contentHtml", "displayName", "publicProfile"]);
     expect(first.floorNumber).toBe(1);
-    expect(first.reply.displayName).toBe(replier.username);
+    expect(first.reply.displayName).toBe(first.reply.publicProfile?.nickname);
     expect(first.isOriginalPoster).toBe(false);
     expect(second.floorNumber).toBe(2);
-    expect(second.reply.displayName).toBe(author.username);
+    expect(second.reply.displayName).toBe(second.reply.publicProfile?.nickname);
     expect(second.isOriginalPoster).toBe(true);
     expect(first.canDelete).toBe(true);
     expect(first.reply.contentHtml.length).toBeGreaterThan(0);
@@ -962,6 +967,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
     const memberView = expectPresent(await loadSalonThreadDetailView(handle.client, actor, postId));
     expect(memberView.item.visibility).toBe("members_only");
     expect(memberView.item.post.displayName).toBe("阶段笔名");
+    expect(memberView.item.post.publicProfile).toBeUndefined();
     expect(memberView.item.post.quote).toBeNull();
     expect(memberView.item.post.bodyHtml).not.toBeNull();
     expect(await loadSalonThreadDetailView(handle.client, null, postId)).toBeNull();
@@ -1069,7 +1075,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
       deletedAt: P2_NOW,
     });
     const view = expectPresent(await loadSalonThreadDetailView(handle.client, null, postId));
-    expect(sortedKeys(view.item.post)).toEqual(POST_KEYS);
+    expect(sortedKeys(view.item.post)).toEqual(POST_KEYS.filter((k) => k !== "publicProfile"));
     expect(view.item.post.isDeleted).toBe(true);
     expect(view.item.post.title).toBeNull();
     expect(view.item.post.bodyHtml).toBeNull();
@@ -1402,7 +1408,8 @@ describe("F · cacheTag / CACHE_TAGS / SalonCacheChannel 契约命名", () => {
   it("CACHE_TAGS 与 cacheTag 是同一对象的合法别名（t6 R14 的文本断言过严，不是缺陷）", () => {
     expect(CACHE_TAGS).toBe(cacheTag);
     assertType<Equal<typeof CACHE_TAGS, typeof cacheTag>>();
-    assertType<Equal<SalonCacheChannel, "notes" | "threads">>();
+    assertType<Equal<SalonCacheChannel, "notes" | "threads" | "folios">>();
+    expect(cacheTag.salon("folios")).toBe("salon:folios");
     const channel: SalonCacheChannel = "threads";
     expect(cacheTag.salon(channel)).toBe("salon:threads");
   });

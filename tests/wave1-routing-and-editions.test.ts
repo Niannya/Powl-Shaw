@@ -1,6 +1,7 @@
 import type { DatabaseHandle } from "../packages/db/src/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { setGrant } from "../apps/web/src/server/auth/management";
 import { hashSessionToken } from "../apps/web/src/server/auth/session";
 import { getEventVolumeView, selectEditionEntry } from "../apps/web/src/server/events/queries";
 import { evaluateGate } from "../apps/web/src/server/proxy/gate";
@@ -49,6 +50,32 @@ describe("Wave 1 · first-byte routing", () => {
   it("maps only canonical legacy event slugs to their edition route", () => {
     expect(resolveV6StaticRedirect("/events/legacy-1", "?from=old")).toBe("/powlshaw/1?from=old");
     expect(resolveV6StaticRedirect("/events/legacy-4-winter-2021", "")).toBeNull();
+  });
+
+  it("keeps an exact current round's permalink and hides withdrawn public routes", async () => {
+    const id = await seedEvent(db.client, {
+      slug: "paper-second-round",
+      title: "第二轮",
+      category: "powlshaw_main",
+      status: "writing",
+    });
+    await setEdition(id, 28);
+    await expect(gate("/events/paper-second-round")).resolves.toMatchObject({
+      kind: "redirect",
+      location: "/powlshaw/current?e=paper-second-round",
+    });
+    await db.client.execute({
+      sql: "UPDATE events SET taken_down_at = ? WHERE id = ?",
+      args: [P2_NOW, id],
+    });
+    for (const path of [
+      "/events/paper-second-round",
+      "/powlshaw/paper-second-round",
+      "/powlshaw/28",
+      "/reviews/paper-second-round",
+    ]) {
+      await expect(gate(path)).resolves.toMatchObject({ kind: "deny", status: 404 });
+    }
   });
 
   it("redirects main events and returns real 404 decisions for unknown content", async () => {
@@ -117,6 +144,39 @@ describe("Wave 1 · first-byte routing", () => {
     await expect(gate("/desk/admin/reading", token)).resolves.toMatchObject({
       kind: "rewrite",
       status: 403,
+    });
+  });
+
+  it("opens only the management panels to explicit grants, never the rest of /desk/admin", async () => {
+    const founder = await seedUser(db.client, { username: "gate-founder", role: "admin" });
+    const planner = await seedUser(db.client, { username: "gate-planner", role: "member" });
+    const token = "planner-session-token";
+    await seedSession(db.client, { userId: planner, tokenHash: hashSessionToken(token) });
+
+    await expect(gate("/desk/admin/reading", token)).resolves.toMatchObject({
+      kind: "rewrite",
+      status: 403,
+    });
+    await expect(gate("/desk/curator", token)).resolves.toMatchObject({
+      kind: "rewrite",
+      status: 403,
+    });
+    expect(
+      await setGrant(db.client, founder, { key: "reading", userId: planner, enabled: true }),
+    ).toBe(true);
+    await expect(gate("/desk/admin/reading", token)).resolves.toMatchObject({ kind: "pass" });
+    // The personal desk entry is never taken away by an unrelated grant.
+    await expect(gate("/desk", token)).resolves.toMatchObject({ kind: "pass" });
+    await expect(gate("/desk/admin", token)).resolves.toMatchObject({
+      kind: "rewrite",
+      status: 403,
+    });
+    expect(
+      await setGrant(db.client, founder, { key: "events", userId: planner, enabled: true }),
+    ).toBe(true);
+    await expect(gate("/desk/curator", token)).resolves.toMatchObject({ kind: "pass" });
+    await expect(gate("/desk/admin/reading/extra", token)).resolves.toMatchObject({
+      kind: "pass",
     });
   });
 });
@@ -390,8 +450,14 @@ describe("Wave 1 · edition aggregation", () => {
         .flatMap((entry) => ("slug" in entry ? [[entry.slug, entry] as const] : [])),
     );
     expect(entries.get("main-work")?.publishedDateLabel).toBe("2024-01");
-    expect(entries.get("blind-work")?.publishedDateLabel).toBeNull();
-    expect(volume.reviewCount).toBe(2);
+    expect(entries.has("blind-work")).toBe(false);
+    expect(volume.reviewCount).toBe(1);
+    const current = await getEventVolumeView(db.client, { eventSlug: "legacy-4-friendship" });
+    const blindEntry = current?.sections
+      .flatMap((section) => section.entries)
+      .find((entry) => "slug" in entry && entry.slug === "blind-work");
+    expect(blindEntry).toMatchObject({ publishedDateLabel: null });
+    expect(current?.reviewCount).toBe(1);
   });
 
   it("protects review counts with each source event's own anonymous visibility", async () => {

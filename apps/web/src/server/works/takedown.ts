@@ -1,3 +1,4 @@
+import { hasGrant } from "../auth/management.ts";
 /**
  * P2 — 04 §4 R4 / D22 0 秒下架级联.
  *
@@ -57,16 +58,6 @@ interface TakeDownWorkRow {
   readonly version: number;
 }
 
-async function isAdmin(client: Executor, actorId: string): Promise<boolean> {
-  const result = await client.execute({
-    sql: `SELECT 1 FROM users
-           WHERE id = ? AND role = 'admin' AND status = 'active' AND is_active = 1
-           LIMIT 1`,
-    args: [actorId],
-  });
-  return result.rows.length === 1;
-}
-
 async function loadWorkBySlug(client: Executor, slug: string): Promise<TakeDownWorkRow | null> {
   const result = await client.execute({
     sql: "SELECT id, slug, visibility, version FROM works WHERE slug = ? LIMIT 1",
@@ -90,7 +81,8 @@ export async function takeDownWork(
   const nowIso = now.toISOString();
   if (isUlidLike(params.workSlug)) return worksWriteFailure("invalid_input", 400);
   const outcome = await withWriteTransaction(client, async (tx) => {
-    if (!(await isAdmin(tx, params.actorId))) return worksWriteFailure("forbidden", 403);
+    if (!(await hasGrant(tx, params.actorId, "moderation")))
+      return worksWriteFailure("forbidden", 403);
     const current = await loadWorkBySlug(tx, params.workSlug);
     // D22 only narrows a readable audience; it never releases an unpublished work.
     if (

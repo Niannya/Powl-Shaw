@@ -1,3 +1,4 @@
+import { hasGrant } from "./management.ts";
 /**
  * 03 §4 R3 — historical pen-name claims.
  *
@@ -499,16 +500,56 @@ export async function submitPenNameClaim(
     targetWorkIds = resolved.value.ids;
   }
 
+  // D81 — a mail-intake work is one claimable piece, never a shared
+  // pen name. Accept exactly one target and refuse a second concurrent
+  // application, so two same-titled pieces can never be transferred together.
+  if (targetWorkIds.length > 0) {
+    const placeholders = targetWorkIds.map(() => "?").join(", ");
+    const intakeTargets = await client.execute({
+      sql: `SELECT work_id FROM event_submissions
+             WHERE intake_idempotency_key IS NOT NULL AND work_id IN (${placeholders})`,
+      args: targetWorkIds,
+    });
+    if (intakeTargets.rows.length > 0) {
+      if (targetWorkIds.length !== 1) return failure("invalid_target", 400);
+      const targetWorkId = targetWorkIds[0];
+      if (targetWorkId === undefined) return failure("invalid_target", 400);
+      const alreadyPending = await client.execute({
+        sql: `SELECT 1 FROM pen_name_claims c
+               WHERE c.status = 'pending'
+                 AND EXISTS (
+                   SELECT 1 FROM json_each(c.target_work_ids_json) WHERE value = ?
+                 )
+               LIMIT 1`,
+        args: [targetWorkId],
+      });
+      if (alreadyPending.rows.length > 0) return failure("claim_exists", 409);
+    }
+  }
+
   const preferredPenName = data.preferredPenName?.trim() || data.targetAuthorSlug?.trim() || null;
   const proofNote = formatClaimProofNote(preferredPenName, data.proofNote, claimMode);
 
   try {
     return await withWriteTransaction(client, async (tx) => {
+      const intake = await tx.execute({
+        sql: "SELECT 1 FROM work_authors wa JOIN event_submissions es ON es.work_id=wa.work_id WHERE wa.author_id=? AND es.intake_idempotency_key IS NOT NULL LIMIT 1",
+        args: [authorId],
+      });
+      if (intake.rows.length && (claimMode === "legacy" || targetWorkIds.length !== 1))
+        return failure("invalid_target", 400);
       const pending = await tx.execute({
-        sql: `SELECT id FROM pen_name_claims
-               WHERE user_id = ? AND author_id = ? AND status = 'pending'
+        sql: `SELECT id FROM pen_name_claims c
+               WHERE status='pending' AND ((user_id=? AND author_id=? AND ?=0) OR
+                (?=1 AND EXISTS(SELECT 1 FROM json_each(c.target_work_ids_json) WHERE value=?)))
                LIMIT 1`,
-        args: [input.userId, authorId],
+        args: [
+          input.userId,
+          authorId,
+          intake.rows.length,
+          intake.rows.length,
+          targetWorkIds[0] ?? null,
+        ],
       });
       if (pending.rows.length > 0) return failure("claim_exists", 409);
 
@@ -591,6 +632,8 @@ export async function approvePenNameClaim(
   return withWriteTransaction(client, async (tx) => {
     const claim = await loadPendingClaim(tx, input.claimId);
     if (claim === null) return failure("not_found", 404);
+    if (claim.userId === input.reviewerId || !(await hasGrant(tx, input.reviewerId, "members")))
+      return failure("forbidden", 403);
     if (claim.status !== "pending") return failure("claim_not_pending", 409);
 
     const proofMeta = parseClaimProofMeta(claim.proofNote);
@@ -605,6 +648,11 @@ export async function approvePenNameClaim(
     const touchedSourceAuthorIds = new Set<string>();
 
     if (claimMode === "legacy") {
+      const intake = await tx.execute({
+        sql: "SELECT 1 FROM work_authors wa JOIN event_submissions es ON es.work_id=wa.work_id WHERE wa.author_id=? AND es.intake_idempotency_key IS NOT NULL LIMIT 1",
+        args: [claim.authorId],
+      });
+      if (intake.rows.length) return failure("invalid_target", 400);
       // Explicit `authorSlug` claims keep their original meaning: the whole
       // historical pen name changes owner, so every work under it follows.
       const claimed = await tx.execute({
@@ -789,8 +837,9 @@ export async function approvePenNameClaim(
 
     const otherPending = await tx.execute({
       sql: `SELECT id, user_id FROM pen_name_claims
-             WHERE author_id = ? AND status = 'pending' AND id <> ?`,
-      args: [claim.authorId, claim.claimId],
+             WHERE author_id = ? AND status = 'pending' AND id <> ?
+               AND (?='legacy' OR EXISTS(SELECT 1 FROM json_each(target_work_ids_json) WHERE value IN (SELECT value FROM json_each(?))))`,
+      args: [claim.authorId, claim.claimId, claimMode, JSON.stringify(claim.targetWorkIds)],
     });
     const affectedUserIds: string[] = [claim.userId];
     for (const row of otherPending.rows) {
@@ -820,6 +869,7 @@ export async function approvePenNameClaim(
       args: [claim.userId],
     });
     const cacheTags = new Set<CacheTag>([
+      cacheTag.publicProfiles(),
       cacheTag.author(targetAuthorSlug),
       cacheTag.author(claim.authorSlug),
       cacheTag.home(),
@@ -857,6 +907,8 @@ export async function rejectPenNameClaim(
   return withWriteTransaction(client, async (tx) => {
     const claim = await loadPendingClaim(tx, input.claimId);
     if (claim === null) return failure("not_found", 404);
+    if (claim.userId === input.reviewerId || !(await hasGrant(tx, input.reviewerId, "members")))
+      return failure("forbidden", 403);
     if (claim.status !== "pending") return failure("claim_not_pending", 409);
 
     await tx.execute({
@@ -969,7 +1021,7 @@ export async function listClaimableWorks(
                  MIN(a.slug) AS source_author_slug,
                  (SELECT e.title FROM event_submissions es
                     JOIN events e ON e.id = es.event_id
-                   WHERE es.work_id = w.id
+                   WHERE es.work_id = w.id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
                    ORDER BY e.created_at DESC, e.id DESC
                    LIMIT 1) AS event_title
             FROM works w
@@ -986,7 +1038,7 @@ export async function listClaimableWorks(
                OR EXISTS (
                  SELECT 1 FROM event_submissions es
                    JOIN events e ON e.id = es.event_id
-                  WHERE es.work_id = w.id AND e.title LIKE ? ESCAPE '\\'
+                  WHERE es.work_id = w.id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' AND e.title LIKE ? ESCAPE '\\'
                )
              )
            GROUP BY w.id

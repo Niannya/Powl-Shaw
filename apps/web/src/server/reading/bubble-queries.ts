@@ -16,6 +16,7 @@
  */
 import { CHAPTER_NOTE_PARAGRAPH_INDEX, type MarginBubbleViewDto } from "@powlshaw/contracts";
 
+import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "./bubbles.ts";
 import {
@@ -83,6 +84,7 @@ interface BubbleRow {
   readonly id: string;
   readonly display_name: string;
   readonly author_slug: string | null;
+  readonly author_id: string | null;
   readonly user_id: string;
   readonly visibility: "co_reading_shared" | "private_self";
   readonly paragraph_index: number;
@@ -109,6 +111,7 @@ interface ReplyRow {
   readonly user_id: string;
   readonly display_name: string;
   readonly author_slug: string | null;
+  readonly author_id: string | null;
   readonly content_text: string;
   readonly created_at: string;
 }
@@ -173,7 +176,8 @@ async function loadTargetBubbles(
       {
         sql: `SELECT m.id, m.display_name, m.user_id, m.visibility, m.paragraph_index,
                    m.char_offset_start, m.char_offset_end, m.quote_exact, m.quote_prefix,
-                   m.quote_suffix, m.note_text, m.created_at, m.updated_at, a.slug AS author_slug
+                   m.quote_suffix, m.note_text, m.created_at, m.updated_at, a.slug AS author_slug,
+                   a.id AS author_id
               FROM margin_bubbles m ${readableBubbles}
               LEFT JOIN authors a ON a.id = m.author_id
              WHERE ${visibility}
@@ -190,7 +194,7 @@ async function loadTargetBubbles(
       },
       {
         sql: `SELECT r.id, r.bubble_id, r.user_id, r.display_name, r.content_text, r.created_at,
-                   a.slug AS author_slug
+                   a.slug AS author_slug, a.id AS author_id
               FROM margin_bubbles m ${readableBubbles}
               JOIN margin_bubble_replies r ON r.bubble_id = m.id
               LEFT JOIN authors a ON a.id = r.author_id
@@ -206,6 +210,7 @@ async function loadTargetBubbles(
     id: s(row["id"]),
     display_name: s(row["display_name"]),
     author_slug: row["author_slug"] === null ? null : s(row["author_slug"]),
+    author_id: row["author_id"] === null ? null : s(row["author_id"]),
     user_id: s(row["user_id"]),
     visibility: s(row["visibility"]) === "private_self" ? "private_self" : "co_reading_shared",
     paragraph_index: n(row["paragraph_index"]),
@@ -232,6 +237,7 @@ async function loadTargetBubbles(
     user_id: s(row["user_id"]),
     display_name: s(row["display_name"]),
     author_slug: row["author_slug"] === null ? null : s(row["author_slug"]),
+    author_id: row["author_id"] === null ? null : s(row["author_id"]),
     content_text: s(row["content_text"]),
     created_at: s(row["created_at"]),
   }));
@@ -249,6 +255,38 @@ async function loadTargetBubbles(
     else repliesByBubble.set(reply.bubble_id, [reply]);
   }
 
+  const shareableBubbleIds = new Set(
+    bubbles
+      .filter(
+        (bubble) =>
+          bubble.visibility === "co_reading_shared" &&
+          bubble.note_text !== WITHDRAWN_BUBBLE_PLACEHOLDER,
+      )
+      .map((bubble) => bubble.id),
+  );
+  const badges = await loadPublicBadgesForRows(client, [
+    ...bubbles
+      .filter((bubble) => shareableBubbleIds.has(bubble.id))
+      .map((bubble) => ({
+        key: bubble.id,
+        userId: bubble.user_id,
+        authorId: bubble.author_id,
+        anonymous: false,
+      })),
+    ...replyRows
+      .filter((reply) => shareableBubbleIds.has(reply.bubble_id))
+      .map((reply) => ({
+        key: reply.id,
+        userId: reply.user_id,
+        authorId: reply.author_id,
+        anonymous: false,
+      })),
+  ]);
+  const withBadge = (key: string, entry: MarginBubbleViewDto["replies"][number]) => {
+    const badge = badges.get(key);
+    return badge === undefined ? entry : { ...entry, publicProfile: badge };
+  };
+
   const views: MarginBubbleViewDto[] = bubbles.map((bubble) => {
     const own = reactionsByBubble.get(bubble.id) ?? [];
     const cleverNames = own
@@ -258,9 +296,11 @@ async function loadTargetBubbles(
       .filter((reaction) => reaction.kind === "agree")
       .map((reaction) => reaction.display_name);
     const replies = repliesByBubble.get(bubble.id) ?? [];
+    const bubbleBadge = shareableBubbleIds.has(bubble.id) ? badges.get(bubble.id) : undefined;
     return {
       bubbleRef: bubble.id,
-      displayName: bubble.display_name,
+      displayName:
+        bubble.author_id === null && bubbleBadge ? bubbleBadge.nickname : bubble.display_name,
       authorSlug: bubble.author_slug,
       isMine: actorId !== null && bubble.user_id === actorId,
       isChapterNote: bubble.paragraph_index === CHAPTER_NOTE_PARAGRAPH_INDEX,
@@ -274,6 +314,7 @@ async function loadTargetBubbles(
         suffix: bubble.quote_suffix,
       },
       noteText: bubble.note_text,
+      ...(bubbleBadge === undefined ? {} : { publicProfile: bubbleBadge }),
       isWithdrawnPlaceholder: bubble.note_text === WITHDRAWN_BUBBLE_PLACEHOLDER,
       createdDateLabel: bubble.created_at.slice(0, 10),
       updatedAt: bubble.updated_at,
@@ -285,14 +326,19 @@ async function loadTargetBubbles(
         agreeNames,
         myAgree: actorId !== null && own.some((r) => r.kind === "agree" && r.user_id === actorId),
       },
-      replies: replies.map((reply) => ({
-        replyRef: reply.id,
-        displayName: reply.display_name,
-        authorSlug: reply.author_slug,
-        isMine: actorId !== null && reply.user_id === actorId,
-        contentText: reply.content_text,
-        createdDateLabel: reply.created_at.slice(0, 10),
-      })),
+      replies: replies.map((reply) =>
+        withBadge(reply.id, {
+          replyRef: reply.id,
+          displayName:
+            reply.author_id === null
+              ? (badges.get(reply.id)?.nickname ?? reply.display_name)
+              : reply.display_name,
+          authorSlug: reply.author_slug,
+          isMine: actorId !== null && reply.user_id === actorId,
+          contentText: reply.content_text,
+          createdDateLabel: reply.created_at.slice(0, 10),
+        }),
+      ),
     };
   });
 

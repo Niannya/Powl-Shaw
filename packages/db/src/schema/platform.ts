@@ -68,7 +68,15 @@ export const uploadJobs = sqliteTable(
     id: text("id").primaryKey(),
     uploaderUserId: text("uploader_user_id").references(() => users.id, { onDelete: "set null" }),
     purpose: text("purpose", {
-      enum: ["work_docx", "work_media", "work_pdf", "lore_media", "reading_book", "reviews_xlsx"],
+      enum: [
+        "avatar",
+        "work_docx",
+        "work_media",
+        "work_pdf",
+        "lore_media",
+        "reading_book",
+        "reviews_xlsx",
+      ],
     }).notNull(),
     targetEntityId: text("target_entity_id"),
     stagingKey: text("staging_key").notNull().unique(),
@@ -100,7 +108,7 @@ export const mediaAssets = sqliteTable(
   {
     id: text("id").primaryKey(),
     ownerType: text("owner_type", {
-      enum: ["work", "lore", "reading_book", "private_drawer"],
+      enum: ["user", "work", "lore", "reading_book", "private_drawer"],
     }).notNull(),
     ownerId: text("owner_id").notNull(),
     fileName: text("file_name").notNull(),

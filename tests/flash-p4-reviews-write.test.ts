@@ -147,10 +147,10 @@ describe("upsertReview — free signature", () => {
     if (!denied.ok) expect(denied.code).toBe("forbidden");
   });
 
-  it("rejects reviews when the event is not in review", async () => {
+  it("rejects ordinary reviews after archive", async () => {
     const f = await setup();
     await f.db.execute({
-      sql: "UPDATE events SET status = 'writing' WHERE id = ?",
+      sql: "UPDATE events SET status = 'archived' WHERE id = ?",
       args: [f.eventId],
     });
     const result = await upsertReview(f.db, f.actor, input(), NOW);
@@ -300,7 +300,7 @@ describe("upsertReview — free signature", () => {
 });
 
 describe("upsertReview — citations, updates and binding", () => {
-  it("persists a same-event citation and replaces it on update", async () => {
+  it("preserves same-event citations during editorial updates", async () => {
     const f = await setup();
     const otherWork = await seedWork(f.db, { id: "work-cited", slug: "w-cited" });
     await seedSubmission(f.db, {
@@ -359,7 +359,7 @@ describe("upsertReview — citations, updates and binding", () => {
         await count(f.db, "SELECT COUNT(*) AS n FROM review_citations WHERE from_review_id = ?", [
           first.reviewId,
         ]),
-      ).toBe(0);
+      ).toBe(1);
     }
   });
 
@@ -614,11 +614,13 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
       now: NOW,
     });
     expect(view).not.toBeNull();
-    // The reviewer has not submitted this work, so the pre-deadline fold must
-    // still apply: a `review_seconds` FK row must not read as a judge row.
     const cells = Object.values(view?.matrixRows[0]?.cellsByReviewerKey ?? {});
     expect(cells).toHaveLength(1);
-    expect(cells[0]?.density).toBe("none");
+    expect(cells[0]?.density).toBe("short");
+    expect(
+      (await f.db.execute("SELECT 1 FROM event_judges WHERE COALESCE(judge_persona_alias,'')<>''"))
+        .rows,
+    ).toHaveLength(0);
   });
 
   it("keeps a member's second from granting judge status", async () => {
@@ -640,7 +642,11 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
       now: NOW,
     });
     const cells = Object.values(view?.matrixRows[0]?.cellsByReviewerKey ?? {});
-    expect(cells[0]?.density).toBe("none");
+    expect(cells[0]?.density).toBe("short");
+    expect(
+      (await f.db.execute("SELECT 1 FROM event_judges WHERE COALESCE(judge_persona_alias,'')<>''"))
+        .rows,
+    ).toHaveLength(0);
   });
 
   it("still unfolds for an alias-bearing judge", async () => {
@@ -755,4 +761,51 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
       expect(postscript.cacheTags).not.toContain(`reviews:${review.reviewId}`);
     }
   });
+});
+
+it("preserves self-signed reviewer, vote and history when editing in archive, checks revocation and version", async () => {
+  const { deleteReview } = await import("../apps/web/src/server/reviews/write.ts");
+  const f = await setup();
+  const first = await upsertReview(f.db, f.actor, input({ asSelf: true, passVote: "pass" }), NOW);
+  if (!first.ok) throw Error(first.code);
+  await f.db.execute("UPDATE events SET status='archived'");
+  await f.db.execute({ sql: "UPDATE users SET role='curator' WHERE id=?", args: [f.other] });
+  await f.db.execute({
+    sql: "INSERT OR IGNORE INTO user_grants(user_id,grant_key,created_at) VALUES(?,'events',?)",
+    args: [f.other, NOW.toISOString()],
+  });
+  const modified = await upsertReview(
+    f.db,
+    f.other,
+    input({
+      reviewRef: first.reviewId,
+      expectedVersion: 1,
+      judgeDisplayName: "不可覆盖",
+      bodyMarkdown: "校正版",
+      passVote: "fail",
+    }),
+    NOW,
+  );
+  expect(modified).toMatchObject({ ok: true, version: 2 });
+  const record = (await f.db.execute("SELECT * FROM reviews")).rows[0]!;
+  expect(record).toMatchObject({
+    reviewer_user_id: f.actor,
+    pass_vote: "pass",
+    as_self: 1,
+    last_editor_id: f.other,
+    body_markdown: "校正版",
+  });
+  expect(JSON.parse(String(record["edit_history_json"]))[0].body).toBe(input().bodyMarkdown);
+  expect(await deleteReview(f.db, f.other, first.reviewId, 1, NOW)).toMatchObject({
+    code: "version_conflict",
+  });
+  await f.db.execute("DELETE FROM user_grants");
+  expect(await deleteReview(f.db, f.other, first.reviewId, 2, NOW)).toMatchObject({
+    code: "forbidden",
+  });
+  const admin = await seedUser(f.db, { role: "admin", username: "review-admin" });
+  expect(await deleteReview(f.db, admin, first.reviewId, 2, NOW)).toMatchObject({ ok: true });
+  expect(
+    (await f.db.execute("SELECT * FROM search_documents WHERE doc_type='review'")).rows,
+  ).toHaveLength(0);
 });

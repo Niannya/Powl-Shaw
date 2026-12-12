@@ -5,11 +5,12 @@
  * payloads may only contain published works / public salon posts / revealed
  * authors; member-only, sealed and anonymous aliases are never serialized.
  */
-import { toPublicWorkBylinesDto, type WorkRow } from "@powlshaw/contracts";
+import { cacheTag as publicTag, toPublicWorkBylinesDto, type WorkRow } from "@powlshaw/contracts";
 import { cacheLife, cacheTag } from "next/cache";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { getDatabase } from "../db/index.ts";
+import { penProfileSlug, loadPenProfileSlugs } from "../auth/profile-links.ts";
 import { resolveSiteOrigin } from "./sitemap.ts";
 import { plainText, readNullableString, readString, toWorkRow } from "../works/adjacent.ts";
 import { ALL_WORK_CREDITS_REVEALED_SQL, loadWorkCreditsByWorkIds } from "../works/credits.ts";
@@ -34,7 +35,13 @@ export interface FeedDocumentInput {
   readonly title: string;
   readonly description: string;
   readonly siteUrl: string;
-  readonly selfPath: string;
+  /** Absolute-path channel home; defaults to the site root. */
+  readonly channelLink?: string;
+  /**
+   * Feed address for `atom:link rel="self"`. Omitted only when the channel has
+   * no canonical address we may advertise (see `loadAuthorFeed`).
+   */
+  readonly selfPath?: string;
   readonly items: readonly FeedItemInput[];
   readonly lastBuildDate?: Date;
 }
@@ -88,28 +95,33 @@ function itemXml(item: FeedItemInput, siteUrl: string): string {
   return lines.join("\n");
 }
 
-/** Deterministic RSS 2.0 document with `atom:link rel="self"` and no CDATA. */
+/** Deterministic RSS 2.0 document, no CDATA; `atom:link rel="self"` only when a self path is given. */
 export function renderRssFeed(input: FeedDocumentInput): string {
   const siteUrl = stripTrailingSlash(input.siteUrl);
-  const selfUrl = absoluteUrl(siteUrl, input.selfPath);
+  const channelLink = absoluteUrl(siteUrl, input.channelLink ?? "/");
+  const selfUrl = input.selfPath === undefined ? null : absoluteUrl(siteUrl, input.selfPath);
   const lastBuildDate = (input.lastBuildDate ?? new Date()).toUTCString();
   const items = input.items.map((item) => itemXml(item, siteUrl)).join("\n");
+  const selfLine =
+    selfUrl === null
+      ? null
+      : `    <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml"/>`;
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:dc="http://purl.org/dc/elements/1.1/">',
     "  <channel>",
     `    <title>${escapeXml(input.title)}</title>`,
-    `    <link>${escapeXml(`${siteUrl}/`)}</link>`,
+    `    <link>${escapeXml(channelLink)}</link>`,
     `    <description>${escapeXml(input.description)}</description>`,
     "    <language>zh-CN</language>",
     `    <lastBuildDate>${escapeXml(lastBuildDate)}</lastBuildDate>`,
-    `    <atom:link href="${escapeXml(selfUrl)}" rel="self" type="application/rss+xml"/>`,
+    selfLine,
     items,
     "  </channel>",
     "</rss>",
     "",
   ]
-    .filter((line) => line.length > 0)
+    .filter((line): line is string => line !== null && line.length > 0)
     .join("\n");
 }
 
@@ -202,10 +214,12 @@ interface SalonFeedRow {
 
 export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Promise<string> {
   const result = await client.execute({
-    sql: `SELECT id, title, body_html, display_name, channel, created_at
-            FROM salon_posts
-           WHERE visibility = 'public' AND deleted_at IS NULL
-           ORDER BY created_at DESC, id DESC
+    sql: `SELECT p.id, p.title, p.body_html, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name, p.channel, p.created_at
+            FROM salon_posts p
+            LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id
+                 AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
+           WHERE p.visibility = 'public' AND p.deleted_at IS NULL
+           ORDER BY p.created_at DESC, p.id DESC
            LIMIT ?`,
     args: [FEED_ITEM_LIMIT],
   });
@@ -222,7 +236,7 @@ export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Prom
   });
   const items: FeedItemInput[] = rows.map((row) => {
     const excerpt = truncate(plainText(row.body_html).trim(), FEED_EXCERPT_CHARS);
-    const title = row.title?.trim() || truncate(excerpt, 40) || "沙龙随笔";
+    const title = row.title?.trim() || truncate(excerpt, 40) || "展厅随笔";
     // `08 §1` exposes no `/salon/notes/[id]` page: notes permalinks are the
     // `#note-<postId>` anchors on the notes stream (the same contract `/search`
     // hands out), while threads keep the `/salon/threads/<id>` page.
@@ -237,15 +251,20 @@ export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Prom
     };
   });
   return renderRssFeed({
-    title: "破晓 · 沙龙",
-    description: "破晓 PowlShaw 公开沙龙动态",
+    title: "破晓 · 展厅",
+    description: "破晓 PowlShaw 公开展厅动态",
     siteUrl,
     selfPath: "/salon/feed.xml",
     items,
   });
 }
 
-/** `null` means the author does not exist (route returns 404). */
+/**
+ * `null` means the author does not exist (route returns 404).
+ *
+ * The channel home resolves to the account homepage. Its per-pen RSS URL
+ * remains addressable. Pens without an active owner use the site root.
+ */
 export async function loadAuthorFeed(
   client: LibsqlClient,
   siteUrl: string,
@@ -259,6 +278,8 @@ export async function loadAuthorFeed(
   if (!authorRow) return null;
   const authorId = readString(authorRow, "id");
   const displayName = readString(authorRow, "display_name");
+  const penLinks = await loadPenProfileSlugs(client, [slug]);
+  const profileSlug = penProfileSlug(penLinks, slug);
   const worksResult = await client.execute({
     sql: `SELECT w.*
             FROM works w
@@ -278,7 +299,9 @@ export async function loadAuthorFeed(
     title: `${displayName} · 破晓`,
     description: `${displayName} 在破晓 PowlShaw 的公开作品`,
     siteUrl,
-    selfPath: `/authors/${slug}/feed.xml`,
+    channelLink: profileSlug === null ? "/" : `/authors/${profileSlug}`,
+    // `exactOptionalPropertyTypes`: omit the key entirely instead of `undefined`.
+    ...(profileSlug === null ? {} : { selfPath: `/authors/${slug}/feed.xml` }),
     items: await itemsForWorks(client, works),
   });
 }
@@ -292,7 +315,7 @@ const FEED_CACHE_LIFE = { stale: 300, revalidate: 600, expire: 3600 } as const;
 
 export async function getWorksFeedCached(): Promise<string> {
   "use cache";
-  cacheTag("feed");
+  cacheTag(publicTag.feed(), publicTag.publicProfiles());
   cacheLife(FEED_CACHE_LIFE);
   const handle = await getDatabase();
   return loadWorksFeed(handle.client, resolveSiteOrigin());
@@ -300,7 +323,7 @@ export async function getWorksFeedCached(): Promise<string> {
 
 export async function getSalonFeedCached(): Promise<string> {
   "use cache";
-  cacheTag("feed");
+  cacheTag(publicTag.feed(), publicTag.publicProfiles());
   cacheLife(FEED_CACHE_LIFE);
   const handle = await getDatabase();
   return loadSalonFeed(handle.client, resolveSiteOrigin());
@@ -308,7 +331,7 @@ export async function getSalonFeedCached(): Promise<string> {
 
 export async function getAuthorFeedCached(slug: string): Promise<string | null> {
   "use cache";
-  cacheTag("feed");
+  cacheTag(publicTag.feed(), publicTag.publicProfiles());
   cacheLife(FEED_CACHE_LIFE);
   const handle = await getDatabase();
   return loadAuthorFeed(handle.client, resolveSiteOrigin(), slug);

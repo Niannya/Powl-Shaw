@@ -1534,6 +1534,13 @@ describe("identity.ts", () => {
     });
     expect(String(work.rows[0]?.["visibility"])).toBe("published");
     expect(Number(work.rows[0]?.["needs_search_reindex"])).toBe(0);
+
+    const pending = await db.client.execute({
+      sql: "SELECT value_json FROM site_settings WHERE key = ?",
+      args: ["cache.pending_tags"],
+    });
+    const pendingTags = JSON.parse(String(pending.rows[0]?.["value_json"] ?? "[]")) as string[];
+    expect(pendingTags).toContain("public-profiles");
   });
 
   it("deactivates: anonymizes authors, demotes published works/chapters and clears RSS", async () => {
@@ -1621,13 +1628,18 @@ describe("identity.ts", () => {
     });
     const pendingTags = JSON.parse(String(pending.rows[0]?.["value_json"] ?? "[]")) as string[];
     expect(pendingTags).toEqual(
-      expect.arrayContaining(["work:target-work", "author:target-author", "home"]),
+      expect.arrayContaining([
+        "work:target-work",
+        "author:target-author",
+        "home",
+        "public-profiles",
+      ]),
     );
     expect(pendingTags).not.toContain("work:control-work");
     expect(pendingTags).not.toContain("author:control-author");
   });
 
-  it("updates roles, returns 404 for a missing target and has no domain self-guard", async () => {
+  it("updates roles, returns 404 for a missing target and prevents unauthorized self-suspension", async () => {
     const adminId = await seedAdminAccount();
     const targetId = await seedAccount({ username: "promoted", role: "member" });
     await createSession(db.client, targetId, NOW);
@@ -1647,6 +1659,12 @@ describe("identity.ts", () => {
     expect(String(promotedUser?.["role"])).toBe("curator");
     expect(String(promotedUser?.["status"])).toBe("active");
     expect(await countRows(db.client, "sessions", "user_id = ?", [targetId])).toBe(1);
+    const pending = await db.client.execute({
+      sql: "SELECT value_json FROM site_settings WHERE key = ?",
+      args: ["cache.pending_tags"],
+    });
+    const pendingTags = JSON.parse(String(pending.rows[0]?.["value_json"] ?? "[]")) as string[];
+    expect(pendingTags).not.toContain("public-profiles");
 
     const missing = requireFailure(
       await updateUserStatus(db.client, {
@@ -1659,8 +1677,7 @@ describe("identity.ts", () => {
     expect(missing.code).toBe("not_found");
     expect(missing.status).toBe(404);
 
-    // The route layer rejects self-suspension; the domain function does not.
-    const selfSuspended = requireOk(
+    const selfSuspended = requireFailure(
       await updateUserStatus(db.client, {
         targetUserId: targetId,
         status: "suspended",
@@ -1668,8 +1685,8 @@ describe("identity.ts", () => {
         now: at(SECOND_MS),
       }),
     );
-    expect(selfSuspended.status).toBe("suspended");
-    expect(await countRows(db.client, "sessions", "user_id = ?", [targetId])).toBe(0);
+    expect(selfSuspended.status).toBe(403);
+    expect(await countRows(db.client, "sessions", "user_id = ?", [targetId])).toBe(1);
   });
 });
 

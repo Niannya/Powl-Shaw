@@ -1,4 +1,6 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
+import { canPlanEvents } from "../auth/management.ts";
+import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import type { SessionActor } from "../auth/session";
 import { readingGateSql } from "../reading/permissions.ts";
 
@@ -49,15 +51,15 @@ export async function isWorkAuthor(
   const result = await client.execute({
     sql: `SELECT 1 AS ok FROM work_authors wa
             JOIN authors a ON a.id = wa.author_id
-           WHERE wa.work_id = ? AND a.claimed_by_user_id = ? LIMIT 1`,
-    args: [workId, userId],
+           WHERE wa.work_id = ? AND a.claimed_by_user_id = ? UNION ALL SELECT 1 FROM works WHERE id=? AND visibility='draft' AND draft_owner_user_id=? LIMIT 1`,
+    args: [workId, userId, workId, userId],
   });
   return result.rows.length > 0;
 }
 
 /**
  * 01 §4 R4 + 04 — workRef is the immutable slug, never the work id.
- * draft_only: author or staff. submitted_sealed: author or admin.
+ * draft_only: author or staff. submitted_sealed: author or unconflicted event staff.
  */
 export async function resolveWorkMedia(
   client: LibsqlClient,
@@ -79,14 +81,20 @@ export async function resolveWorkMedia(
   if (visibility === "draft" || visibility === "pending_review") {
     if (!isAuthor && !isAdmin) return DENY_NOT_FOUND;
   }
-  if (visibility === "submitted_sealed") {
-    if (!isAuthor && !isAdmin) return DENY_FORBIDDEN;
+  if (visibility === "submitted_sealed" && !isAuthor) {
+    if (
+      !actor ||
+      !(await canPlanEvents(client, actor.id)) ||
+      (await isAdminEngagedWithWork(client, workId, actor.id))
+    )
+      return DENY_FORBIDDEN;
   }
   if (visibility === "members_only" && actor === null) return DENY_FORBIDDEN;
 
   const asset = await findAsset(client, "work", workId, input.fileName);
   if (!asset) return DENY_NOT_FOUND;
-  if (asset.scope === "draft_only" && !isAuthor && !isAdmin) return DENY_FORBIDDEN;
+  if (asset.scope === "draft_only" && visibility !== "submitted_sealed" && !isAuthor && !isAdmin)
+    return DENY_FORBIDDEN;
   return allow(asset);
 }
 

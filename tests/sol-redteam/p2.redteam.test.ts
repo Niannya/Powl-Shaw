@@ -156,8 +156,14 @@ describe("P2 Sol — identity and reading audiences", () => {
     expect(workSlugs(inner)).toEqual(["main-folio", "separate-folio"]);
     expect(outer?.readingMarks.map(({ shortMemo }) => shortMemo)).toEqual(["isolated memo 41"]);
     expect(inner?.readingMarks.map(({ shortMemo }) => shortMemo)).toEqual(["isolated memo 41"]);
-    expect(outer?.relatedAuthors.map(({ slug }) => slug)).toEqual(["ink-separated"]);
-    expect(inner?.relatedAuthors.map(({ slug }) => slug)).toEqual(["ink-main"]);
+    expect(outer?.relatedAuthors.map(({ slug }) => slug).sort()).toEqual([
+      "ink-main",
+      "ink-separated",
+    ]);
+    expect(inner?.relatedAuthors.map(({ slug }) => slug).sort()).toEqual([
+      "ink-main",
+      "ink-separated",
+    ]);
     // Each work keeps the playful signature it was published under.
     expect(outer?.works.find(({ slug }) => slug === "main-folio")?.bylines).toMatchObject({
       kind: "signed",

@@ -2,7 +2,9 @@
  * P5.2 — `POST /api/reading/[slug]/enroll` (`07 §4 R3`).
  *
  * Idempotent: a second enrollment never resets progress, it only refreshes the
- * optional pen name and the spoiler switch.
+ * optional pen name and the spoiler switch. New enrollment is closed with
+ * `409 book_suspended` while the program is ordinarily suspended; existing
+ * readers keep enrolling/refreshing and keep their progress and spoiler gate.
  */
 import { enrollReadingBookInputSchema } from "@powlshaw/contracts";
 

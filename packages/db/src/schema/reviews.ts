@@ -27,6 +27,9 @@ export const reviews = sqliteTable(
     }),
     judgeId: text("judge_id").references(() => eventJudges.id, { onDelete: "set null" }),
     judgeDisplayName: text("judge_display_name").notNull().default(""),
+    asSelf: integer("as_self").notNull().default(0),
+    lastEditorId: text("last_editor_id").references(() => users.id, { onDelete: "set null" }),
+    editHistoryJson: text("edit_history_json").notNull().default("[]"),
     reviewerUserId: text("reviewer_user_id").references(() => users.id, { onDelete: "set null" }),
     bodyMarkdown: text("body_markdown").notNull(),
     bodyHtml: text("body_html").notNull(),
@@ -105,6 +108,7 @@ export const askboxItems = sqliteTable(
     targetEventId: text("target_event_id").references(() => events.id, { onDelete: "set null" }),
     targetAuthorId: text("target_author_id").references(() => authors.id, { onDelete: "set null" }),
     targetWorkId: text("target_work_id").references(() => works.id, { onDelete: "set null" }),
+    senderAuthorId: text("sender_author_id").references(() => authors.id, { onDelete: "set null" }),
     senderUserId: text("sender_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),

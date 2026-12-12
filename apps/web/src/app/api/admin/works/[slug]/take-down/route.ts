@@ -1,3 +1,4 @@
+import { hasGrant } from "../../../../../../server/auth/management";
 import { NextResponse } from "next/server";
 
 import { enforceNamedAction } from "../../../../../../server/auth/rate-limit";
@@ -38,7 +39,7 @@ export async function POST(
   if (actor === null) return respond({ error: "unauthorized" }, 401, null, null);
   if (isUlidLike(slug)) return respond({ error: "invalid_input" }, 400, token, sessionExpiresAt);
 
-  if (actor.role !== "admin") {
+  if (!(await hasGrant(handle.client, actor.id, "moderation"))) {
     return respond({ error: "forbidden" }, 403, token, sessionExpiresAt);
   }
   const limit = await enforceNamedAction(handle.client, "work_takedown", actor.id);

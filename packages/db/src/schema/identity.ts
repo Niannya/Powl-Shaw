@@ -1,24 +1,52 @@
 import { desc, sql } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import {
+  index,
+  type AnySQLiteColumn,
+  primaryKey,
+  integer,
+  sqliteTable,
+  text,
+  uniqueIndex,
+} from "drizzle-orm/sqlite-core";
 
 /** 03 §5.1 users */
-export const users = sqliteTable("users", {
-  id: text("id").primaryKey(),
-  username: text("username").notNull().unique(),
-  passwordHash: text("password_hash").notNull(),
-  role: text("role", { enum: ["member", "curator", "admin"] })
-    .notNull()
-    .default("member"),
-  status: text("status", { enum: ["active", "suspended", "deactivated"] })
-    .notNull()
-    .default("active"),
-  requirePreReview: integer("require_pre_review").notNull().default(0),
-  resetTokenHash: text("reset_token_hash"),
-  resetExpiresAt: text("reset_expires_at"),
-  inboxRssTokenHash: text("inbox_rss_token_hash").unique(),
-  isActive: integer("is_active").notNull().default(1),
-  createdAt: text("created_at").notNull(),
-});
+export const users = sqliteTable(
+  "users",
+  {
+    id: text("id").primaryKey(),
+    username: text("username").notNull().unique(),
+    passwordHash: text("password_hash").notNull(),
+    role: text("role", { enum: ["member", "curator", "admin"] })
+      .notNull()
+      .default("member"),
+    status: text("status", { enum: ["active", "suspended", "deactivated"] })
+      .notNull()
+      .default("active"),
+    requirePreReview: integer("require_pre_review").notNull().default(0),
+    resetTokenHash: text("reset_token_hash"),
+    resetExpiresAt: text("reset_expires_at"),
+    inboxRssTokenHash: text("inbox_rss_token_hash").unique(),
+    isActive: integer("is_active").notNull().default(1),
+    /** Public profile identity is independent of login credentials. */
+    publicProfileSlug: text("public_profile_slug"),
+    profileMergedSlugsJson: text("profile_merged_slugs_json").notNull().default("[]"),
+    profileNickname: text("profile_nickname").notNull().default(""),
+    profileSignature: text("profile_signature").notNull().default(""),
+    profileAvatarKey: text("profile_avatar_key"),
+    /** Nullable curated work-id list; NULL keeps the legacy public set. */
+    profileWorkIdsJson: text("profile_work_ids_json"),
+    profileVersion: integer("profile_version").notNull().default(0),
+    profileBioMarkdown: text("profile_bio_markdown").notNull().default(""),
+    profileHiddenAuthorIdsJson: text("profile_hidden_author_ids_json").notNull().default("[]"),
+    profileHiddenWorkIdsJson: text("profile_hidden_work_ids_json").notNull().default("[]"),
+    askboxAuthorId: text("askbox_author_id").references((): AnySQLiteColumn => authors.id, {
+      onDelete: "set null",
+    }),
+    defaultMarkPublic: integer("default_mark_public").notNull().default(0),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [uniqueIndex("idx_users_public_profile_slug").on(t.publicProfileSlug)],
+);
 
 /** 03 §5.2 sessions */
 export const sessions = sqliteTable(
@@ -106,7 +134,7 @@ export const penNameClaims = sqliteTable(
   },
   (t) => [
     uniqueIndex("uniq_pen_name_claims_pending")
-      .on(t.userId, t.authorId)
+      .on(t.userId, t.authorId, t.targetWorkIdsJson)
       .where(sql`${t.status} = 'pending'`),
     index("idx_pen_name_claims_author_status").on(t.authorId, t.status),
   ],
@@ -150,4 +178,19 @@ export const notifications = sqliteTable(
     index("idx_notifications_user_unread").on(t.recipientUserId, t.readAt, desc(t.createdAt)),
     index("idx_notifications_cleanup").on(t.readAt, t.createdAt),
   ],
+);
+
+export const userGrants = sqliteTable(
+  "user_grants",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    grantKey: text("grant_key", {
+      enum: ["events", "reading", "content", "members", "moderation"],
+    }).notNull(),
+    grantedById: text("granted_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.grantKey] })],
 );

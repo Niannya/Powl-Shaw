@@ -1,6 +1,8 @@
+import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { hashSessionToken } from "../auth/session";
 import { isWorkAuthor } from "../media/access";
+import { hasGrant, canPlanEvents } from "../auth/management.ts";
 import { readingGateSql } from "../reading/permissions.ts";
 import { FORBIDDEN_TARGET, LOGIN_FALLBACK } from "./internal-signature";
 
@@ -168,31 +170,31 @@ export async function resolveProxyActor(
 }
 
 async function gateDesk(
+  client: LibsqlClient,
   pathname: string,
   search: string,
   actor: ProxyActor | null,
 ): Promise<ProxyDecision | null> {
-  if (matchesPrefix(pathname, "/inbox")) {
+  if (matchesPrefix(pathname, "/inbox") || matchesPrefix(pathname, "/authors/me")) {
     if (!actor) return loginRedirect(pathname, search, false);
     return pass(actor, "inbox_member");
   }
   if (!matchesPrefix(pathname, "/desk")) return null;
   if (!actor) return loginRedirect(pathname, search, false);
   if (matchesPrefix(pathname, "/desk/admin") && actor.role !== "admin") {
-    const curatorAdminPages = ["/desk/admin/copy", "/desk/admin/bulletins"];
-    if (
-      actor.role === "curator" &&
-      curatorAdminPages.some((prefix) => matchesPrefix(pathname, prefix))
-    ) {
-      return pass(actor, "desk_member");
-    }
-    return forbidden("admin_role_required");
+    const canOpen = matchesPrefix(pathname, "/desk/admin/reading")
+      ? await hasGrant(client, actor.id, "reading")
+      : ["/desk/admin/copy", "/desk/admin/bulletins"].some((prefix) =>
+            matchesPrefix(pathname, prefix),
+          )
+        ? await hasGrant(client, actor.id, "content")
+        : /^\/desk\/admin\/?$/.test(pathname) &&
+          ((await hasGrant(client, actor.id, "members")) ||
+            (await hasGrant(client, actor.id, "moderation")));
+    return canOpen ? pass(actor, "desk_member") : forbidden("admin_role_required");
   }
-  if (
-    matchesPrefix(pathname, "/desk/curator") &&
-    actor.role !== "admin" &&
-    actor.role !== "curator"
-  ) {
+  if (matchesPrefix(pathname, "/desk/curator") && actor.role !== "admin") {
+    if (await canPlanEvents(client, actor.id)) return pass(actor, "desk_member");
     return forbidden("curator_role_required");
   }
   return pass(actor, "desk_member");
@@ -229,7 +231,11 @@ async function gateWorks(
   if (visibility === "submitted_sealed") {
     if (!actor) return forbidden("work_sealed_guest");
     if (await isWorkAuthor(client, workId, actor.id)) return pass(actor, "work_sealed_author");
-    if (actor.role === "admin") return pass(actor, "work_sealed_neutral_admin");
+    if (
+      (await canPlanEvents(client, actor.id)) &&
+      !(await isAdminEngagedWithWork(client, workId, actor.id))
+    )
+      return pass(actor, "work_sealed_neutral_admin");
     return forbidden("work_sealed_conflict");
   }
 
@@ -264,15 +270,26 @@ async function gateContentRoutes(
 ): Promise<ProxyDecision | null> {
   const segments = segmentsOf(pathname);
   const root = segments[0];
+  if (
+    (root === "events" || root === "powlshaw") &&
+    segments[1] === "current" &&
+    segments.length === 2
+  )
+    return pass(actor, "current_volume");
   if (root === "events" && segments.length === 2) {
-    const slug = segments[1]!;
+    const slug = decodePathSegment(segments[1]!);
     const result = await client.execute({
-      sql: "SELECT category, slug, edition_number FROM events WHERE slug = ? LIMIT 1",
+      sql: "SELECT category, slug, status, edition_number FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
       args: [slug],
     });
     const event = result.rows[0];
     if (!event) return deny(404, "event_not_found", { noindex: true });
     if (event["category"] === "powlshaw_main") {
+      if (event["status"] !== "archived") {
+        const params = new URLSearchParams(search);
+        params.set("e", slug);
+        return publicRedirect(`/powlshaw/current?${params}`, "main_event_redirect");
+      }
       const target =
         event["edition_number"] === null || event["edition_number"] === undefined
           ? String(event["slug"])
@@ -287,19 +304,13 @@ async function gateContentRoutes(
 
   if (root === "powlshaw" && segments.length === 2) {
     const edition = segments[1]!;
-    const result = /^\d+$/u.test(edition)
-      ? await client.execute({
-          sql: `SELECT 1 FROM events
-                 WHERE category = 'powlshaw_main' AND edition_number = ?
-                 LIMIT 1`,
-          args: [Number.parseInt(edition, 10)],
-        })
-      : await client.execute({
-          sql: `SELECT 1 FROM events
-                 WHERE category = 'powlshaw_main' AND slug = ?
-                 LIMIT 1`,
-          args: [decodePathSegment(edition)],
-        });
+    const numeric = /^\d+$/u.test(edition);
+    const result = await client.execute({
+      sql: `SELECT 1 FROM events
+             WHERE category = 'powlshaw_main' AND taken_down_at IS NULL
+               AND ${numeric ? "edition_number" : "slug"} = ? LIMIT 1`,
+      args: [numeric ? Number.parseInt(edition, 10) : decodePathSegment(edition)],
+    });
     return result.rows.length > 0
       ? pass(actor, "powlshaw_edition")
       : deny(404, "edition_not_found", { noindex: true });
@@ -307,7 +318,7 @@ async function gateContentRoutes(
 
   if (root === "reviews" && segments.length === 2) {
     const result = await client.execute({
-      sql: "SELECT 1 FROM events WHERE slug = ? LIMIT 1",
+      sql: "SELECT 1 FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
       args: [decodePathSegment(segments[1]!)],
     });
     return result.rows.length > 0
@@ -413,7 +424,7 @@ export async function evaluateGate(input: GateInput): Promise<ProxyDecision> {
 
   const clearCookies = invalidSession;
   try {
-    const desk = await gateDesk(pathname, search, actor);
+    const desk = await gateDesk(client, pathname, search, actor);
     if (desk) {
       if (desk.kind === "pass") desk.clearCookies = clearCookies;
       if (desk.kind === "redirect") desk.clearCookies = clearCookies;

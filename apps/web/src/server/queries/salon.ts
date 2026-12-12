@@ -36,6 +36,7 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
+import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { SessionActor } from "../auth/session.ts";
 import { getDatabase } from "../db/index.ts";
 import { readingGateSql } from "../reading/permissions.ts";
@@ -211,7 +212,7 @@ async function loadBlockedBookQuotePostIds(
                    ${readingGateSql("?")} AS can_read
               FROM reading_books b
               LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-             WHERE ${byId ? "b.id = ?" : "b.slug = ?"}
+             WHERE b.deleted_at IS NULL AND ${byId ? "b.id = ?" : "b.slug = ?"}
              LIMIT 1`,
       args: [item.ref.chapterIndex, viewer.id, byId ? item.ref.bookId : item.ref.bookSlug],
     });
@@ -260,11 +261,20 @@ function prepareProjection(
 function projectPostDto(
   projection: PreparedProjection,
   cards: readonly SalonWorkMicroCardDto[],
+  badge?: PublicAccountBadge,
 ): PublicSalonPostDto | null {
   const post = toPublicSalonPostDto(projection.row, projection.source, cards);
   if (post === null) return null;
-  if (!projection.legacyQuoteHidden) return post;
-  return { ...post, bodyHtml: null, quote: null };
+  const withBadge =
+    badge === undefined || projection.legacyQuoteHidden
+      ? post
+      : {
+          ...post,
+          displayName: projection.row.author_id === null ? badge.nickname : post.displayName,
+          publicProfile: badge,
+        };
+  if (!projection.legacyQuoteHidden) return withBadge;
+  return { ...withBadge, bodyHtml: null, quote: null };
 }
 
 function buildReplyItems(
@@ -272,15 +282,24 @@ function buildReplyItems(
   projection: PreparedProjection,
   replies: readonly ReplyWithFloor[],
   viewer: SessionActor | null,
+  badges?: ReadonlyMap<string, PublicAccountBadge>,
 ): SalonPostListItemDto["replies"] {
   const items: SalonPostListItemDto["replies"][number][] = [];
   for (const entry of replies) {
     const reply = toPublicSalonReplyDto(entry.reply, projection.row, projection.source);
     if (reply === null) continue;
+    const badge = badges?.get(entry.reply.id);
     items.push({
       floorNumber: entry.floorNumber,
       replyRef: entry.reply.id,
-      reply,
+      reply:
+        badge === undefined
+          ? reply
+          : {
+              ...reply,
+              displayName: entry.reply.author_id === null ? badge.nickname : reply.displayName,
+              publicProfile: badge,
+            },
       isOriginalPoster: entry.reply.user_id === postRow.user_id,
       postedOn: entry.reply.created_at.slice(0, 10),
       canDelete:
@@ -306,6 +325,7 @@ function buildListItem(
   replies: readonly ReplyWithFloor[],
   viewer: SessionActor | null,
   nowMs: number,
+  badges?: ReadonlyMap<string, PublicAccountBadge>,
 ): SalonPostListItemDto {
   return {
     postRef: row.id,
@@ -318,7 +338,7 @@ function buildListItem(
       viewer !== null &&
       (viewer.id === row.user_id || viewer.role === "admin"),
     hasAnthologyBundle: cards.length >= 3,
-    replies: buildReplyItems(row, projection, replies, viewer),
+    replies: buildReplyItems(row, projection, replies, viewer, badges),
   };
 }
 
@@ -432,6 +452,7 @@ interface BatchContext {
   readonly cardsByPost: Map<string, SalonWorkMicroCardDto[]>;
   readonly repliesByPost: Map<string, ReplyWithFloor[]>;
   readonly blockedBookQuotePostIds: Set<string>;
+  readonly badges: Map<string, PublicAccountBadge>;
 }
 
 async function loadBatchContext(
@@ -457,7 +478,22 @@ async function loadBatchContext(
     ),
     loadBlockedBookQuotePostIds(client, rows, viewer),
   ]);
-  return { sources, cardsByPost, repliesByPost, blockedBookQuotePostIds };
+  const badges = await loadPublicBadgesForRows(client, [
+    ...rows
+      .filter((row) => row.deleted_at === null)
+      .map((row) => ({
+        key: row.id,
+        userId: row.user_id,
+        authorId: row.author_id,
+        anonymous: row.source_work_id !== null && !sources.has(row.source_work_id),
+      })),
+    ...[...repliesByPost.values()].flat().map((entry) => ({
+      key: entry.reply.id,
+      userId: entry.reply.user_id,
+      authorId: entry.reply.author_id,
+    })),
+  ]);
+  return { sources, cardsByPost, repliesByPost, blockedBookQuotePostIds, badges };
 }
 
 /**
@@ -484,7 +520,7 @@ async function projectRows(
     );
     if (projection === null) continue;
     const cards = context.cardsByPost.get(row.id) ?? [];
-    const post = projectPostDto(projection, cards);
+    const post = projectPostDto(projection, cards, context.badges.get(row.id));
     if (post === null) continue;
     items.push(
       buildListItem(
@@ -495,6 +531,7 @@ async function projectRows(
         context.repliesByPost.get(row.id) ?? [],
         viewer,
         nowMs,
+        context.badges,
       ),
     );
   }
@@ -899,13 +936,29 @@ export async function loadSalonThreadDetailView(
   );
   if (projection === null) return null;
   const cards = cardsByPost.get(row.id) ?? [];
-  const post = projectPostDto(projection, cards);
-  if (post === null) return null;
-
   const replies = repliesByPost.get(row.id) ?? [];
+  const badges = await loadPublicBadgesForRows(client, [
+    ...(row.deleted_at === null
+      ? [
+          {
+            key: row.id,
+            userId: row.user_id,
+            authorId: row.author_id,
+            anonymous: row.source_work_id !== null && !sources.has(row.source_work_id),
+          },
+        ]
+      : []),
+    ...replies.map((entry) => ({
+      key: entry.reply.id,
+      userId: entry.reply.user_id,
+      authorId: entry.reply.author_id,
+    })),
+  ]);
+  const post = projectPostDto(projection, cards, badges.get(row.id));
+  if (post === null) return null;
   const publishedSlugSet = new Set(anthologyBundle.works.map((work) => work.slug));
   const anthologyCards = cards.filter((card) => publishedSlugSet.has(card.slug));
-  const item = buildListItem(row, projection, post, cards, replies, viewer, Date.now());
+  const item = buildListItem(row, projection, post, cards, replies, viewer, Date.now(), badges);
   return {
     item,
     singleWorkCard: cards.length === 1 ? (cards[0] ?? null) : null,
@@ -919,7 +972,12 @@ export async function loadSalonThreadDetailView(
 
 async function getSalonPortalViewCached(): Promise<SalonPortalViewDto> {
   "use cache";
-  tagCache(salonCacheTag.salon(), salonCacheTag.salon("notes"), salonCacheTag.salon("threads"));
+  tagCache(
+    salonCacheTag.salon(),
+    salonCacheTag.salon("notes"),
+    salonCacheTag.salon("threads"),
+    salonCacheTag.publicProfiles(),
+  );
   const handle = await getDatabase();
   return loadSalonPortalView(handle.client, null, new Date());
 }
@@ -934,7 +992,7 @@ export async function getSalonPortalView(viewer: SessionActor | null): Promise<S
 
 async function getSalonNotesViewCached(month: string | null): Promise<SalonNotesViewDto> {
   "use cache";
-  tagCache(salonCacheTag.salon(), salonCacheTag.salon("notes"));
+  tagCache(salonCacheTag.salon(), salonCacheTag.salon("notes"), salonCacheTag.publicProfiles());
   const handle = await getDatabase();
   return loadSalonNotesView(handle.client, null, { month }, new Date());
 }
@@ -952,7 +1010,7 @@ async function getSalonThreadsViewCached(
   sort: "activity" | "created",
 ): Promise<SalonThreadsViewDto> {
   "use cache";
-  tagCache(salonCacheTag.salon(), salonCacheTag.salon("threads"));
+  tagCache(salonCacheTag.salon(), salonCacheTag.salon("threads"), salonCacheTag.publicProfiles());
   const handle = await getDatabase();
   return loadSalonThreadsView(handle.client, null, { smartFilter, sort }, new Date());
 }

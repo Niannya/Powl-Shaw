@@ -72,6 +72,38 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     ]);
   });
 
+  it("keeps operational grant and intake records only in the full backup", () => {
+    const dump: DatabaseDump = {
+      formatVersion: 1,
+      capturedAt: now,
+      tables: [
+        {
+          name: "users",
+          rows: [{ id: "u", role: "member", management_grants_json: "private-grants" }],
+        },
+        { name: "events", rows: [{ slug: "edition", management_members_json: "private-editors" }] },
+        {
+          name: "event_submissions",
+          rows: [
+            {
+              work_id: "w",
+              intake_operator_user_id: "operator",
+              intake_idempotency_key: "mail-batch",
+              intake_content_hash: "mail-digest",
+            },
+          ],
+        },
+      ],
+    };
+    const archive = sanitizeSovereignDump(dump, "20261212");
+    expect(archive.tables.map((table) => table.rows)).toEqual([
+      [{ id: "u", role: "member" }],
+      [{ slug: "edition" }],
+      [{ work_id: "w" }],
+    ]);
+    expect(dump.tables[2]?.rows[0]?.["intake_operator_user_id"]).toBe("operator");
+  });
+
   describe("against a migrated database", () => {
     let handle: DatabaseHandle;
     let root: string;
@@ -107,9 +139,11 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       const dump = await dumpDatabase(handle.client);
       const archive = sanitizeSovereignDump(dump, "20261205");
       const names = archive.tables.map((table) => table.name);
-      expect(names).toHaveLength(TABLE_NAMES.length - 1);
+      expect(names).toHaveLength(TABLE_NAMES.length - 2);
       expect(names).not.toContain("sessions");
-      expect(new Set(names)).toEqual(new Set(TABLE_NAMES.filter((name) => name !== "sessions")));
+      expect(new Set(names)).toEqual(
+        new Set(TABLE_NAMES.filter((name) => name !== "sessions" && name !== "user_grants")),
+      );
 
       const users = archive.tables.find((table) => table.name === "users")?.rows ?? [];
       expect(users).toHaveLength(1);

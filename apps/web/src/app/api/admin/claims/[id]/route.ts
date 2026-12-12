@@ -1,3 +1,4 @@
+import { hasGrant } from "../../../../../server/auth/management";
 /**
  * 03 §4 R3 — admin-only pen-name claim review.
  *
@@ -29,7 +30,8 @@ export async function POST(
   const handle = await getDatabase();
   const { actor } = await authenticateRequest(handle.client, request);
   if (!actor) return privateJson({ error: "unauthorized" }, 401);
-  if (actor.role !== "admin") return privateJson({ error: "forbidden" }, 403);
+  if (!(await hasGrant(handle.client, actor.id, "members")))
+    return privateJson({ error: "forbidden" }, 403);
 
   let rawInput: unknown;
   try {

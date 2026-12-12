@@ -12,8 +12,8 @@ import type { DatabaseHandle, LibsqlClient } from "../packages/db/src/client";
 import { buildSegmentedColumns } from "../apps/web/src/lib/server/search-segmenter";
 import { rebuildReviewSearchDocument } from "../apps/web/src/server/search/documents";
 import { reindexPendingWorks, runEventsTick } from "../apps/web/src/server/events/cron";
-import { advanceEvent } from "../apps/web/src/server/events/state";
 import { withdrawWork } from "../apps/web/src/server/works/withdraw";
+import { setWorkDisclosure } from "../apps/web/src/server/works/disclosure";
 import {
   P2_NOW,
   createP2Database,
@@ -190,6 +190,7 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     const trackId = await seedTrack(client, { eventId });
     const authorId = await seedAuthor(client, { slug: "pen-review" });
     const workId = await seedWork(client, {
+      slug: "sealed-work",
       title: "封存作品",
       visibility: "submitted_sealed",
     });
@@ -209,11 +210,11 @@ describe("sealed reviews become real-title reviews at reveal", () => {
       judgeDisplayName: "评委甲",
       bodyMarkdown: "评议正文",
     });
-    return { eventId, workId, reviewId };
+    return { eventId, workId, reviewId, slug: "sealed-work" };
   }
 
   it("keeps the stage alias while sealed, then rebuilds the real title on release", async () => {
-    const { workId, reviewId } = await seedSealedEvent();
+    const { workId, reviewId, slug } = await seedSealedEvent();
     await rebuildReviewSearchDocument(client, reviewId, P2_NOW);
 
     const sealed = await readDocument("review", reviewId);
@@ -224,7 +225,18 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     });
 
     const tick = await runEventsTick(client, { now: new Date(P2_NOW) });
-    expect(tick.releasedSealedWorks).toBeGreaterThan(0);
+    expect(tick.releasedSealedWorks).toBe(0);
+    const admin = await seedUser(client, { role: "admin" });
+    expect(
+      await setWorkDisclosure(client, {
+        actorId: admin,
+        workSlug: slug,
+        action: "release_body",
+        expectedVersion: 1,
+        now: new Date(P2_NOW),
+      }),
+    ).toMatchObject({ ok: true });
+    await reindexPendingWorks(client, { now: new Date(P2_NOW) });
 
     const revealed = await readDocument("review", reviewId);
     expect(revealed).toMatchObject({
@@ -237,31 +249,35 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     expect(String(work?.["body_seg_tokens"]).length).toBeGreaterThan(0);
   });
 
-  it("rebuilds review docs again when credits are revealed (review -> talk)", async () => {
-    const { eventId, reviewId } = await seedSealedEvent();
-    await rebuildReviewSearchDocument(client, reviewId, P2_NOW);
-    await runEventsTick(client, { now: new Date(P2_NOW) });
+  it("rebuilds review docs again when the owner reveals the bylines", async () => {
+    const { eventId, reviewId, slug } = await seedSealedEvent();
+    const admin = await seedUser(client, { role: "admin" });
+    expect(
+      await setWorkDisclosure(client, {
+        actorId: admin,
+        workSlug: slug,
+        action: "release_body",
+        expectedVersion: 1,
+        now: new Date(P2_NOW),
+      }),
+    ).toMatchObject({ ok: true });
+    await reindexPendingWorks(client, { now: new Date(P2_NOW) });
 
-    // Simulate a document that drifted while the work was already published.
+    // Simulate a document that drifted after the work became public.
     await client.execute({
       sql: "UPDATE search_documents SET plain_excerpt_text = '漂移摘要' WHERE doc_type = 'review' AND entity_id = ?",
       args: [reviewId],
     });
-    const adminId = await seedUser(client, { role: "admin" });
-    const eventRow = await client.execute({
-      sql: "SELECT version, slug FROM events WHERE id = ?",
-      args: [eventId],
-    });
-    const version = Number(eventRow.rows[0]?.["version"] ?? 0);
-    const slug = String(eventRow.rows[0]?.["slug"] ?? "");
-    const result = await advanceEvent(client, {
-      actorId: adminId,
-      eventSlug: slug,
-      expectedVersion: version,
-      targetStatus: "talk",
-      now: new Date(P2_NOW),
-    });
-    expect(result.ok).toBe(true);
+    expect(
+      await setWorkDisclosure(client, {
+        actorId: admin,
+        workSlug: slug,
+        action: "reveal_bylines",
+        expectedVersion: 2,
+        now: new Date(P2_NOW),
+      }),
+    ).toMatchObject({ ok: true, action: "reveal_bylines" });
+
     const after = await readDocument("review", reviewId);
     expect(after?.["plain_excerpt_text"]).not.toBe("漂移摘要");
     const credits = await client.execute({

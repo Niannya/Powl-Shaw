@@ -36,6 +36,13 @@
       "when": 1796592106000,
       "tag": "0004_retire_book_originals",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1797115200000,
+      "tag": "0005_admin_rewrite",
+      "breakpoints": true
     }
   ]
 }

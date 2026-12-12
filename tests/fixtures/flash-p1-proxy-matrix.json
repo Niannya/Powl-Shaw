@@ -185,12 +185,13 @@
       }
     },
     {
-      "name": "sealed work engaged judge-admin allowed",
+      "name": "sealed work engaged judge-admin forbidden",
       "path": "/works/w-sealed",
       "actor": "judgeAdmin",
       "expect": {
-        "kind": "pass",
-        "private": true
+        "kind": "rewrite",
+        "status": 403,
+        "target": "/_forbidden"
       }
     },
     {

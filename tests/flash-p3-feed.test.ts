@@ -252,8 +252,11 @@ describe("salon feed", () => {
     });
     // `seedSalonPost` treats a null title as "use the default", so clear it explicitly.
     await client.execute("UPDATE salon_posts SET title = NULL WHERE id = 'post-note'");
+    const authorId=await seedAuthor(client,{slug:"salon-pen",claimedByUserId:user,displayName:"沈舟"});
+    await client.execute({sql:"UPDATE users SET profile_nickname='新昵称' WHERE id=?", args:[user]});
     await seedSalonPost(client, {
       id: "post-thread",
+      authorId,
       userId: user,
       displayName: "沈舟",
       channel: "threads",
@@ -288,7 +291,10 @@ describe("salon feed", () => {
   it("lists only public, non-deleted posts with notes anchors and thread permalinks", async () => {
     await seedSalonFeed();
     const xml = await loadSalonFeed(client, ORIGIN);
-    expect(xml).toContain("<title>破晓 · 沙龙</title>");
+    expect(xml).toContain("<title>破晓 · 展厅</title>");
+    expect(xml).toContain("<dc:creator>新昵称</dc:creator>");
+    expect(xml).toContain("<dc:creator>沈舟</dc:creator>");
+    expect(xml).not.toContain("<dc:creator>苏晚</dc:creator>");
     expect(occurrences(xml, "<item>")).toBe(2);
     // `08 §1` has no `/salon/notes/[id]` route: a notes item must land on the
     // notes-stream anchor (`#note-<postId>`), the same href `/search` hands out,
@@ -373,7 +379,12 @@ describe("author feed", () => {
     const xml = await loadAuthorFeed(client, ORIGIN, "su-wan");
     expect(xml).not.toBeNull();
     expect(xml ?? "").toContain("<title>苏晚 · 破晓</title>");
-    expect(xml ?? "").toContain("/authors/su-wan/feed.xml");
+    // One-homepage ruling (2026-12-12): `su-wan` is unclaimed, so it has no
+    // page and no account homepage. Its feed may not advertise a `/authors`
+    // address of any kind (self link included) and falls back to the site root.
+    expect(xml ?? "").not.toContain("/authors/");
+    expect(xml ?? "").not.toContain("atom:link");
+    expect(xml ?? "").toContain(`<link>${ORIGIN}/</link>`);
     expect(occurrences(xml ?? "", "<item>")).toBe(2);
     expect(xml ?? "").not.toContain("author-unrevealed");
     expect(xml ?? "").not.toContain("author-draft");
@@ -457,7 +468,7 @@ describe("sitemap opt-in rows", () => {
     expect(entryA?.lastModified).toEqual(new Date("2026-06-01T00:00:00.000Z"));
   });
 
-  it("adds only opt-in authors with created_at as lastModified", async () => {
+  it("indexes no pen name even when it opted into robots", async () => {
     await seedAuthor(client, {
       id: "author-sm",
       slug: "sitemap-author",
@@ -473,11 +484,14 @@ describe("sitemap opt-in rows", () => {
     });
     const entries = await loadSitemapEntries(client);
     const paths = entries.map((entry) => new URL(entry.url).pathname);
-    expect(paths).toContain("/authors/sitemap-author");
+    // One-homepage ruling (2026-12-12): a pen name is no longer an indexable
+    // address at all — `/authors/<pen>` only 307s to an account homepage or
+    // 404s. `sitemap-author` is unclaimed, so even with `allow_robots_index = 1`
+    // it would be a dead link and must stay out; so must every other pen.
+    expect(paths).not.toContain("/authors/sitemap-author");
     expect(paths).not.toContain("/authors/sitemap-hidden");
-    expect(
-      entries.find((entry) => entry.url.endsWith("/authors/sitemap-author"))?.lastModified,
-    ).toEqual(new Date("2026-05-01T00:00:00.000Z"));
+    expect(paths.filter((path) => path.startsWith("/authors/"))).toEqual([]);
+    expect(paths.filter((path) => path.startsWith("/people/"))).toEqual([]);
   });
 
   it("degrades to the static five only when the database cannot be opened", async () => {

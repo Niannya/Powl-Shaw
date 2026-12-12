@@ -2,37 +2,74 @@ import type { LibsqlClient } from "../db/index.ts";
 
 type Executor = Pick<LibsqlClient, "execute">;
 
-/**
- * The engaged-admin blind lock was removed by product decision: staff who
- * participated, judged, seconded or reviewed an event keep full editorial
- * access. These helpers remain as no-op compatibility shims for existing
- * callers and imports; they never open a query.
- */
+// Direct event and parent only. These are internal SQL fragments; IDs are bound below.
+// Normal, signed submissions never prevent planners from managing an event.
+// Eligibility only narrows access to surviving sealed or anonymous material.
+const LEGACY_PROTECTED = `(w.visibility = 'submitted_sealed' OR EXISTS (
+  SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
+))`;
+const EVENT_SCOPE = `SELECT e.id, e.parent_event_id FROM events e WHERE e.id = ? AND EXISTS (
+  SELECT 1 FROM event_submissions es JOIN works w ON w.id = es.work_id
+  WHERE es.event_id = e.id AND ${LEGACY_PROTECTED}
+)`;
+const WORK_SCOPE = `SELECT e.id, e.parent_event_id FROM event_submissions es
+                     JOIN events e ON e.id = es.event_id
+                     JOIN works w ON w.id = es.work_id
+                    WHERE es.work_id = ? AND ${LEGACY_PROTECTED}`;
+
+function engagedUsers(scope: typeof EVENT_SCOPE | typeof WORK_SCOPE): string {
+  return `WITH scope(event_id, parent_id) AS (${scope}), event_ids(id) AS (
+            SELECT event_id FROM scope UNION SELECT parent_id FROM scope WHERE parent_id IS NOT NULL
+          ), engaged(user_id) AS (
+            -- Alias-less event_judges rows (the review_seconds FK sentinel written
+            -- by reviewers/seconders) count on purpose: taking part is engagement.
+            SELECT ej.user_id FROM event_judges ej WHERE ej.event_id IN (SELECT id FROM event_ids)
+            UNION ALL
+            SELECT a.claimed_by_user_id FROM event_submissions es
+              JOIN work_authors wa ON wa.work_id = es.work_id
+              JOIN authors a ON a.id = wa.author_id
+             WHERE es.event_id IN (SELECT id FROM event_ids)
+               AND es.advancement_status <> 'withdrawn'
+            UNION ALL
+            SELECT r.reviewer_user_id FROM reviews r
+             WHERE r.event_id IN (SELECT id FROM event_ids) AND r.deleted_at IS NULL
+          )`;
+}
+
 export async function isAdminEngagedWithEvent(
-  _tx: Executor,
-  _eventId: string,
-  _userId: string,
+  tx: Executor,
+  eventId: string,
+  userId: string,
 ): Promise<boolean> {
-  void _tx;
-  void _eventId;
-  void _userId;
-  return false;
+  const result = await tx.execute({
+    sql: `${engagedUsers(EVENT_SCOPE)} SELECT 1 FROM engaged WHERE user_id = ? LIMIT 1`,
+    args: [eventId, userId],
+  });
+  return result.rows.length > 0;
 }
 
 export async function isAdminEngagedWithWork(
-  _tx: Executor,
-  _workId: string,
-  _userId: string,
+  tx: Executor,
+  workId: string,
+  userId: string,
 ): Promise<boolean> {
-  void _tx;
-  void _workId;
-  void _userId;
-  return false;
+  const result = await tx.execute({
+    sql: `${engagedUsers(WORK_SCOPE)} SELECT 1 FROM engaged WHERE user_id = ? LIMIT 1`,
+    args: [workId, userId],
+  });
+  return result.rows.length > 0;
 }
 
-/** Always true: a neutral trustee is no longer required before writing/reveal. */
-export async function hasNeutralTrustee(_tx: Executor, _eventId: string): Promise<boolean> {
-  void _tx;
-  void _eventId;
-  return true;
+export async function hasNeutralTrustee(tx: Executor, eventId: string): Promise<boolean> {
+  const result = await tx.execute({
+    sql: `${engagedUsers(EVENT_SCOPE)}
+          SELECT 1 FROM users u
+           WHERE (u.role = 'admin' OR EXISTS (
+             SELECT 1 FROM user_grants ug WHERE ug.user_id = u.id AND ug.grant_key = 'events'
+           )) AND u.status = 'active' AND u.is_active = 1
+             AND NOT EXISTS (SELECT 1 FROM engaged WHERE user_id = u.id)
+           LIMIT 1`,
+    args: [eventId],
+  });
+  return result.rows.length > 0;
 }

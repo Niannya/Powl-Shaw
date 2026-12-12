@@ -1,3 +1,4 @@
+import { canManageMember } from "../../../../../../server/auth/management";
 /**
  * POST /api/admin/users/[id]/status — admin role and lifecycle governance
  * (03 §4 R1).
@@ -32,7 +33,8 @@ export async function POST(
   const handle = await getDatabase();
   const auth = await authenticateRequest(handle.client, request);
   if (!auth.actor) return privateJson({ error: "unauthorized" }, 401);
-  if (auth.actor.role !== "admin") return privateJson({ error: "forbidden" }, 403);
+  if (!(await canManageMember(handle.client, auth.actor.id, (await context.params).id)))
+    return privateJson({ error: "forbidden" }, 403);
 
   const { id } = await context.params;
   let body: unknown;
@@ -48,6 +50,7 @@ export async function POST(
       : { userId: id };
   const parsed = adminUpdateUserStatusInputSchema.safeParse(merged);
   if (!parsed.success) return privateJson({ error: "invalid_input" }, 400);
+  if (parsed.data.role !== undefined) return privateJson({ error: "invalid_input" }, 400);
   if (parsed.data.userId === auth.actor.id && parsed.data.status !== "active") {
     return privateJson({ error: "cannot_modify_self" }, 400);
   }

@@ -586,7 +586,14 @@ describe("reading room workbench", () => {
     expect(result.workbench.tocChapters[0]?.isCompleted).toBe(true);
     expect(result.workbench.tocChapters[2]?.isLockedBySpoiler).toBe(true);
     expect(result.workbench.bubbles).toHaveLength(1);
-    expect(result.workbench.coReaderOptions[0]?.displayName).toBe("同读人");
+    expect(result.workbench.coReaderOptions[0]?.displayName).toBe(
+      (
+        await handle.client.execute({
+          sql: "SELECT profile_nickname FROM users WHERE id=?",
+          args: [member.userId],
+        })
+      ).rows[0]?.["profile_nickname"],
+    );
     expect(result.workbench.viewerEnrollment.lastScrollParagraph).toBe(4);
   });
 

@@ -202,7 +202,7 @@ describe("getReviewsIndexView", () => {
     const items = [...view.mainEvents, ...view.specialEvents];
     const item = items.find((entry) => entry.eventSlug === "review-event");
     expect(item).toBeDefined();
-    expect(item!.workCount).toBe(3);
+    expect(item!.workCount).toBe(2); // D77 excludes the sealed work from public totals.
     expect(item!.reviewCount).toBe(4);
     expect(item!.longReviewCount).toBe(1);
     expect(item!.href).toBe("/reviews/review-event");
@@ -244,7 +244,7 @@ describe("getReviewEventView", () => {
     ).toBe(true);
   });
 
-  it("folds bodies before the deadline for a member who has not submitted, and unfolds on request", async () => {
+  it("shows peer reviews before the deadline with or without a legacy reveal parameter", async () => {
     const f = await fixture();
     const folded = await getReviewEventView(f.db, {
       eventSlug: "review-event",
@@ -252,11 +252,11 @@ describe("getReviewEventView", () => {
       now: NOW,
     });
     expect(folded!.isBeforeReviewDeadline).toBe(true);
-    expect(folded!.workGroups[0]!.reviews).toHaveLength(0);
+    expect(folded!.workGroups[0]!.reviews.length).toBeGreaterThan(0);
     expect(folded!.matrixRows[0]!.cellsByReviewerKey).toBeDefined();
     for (const cell of Object.values(folded!.matrixRows[0]!.cellsByReviewerKey)) {
-      expect(cell.density).toBe("none");
-      expect(cell.excerpt85).toBe("");
+      expect(cell.density).not.toBe("none");
+      expect(cell.excerpt85).not.toBe("");
     }
     const unfolded = await getReviewEventView(f.db, {
       eventSlug: "review-event",

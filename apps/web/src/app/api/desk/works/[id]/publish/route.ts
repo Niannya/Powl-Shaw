@@ -99,7 +99,8 @@ export async function POST(
       ok: true,
       workId: outcome.workId,
       ...outcome.result,
-      cacheTags: [...outcome.cacheTags],
+      // Invalidation is internal. Do not return profile or hidden event identifiers.
+      cacheTags: outcome.cacheTags.filter((tag) => !tag.includes(":") || tag === "salon:folios"),
     },
     200,
     token,

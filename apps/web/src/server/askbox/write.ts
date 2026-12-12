@@ -1,3 +1,4 @@
+import { hasGrant } from "../auth/management";
 /**
  * P4 — 06 §5 askbox writes (D55 / I-06).
  *
@@ -84,7 +85,7 @@ async function loadActor(
   actorId: string,
 ): Promise<ActorRow | null> {
   const result = await tx.execute({
-    sql: "SELECT id, username, role, status, is_active FROM users WHERE id = ? LIMIT 1",
+    sql: "SELECT id,profile_nickname AS username, role, status, is_active FROM users WHERE id = ? LIMIT 1",
     args: [actorId],
   });
   const row = result.rows[0];
@@ -113,8 +114,11 @@ async function resolveTarget(
   if (input.scopeType === "author_room") {
     if (!input.targetAuthorSlug) return failure("invalid_input", 400);
     const result = await tx.execute({
-      sql: "SELECT id, slug, askbox_enabled, askbox_allow_anonymous FROM authors WHERE slug = ? LIMIT 1",
-      args: [input.targetAuthorSlug],
+      sql: `SELECT a.id,a.slug,a.askbox_enabled,a.askbox_allow_anonymous
+ FROM authors a LEFT JOIN users u ON u.id=a.claimed_by_user_id
+ WHERE (a.slug=? OR u.public_profile_slug=?) AND (u.id IS NULL OR (u.status='active' AND u.is_active=1))
+ ORDER BY (a.id=u.askbox_author_id) DESC,a.created_at,a.id LIMIT 1`,
+      args: [input.targetAuthorSlug, input.targetAuthorSlug],
     });
     const row = result.rows[0];
     if (!row) return failure("not_found", 404);
@@ -136,7 +140,7 @@ async function resolveTarget(
 
   if (!input.targetEventSlug) return failure("invalid_input", 400);
   const event = await tx.execute({
-    sql: "SELECT id, slug FROM events WHERE slug = ? LIMIT 1",
+    sql: "SELECT id, slug FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
     args: [input.targetEventSlug],
   });
   const eventRow = event.rows[0];
@@ -196,13 +200,15 @@ export async function submitAskboxQuestion(
     }
 
     let senderAuthorId: string | null = null;
+    let senderName = actor.username;
     if (input.senderAuthorSlug) {
       const author = await tx.execute({
-        sql: "SELECT id FROM authors WHERE slug = ? AND claimed_by_user_id = ? LIMIT 1",
+        sql: "SELECT id,display_name FROM authors WHERE slug = ? AND claimed_by_user_id = ? LIMIT 1",
         args: [input.senderAuthorSlug, actorId],
       });
       senderAuthorId = author.rows[0] ? s(author.rows[0]["id"]) : null;
       if (senderAuthorId === null) return failure("forbidden", 403);
+      senderName = s(author.rows[0]?.["display_name"]);
     }
 
     const target = await resolveTarget(tx, input);
@@ -239,10 +245,10 @@ export async function submitAskboxQuestion(
     await tx.execute({
       sql: `INSERT INTO askbox_items
               (id, scope_type, target_event_id, target_author_id, target_work_id,
-               sender_user_id, sender_display_name, is_anonymous, question_text,
+               sender_user_id,sender_author_id, sender_display_name, is_anonymous, question_text,
                answer_markdown, answer_html, answered_by_id, version, status,
                answered_at, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, 'pending_private', NULL, ?)`,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, 1, 'pending_private', NULL, ?)`,
       args: [
         itemRef,
         input.scopeType,
@@ -250,7 +256,8 @@ export async function submitAskboxQuestion(
         target.targetAuthorId,
         target.targetWorkId,
         actorId,
-        actor.username,
+        input.isAnonymous ? null : senderAuthorId,
+        input.isAnonymous ? null : senderName,
         input.isAnonymous ? 1 : 0,
         input.questionText,
         now.toISOString(),
@@ -295,7 +302,7 @@ async function loadAnswerTarget(
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
             LEFT JOIN authors a ON a.id = i.target_author_id
-           WHERE i.id = ? LIMIT 1`,
+           WHERE i.id = ? AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
     args: [itemRef],
   });
   const row = result.rows[0];
@@ -310,7 +317,7 @@ async function canAnswer(
   if (item.scope_type === "author_room") {
     return item.author_claimed_by === actor.id;
   }
-  if (actor.role === "admin" || actor.role === "curator") return true;
+  if (await hasGrant(tx, actor.id, "events")) return true;
   if (item.target_event_id !== null) {
     // Alias-less `event_judges` rows are the `review_seconds` FK sentinel
     // created when a member writes or seconds a review; they are not judges.

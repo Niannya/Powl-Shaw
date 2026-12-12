@@ -18,6 +18,7 @@ import { randomUUID } from "node:crypto";
 import type { WorkVisibility } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
+import { canEditManuscript } from "./manuscript-access.ts";
 
 export type WorksWriteStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503;
 
@@ -115,8 +116,10 @@ export async function isWorkOwner(
            WHERE wa.work_id = ?
              AND wa.role = 'owner'
              AND a.claimed_by_user_id = ?
+           UNION ALL SELECT 1 FROM works w
+            WHERE w.id = ? AND w.visibility = 'draft' AND w.draft_owner_user_id = ?
            LIMIT 1`,
-    args: [workId, actorId],
+    args: [workId, actorId, workId, actorId],
   });
   return result.rows.length > 0;
 }
@@ -204,7 +207,7 @@ export async function saveWorkDraft(
   if (!input.workId) return worksWriteFailure("invalid_input", 400);
   const work = await loadWorkDraftTarget(client, input.workId);
   if (!work) return worksWriteFailure("not_found", 404);
-  if (!(await isWorkOwner(client, work.id, input.actorId))) {
+  if (!(await canEditManuscript(client, work.id, input.actorId))) {
     return worksWriteFailure("forbidden", 403);
   }
   if (work.visibility === "submitted_sealed") {

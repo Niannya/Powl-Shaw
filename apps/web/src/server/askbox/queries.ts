@@ -7,6 +7,7 @@
  */
 import { toAskboxItemDto, type AskboxItemDto, type AskboxItemRow } from "@powlshaw/contracts";
 
+import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges";
 import type { LibsqlClient } from "../db/index.ts";
 
 /** Bind the recipient's author ID three times; use `i` for the askbox_items alias. */
@@ -18,7 +19,22 @@ export const VISIBLE_TO_ASKBOX_RECIPIENT = `(
   )
 ) AND NOT EXISTS (
   SELECT 1 FROM askbox_mutes m WHERE m.author_id = ? AND m.muted_user_id = i.sender_user_id
-)`;
+) AND (i.scope_type='author_room' OR EXISTS(SELECT 1 FROM events e WHERE e.id=i.target_event_id AND e.taken_down_at IS NULL))`;
+
+export async function loadAskboxBadges(
+  client: LibsqlClient,
+  rows: readonly Record<string, unknown>[],
+) {
+  return loadPublicBadgesForRows(
+    client,
+    rows.map((row) => ({
+      key: s(row["id"]),
+      userId: nullable(row["sender_user_id"]),
+      authorId: nullable(row["sender_author_id"]),
+      anonymous: n(row["is_anonymous"]) !== 0,
+    })),
+  );
+}
 
 function s(value: unknown): string {
   return typeof value === "string" ? value : String(value ?? "");
@@ -38,6 +54,7 @@ export interface AskboxInboxItem {
   readonly targetEventSlug: string | null;
   readonly targetWorkSlug: string | null;
   readonly senderDisplayName: string | null;
+  readonly publicProfile?: PublicAccountBadge;
   readonly isAnonymous: boolean;
   readonly questionText: string;
   readonly answerMarkdown: string | null;
@@ -92,25 +109,36 @@ export async function getAskboxInbox(
            LIMIT 200`,
     args: [author.id, author.id, author.id],
   });
-  const items: AskboxInboxItem[] = result.rows.map((row) => ({
-    itemRef: s(row["id"]),
-    scopeType: s(row["scope_type"]) as "event_talk" | "author_room",
-    targetEventSlug: nullable(row["event_slug"]),
-    targetWorkSlug: nullable(row["work_slug"]),
-    senderDisplayName: n(row["is_anonymous"]) === 1 ? null : nullable(row["sender_display_name"]),
-    isAnonymous: n(row["is_anonymous"]) === 1,
-    questionText: s(row["question_text"]),
-    answerMarkdown: nullable(row["answer_markdown"]),
-    answerHtml: nullable(row["answer_html"]),
-    status: s(row["status"]),
-    version: n(row["version"]),
-    createdAt: s(row["created_at"]),
-    answeredAt: nullable(row["answered_at"]),
-  }));
+  const badges = await loadAskboxBadges(client, result.rows);
+  const items: AskboxInboxItem[] = result.rows.map((row) => {
+    const badge = badges.get(s(row["id"]));
+    return {
+      itemRef: s(row["id"]),
+      scopeType: s(row["scope_type"]) as "event_talk" | "author_room",
+      targetEventSlug: nullable(row["event_slug"]),
+      targetWorkSlug: nullable(row["work_slug"]),
+      senderDisplayName:
+        n(row["is_anonymous"]) === 1
+          ? null
+          : badge && !row["sender_author_id"]
+            ? badge.nickname
+            : nullable(row["sender_display_name"]),
+      ...(badge ? { publicProfile: badge } : {}),
+      isAnonymous: n(row["is_anonymous"]) === 1,
+      questionText: s(row["question_text"]),
+      answerMarkdown: nullable(row["answer_markdown"]),
+      answerHtml: nullable(row["answer_html"]),
+      status: s(row["status"]),
+      version: n(row["version"]),
+      createdAt: s(row["created_at"]),
+      answeredAt: nullable(row["answered_at"]),
+    };
+  });
   return { ok: true, view: { authorSlug: author.slug, items } };
 }
 
 export interface AskboxPublicItem extends AskboxItemDto {
+  readonly publicProfile?: PublicAccountBadge;
   readonly itemRef: string;
   readonly answeredAt: string | null;
 }
@@ -150,6 +178,7 @@ export async function listAskboxPublicItems(
       options.limit ?? 50,
     ],
   });
+  const badges = await loadAskboxBadges(client, result.rows);
   const items: AskboxPublicItem[] = [];
   for (const row of result.rows) {
     const record = row as unknown as AskboxItemRow;
@@ -162,8 +191,15 @@ export async function listAskboxPublicItems(
     }
     const dto = toAskboxItemDto(record, work, options.audience);
     if (dto === null) continue;
+    const badge = badges.get(record.id);
     items.push({
       ...dto,
+      ...(badge
+        ? {
+            publicProfile: badge,
+            senderDisplayName: row["sender_author_id"] ? dto.senderDisplayName : badge.nickname,
+          }
+        : {}),
       itemRef: record.id,
       answeredAt: record.answered_at,
     });

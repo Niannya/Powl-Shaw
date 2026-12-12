@@ -33,7 +33,17 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
-import { loadEditionEventIds, loadEventCountsById } from "../events/queries.ts";
+import { canPlanEvents } from "../auth/management.ts";
+import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
+import { readEventLifecycle } from "../events/lifecycle.ts";
+import {
+  isEditionCompanionEvent,
+  isFriendshipEvent,
+  loadEditionCounts,
+  loadEditionEventIds,
+  loadEventCountsById,
+  selectEditionEntry,
+} from "../events/queries.ts";
 import { blindOrderKey, isBlindEvent } from "../works/adjacent.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 
@@ -106,36 +116,106 @@ function editionCode(row: EventRowLite): string {
   return `${edition}${round}`.trim();
 }
 
-/** Independent `/reviews` overview: both categories, counts, no viewer identity. */
+function editionOnlyCode(editionNumber: number): string {
+  return `第${NUMERALS[editionNumber - 1] ?? editionNumber}届`;
+}
+
+/**
+ * Independent `/reviews` overview: one row per edition volume for archived
+ * rounds, one row per event for current rounds.
+ *
+ * Archived competitive rounds (and their archived friendship companion) are
+ * read as one volume: the row carries the deduplicated work set and the visible
+ * review set of the whole volume, and only appears when that set is non-empty.
+ * A current round appears even with zero reviews so the current page can link
+ * to it; listing it here never grants review write permission. Independent
+ * specials keep their own row, and friendship events never become rows of their
+ * own (their pages stay reachable directly).
+ */
 export async function getReviewsIndexView(client: LibsqlClient): Promise<ReviewsIndexView> {
   const result = await client.execute({
-    sql: "SELECT * FROM events ORDER BY sort_order ASC, created_at ASC",
+    sql: "SELECT * FROM events WHERE taken_down_at IS NULL ORDER BY sort_order ASC, created_at ASC",
   });
   const rows = result.rows as unknown as EventRowLite[];
   const mainEvents: ReviewsIndexItem[] = [];
   const specialEvents: ReviewsIndexItem[] = [];
   const countsById = await loadEventCountsById(client);
+
+  const archivedCompanionsByEdition = new Map<number, EventRowLite[]>();
   for (const row of rows) {
-    // The archived friendship events live inside their edition's main volume as a
-    // track; their standalone pages stay reachable, but they are not catalog
-    // rows. This mirrors the event catalogue filter (`legacy-[2-7]-friendship`).
-    if (/^legacy-[2-7]-friendship$/.test(row.slug)) continue;
-    const counts = countsById.get(row.id);
-    if (!counts || counts.reviewCount === 0) continue;
-    const { workCount, reviewCount, longReviewCount } = counts;
-    const item: ReviewsIndexItem = {
-      eventSlug: row.slug,
-      eventTitle: row.title,
-      category: row.category,
-      editionNumber: row.edition_number,
-      displayCode: editionCode(row),
-      status: row.status,
-      workCount,
-      reviewCount,
-      longReviewCount,
-      href: `/reviews/${row.slug}`,
-    };
-    if (row.category === "powlshaw_main") mainEvents.push(item);
+    if (row.status !== "archived" || row.edition_number === null) continue;
+    if (!isEditionCompanionEvent(row)) continue;
+    const bucket = archivedCompanionsByEdition.get(row.edition_number) ?? [];
+    bucket.push(row);
+    archivedCompanionsByEdition.set(row.edition_number, bucket);
+  }
+
+  const consumed = new Set<string>();
+  for (const row of rows) {
+    if (row.status === "archived" && isFriendshipEvent(row)) continue;
+    let item: ReviewsIndexItem;
+
+    if (
+      row.category === "powlshaw_main" &&
+      row.status === "archived" &&
+      row.edition_number !== null
+    ) {
+      if (consumed.has(`edition:${row.edition_number}`)) continue;
+      consumed.add(`edition:${row.edition_number}`);
+      const companions = archivedCompanionsByEdition.get(row.edition_number) ?? [row];
+      for (const companion of companions) consumed.add(companion.id);
+      const canonical = selectEditionEntry(
+        companions.map((companion) => ({
+          row: companion,
+          id: companion.id,
+          slug: companion.slug,
+          editionNumber: companion.edition_number,
+          category: companion.category,
+          workCount: countsById.get(companion.id)?.workCount ?? 0,
+          createdAt: companion.created_at,
+        })),
+        row.edition_number,
+      );
+      const editionRow = canonical?.row ?? row;
+      const counts = await loadEditionCounts(
+        client,
+        companions.map((companion) => companion.id),
+      );
+      if (counts.reviewCount === 0) continue;
+      item = {
+        eventSlug: editionRow.slug,
+        eventTitle: editionRow.title,
+        category: editionRow.category,
+        editionNumber: editionRow.edition_number,
+        displayCode: editionOnlyCode(row.edition_number),
+        status: editionRow.status,
+        workCount: counts.workCount,
+        reviewCount: counts.reviewCount,
+        longReviewCount: counts.longReviewCount,
+        href: `/reviews/${editionRow.slug}`,
+      };
+    } else {
+      if (consumed.has(row.id)) continue;
+      const counts = countsById.get(row.id);
+      if (!counts) continue;
+      // Archived sources stay out of the catalogue until they have a visible
+      // review; current rounds stay linkable while the stage is still empty.
+      if (row.status === "archived" && counts.reviewCount === 0) continue;
+      item = {
+        eventSlug: row.slug,
+        eventTitle: row.title,
+        category: row.category,
+        editionNumber: row.edition_number,
+        displayCode: editionCode(row),
+        status: row.status,
+        workCount: counts.workCount,
+        reviewCount: counts.reviewCount,
+        longReviewCount: counts.longReviewCount,
+        href: `/reviews/${row.slug}`,
+      };
+    }
+
+    if (item.category === "powlshaw_main") mainEvents.push(item);
     else specialEvents.push(item);
   }
   return { mainEvents, specialEvents };
@@ -152,6 +232,9 @@ interface TrackRow {
 interface ReviewJoinRow {
   readonly id: string;
   readonly event_id: string;
+  readonly version: number;
+  readonly as_self: number;
+  readonly self_account: string | null;
   readonly judge_id: string | null;
   readonly judge_display_name: string;
   readonly body_markdown: string;
@@ -169,6 +252,8 @@ interface ReviewJoinRow {
   readonly judge_author_id: string | null;
   readonly judge_author_slug: string | null;
   readonly judge_author_name: string | null;
+  readonly judge_author_link_visibility: string | null;
+  readonly judge_author_claimed_by_user_id: string | null;
 }
 
 const ELIGIBLE_REVIEW_PREDICATE_SQL = `
@@ -190,14 +275,19 @@ async function loadReviewRows(
   eventIds: readonly string[],
 ): Promise<ReviewJoinRow[]> {
   const result = await client.execute({
-    sql: `SELECT r.id, r.event_id, r.judge_id, r.judge_display_name,
+    sql: `SELECT r.id, r.event_id, r.judge_id,r.version,r.as_self,
+                 CASE WHEN r.as_self=1 THEN r.reviewer_user_id END AS self_account,
+                 COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name,
                  r.body_markdown, r.body_html, r.pass_vote, r.is_long_review, r.created_at,
                  r.track_id, et.slug AS track_slug, r.submission_id,
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.visibility AS work_visibility,
                  ej.author_id AS judge_author_id,
-                 a.slug AS judge_author_slug, a.display_name AS judge_author_name
+                 a.slug AS judge_author_slug, a.display_name AS judge_author_name,
+                 a.link_visibility AS judge_author_link_visibility,
+                 a.claimed_by_user_id AS judge_author_claimed_by_user_id
             FROM reviews r
+            LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.is_active=1 AND u.status='active'
             JOIN event_tracks et ON et.id = r.track_id
             LEFT JOIN event_submissions es ON es.id = r.submission_id
             LEFT JOIN works w ON w.id = es.work_id
@@ -231,10 +321,11 @@ async function loadCitationRows(
   const result = await client.execute({
     sql: `SELECT c.id, c.from_review_id, c.to_review_id, c.quoted_excerpt,
                  c.quote_prefix, c.quote_suffix, c.target_paragraph_index,
-                 r.judge_display_name AS from_judge_display_name,
+                 COALESCE(u.profile_nickname,r.judge_display_name) AS from_judge_display_name,
                  w.slug AS from_work_slug, w.title AS from_work_title
             FROM review_citations c
             JOIN reviews r ON r.id = c.from_review_id
+            LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.is_active=1 AND u.status='active'
             JOIN event_tracks et ON et.id = r.track_id
             LEFT JOIN event_submissions es ON es.id = r.submission_id
             LEFT JOIN works w ON w.id = es.work_id
@@ -277,6 +368,7 @@ async function loadPostscriptRows(
                  p.is_work_author, p.content_text, p.created_at
             FROM review_postscripts p
             JOIN reviews r ON r.id = p.review_id
+            LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.is_active=1 AND u.status='active'
             JOIN event_tracks et ON et.id = r.track_id
             LEFT JOIN event_submissions es ON es.id = r.submission_id
             LEFT JOIN works w ON w.id = es.work_id
@@ -320,8 +412,7 @@ function excerptFor(bodyMarkdown: string): string {
   return extractReviewExcerpt(extractVisibleText(bodyMarkdown, "count"));
 }
 
-function cellFor(row: ReviewJoinRow, folded: boolean, excerpt: string): ReviewMatrixCellDto {
-  if (folded) return { reviewRef: row.id, density: "none", passVote: null, excerpt85: "" };
+function cellFor(row: ReviewJoinRow, excerpt: string): ReviewMatrixCellDto {
   return {
     reviewRef: row.id,
     density: row.is_long_review === 1 ? "long" : "short",
@@ -345,13 +436,12 @@ interface ViewerContext {
   readonly mySelfWorkSlugs: readonly string[];
   readonly mySecondedReviewRefs: readonly string[];
   readonly myEditableReviewRefs: readonly string[];
-  readonly isEventJudge: boolean;
 }
 
 async function loadViewerContext(
   client: LibsqlClient,
   eventIds: readonly string[],
-  eventStatus: EventStatus,
+  reviewOpen: boolean,
   actorId: string | undefined,
 ): Promise<ViewerContext | null> {
   if (actorId === undefined) return null;
@@ -375,32 +465,20 @@ async function loadViewerContext(
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND rs.judge_id = ?`,
     args: [...eventIds, actorId],
   });
+  const staff = await canPlanEvents(client, actorId);
   const editable = await client.execute({
     sql: `SELECT id FROM reviews
            WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
-             AND reviewer_user_id = ? AND deleted_at IS NULL`,
-    args: [...eventIds, actorId],
-  });
-  // Only an alias-bearing judge row is a real judge. `loadBoundJudgeId` in
-  // `write.ts` materialises an empty-alias row as the `review_seconds` FK
-  // sentinel when any member writes with time-on-task or seconds a review;
-  // counting those rows here would let a member bypass the sealed fold.
-  const judge = await client.execute({
-    sql: `SELECT 1 FROM event_judges
-           WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
-             AND user_id = ? AND judge_persona_alias IS NOT NULL
-             AND judge_persona_alias <> ''
-           LIMIT 1`,
-    args: [...eventIds, actorId],
+             AND (?=1 OR (reviewer_user_id = ? AND ?=1)) AND deleted_at IS NULL`,
+    args: [...eventIds, staff ? 1 : 0, actorId, reviewOpen ? 1 : 0],
   });
   const slugs = submitted.rows.map((row) => s(row["slug"]));
   return {
-    canWriteReview: eventStatus === "review",
+    canWriteReview: reviewOpen || staff,
     submittedWorkSlugs: slugs,
     mySelfWorkSlugs: slugs,
     mySecondedReviewRefs: seconded.rows.map((row) => s(row["review_id"])),
     myEditableReviewRefs: editable.rows.map((row) => s(row["id"])),
-    isEventJudge: judge.rows.length > 0,
   };
 }
 
@@ -431,6 +509,7 @@ export async function getReviewEventView(
 ): Promise<ReviewEventViewDto | null> {
   const eventRow = await loadEvent(client, options.eventSlug);
   if (eventRow === null) return null;
+  if ((eventRow as { taken_down_at?: string | null }).taken_down_at != null) return null;
   const event = toEventDto(eventRow as never);
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
@@ -453,8 +532,22 @@ export async function getReviewEventView(
   const tracks = [...tracksBySlug.values()];
   if (tracks.length === 0) return emptyView(event);
 
-  const viewer = await loadViewerContext(client, scopedEventIds, eventRow.status, options.actorId);
+  const lifecycle = readEventLifecycle(eventRow as never);
+  const viewer = await loadViewerContext(
+    client,
+    scopedEventIds,
+    lifecycle.reviewOpen,
+    options.actorId,
+  );
   const reviews = await loadReviewRows(client, scopedEventIds);
+  const judgeBadges = await loadPublicBadgesForRows(
+    client,
+    reviews.map((row) => ({
+      key: row.id,
+      userId: row.self_account,
+      authorId: row.as_self === 1 ? null : row.judge_author_id,
+    })),
+  );
   const citations = await loadCitationRows(client, scopedEventIds);
   const postscripts = await loadPostscriptRows(client, scopedEventIds);
   const seconds = await loadSecondRows(client, scopedEventIds);
@@ -557,28 +650,6 @@ export async function getReviewEventView(
 
   const reviewsByWork = new Map<string, ReviewJoinRow[]>();
   const teaRoomReviews: ReviewEntryViewDto[] = [];
-  // 06 §3.1 / D71 anti-conformity: before the review deadline a member who has
-  // not written any review for this edition must not read peer bodies, including
-  // submission-less entries that have no work scope to check. The fold is decided
-  // per row by the *source* event, not by the page event: a volume that carries a
-  // friendship round must not fold that round's tea-room bodies (it is a
-  // non-competitive special event), while the competitive round keeps folding.
-  const foldPrecondition =
-    isBeforeReviewDeadline &&
-    options.revealFolded !== true &&
-    viewer !== null &&
-    !viewer.isEventJudge &&
-    viewer.myEditableReviewRefs.length === 0;
-  const mainRoundEventIds = new Set<string>();
-  if (foldPrecondition) {
-    const competitive = await client.execute({
-      sql: `SELECT id FROM events
-             WHERE id IN (${sqlPlaceholders(scopedEventIds.length)})
-               AND category = 'powlshaw_main'`,
-      args: scopedEventIds,
-    });
-    for (const row of competitive.rows) mainRoundEventIds.add(s(row["id"]));
-  }
   const reviewerTrailMap = new Map<
     string,
     { judgeDisplayName: string; authorLink: PublicAuthorLinkDto | null; reviewCount: number }
@@ -588,8 +659,7 @@ export async function getReviewEventView(
   for (const row of reviews) {
     if (row.submission_id === null) {
       if (row.track_slug !== activeTrack.slug) continue;
-      if (mainRoundEventIds.has(row.event_id)) continue;
-      const entry = buildEntry(row, [], [], []);
+      const entry = buildEntry(row, [], [], [], [], viewer, judgeBadges);
       if (entry !== null) teaRoomReviews.push(entry);
       continue;
     }
@@ -647,16 +717,10 @@ export async function getReviewEventView(
     if (!scopeReadable(work.visibility, workRevealed)) continue;
     index += 1;
     const workReviewRows = reviewsByWork.get(work.id) ?? [];
-    const folded =
-      isBeforeReviewDeadline &&
-      options.revealFolded !== true &&
-      viewer !== null &&
-      !viewer.isEventJudge &&
-      !viewer.submittedWorkSlugs.includes(work.slug);
     const cells: Record<string, ReviewMatrixCellDto> = {};
     for (const reviewRow of workReviewRows) {
       const trail = trailKeyFor(reviewRow, activeTrack.slug);
-      cells[trail] ??= cellFor(reviewRow, folded, excerptFor(reviewRow.body_markdown));
+      cells[trail] ??= cellFor(reviewRow, excerptFor(reviewRow.body_markdown));
     }
     const voteSummary = { passCount: 0, failCount: 0, abstainCount: 0 };
     for (const cell of Object.values(cells)) {
@@ -691,7 +755,6 @@ export async function getReviewEventView(
           sampleExcerpt: current?.sampleExcerpt ?? citation.quoted_excerpt,
         });
       }
-      if (folded) continue;
       const entry = buildEntry(
         reviewRow,
         citationBySource.get(reviewRow.id) ?? [],
@@ -699,6 +762,7 @@ export async function getReviewEventView(
         postscriptByReview.get(reviewRow.id) ?? [],
         secondByReview.get(reviewRow.id) ?? [],
         viewer,
+        judgeBadges,
       );
       if (entry !== null) entries.push(entry);
     }
@@ -769,6 +833,7 @@ export async function getReviewEventView(
 function trailKeyFor(row: ReviewJoinRow, trackSlug: string): string {
   // A bound judge is stable per event; a free alias is per review so two pen
   // names owned by the same account can never be linked publicly.
+  if (row.self_account) return opaqueTrail(trackSlug + ":public:" + row.self_account);
   return row.judge_id === null ? `review:${row.id}` : opaqueTrail(`${trackSlug}:${row.judge_id}`);
 }
 
@@ -779,6 +844,7 @@ function buildEntry(
   postscripts: readonly PostscriptRow[],
   seconds: readonly SecondRow[] = [],
   viewer?: ViewerContext | null,
+  badges?: ReadonlyMap<string, PublicAccountBadge>,
 ): ReviewEntryViewDto | null {
   const plain = extractVisibleText(row.body_markdown, "count");
   const outgoingDtos: {
@@ -829,14 +895,19 @@ function buildEntry(
   const secondDtos: ReviewSecondDto[] = seconds.map((second) => ({
     judgeDisplayName: second.alias === null || second.alias === "" ? "匿名附议者" : second.alias,
   }));
+  const publicProfile = badges?.get(row.id) ?? null;
   return {
     reviewRef: row.id,
-    reviewerTrailKey:
-      row.judge_id === null ? `review:${row.id}` : opaqueTrail(`${row.track_slug}:${row.judge_id}`),
+    ...(row.as_self === 1 ? { asSelf: true } : {}),
+    ...(viewer?.myEditableReviewRefs.includes(row.id)
+      ? { editSource: { version: row.version, markdown: row.body_markdown } }
+      : {}),
+    reviewerTrailKey: trailKeyFor(row, row.track_slug),
     judgeDisplayName: row.judge_display_name,
     isBoundJudge: row.judge_id !== null,
-    judgeAuthorLink:
-      row.judge_author_slug === null
+    judgeAuthorLink: publicProfile
+      ? { slug: publicProfile.slug, displayName: row.judge_display_name }
+      : row.judge_author_slug === null
         ? null
         : { slug: row.judge_author_slug, displayName: row.judge_author_name ?? "" },
     publishedDateLabel: row.created_at.slice(0, 10),
@@ -852,5 +923,6 @@ function buildEntry(
     seconds: secondDtos,
     postscripts: postscriptDtos,
     archivedRemovedReviews: [],
+    ...(publicProfile === null ? {} : { publicProfile }),
   };
 }

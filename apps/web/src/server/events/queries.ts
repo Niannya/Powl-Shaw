@@ -42,7 +42,7 @@ export async function loadEventRowBySlug(
   slug: string,
 ): Promise<EventRow | null> {
   const result = await client.execute({
-    sql: "SELECT * FROM events WHERE slug = ? LIMIT 1",
+    sql: "SELECT * FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
     args: [slug],
   });
   return (result.rows[0] as unknown as EventRow | undefined) ?? null;
@@ -53,7 +53,7 @@ export async function getEventDto(client: LibsqlClient, slug: string): Promise<E
   return row === null ? null : toEventDto(row);
 }
 
-interface EventCounts {
+export interface EventCounts {
   readonly workCount: number;
   readonly reviewCount: number;
   readonly longReviewCount: number;
@@ -69,13 +69,14 @@ export async function loadEventCountsById(
               WHEN json_valid(capabilities_config_json) THEN COALESCE(
                 json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
               ) ELSE 0 END AS is_protected
-              FROM events ${eventId === undefined ? "" : "WHERE id = ?"}
+              FROM events WHERE taken_down_at IS NULL ${eventId === undefined ? "" : "AND id = ?"}
           ), work_counts AS (
             SELECT es.event_id, COUNT(*) AS works
               FROM event_submissions es
               JOIN scope s ON s.id = es.event_id
               JOIN works w ON w.id = es.work_id
              WHERE es.advancement_status <> 'withdrawn'
+               AND w.visibility IN ('published', 'members_only')
                AND (s.is_protected = 0 OR w.visibility = 'published')
              GROUP BY es.event_id
           ), review_counts AS (
@@ -108,6 +109,60 @@ export async function loadEventCountsById(
   );
 }
 
+/**
+ * Counts for one edition volume. Unlike summing `loadEventCountsById`, a work
+ * that advances through several rounds of the same edition is counted once,
+ * matching the reader's deduplicated volume view. Reviews keep the per-source
+ * visibility rules: withdrawn submissions, unpublished works and works with any
+ * unrevealed author are excluded.
+ */
+export async function loadEditionCounts(
+  client: LibsqlClient,
+  eventIds: readonly string[],
+): Promise<EventCounts> {
+  if (eventIds.length === 0) {
+    return { workCount: 0, reviewCount: 0, longReviewCount: 0 };
+  }
+  const placeholders = eventIds.map(() => "?").join(", ");
+  const result = await client.execute({
+    sql: `WITH scope AS (
+            SELECT id, blind_release_mode = 'at_deadline' OR CASE
+              WHEN json_valid(capabilities_config_json) THEN COALESCE(
+                json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
+              ) ELSE 0 END AS is_protected
+              FROM events WHERE id IN (${placeholders}) AND taken_down_at IS NULL
+          ), work_counts AS (
+            SELECT COUNT(DISTINCT es.work_id) AS works
+              FROM event_submissions es
+              JOIN scope s ON s.id = es.event_id
+              JOIN works w ON w.id = es.work_id
+             WHERE es.advancement_status <> 'withdrawn'
+               AND w.visibility IN ('published', 'members_only')
+               AND (s.is_protected = 0 OR w.visibility = 'published')
+          ), review_counts AS (
+            SELECT COUNT(*) AS reviews, COALESCE(SUM(r.is_long_review = 1), 0) AS long_reviews
+              FROM reviews r
+              JOIN scope s ON s.id = r.event_id
+              LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
+              LEFT JOIN works w ON w.id = es.work_id
+             WHERE r.deleted_at IS NULL AND (r.submission_id IS NULL OR (
+               es.advancement_status <> 'withdrawn' AND w.visibility = 'published' AND NOT EXISTS (
+                 SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
+               )
+             ))
+          )
+          SELECT w.works, r.reviews, r.long_reviews
+            FROM work_counts w CROSS JOIN review_counts r`,
+    args: [...eventIds],
+  });
+  const row = result.rows[0];
+  return {
+    workCount: Number(row?.["works"] ?? 0),
+    reviewCount: Number(row?.["reviews"] ?? 0),
+    longReviewCount: Number(row?.["long_reviews"] ?? 0),
+  };
+}
+
 export interface ReviewsIndexItem {
   readonly eventSlug: string;
   readonly eventTitle: string;
@@ -121,6 +176,7 @@ export interface ReviewsIndexItem {
 }
 
 export interface ReviewsIndexView {
+  readonly currentEvents: readonly ReviewsIndexItem[];
   readonly mainEvents: readonly ReviewsIndexItem[];
   readonly specialEvents: readonly ReviewsIndexItem[];
 }
@@ -136,23 +192,31 @@ export function isMainEditionSlug(slug: string): boolean {
 }
 
 /**
- * Whether an event belongs to its edition's volume closure. The volume is the
- * competitive main round plus the rounds that are read as part of it: the
- * archived friendship (友谊赛) round and the off-site (外场) round. Winter/summer
- * specials, crisis contracts and exchange-writing activities share
- * `edition_number` but are independent volumes and must never be folded in.
- *
- * Keep every SQL mirror of this predicate in sync with these rules (see
- * `countSubmissions` in `./state.ts`).
+ * Whether an event is a friendship (友谊赛/外场) companion of its edition.
+ * Friendship events keep their own standalone pages and are read as part of the
+ * archived volume, but they are not competitive rounds and never become their
+ * own catalogue row.
+ */
+export function isFriendshipEvent(event: {
+  readonly slug: string;
+  readonly category: string;
+}): boolean {
+  return event.category !== "powlshaw_main" && event.slug.endsWith("-friendship");
+}
+
+/**
+ * Only archived competitive rounds and archived friendship companions belong
+ * to a closed edition, even if an ongoing event shares the edition number.
  */
 export function isEditionCompanionEvent(event: {
   readonly slug: string;
-  readonly title: string;
   readonly category: string;
+  readonly status: string;
+  readonly edition_number: number | null;
 }): boolean {
-  if (event.category === "powlshaw_main") return true;
-  if (event.slug.endsWith("-friendship")) return true;
-  return event.title.includes("友谊赛") || event.title.includes("外场");
+  if (event.edition_number === null || event.status !== "archived") return false;
+  if (isFriendshipEvent(event)) return true;
+  return event.category === "powlshaw_main" && event.status === "archived";
 }
 
 export interface EditionSelectorRow {
@@ -161,6 +225,8 @@ export interface EditionSelectorRow {
   readonly editionNumber: number | null;
   readonly workCount: number;
   readonly createdAt: string;
+  /** Preference hint: a main round always wins over its friendship companion. */
+  readonly category?: string;
 }
 
 /**
@@ -184,6 +250,7 @@ export function selectEditionEntry<T extends EditionSelectorRow>(
   const pool = withWorks.length > 0 ? withWorks : candidates;
   return [...pool].sort(
     (a, b) =>
+      Number(b.category === "powlshaw_main") - Number(a.category === "powlshaw_main") ||
       b.workCount - a.workCount ||
       b.createdAt.localeCompare(a.createdAt) ||
       a.slug.localeCompare(b.slug) ||
@@ -193,24 +260,26 @@ export function selectEditionEntry<T extends EditionSelectorRow>(
 
 export async function loadEditionEventIds(
   client: LibsqlClient,
-  event: Pick<EventRow, "id" | "slug" | "edition_number">,
+  event: Pick<EventRow, "id" | "slug" | "category" | "status" | "edition_number">,
 ): Promise<string[]> {
-  if (!isMainEditionSlug(event.slug) || event.edition_number === null) return [event.id];
-  // The edition closure is not "every event with this edition_number": winter and
-  // summer specials, crisis contracts and exchange-writing rounds reuse the
-  // number without belonging to the competitive volume. `isEditionCompanionEvent`
-  // is the single place that decides membership; each source event's own
-  // visibility is still enforced by the callers.
+  // A friendship page is a standalone legacy surface: old bookmarks and links
+  // keep their own event. A main round (or a child round) still aggregates the
+  // whole closed volume, friendship included.
+  if (isFriendshipEvent(event)) return [event.id];
+  if (!isEditionCompanionEvent(event)) return [event.id];
   const result = await client.execute({
-    sql: "SELECT id, slug, title, category FROM events WHERE edition_number = ? ORDER BY id ASC",
+    sql: `SELECT id, slug, category, status, edition_number
+            FROM events WHERE edition_number = ? AND taken_down_at IS NULL
+           ORDER BY id ASC`,
     args: [event.edition_number],
   });
   const ids: string[] = [];
   for (const row of result.rows) {
     const candidate = {
       slug: String(row["slug"] ?? ""),
-      title: String(row["title"] ?? ""),
       category: String(row["category"] ?? ""),
+      status: String(row["status"] ?? ""),
+      edition_number: row["edition_number"] === null ? null : Number(row["edition_number"]),
     };
     if (!isEditionCompanionEvent(candidate)) continue;
     ids.push(String(row["id"]));
@@ -224,15 +293,17 @@ export async function loadEditionEventIds(
  */
 export async function getReviewsIndexView(client: LibsqlClient): Promise<ReviewsIndexView> {
   const result = await client.execute({
-    sql: `SELECT * FROM events ORDER BY sort_order ASC, created_at ASC`,
+    sql: `SELECT * FROM events WHERE taken_down_at IS NULL
+           ORDER BY sort_order ASC, created_at ASC`,
   });
   const rows = result.rows as unknown as EventRow[];
+  const currentEvents: ReviewsIndexItem[] = [];
   const mainEvents: ReviewsIndexItem[] = [];
   const specialEvents: ReviewsIndexItem[] = [];
   const countsById = await loadEventCountsById(client);
   for (const row of rows) {
     const counts = countsById.get(row.id);
-    if (!counts || counts.reviewCount === 0) continue;
+    if (!counts || (row.status === "archived" && counts.reviewCount === 0)) continue;
     const item: ReviewsIndexItem = {
       eventSlug: row.slug,
       eventTitle: row.title,
@@ -244,10 +315,11 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
       longReviewCount: counts.longReviewCount,
       href: `/reviews/${row.slug}`,
     };
-    if (row.category === "powlshaw_main") mainEvents.push(item);
+    if (row.status !== "archived") currentEvents.push(item);
+    else if (row.category === "powlshaw_main") mainEvents.push(item);
     else specialEvents.push(item);
   }
-  return { mainEvents, specialEvents };
+  return { currentEvents, mainEvents, specialEvents };
 }
 
 export type CycleWheelItem = CycleWheelItemDto;
@@ -276,23 +348,13 @@ export async function getCycleWheelItems(
 ): Promise<readonly CycleWheelItem[]> {
   const size = Math.max(1, Math.min(options.windowSize ?? 7, 9));
   const result = await client.execute({
-    sql: "SELECT * FROM events ORDER BY sort_order ASC, created_at ASC",
+    sql: "SELECT * FROM events WHERE taken_down_at IS NULL ORDER BY sort_order ASC, created_at ASC",
   });
   const rows = result.rows as unknown as EventRow[];
   if (rows.length === 0) return [];
 
-  const nowIso = (options.now ?? new Date()).toISOString();
-  let currentIndex = rows.findIndex(
-    (row) =>
-      row.status !== "archived" &&
-      row.writing_deadline_at !== null &&
-      row.writing_deadline_at <= nowIso,
-  );
-  if (currentIndex < 0) {
-    currentIndex = rows.findLastIndex((row) => row.status !== "archived");
-  }
-  if (currentIndex < 0) currentIndex = rows.length - 1;
-
+  const liveIndex = rows.findLastIndex((row) => row.status !== "archived");
+  const currentIndex = liveIndex < 0 ? rows.length - 1 : liveIndex;
   const before = Math.floor(size / 2);
   const items: CycleWheelItem[] = [];
   for (let offset = -before; offset < size - before; offset += 1) {
@@ -313,6 +375,7 @@ export async function getEventVolumeView(
 ): Promise<EventVolumeViewDto | null> {
   const eventRow = await loadEventRowBySlug(client, options.eventSlug);
   if (eventRow === null) return null;
+
   const audience = options.audience ?? "guest";
   const nowIso = new Date().toISOString();
   const eventIds = await loadEditionEventIds(client, eventRow);
@@ -465,7 +528,8 @@ export async function getEventVolumeView(
     wheelItems: await getCycleWheelItems(client),
     keywords: [...keywords],
     sections,
-    reviewsHref: reviewCount > 0 ? `/reviews/${eventRow.slug}` : null,
+    reviewsHref:
+      eventRow.status !== "archived" || reviewCount > 0 ? `/reviews/${eventRow.slug}` : null,
     reviewCount,
     anthologyWorkSlugs: [],
   };

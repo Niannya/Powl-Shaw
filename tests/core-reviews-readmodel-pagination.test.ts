@@ -291,7 +291,7 @@ describe("getReviewEventView completeness", () => {
 });
 
 describe("getReviewEventView access predicates under full pagination", () => {
-  it("still folds bodies before the review deadline for a blind event", async () => {
+  it("keeps peer bodies on visible works readable before the deadline", async () => {
     const { client: db } = await createP2Database();
     const member = await seedUser(db, { id: "blind-reader", username: "blind-reader" });
     const owner = await seedAuthor(db, {
@@ -333,8 +333,8 @@ describe("getReviewEventView access predicates under full pagination", () => {
       trackId: track,
       submissionId: submission,
       judgeDisplayName: "盲审评委",
-      bodyMarkdown: "这段评议在截稿前必须折叠。",
-      bodyHtml: "<p>这段评议在截稿前必须折叠。</p>",
+      bodyMarkdown: "这段评议在截稿前也能阅读。",
+      bodyHtml: "<p>这段评议在截稿前也能阅读。</p>",
       createdAt: isoAt(2000),
     });
 
@@ -345,14 +345,14 @@ describe("getReviewEventView access predicates under full pagination", () => {
     });
     expect(folded!.isBeforeReviewDeadline).toBe(true);
     expect(folded!.workGroups).toHaveLength(1);
-    expect(folded!.workGroups[0]!.reviews).toHaveLength(0);
+    expect(folded!.workGroups[0]!.reviews).toHaveLength(1);
     const cells = Object.values(folded!.matrixRows[0]!.cellsByReviewerKey);
     expect(cells.length).toBeGreaterThan(0);
     for (const cell of cells) {
-      expect(cell.density).toBe("none");
-      expect(cell.excerpt85).toBe("");
+      expect(cell.density).not.toBe("none");
+      expect(cell.excerpt85).not.toBe("");
     }
-    expect(JSON.stringify(folded)).not.toContain("这段评议在截稿前必须折叠。");
+    expect(JSON.stringify(folded)).toContain("这段评议在截稿前也能阅读。");
 
     const unfolded = await getReviewEventView(db, {
       eventSlug: "blind-event",
@@ -364,7 +364,7 @@ describe("getReviewEventView access predicates under full pagination", () => {
     expect(unfolded!.workGroups[0]!.reviews[0]!.reviewRef).toBe("review-blind");
   });
 
-  it("folds submission-less reviews for a member who has not reviewed, and unfolds after they review", async () => {
+  it("shows submission-less reviews before and after a member writes", async () => {
     const { client: db } = await createP2Database();
     const member = await seedUser(db, { id: "tea-reader", username: "tea-reader" });
     const otherMember = await seedUser(db, { id: "tea-other", username: "tea-other" });
@@ -414,23 +414,20 @@ describe("getReviewEventView access predicates under full pagination", () => {
       });
     }
 
-    // Guest: unfolded by spec (no viewer, no anti-conformity fold).
     const guest = await getReviewEventView(db, { eventSlug: "tea-event", now: NOW });
     expect(guest!.viewerState).toBeNull();
     expect(guest!.teaRoomReviews).toHaveLength(TEA_BODIES.length);
     for (const body of TEA_BODIES) expect(JSON.stringify(guest)).toContain(body);
 
-    // Member who has not reviewed anything: every tea-room body is folded.
     const folded = await getReviewEventView(db, {
       eventSlug: "tea-event",
       actorId: member,
       now: NOW,
     });
     expect(folded!.isBeforeReviewDeadline).toBe(true);
-    expect(folded!.teaRoomReviews).toHaveLength(0);
-    for (const body of TEA_BODIES) expect(JSON.stringify(folded)).not.toContain(body);
+    expect(folded!.teaRoomReviews).toHaveLength(TEA_BODIES.length);
+    for (const body of TEA_BODIES) expect(JSON.stringify(folded)).toContain(body);
 
-    // Explicit "手动展开查看" still bypasses the fold.
     const revealed = await getReviewEventView(db, {
       eventSlug: "tea-event",
       actorId: member,
@@ -439,7 +436,6 @@ describe("getReviewEventView access predicates under full pagination", () => {
     });
     expect(revealed!.teaRoomReviews).toHaveLength(TEA_BODIES.length);
 
-    // Once the same member has written a review, peer tea-room bodies open.
     await seedReview(db, {
       id: "member-own-review",
       eventId: event,

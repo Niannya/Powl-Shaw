@@ -92,6 +92,9 @@ export const readingBooks = sqliteTable("reading_books", {
   }).notNull(),
   copyrightNote: text("copyright_note").notNull().default(""),
   takenDownAt: text("taken_down_at"),
+  /** Ordinary program suspension — independent of the copyright takedown above. */
+  deletedFromStatus: text("deleted_from_status"),
+  deletedAt: text("deleted_at"),
   totalChapters: integer("total_chapters").notNull().default(0),
   uploadedById: text("uploaded_by_id")
     .notNull()

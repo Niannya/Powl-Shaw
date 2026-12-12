@@ -22,8 +22,9 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
+import { loadPenProfileSlugs } from "../auth/profile-links.ts";
 import type { SessionActor } from "../auth/session";
-import { isStaff } from "../auth/session";
+
 import { escapeLikePattern, isShortLiteralQuery } from "../../lib/server/search-literal.ts";
 import {
   SENTENCE_SENTINEL,
@@ -379,8 +380,9 @@ async function searchWorksGroup(
                  wc.title AS chapter_title,
                  (SELECT et.track_variant
                     FROM event_submissions es
-                    JOIN event_tracks et ON et.id = es.track_id
-                   WHERE es.work_id = w.id
+                    JOIN event_tracks et ON et.id = es.track_id AND et.event_id = es.event_id
+                    JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL
+                   WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
                    ORDER BY es.sort_order ASC, es.id ASC
                    LIMIT 1) AS track_variant,
                  (SELECT group_concat(a.display_name, '、')
@@ -437,7 +439,18 @@ async function searchAuthorsGroup(
   const pattern = likePattern(raw);
   if (pattern === "%%") return [];
   const rows = await executeGroup(client, {
-    sql: `SELECT a.slug, a.display_name, a.bio_markdown
+    sql: `SELECT a.slug, a.display_name, a.bio_markdown,
+                 (SELECT w.slug
+                    FROM work_authors wa
+                    JOIN works w ON w.id = wa.work_id
+                   WHERE wa.author_id = a.id
+                     AND wa.is_revealed = 1
+                     AND w.visibility = 'published'
+                     AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+                   ORDER BY (w.initial_published_at IS NULL) ASC,
+                            w.initial_published_at DESC,
+                            w.slug ASC
+                   LIMIT 1) AS public_work_slug
             FROM authors a
            WHERE (a.display_name LIKE ? ESCAPE '\\' OR a.slug LIKE ? ESCAPE '\\')
              AND a.claimed_by_user_id IS NOT NULL
@@ -454,19 +467,37 @@ async function searchAuthorsGroup(
            LIMIT ?`,
     args: [pattern, pattern, limit],
   });
-  return rows.map((row): SearchHitDto => {
+  // D80 — claimed pens always resolve to the active account, independent of
+  // the selection shown on its homepage. A missing home falls back to the work.
+  const penLinks = await loadPenProfileSlugs(
+    client,
+    rows.map((row) => readString(row, "slug")),
+  );
+  const hits: SearchHitDto[] = [];
+  for (const row of rows) {
     const name = readString(row, "display_name");
     const bio = readString(row, "bio_markdown");
-    return {
+    const penSlug = readString(row, "slug");
+    const profileSlug = penLinks.get(penSlug);
+    const workSlug = readString(row, "public_work_slug");
+    const href =
+      profileSlug !== undefined
+        ? `/authors/${profileSlug}`
+        : workSlug.length > 0
+          ? `/works/${workSlug}`
+          : null;
+    if (href === null) continue;
+    hits.push({
       group: "authors",
       title: name,
-      href: `/authors/${readString(row, "slug")}`,
-      subtitleMeta: `@${readString(row, "slug")}`,
+      href,
+      subtitleMeta: `@${penSlug}`,
       trackVariant: null,
       isSpoilerZone: false,
       excerptSegments: toExcerptSegments(bio, raw, name),
-    };
-  });
+    });
+  }
+  return hits;
 }
 
 async function searchReviewsGroup(
@@ -475,20 +506,6 @@ async function searchReviewsGroup(
   raw: string,
   limit: number,
 ): Promise<SearchHitDto[]> {
-  const staff = actor !== null && isStaff(actor);
-  const nowIso = new Date().toISOString();
-  // Blind window (05 R4): a review under review, or a deadline still in the
-  // future, is invisible to everyone below curator. `reviewer_user_id` and
-  // `reviewer_user_id`-derived fields are never selected (I-10).
-  const blindClause = staff
-    ? "1 = 1"
-    : `NOT (
-         e.status = 'review'
-         OR (e.blind_release_mode = 'at_deadline'
-             AND e.status IN ('prep', 'writing')
-             AND (e.review_deadline_at IS NULL OR e.review_deadline_at > ?))
-       )`;
-  const baseArgs: SqlArg[] = staff ? [] : [nowIso];
   const workScope =
     actor === null ? "w.visibility = 'published'" : "w.visibility IN ('published', 'members_only')";
   // The submission owns the relation. A stale public index cannot authorize a
@@ -496,15 +513,16 @@ async function searchReviewsGroup(
   const rows = await runDocumentGroup(
     client,
     raw,
-    ["w.title", "r.judge_display_name"],
+    ["w.title", "COALESCE(u.profile_nickname,r.judge_display_name)"],
     limit,
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
-                 r.judge_display_name, e.slug AS event_slug,
+                 COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, e.slug AS event_slug,
                  w.title AS work_title
             FROM ${DOCUMENT_SOURCE}
             JOIN reviews r ON r.id = sd.entity_id AND r.deleted_at IS NULL
-            JOIN events e ON e.id = r.event_id
+            JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
+            LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.status='active' AND u.is_active=1
             LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
             LEFT JOIN works w ON w.id = es.work_id
            WHERE sd.doc_type = 'review'
@@ -513,11 +531,11 @@ async function searchReviewsGroup(
                (r.submission_id IS NULL AND sd.related_work_id IS NULL)
                OR (${workScope} AND (sd.related_work_id IS NULL OR sd.related_work_id = w.id))
              )
-             AND ${blindClause}
+             AND (r.submission_id IS NULL OR (es.advancement_status <> 'withdrawn' AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)))
              AND ${match.sql}
            ORDER BY r.created_at DESC, r.id ASC
            LIMIT ?`,
-      args: [...baseArgs, ...match.args, limit],
+      args: [...match.args, limit],
     }),
   );
 
@@ -600,13 +618,14 @@ async function searchSalonGroup(
   const rows = await runDocumentGroup(
     client,
     raw,
-    ["p.title", "p.display_name"],
+    ["p.title", "COALESCE(NULLIF(u.profile_nickname,''),p.display_name)"],
     limit,
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
-                 p.channel, p.title AS post_title, p.display_name
+                 p.channel, p.title AS post_title, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name
             FROM ${DOCUMENT_SOURCE}
             JOIN salon_posts p ON p.id = sd.entity_id AND p.deleted_at IS NULL
+            LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
            WHERE sd.doc_type = 'salon'
              AND ${salonScope}
              AND ${documentVisibilityClause(actor)}

@@ -24,7 +24,12 @@ import { findEnrollment, findReadingBookBySlug, parseCompletedIndices } from "./
 type Reader = Pick<LibsqlClient, "execute">;
 
 export type ReadingWriteErrorCode =
-  "unauthorized" | "invalid_input" | "not_found" | "not_enrolled" | "author_invalid";
+  | "unauthorized"
+  | "invalid_input"
+  | "not_found"
+  | "book_suspended"
+  | "not_enrolled"
+  | "author_invalid";
 
 export interface ReadingWriteFailure {
   readonly ok: false;
@@ -122,6 +127,19 @@ export async function enrollReadingBook(
   const timestamp = now.toISOString();
   return withWriteTransaction(client, async (tx) => {
     const existing = await findEnrollment(tx, book.id, actorId);
+    // Re-check inside the write transaction so a concurrent takedown cannot be
+    // slipped past the pre-flight read.
+    const state = await tx.execute({
+      sql: "SELECT status, deleted_at FROM reading_books WHERE id = ? LIMIT 1",
+      args: [book.id],
+    });
+    const stateRow = state.rows[0];
+    if (!stateRow || stateRow["status"] === "taken_down") return failure("not_found", 404);
+    if (!existing && stateRow["deleted_at"] != null) {
+      // Ordinary suspension blocks only NEW enrollment. A current reader keeps
+      // their enrollment, progress and the unchanged spoiler gate.
+      return failure("book_suspended", 409);
+    }
     if (existing) {
       await tx.execute({
         sql: "UPDATE reading_enrollments SET author_id = ?, spoiler_lock_enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",

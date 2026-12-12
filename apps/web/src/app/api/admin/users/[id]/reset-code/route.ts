@@ -1,3 +1,4 @@
+import { canManageMember } from "../../../../../../server/auth/management";
 /**
  * POST /api/admin/users/[id]/reset-code — issue a one-time 12-character
  * password-reset code (03 §3.1 / §4 R1).
@@ -21,7 +22,8 @@ export async function POST(
   const handle = await getDatabase();
   const auth = await authenticateRequest(handle.client, request);
   if (!auth.actor) return privateJson({ error: "unauthorized" }, 401);
-  if (auth.actor.role !== "admin") return privateJson({ error: "forbidden" }, 403);
+  if (!(await canManageMember(handle.client, auth.actor.id, (await context.params).id)))
+    return privateJson({ error: "forbidden" }, 403);
 
   const limited = await enforceActionRateLimit(handle.client, {
     scopeKey: `admin-reset:${auth.actor.id}`,

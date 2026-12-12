@@ -144,6 +144,25 @@ describe("author profile · 评议专栏 (D71)", () => {
     expect(fixture.authorUserId.length).toBeGreaterThan(0);
   });
 
+  it("projects only an explicitly self-signed review with the current profile name and excludes removed events", async () => {
+    const fixture = await seedReviewFixture();
+    await db.client.execute({
+      sql: "UPDATE users SET profile_nickname='书信' WHERE id=?",
+      args: [fixture.authorUserId],
+    });
+    await db.client.execute({
+      sql: "UPDATE reviews SET as_self=1 WHERE event_id=? AND judge_id IS NULL",
+      args: [fixture.event],
+    });
+    const profile = await loadAuthorProfile(db.client, "review-author");
+    expect(profile?.reviews.map((r) => r.judgeDisplayName)).toEqual(["书信", "评委甲"]);
+    expect(JSON.stringify(profile)).not.toContain(fixture.authorUserId);
+    await db.client.execute({
+      sql: "UPDATE events SET taken_down_at=? WHERE id=?",
+      args: [P2_NOW, fixture.event],
+    });
+    expect((await loadAuthorProfile(db.client, "review-author"))?.reviews).toHaveLength(0);
+  });
   it("drops deleted reviews and hides unpublished work titles", async () => {
     const fixture = await seedReviewFixture({ deleted: true });
     expect(fixture.author).toBeTruthy();
@@ -163,8 +182,8 @@ describe("author profile · 评议专栏 (D71)", () => {
   });
 });
 
-describe("author profile · unified account aggregation", () => {
-  it("aggregates every pen name under the same account without exposing account identifiers", async () => {
+describe("author profile · one account homepage", () => {
+  it("links formerly isolated pens without exposing account identifiers", async () => {
     const userId = "user-isolated-0001";
     await seedUser(db.client, { id: userId, username: "isolated" });
     await seedAuthor(db.client, {
@@ -182,14 +201,18 @@ describe("author profile · unified account aggregation", () => {
     const profile = await loadAuthorProfile(db.client, "isolated-author");
     expect(profile).not.toBeNull();
     if (!profile) return;
-    expect(profile.relatedAuthors.map(({ slug }) => slug)).toEqual(["isolated-sibling"]);
+    expect(profile.relatedAuthors.map((p) => p.slug).sort()).toEqual([
+      "isolated-author",
+      "isolated-sibling",
+    ]);
+    expect(profile.redirectTo).toBe(`/authors/${profile.author.slug}`);
     const serialized = JSON.stringify(profile);
     expect(serialized).not.toContain(userId);
     expect(serialized).not.toContain("claimed_by_user_id");
     expect(serialized).not.toContain("data-user-id");
   });
 
-  it("links every same-account pen name and excludes self", async () => {
+  it("links every same-account pen and excludes strangers", async () => {
     const owner = await seedUser(db.client, { username: "owner" });
     const stranger = await seedUser(db.client, { username: "stranger" });
     await seedAuthor(db.client, {
@@ -221,6 +244,7 @@ describe("author profile · unified account aggregation", () => {
     if (!profile) return;
     expect(profile.relatedAuthors.map(({ slug }) => slug).sort()).toEqual([
       "isolated-sibling",
+      "main",
       "sibling",
     ]);
     expect(JSON.stringify(profile)).not.toContain(owner);
@@ -317,7 +341,7 @@ describe("author profile · 作品陈列", () => {
 describe("author profile · 点格子与读后感", () => {
   it("shows public marks only and caps tags and memo", async () => {
     const reader = await seedUser(db.client, { username: "reader" });
-    const author = await seedAuthor(db.client, { slug: "mark-author" });
+    const author = await seedAuthor(db.client, { slug: "mark-author", claimedByUserId: reader });
     const published = await seedWork(db.client, { slug: "marked-work", title: "被标记" });
     await seedWorkAuthor(db.client, { workId: published, authorId: author });
     const hidden = await seedWork(db.client, { slug: "private-mark-work" });
@@ -369,7 +393,7 @@ describe("author profile · 点格子与读后感", () => {
 
   it("hides marks on taken-down books and members-only essays outside public books", async () => {
     const reader = await seedUser(db.client, { username: "book-reader" });
-    const author = await seedAuthor(db.client, { slug: "essay-author" });
+    const author = await seedAuthor(db.client, { slug: "essay-author", claimedByUserId: reader });
     const activeBook = await seedReadingBook(db.client, {
       slug: "active-book",
       title: "在读",
@@ -425,7 +449,10 @@ describe("author profile · 点格子与读后感", () => {
 describe("author profile · 问讯处与公开字段", () => {
   it("shows only answered_public items and hides sealed work targets", async () => {
     const asker = await seedUser(db.client, { username: "asker" });
-    const author = await seedAuthor(db.client, { slug: "ask-author" });
+    const author = await seedAuthor(db.client, {
+      slug: "ask-author",
+      claimedByUserId: await seedUser(db.client, { username: "ask-author-owner" }),
+    });
     const published = await seedWork(db.client, { slug: "ask-work" });
     await seedWorkAuthor(db.client, { workId: published, authorId: author });
     const sealed = await seedWork(db.client, {
@@ -435,6 +462,7 @@ describe("author profile · 问讯处与公开字段", () => {
     await seedWorkAuthor(db.client, { workId: sealed, authorId: author });
 
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       senderUserId: asker,
       questionText: "公开问题",
@@ -443,6 +471,7 @@ describe("author profile · 问讯处与公开字段", () => {
       answeredAt: "2026-03-02T00:00:00.000Z",
     });
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       senderUserId: asker,
       questionText: "保留问题",
@@ -450,12 +479,14 @@ describe("author profile · 问讯处与公开字段", () => {
       status: "answered_held",
     });
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       senderUserId: asker,
       questionText: "待答问题",
       status: "pending_private",
     });
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       targetWorkId: published,
       senderUserId: asker,
@@ -465,6 +496,7 @@ describe("author profile · 问讯处与公开字段", () => {
       answeredAt: "2026-03-01T00:00:00.000Z",
     });
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       targetWorkId: sealed,
       senderUserId: asker,
@@ -483,13 +515,17 @@ describe("author profile · 问讯处与公开字段", () => {
   it("hides a work-targeted answer once the target work is taken down", async () => {
     const admin = await seedUser(db.client, { username: "ask-takedown-admin", role: "admin" });
     const asker = await seedUser(db.client, { username: "ask-takedown-asker" });
-    const author = await seedAuthor(db.client, { slug: "ask-takedown-author" });
+    const author = await seedAuthor(db.client, {
+      slug: "ask-takedown-author",
+      claimedByUserId: await seedUser(db.client, { username: "ask-takedown-author-owner" }),
+    });
     const work = await seedWork(db.client, {
       slug: "ask-takedown-work",
       visibility: "published",
     });
     await seedWorkAuthor(db.client, { workId: work, authorId: author });
     await seedAskboxItem(db.client, {
+      scopeType: "author_room",
       targetAuthorId: author,
       targetWorkId: work,
       senderUserId: asker,
@@ -528,9 +564,9 @@ describe("author profile · 问讯处与公开字段", () => {
     expect(profile).not.toBeNull();
     if (!profile) return;
     expect(profile.author).toMatchObject({
-      slug: "public-author",
-      displayName: "公开名",
-      bioMarkdown: "小传",
+      slug: expect.stringMatching(/^[a-f0-9]{8}$/u),
+      displayName: expect.stringMatching(/^破晓读者·/u),
+      bioMarkdown: "",
       askboxEnabled: true,
       allowRobotsIndex: false,
     });
@@ -555,7 +591,7 @@ describe("author ownership · domain + private route", () => {
     const asOwner = await loadAuthorOwnership(db.client, { id: owner }, "drawer-author");
     expect(asOwner).toEqual({
       isOwner: true,
-      drawerHref: "/desk/drawer?author=drawer-author",
+      drawerHref: "/desk/drawer",
       authorSlug: "drawer-author",
     });
     const asOther = await loadAuthorOwnership(db.client, { id: other }, "drawer-author");
@@ -582,7 +618,7 @@ describe("author ownership · domain + private route", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       isOwner: true,
-      drawerHref: "/desk/drawer?author=route-author",
+      drawerHref: "/desk/drawer",
       authorSlug: "route-author",
     });
     expect(response.headers.get("cache-control")).toContain("private");
@@ -820,7 +856,11 @@ describe("pen-name claims · approval and rejection", () => {
     expect(result.authorSlug).toBe("decision-author");
     expect(result.affectedUserIds).toEqual([claimant, loser]);
     expect(result.cacheTags).toEqual(
-      expect.arrayContaining(["author:decision-author", "author:winner-sibling"]),
+      expect.arrayContaining([
+        "author:decision-author",
+        "author:winner-sibling",
+        "public-profiles",
+      ]),
     );
     // The reviewer's own pen name is not part of the claimant's account.
     expect(result.cacheTags).not.toContain("author:reviewer-profile");

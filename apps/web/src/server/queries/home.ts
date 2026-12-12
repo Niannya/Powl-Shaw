@@ -94,7 +94,7 @@ async function loadFeaturedEventId(client: LibsqlClient): Promise<string | null>
 
 async function loadEventById(client: LibsqlClient, eventId: string): Promise<EventRow | null> {
   const result = await client.execute({
-    sql: "SELECT * FROM events WHERE id = ? LIMIT 1",
+    sql: "SELECT * FROM events WHERE id = ? AND taken_down_at IS NULL LIMIT 1",
     args: [eventId],
   });
   const row = result.rows[0];
@@ -105,7 +105,7 @@ async function loadLatestMainEvent(client: LibsqlClient): Promise<EventRow | nul
   const result = await client.execute({
     sql: `SELECT *
             FROM events
-           WHERE category = 'powlshaw_main'
+           WHERE taken_down_at IS NULL AND category = 'powlshaw_main'
            ORDER BY (status = 'archived') ASC,
                     (edition_number IS NULL) ASC,
                     edition_number DESC,
@@ -120,7 +120,7 @@ async function loadLatestMainEvent(client: LibsqlClient): Promise<EventRow | nul
 
 async function loadLatestEvent(client: LibsqlClient): Promise<EventRow | null> {
   const result = await client.execute({
-    sql: `SELECT * FROM events ORDER BY created_at DESC, id DESC LIMIT 1`,
+    sql: `SELECT * FROM events WHERE taken_down_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1`,
     args: [],
   });
   const row = result.rows[0];
@@ -244,7 +244,7 @@ async function loadLatestEventsByWorkIds(
                        ORDER BY e.created_at DESC, e.id DESC
                      ) AS row_number
                 FROM event_submissions es
-                JOIN events e ON e.id = es.event_id
+                JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
                 LEFT JOIN event_tracks t ON t.id = es.track_id
                WHERE es.work_id IN (${placeholders(workIds.length)})
             )
@@ -339,7 +339,7 @@ async function loadChronicleEditions(
   const result = await client.execute({
     sql: `SELECT edition_number, title, created_at
             FROM events
-           WHERE category = 'powlshaw_main' AND edition_number IS NOT NULL
+           WHERE taken_down_at IS NULL AND category = 'powlshaw_main' AND edition_number IS NOT NULL
            ORDER BY edition_number ASC, created_at ASC, id ASC`,
     args: [],
   });
@@ -367,7 +367,7 @@ async function loadChronicleSpecialYears(
     sql: `SELECT substr(COALESCE(writing_deadline_at, created_at), 1, 4) AS event_year,
                  COUNT(*) AS event_count
             FROM events
-           WHERE category = 'special_event'
+           WHERE category = 'special_event' AND taken_down_at IS NULL
              AND COALESCE(writing_deadline_at, created_at) IS NOT NULL
            GROUP BY event_year
            ORDER BY event_year DESC`,

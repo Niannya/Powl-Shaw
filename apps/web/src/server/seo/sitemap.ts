@@ -2,6 +2,7 @@ import type { MetadataRoute } from "next";
 
 import type { DatabaseHandle, LibsqlClient } from "../../../../../packages/db/src/client";
 import { getDatabase } from "../db/index.ts";
+import { loadPenProfileSlugs } from "../auth/profile-links.ts";
 
 const INDEXABLE_PUBLIC_PATHS = ["/", "/home", "/about", "/powlshaw", "/events"] as const;
 
@@ -45,8 +46,12 @@ function appendUnique(
 }
 /**
  * D05 / 09 §4 R4: the 5 whitelisted public index pages, then opt-in public works
- * and authors (`allow_robots_index = 1`). Static first, works by slug, authors by
- * slug, URLs deduped — deterministic so sitemap snapshots stay stable.
+ * and author homepages (`allow_robots_index = 1`). Static first, works by slug,
+ * author homepages by account slug, URLs deduped — deterministic so sitemap
+ * snapshots stay stable.
+ *
+ * D80 — visibility on an account's shelf does not change the link target.
+ * A claimed pen resolves to one active account homepage, never a pen page.
  */
 export async function loadSitemapEntries(client: LibsqlClient): Promise<MetadataRoute.Sitemap> {
   const origin = resolveSiteOrigin();
@@ -82,13 +87,35 @@ export async function loadSitemapEntries(client: LibsqlClient): Promise<Metadata
            ORDER BY slug ASC`,
     args: [],
   });
+  const penSlugs: string[] = [];
+  const penLastModified = new Map<string, Date | undefined>();
   for (const row of authors.rows) {
     const record = row as Record<string, unknown>;
     const slug = typeof record["slug"] === "string" ? record["slug"] : "";
     if (slug.length === 0) continue;
+    penSlugs.push(slug);
+    penLastModified.set(slug, toLastModified(record["last_modified"]));
+  }
+  const penLinks = await loadPenProfileSlugs(client, penSlugs);
+  const homepageDates = new Map<string, Date[]>();
+  for (const penSlug of penSlugs) {
+    const profileSlug = penLinks.get(penSlug);
+    if (profileSlug === undefined) continue;
+    const lastModified = penLastModified.get(penSlug);
+    const dates = homepageDates.get(profileSlug) ?? [];
+    if (lastModified !== undefined) dates.push(lastModified);
+    homepageDates.set(profileSlug, dates);
+  }
+  for (const profileSlug of Array.from(homepageDates.keys()).sort()) {
+    const dates = homepageDates.get(profileSlug) ?? [];
+    // Two opted-in pens of one account share a homepage: one entry, newest date.
+    const lastModified =
+      dates.length === 0
+        ? undefined
+        : dates.reduce((newest, date) => (date > newest ? date : newest));
     appendUnique(entries, seen, {
-      url: `${origin}/authors/${slug}`,
-      lastModified: toLastModified(record["last_modified"]),
+      url: `${origin}/authors/${profileSlug}`,
+      lastModified,
       changeFrequency: "monthly",
       priority: 0.5,
     });

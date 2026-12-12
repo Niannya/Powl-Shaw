@@ -9,6 +9,7 @@ import { getDatabase } from "../apps/web/src/server/db";
 import { evaluateGate } from "../apps/web/src/server/proxy/gate";
 import {
   listAdminReadingBooks,
+  setReadingDeleted,
   takeDownReadingBook,
   upsertReadingBook,
   type AdminReadingBookInput,
@@ -328,7 +329,7 @@ describe("work margin bubble consumer bridge", () => {
 });
 
 describe("reading book admin bridge", () => {
-  it("validates admin CRUD, legacy schedules and un-revivability", async () => {
+  it("validates admin CRUD, legacy schedules and restoration by delegated editors", async () => {
     const input = bookInput();
     expect(await upsertReadingBook(db, memberId, input)).toMatchObject({ ok: false, status: 403 });
     expect(await takeDownReadingBook(db, memberId, bookSlug)).toMatchObject({
@@ -357,11 +358,34 @@ describe("reading book admin bridge", () => {
     expect((await listAdminReadingBooks(db)).find((book) => book.slug === input.slug)?.status).toBe(
       "taken_down",
     );
-    expect(await upsertReadingBook(db, adminId, input)).toMatchObject({
+    expect(await upsertReadingBook(db, adminId, { ...input, status: "taken_down" })).toMatchObject({
+      ok: true,
+    });
+    expect(await upsertReadingBook(db, adminId, { ...input, createOnly: true })).toMatchObject({
       ok: false,
-      code: "book_taken_down",
+      code: "slug_taken",
+    });
+    expect(await setReadingDeleted(db, memberId, input.slug, true)).toMatchObject({
+      ok: false,
       status: 403,
     });
+    await db.execute({
+      sql: "INSERT INTO user_grants(user_id,grant_key,granted_by_id,created_at) VALUES(?,'reading',?,?)",
+      args: [memberId, adminId, P2_NOW],
+    });
+    expect(await setReadingDeleted(db, memberId, input.slug, true)).toMatchObject({ ok: true });
+    expect(await upsertReadingBook(db, memberId, input)).toMatchObject({
+      ok: false,
+      code: "book_deleted",
+    });
+    expect(await setReadingDeleted(db, memberId, input.slug, false)).toMatchObject({ ok: true });
+    expect((await listAdminReadingBooks(db)).find((b) => b.slug === input.slug)?.status).toBe(
+      "taken_down",
+    );
+    expect(await upsertReadingBook(db, memberId, input)).toMatchObject({ ok: true });
+    expect((await listPublicReadingBooks(db)).some((b) => b.slug === input.slug)).toBe(true);
+    await db.execute("DELETE FROM user_grants WHERE grant_key='reading'");
+    expect(await upsertReadingBook(db, memberId, input)).toMatchObject({ ok: false, status: 403 });
   });
 
   it("atomically removes chapter and essay FTS and blocks essays/bubbles after takedown", async () => {
@@ -411,6 +435,18 @@ describe("reading book admin bridge", () => {
     expect(
       await addMarginBubbleReply(db, otherId, bubble.ok ? bubble.bubbleRef : "", "reply", NOW),
     ).toMatchObject({ ok: false });
+    expect(
+      await upsertReadingBook(db, adminId, bookInput({ slug: bookSlug, status: "active" })),
+    ).toMatchObject({ ok: true });
+    expect(
+      (await db.execute("SELECT COUNT(*) AS total FROM search_documents_fts")).rows[0]?.["total"],
+    ).toBe(3);
+    expect(await setReadingDeleted(db, adminId, bookSlug, true)).toMatchObject({ ok: true });
+    expect(await loadExpandedReadingEssay(db, memberId, bookSlug, essayId)).toBeNull();
+    expect(await setReadingDeleted(db, adminId, bookSlug, false)).toMatchObject({ ok: true });
+    expect(
+      (await db.execute("SELECT COUNT(*) AS total FROM search_documents_fts")).rows[0]?.["total"],
+    ).toBe(3);
   });
 
   it("enforces admin authorization and private no-store on both HTTP routes", async () => {

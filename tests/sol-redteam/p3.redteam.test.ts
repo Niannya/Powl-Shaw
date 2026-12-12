@@ -543,7 +543,7 @@ describe("P3 | public discovery surfaces", () => {
     );
   });
 
-  it("lists only the five static pages plus the live, opted-in work and public pen-name URLs", async () => {
+  it("lists only the five static pages plus the live, opted-in work and public account URLs", async () => {
     vi.stubEnv("NEXT_PUBLIC_SITE_URL", ORIGIN);
     const revoked = await seedWork(handle.client, {
       slug: "revoked-index",
@@ -565,8 +565,14 @@ describe("P3 | public discovery surfaces", () => {
       visibility: "submitted_sealed",
       allowRobotsIndex: 1,
     });
+    const owner = await seedUser(handle.client, { username: "indexed-author" });
+    await handle.client.execute({
+      sql: "UPDATE users SET public_profile_slug='indexed-home' WHERE id=?",
+      args: [owner],
+    });
     await seedAuthor(handle.client, {
       slug: "public-author",
+      claimedByUserId: owner,
       linkVisibility: "strictly_isolated",
       allowRobotsIndex: 1,
     });
@@ -585,7 +591,7 @@ describe("P3 | public discovery surfaces", () => {
       "/powlshaw",
       "/events",
       "/works/public-index",
-      "/authors/public-author",
+      "/authors/indexed-home",
     ]);
   });
 });

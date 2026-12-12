@@ -655,7 +655,7 @@ describe("works publish", () => {
     expect(await countRows(handle.client, "work_drafts", "work_id = ?", [workId])).toBe(0);
   });
 
-  it("demotes published to submitted_sealed while a blind event is active", async () => {
+  it("publishes new entries even when the legacy event retains a blind mode", async () => {
     const owner = await seedOwner();
     const eventId = await seedEvent(handle.client, {
       slug: "blind-event",
@@ -672,9 +672,9 @@ describe("works publish", () => {
     });
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
-    expect(outcome.result.visibility).toBe("submitted_sealed");
+    expect(outcome.result.visibility).toBe("published");
     const row = await workRow(outcome.workId);
-    expect(row["visibility"]).toBe("submitted_sealed");
+    expect(row["visibility"]).toBe("published");
     expect(row["initial_published_at"]).toBe(NOW.toISOString());
   });
 

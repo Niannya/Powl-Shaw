@@ -48,6 +48,13 @@ export const works = sqliteTable(
     bgmMetaJson: text("bgm_meta_json"),
     attachmentKeysJson: text("attachment_keys_json").notNull().default("[]"),
     motifTag: text("motif_tag").notNull().default(""),
+    draftOwnerUserId: text("draft_owner_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    folioListed: integer("folio_listed").notNull().default(0),
+    folioStatus: text("folio_status", { enum: ["completed", "serializing", "wip"] })
+      .notNull()
+      .default("completed"),
     loreUniverseId: text("lore_universe_id").references(() => loreUniverses.id, {
       onDelete: "set null",
     }),
@@ -65,6 +72,7 @@ export const works = sqliteTable(
   },
   (t) => [
     index("idx_works_visibility_pub").on(t.visibility, desc(t.initialPublishedAt)),
+    index("idx_works_folio_pub").on(t.folioListed, t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_universe").on(t.loreUniverseId),
   ],
 );

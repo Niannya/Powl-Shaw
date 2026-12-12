@@ -5,7 +5,14 @@ import {
   CRON_NOTIFIED_WRITING_REMINDER,
   runEventsTick,
 } from "../apps/web/src/server/events/cron.js";
-import { createP2Database } from "./helpers/p2-db.js";
+import {
+  createP2Database,
+  seedAuthor,
+  seedJudge,
+  seedUser,
+  seedReview,
+  seedWorkAuthor,
+} from "./helpers/p2-db.js";
 
 const NOW = new Date("2026-12-01T00:00:00.000Z");
 const NOW_ISO = NOW.toISOString();
@@ -124,7 +131,7 @@ describe("runEventsTick", () => {
     expect(result.writingReminders).toBe(0);
   });
 
-  it("releases sealed works after the review deadline and reminds once", async () => {
+  it("reminds once after the review deadline and never releases sealed works", async () => {
     const db = await fresh();
     await seedEvent(db, {
       slug: "review",
@@ -137,11 +144,11 @@ describe("runEventsTick", () => {
 
     const first = await runEventsTick(db, { now: NOW });
     expect(first.reviewReminders).toBe(1);
-    expect(first.releasedSealedWorks).toBe(1);
+    expect(first.releasedSealedWorks).toBe(0);
     const work = await db.execute({
       sql: "SELECT visibility, needs_search_reindex FROM works WHERE id = 'sealed'",
     });
-    expect(work.rows[0]?.visibility).toBe("published");
+    expect(work.rows[0]?.visibility).toBe("submitted_sealed");
     expect(scalar(work.rows[0]?.needs_search_reindex)).toBe(0);
 
     const second = await runEventsTick(db, { now: NOW });
@@ -149,7 +156,7 @@ describe("runEventsTick", () => {
     expect(second.releasedSealedWorks).toBe(0);
   });
 
-  it("releases only works of the overdue event", async () => {
+  it("leaves every event's sealed works untouched even when overdue", async () => {
     const db = await fresh();
     await seedEvent(db, {
       slug: "overdue",
@@ -170,7 +177,11 @@ describe("runEventsTick", () => {
     await linkSubmission(db, "evt-future", "other");
 
     const result = await runEventsTick(db, { now: NOW });
-    expect(result.releasedSealedWorks).toBe(1);
+    expect(result.releasedSealedWorks).toBe(0);
+    const mine = await db.execute({
+      sql: "SELECT visibility FROM works WHERE id = 'mine'",
+    });
+    expect(mine.rows[0]?.visibility).toBe("submitted_sealed");
     const other = await db.execute({
       sql: "SELECT visibility FROM works WHERE id = 'other'",
     });
@@ -302,4 +313,47 @@ describe("runEventsTick", () => {
     expect(result.reviewReminders).toBe(0);
     expect(result.releasedSealedWorks).toBe(0);
   });
+});
+
+it("sends one private message per active recipient and deadline regardless of overlapping roles or phase", async () => {
+  const db = await fresh();
+  await seedEvent(db, {
+    slug: "both",
+    status: "talk",
+    writingDeadlineAt: PAST,
+    reviewDeadlineAt: PAST,
+  });
+  await seedEvent(db, { slug: "deleted", status: "writing", writingDeadlineAt: PAST });
+  await db.execute("UPDATE events SET taken_down_at=created_at WHERE slug='deleted'");
+  for (const id of ["writer", "reviewer", "judge", "reader", "sentinel", "removed"])
+    await seedUser(db, { id });
+  await seedUser(db, { id: "admin", role: "admin" });
+  await seedUser(db, { id: "planner", role: "curator" });
+  await seedUser(db, { id: "suspended", role: "admin", status: "suspended" });
+  const eventId = "evt-both";
+  await seedWork(db, { id: "work", slug: "work" });
+  await linkSubmission(db, eventId, "work");
+  const authorId = await seedAuthor(db, { claimedByUserId: "writer" });
+  await seedWorkAuthor(db, { workId: "work", authorId });
+  await seedJudge(db, { eventId, userId: "sentinel", alias: "" });
+  for (const userId of ["judge", "admin"]) await seedJudge(db, { eventId, userId });
+  for (const reviewerUserId of ["reviewer", "judge", "removed"])
+    await seedReview(db, {
+      eventId,
+      trackId: "track-" + eventId,
+      reviewerUserId,
+      deletedAt: reviewerUserId === "removed" ? NOW_ISO : null,
+    });
+  await runEventsTick(db, { now: NOW });
+  await runEventsTick(db, { now: NOW });
+  const notes = (
+    await db.execute(
+      "SELECT recipient_user_id, target_url FROM notifications WHERE type='event_deadline_reminder' ORDER BY recipient_user_id",
+    )
+  ).rows;
+  const users = (url: string) =>
+    notes.filter((n) => n["target_url"] === url).map((n) => n["recipient_user_id"]);
+  expect(notes).toHaveLength(7);
+  expect(users("/events/both")).toEqual(["admin", "planner", "writer"]);
+  expect(users("/reviews/both")).toEqual(["admin", "judge", "planner", "reviewer"]);
 });

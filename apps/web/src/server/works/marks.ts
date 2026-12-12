@@ -8,6 +8,7 @@ import type {
   WorkRow,
 } from "@powlshaw/contracts";
 import {
+  cacheTag,
   upsertWorkMarkInputSchema,
   WORK_MARK_MAX_MEMO_LENGTH,
   WORK_MARK_MAX_TAGS,
@@ -16,7 +17,9 @@ import {
 } from "@powlshaw/contracts";
 
 import type { SessionActor } from "../auth/session";
+import { withWriteTransaction } from "../auth/identity.ts";
 import { enforceNamedAction } from "../auth/rate-limit";
+import { mergePendingTagsInTransaction, PendingTagsCapacityError } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db";
 import { loadAuthorBySlug, loadWorkCredits } from "./credits";
 import { isPublicWorkSlug } from "./ids";
@@ -44,7 +47,12 @@ export interface WorkMarkPrivateDto {
 }
 
 export type WorkMarkErrorCode =
-  "invalid_input" | "target_not_found" | "author_not_owned" | "rate_limited";
+  | "invalid_input"
+  | "target_not_found"
+  | "author_not_owned"
+  | "rate_limited"
+  | "pending_tags_capacity"
+  | "pending_tags_unavailable";
 
 export type UpsertWorkMarkResult =
   | {
@@ -56,7 +64,7 @@ export type UpsertWorkMarkResult =
   | { readonly ok: true; readonly isPublicMark: false; readonly privateMark: WorkMarkPrivateDto }
   | {
       readonly ok: false;
-      readonly status: 400 | 403 | 404 | 429;
+      readonly status: 400 | 403 | 404 | 429 | 503;
       readonly code: WorkMarkErrorCode;
       readonly retryAfterSeconds: number | null;
     };
@@ -78,7 +86,7 @@ type MarkTarget =
   | { readonly kind: "reading_book"; readonly bookId: string };
 
 function fail(
-  status: 400 | 403 | 404 | 429,
+  status: 400 | 403 | 404 | 429 | 503,
   code: WorkMarkErrorCode,
   retryAfterSeconds: number | null = null,
 ): UpsertWorkMarkResult {
@@ -143,7 +151,7 @@ async function resolveMarkTarget(
 
   if (targetSlug.length === 0 || targetSlug.length > 200) return null;
   const result = await client.execute({
-    sql: "SELECT id, status FROM reading_books WHERE slug = ? LIMIT 1",
+    sql: "SELECT id, status FROM reading_books WHERE slug = ? AND deleted_at IS NULL LIMIT 1",
     args: [targetSlug],
   });
   const row = result.rows[0];
@@ -162,7 +170,16 @@ export async function upsertWorkMark(
   client: LibsqlClient,
   params: UpsertWorkMarkParams,
 ): Promise<UpsertWorkMarkResult> {
-  const parsed = upsertWorkMarkInputSchema.safeParse(params.rawInput);
+  const raw = params.rawInput;
+  // Editing a memo on the profile must not reset the like, original pen or privacy.
+  const memoOnly =
+    typeof raw === "object" && raw !== null && "memoOnly" in raw && raw.memoOnly === true;
+  const preserveVisibility =
+    memoOnly ||
+    (typeof raw === "object" && raw !== null && !Array.isArray(raw) && !("isPublic" in raw));
+  const parsed = upsertWorkMarkInputSchema.safeParse(
+    preserveVisibility ? { ...raw, isPublic: false } : raw,
+  );
   if (!parsed.success) return fail(400, "invalid_input");
   const input = parsed.data;
   const now = params.now ?? new Date();
@@ -182,16 +199,26 @@ export async function upsertWorkMark(
   }
 
   const targetId = target.kind === "work" ? target.work.id : target.bookId;
+  let isPublic = input.isPublic;
+  if (preserveVisibility) {
+    const pref = await client.execute({
+      sql: "SELECT default_mark_public FROM users WHERE id=?",
+      args: [params.actor.id],
+    });
+    isPublic = pref.rows[0]?.["default_mark_public"] === 1;
+  }
   const tags = normalizeTags(input.tags);
   const shortMemo = input.shortMemo.trim().slice(0, WORK_MARK_MAX_MEMO_LENGTH);
   const updatedAt = now.toISOString();
 
-  await client.execute({
-    // Preserving callers (e.g. the reading-wall progress ping) must not clobber
-    // curation the member typed in the studio: a conflict refreshes only
-    // `read_status` / `is_public` / `updated_at` and keeps the stored
-    // `author_id`, `liked`, `tags_json` and `short_memo`. A first-time insert
-    // still writes every column, so the create path stays identical.
+  // The invalidation intent commits atomically with the mark row, the same way
+  // the works write chain does it: a request that dies between the commit and
+  // the best-effort `revalidateTag` leaves the tag in `cache.pending_tags` for
+  // the off-request drain instead of losing the refresh. A reading-book mark has
+  // no work page or FOLIOS echo, so it queues no tag.
+  const markTags =
+    target.kind === "work" ? [cacheTag.work(target.work.slug), cacheTag.salon("folios")] : [];
+  const markWrite = {
     sql:
       input.preserveMarkMetadata === true
         ? `
@@ -201,7 +228,7 @@ export async function upsertWorkMark(
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, target_type, target_id) DO UPDATE SET
         read_status = excluded.read_status,
-        is_public = excluded.is_public,
+        is_public = ${preserveVisibility ? "work_marks.is_public" : "excluded.is_public"},
         updated_at = excluded.updated_at
     `
         : `
@@ -210,12 +237,12 @@ export async function upsertWorkMark(
         liked, read_status, tags_json, short_memo, is_public, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(user_id, target_type, target_id) DO UPDATE SET
-        author_id = excluded.author_id,
-        liked = excluded.liked,
-        read_status = excluded.read_status,
+        author_id = ${memoOnly ? "work_marks.author_id" : "excluded.author_id"},
+        liked = ${memoOnly ? "work_marks.liked" : "excluded.liked"},
+        read_status = ${memoOnly ? "work_marks.read_status" : "excluded.read_status"},
         tags_json = excluded.tags_json,
         short_memo = excluded.short_memo,
-        is_public = excluded.is_public,
+        is_public = ${preserveVisibility ? "work_marks.is_public" : "excluded.is_public"},
         updated_at = excluded.updated_at
     `,
     args: [
@@ -228,10 +255,36 @@ export async function upsertWorkMark(
       input.readStatus,
       JSON.stringify(tags),
       shortMemo,
-      input.isPublic ? 1 : 0,
+      isPublic ? 1 : 0,
       updatedAt,
     ],
-  });
+  };
+
+  if (markTags.length === 0) {
+    // A reading-book mark has no work page or FOLIOS echo, so there is nothing to
+    // queue: keep the original single-statement write instead of opening a
+    // transaction only to register an empty tag set.
+    await client.execute(markWrite);
+  } else {
+    // Only a queue failure is retryable; a UPSERT failure still surfaces as an
+    // unexpected error instead of being disguised as a capacity problem.
+    let tagFailure: unknown = null;
+    try {
+      await withWriteTransaction(client, async (tx) => {
+        await tx.execute(markWrite);
+        try {
+          await mergePendingTagsInTransaction(tx, markTags, now);
+        } catch (error) {
+          tagFailure = error;
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (error instanceof PendingTagsCapacityError) return fail(503, "pending_tags_capacity");
+      if (tagFailure !== null) return fail(503, "pending_tags_unavailable");
+      throw error;
+    }
+  }
 
   const stored = await client.execute({
     sql: `

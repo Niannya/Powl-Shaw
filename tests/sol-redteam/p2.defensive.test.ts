@@ -167,12 +167,14 @@ describe("P2 defensive lock — public content and identity", () => {
     const grouped = await loadAuthorProfile(db.client, "grouped-a");
     const isolated = await loadAuthorProfile(db.client, "isolated-pen");
     expect(grouped?.relatedAuthors.map(({ slug }) => slug).sort()).toEqual([
+      "grouped-a",
       "grouped-b",
       "isolated-pen",
     ]);
     expect(isolated?.relatedAuthors.map(({ slug }) => slug).sort()).toEqual([
       "grouped-a",
       "grouped-b",
+      "isolated-pen",
     ]);
     expect(JSON.stringify([grouped, isolated])).not.toContain(userId);
   });

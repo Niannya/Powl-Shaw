@@ -241,15 +241,27 @@ export const SOVEREIGN_FORMAT = "powlshaw-sovereign-archive";
 export const SOVEREIGN_FORMAT_VERSION = 1;
 
 /** Sessions never enter the cultural archive. */
-export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze(["sessions"]);
+export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
+  "sessions",
+  "user_grants",
+]);
 
 /** Identity and ballot columns stripped from the sovereignty archive (`01 §4 R8`). */
 export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, readonly string[]>>> =
   Object.freeze({
-    users: Object.freeze(["password_hash"]),
+    users: Object.freeze(["password_hash", "management_grants_json"]),
+    events: Object.freeze(["management_members_json"]),
+    works: Object.freeze(["draft_owner_user_id"]),
     authors: Object.freeze(["claimed_by_user_id"]),
-    reviews: Object.freeze(["reviewer_user_id"]),
+    reviews: Object.freeze(["reviewer_user_id", "last_editor_id", "edit_history_json"]),
     event_match_votes: Object.freeze(["voter_user_id"]),
+    // Operator identity and retry bookkeeping belong only in disaster recovery.
+    event_submissions: Object.freeze([
+      "intake_operator_user_id",
+      "intake_idempotency_key",
+      "intake_content_hash",
+      "intake_batch_id",
+    ]),
   });
 
 export interface SovereignArchive {

@@ -156,6 +156,7 @@ export async function narrowWorkDependentsInTransaction(
     cacheTag.reviewsIndex(),
     cacheTag.eventsIndex(),
     cacheTag.salon(),
+    cacheTag.salon("folios"),
     cacheTag.salon("notes"),
     cacheTag.salon("threads"),
   ]);

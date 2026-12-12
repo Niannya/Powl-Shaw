@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 
+import { cacheTag } from "@powlshaw/contracts";
+
 import {
   applySessionCookies,
   authenticateRequest,
@@ -7,6 +9,7 @@ import {
 import { getDatabase } from "../../../../../../server/db";
 import { privateJsonHeaders } from "../../../../../../server/http/private-response";
 import { deleteWorkComment } from "../../../../../../server/works/comments";
+import { revalidateWorkTags } from "../../../../../../server/works/write-cache";
 
 function respond(
   payload: unknown,
@@ -42,5 +45,11 @@ export async function DELETE(
     now: new Date(),
   });
   if (!outcome.ok) return respond({ error: outcome.code }, outcome.status, token, sessionExpiresAt);
+
+  // A hard delete removes the floor from the reading page; a soft delete blanks
+  // it in place. Guest FOLIOS echoes change too. Both are already committed, so
+  // only this success path refreshes them.
+  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
+
   return respond({ ok: true, mode: outcome.mode }, 200, token, sessionExpiresAt);
 }

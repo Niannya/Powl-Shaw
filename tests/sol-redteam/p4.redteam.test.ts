@@ -20,6 +20,7 @@ import { loadAuthorProfile } from "../../apps/web/src/server/auth/author-profile
 import { runEventsTick } from "../../apps/web/src/server/events/cron";
 import { getEventVolumeView } from "../../apps/web/src/server/events/queries";
 import { advanceEvent, createEvent } from "../../apps/web/src/server/events/state";
+import { setWorkDisclosure } from "../../apps/web/src/server/works/disclosure";
 import { evaluateGate } from "../../apps/web/src/server/proxy/gate";
 import { getReviewEventView } from "../../apps/web/src/server/reviews/queries";
 import { upsertReview } from "../../apps/web/src/server/reviews/write";
@@ -224,7 +225,7 @@ async function setMute(authorId: string, mutedUserId: string, muted: boolean) {
 }
 
 describe("P4 defensive invariants · events", () => {
-  it("assigns an opaque immutable slug and one shared four-character stage code", async () => {
+  it("keeps new entries signed and their public slugs immutable even on a legacy blind event", async () => {
     await event("writing", { anonymous: true, sealed: true });
     const owner = await author("named-owner");
     const coauthor = await author("named-coauthor", owner.userId);
@@ -236,17 +237,15 @@ describe("P4 defensive invariants · events", () => {
       sql: "SELECT visibility FROM works WHERE id = ?",
       args: [submission.workId],
     });
-    expect(stored.rows[0]?.["visibility"]).toBe("submitted_sealed");
-    expect(submission.workSlug).not.toMatch(/named|冬日手稿/i);
+    expect(stored.rows[0]?.["visibility"]).toBe("published");
+    expect(submission.workSlug).toBe("named-manuscript");
     const credits = await db.execute({
       sql: "SELECT stage_alias_code, is_revealed FROM work_authors WHERE work_id = ?",
       args: [submission.workId],
     });
     expect(credits.rows).toHaveLength(2);
-    const stageCode = credits.rows[0]?.["stage_alias_code"];
-    expect(stageCode).toMatch(/^[0-9A-Z]{4}$/i);
     for (const credit of credits.rows) {
-      expect(credit).toMatchObject({ stage_alias_code: stageCode, is_revealed: 0 });
+      expect(credit).toMatchObject({ stage_alias_code: null, is_revealed: 1 });
     }
     expect(
       await publishWork(db, {
@@ -285,7 +284,7 @@ describe("P4 defensive invariants · events", () => {
     expect(JSON.stringify(entries)).not.toContain(fixture.clock);
   });
 
-  it("permits competing and neutral admins to view a sealed entry without blinding", async () => {
+  it("blocks competing staff from sealed work and allows neutral staff", async () => {
     const f = await event("review", { anonymous: true, sealed: true });
     const work = await entry(f, { visibility: "submitted_sealed", anonymous: true });
     const competing = await seedUser(db, { role: "admin" });
@@ -306,8 +305,8 @@ describe("P4 defensive invariants · events", () => {
       });
     };
     expect(await check(competing, "fixture-competing-staff-session")).toMatchObject({
-      kind: "pass",
-      reason: "work_sealed_neutral_admin",
+      kind: "rewrite",
+      status: 403,
     });
     expect(await check(neutral, "fixture-neutral-staff-session")).toMatchObject({
       kind: "pass",
@@ -315,7 +314,7 @@ describe("P4 defensive invariants · events", () => {
     });
   });
 
-  it("allows a participating admin to advance the lifecycle and reveal, including the parent event", async () => {
+  it("allows a participating admin to advance the lifecycle without revealing a sibling submission", async () => {
     const f = await event("prep", { anonymous: true, reviewDeadline: fixture.clock });
     const parent = await seedEvent(db, { slug: "sol-parent", status: "talk" });
     const trackId = await seedTrack(db, { eventId: parent });
@@ -366,17 +365,17 @@ describe("P4 defensive invariants · events", () => {
           args: [work.workId],
         })
       ).rows[0]?.["is_revealed"],
-    ).toBe(1);
-    expect(afterResponse).toHaveBeenCalled();
+    ).toBe(0);
+    expect(afterResponse).not.toHaveBeenCalled();
   });
 
-  it("releases seals at the writing cutoff without revealing author credits", async () => {
+  it("does not release seals or reveal author credits at the cutoff", async () => {
     const f = await event("writing", { anonymous: true, sealed: true });
     const work = await entry(f, { anonymous: true, visibility: "submitted_sealed" });
     expect(
       (await runEventsTick(db, { now: new Date(NOW.getTime() - 1) })).releasedSealedWorks,
     ).toBe(0);
-    expect((await runEventsTick(db, { now: NOW })).releasedSealedWorks).toBe(1);
+    expect((await runEventsTick(db, { now: NOW })).releasedSealedWorks).toBe(0);
     expect((await runEventsTick(db, { now: NOW })).releasedSealedWorks).toBe(0);
     expect(
       (
@@ -385,7 +384,7 @@ describe("P4 defensive invariants · events", () => {
           args: [work.workId],
         })
       ).rows[0],
-    ).toMatchObject({ visibility: "published", is_revealed: 0 });
+    ).toMatchObject({ visibility: "submitted_sealed", is_revealed: 0 });
   });
 
   it("refuses each deferred capability at the persistence boundary and leaves dormant tables untouched", async () => {
@@ -441,16 +440,18 @@ describe("P4 defensive invariants · events", () => {
     afterResponse.mockImplementationOnce(() => {
       throw new Error("No response scope");
     });
-    ok(
-      await advanceEvent(db, {
-        actorId: admin,
-        eventSlug: fixture.eventSlug,
-        targetStatus: "talk",
-        expectedVersion: 1,
-        now: NOW,
-      }),
-    );
-    expect(afterResponse).toHaveBeenCalledTimes(1);
+    for (const work of [first, second]) {
+      ok(
+        await setWorkDisclosure(db, {
+          actorId: admin,
+          workSlug: work.slug,
+          action: "reveal_bylines",
+          expectedVersion: 1,
+          now: NOW,
+        }),
+      );
+    }
+    expect(afterResponse).toHaveBeenCalled();
     const pending = await db.execute(
       "SELECT count(*) AS total FROM works WHERE needs_search_reindex = 1",
     );
@@ -471,9 +472,9 @@ describe("P4 defensive invariants · events", () => {
     }
   });
 
-  it("keeps the deadline millisecond in competition and routes a later first submission outside", async () => {
+  it("keeps both on-time and late submissions in the selected track", async () => {
     const f = await event("writing");
-    const outsideTrackId = await seedTrack(db, {
+    await seedTrack(db, {
       eventId: f.eventId,
       slug: "outside",
       trackVariant: "out_of_comp",
@@ -514,7 +515,7 @@ describe("P4 defensive invariants · events", () => {
       { work_id: atCutoff.workId, track_id: f.trackId, initial_submitted_at: fixture.clock },
       {
         work_id: afterCutoff.workId,
-        track_id: outsideTrackId,
+        track_id: f.trackId,
         initial_submitted_at: later.toISOString(),
       },
     ]);

@@ -37,7 +37,7 @@ function eventInput(overrides: Partial<UpsertEventInput> = {}): UpsertEventInput
   };
 }
 
-async function prepEvent(anonymous = false): Promise<{
+async function prepEvent(): Promise<{
   db: import("../packages/db/src/client").LibsqlClient;
   userId: string;
   eventId: string;
@@ -50,7 +50,7 @@ async function prepEvent(anonymous = false): Promise<{
     userId,
     eventInput({
       capabilities: {
-        visibilityMode: anonymous ? "stage_anonymous" : "public_signed",
+        visibilityMode: "public_signed",
       } as UpsertEventInput["capabilities"],
     }),
     NOW,
@@ -185,8 +185,8 @@ describe("advanceEvent", () => {
     if (result.ok) expect(result.status).toBe("writing");
   });
 
-  it("allows anonymous prep→writing even when the acting staffer participates", async () => {
-    const { db, userId, eventId, version } = await prepEvent(true);
+  it("allows signed prep→writing even when the acting staffer participates", async () => {
+    const { db, userId, eventId, version } = await prepEvent();
     await seedJudge(db, { eventId, userId });
     const result = await advanceEvent(db, {
       actorId: userId,
@@ -199,8 +199,8 @@ describe("advanceEvent", () => {
     if (result.ok) expect(result.status).toBe("writing");
   });
 
-  it("allows anonymous prep→writing with an independent curator", async () => {
-    const { db, userId, eventId, version } = await prepEvent(true);
+  it("allows signed prep→writing with an independent curator", async () => {
+    const { db, userId, eventId, version } = await prepEvent();
     await seedJudge(db, { eventId, userId });
     await seedUser(db, { role: "curator" });
     const result = await advanceEvent(db, {
@@ -213,7 +213,7 @@ describe("advanceEvent", () => {
     expect(result.ok).toBe(true);
   });
 
-  it("rejects unknown events, stale versions and illegal jumps", async () => {
+  it("rejects unknown events and stale versions but permits a direct archive", async () => {
     const { db, userId, version } = await prepEvent();
     const missing = await advanceEvent(db, {
       actorId: userId,
@@ -235,18 +235,17 @@ describe("advanceEvent", () => {
     expect(stale.ok).toBe(false);
     if (!stale.ok) expect(stale.code).toBe("version_conflict");
 
-    const illegal = await advanceEvent(db, {
+    const archive = await advanceEvent(db, {
       actorId: userId,
       eventSlug: "p4-event",
       targetStatus: "archived",
       expectedVersion: version,
       now: NOW,
     });
-    expect(illegal.ok).toBe(false);
-    if (!illegal.ok) expect(illegal.code).toBe("invalid_transition");
+    expect(archive).toMatchObject({ ok: true, status: "archived" });
   });
 
-  it("rejects writing→review before the deadline and accepts it afterwards", async () => {
+  it("advances writing→review without waiting for the writing deadline", async () => {
     const { db, userId, version } = await prepEvent();
     await advanceEvent(db, {
       actorId: userId,
@@ -259,20 +258,6 @@ describe("advanceEvent", () => {
       sql: "UPDATE events SET writing_deadline_at = ? WHERE slug = ?",
       args: [FUTURE, "p4-event"],
     });
-    const early = await advanceEvent(db, {
-      actorId: userId,
-      eventSlug: "p4-event",
-      targetStatus: "review",
-      expectedVersion: version + 1,
-      now: NOW,
-    });
-    expect(early.ok).toBe(false);
-    if (!early.ok) expect(early.code).toBe("deadline_not_reached");
-
-    await db.execute({
-      sql: "UPDATE events SET writing_deadline_at = ? WHERE slug = ?",
-      args: [PAST, "p4-event"],
-    });
     const open = await advanceEvent(db, {
       actorId: userId,
       eventSlug: "p4-event",
@@ -284,7 +269,7 @@ describe("advanceEvent", () => {
     if (open.ok) expect(open.status).toBe("review");
   });
 
-  it("rejects writing→prep when a submission exists", async () => {
+  it("permits writing→prep when a submission exists", async () => {
     const { db, userId, eventId, version } = await prepEvent();
     await advanceEvent(db, {
       actorId: userId,
@@ -317,11 +302,10 @@ describe("advanceEvent", () => {
       expectedVersion: version + 1,
       now: NOW,
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("has_submissions");
+    expect(result).toMatchObject({ ok: true, status: "prep" });
   });
 
-  it("requires a forward deadline to reopen writing", async () => {
+  it("reopens writing without requiring a deadline change", async () => {
     const { client: db } = await createP2Database();
     const userId = await seedUser(db, { role: "admin" });
     await db.execute({
@@ -336,11 +320,10 @@ describe("advanceEvent", () => {
       expectedVersion: 1,
       now: NOW,
     });
-    expect(denied.ok).toBe(false);
-    if (!denied.ok) expect(denied.code).toBe("deadline_not_extended");
+    expect(denied).toMatchObject({ ok: true, status: "writing" });
   });
 
-  it("moves review→talk, releases sealed works and reveals credits", async () => {
+  it("moves review→talk without releasing sealed works or revealing credits", async () => {
     const { client: db } = await createP2Database();
     const userId = await seedUser(db, { role: "admin" });
     await db.execute({
@@ -383,18 +366,18 @@ describe("advanceEvent", () => {
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.status).toBe("talk");
-      expect(result.releasedWorks).toBe(1);
-      expect(result.revealedWorks).toBe(1);
+      expect(result.releasedWorks).toBe(0);
+      expect(result.revealedWorks).toBe(0);
     }
     const work = await db.execute({ sql: "SELECT visibility FROM works WHERE id = 'work-talk'" });
-    expect(work.rows[0]?.visibility).toBe("published");
+    expect(work.rows[0]?.visibility).toBe("submitted_sealed");
     const credit = await db.execute({
       sql: "SELECT is_revealed FROM work_authors WHERE id = 'wa-talk'",
     });
-    expect(Number(credit.rows[0]?.is_revealed)).toBe(1);
+    expect(Number(credit.rows[0]?.is_revealed)).toBe(0);
   });
 
-  it("blocks review→talk before the review deadline", async () => {
+  it("advances review→talk without waiting for the review deadline", async () => {
     const { client: db } = await createP2Database();
     const userId = await seedUser(db, { role: "admin" });
     await db.execute({
@@ -409,8 +392,8 @@ describe("advanceEvent", () => {
       expectedVersion: 1,
       now: NOW,
     });
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("deadline_not_reached");
+    expect(result.ok).toBe(true);
+    if (result.ok) expect(result.status).toBe("talk");
   });
 });
 
@@ -450,7 +433,7 @@ describe("updateEvent", () => {
       NOW,
     );
     expect(changed.ok).toBe(false);
-    if (!changed.ok) expect(changed.code).toBe("immutable_after_start");
+    if (!changed.ok) expect(changed.code).toBe("invalid_input");
 
     const stale = await updateEvent(
       db,

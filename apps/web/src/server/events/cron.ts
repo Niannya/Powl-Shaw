@@ -1,11 +1,4 @@
-/**
- * P4 — 05 §2 R2/R3 + `GET /api/internal/cron/events-tick`.
- *
- * The tick is idempotent: `cron_notified_flags` bits record fulfilled
- * reminders, sealed works flip exactly once, and every work whose search
- * projection is stale is rebuilt in bounded batches. It never advances a
- * review event into talk: the reveal stays a human decision.
- */
+/** D76. In one transaction deliver each deadline once and drain pending FTS. */
 import { cacheTag, type CacheTag } from "@powlshaw/contracts";
 
 import { withWriteTransaction } from "../auth/identity.ts";
@@ -15,7 +8,6 @@ import {
   rebuildWorkSearchDocument,
 } from "../search/documents.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { releaseEventSealsInTransaction } from "./reveal.ts";
 import { eventDeadlineReached } from "./visibility.ts";
 
 export const CRON_NOTIFIED_WRITING_REMINDER = 1;
@@ -25,6 +17,7 @@ export interface EventsTickResult {
   readonly ok: true;
   readonly writingReminders: number;
   readonly reviewReminders: number;
+  /** Retained for response compatibility; time never discloses a work now. */
   readonly releasedSealedWorks: number;
   readonly reindexedWorks: number;
   readonly cacheTags: readonly CacheTag[];
@@ -33,10 +26,9 @@ export interface EventsTickResult {
 interface TickRow {
   readonly id: string;
   readonly slug: string;
-  readonly status: string;
+  readonly title: string;
   readonly writing_deadline_at: string | null;
   readonly review_deadline_at: string | null;
-  readonly blind_release_mode: string;
   readonly cron_notified_flags: number;
 }
 
@@ -112,6 +104,51 @@ export async function reindexPendingWorks(
   return { ok: true, ...outcome };
 }
 
+// The recipient set never enters a DTO. A single INSERT deduplicates overlapping roles.
+// A deadline edit resets only its own bit, and the flag is committed with the messages.
+async function sendDeadlineReminder(
+  tx: Pick<LibsqlClient, "execute">,
+  event: TickRow,
+  phase: "writing" | "review",
+  nowIso: string,
+) {
+  const participants =
+    phase === "writing"
+      ? `
+    SELECT a.claimed_by_user_id FROM event_submissions es
+      JOIN work_authors wa ON wa.work_id = es.work_id
+      JOIN authors a ON a.id = wa.author_id
+     WHERE es.event_id = ? AND es.advancement_status <> 'withdrawn'`
+      : `
+    SELECT user_id FROM event_judges
+     WHERE event_id = ? AND trim(judge_persona_alias) <> ''
+    UNION
+    SELECT reviewer_user_id FROM reviews
+     WHERE event_id = ? AND deleted_at IS NULL`;
+  await tx.execute({
+    sql: `INSERT INTO notifications
+            (id, recipient_user_id, type, actor_display, target_type, target_id,
+             target_url, excerpt, created_at)
+          SELECT lower(hex(randomblob(16))), u.id, 'event_deadline_reminder', ?, 'event', ?, ?, ?, ?
+            FROM users u
+           WHERE u.is_active = 1 AND u.status = 'active' AND (
+              u.role = 'admin' OR u.id IN (
+                SELECT user_id FROM user_grants WHERE grant_key = 'events'
+                UNION ${participants}
+              )
+           )`,
+    args: [
+      event.title,
+      event.id,
+      `/${phase === "writing" ? "events" : "reviews"}/${encodeURIComponent(event.slug)}`,
+      phase === "writing" ? "已到写作截止时间。" : "已到评议截止时间。",
+      nowIso,
+      event.id,
+      ...(phase === "review" ? [event.id] : []),
+    ],
+  });
+}
+
 export async function runEventsTick(
   client: LibsqlClient,
   options: { readonly now?: Date; readonly reindexLimit?: number } = {},
@@ -124,14 +161,16 @@ export async function runEventsTick(
     const tags: string[] = [];
     let writingReminders = 0;
     let reviewReminders = 0;
-    let releasedSealedWorks = 0;
+    const releasedSealedWorks = 0;
     let reindexedWorks = 0;
 
     const events = await tx.execute({
-      sql: `SELECT id, slug, status, writing_deadline_at, review_deadline_at,
-                   blind_release_mode, cron_notified_flags
+      sql: `SELECT id, slug, title, writing_deadline_at, review_deadline_at, cron_notified_flags
               FROM events
-             WHERE status IN ('writing', 'review')
+             WHERE taken_down_at IS NULL AND (
+               (writing_deadline_at IS NOT NULL AND (cron_notified_flags & 1) = 0) OR
+               (review_deadline_at IS NOT NULL AND (cron_notified_flags & 2) = 0)
+             )
              ORDER BY sort_order ASC, created_at ASC`,
     });
     for (const raw of events.rows) {
@@ -140,42 +179,27 @@ export async function runEventsTick(
       let nextFlags = flags;
 
       if (
-        event.status === "writing" &&
         eventDeadlineReached(event.writing_deadline_at, now) &&
         (flags & CRON_NOTIFIED_WRITING_REMINDER) === 0
       ) {
         nextFlags |= CRON_NOTIFIED_WRITING_REMINDER;
+        await sendDeadlineReminder(tx, event, "writing", nowIso);
         writingReminders += 1;
         tags.push(cacheTag.event(event.slug));
       }
 
       if (
-        event.status === "review" &&
         eventDeadlineReached(event.review_deadline_at, now) &&
         (flags & CRON_NOTIFIED_REVIEW_REMINDER) === 0
       ) {
         nextFlags |= CRON_NOTIFIED_REVIEW_REMINDER;
+        await sendDeadlineReminder(tx, event, "review", nowIso);
         reviewReminders += 1;
+        tags.push(cacheTag.event(event.slug));
       }
 
-      // Legacy review rows may have only a review deadline. Never prefer it to a writing cutoff.
-      const sealCutoff =
-        event.writing_deadline_at ?? (event.status === "review" ? event.review_deadline_at : null);
-      if (event.blind_release_mode === "at_deadline" && eventDeadlineReached(sealCutoff, now)) {
-        const released = await releaseEventSealsInTransaction(tx, event.id, nowIso);
-        if (released.length > 0) {
-          releasedSealedWorks += released.length;
-          tags.push(
-            cacheTag.event(event.slug),
-            cacheTag.eventsIndex(),
-            cacheTag.reviewsIndex(),
-            cacheTag.reviews(event.id),
-            cacheTag.home(),
-            cacheTag.feed(),
-          );
-          for (const slug of released) tags.push(cacheTag.work(slug));
-        }
-      }
+      // Time never discloses a work: releasing the body or the bylines is an
+      // explicit per-work admin/owner action (`setWorkDisclosure`).
 
       if (nextFlags !== flags) {
         await tx.execute({

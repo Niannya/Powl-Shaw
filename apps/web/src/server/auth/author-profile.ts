@@ -12,7 +12,7 @@ import {
   TRACK_VARIANTS,
   toAskboxItemDto,
   toPublicAuthorDto,
-  toPublicRelatedAuthorsDto,
+  type PublicAccountBadgeDto,
   toPublicWorkBylinesDto,
   toWorkIndexListEntryDto,
   type AskboxItemRow,
@@ -24,6 +24,9 @@ import {
   type WorkIndexItemDto,
   type WorkRow,
 } from "@powlshaw/contracts";
+import { hiddenIds, publicAvatarUrl } from "./profile-shared";
+import { loadAskboxBadges } from "../askbox/queries";
+import { loadPenProfileSlugs, withProfileLinks } from "./profile-links.ts";
 
 type RowRecord = Record<string, unknown>;
 type Executor = Pick<LibsqlClient, "execute">;
@@ -104,6 +107,11 @@ function toWorkRow(row: RowRecord): WorkRow {
     title: readString(row, "title"),
     subtitle_hook: readString(row, "subtitle_hook"),
     motif_tag: readString(row, "motif_tag"),
+    folio_listed: readNumber(row, "folio_listed") === 1 ? 1 : 0,
+    folio_status:
+      row["folio_status"] === "serializing" || row["folio_status"] === "wip"
+        ? row["folio_status"]
+        : "completed",
     structure_mode:
       readString(row, "structure_mode") === "multi_chapter" ? "multi_chapter" : "single",
     toc_json: readString(row, "toc_json"),
@@ -238,71 +246,16 @@ interface ProfileWorkEvent {
  * Never selects `claimed_by_user_id` for output: the column is read only to decide
  * whether `public_grouped` sibling links are allowed.
  */
-export async function loadAuthorProfile(
+/**
+ * Projects a batch of `works` rows into the public work-index DTOs used by
+ * both unclaimed archives and account homepages. Bylines
+ * come from the real attribution rows; a work whose credits cannot be
+ * publicized (unrevealed credit, bad slug) is dropped, never half-serialized.
+ */
+export async function projectProfileWorks(
   client: LibsqlClient,
-  slug: string,
-): Promise<AuthorProfileViewDto | null> {
-  const authorResult = await client.execute({
-    sql: "SELECT * FROM authors WHERE slug = ? LIMIT 1",
-    args: [slug],
-  });
-  const authorRecord = authorResult.rows[0];
-  if (!authorRecord) return null;
-  const author = toAuthorRow(authorRecord);
-
-  // One account owns one unified public profile: every pen name under the
-  // same user aggregates here. Unclaimed historical authors stay a minimal
-  // archive scoped to their own row.
-  let scopeAuthorIds: string[] = [author.id];
-  if (author.claimed_by_user_id !== null) {
-    const siblings = await client.execute({
-      sql: `SELECT id FROM authors
-             WHERE claimed_by_user_id = ?
-             ORDER BY display_name ASC, id ASC`,
-      args: [author.claimed_by_user_id],
-    });
-    scopeAuthorIds = siblings.rows.map((row) => readString(row as RowRecord, "id"));
-    if (!scopeAuthorIds.includes(author.id)) scopeAuthorIds.push(author.id);
-  }
-  const authorIdSql = placeholders(scopeAuthorIds.length);
-
-  let relatedAuthors: AuthorProfileViewDto["relatedAuthors"] = [];
-  if (author.claimed_by_user_id !== null) {
-    const candidates = await client.execute({
-      sql: "SELECT * FROM authors WHERE claimed_by_user_id = ? ORDER BY display_name ASC, id ASC",
-      args: [author.claimed_by_user_id],
-    });
-    relatedAuthors = toPublicRelatedAuthorsDto(
-      author,
-      candidates.rows.map((row): AuthorRow => toAuthorRow(row)),
-    );
-  }
-
-  const workRows = await client.execute({
-    sql: `SELECT w.*
-            FROM works w
-           WHERE w.visibility = 'published'
-             AND EXISTS (
-               SELECT 1 FROM work_authors wa
-                WHERE wa.work_id = w.id
-                  AND wa.is_revealed = 1
-                  AND wa.author_id IN (${authorIdSql})
-             )
-             AND NOT EXISTS (
-               SELECT 1 FROM work_authors wa2
-                WHERE wa2.work_id = w.id
-                  AND wa2.is_revealed <> 1
-             )
-           ORDER BY (w.initial_published_at IS NULL) ASC,
-                    w.initial_published_at DESC,
-                    w.created_at DESC,
-                    w.id DESC`,
-    args: scopeAuthorIds,
-  });
-  const works = workRows.rows
-    .map((row): WorkRow => toWorkRow(row))
-    .filter((work) => work.slug.length > 0 && !ULID_SLUG.test(work.slug));
-
+  works: readonly WorkRow[],
+): Promise<WorkIndexItemDto[]> {
   const workIds = works.map((work) => work.id);
   const creditRows =
     workIds.length === 0
@@ -358,7 +311,7 @@ export async function loadAuthorProfile(
                       FROM event_submissions es
                       JOIN events e ON e.id = es.event_id
                       LEFT JOIN event_tracks t ON t.id = es.track_id
-                     WHERE es.work_id IN (${placeholders(workIds.length)})
+                     WHERE e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' AND es.work_id IN (${placeholders(workIds.length)})
                   )
                  WHERE row_number = 1`,
           args: [...workIds],
@@ -377,16 +330,26 @@ export async function loadAuthorProfile(
     });
   }
 
+  const bylinePens = new Set<string>();
+  for (const credits of creditsByWork.values()) {
+    for (const entry of credits) bylinePens.add(entry.author.slug);
+  }
+  const penLinks = await loadPenProfileSlugs(client, bylinePens);
+
   const profileWorks: WorkIndexItemDto[] = [];
   for (const work of works) {
     const credits = creditsByWork.get(work.id) ?? [];
     const bylines: PublicWorkBylinesDto | null = toPublicWorkBylinesDto(work, credits);
     if (bylines === null) continue;
+    const linkedBylines: PublicWorkBylinesDto =
+      bylines.kind === "signed"
+        ? { kind: "signed", authors: withProfileLinks(bylines.authors, penLinks) }
+        : bylines;
     const event = eventsByWork.get(work.id);
     const entry = toWorkIndexListEntryDto({
       indexLabel: String(profileWorks.length + 1).padStart(2, "0"),
       work,
-      bylines,
+      bylines: linkedBylines,
       trackVariant: event?.trackVariant ?? "literary",
       trackName: event?.trackName ?? null,
       publishedDateLabel: dateLabel(work.initial_published_at),
@@ -405,10 +368,151 @@ export async function loadAuthorProfile(
     if (entry !== null && "slug" in entry) profileWorks.push(entry);
   }
 
+  return profileWorks;
+}
+
+/**
+ * Full `works` rows for the account's displayable set: published, credited to
+ * one of the account's claimed pens through a revealed byline, and free of
+ * unrevealed credits. `submitted_sealed`, `draft` and `members_only` never
+ * qualify, and a same-name pen that nobody claimed is never matched.
+ *
+ * `workIds` narrows the batch to an explicit owner selection (`[]` = nothing).
+ * Both the owner checklist and the curated public homepage read through this
+ * predicate, so the two can never disagree.
+ */
+export async function loadAccountWorkRows(
+  client: Pick<LibsqlClient, "execute">,
+  accountId: string,
+  workIds: readonly string[] | null = null,
+  penIds: readonly string[] | null = null,
+): Promise<WorkRow[]> {
+  if (workIds !== null && workIds.length === 0) return [];
+  if (penIds !== null && penIds.length === 0) return [];
+  const filter = workIds === null ? "" : `AND w.id IN (${placeholders(workIds.length)})`;
+  const penFilter = penIds === null ? "" : `AND a.id IN (${placeholders(penIds.length)})`;
+  const rows = await client.execute({
+    sql: `SELECT w.*
+            FROM works w
+           WHERE w.visibility = 'published'
+             AND EXISTS (
+               SELECT 1 FROM work_authors wa
+                JOIN authors a ON a.id = wa.author_id
+                WHERE wa.work_id = w.id
+                  AND wa.is_revealed = 1
+                  AND a.claimed_by_user_id = ?
+                  ${penFilter}
+             )
+             AND NOT EXISTS (
+               SELECT 1 FROM work_authors wa2
+                WHERE wa2.work_id = w.id AND wa2.is_revealed <> 1
+             )
+             ${filter}
+           ORDER BY (w.initial_published_at IS NULL) ASC,
+                    w.initial_published_at DESC,
+                    w.created_at DESC,
+                    w.id DESC`,
+    args: [accountId, ...(penIds ?? []), ...(workIds ?? [])],
+  });
+  return rows.rows
+    .map((row): WorkRow => toWorkRow(row as RowRecord))
+    .filter((work) => work.slug.length > 0 && !ULID_SLUG.test(work.slug));
+}
+
+export interface AccountHome extends AuthorProfileViewDto {
+  readonly signature: string;
+  readonly folios: AuthorProfileViewDto["works"];
+  readonly unclaimed: boolean;
+  readonly redirectTo?: string;
+  readonly askboxItems: ReadonlyArray<
+    AuthorProfileViewDto["askboxItems"][number] & { publicProfile?: PublicAccountBadgeDto }
+  >;
+}
+
+/** Resolve account addresses first. Historical pen addresses point to the same account. */
+export async function loadAuthorProfile(
+  client: LibsqlClient,
+  slug: string,
+): Promise<AccountHome | null> {
+  const result = await client.execute({
+    sql: `SELECT id,public_profile_slug,profile_nickname,profile_signature,profile_avatar_key,
+ profile_bio_markdown,profile_hidden_author_ids_json,profile_hidden_work_ids_json,askbox_author_id
+ FROM users WHERE (public_profile_slug=? OR id=(SELECT claimed_by_user_id FROM authors WHERE slug=?) OR EXISTS(SELECT 1 FROM json_each(profile_merged_slugs_json) WHERE value=?))
+ AND status='active' AND is_active=1 AND public_profile_slug IS NOT NULL ORDER BY public_profile_slug=? DESC LIMIT 1`,
+    args: [slug, slug, slug, slug],
+  });
+  const user = result.rows[0];
+  if (!user) {
+    const row = (
+      await client.execute({
+        sql: "SELECT * FROM authors WHERE slug=? AND claimed_by_user_id IS NULL",
+        args: [slug],
+      })
+    ).rows[0];
+    if (!row) return null;
+    const pen = toAuthorRow(row);
+    const rows = await client.execute({
+      sql: `SELECT w.* FROM works w JOIN work_authors wa ON wa.work_id=w.id
+  WHERE wa.author_id=? AND w.visibility='published' AND wa.is_revealed=1 AND NOT EXISTS
+  (SELECT 1 FROM work_authors other WHERE other.work_id=w.id AND other.is_revealed<>1)
+  ORDER BY w.initial_published_at DESC,w.id`,
+      args: [pen.id],
+    });
+    const works = await projectProfileWorks(
+      client,
+      rows.rows.map(toWorkRow).filter((w) => w.slug && !ULID_SLUG.test(w.slug)),
+    );
+    return {
+      author: { ...toPublicAuthorDto(pen), askboxEnabled: false, askboxAllowAnonymous: false },
+      unclaimed: true,
+      works,
+      relatedAuthors: [],
+      signature: "",
+      folios: [],
+      readingEssays: [],
+      readingMarks: [],
+      askboxItems: [],
+      reviews: [],
+    };
+  }
+  const ownerId = readString(user, "id");
+  const accountSlug = readString(user, "public_profile_slug");
+  const nickname = readString(user, "profile_nickname");
+  const hiddenPens = hiddenIds(user["profile_hidden_author_ids_json"]);
+  const hiddenWorks = hiddenIds(user["profile_hidden_work_ids_json"]);
+  const penRows = await client.execute({
+    sql: "SELECT * FROM authors WHERE claimed_by_user_id=? ORDER BY created_at,id",
+    args: [ownerId],
+  });
+  const pens = penRows.rows.map(toAuthorRow);
+  const selected = pens.find((a) => a.id === user["askbox_author_id"]) ?? pens[0];
+  const visible = pens.filter((a) => hiddenPens && !hiddenPens.has(a.id));
+  const relatedAuthors = visible.map((p) => ({ slug: p.slug, displayName: p.display_name }));
+  const scopeAuthorIds = pens.map((a) => a.id);
+  const authorIdSql = scopeAuthorIds.length ? placeholders(scopeAuthorIds.length) : "NULL";
+  const visiblePenIds = visible.map((a) => a.id);
+  const works = (await loadAccountWorkRows(client, ownerId, null, visiblePenIds)).filter(
+    (w) => hiddenWorks && !hiddenWorks.has(w.id),
+  );
+  const hiddenPenSlugs = new Set(pens.filter((p) => hiddenPens?.has(p.id)).map((p) => p.slug));
+  const profileWorks = (await projectProfileWorks(client, works)).map((w) =>
+    w.bylines.kind === "signed"
+      ? {
+          ...w,
+          bylines: {
+            kind: "signed" as const,
+            authors: w.bylines.authors.filter((p) => !hiddenPenSlugs.has(p.slug)),
+          },
+        }
+      : w,
+  );
+  const folioSlugs = new Set(works.filter((w) => w.folio_listed === 1).map((w) => w.slug));
+  const folios = profileWorks.filter((w) => folioSlugs.has(w.slug));
+
   // D22 removes the review as well as the work link from the public profile.
   // Keep standalone reviews and keep unpublished work placeholders free of prose.
   const reviewRows = await client.execute({
-    sql: `SELECT r.judge_display_name AS judge_display_name,
+    sql: `SELECT CASE WHEN r.as_self=1 THEN ? ELSE r.judge_display_name END AS judge_display_name,
                  r.is_long_review AS is_long_review,
                  CASE WHEN r.submission_id IS NULL OR w.visibility = 'published'
                    THEN r.body_html ELSE '' END AS body_html,
@@ -420,18 +524,18 @@ export async function loadAuthorProfile(
                  CASE WHEN w.visibility = 'published' THEN w.slug END AS work_slug,
                  w.slug AS review_work_slug
             FROM reviews r
-            JOIN event_judges j ON j.id = r.judge_id AND j.event_id = r.event_id
+            LEFT JOIN event_judges j ON j.id = r.judge_id AND j.event_id = r.event_id
             JOIN events e ON e.id = r.event_id
             JOIN event_tracks t ON t.id = r.track_id
             LEFT JOIN event_submissions s ON s.id = r.submission_id
             LEFT JOIN works w ON w.id = s.work_id
-           WHERE j.author_id IN (${authorIdSql})
-             AND r.judge_id IS NOT NULL
+           WHERE ((r.as_self=1 AND r.reviewer_user_id=?) OR (r.as_self=0 AND j.author_id IN (${authorIdSql})))
+             AND e.taken_down_at IS NULL AND (s.id IS NULL OR s.advancement_status<>'withdrawn')
              AND r.deleted_at IS NULL
              AND w.visibility IS NOT 'members_only'
            ORDER BY r.created_at DESC, r.id DESC
            LIMIT ?`,
-    args: [...scopeAuthorIds, PROFILE_REVIEW_CAP],
+    args: [nickname, ownerId, ...scopeAuthorIds, PROFILE_REVIEW_CAP],
   });
   const reviews: Array<AuthorProfileViewDto["reviews"][number]> = [];
   for (const row of reviewRows.rows) {
@@ -483,10 +587,10 @@ export async function loadAuthorProfile(
             FROM work_marks m
             LEFT JOIN works w ON m.target_type = 'work' AND w.id = m.target_id
             LEFT JOIN reading_books b ON m.target_type = 'reading_book' AND b.id = m.target_id
-           WHERE m.author_id IN (${authorIdSql})
+           WHERE m.user_id=? AND b.deleted_at IS NULL
              AND m.is_public = 1
            ORDER BY m.updated_at DESC, m.id DESC`,
-    args: scopeAuthorIds,
+    args: [ownerId],
   });
   const markWorkIds: string[] = [];
   for (const row of markRows.rows) {
@@ -545,11 +649,11 @@ export async function loadAuthorProfile(
                  b.title AS book_title
             FROM reading_essays e
             JOIN reading_books b ON b.id = e.book_id
-           WHERE e.author_id IN (${authorIdSql})
+           WHERE e.author_id IN (${visiblePenIds.length ? placeholders(visiblePenIds.length) : "NULL"})
              AND e.visibility = 'public'
-             AND b.status <> 'taken_down'
+             AND b.status <> 'taken_down' AND b.deleted_at IS NULL
            ORDER BY e.created_at DESC, e.id DESC`,
-    args: scopeAuthorIds,
+    args: visiblePenIds,
   });
   const readingEssays: AuthorProfileViewDto["readingEssays"] = essayRows.rows.map((row) => {
     const record: RowRecord = row;
@@ -585,6 +689,7 @@ export async function loadAuthorProfile(
             FROM askbox_items i
             LEFT JOIN works w ON w.id = i.target_work_id
            WHERE ${askboxRecipientSql}
+             AND (i.scope_type<>'event_talk' OR EXISTS(SELECT 1 FROM events e WHERE e.id=i.target_event_id AND e.taken_down_at IS NULL))
              AND i.status = 'answered_public'
            ORDER BY COALESCE(i.answered_at, i.created_at) DESC, i.id DESC`,
     args: askboxArgs,
@@ -597,7 +702,8 @@ export async function loadAuthorProfile(
     }
   }
   const hiddenAskboxWorkIds = await hiddenCreditWorkIds(client, askboxWorkIds);
-  const askboxItems: Array<AuthorProfileViewDto["askboxItems"][number]> = [];
+  const badges = await loadAskboxBadges(client, askboxRows.rows);
+  const askboxItems: Array<AccountHome["askboxItems"][number]> = [];
   for (const row of askboxRows.rows) {
     const record: RowRecord = row;
     const targetWorkId = readNullableString(record, "target_work_id");
@@ -611,7 +717,20 @@ export async function loadAuthorProfile(
       work = { visibility, isRevealed: true };
     }
     const dto = toAskboxItemDto(record as unknown as AskboxItemRow, work, "guest");
-    if (dto !== null) askboxItems.push(dto);
+    if (dto !== null) {
+      const badge = badges.get(readString(record, "id"));
+      askboxItems.push(
+        badge
+          ? {
+              ...dto,
+              publicProfile: badge,
+              senderDisplayName: record["sender_author_id"]
+                ? dto.senderDisplayName
+                : badge.nickname,
+            }
+          : dto,
+      );
+    }
   }
 
   const askboxDeps = await client.execute({
@@ -634,7 +753,19 @@ export async function loadAuthorProfile(
   ]);
 
   return {
-    author: toPublicAuthorDto(author),
+    author: {
+      slug: accountSlug,
+      displayName: nickname,
+      avatarUrl: publicAvatarUrl(accountSlug, readString(user, "profile_avatar_key")),
+      bioMarkdown: readString(user, "profile_bio_markdown"),
+      allowRobotsIndex: false,
+      askboxEnabled: selected?.askbox_enabled === 1,
+      askboxAllowAnonymous: selected?.askbox_enabled === 1 && selected.askbox_allow_anonymous === 1,
+    },
+    signature: readString(user, "profile_signature"),
+    folios,
+    unclaimed: false,
+    ...(slug !== accountSlug ? { redirectTo: `/authors/${encodeURIComponent(accountSlug)}` } : {}),
     relatedAuthors,
     works: profileWorks,
     reviews,
@@ -658,8 +789,9 @@ export async function loadAuthorOwnership(
   slug: string,
 ): Promise<AuthorOwnershipCheck | null> {
   const result = await client.execute({
-    sql: "SELECT slug, claimed_by_user_id FROM authors WHERE slug = ? LIMIT 1",
-    args: [slug],
+    sql: `SELECT public_profile_slug AS slug,id AS claimed_by_user_id FROM users WHERE public_profile_slug=? AND status='active' AND is_active=1
+ UNION ALL SELECT slug,claimed_by_user_id FROM authors WHERE slug=? LIMIT 1`,
+    args: [slug, slug],
   });
   const row = result.rows[0];
   if (!row) return null;
@@ -670,7 +802,7 @@ export async function loadAuthorOwnership(
   }
   return {
     isOwner: true,
-    drawerHref: `/desk/drawer?author=${encodeURIComponent(authorSlug)}`,
+    drawerHref: "/desk/drawer",
     authorSlug,
   };
 }

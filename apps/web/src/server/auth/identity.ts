@@ -98,6 +98,7 @@ export function normalizeUsername(value: string): string {
 }
 
 /** Thrown inside the write transaction when the last active admin would be lost. */
+class MemberForbiddenError extends Error {}
 class LastAdminProtectedError extends Error {}
 
 function failure(
@@ -464,11 +465,11 @@ export async function updateUserStatus(
   const row = existing.rows[0];
   if (!row) return failure("not_found", 404);
 
+  const currentStatus = String(row["status"]);
+  const currentIsActive = Number(row["is_active"] ?? 0) === 1;
+  const statusChanged =
+    currentStatus !== input.status || currentIsActive !== (input.status === "active");
   const currentRole = String(row["role"]);
-  const currentIsActiveAdmin =
-    currentRole === "admin" &&
-    String(row["status"]) === "active" &&
-    Number(row["is_active"] ?? 0) === 1;
   const nextRole = input.role ?? currentRole;
   const nextPreReview =
     input.requirePreReview === undefined ? undefined : input.requirePreReview ? 1 : 0;
@@ -476,18 +477,14 @@ export async function updateUserStatus(
   let summary: StatusChangeSummary;
   try {
     summary = await withWriteTransaction(client, async (tx) => {
-      // M8 — never let the deployment lose its last active admin. The count runs
-      // inside the write transaction, so two concurrent demotions cannot both
-      // observe "another admin still exists".
-      if (currentIsActiveAdmin && (nextRole !== "admin" || input.status !== "active")) {
-        const remaining = await tx.execute({
-          sql: `SELECT COUNT(*) AS n FROM users
-                 WHERE role = 'admin' AND status = 'active' AND is_active = 1 AND id <> ?`,
-          args: [input.targetUserId],
-        });
-        if (Number(remaining.rows[0]?.["n"] ?? 0) === 0) throw new LastAdminProtectedError();
-      }
-
+      const { canManageMember, isActiveAdmin } = await import("./management.ts");
+      if (
+        !(await canManageMember(tx, input.actorId, input.targetUserId)) ||
+        (input.role !== undefined && !(await isActiveAdmin(tx, input.actorId)))
+      )
+        throw new MemberForbiddenError();
+      if (currentRole === "admin" && (nextRole !== "admin" || input.status !== "active"))
+        throw new LastAdminProtectedError();
       if (nextPreReview === undefined) {
         await tx.execute({
           sql: "UPDATE users SET status = ?, is_active = ?, role = ? WHERE id = ?",
@@ -598,6 +595,7 @@ export async function updateUserStatus(
         // Profile anonymisation still needs invalidation with no published works.
         const cacheTags = new Set<string>([
           ...workTags,
+          cacheTag.publicProfiles(),
           cacheTag.home(),
           cacheTag.prologue(),
           cacheTag.searchFacets(),
@@ -607,6 +605,11 @@ export async function updateUserStatus(
         ]);
         for (const row of anonymized.rows) cacheTags.add(cacheTag.author(String(row["slug"])));
         await mergePendingTagsWithOverflowInTransaction(tx, [...cacheTags], now);
+      } else if (statusChanged) {
+        // Suspension/reactivation flips the public account profile's active
+        // predicate without touching its row. Register the invalidation with
+        // the status write so a failed cache call cannot replay the old page.
+        await mergePendingTagsWithOverflowInTransaction(tx, [cacheTag.publicProfiles()], now);
       }
 
       return {
@@ -619,6 +622,7 @@ export async function updateUserStatus(
       } satisfies StatusChangeSummary;
     });
   } catch (error) {
+    if (error instanceof MemberForbiddenError) return failure("forbidden", 403);
     if (error instanceof LastAdminProtectedError) return failure("last_admin_protected", 409);
     throw error;
   }

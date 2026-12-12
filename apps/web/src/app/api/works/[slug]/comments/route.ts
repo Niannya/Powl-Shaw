@@ -1,9 +1,12 @@
 import { NextResponse } from "next/server";
 
+import { cacheTag } from "@powlshaw/contracts";
+
 import { applySessionCookies, authenticateRequest } from "../../../../../server/auth/session-store";
 import { getDatabase } from "../../../../../server/db";
 import { privateJsonHeaders } from "../../../../../server/http/private-response";
 import { createWorkComment } from "../../../../../server/works/comments";
+import { revalidateWorkTags } from "../../../../../server/works/write-cache";
 
 function respond(
   payload: unknown,
@@ -62,6 +65,11 @@ export async function POST(
       retryAfterSeconds,
     );
   }
+
+  // The reading page renders the new floor and its count; guest FOLIOS echoes
+  // derive from the same row. Refresh both only after the comment committed
+  // (no failed or rejected identity path reaches this line).
+  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
 
   return respond({ ok: true, comment: outcome.comment }, 200, token, sessionExpiresAt);
 }

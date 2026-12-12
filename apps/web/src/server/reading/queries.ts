@@ -20,6 +20,7 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
+import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts";
 import { sanitizeReadingEssayHtml } from "./essays.ts";
 import {
   enrollmentFromRow,
@@ -128,8 +129,11 @@ export async function listPublicReadingBooks(
   client: Reader,
 ): Promise<PublicReadingBookListItemDto[]> {
   const result = await client.execute({
+    // An ordinary suspension hides the program from the public index only; the
+    // shared spoiler/taken_down gate is untouched so enrolled readers keep it.
     sql: `${READING_BOOK_LIST_SELECT} FROM reading_books b
-           WHERE b.status <> 'taken_down' ORDER BY b.created_at DESC, b.id DESC`,
+           WHERE b.status <> 'taken_down' AND b.deleted_at IS NULL
+           ORDER BY b.created_at DESC, b.id DESC`,
   });
   return result.rows.map(readingBookListItem);
 }
@@ -195,7 +199,7 @@ export async function loadReadingBookOverview(
       }),
     ]);
 
-  const essays: ReadingBookOverviewDto["essays"][number][] = [];
+  const essayEntries: ReadingBookOverviewDto["essays"][number][] = [];
   for (const row of essayRows.rows) {
     const essay = toPublicReadingEssayDto(asEssay(row), book);
     if (!essay) continue;
@@ -203,13 +207,23 @@ export async function loadReadingBookOverview(
       slug: s(row["author_slug"]),
       displayName: s(row["author_display_name"]),
     };
-    essays.push({
+    essayEntries.push({
       essayRef: s(row["id"]),
       author,
       essay,
       publishedDateLabel: s(row["created_at"]).slice(0, 10),
     });
   }
+  // One lookup for the whole page: only an explicitly public pen of an active
+  // account gets a homepage link; every other name stays plain text.
+  const essayLinks = await loadPenProfileSlugs(
+    client,
+    essayEntries.map((entry) => entry.author.slug),
+  );
+  const essays = essayEntries.map((entry) => ({
+    ...entry,
+    author: withProfileLinks([entry.author], essayLinks)[0] ?? entry.author,
+  }));
 
   return {
     book: {
@@ -296,18 +310,33 @@ export async function loadReadingProgressMatrixView(
     args: [book.id],
   });
 
-  const memberProgressRows: ReadingProgressMatrixPrivateDto["memberProgressRows"][number][] = [];
+  type ProgressRow = ReadingProgressMatrixPrivateDto["memberProgressRows"][number] & {
+    readonly authorProfileSlug?: string;
+  };
+  const progressRows: ProgressRow[] = [];
   for (const row of rows.rows) {
     const authorSlug = row["author_slug"] === null ? null : s(row["author_slug"]);
     const authorName = row["author_display_name"] === null ? null : s(row["author_display_name"]);
     const enrollment: ReadingEnrollmentRow = enrollmentFromRow(row);
-    memberProgressRows.push({
+    progressRows.push({
       displayName: authorName ?? s(row["username"]),
       authorSlug,
       completedChapterIndices: parseCompletedIndices(enrollment.completed_chapters_json),
       lastChapterIndex: enrollment.last_chapter_index,
     });
   }
+  // The co-reading strip links a pen to the account homepage only when that
+  // account really opted the pen in; everyone else keeps a plain name.
+  const enrollmentLinks = await loadPenProfileSlugs(
+    client,
+    progressRows.map((entry) => entry.authorSlug).filter((slug): slug is string => slug !== null),
+  );
+  const memberProgressRows: ReadingProgressMatrixPrivateDto["memberProgressRows"][number][] =
+    progressRows.map((entry) => {
+      const profileSlug =
+        entry.authorSlug === null ? undefined : enrollmentLinks.get(entry.authorSlug);
+      return profileSlug === undefined ? entry : { ...entry, authorProfileSlug: profileSlug };
+    });
 
   const myEnrollment: ReadingProgressMatrixPrivateDto["myEnrollment"] = {
     lastChapterIndex: mine.last_chapter_index,

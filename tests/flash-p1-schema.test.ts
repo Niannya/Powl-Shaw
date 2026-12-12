@@ -37,6 +37,7 @@ describe("T-1.1 schema + migrations", () => {
       "0002_preserve_fts_sentence_token.sql",
       "0003_v6_delta.sql",
       "0004_retire_book_originals.sql",
+      "0005_admin_rewrite.sql",
     ]);
   });
 
@@ -60,11 +61,25 @@ describe("T-1.1 schema + migrations", () => {
       await legacy.client.execute(
         "INSERT INTO search_documents_fts (rowid, body_bigram_tokens) VALUES (42, '帕 _s_ 尔克')",
       );
+      await legacy.client.execute({
+        sql: "INSERT INTO works (id, slug, title, visibility, version, created_at) VALUES ('existing', 'existing-work', '原有来稿', 'submitted_sealed', 7, ?)",
+        args: [now],
+      });
       await expect(migrate(legacy.client)).resolves.toEqual([
         "0002_preserve_fts_sentence_token.sql",
         "0003_v6_delta.sql",
         "0004_retire_book_originals.sql",
+        "0005_admin_rewrite.sql",
       ]);
+      const preserved = await legacy.client.execute(
+        "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",
+      );
+      expect(preserved.rows[0]).toMatchObject({
+        visibility: "submitted_sealed",
+        version: 7,
+        folio_listed: 0,
+        folio_status: "completed",
+      });
       const result = await legacy.client.execute({
         sql: "SELECT rowid, body_bigram_tokens FROM search_documents_fts WHERE search_documents_fts MATCH ?",
         args: ['"_s_"'],
@@ -83,13 +98,13 @@ describe("T-1.1 schema + migrations", () => {
     expect(Number(result.rows[0]?.["foreign_keys"])).toBe(1);
   });
 
-  it("creates exactly the 50 TABLE_NAMES (49 physical + 1 FTS5 virtual)", async () => {
+  it("creates exactly the 51 TABLE_NAMES (50 physical + 1 FTS5 virtual)", async () => {
     const result = await handle.client.execute(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_documents_fts_%' AND name NOT LIKE '__powlshaw_%' ORDER BY name",
     );
     const tables = result.rows.map((row) => String(row["name"]));
     expect(tables).toEqual([...TABLE_NAMES].sort());
-    expect(tables).toHaveLength(50);
+    expect(tables).toHaveLength(51);
     expect(tables).toContain("search_documents_fts");
   });
 

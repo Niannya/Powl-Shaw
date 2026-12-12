@@ -62,6 +62,8 @@ export function buildWorkWriteTags(scope: WorkWriteCacheScope): CacheTag[] {
     cacheTag.wander(),
     cacheTag.feed(),
     cacheTag.reviewsIndex(),
+    cacheTag.salon("folios"),
+    cacheTag.publicProfiles(),
   ];
   for (const authorSlug of scope.authorSlugs ?? []) {
     tags.push(cacheTag.author(authorSlug));
@@ -69,7 +71,9 @@ export function buildWorkWriteTags(scope: WorkWriteCacheScope): CacheTag[] {
   for (const event of scope.events ?? []) {
     tags.push(cacheTag.event(event.slug), cacheTag.reviews(event.id));
   }
-  if (scope.includeEventsIndex === true) tags.push(cacheTag.eventsIndex());
+  if (scope.includeEventsIndex === true || (scope.events?.length ?? 0) > 0) {
+    tags.push(cacheTag.eventsIndex());
+  }
   if (scope.includeSalon === true) tags.push(cacheTag.salon());
   return dedupe(tags);
 }

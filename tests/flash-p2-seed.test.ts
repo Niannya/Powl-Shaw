@@ -189,7 +189,7 @@ describe("seedLocalDatabase", () => {
     });
   });
 
-  it("seeds both blind-release events, tracks, judges and submissions", async () => {
+  it("seeds open events with legacy sealed submissions, tracks, judges and submissions", async () => {
     const events = await query(
       "SELECT slug, status, category, blind_release_mode FROM events ORDER BY slug",
     );
@@ -198,7 +198,7 @@ describe("seedLocalDatabase", () => {
         slug: "spring-2026",
         status: "writing",
         category: "powlshaw_main",
-        blind_release_mode: "at_deadline",
+        blind_release_mode: "immediate",
       },
       {
         slug: "winter-2025",

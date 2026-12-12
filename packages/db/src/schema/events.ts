@@ -25,6 +25,14 @@ export const events = sqliteTable(
     blindReleaseMode: text("blind_release_mode", { enum: ["immediate", "at_deadline"] })
       .notNull()
       .default("immediate"),
+    /** 征稿开关；NULL = legacy row, fall back to the status-derived value. */
+    intakeOpen: integer("intake_open"),
+    /** 允许写评开关；NULL = legacy row, fall back to `status = 'review'`. */
+    reviewOpen: integer("review_open"),
+    /** 可恢复撤下：非空即从所有公开读面隐去，status/归档不变。 */
+    takenDownAt: text("taken_down_at"),
+    takenDownReason: text("taken_down_reason"),
+
     requireSubmissionAudit: integer("require_submission_audit").notNull().default(0),
     enablePassTicket: integer("enable_pass_ticket").notNull().default(0),
     capabilitiesConfigJson: text("capabilities_config_json").notNull().default("{}"),
@@ -162,10 +170,25 @@ export const eventSubmissions = sqliteTable(
     chosenTraitsResultJson: text("chosen_traits_result_json"),
     mapOrSandboxMetaJson: text("map_or_sandbox_meta_json"),
     sortOrder: integer("sort_order").notNull().default(0),
+    // Renewal 0008 — curator mail intake provenance. NULL for every row a
+    // writer submits themselves; the operator id is audit-only and stripped
+    // from the sovereign archive. The partial unique index is declared below.
+    intakeOperatorUserId: text("intake_operator_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    intakeIdempotencyKey: text("intake_idempotency_key"),
+    intakeBatchId: text("intake_batch_id"),
+    intakeContentHash: text("intake_content_hash"),
   },
   (t) => [
     uniqueIndex("uniq_event_submission").on(t.eventId, t.workId),
     index("idx_submissions_match_group").on(t.matchGroupId, t.initialSubmittedAt),
+    uniqueIndex("uniq_event_submissions_intake_key")
+      .on(t.eventId, t.intakeIdempotencyKey)
+      .where(sql`${t.intakeIdempotencyKey} IS NOT NULL`),
+    index("idx_event_submissions_intake_operator")
+      .on(t.intakeOperatorUserId)
+      .where(sql`${t.intakeOperatorUserId} IS NOT NULL`),
   ],
 );
 

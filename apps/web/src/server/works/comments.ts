@@ -1,14 +1,18 @@
 import { randomUUID } from "node:crypto";
 
 import type { CommentRow, PublicCommentDto, WorkRow } from "@powlshaw/contracts";
-import { createWorkCommentInputSchema, toPublicCommentDto } from "@powlshaw/contracts";
+import { cacheTag, createWorkCommentInputSchema, toPublicCommentDto } from "@powlshaw/contracts";
 
+import { withWriteTransaction } from "../auth/identity.ts";
+import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import { enforceNamedAction } from "../auth/rate-limit";
 import type { SessionActor } from "../auth/session";
+import { mergePendingTagsInTransaction, PendingTagsCapacityError } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db";
 import { sanitizeCommentHtml } from "./comment-html";
 import { loadAuthorBySlug, loadWorkCredits } from "./credits";
 import type { WorkCredit } from "./credits";
+import { sha256Hex } from "./adjacent";
 import { isPublicWorkSlug } from "./ids";
 
 /**
@@ -35,13 +39,15 @@ export type WorkCommentErrorCode =
   | "author_not_owned"
   | "comment_not_found"
   | "forbidden"
-  | "rate_limited";
+  | "rate_limited"
+  | "pending_tags_capacity"
+  | "pending_tags_unavailable";
 
 export type CreateWorkCommentResult =
   | { readonly ok: true; readonly comment: CreatedCommentDto }
   | {
       readonly ok: false;
-      readonly status: 400 | 403 | 404 | 429;
+      readonly status: 400 | 403 | 404 | 429 | 503;
       readonly code: WorkCommentErrorCode;
       readonly retryAfterSeconds: number | null;
     };
@@ -69,7 +75,7 @@ export interface DeleteWorkCommentParams {
 }
 
 function createFail(
-  status: 400 | 403 | 404 | 429,
+  status: 400 | 403 | 404 | 429 | 503,
   code: WorkCommentErrorCode,
   retryAfterSeconds: number | null = null,
 ): CreateWorkCommentResult {
@@ -101,11 +107,53 @@ function toSafeComment(row: CommentRow, credits: readonly WorkCredit[]): Created
   };
 }
 
-async function findParentIsValid(
+const PUBLIC_COMMENT_REF_PATTERN = /^c-[0-9a-f]{16}$/;
+
+/** Must stay byte-for-byte identical to `commentRef` in `reading.ts` (D48). */
+function publicCommentRef(commentId: string): string {
+  return `c-${sha256Hex(`comment:${commentId}`).slice(0, 16)}`;
+}
+
+/**
+ * Maps the opaque `c-<hash>` ref back to the raw `comments.id`, but only inside
+ * one work: an unknown, foreign-work or reply ref can never select a row.
+ *
+ * `scope` mirrors what the browser can actually act on: a reply may only hang
+ * off a live top-level floor, while a delete may target any floor the reader can
+ * see (including an already soft-deleted one, so retries stay idempotent).
+ */
+async function findCommentIdByPublicRef(
+  client: LibsqlClient,
+  workId: string,
+  publicRef: string,
+  scope: "live_top_level" | "any",
+): Promise<string | null> {
+  const filters =
+    scope === "live_top_level" ? "AND parent_comment_id IS NULL AND deleted_at IS NULL" : "";
+  const result = await client.execute({
+    sql: `SELECT id FROM comments WHERE work_id = ? ${filters}`,
+    args: [workId],
+  });
+  for (const row of result.rows) {
+    const id = row["id"];
+    if (typeof id === "string" && publicCommentRef(id) === publicRef) return id;
+  }
+  return null;
+}
+
+async function findParentId(
   client: LibsqlClient,
   workId: string,
   parentCommentRef: string,
-): Promise<boolean> {
+): Promise<string | null> {
+  // The browser only receives the opaque c- ref. Resolve it by scanning this
+  // work's live top-level floors, never by trusting a caller-supplied raw id.
+  if (PUBLIC_COMMENT_REF_PATTERN.test(parentCommentRef)) {
+    return findCommentIdByPublicRef(client, workId, parentCommentRef, "live_top_level");
+  }
+
+  // Internal callers (tests and future server-side flows) may still pass the
+  // raw id; it is validated against the same live, top-level, same-work rules.
   const result = await client.execute({
     sql: `
       SELECT id, work_id, parent_comment_id, deleted_at
@@ -116,10 +164,17 @@ async function findParentIsValid(
     args: [parentCommentRef],
   });
   const row = result.rows[0];
-  if (!row) return false;
-  return (
-    row["work_id"] === workId && row["parent_comment_id"] === null && row["deleted_at"] === null
-  );
+  if (!row) return null;
+  const id = row["id"];
+  if (
+    typeof id !== "string" ||
+    row["work_id"] !== workId ||
+    row["parent_comment_id"] !== null ||
+    row["deleted_at"] !== null
+  ) {
+    return null;
+  }
+  return id;
 }
 
 export async function createWorkComment(
@@ -148,9 +203,8 @@ export async function createWorkComment(
 
   let parentId: string | null = null;
   if (input.parentCommentRef !== null) {
-    const validParent = await findParentIsValid(client, work.id, input.parentCommentRef);
-    if (!validParent) return createFail(400, "invalid_parent");
-    parentId = input.parentCommentRef;
+    parentId = await findParentId(client, work.id, input.parentCommentRef);
+    if (parentId === null) return createFail(400, "invalid_parent");
   }
 
   const credits = await loadWorkCredits(client, work.id);
@@ -181,7 +235,11 @@ export async function createWorkComment(
     authorId = author.id;
     displayName = author.display_name;
   } else {
-    displayName = params.actor.username;
+    const account = await client.execute({
+      sql: "SELECT profile_nickname FROM users WHERE id=?",
+      args: [params.actor.id],
+    });
+    displayName = String(account.rows[0]?.["profile_nickname"] ?? "");
   }
 
   const body = sanitizeCommentHtml(input.contentMarkdown);
@@ -202,34 +260,84 @@ export async function createWorkComment(
     created_at: createdAt,
   };
 
-  await client.execute({
-    sql: `
-      INSERT INTO comments (
-        id, work_id, user_id, author_id, display_name, is_work_author_anon,
-        parent_comment_id, content_html, has_heimu_spoiler, deleted_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
-    `,
-    args: [
-      row.id,
-      row.work_id,
-      row.user_id,
-      row.author_id,
-      row.display_name,
-      row.is_work_author_anon,
-      row.parent_comment_id,
-      row.content_html,
-      row.has_heimu_spoiler,
-      row.created_at,
-    ],
-  });
+  // The invalidation intent commits atomically with the comment row, the same
+  // way the works write chain does it: a request that dies between the commit
+  // and the best-effort `revalidateTag` leaves the tag in `cache.pending_tags`
+  // for the off-request drain, instead of losing the refresh entirely.
+  const commentTags = [cacheTag.work(work.slug), cacheTag.salon("folios")];
+  // Only a queue failure is retryable here; an INSERT failure still surfaces as
+  // an unexpected error instead of being disguised as a capacity problem.
+  let tagFailure: unknown = null;
+  try {
+    await withWriteTransaction(client, async (tx) => {
+      await tx.execute({
+        sql: `
+          INSERT INTO comments (
+            id, work_id, user_id, author_id, display_name, is_work_author_anon,
+            parent_comment_id, content_html, has_heimu_spoiler, deleted_at, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+        `,
+        args: [
+          row.id,
+          row.work_id,
+          row.user_id,
+          row.author_id,
+          row.display_name,
+          row.is_work_author_anon,
+          row.parent_comment_id,
+          row.content_html,
+          row.has_heimu_spoiler,
+          row.created_at,
+        ],
+      });
+      try {
+        await mergePendingTagsInTransaction(tx, commentTags, now);
+      } catch (error) {
+        tagFailure = error;
+        throw error;
+      }
+    });
+  } catch (error) {
+    if (error instanceof PendingTagsCapacityError) {
+      // The transaction rolled back: report a retryable 503 rather than commit
+      // a comment whose invalidation could not be queued.
+      return createFail(503, "pending_tags_capacity");
+    }
+    if (tagFailure !== null) {
+      // Every other queue failure (corrupt state, storage error, a queue write
+      // aborted mid-transaction) is also retryable: the row was rolled back, so
+      // the caller can simply resubmit.
+      return createFail(503, "pending_tags_unavailable");
+    }
+    throw error;
+  }
 
   const dto = toPublicCommentDto(
     row,
     work,
     credits.map((entry) => entry.credit),
   );
-  if (dto !== null && dto.kind === "comment") return { ok: true, comment: dto };
-  return { ok: true, comment: toSafeComment(row, credits) };
+  const visible = dto?.kind === "comment" ? dto : toSafeComment(row, credits);
+  const badges = await loadPublicBadgesForRows(client, [
+    {
+      key: row.id,
+      userId: row.user_id,
+      authorId: row.author_id,
+      anonymous: row.is_work_author_anon === 1,
+    },
+  ]);
+  const badge = badges.get(row.id);
+  return {
+    ok: true,
+    comment:
+      badge === undefined
+        ? visible
+        : {
+            ...visible,
+            displayName: row.author_id === null ? badge.nickname : visible.displayName,
+            publicProfile: badge,
+          },
+  };
 }
 
 /**
@@ -237,6 +345,10 @@ export async function createWorkComment(
  * reply row is soft-deleted (content blanked) so physical one-layer threading is
  * preserved; a leaf comment is removed outright. A soft-deleted row reports
  * `mode: "soft"` again, which keeps retries idempotent.
+ *
+ * `commentId` may be either the raw id (tests, server-side callers) or the
+ * opaque `c-<hash>` ref the reading view hands the browser; the hashed form is
+ * resolved only against rows of the path work.
  */
 export async function deleteWorkComment(
   client: LibsqlClient,
@@ -247,6 +359,19 @@ export async function deleteWorkComment(
   }
   const now = params.now ?? new Date();
 
+  let commentId = params.commentId;
+  if (PUBLIC_COMMENT_REF_PATTERN.test(commentId)) {
+    const workResult = await client.execute({
+      sql: "SELECT id FROM works WHERE slug = ? LIMIT 1",
+      args: [params.workSlug],
+    });
+    const workId = workResult.rows[0]?.["id"];
+    if (typeof workId !== "string") return { ok: false, status: 404, code: "comment_not_found" };
+    const resolved = await findCommentIdByPublicRef(client, workId, commentId, "any");
+    if (resolved === null) return { ok: false, status: 404, code: "comment_not_found" };
+    commentId = resolved;
+  }
+
   // Bind the path slug to the comment row: a comment id from another work must
   // not be deletable through this work's URL (otherwise the slug is decorative).
   const found = await client.execute({
@@ -255,7 +380,7 @@ export async function deleteWorkComment(
             JOIN works w ON w.id = c.work_id
            WHERE c.id = ? AND w.slug = ?
            LIMIT 1`,
-    args: [params.commentId, params.workSlug],
+    args: [commentId, params.workSlug],
   });
   const foundRow = found.rows[0];
   if (!foundRow) return { ok: false, status: 404, code: "comment_not_found" };
@@ -269,7 +394,7 @@ export async function deleteWorkComment(
 
   const replies = await client.execute({
     sql: "SELECT COUNT(*) AS count FROM comments WHERE parent_comment_id = ?",
-    args: [params.commentId],
+    args: [commentId],
   });
   const rawCount = replies.rows[0]?.["count"];
   const replyCount = typeof rawCount === "number" ? rawCount : Number(rawCount ?? 0);
@@ -281,14 +406,14 @@ export async function deleteWorkComment(
         SET deleted_at = ?, content_html = ''
         WHERE id = ? AND deleted_at IS NULL
       `,
-      args: [now.toISOString(), params.commentId],
+      args: [now.toISOString(), commentId],
     });
     return { ok: true, mode: "soft" };
   }
 
   await client.execute({
     sql: "DELETE FROM comments WHERE id = ?",
-    args: [params.commentId],
+    args: [commentId],
   });
   return { ok: true, mode: "hard" };
 }

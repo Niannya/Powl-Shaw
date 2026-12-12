@@ -638,13 +638,13 @@ describe("POST /api/admin/users/[id]/status", () => {
       statusRequestContext(admin.userId),
     );
 
-    expect(response.status).toBe(409);
-    expect(await jsonBody(response)).toEqual({ error: "last_admin_protected" });
+    expect(response.status).toBe(400);
+    expect(await jsonBody(response)).toEqual({ error: "invalid_input" });
     expect(await countRows(client, "users", "id = ? AND role = 'admin'", [admin.userId])).toBe(1);
     expect(response.headers.get("cache-control")).toContain("no-store");
   });
 
-  it("allows demoting one of two admins, then protects the survivor", async () => {
+  it("rejects role updates for both superadmins", async () => {
     const { client } = await prepare();
     const boss = await seedLoggedIn(client, { username: "boss", role: "admin" });
     const second = await seedLoggedIn(client, { username: "second", role: "admin" });
@@ -657,8 +657,8 @@ describe("POST /api/admin/users/[id]/status", () => {
       ),
       statusRequestContext(second.userId),
     );
-    expect(demoted.status).toBe(200);
-    expect(await countRows(client, "users", "id = ? AND role = 'member'", [second.userId])).toBe(1);
+    expect(demoted.status).toBe(400);
+    expect(await countRows(client, "users", "id = ? AND role = 'admin'", [second.userId])).toBe(1);
 
     const survivor = await adminUserStatusRoute(
       jsonRequest(
@@ -668,8 +668,8 @@ describe("POST /api/admin/users/[id]/status", () => {
       ),
       statusRequestContext(boss.userId),
     );
-    expect(survivor.status).toBe(409);
-    expect(await jsonBody(survivor)).toEqual({ error: "last_admin_protected" });
+    expect(survivor.status).toBe(400);
+    expect(await jsonBody(survivor)).toEqual({ error: "invalid_input" });
   });
 
   it("refuses to let an admin suspend themselves", async () => {

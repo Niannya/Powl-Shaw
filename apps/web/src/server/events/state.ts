@@ -1,16 +1,10 @@
-/**
- * P4 — 05 §2 R1/R3: human-driven event state machine.
- *
- * Every transition is a compare-and-swap on `events.version` inside one write
- * transaction. Destructive/irreversible moves (review→talk→archived) are
- * explicit staff actions; nothing here reads or writes the eight D73 dormant
- * tables (`event_participations`, `rule_snapshots`, ...).
- */
+/** D76–D78. All event edits are authorized, versioned and atomic. */
 import { randomUUID } from "node:crypto";
 
 import {
   cacheTag,
   validateEventCapabilities,
+  upsertEventInputSchema,
   type CacheTag,
   type EventStatus,
   type UpsertEventInput,
@@ -18,11 +12,12 @@ import {
 } from "@powlshaw/contracts";
 
 import { withWriteTransaction } from "../auth/identity.ts";
+import { canManageEvent, canPlanEvents } from "../auth/management.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { scheduleRevealSearchReindex } from "./reveal-drain.ts";
-import { releaseEventSealsInTransaction, revealEventCreditsInTransaction } from "./reveal.ts";
-import { eventDeadlineReached } from "./visibility.ts";
+import { isAdminEngagedWithEvent } from "./conflicts.ts";
+import { readEventVisibility } from "./visibility.ts";
+import { eventAllowsIntake, eventAllowsReview } from "./lifecycle.ts";
 
 export type EventWriteErrorCode =
   | "invalid_input"
@@ -30,12 +25,13 @@ export type EventWriteErrorCode =
   | "not_found"
   | "version_conflict"
   | "invalid_transition"
-  | "deadline_not_reached"
-  | "deadline_not_extended"
-  | "has_submissions"
-  | "no_eligible_curator"
+  | "track_in_use"
+  | "judge_in_use"
+  | "invalid_judge"
+  | "duplicate_track"
+  | "duplicate_judge"
+  | "reserved_slug"
   | "deferred_dimension"
-  | "immutable_after_start"
   | "slug_taken"
   | "parent_not_found";
 
@@ -55,23 +51,7 @@ export function eventWriteFailure(
   return { ok: false, code, status, ...extra };
 }
 
-interface StaffRow {
-  readonly role: "member" | "curator" | "admin";
-}
-
-/**
- * SQL mirror of `isEditionCompanionEvent` in `./queries.ts`. An edition volume
- * holds only the competitive main round plus the friendship (友谊赛) and off-site
- * (外场) rounds; winter/summer specials, crisis contracts and exchange-writing
- * rounds reuse `edition_number` but are separate volumes and must not be
- * counted into the main volume. Change both sides together.
- */
-const EDITION_COMPANION_EVENT_SQL = `(
-    e.category = 'powlshaw_main'
-    OR e.slug LIKE '%-friendship'
-    OR e.title LIKE '%友谊赛%'
-    OR e.title LIKE '%外场%'
-  )`;
+type Executor = Pick<LibsqlClient, "execute">;
 
 type EventStateRow = {
   readonly id: string;
@@ -83,6 +63,10 @@ type EventStateRow = {
   readonly edition_number: number | null;
   readonly blind_release_mode: "immediate" | "at_deadline";
   readonly capabilities_config_json: string;
+  readonly intake_open: number | null;
+  readonly review_open: number | null;
+  readonly taken_down_at: string | null;
+  readonly taken_down_reason: string | null;
   readonly writing_deadline_at: string | null;
   readonly review_deadline_at: string | null;
   readonly errata_log_json: string;
@@ -100,56 +84,22 @@ export function normalizeUtcMilliseconds(value: string | null | undefined): stri
   return iso === value ? iso : null;
 }
 
-export async function loadStaffRole(
-  tx: Pick<LibsqlClient, "execute">,
-  actorId: string,
-): Promise<StaffRow["role"] | null> {
-  const result = await tx.execute({
-    sql: `SELECT role FROM users
-           WHERE id = ? AND status = 'active' AND is_active = 1
-           LIMIT 1`,
-    args: [actorId],
-  });
-  const role = result.rows[0]?.["role"];
-  return role === "admin" || role === "curator" ? role : role === "member" ? "member" : null;
-}
-
 async function loadEventBySlug(
   tx: Pick<LibsqlClient, "execute">,
   slug: string,
+  eventId?: string,
 ): Promise<EventStateRow | null> {
   const result = await tx.execute({
     sql: `SELECT id, slug, status, version, parent_event_id, category, edition_number,
-                 blind_release_mode, capabilities_config_json, writing_deadline_at,
+                 blind_release_mode, capabilities_config_json, intake_open, review_open,
+                 taken_down_at, taken_down_reason, writing_deadline_at,
                  review_deadline_at, errata_log_json
-            FROM events WHERE slug = ? LIMIT 1`,
-    args: [slug],
+            FROM events WHERE ${eventId ? "id" : "slug"} = ? LIMIT 1`,
+    args: [eventId ?? slug],
   });
   const row = result.rows[0];
   if (!row) return null;
   return row as unknown as EventStateRow;
-}
-
-async function countSubmissions(
-  tx: Pick<LibsqlClient, "execute">,
-  event: { readonly id: string; readonly edition_number: number | null },
-): Promise<number> {
-  const result =
-    event.edition_number === null
-      ? await tx.execute({
-          sql: `SELECT COUNT(DISTINCT work_id) AS n FROM event_submissions
-                 WHERE event_id = ? AND advancement_status <> 'withdrawn'`,
-          args: [event.id],
-        })
-      : await tx.execute({
-          sql: `SELECT COUNT(DISTINCT es.work_id) AS n
-                  FROM event_submissions es
-                  JOIN events e ON e.id = es.event_id
-                 WHERE e.edition_number = ? AND es.advancement_status <> 'withdrawn'
-                   AND ${EDITION_COMPANION_EVENT_SQL}`,
-          args: [event.edition_number],
-        });
-  return Number(result.rows[0]?.["n"] ?? 0);
 }
 
 function readCapabilities(text: string): unknown {
@@ -175,6 +125,9 @@ function eventTags(slug: string, eventId: string): CacheTag[] {
     cacheTag.reviews(eventId),
     cacheTag.home(),
     cacheTag.feed(),
+    cacheTag.searchFacets(),
+    cacheTag.publicProfiles(),
+    cacheTag.salon("folios"),
   ];
 }
 
@@ -182,18 +135,21 @@ function dedupeTags(tags: readonly string[]): CacheTag[] {
   return [...new Set(tags)] as CacheTag[];
 }
 
-function normalizeDeadline(
-  value: string | null | undefined,
-  field: string,
-): { ok: true; value: string | null } | { ok: false; failure: EventWriteFailure } {
-  const normalized = normalizeUtcMilliseconds(value);
-  if (value !== null && value !== undefined && normalized === null) {
-    return {
-      ok: false,
-      failure: eventWriteFailure("invalid_input", 400, { reason: `invalid_utc_ms:${field}` }),
-    };
-  }
-  return { ok: true, value: normalized };
+async function mergeEventTags(
+  tx: Executor,
+  slug: string,
+  id: string,
+  now: Date,
+  previousSlug?: string,
+) {
+  const tags = eventTags(slug, id);
+  if (previousSlug && previousSlug !== slug) tags.push(cacheTag.event(previousSlug));
+  const works = await tx.execute({
+    sql: "SELECT w.slug FROM works w JOIN event_submissions es ON es.work_id = w.id WHERE es.event_id = ?",
+    args: [id],
+  });
+  for (const row of works.rows) tags.push(cacheTag.work(String(row["slug"])));
+  return mergePendingTagsInTransaction(tx, dedupeTags(tags), now);
 }
 
 export interface EventWriteSuccessBase {
@@ -225,121 +181,191 @@ export interface AdvanceEventParams {
   readonly eventSlug: string;
   readonly targetStatus: EventStatus;
   readonly expectedVersion: number;
-  /** Required for `review → writing`: the new writing deadline must move forward. */
-  readonly newWritingDeadlineAt?: string | null;
   readonly now?: Date;
 }
 
-/**
- * R1: prep→writing→review→(talk)→archived. Backward edges exist only when the
- * guard holds (writing→prep with zero submissions; review→writing with an
- * explicit, forward deadline extension).
- */
-export async function advanceEvent(
+const stages = new Set<EventStatus>(["prep", "writing", "review", "talk", "archived"]);
+
+export async function setEventStatus(
   client: LibsqlClient,
   params: AdvanceEventParams,
 ): Promise<AdvanceEventOutcome> {
-  const now = params.now ?? new Date();
-  const nowIso = now.toISOString();
-  const outcome = await withWriteTransaction(client, async (tx): Promise<AdvanceEventOutcome> => {
-    const role = await loadStaffRole(tx, params.actorId);
-    if (role !== "admin" && role !== "curator") {
-      return eventWriteFailure("forbidden", 403);
-    }
-    const event = await loadEventBySlug(tx, params.eventSlug);
-    if (!event) return eventWriteFailure("not_found", 404);
-    if (event.version !== params.expectedVersion) {
-      return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
-    }
+  if (!stages.has(params.targetStatus)) return eventWriteFailure("invalid_input", 400);
+  const outcome = await changeLifecycle(
+    client,
+    params,
+    { status: params.targetStatus },
+    params.now,
+  );
+  return outcome.ok ? { ...outcome, revealedWorks: 0, releasedWorks: 0 } : outcome;
+}
 
-    const from = event.status;
-    const to = params.targetStatus;
-    const allowed =
-      (from === "prep" && to === "writing") ||
-      (from === "writing" && to === "prep") ||
-      (from === "writing" && to === "review") ||
-      (from === "review" && to === "writing") ||
-      (from === "review" && to === "talk") ||
-      (from === "talk" && to === "archived");
-    if (!allowed) {
-      return eventWriteFailure("invalid_transition", 409, { reason: `${from}->${to}` });
-    }
+export const advanceEvent = setEventStatus;
 
-    if (from === "writing" && to === "prep") {
-      const submissions = await countSubmissions(tx, event);
-      if (submissions > 0) return eventWriteFailure("has_submissions", 409);
-    }
+type Track = NonNullable<UpsertEventInput["tracks"]>[number];
+type Judge = NonNullable<UpsertEventInput["judges"]>[number];
 
-    if (from === "writing" && to === "review") {
-      if (!eventDeadlineReached(event.writing_deadline_at, now)) {
-        return eventWriteFailure("deadline_not_reached", 409);
-      }
-    }
+function duplicates(values: readonly (string | null | undefined)[]): boolean {
+  const present = values.filter(Boolean);
+  return new Set(present).size !== present.length;
+}
 
-    let nextWritingDeadline: string | null = event.writing_deadline_at;
-    if (from === "review" && to === "writing") {
-      const extended = normalizeDeadline(params.newWritingDeadlineAt, "newWritingDeadlineAt");
-      if (!extended.ok) return extended.failure;
-      if (extended.value === null || extended.value <= nowIso) {
-        return eventWriteFailure("deadline_not_extended", 409);
-      }
-      if (
-        event.writing_deadline_at !== null &&
-        Date.parse(extended.value) <= Date.parse(event.writing_deadline_at)
-      ) {
-        return eventWriteFailure("deadline_not_extended", 409);
-      }
-      nextWritingDeadline = extended.value;
-    }
-
-    if (from === "review" && to === "talk") {
-      if (
-        !eventDeadlineReached(event.review_deadline_at, now) ||
-        (event.writing_deadline_at !== null &&
-          !eventDeadlineReached(event.writing_deadline_at, now))
-      ) {
-        return eventWriteFailure("deadline_not_reached", 409);
-      }
-    }
-
-    const nextVersion = event.version + 1;
-    const update = await tx.execute({
-      sql: `UPDATE events
-               SET status = ?, version = ?, writing_deadline_at = ?
-             WHERE id = ? AND version = ?`,
-      args: [to, nextVersion, nextWritingDeadline, event.id, event.version],
+/** Build the roster before the first write. No partial event survives a rejected edit. */
+async function planRoster(tx: Executor, id: string, input: UpsertEventInput, now: Date) {
+  const tracks = input.tracks;
+  const judges = input.judges;
+  const orphanTracks: string[] = [];
+  const orphanJudges: string[] = [];
+  const judgeIds = new Map<Judge, string>();
+  if (tracks) {
+    if (duplicates(tracks.map((t) => t.id)) || duplicates(tracks.map((t) => t.slug)))
+      return eventWriteFailure("duplicate_track", 400);
+    const existing = await tx.execute({
+      sql: `SELECT t.id, EXISTS(SELECT 1 FROM event_submissions WHERE track_id = t.id)
+                   OR EXISTS(SELECT 1 FROM reviews WHERE track_id = t.id) AS used
+              FROM event_tracks t WHERE t.event_id = ?`,
+      args: [id],
     });
-    if (update.rowsAffected === 0) {
-      return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
+    const retained = new Set(tracks.map((t) => t.id).filter(Boolean));
+    for (const row of existing.rows) {
+      const trackId = String(row["id"]);
+      if (retained.delete(trackId)) continue;
+      if (row["used"]) return eventWriteFailure("track_in_use", 409);
+      orphanTracks.push(trackId);
     }
-
-    const tags: string[] = eventTags(event.slug, event.id);
-    const released =
-      to === "review" || to === "talk"
-        ? await releaseEventSealsInTransaction(tx, event.id, nowIso)
-        : [];
-    for (const slug of released) tags.push(cacheTag.work(slug));
-    if (released.length > 0) tags.push(cacheTag.home(), cacheTag.feed());
-
-    const reveal = to === "talk" ? await revealEventCreditsInTransaction(tx, event.id) : null;
-    for (const tag of reveal?.cacheTags ?? []) tags.push(tag);
-
-    const merge = await mergePendingTagsInTransaction(tx, dedupeTags(tags), now);
-    return {
-      ok: true as const,
-      eventId: event.id,
-      eventSlug: event.slug,
-      status: to,
-      version: nextVersion,
-      revealedWorks: reveal?.revealedWorks ?? 0,
-      releasedWorks: released.length,
-      cacheTags: merge.requested,
-    };
-  });
-  if (outcome.ok && (outcome.revealedWorks > 0 || outcome.releasedWorks > 0)) {
-    scheduleRevealSearchReindex(client);
+    if (retained.size) return eventWriteFailure("invalid_input", 400);
   }
-  return outcome;
+  if (judges) {
+    if (duplicates(judges.map((j) => j.id)) || duplicates(judges.map((j) => j.userId)))
+      return eventWriteFailure("duplicate_judge", 400);
+    const existing = await tx.execute({
+      sql: `SELECT j.id, j.user_id, j.author_id, j.judge_persona_alias,
+                   EXISTS(SELECT 1 FROM reviews WHERE judge_id = j.id)
+                   OR EXISTS(SELECT 1 FROM review_seconds WHERE judge_id = j.id) AS used
+              FROM event_judges j WHERE j.event_id = ?`,
+      args: [id],
+    });
+    const retained = new Map(judges.filter((j) => j.id).map((j) => [j.id, j]));
+    for (const row of existing.rows) {
+      const judgeId = String(row["id"]);
+      if (!row["judge_persona_alias"]) {
+        // A seconds-only sentinel can become a real appointment without losing its FK.
+        const match = judges.find((j) => j.userId && j.userId === row["user_id"]);
+        if (match?.id) return eventWriteFailure("judge_in_use", 409);
+        if (match) judgeIds.set(match, judgeId);
+        continue;
+      }
+      const judge = retained.get(judgeId);
+      if (
+        row["used"] &&
+        (!judge ||
+          (judge.userId ?? null) !== row["user_id"] ||
+          (judge.authorId ?? null) !== row["author_id"])
+      )
+        return eventWriteFailure("judge_in_use", 409);
+      if (judge) {
+        retained.delete(judgeId);
+        judgeIds.set(judge, judgeId);
+      } else orphanJudges.push(judgeId);
+    }
+    if (retained.size) return eventWriteFailure("invalid_input", 400);
+    for (const j of judges) {
+      const prev = existing.rows.find((r) => r["id"] === j.id);
+      if (
+        prev &&
+        prev["user_id"] === (j.userId ?? null) &&
+        prev["author_id"] === (j.authorId ?? null)
+      )
+        continue;
+      if (j.userId || j.authorId) {
+        const valid = await tx.execute({
+          sql: `SELECT 1 WHERE (? IS NULL OR EXISTS (
+            SELECT 1 FROM users WHERE id = ? AND status = 'active' AND is_active = 1
+          )) AND (? IS NULL OR EXISTS (
+            SELECT 1 FROM authors WHERE id = ? AND (? IS NULL OR claimed_by_user_id = ?)
+          ))`,
+          args: [
+            j.userId ?? null,
+            j.userId ?? null,
+            j.authorId ?? null,
+            j.authorId ?? null,
+            j.userId ?? null,
+            j.userId ?? null,
+          ],
+        });
+        if (!valid.rows.length) return eventWriteFailure("invalid_judge", 400);
+      }
+    }
+  }
+  return {
+    ok: true as const,
+    async apply() {
+      // Free unique keys before swapping two slugs or two unreferenced appointments.
+      for (const trackId of orphanTracks) {
+        await tx.execute({
+          sql: "DELETE FROM event_tracks WHERE event_id = ? AND id = ?",
+          args: [id, trackId],
+        });
+      }
+      if (tracks?.some((t) => t.id))
+        await tx.execute({
+          sql: "UPDATE event_tracks SET slug = lower(hex(randomblob(16))) WHERE event_id = ?",
+          args: [id],
+        });
+      for (const [order, t] of (tracks ?? []).entries()) await saveTrack(tx, id, t, order);
+      for (const judgeId of orphanJudges) {
+        await tx.execute({
+          sql: "DELETE FROM event_judges WHERE event_id = ? AND id = ?",
+          args: [id, judgeId],
+        });
+      }
+      if (judges?.some((j) => j.id))
+        await tx.execute({
+          sql: "UPDATE event_judges SET user_id = NULL WHERE event_id = ? AND judge_persona_alias <> ''",
+          args: [id],
+        });
+      for (const [order, j] of (judges ?? []).entries()) {
+        const judgeId = judgeIds.get(j);
+        const fields = [j.userId ?? null, j.authorId ?? null, j.judgePersonaAlias, order];
+        await tx.execute(
+          judgeId
+            ? {
+                sql: "UPDATE event_judges SET user_id=?, author_id=?, judge_persona_alias=?, sort_order=? WHERE event_id=? AND id=?",
+                args: [...fields, id, judgeId],
+              }
+            : {
+                sql: "INSERT INTO event_judges (user_id,author_id,judge_persona_alias,sort_order,event_id,id,created_at) VALUES(?,?,?,?,?,?,?)",
+                args: [...fields, id, randomUUID(), now.toISOString()],
+              },
+        );
+      }
+    },
+  };
+}
+
+async function saveTrack(tx: Executor, eventId: string, t: Track, order: number) {
+  const fields = [
+    t.slug,
+    t.name,
+    t.trackVariant ?? "special",
+    Number(t.isOutOfCompBucket ?? false),
+    Number(t.isTeaRoom ?? false),
+    order,
+    eventId,
+  ];
+  await tx.execute(
+    t.id
+      ? {
+          sql: "UPDATE event_tracks SET slug=?,name=?,track_variant=?,is_out_of_comp_bucket=?,is_tea_room=?,sort_order=? WHERE event_id=? AND id=?",
+          args: [...fields, t.id],
+        }
+      : {
+          sql: `INSERT INTO event_tracks
+             (slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order,event_id,id)
+           VALUES(?,?,?,?,?,?,?,?)`,
+          args: [...fields, randomUUID()],
+        },
+  );
 }
 
 export async function createEvent(
@@ -348,75 +374,10 @@ export async function createEvent(
   input: UpsertEventInput,
   now = new Date(),
 ): Promise<CreateEventOutcome> {
-  const writeDeadline = normalizeDeadline(input.writingDeadlineAt, "writingDeadlineAt");
-  if (!writeDeadline.ok) return writeDeadline.failure;
-  const reviewDeadline = normalizeDeadline(input.reviewDeadlineAt, "reviewDeadlineAt");
-  if (!reviewDeadline.ok) return reviewDeadline.failure;
   const capabilitiesJson = JSON.stringify(input.capabilities ?? {});
   const deferred = assertCapabilities(capabilitiesJson);
   if (deferred) return deferred;
-
-  return withWriteTransaction(client, async (tx) => {
-    const role = await loadStaffRole(tx, actorId);
-    if (role !== "admin" && role !== "curator") return eventWriteFailure("forbidden", 403);
-
-    const existing = await tx.execute({
-      sql: "SELECT 1 FROM events WHERE slug = ? LIMIT 1",
-      args: [input.slug],
-    });
-    if (existing.rows.length > 0) return eventWriteFailure("slug_taken", 409);
-
-    let parentId: string | null = null;
-    if (input.parentEventSlug !== null && input.parentEventSlug !== undefined) {
-      const parent = await loadEventBySlug(tx, input.parentEventSlug);
-      if (!parent) return eventWriteFailure("parent_not_found", 400);
-      parentId = parent.id;
-    }
-
-    const id = randomUUID();
-    const nowIso = now.toISOString();
-    await tx.execute({
-      sql: `INSERT INTO events
-              (id, parent_event_id, slug, title, category, edition_number, round_code, status,
-               version, cron_notified_flags, blind_release_mode, require_submission_audit,
-               enable_pass_ticket, capabilities_config_json, manifesto_markdown,
-               errata_log_json, writing_deadline_at, review_deadline_at, emblem_asset_key,
-               cover_numeral, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 'prep', 1, 0, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?)`,
-      args: [
-        id,
-        parentId,
-        input.slug,
-        input.title,
-        input.category,
-        input.editionNumber ?? null,
-        input.roundCode ?? null,
-        input.blindReleaseMode ?? "immediate",
-        (input.requireSubmissionAudit ?? false) ? 1 : 0,
-        (input.enablePassTicket ?? false) ? 1 : 0,
-        capabilitiesJson,
-        input.manifestoMarkdown ?? "",
-        writeDeadline.value,
-        reviewDeadline.value,
-        input.emblemAssetKey ?? null,
-        input.coverNumeral ?? null,
-        nowIso,
-      ],
-    });
-    const merge = await mergePendingTagsInTransaction(
-      tx,
-      dedupeTags(eventTags(input.slug, id)),
-      now,
-    );
-    return {
-      ok: true as const,
-      eventId: id,
-      eventSlug: input.slug,
-      status: "prep" as const,
-      version: 1,
-      cacheTags: merge.requested,
-    };
-  });
+  return saveEvent(client, actorId, input, "create", now);
 }
 
 export async function updateEvent(
@@ -425,95 +386,115 @@ export async function updateEvent(
   input: UpsertEventInput & { expectedVersion: number },
   now = new Date(),
 ): Promise<UpdateEventOutcome> {
-  const writeDeadline = normalizeDeadline(input.writingDeadlineAt, "writingDeadlineAt");
-  if (!writeDeadline.ok) return writeDeadline.failure;
-  const reviewDeadline = normalizeDeadline(input.reviewDeadlineAt, "reviewDeadlineAt");
-  if (!reviewDeadline.ok) return reviewDeadline.failure;
   const capabilitiesJson = JSON.stringify(input.capabilities ?? {});
   const deferred = assertCapabilities(capabilitiesJson);
   if (deferred) return deferred;
+  return saveEvent(client, actorId, input, "edit", now);
+}
 
+async function saveEvent(
+  client: LibsqlClient,
+  actorId: string,
+  raw: UpsertEventInput,
+  mode: "create" | "edit",
+  now: Date,
+): Promise<CreateEventOutcome> {
+  const parsed = upsertEventInputSchema.safeParse(raw);
+  if (!parsed.success) return eventWriteFailure("invalid_input", 400);
+  const input = parsed.data;
+  if (input.slug === "current") return eventWriteFailure("reserved_slug", 400);
+  if (
+    input.blindReleaseMode !== "immediate" ||
+    input.capabilities.visibilityMode !== "public_signed" ||
+    !input.title.trim()
+  )
+    return eventWriteFailure("invalid_input", 400);
   return withWriteTransaction(client, async (tx) => {
-    const role = await loadStaffRole(tx, actorId);
-    if (role !== "admin" && role !== "curator") return eventWriteFailure("forbidden", 403);
-    const event = await loadEventBySlug(tx, input.slug);
-    if (!event) return eventWriteFailure("not_found", 404);
-    if (event.version !== input.expectedVersion) {
+    if (!(await canPlanEvents(tx, actorId))) return eventWriteFailure("forbidden", 403);
+    const event = mode === "edit" ? await loadEventBySlug(tx, input.slug, input.eventId) : null;
+    if (mode === "edit" && (!event || event.taken_down_at !== null))
+      return eventWriteFailure("not_found", 404);
+    if (event && event.version !== input.expectedVersion)
       return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
-    }
-    if (event.status !== "prep") {
-      if (event.slug !== input.slug) {
-        return eventWriteFailure("immutable_after_start", 409, { reason: "slug" });
-      }
-      const sameVisibility =
-        readCapabilities(event.capabilities_config_json) !== null &&
-        JSON.stringify(
-          (readCapabilities(event.capabilities_config_json) as { visibilityMode?: unknown })
-            ?.visibilityMode,
-        ) === JSON.stringify(input.capabilities.visibilityMode);
-      if (!sameVisibility) {
-        return eventWriteFailure("immutable_after_start", 409, { reason: "visibility" });
-      }
-      if (
-        event.category !== input.category ||
-        event.edition_number !== (input.editionNumber ?? null) ||
-        event.blind_release_mode !== input.blindReleaseMode
-      ) {
-        return eventWriteFailure("immutable_after_start", 409, { reason: "identity" });
-      }
-    }
-
+    const id = event?.id ?? randomUUID();
+    const existing = await tx.execute({
+      sql: "SELECT 1 FROM events WHERE slug = ? AND id <> ?",
+      args: [input.slug, id],
+    });
+    if (existing.rows.length) return eventWriteFailure("slug_taken", 409);
     let parentId: string | null = null;
-    if (input.parentEventSlug !== null && input.parentEventSlug !== undefined) {
+    if (input.parentEventSlug) {
       const parent = await loadEventBySlug(tx, input.parentEventSlug);
-      if (!parent) return eventWriteFailure("parent_not_found", 400);
-      if (parent.id === event.id) return eventWriteFailure("invalid_input", 400);
+      if (!parent || (parent.taken_down_at && parent.id !== event?.parent_event_id))
+        return eventWriteFailure("parent_not_found", 400);
+      const cycle = await tx.execute({
+        sql: `WITH RECURSIVE ancestors(id) AS (SELECT ? UNION
+          SELECT e.parent_event_id FROM events e JOIN ancestors a ON e.id=a.id WHERE e.parent_event_id IS NOT NULL)
+          SELECT 1 FROM ancestors WHERE id=?`,
+        args: [parent.id, id],
+      });
+      if (cycle.rows.length) return eventWriteFailure("invalid_input", 400);
       parentId = parent.id;
     }
-
-    const nextVersion = event.version + 1;
-    const updated = await tx.execute({
-      sql: `UPDATE events
-               SET parent_event_id = ?, title = ?, category = ?, edition_number = ?,
-                   round_code = ?, blind_release_mode = ?, require_submission_audit = ?,
-                   enable_pass_ticket = ?, capabilities_config_json = ?, manifesto_markdown = ?,
-                   writing_deadline_at = ?, review_deadline_at = ?, emblem_asset_key = ?,
-                   cover_numeral = ?, version = ?
-             WHERE id = ? AND version = ?`,
-      args: [
-        parentId,
-        input.title,
-        input.category,
-        input.editionNumber ?? null,
-        input.roundCode ?? null,
-        input.blindReleaseMode ?? "immediate",
-        (input.requireSubmissionAudit ?? false) ? 1 : 0,
-        (input.enablePassTicket ?? false) ? 1 : 0,
-        capabilitiesJson,
-        input.manifestoMarkdown ?? "",
-        writeDeadline.value,
-        reviewDeadline.value,
-        input.emblemAssetKey ?? null,
-        input.coverNumeral ?? null,
-        nextVersion,
-        event.id,
-        event.version,
-      ],
-    });
-    if (updated.rowsAffected === 0) {
-      return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
-    }
-    const merge = await mergePendingTagsInTransaction(
-      tx,
-      dedupeTags(eventTags(event.slug, event.id)),
-      now,
+    const roster = await planRoster(tx, id, input, now);
+    if (!roster.ok) return roster;
+    const status = input.status ?? event?.status ?? "prep";
+    const intake = input.acceptingSubmissions ?? (event ? eventAllowsIntake(event) : false);
+    // Never turn a legacy blind event into a public source through a metadata edit.
+    const capabilities = JSON.stringify(
+      Object.assign({}, input.capabilities, {
+        visibilityMode: readEventVisibility(event?.capabilities_config_json ?? "{}").visibilityMode,
+      }),
     );
+    const fields = [
+      parentId,
+      input.slug,
+      input.title.trim(),
+      input.category,
+      input.editionNumber,
+      input.roundCode,
+      status,
+      Number(intake),
+      Number(input.requireSubmissionAudit),
+      Number(input.enablePassTicket),
+      capabilities,
+      input.manifestoMarkdown,
+      input.writingDeadlineAt,
+      input.reviewDeadlineAt,
+      input.emblemAssetKey,
+      input.coverNumeral,
+    ];
+    const version = (event?.version ?? 0) + 1;
+    if (!event) {
+      await tx.execute({
+        sql: `INSERT INTO events (parent_event_id,slug,title,category,edition_number,round_code,status,
+          intake_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,manifesto_markdown,
+          writing_deadline_at,review_deadline_at,emblem_asset_key,cover_numeral,id,created_at)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+        args: [...fields, id, now.toISOString()],
+      });
+    } else {
+      const reset =
+        (event.writing_deadline_at !== input.writingDeadlineAt ? 1 : 0) |
+        (event.review_deadline_at !== input.reviewDeadlineAt ? 2 : 0);
+      const updated = await tx.execute({
+        sql: `UPDATE events SET parent_event_id=?,slug=?,title=?,category=?,edition_number=?,round_code=?,status=?,
+          intake_open=?,require_submission_audit=?,enable_pass_ticket=?,capabilities_config_json=?,manifesto_markdown=?,
+          writing_deadline_at=?,review_deadline_at=?,emblem_asset_key=?,cover_numeral=?,version=?,
+          cron_notified_flags=cron_notified_flags & ~?
+          WHERE id=? AND version=?`,
+        args: [...fields, version, reset, id, event.version],
+      });
+      if (!updated.rowsAffected) return eventWriteFailure("version_conflict", 409);
+    }
+    await roster.apply();
+    const merge = await mergeEventTags(tx, input.slug, id, now, event?.slug);
     return {
       ok: true as const,
-      eventId: event.id,
-      eventSlug: event.slug,
-      status: event.status,
-      version: nextVersion,
+      eventId: id,
+      eventSlug: input.slug,
+      status,
+      version,
       cacheTags: merge.requested,
     };
   });
@@ -526,10 +507,11 @@ export async function appendEventErratum(
   now = new Date(),
 ): Promise<AppendErratumOutcome> {
   return withWriteTransaction(client, async (tx) => {
-    const role = await loadStaffRole(tx, actorId);
-    if (role !== "admin") return eventWriteFailure("forbidden", 403);
     const event = await loadEventBySlug(tx, input.eventSlug);
-    if (!event) return eventWriteFailure("not_found", 404);
+    if (!event || event.taken_down_at) return eventWriteFailure("not_found", 404);
+    if (!(await canManageEvent(tx, actorId, event.id))) {
+      return eventWriteFailure("forbidden", 403);
+    }
     if (event.status !== "archived") {
       return eventWriteFailure("invalid_transition", 409, { reason: "errata_requires_archived" });
     }
@@ -569,5 +551,143 @@ export async function appendEventErratum(
       errataCount: entries.length,
       cacheTags: merge.requested,
     };
+  });
+}
+
+export interface EventLifecycleWriteSuccess extends EventWriteSuccessBase {
+  readonly ok: true;
+  readonly intakeOpen: boolean;
+  readonly reviewOpen: boolean;
+  readonly takenDownAt: string | null;
+}
+
+interface LifecycleInput {
+  readonly actorId: string;
+  readonly eventSlug: string;
+  readonly expectedVersion: number;
+}
+
+type Change =
+  { status: EventStatus } | { enabled: boolean } | { reason: string } | { restore: true };
+
+async function changeLifecycle(
+  client: LibsqlClient,
+  input: LifecycleInput,
+  change: Change,
+  now = new Date(),
+): Promise<EventLifecycleWriteSuccess | EventWriteFailure> {
+  return withWriteTransaction(client, async (tx) => {
+    const event = await loadEventBySlug(tx, input.eventSlug);
+    if (!event) return eventWriteFailure("not_found", 404);
+    if (!(await canManageEvent(tx, input.actorId, event.id)))
+      return eventWriteFailure("forbidden", 403);
+    if (event.version !== input.expectedVersion)
+      return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
+    if (Boolean(event.taken_down_at) !== "restore" in change)
+      return eventWriteFailure("invalid_transition", 409);
+    const version = event.version + 1;
+    const status = "status" in change ? change.status : event.status;
+    const intake =
+      "enabled" in change ? change.enabled : eventAllowsIntake({ ...event, taken_down_at: null });
+    const takenDownAt = "reason" in change ? now.toISOString() : null;
+    const updated = await tx.execute({
+      sql: `UPDATE events SET status=?, intake_open=?, taken_down_at=?, taken_down_reason=?, version=?
+           WHERE id=? AND version=?`,
+      args: [
+        status,
+        Number(intake),
+        takenDownAt,
+        "reason" in change ? change.reason : null,
+        version,
+        event.id,
+        event.version,
+      ],
+    });
+    if (!updated.rowsAffected) return eventWriteFailure("version_conflict", 409);
+    const merge = await mergeEventTags(tx, event.slug, event.id, now);
+    return {
+      ok: true as const,
+      eventId: event.id,
+      eventSlug: event.slug,
+      status,
+      version,
+      cacheTags: merge.requested,
+      intakeOpen: !takenDownAt && intake,
+      reviewOpen: eventAllowsReview({ status, taken_down_at: takenDownAt }),
+      takenDownAt,
+    };
+  });
+}
+
+export async function setEventIntake(
+  client: LibsqlClient,
+  input: LifecycleInput & { enabled: boolean },
+  now?: Date,
+) {
+  if (typeof input.enabled !== "boolean") return eventWriteFailure("invalid_input", 400);
+  return changeLifecycle(client, input, { enabled: input.enabled }, now);
+}
+
+export async function takeDownEvent(
+  client: LibsqlClient,
+  input: LifecycleInput & { reason: string },
+  now?: Date,
+) {
+  const reason = input.reason.trim();
+  if (!reason || reason.length > 500) return eventWriteFailure("invalid_input", 400);
+  return changeLifecycle(client, input, { reason }, now);
+}
+
+export const softDeleteEvent = takeDownEvent;
+
+export async function restoreEvent(client: LibsqlClient, input: LifecycleInput, now?: Date) {
+  return changeLifecycle(client, input, { restore: true }, now);
+}
+
+export async function archiveEvent(client: LibsqlClient, input: LifecycleInput, now?: Date) {
+  return changeLifecycle(client, input, { status: "archived" }, now);
+}
+
+/** Withdrawal only changes this entry, including for a multiply submitted work. */
+export async function decideSubmission(
+  client: LibsqlClient,
+  actorId: string,
+  input: {
+    eventSlug: string;
+    submissionId: string;
+    advancementStatus: string;
+    manualResultLabel: string;
+  },
+  now = new Date(),
+) {
+  if (
+    !["none", "passed", "finalist", "loss_once", "eliminated", "withdrawn"].includes(
+      input.advancementStatus,
+    )
+  )
+    return eventWriteFailure("invalid_input", 400);
+  return withWriteTransaction(client, async (tx) => {
+    const event = await loadEventBySlug(tx, input.eventSlug);
+    if (!event || event.taken_down_at) return eventWriteFailure("not_found", 404);
+    if (
+      !(await canManageEvent(tx, actorId, event.id)) ||
+      (await isAdminEngagedWithEvent(tx, event.id, actorId))
+    )
+      return eventWriteFailure("forbidden", 403);
+    const updated = await tx.execute({
+      sql: `UPDATE event_submissions SET advancement_status=?,manual_result_label=?,decided_by_id=?,decided_at=?
+          WHERE id=? AND event_id=? AND advancement_status <> 'withdrawn'`,
+      args: [
+        input.advancementStatus,
+        input.manualResultLabel.trim().slice(0, 80) || null,
+        actorId,
+        now.toISOString(),
+        input.submissionId,
+        event.id,
+      ],
+    });
+    if (!updated.rowsAffected) return eventWriteFailure("not_found", 404);
+    const merge = await mergeEventTags(tx, event.slug, event.id, now);
+    return { ok: true as const, cacheTags: merge.requested };
   });
 }

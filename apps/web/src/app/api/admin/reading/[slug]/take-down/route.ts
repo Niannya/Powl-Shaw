@@ -1,3 +1,4 @@
+import { hasGrant } from "../../../../../../server/auth/management";
 import { authenticateRequest } from "../../../../../../server/auth/session-store";
 import { schedulePendingTagDrain } from "../../../../../../server/cache/drain";
 import { getDatabase } from "../../../../../../server/db";
@@ -11,7 +12,8 @@ export async function POST(
   const handle = await getDatabase();
   const { actor } = await authenticateRequest(handle.client, request);
   if (!actor) return privateJson({ error: "unauthorized" }, 401);
-  if (actor.role !== "admin") return privateJson({ error: "forbidden" }, 403);
+  if (!(await hasGrant(handle.client, actor.id, "reading")))
+    return privateJson({ error: "forbidden" }, 403);
   const { slug } = await context.params;
   const result = await takeDownReadingBook(handle.client, actor.id, slug);
   if (!result.ok) return privateJson({ error: result.code }, result.status);

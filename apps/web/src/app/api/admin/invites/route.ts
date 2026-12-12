@@ -1,3 +1,4 @@
+import { hasGrant } from "../../../../server/auth/management";
 /**
  * POST /api/admin/invites — admin-only invite issuance (03 §4 R1).
  *
@@ -16,7 +17,8 @@ export async function POST(request: Request): Promise<Response> {
   const handle = await getDatabase();
   const auth = await authenticateRequest(handle.client, request);
   if (!auth.actor) return privateJson({ error: "unauthorized" }, 401);
-  if (auth.actor.role !== "admin") return privateJson({ error: "forbidden" }, 403);
+  if (!(await hasGrant(handle.client, auth.actor.id, "members")))
+    return privateJson({ error: "forbidden" }, 403);
 
   let body: unknown;
   try {

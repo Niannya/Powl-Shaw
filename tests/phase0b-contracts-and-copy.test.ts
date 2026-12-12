@@ -219,6 +219,8 @@ describe("Phase 0c · V6 Composite DTO privacy, D73 capability gate & Action sch
     attachment_keys_json: "[]",
     lore_universe_id: null,
     visibility: "published",
+    folio_listed: 0,
+    folio_status: "completed",
     allow_robots_index: 0,
     needs_search_reindex: 0,
     version: 1,

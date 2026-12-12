@@ -19,11 +19,13 @@ import {
 } from "@powlshaw/contracts";
 
 import { extractVisibleText } from "./queries.ts";
+import { canPlanEvents } from "../auth/management.ts";
 import { enforceNamedAction } from "../auth/rate-limit.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import { renderReviewBodyHtml } from "../../lib/server/review-body-html.ts";
 import type { LibsqlClient } from "../db/index.ts";
+import { eventAllowsReview, isEventTakenDown } from "../events/lifecycle.ts";
 import { rebuildReviewSearchDocument } from "../search/documents.ts";
 
 export type ReviewWriteErrorCode =
@@ -88,6 +90,7 @@ export { renderReviewBodyHtml } from "../../lib/server/review-body-html.ts";
 
 interface ReviewActorRow {
   readonly id: string;
+  readonly nickname: string;
   readonly role: "member" | "curator" | "admin";
   readonly status: string;
   readonly is_active: number;
@@ -98,13 +101,14 @@ async function loadActor(
   actorId: string,
 ): Promise<ReviewActorRow | null> {
   const result = await tx.execute({
-    sql: "SELECT id, role, status, is_active FROM users WHERE id = ? LIMIT 1",
+    sql: "SELECT id, role, profile_nickname,status, is_active FROM users WHERE id = ? LIMIT 1",
     args: [actorId],
   });
   const row = result.rows[0];
   if (!row || s(row["status"]) !== "active" || n(row["is_active"]) !== 1) return null;
   return {
     id: s(row["id"]),
+    nickname: s(row["profile_nickname"]),
     role: s(row["role"]) as ReviewActorRow["role"],
     status: s(row["status"]),
     is_active: n(row["is_active"]),
@@ -115,6 +119,9 @@ interface EventRef {
   readonly id: string;
   readonly slug: string;
   readonly status: string;
+  readonly intake_open: number | null;
+  readonly review_open: number | null;
+  readonly taken_down_at: string | null;
 }
 
 async function loadEvent(
@@ -122,12 +129,20 @@ async function loadEvent(
   slug: string,
 ): Promise<EventRef | null> {
   const result = await tx.execute({
-    sql: "SELECT id, slug, status FROM events WHERE slug = ? LIMIT 1",
+    sql: `SELECT id, slug, status, intake_open, review_open, taken_down_at
+            FROM events WHERE slug = ? LIMIT 1`,
     args: [slug],
   });
   const row = result.rows[0];
   if (!row) return null;
-  return { id: s(row["id"]), slug: s(row["slug"]), status: s(row["status"]) };
+  return {
+    id: s(row["id"]),
+    slug: s(row["slug"]),
+    status: s(row["status"]),
+    intake_open: row["intake_open"] === null ? null : Number(row["intake_open"]),
+    review_open: row["review_open"] === null ? null : Number(row["review_open"]),
+    taken_down_at: typeof row["taken_down_at"] === "string" ? row["taken_down_at"] : null,
+  };
 }
 
 interface TrackRef {
@@ -300,8 +315,11 @@ export async function upsertReview(
     if (!actor) return reviewWriteFailure("forbidden", 403);
     const event = await loadEvent(tx, input.eventSlug);
     if (!event) return reviewWriteFailure("not_found", 404);
-    if (event.status !== "review") {
-      return reviewWriteFailure("event_closed", 409, { reason: event.status });
+    const staff = await canPlanEvents(tx, actorId);
+    if (isEventTakenDown(event) || (!staff && !eventAllowsReview(event))) {
+      return reviewWriteFailure("event_closed", 409, {
+        reason: isEventTakenDown(event) ? "taken_down" : event.status,
+      });
     }
     const track = await loadTrack(tx, event.id, input.trackSlug);
     if (!track) return reviewWriteFailure("not_found", 404, { reason: "track" });
@@ -313,7 +331,7 @@ export async function upsertReview(
     if (input.workSlug !== null && input.workSlug !== undefined && submission === null) {
       return reviewWriteFailure("not_found", 404, { reason: "work" });
     }
-    if (submission !== null && submission.isSelf && input.passVote !== null) {
+    if (!input.reviewRef && submission !== null && submission.isSelf && input.passVote !== null) {
       return reviewWriteFailure("self_vote", 403);
     }
     if (track.isTeaRoom && submission !== null) {
@@ -332,7 +350,7 @@ export async function upsertReview(
       if (!existing || existing.deleted_at !== null) {
         return reviewWriteFailure("not_found", 404, { reason: "review" });
       }
-      if (existing.reviewer_user_id !== actorId) {
+      if (existing.event_id !== event.id || (!staff && existing.reviewer_user_id !== actorId)) {
         return reviewWriteFailure("forbidden", 403);
       }
       if (existing.track_id !== track.id) {
@@ -341,7 +359,7 @@ export async function upsertReview(
       if (existing.submission_id !== (submission?.id ?? null)) {
         return reviewWriteFailure("invalid_input", 400, { reason: "submission_immutable" });
       }
-      if (input.expectedVersion !== undefined && input.expectedVersion !== existing.version) {
+      if (input.expectedVersion !== existing.version) {
         return reviewWriteFailure("version_conflict", 409, {
           currentVersion: existing.version,
         });
@@ -361,13 +379,13 @@ export async function upsertReview(
       }
     }
 
-    if (submission !== null && input.passVote !== null) {
+    if (!existing && submission !== null && input.passVote !== null) {
       const vote = await tx.execute({
         sql: `SELECT id FROM reviews
                WHERE submission_id = ? AND reviewer_user_id = ? AND pass_vote IS NOT NULL
                  AND deleted_at IS NULL AND (? IS NULL OR id <> ?)
                LIMIT 1`,
-        args: [submission.id, actorId, existing?.id ?? null, existing?.id ?? null],
+        args: [submission.id, actorId, null, null],
       });
       if (vote.rows.length > 0) {
         return reviewWriteFailure("vote_already_cast", 409);
@@ -375,7 +393,7 @@ export async function upsertReview(
     }
 
     const citationTargets: NonNullable<UpsertReviewInput["citations"]>[number][] = [];
-    for (const citation of input.citations ?? []) {
+    for (const citation of existing ? [] : (input.citations ?? [])) {
       const target = await loadReviewById(tx, citation.toReviewRef);
       if (!target || target.deleted_at !== null) {
         return reviewWriteFailure("not_found", 404, { reason: "citation_target" });
@@ -391,7 +409,7 @@ export async function upsertReview(
     }
 
     let judgeId: string | null = null;
-    if (input.bindPublicJudgeProfile) {
+    if (!existing && input.bindPublicJudgeProfile && !input.asSelf) {
       if (!input.bindAuthorSlug) {
         return reviewWriteFailure("invalid_input", 400, { reason: "bind_author_required" });
       }
@@ -425,17 +443,15 @@ export async function upsertReview(
       version = existing.version + 1;
       const updated = await tx.execute({
         sql: `UPDATE reviews
-                 SET judge_id = ?, judge_display_name = ?, reviewer_user_id = ?,
-                     body_markdown = ?, body_html = ?, pass_vote = ?, is_long_review = ?,
+                 SET edit_history_json=json_insert(edit_history_json,'$[#]',json_object(
+                       'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
+                     last_editor_id=?,body_markdown = ?, body_html = ?, is_long_review = ?,
                      version = ?, updated_at = ?
-               WHERE id = ? AND version = ?`,
+               WHERE id = ? AND version = ? AND deleted_at IS NULL`,
         args: [
-          judgeId,
-          input.judgeDisplayName,
           actorId,
           input.bodyMarkdown,
           bodyHtml,
-          input.passVote,
           isLongReview,
           version,
           nowIso,
@@ -449,27 +465,24 @@ export async function upsertReview(
         });
       }
       reviewId = existing.id;
-      await tx.execute({
-        sql: "DELETE FROM review_citations WHERE from_review_id = ?",
-        args: [reviewId],
-      });
     } else {
       reviewId = cryptoRandomId();
       version = 1;
       await tx.execute({
         sql: `INSERT INTO reviews
                 (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-                 reviewer_user_id, body_markdown, body_html, pass_vote, is_long_review,
+                 reviewer_user_id, as_self, body_markdown, body_html, pass_vote, is_long_review,
                  import_dedup_hash, version, deleted_at, updated_at, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, ?)`,
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, ?)`,
         args: [
           reviewId,
           event.id,
           track.id,
           submission?.id ?? null,
           judgeId,
-          input.judgeDisplayName,
+          input.asSelf ? actor.nickname : input.judgeDisplayName,
           actorId,
+          input.asSelf ? 1 : 0,
           input.bodyMarkdown,
           bodyHtml,
           input.passVote,
@@ -522,6 +535,8 @@ export async function upsertReview(
     const tags: string[] = [
       cacheTag.reviews(event.id),
       cacheTag.reviewsIndex(),
+      cacheTag.publicProfiles(),
+      cacheTag.searchFacets(),
       cacheTag.event(event.slug),
     ];
     if (submission !== null) {
@@ -709,5 +724,59 @@ export async function createReviewPostscript(
       now,
     );
     return { ok: true as const, postscriptId, cacheTags: merge.requested };
+  });
+}
+
+export async function deleteReview(
+  client: LibsqlClient,
+  actorId: string,
+  reviewRef: string,
+  expectedVersion: number,
+  now = new Date(),
+) {
+  if (typeof reviewRef !== "string" || !Number.isSafeInteger(expectedVersion))
+    return reviewWriteFailure("invalid_input", 400);
+  const limited = await reviewRateLimit(client, "review_write", actorId, now);
+  if (limited) return limited;
+  return withWriteTransaction(client, async (tx) => {
+    if (!(await loadActor(tx, actorId))) return reviewWriteFailure("forbidden", 403);
+    const row = await loadReviewById(tx, reviewRef);
+    if (!row || row.deleted_at !== null) return reviewWriteFailure("not_found", 404);
+    const target = (
+      await tx.execute({
+        sql: `SELECT e.slug,w.slug AS work_slug FROM events e
+      LEFT JOIN event_submissions es ON es.event_id=e.id AND es.id=?
+      LEFT JOIN works w ON w.id=es.work_id WHERE e.id=? AND e.taken_down_at IS NULL
+      AND (? IS NULL OR (es.advancement_status <> 'withdrawn' AND w.visibility IN ('published','members_only')))`,
+        args: [row.submission_id, row.event_id, row.submission_id],
+      })
+    ).rows[0];
+    const event = target ? await loadEvent(tx, s(target["slug"])) : null;
+    if (!event) return reviewWriteFailure("not_found", 404);
+    if (
+      !(await canPlanEvents(tx, actorId)) &&
+      (row.reviewer_user_id !== actorId || !eventAllowsReview(event))
+    )
+      return reviewWriteFailure("forbidden", 403);
+    if (row.version !== expectedVersion)
+      return reviewWriteFailure("version_conflict", 409, { currentVersion: row.version });
+    const iso = now.toISOString();
+    await tx.execute({
+      sql: `UPDATE reviews SET deleted_at=?,updated_at=?,version=version+1,last_editor_id=?,
+     edit_history_json=json_insert(edit_history_json,'$[#]',json_object('version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id))
+     WHERE id=? AND version=?`,
+      args: [iso, iso, actorId, reviewRef, expectedVersion],
+    });
+    await rebuildReviewSearchDocument(tx, reviewRef, iso);
+    const tags = [
+      cacheTag.reviews(event.id),
+      cacheTag.event(event.slug),
+      cacheTag.reviewsIndex(),
+      cacheTag.publicProfiles(),
+      cacheTag.searchFacets(),
+      ...(target?.["work_slug"] ? [cacheTag.work(s(target["work_slug"]))] : []),
+    ];
+    await mergePendingTagsInTransaction(tx, tags, now);
+    return { ok: true as const, cacheTags: tags };
   });
 }

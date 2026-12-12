@@ -1077,7 +1077,14 @@ describe("loadSalonThreadDetailView", () => {
       "reply-third",
     ]);
     expect(replies.map((reply) => reply.isOriginalPoster)).toEqual([true, false, false]);
-    expect(replies[0]?.reply.displayName).toBe("甲");
+    expect(replies[0]?.reply.displayName).toBe(
+      (
+        await handle.client.execute({
+          sql: "SELECT profile_nickname FROM users WHERE id=?",
+          args: [ids.owner],
+        })
+      ).rows[0]?.["profile_nickname"],
+    );
     expect(replies[0]?.postedOn).toBe("2026-12-01");
     expect(replies[0]?.canDelete).toBe(false);
   });

@@ -208,7 +208,7 @@ describe("M8 — the last active admin cannot be removed", () => {
     expect(result).toMatchObject({ ok: false, code: "last_admin_protected", status: 409 });
   });
 
-  it("allows removing one admin when another active admin remains", async () => {
+  it("protects every superadmin even when another active admin remains", async () => {
     await seedUser("admin-1", "boss", "admin");
     await seedUser("admin-2", "second", "admin");
     const first = await updateUserStatus(handle.client, {
@@ -217,8 +217,7 @@ describe("M8 — the last active admin cannot be removed", () => {
       actorId: "admin-1",
       now: NOW,
     });
-    expect(first.ok).toBe(true);
-    // admin-1 is now the only active admin and must be protected.
+    expect(first).toMatchObject({ ok: false, code: "last_admin_protected", status: 409 });
     const second = await updateUserStatus(handle.client, {
       targetUserId: "admin-1",
       status: "active",

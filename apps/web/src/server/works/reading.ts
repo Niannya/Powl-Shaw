@@ -36,6 +36,8 @@ import {
 } from "@powlshaw/contracts";
 
 import { sanitizeCompiledCss } from "../../lib/server/workskin-sandbox.ts";
+import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
+import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { loadWorkCredits, loadAuthorsByIds, type WorkCredit } from "./credits.ts";
 import { isPublicWorkSlug, isUlidLike } from "./ids.ts";
@@ -391,6 +393,36 @@ async function loadCommentThreads(
   }
 
   const creditRows = credits.map((entry) => entry.credit);
+  const visibleCommentRows = [...topRows, ...[...repliesByParent.values()].flat()].filter(
+    (row) => row.deleted_at === null,
+  );
+  const badges = await loadPublicBadgesForRows(
+    client,
+    visibleCommentRows.map((row) => ({
+      key: row.id,
+      userId: row.user_id,
+      authorId: row.author_id,
+      anonymous: row.is_work_author_anon === 1,
+    })),
+  );
+  const selfIds = new Set(
+    visibleCommentRows.filter((row) => row.author_id === null).map((row) => row.id),
+  );
+  const withBadge = <T extends { kind: string }>(
+    entry: T,
+    commentId: string,
+  ): T & { publicProfile?: PublicAccountBadge } => {
+    if (entry.kind !== "comment") return entry;
+    const badge = badges.get(commentId);
+    return badge === undefined
+      ? entry
+      : {
+          ...entry,
+          ...(selfIds.has(commentId) ? { displayName: badge.nickname } : {}),
+          publicProfile: badge,
+        };
+  };
+
   return topRows.map((row, index) => {
     const replies: {
       commentRef: string;
@@ -404,7 +436,7 @@ async function loadCommentThreads(
       if (projected === null || projected.kind !== "comment") continue;
       replies.push({
         commentRef: commentRef(reply.id),
-        entry: projected,
+        entry: withBadge(projected, reply.id),
         dateLabel: isoDay(reply.created_at),
       });
       if (replies.length >= REPLY_CAP_PER_FLOOR) break;
@@ -413,7 +445,7 @@ async function loadCommentThreads(
     return {
       floorNumber: index + 1,
       commentRef: commentRef(row.id),
-      entry: projected ?? { kind: "removed" },
+      entry: projected === null ? { kind: "removed" as const } : withBadge(projected, row.id),
       dateLabel: isoDay(row.created_at),
       replies,
     };
@@ -440,7 +472,23 @@ export async function loadWorkReadingView(
   if (workDto === null) return null;
 
   const credits = await loadWorkCredits(client, work.id);
-  const bylines: PublicWorkBylinesDto = safeBylines(work, credits);
+  // D77: a signed byline links to the account homepage only when the pen is an
+  // explicitly public pen of an active, published account. Otherwise the plain
+  // pen name stands — no inferred identity, no dead link.
+  const rawBylines: PublicWorkBylinesDto = safeBylines(work, credits);
+  const bylines: PublicWorkBylinesDto =
+    rawBylines.kind === "signed"
+      ? {
+          kind: "signed",
+          authors: withProfileLinks(
+            rawBylines.authors,
+            await loadPenProfileSlugs(
+              client,
+              rawBylines.authors.map((author) => author.slug),
+            ),
+          ),
+        }
+      : rawBylines;
   const typography = readTypography(work.typography_config_json);
   // D75: the shared gate already requires `published` + revealed signed
   // bylines + the author's explicit opt-in; every reader of a revealed work may
