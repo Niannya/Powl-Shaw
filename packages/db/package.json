@@ -3,6 +3,9 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "scripts": {
+    "migration:verify": "pnpm -w exec vitest run packages/db/src/migrations/__tests__/db-migrate.test.ts"
+  },
   "dependencies": {
     "@libsql/client": "0.18.0",
     "drizzle-orm": "0.45.4",
