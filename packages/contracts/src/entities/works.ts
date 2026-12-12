@@ -6,6 +6,9 @@ export interface WorkRow {
   subtitle_hook: string;
   /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`, `D72`). */
   motif_tag: string;
+  /** Exhibition consent is independent of the work's visibility and event affiliation. */
+  folio_listed: 0 | 1;
+  folio_status: "completed" | "serializing" | "wip";
   structure_mode: "single" | "multi_chapter";
   toc_json: string;
   content_html: string;

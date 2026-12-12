@@ -4,6 +4,7 @@ type SqlFlag = 0 | 1;
 
 /** Active V6.0 upload purposes (dormant `"lore_media"` is forbidden in V6.0 runtime actions per `D73`). */
 export const ACTIVE_UPLOAD_PURPOSES = [
+  "avatar",
   "work_docx",
   "work_media",
   "work_pdf",
@@ -24,7 +25,7 @@ export const ACTIVE_SEARCH_DOC_TYPES = [
 export type ActiveSearchDocType = (typeof ACTIVE_SEARCH_DOC_TYPES)[number];
 
 /** Active V6.0 media owner types (dormant `"lore"` is never emitted in V6.0 per `D73`). */
-export const ACTIVE_MEDIA_OWNER_TYPES = ["work", "reading_book", "private_drawer"] as const;
+export const ACTIVE_MEDIA_OWNER_TYPES = ["work", "reading_book", "private_drawer", "user"] as const;
 export type ActiveMediaOwnerType = (typeof ACTIVE_MEDIA_OWNER_TYPES)[number];
 
 export interface SiteSettingRow {

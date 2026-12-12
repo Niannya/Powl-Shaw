@@ -67,6 +67,7 @@ import type { TableName } from "./table-names.ts";
 /** SQLite row shapes, not public response DTOs. */
 export interface TableRows {
   users: UserRow;
+  user_grants: import("./identity.ts").UserGrantRow;
   sessions: SessionRow;
   invite_codes: InviteCodeRow;
   authors: AuthorRow;

@@ -1,4 +1,5 @@
 import type { SalonChannel, SalonPostRow, SalonReplyRow } from "../entities/salon-lore.ts";
+import type { PublicAccountBadgeDto } from "./identity.ts";
 
 /**
  * Public DTOs for `08` Salon (`NOTES` / `THREADS`).
@@ -44,6 +45,7 @@ export interface PublicSalonPostDto {
   proposalStatus: SalonPostRow["proposal_status"];
   title: string | null;
   displayName: string;
+  readonly publicProfile?: PublicAccountBadgeDto;
   postedOn: string;
   bodyHtml: string | null;
   quote: PublicSalonQuoteDto | null;
@@ -114,6 +116,7 @@ export function toPublicSalonPostDto(
 
 export interface PublicSalonReplyDto {
   displayName: string;
+  readonly publicProfile?: PublicAccountBadgeDto;
   contentHtml: string;
 }
 

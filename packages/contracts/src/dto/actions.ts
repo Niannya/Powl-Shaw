@@ -1,3 +1,4 @@
+import { GRANT_KEYS } from "../entities/identity.ts";
 import { z } from "zod";
 import {
   CHAPTER_NOTE_PARAGRAPH_INDEX,
@@ -159,36 +160,60 @@ export const saveWorkDraftInputSchema = z.object({
 });
 export type SaveWorkDraftInput = z.input<typeof saveWorkDraftInputSchema>;
 
-export const publishWorkInputSchema = z.object({
-  workId: z.string().min(1).optional(),
-  expectedVersion: z.number().int().min(1).optional(),
-  slug: z
-    .string()
-    .min(2)
-    .max(80)
-    .regex(/^[a-z0-9-]+$/)
-    .refine((value) => !ulidPattern.test(value), "Work slug cannot be a raw ULID")
-    .optional(),
-  title: z.string().min(1).max(200),
-  subtitleHook: z.string().max(240).default(""),
-  /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
-  motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
-  structureMode: z.enum(["single", "multi_chapter"]).default("single"),
-  contentDocJson: z.string().nullable(),
-  contentHtml: z.string(),
-  rawCustomCss: z.string().max(WORK_CUSTOM_CSS_MAX_BYTES).default(""),
-  layoutPreset: z.enum(ALL_WORK_LAYOUTS).default("classic_book"),
-  typographyConfig: workTypographyConfigSchema,
-  colorSchemePolicy: z.enum(["follow_site", "light_only", "custom_only"]).default("follow_site"),
-  visibility: z.enum(WORK_VISIBILITIES),
-  allowRobotsIndex: z.boolean().default(false),
-  authorSlugs: z.array(z.string().min(1)).min(1).max(12),
-  eventSlug: z.string().min(1).nullable().optional(),
-  trackSlug: z.string().min(1).nullable().optional(),
-  isMilestone: z.boolean().default(false),
-  changeNote: z.string().max(500).default(""),
-});
-export type PublishWorkInput = z.input<typeof publishWorkInputSchema>;
+export const publishWorkInputSchema = z
+  .object({
+    workId: z.string().min(1).optional(),
+    expectedVersion: z.number().int().min(1).optional(),
+    slug: z
+      .string()
+      .min(2)
+      .max(80)
+      .regex(/^[a-z0-9-]+$/)
+      .refine((value) => !ulidPattern.test(value), "Work slug cannot be a raw ULID")
+      .optional(),
+    title: z.string().min(1).max(200),
+    subtitleHook: z.string().max(240).default(""),
+    /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
+    motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
+    structureMode: z.enum(["single", "multi_chapter"]).default("single"),
+    contentDocJson: z.string().nullable(),
+    contentHtml: z.string(),
+    rawCustomCss: z.string().max(WORK_CUSTOM_CSS_MAX_BYTES).default(""),
+    layoutPreset: z.enum(ALL_WORK_LAYOUTS).default("classic_book"),
+    typographyConfig: workTypographyConfigSchema,
+    colorSchemePolicy: z.enum(["follow_site", "light_only", "custom_only"]).default("follow_site"),
+    visibility: z.enum(WORK_VISIBILITIES),
+    allowRobotsIndex: z.boolean().default(false),
+    authorSlugs: z.array(z.string().min(1)).max(12).default([]),
+    bylines: z
+      .array(z.object({ penName: z.string().trim().min(1).max(24) }))
+      .max(12)
+      .optional(),
+    submissions: z
+      .array(z.object({ eventSlug: z.string().min(1), trackSlug: z.string().nullable() }))
+      .optional(),
+    withdrawEventSlugs: z.array(z.string().min(1)).optional(),
+    /** A display name, not a lookup key for somebody else's author profile. */
+    newPenName: z.string().trim().min(1).max(24).optional(),
+    folioListed: z.boolean().optional(),
+    folioStatus: z.enum(["completed", "serializing", "wip"]).optional(),
+    eventSlug: z.string().min(1).nullable().optional(),
+    trackSlug: z.string().min(1).nullable().optional(),
+    isMilestone: z.boolean().default(false),
+    changeNote: z.string().max(500).default(""),
+  })
+  .refine(
+    (work) => {
+      if (work.visibility === "draft") return true;
+      const credits =
+        (work.bylines?.length ?? 0) +
+        work.authorSlugs.length +
+        (work.newPenName === undefined ? 0 : 1);
+      return credits >= 1 && credits <= 12;
+    },
+    { path: ["authorSlugs"], message: "Choose between one and twelve bylines" },
+  );
+export type PublishWorkInput = z.input<typeof publishWorkInputSchema> & { authorSlugs: string[] };
 
 export interface PublishWorkResultDto {
   readonly workSlug: string;
@@ -233,6 +258,30 @@ export type CreateWorkCommentInput = z.input<typeof createWorkCommentInputSchema
 // ---------------------------------------------------------------------------
 
 export const upsertEventInputSchema = z.object({
+  status: z.enum(["prep", "writing", "review", "talk", "archived"]).optional(),
+  acceptingSubmissions: z.boolean().optional(),
+  tracks: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        slug: z.string().trim().min(1).max(80),
+        name: z.string().trim().min(1).max(100),
+        trackVariant: z.enum(["fantasy", "scifi", "out_of_comp", "special", "literary"]).optional(),
+        isOutOfCompBucket: z.boolean().optional(),
+        isTeaRoom: z.boolean().optional(),
+      }),
+    )
+    .optional(),
+  judges: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        userId: z.string().nullable().optional(),
+        authorId: z.string().nullable().optional(),
+        judgePersonaAlias: z.string().trim().min(1).max(80),
+      }),
+    )
+    .optional(),
   eventId: z.string().min(1).optional(),
   expectedVersion: z.number().int().min(1).optional(),
   parentEventSlug: z.string().min(1).nullable(),
@@ -283,6 +332,7 @@ export const upsertReviewInputSchema = z
     reviewRef: z.string().min(1).optional(),
     expectedVersion: z.number().int().min(1).optional(),
     judgeDisplayName: z.string().trim().min(1).max(REVIEW_DISPLAY_NAME_MAX_LENGTH),
+    asSelf: z.boolean().optional(),
     bindPublicJudgeProfile: z.boolean().default(false),
     /** Required when `bindPublicJudgeProfile === true` so multi-pen-name accounts never infer identity from `user_id` (`03 §4 R2`). */
     bindAuthorSlug: z.string().min(1).nullable().optional(),
@@ -302,6 +352,8 @@ export const upsertReviewInputSchema = z
       .default([]),
   })
   .superRefine((val, ctx) => {
+    if (val.asSelf && val.bindPublicJudgeProfile)
+      ctx.addIssue({ code: "custom", path: ["asSelf"], message: "Choose one identity" });
     if (val.bindPublicJudgeProfile && !val.bindAuthorSlug) {
       ctx.addIssue({
         code: "custom",
@@ -548,3 +600,36 @@ export const upsertBulletinInputSchema = z.object({
   isPinned: z.boolean().default(false),
 });
 export type UpsertBulletinInput = z.input<typeof upsertBulletinInputSchema>;
+
+export const grantInputSchema = z
+  .object({ userId: z.string().min(1), key: z.enum(GRANT_KEYS), enabled: z.boolean() })
+  .strict();
+export const updateProfileInputSchema = z.object({
+  expectedVersion: z.number().int().nonnegative(),
+  nickname: z.string().trim().min(1).max(24),
+  signature: z.string().trim().max(60),
+  profileSlug: z
+    .string()
+    .regex(/^[a-z0-9-]{3,32}$/)
+    .optional(),
+  bioMarkdown: z.string().max(800).optional(),
+  askboxAuthorId: z.string().nullable().optional(),
+  defaultMarkPublic: z.boolean().optional(),
+  askboxEnabled: z.boolean().optional(),
+  askboxAllowAnonymous: z.boolean().optional(),
+});
+export const proxyBatchSubmitInputSchema = z.object({
+  eventSlug: z.string().min(1),
+  rows: z
+    .array(
+      z.object({
+        idempotencyKey: z.string().min(1).max(128),
+        title: z.string().trim().min(1).max(200),
+        penName: z.string().trim().max(24).nullable(),
+        trackSlug: z.string().min(1),
+        contentHtml: z.string().min(1),
+        layoutPreset: z.enum(ALL_WORK_LAYOUTS),
+      }),
+    )
+    .min(1),
+});

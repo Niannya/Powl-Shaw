@@ -1,7 +1,8 @@
-// All 50 table objects (including the FTS5 virtual table), not SQLite-generated shadow tables.
+// All 51 table objects (including the FTS5 virtual table), not SQLite-generated shadow tables.
 // Eight tables remain dormant in schema for zero-migration future activation (`D73`, `deferred/lab-deferred.md`).
 export const TABLE_NAMES = Object.freeze([
   "users",
+  "user_grants",
   "sessions",
   "invite_codes",
   "authors",

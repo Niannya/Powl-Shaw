@@ -1,5 +1,16 @@
 // Stored rows (03 §5). Keep SQL names and nullable columns separate from DTOs.
 export interface UserRow {
+  public_profile_slug?: string | null;
+  profile_nickname?: string;
+  profile_avatar_key?: string | null;
+  profile_signature?: string;
+  profile_bio_markdown?: string;
+  profile_version?: number;
+  profile_work_ids_json?: string | null;
+  profile_hidden_author_ids_json?: string;
+  profile_hidden_work_ids_json?: string;
+  askbox_author_id?: string | null;
+  default_mark_public?: 0 | 1;
   id: string;
   username: string;
   password_hash: string;
@@ -82,4 +93,13 @@ export interface NotificationRow {
   excerpt: string;
   created_at: string;
   read_at: string | null;
+}
+
+export const GRANT_KEYS = ["events", "reading", "content", "members", "moderation"] as const;
+export type GrantKey = (typeof GRANT_KEYS)[number];
+export interface UserGrantRow {
+  user_id: string;
+  grant_key: GrantKey;
+  granted_by_id: string | null;
+  created_at: string;
 }

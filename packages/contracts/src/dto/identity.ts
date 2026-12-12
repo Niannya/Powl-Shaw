@@ -1,8 +1,21 @@
 import type { AuthorRow } from "../entities/identity";
 
+export interface PublicAccountBadgeDto {
+  readonly slug: string;
+  readonly nickname: string;
+  readonly avatarUrl: string | null;
+}
+
+export interface PublicAccountProfileDto extends PublicAccountBadgeDto {
+  readonly signature: string;
+}
+
 export interface PublicAuthorLinkDto {
   slug: string;
   displayName: string;
+  /** Present only when the active account has publicly linked this pen name. */
+  readonly profileSlug?: string;
+  readonly avatarUrl?: string | null;
 }
 
 export interface PublicAuthorDto extends PublicAuthorLinkDto {

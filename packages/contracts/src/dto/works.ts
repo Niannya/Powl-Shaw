@@ -1,5 +1,6 @@
 import { extractVisibleText } from "../algorithms/word-count.ts";
 import type { AuthorRow } from "../entities/identity.ts";
+import type { PublicAccountBadgeDto, PublicAuthorLinkDto } from "./identity.ts";
 import type {
   CommentRow,
   WorkAuthorRow,
@@ -42,7 +43,7 @@ export type PublicWorkBylinesDto =
   | { kind: "anonymous"; stageAliasCode: string }
   | {
       kind: "signed";
-      authors: { slug: string; displayName: string; postscriptMarkdown: string }[];
+      authors: (PublicAuthorLinkDto & { postscriptMarkdown: string })[];
     };
 
 type WorkAuthorJoin = { credit: WorkAuthorRow; author: AuthorRow };
@@ -339,6 +340,7 @@ export type PublicCommentDto =
   | {
       kind: "comment";
       displayName: string;
+      readonly publicProfile?: PublicAccountBadgeDto;
       contentHtml: string;
       isWorkAuthor: boolean;
       hasHeimuSpoiler: boolean;

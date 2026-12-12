@@ -7,7 +7,7 @@ import type { EventCategory, EventStatus } from "../entities/events.ts";
 import type { ReviewPassVote } from "../entities/reviews.ts";
 import type { ReadingBookRow } from "../entities/reading.ts";
 import type { SalonChannel, SalonPostRow } from "../entities/salon-lore.ts";
-import type { PublicAuthorDto, PublicAuthorLinkDto } from "./identity.ts";
+import type { PublicAccountBadgeDto, PublicAuthorDto, PublicAuthorLinkDto } from "./identity.ts";
 import type {
   PublicCommentDto,
   PublicWorkBylinesDto,
@@ -788,6 +788,8 @@ export interface ReviewEntryViewDto {
   readonly judgeDisplayName: string;
   readonly isBoundJudge: boolean;
   readonly judgeAuthorLink: PublicAuthorLinkDto | null;
+  readonly publicProfile?: PublicAccountBadgeDto;
+  readonly asSelf?: boolean;
   readonly publishedDateLabel: string;
   readonly bodyHtml: string;
   readonly excerpt60To85: string;
@@ -901,6 +903,7 @@ export type ReviewEventViewDTO = ReviewEventViewDto;
 
 export interface MarginBubbleViewDto {
   readonly bubbleRef: string;
+  readonly publicProfile?: PublicAccountBadgeDto;
   readonly displayName: string;
   readonly authorSlug: string | null;
   readonly isMine: boolean;
@@ -931,6 +934,7 @@ export interface MarginBubbleViewDto {
     readonly replyRef: string;
     readonly displayName: string;
     readonly authorSlug: string | null;
+    readonly publicProfile?: PublicAccountBadgeDto;
     readonly isMine: boolean;
     readonly contentText: string;
     readonly createdDateLabel: string;
@@ -971,6 +975,8 @@ export interface ReadingProgressMatrixPrivateDto {
   readonly memberProgressRows: readonly {
     readonly displayName: string;
     readonly authorSlug: string | null;
+    /** Omitted unless this pen links publicly to an active account. */
+    readonly authorProfileSlug?: string;
     readonly completedChapterIndices: readonly number[];
     readonly lastChapterIndex: number;
   }[];

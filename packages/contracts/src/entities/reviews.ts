@@ -13,6 +13,8 @@ export type AskboxStatus =
  *   serialized into any public/member DTO, HTML, `.xlsx`, or sovereign backup.
  */
 export interface ReviewRow {
+  as_self?: 0 | 1;
+  last_editor_id?: string | null;
   id: string;
   event_id: string;
   track_id: string;

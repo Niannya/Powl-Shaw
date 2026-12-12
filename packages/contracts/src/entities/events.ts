@@ -17,6 +17,11 @@ export interface EventRow {
   edition_number: number | null;
   round_code: string | null;
   status: EventStatus;
+  /** A null override inherits the legacy stage until an operator makes an explicit choice. */
+  intake_open: 0 | 1 | null;
+  review_open: 0 | 1 | null;
+  taken_down_at: string | null;
+  taken_down_reason: string | null;
   version: number;
   cron_notified_flags: number;
   blind_release_mode: EventBlindReleaseMode;
