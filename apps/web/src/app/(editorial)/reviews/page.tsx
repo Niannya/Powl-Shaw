@@ -171,14 +171,14 @@ export default async function ReviewsOverviewPage() {
             {current.map((item) => (
               <li
                 key={item.eventSlug}
-                className="ps-work-row relative flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-4 px-4 py-5"
+                className="ps-work-row relative flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-4 px-3 py-4 sm:gap-x-6 sm:px-4 sm:py-5"
               >
                 <Link
                   href={item.href}
-                  className="min-w-0 flex-auto basis-[12rem] text-[var(--ink-primary)] no-underline"
+                  className="min-w-0 flex-auto basis-[8rem] text-[var(--ink-primary)] no-underline"
                 >
                   <span className="flex min-w-0 flex-col gap-2">
-                    <span className="flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
+                    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] sm:gap-x-2">
                       <ReviewIcon name="work-feather" size={20} />
                       {item.category === "powlshaw_main"
                         ? copy.groupMainEvents

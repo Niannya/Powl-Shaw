@@ -9,7 +9,7 @@ export function ReviewJump({ children }: { children: ReactNode }) {
   const label = P4_UI_COPY.reviews;
   return (
     <form
-      className="flex min-w-0 items-center gap-3"
+      className="flex min-w-0 items-stretch gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         const slug = new FormData(event.currentTarget).get("event");
@@ -22,7 +22,7 @@ export function ReviewJump({ children }: { children: ReactNode }) {
           name="event"
           defaultValue=""
           aria-label={label.jumpLabel}
-          className="h-11 w-full min-w-0 cursor-pointer border-0 bg-[var(--bg-page)] px-1 tracking-[inherit] text-inherit"
+          className="h-[44px] w-full min-w-0 cursor-pointer border-0 bg-[var(--bg-page)] px-1 tracking-[inherit] text-inherit"
         >
           <option value="" disabled>
             {label.jumpLabel}
