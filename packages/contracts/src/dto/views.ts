@@ -72,6 +72,7 @@ export type LiteraryClockQuoteDTO = LiteraryClockQuoteDto;
  * Never contains `work.id` (ULID), `user_id`, `created_at`, or blind-phase timestamps/stamps.
  */
 export interface WorkIndexItemDto {
+  readonly withdrawn?: boolean;
   readonly indexLabel: string;
   readonly slug: string;
   readonly title: string;
@@ -764,6 +765,7 @@ export interface ReviewMatrixRowDto {
         readonly kind: "work";
         readonly indexLabel: string;
         readonly workSlug: string;
+        readonly withdrawn?: boolean;
         readonly trackVariant: TrackVariant;
         readonly title: string;
         readonly byline: PublicWorkBylinesDto;
@@ -790,7 +792,11 @@ export interface ReviewEntryViewDto {
   readonly judgeAuthorLink: PublicAuthorLinkDto | null;
   readonly publicProfile?: PublicAccountBadgeDto;
   readonly asSelf?: boolean;
-  readonly editSource?: { readonly version: number; readonly markdown: string };
+  readonly editSource?: {
+    readonly eventSlug?: string;
+    readonly version: number;
+    readonly markdown: string;
+  };
   readonly publishedDateLabel: string;
   readonly bodyHtml: string;
   readonly excerpt60To85: string;
@@ -848,6 +854,7 @@ export interface ReviewWorkGroupDto {
         readonly kind: "work";
         readonly indexLabel: string;
         readonly workSlug: string;
+        readonly withdrawn?: boolean;
         readonly trackVariant: TrackVariant;
         readonly title: string;
         readonly byline: PublicWorkBylinesDto;

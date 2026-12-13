@@ -67,6 +67,8 @@ export interface EventJudgeRow {
 
 /** event_submissions (active in V6.0; experimental columns remain null/default under D73). */
 export interface EventSubmissionRow {
+  /** Internal history of withdrawal and resumption on this track. */
+  status_history_json?: string;
   id: string;
   event_id: string;
   track_id: string;
