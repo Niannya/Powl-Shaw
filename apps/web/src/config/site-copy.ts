@@ -1509,6 +1509,7 @@ export const P4_UI_COPY = Object.freeze({
     hoverPreviewSealed: "该篇目当前不可公开预览。",
     hoverPreviewWordCountTemplate: "{count} 字",
     backToVolumeLink: "← 返回当期文集",
+    backToArchivedVolumeLink: "← 返回往期文集",
     openFullWorkLink: "阅读全文 ↗",
     targetUnavailableNotice: "此作品在当前赛道暂不可读，已保留本赛道全览。",
     backToTrackLink: "返回本赛道全览",

@@ -11,6 +11,7 @@ import {
   resolveLegacyFriendshipAlias,
   reviewWorkspaceKey,
 } from "@/app/(editorial)/reviews/_data";
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { DelayedLoadingText, RouteHeadingFocus } from "@/components/primitives";
 import { ReviewWorkspaceClient } from "@/components/reviews/ReviewWorkspaceClient";
 import { P4_UI_COPY } from "@/config/site-copy";
@@ -171,38 +172,30 @@ export default async function ReviewEventPage({
     <div data-zone="core" className="flex flex-col gap-6">
       <RouteHeadingFocus targetId="review-event-heading" />
 
-      {/* Cached Static Shell Header (renders immediately, prevents layout jump) */}
-      <header className="flex flex-wrap items-baseline justify-between gap-4 border-b border-[var(--border-hair)] pb-4">
-        <div className="min-w-0">
-          <div className="mb-1.5 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            <Link
-              href="/reviews"
-              className="ps-tap-44 inline-flex items-center text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
-            >
-              {siteCopy.pages.reviews.overviewTitle}
-            </Link>
-            <span aria-hidden="true">/</span>
-            <Link
-              href={volumeHref}
-              className="ps-tap-44 inline-flex items-center text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
-            >
-              {eventHeader.title}
-            </Link>
-          </div>
-          <h1
-            id="review-event-heading"
-            tabIndex={-1}
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.55rem,2.8vw,2.1rem)] leading-[1.3] font-normal tracking-[0.03em] text-[var(--ink-primary)] outline-none"
-          >
-            {eventHeader.title} · {siteCopy.pages.reviews.titleSuffix}
-          </h1>
-        </div>
+      <BreadcrumbBar
+        items={[
+          { label: "首页", href: "/home" },
+          { label: siteCopy.pages.reviews.overviewTitle, href: "/reviews" },
+          { label: eventHeader.title },
+        ]}
+        backHref="/reviews"
+      />
+      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--border-hair)] pb-4">
+        <h1
+          id="review-event-heading"
+          tabIndex={-1}
+          className="m-0 min-w-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.7rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.04em] [overflow-wrap:anywhere] text-[var(--ink-primary)] outline-none"
+        >
+          {eventHeader.title} · {siteCopy.pages.reviews.titleSuffix}
+        </h1>
 
         <Link
           href={volumeHref}
           className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
         >
-          {P4_UI_COPY.reviews.backToVolumeLink}
+          {eventHeader.status === "archived"
+            ? P4_UI_COPY.reviews.backToArchivedVolumeLink
+            : P4_UI_COPY.reviews.backToVolumeLink}
         </Link>
       </header>
 

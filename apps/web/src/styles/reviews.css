@@ -339,24 +339,6 @@
   }
 }
 
-.ps-review-select:has(select:valid) {
-  color: var(--accent-vermilion-ink);
-}
-
-.ps-review-select:is(:focus-within, :has(select:valid))::after {
-  transform: scaleX(1);
-}
-
-.ps-review-select select {
-  font: inherit;
-}
-
-.ps-review-select option,
-.ps-review-select optgroup {
-  color: var(--ink-primary);
-  background: var(--bg-page);
-}
-
 @keyframes ps-wind-current {
   to {
     stroke-dashoffset: -100;

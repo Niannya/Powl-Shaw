@@ -799,6 +799,24 @@ h1[tabindex="-1"]:focus-visible {
   transform: scaleX(1);
 }
 
+.ps-review-select:has(select:valid) {
+  color: var(--accent-vermilion-ink);
+}
+
+.ps-review-select:is(:focus-within, :has(select:valid))::after {
+  transform: scaleX(1);
+}
+
+.ps-review-select select {
+  font: inherit;
+}
+
+.ps-review-select option,
+.ps-review-select optgroup {
+  color: var(--ink-primary);
+  background: var(--bg-page);
+}
+
 .ps-spine-action--compact {
   min-height: 32px;
   font-family: var(--font-ui);
@@ -866,10 +884,12 @@ h1[tabindex="-1"]:focus-visible {
   transform: scaleX(1);
 }
 
-.ps-avatar {
-  transition:
-    border-color var(--dur-hover) var(--ease-editorial),
-    box-shadow var(--dur-hover) var(--ease-editorial);
+@media (prefers-reduced-motion: no-preference) {
+  .ps-avatar {
+    transition:
+      border-color var(--dur-hover) var(--ease-editorial),
+      box-shadow var(--dur-hover) var(--ease-editorial);
+  }
 }
 
 :is(a, button):is(:hover, :focus-visible, :active, [aria-expanded="true"]) > .ps-avatar {
