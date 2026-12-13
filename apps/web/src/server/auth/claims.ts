@@ -25,7 +25,7 @@ type Executor = Pick<LibsqlClient, "execute">;
 
 const CLAIM_EXCERPT_MAX = 100;
 const CLAIMABLE_AUTHORS_LIMIT = 20;
-const CLAIMABLE_WORKS_LIMIT = 30;
+export const CLAIMABLE_WORKS_LIMIT = 30;
 const CLAIM_TARGET_URL = "/desk/claims";
 
 export type ClaimErrorCode =
@@ -1006,14 +1006,15 @@ export async function listClaimableAuthors(
 
 /**
  * Work-first claim discovery: search public works whose credited author is
- * still unclaimed. Users never need to know a raw slug, so an empty query
- * returns the most recent claimable works.
+ * still unclaimed. Never enumerate suggestions before a search.
  */
 export async function listClaimableWorks(
   client: LibsqlClient,
   query: string,
+  offset = 0,
 ): Promise<ClaimableWork[]> {
   const term = query.trim();
+  if (!term || term.length > 200 || !Number.isSafeInteger(offset) || offset < 0) return [];
   const pattern = `%${escapeLike(term)}%`;
   const result = await client.execute({
     sql: `SELECT w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
@@ -1043,8 +1044,8 @@ export async function listClaimableWorks(
              )
            GROUP BY w.id
            ORDER BY w.created_at DESC, w.id DESC
-           LIMIT ?`,
-    args: [pattern, pattern, pattern, pattern, CLAIMABLE_WORKS_LIMIT],
+           LIMIT ? OFFSET ?`,
+    args: [pattern, pattern, pattern, pattern, CLAIMABLE_WORKS_LIMIT, offset],
   });
   return result.rows.map((row) => {
     const record: RowRecord = row;

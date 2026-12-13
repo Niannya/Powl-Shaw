@@ -4,7 +4,6 @@
  */
 import {
   getOwnerAccountProfile,
-  profileSlugAvailable,
   parseAccountProfileInput,
   updateOwnerAccountProfile,
 } from "../../../server/auth/account-profile";
@@ -24,11 +23,6 @@ export async function GET(request: Request): Promise<Response> {
     });
     return privateJson({ defaultMarkPublic: account.rows[0]?.["default_mark_public"] === 1 });
   }
-  const candidate = query.get("slug");
-  if (candidate !== null)
-    return privateJson({
-      available: await profileSlugAvailable(handle.client, actor.id, candidate),
-    });
   return privateJson(await getOwnerAccountProfile(handle.client, actor.id));
 }
 

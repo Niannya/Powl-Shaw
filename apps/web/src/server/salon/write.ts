@@ -8,6 +8,7 @@
  * structured values — never thrown — so route handlers can map them to status
  * codes without a try/catch.
  */
+import { collectionSchema, isCollection, resolveSelection, type Selection } from "./collections.ts";
 import { randomUUID } from "node:crypto";
 
 import { createSalonPostInputSchema, type CreateSalonPostInput } from "@powlshaw/contracts";
@@ -224,6 +225,7 @@ function titleOrNull(title: string | null | undefined): string | null {
 }
 
 export interface CreateSalonPostParams {
+  readonly selection?: Selection;
   readonly actor: SessionActor;
   readonly rawInput: unknown;
   readonly now?: Date;
@@ -250,17 +252,39 @@ export async function createSalonPost(
 
   const id = randomUUID();
   const createdAt = now.toISOString();
-  const prefixTag = input.prefixTag ?? null;
+  const prefixTag = params.selection?.kind ?? input.prefixTag ?? null;
   const proposalStatus = prefixTag === "提案" ? "open" : null;
   const publicPost = input.visibility === "public";
-  const references = await extractAndResolveSalonReferences(client, input.bodyMarkdown, {
-    allowMembersOnly: !publicPost,
-  });
-  const referenceIds = serializeSalonReferenceIds(references);
+  const selection =
+    params.selection === undefined ? null : collectionSchema.safeParse(params.selection);
+  if (
+    selection &&
+    (!selection.success ||
+      input.channel !== "threads" ||
+      input.authorSlug !== null ||
+      input.quoteSource)
+  )
+    return fail(400, "invalid_input");
+  const references = selection
+    ? []
+    : await extractAndResolveSalonReferences(client, input.bodyMarkdown, {
+        allowMembersOnly: !publicPost,
+      });
 
   // Serialize source and identity checks with D22, not just the final INSERT.
   return withWriteTransaction<CreateSalonPostResult>(client, async (tx) => {
-    if (!(await referencesStillVisible(tx, referenceIds, references.length, publicPost))) {
+    const referenceIds = selection
+      ? await resolveSelection(tx, params.actor.id, selection.data, publicPost)
+      : serializeSalonReferenceIds(references);
+    if (
+      !referenceIds ||
+      !(await referencesStillVisible(
+        tx,
+        referenceIds,
+        selection?.data.slugs.length ?? references.length,
+        publicPost,
+      ))
+    ) {
       return fail(403, "forbidden");
     }
 
@@ -332,6 +356,7 @@ export async function createSalonPost(
 }
 
 export interface UpdateSalonPostParams {
+  readonly selection?: Selection;
   readonly actor: SessionActor;
   readonly postId: string;
   readonly rawInput: unknown;
@@ -397,15 +422,32 @@ export async function updateSalonPost(
   if (body.html.trim().length === 0) return fail(400, "invalid_input");
 
   const publicPost = input.visibility === "public";
-  const references = await extractAndResolveSalonReferences(client, input.bodyMarkdown, {
-    allowMembersOnly: !publicPost,
-  });
-  const referenceIds = serializeSalonReferenceIds(references);
+  const selection =
+    params.selection === undefined ? null : collectionSchema.safeParse(params.selection);
+  if (
+    selection &&
+    (!selection.success ||
+      input.channel !== "threads" ||
+      input.authorSlug !== null ||
+      input.quoteSource)
+  )
+    return fail(400, "invalid_input");
+  const references = selection
+    ? []
+    : await extractAndResolveSalonReferences(client, input.bodyMarkdown, {
+        allowMembersOnly: !publicPost,
+      });
+
   return withWriteTransaction<UpdateSalonPostResult>(client, async (tx) => {
     // A delete or audience change can commit while we are acquiring the write transaction.
     const editable = await loadEditablePost(tx, postId, actor.id, now);
     if (!editable.ok) return editable;
     const { row } = editable;
+    if (
+      isCollection(row["prefix_tag"]) !== !!selection ||
+      (selection && (row["prefix_tag"] === "个人合集") !== (selection.data.kind === "个人合集"))
+    )
+      return fail(400, "invalid_input");
     if (row["channel"] !== input.channel) return fail(400, "invalid_input");
     if (input.visibility === "members_only" && actor.status !== "active") {
       return fail(403, "forbidden");
@@ -421,7 +463,18 @@ export async function updateSalonPost(
     const d22Restricted =
       marked || (row["visibility"] === "members_only" && (await hasLegacyD22Citation(tx, row)));
     if (publicPost && d22Restricted) return fail(403, "forbidden");
-    if (!(await referencesStillVisible(tx, referenceIds, references.length, publicPost))) {
+    const referenceIds = selection
+      ? await resolveSelection(tx, params.actor.id, selection.data, publicPost)
+      : serializeSalonReferenceIds(references);
+    if (
+      !referenceIds ||
+      !(await referencesStillVisible(
+        tx,
+        referenceIds,
+        selection?.data.slugs.length ?? references.length,
+        publicPost,
+      ))
+    ) {
       return fail(403, "forbidden");
     }
 
@@ -479,7 +532,7 @@ export async function updateSalonPost(
       });
     }
 
-    const prefixTag = input.prefixTag ?? null;
+    const prefixTag = params.selection?.kind ?? input.prefixTag ?? null;
     await tx.execute({
       sql: `UPDATE salon_posts
                SET author_id = ?, display_name = ?, prefix_tag = ?, proposal_status = ?,

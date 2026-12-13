@@ -25,11 +25,14 @@ describe("D80 account and owned bylines", () => {
   it("has a public wall without a pen and never changes a private mark on unrelated edits", async () => {
     const { client } = db;
     const id = await seedUser(client);
+    await client.execute({
+      sql: "UPDATE users SET public_profile_slug=username WHERE id=?",
+      args: [id],
+    });
     const saved = await updateOwnerAccountProfile(client, id, {
       nickname: "山月",
       signature: "一朵",
       bio: "独坐",
-      slug: "sun",
       expectedVersion: 0,
       defaultMarkPublic: true,
     });
@@ -67,7 +70,8 @@ describe("D80 account and owned bylines", () => {
     expect(
       await upsertWorkMark(client, { actor, rawInput: { ...rawInput, targetSlug: "secret-mark" } }),
     ).toMatchObject({ ok: true, privateMark: { isPublic: false } });
-    const home = await loadAuthorProfile(client, "sun");
+    if (!saved.ok) throw Error("missing profile");
+    const home = await loadAuthorProfile(client, saved.profile.slug);
     expect(home?.readingMarks.map((m) => m.slug)).toEqual(["reader-mark"]);
     expect(home?.author).toMatchObject({ displayName: "山月", bioMarkdown: "独坐" });
     expect(JSON.stringify(home)).not.toContain(id);
@@ -80,7 +84,7 @@ describe("D80 account and owned bylines", () => {
         slug: "sun",
         expectedVersion: 0,
       }),
-    ).toMatchObject({ code: "slug_collision" });
+    ).toMatchObject({ code: "invalid_input" });
   });
   it("edits only owned credits, respects hidden lists and preserves the old pen address after a merge", async () => {
     const { client } = db;
@@ -149,6 +153,14 @@ describe("D80 account and owned bylines", () => {
   it("routes to the selected pen, keeps signed snapshots and omits all anonymous identity", async () => {
     const { client } = db;
     const id = await seedUser(client);
+    await client.execute({
+      sql: "UPDATE users SET public_profile_slug=username WHERE id=?",
+      args: [id],
+    });
+    await client.execute({
+      sql: "UPDATE users SET public_profile_slug='receiver' WHERE id=?",
+      args: [id],
+    });
     await seedAuthor(client, { slug: "first", claimedByUserId: id });
     const second = await seedAuthor(client, { slug: "second", claimedByUserId: id });
     const sender = await seedUser(client);
@@ -160,7 +172,6 @@ describe("D80 account and owned bylines", () => {
     await updateOwnerAccountProfile(client, id, {
       nickname: "收信",
       signature: "",
-      slug: "receiver",
       expectedVersion: 0,
       askbox: { penSlug: "second", enabled: true, allowAnonymous: true },
     });

@@ -923,6 +923,9 @@ describe("identity.ts", () => {
       }),
     );
     expect(result.username).toBe("newbie");
+    expect(
+      await scalarValue("SELECT public_profile_slug FROM users WHERE id = ?", [result.userId]),
+    ).toBe("newbie");
     expect(Object.keys(result).sort()).toEqual([
       "authorId",
       "authorSlug",

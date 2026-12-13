@@ -1,7 +1,7 @@
 import { cacheTag } from "@powlshaw/contracts";
 
 /** The account name is public. User IDs and private object keys never enter avatar URLs. */
-export const PROFILE_SLUG = /^[a-z0-9-]{3,32}$/u;
+export const PROFILE_SLUG = /^[a-z0-9_-]{2,32}$/u;
 export const AVATAR_SIZES = [512, 192, 96] as const;
 export type AvatarSize = (typeof AVATAR_SIZES)[number];
 const AVATAR_KEY = /^avatars\/([a-f0-9]{64})\/512\/[a-f0-9-]{36}\.webp$/u;

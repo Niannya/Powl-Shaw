@@ -49,7 +49,6 @@ const accountInput = z.strictObject({
   nickname: boundedText(ACCOUNT_NICKNAME_MAX_LENGTH).refine(Boolean),
   signature: boundedText(ACCOUNT_SIGNATURE_MAX_LENGTH),
   expectedVersion: z.number().int().nonnegative(),
-  slug: z.string().regex(PUBLIC_SLUG).optional(),
   bio: boundedText(800, true).optional(),
   defaultMarkPublic: z.boolean().optional(),
   hiddenPenSlugs: z.array(z.string().min(1).max(200)).optional(),
@@ -70,8 +69,7 @@ export type AccountProfileWriteResult =
   | { readonly ok: true; readonly profile: AccountProfileDTO; readonly version: number }
   | {
       readonly ok: false;
-      readonly code:
-        "not_found" | "inactive" | "version_conflict" | "slug_collision" | "invalid_input";
+      readonly code: "not_found" | "inactive" | "version_conflict" | "invalid_input";
       readonly status: number;
     };
 
@@ -182,21 +180,6 @@ export async function getPublicAccountAvatarKey(
   }
 }
 
-type Executor = Pick<LibsqlClient, "execute">;
-export async function profileSlugAvailable(
-  client: Executor,
-  userId: string,
-  slug: string,
-): Promise<boolean> {
-  if (!PUBLIC_SLUG.test(slug)) return false;
-  const check = await client.execute({
-    sql: `SELECT 1 FROM users WHERE public_profile_slug=? AND id<>?
- UNION ALL SELECT 1 FROM authors WHERE slug=? UNION ALL SELECT 1 FROM users,json_each(profile_merged_slugs_json) WHERE value=? LIMIT 1`,
-    args: [slug, userId, slug, slug],
-  });
-  return !check.rows.length;
-}
-
 export async function getProfileSettings(client: LibsqlClient, userId: string) {
   const user = (
     await client.execute({
@@ -254,9 +237,6 @@ export async function updateOwnerAccountProfile(
       return { ok: false, code: "inactive", status: 403 } as const;
     if (versionOf(row) !== parsed.expectedVersion)
       return { ok: false, code: "version_conflict", status: 409 } as const;
-    const slug = parsed.slug ?? text(row, "public_profile_slug");
-    if (!(await profileSlugAvailable(tx, userId, slug)))
-      return { ok: false, code: "slug_collision", status: 409 } as const;
     const pens = (
       await tx.execute({
         sql: "SELECT id,slug FROM authors WHERE claimed_by_user_id=?",
@@ -271,13 +251,12 @@ export async function updateOwnerAccountProfile(
     if (box && !target && (box.enabled || pens.length > 0 || box.penSlug !== null)) return invalid;
     const updated = (
       await tx.execute({
-        sql: `UPDATE users SET public_profile_slug=?,profile_nickname=?,profile_signature=?,
+        sql: `UPDATE users SET profile_nickname=?,profile_signature=?,
  profile_bio_markdown=coalesce(?,profile_bio_markdown),profile_hidden_author_ids_json=coalesce(?,profile_hidden_author_ids_json),
  default_mark_public=coalesce(?,default_mark_public),askbox_author_id=coalesce(?,askbox_author_id),
  profile_version=profile_version+1 WHERE id=? AND profile_version=? AND ${ACTIVE_ACCOUNT}
  RETURNING ${OWNER_COLUMNS}`,
         args: [
-          slug,
           parsed.nickname,
           parsed.signature,
           parsed.bio ?? null,

@@ -97,7 +97,7 @@ describe("work-first claims · discovery", () => {
     await seedSubmission(db.client, { eventId, trackId, workId: lighthouse });
 
     const all = await listClaimableWorks(db.client, "");
-    expect(all.map(({ workSlug }) => workSlug).sort()).toEqual(["lighthouse", "tide"]);
+    expect(all).toEqual([]);
 
     const byTitle = await listClaimableWorks(db.client, "灯塔");
     expect(byTitle).toHaveLength(1);

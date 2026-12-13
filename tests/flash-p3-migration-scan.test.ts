@@ -191,8 +191,11 @@ describe("catalog synthesis", () => {
     expect(official.isClaimable).toBe(false);
   });
 
-  it.each(["破晓编辑室", "编辑部", "官方", "佚名", "无名", ""])(
-    "keeps official or anonymous owner author %j unclaimable",
+  it.each(["佚名", "无名"])("accepts applications for an unsigned historical piece %j", (name) => {
+    expect(buildOwnerAuthor("legacy-story", name).isClaimable).toBe(true);
+  });
+  it.each(["破晓编辑室", "编辑部", "官方", ""])(
+    "keeps official or empty owner author %j unclaimable",
     (displayName) => {
       const owner = buildOwnerAuthor("1.第一届破晓/奇幻组/a.docx", displayName);
       expect(owner.isClaimable).toBe(false);

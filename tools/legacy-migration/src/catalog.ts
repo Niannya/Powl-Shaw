@@ -50,7 +50,7 @@ const TRACK_HINT_TO_VARIANT: Readonly<Record<string, TrackVariant>> = {
 
 export const LEGACY_EDITORIAL_NAME = "破晓编辑室";
 export const ANONYMOUS_AUTHOR_NAME = "佚名";
-const OFFICIAL_OR_ANONYMOUS_AUTHOR_PATTERN = /^(?:破晓)?(?:编辑室|编辑部|官方|佚名|无名)$/u;
+const OFFICIAL_AUTHOR_PATTERN = /^(?:破晓)?(?:编辑室|编辑部|官方)$/u;
 
 export function eventSlug(edition: number): string {
   return `legacy-${edition}`;
@@ -463,9 +463,7 @@ export function buildOwnerAuthor(workSourceId: string, displayName: string): Bun
     legacySourceId: `owner:${workSourceId}`,
     slug: `legacy-a-${shortHash8(workSourceId)}`,
     displayName,
-    isClaimable:
-      displayName.trim().length > 0 &&
-      !OFFICIAL_OR_ANONYMOUS_AUTHOR_PATTERN.test(displayName.trim()),
+    isClaimable: displayName.trim().length > 0 && !OFFICIAL_AUTHOR_PATTERN.test(displayName.trim()),
     linkVisibility: "strictly_isolated",
   };
 }
