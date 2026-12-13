@@ -48,3 +48,10 @@ function readPathnameServer(): string {
 export function useClientPathname(): string {
   return useSyncExternalStore(subscribePathname, readPathnameClient, readPathnameServer);
 }
+
+function readRouteClient() {
+  return window.location.pathname + window.location.search;
+}
+export function useClientRoute() {
+  return useSyncExternalStore(subscribePathname, readRouteClient, readPathnameServer);
+}

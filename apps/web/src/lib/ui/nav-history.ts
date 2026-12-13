@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import { useClientRoute } from "./client-pathname";
 
 const STORAGE_KEY = "ps:nav-history";
 const MAX_ENTRIES = 30;
@@ -81,13 +81,9 @@ export function popPreviousInAppUrl(currentUrl: string): string | null {
 }
 
 export function NavigationHistoryTracker() {
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
-
+  const route = useClientRoute();
   useEffect(() => {
-    if (pathname === null || searchParams === null) return;
-
-    recordNavigationEntry(window.location.pathname + window.location.search);
-  }, [pathname, searchParams]);
+    if (route) recordNavigationEntry(route);
+  }, [route]);
   return null;
 }

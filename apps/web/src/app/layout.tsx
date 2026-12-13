@@ -1,7 +1,7 @@
 import { SiteCopyProvider } from "@/lib/ui/site-copy-context";
 import { getResolvedSiteCopyCached, getSiteCopyOverridesCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
-import { Suspense, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { NavigationHistoryTracker } from "@/lib/ui/nav-history";
 import { THEME_INIT_SCRIPT } from "@powlshaw/contracts";
 import { PRELOAD_FONT_URLS } from "@/lib/ui/fonts-preload.generated";
@@ -44,9 +44,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
-        <Suspense fallback={null}>
-          <NavigationHistoryTracker />
-        </Suspense>
+        <NavigationHistoryTracker />
         <SiteCopyProvider overrides={await getSiteCopyOverridesCached()}>
           {children}
         </SiteCopyProvider>
