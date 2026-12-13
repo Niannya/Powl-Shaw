@@ -320,6 +320,7 @@ export interface SiteCopyCatalog {
       readonly addEditionToBasket: string;
     };
     readonly events: {
+      readonly activitiesByEdition: string;
       readonly eyebrow: string;
       readonly title: string;
       readonly lead: string;
@@ -428,6 +429,9 @@ export interface SiteCopyCatalog {
       readonly essayNotesDrawerTitle: string;
     };
     readonly salon: {
+      readonly foliosHeading: string;
+      readonly foliosLead: string;
+      readonly enterFoliosAction: string;
       readonly eyebrow: string;
       readonly title: string;
       readonly lead: string;
@@ -609,6 +613,8 @@ export interface SiteCopyCatalog {
     readonly readingBooks: string;
     readonly readingEssays: string;
     readonly readingChapterBubbles: string;
+    readonly salonFolios: string;
+    readonly salonFoliosFiltered: string;
     readonly salonNotes: string;
     readonly salonThreads: string;
     readonly inboxNotifications: string;
@@ -978,6 +984,7 @@ const SITE_COPY_KEY_SHAPE = {
       addEditionToBasket: true,
     },
     events: {
+      activitiesByEdition: true,
       eyebrow: true,
       title: true,
       lead: true,
@@ -1086,6 +1093,9 @@ const SITE_COPY_KEY_SHAPE = {
       essayNotesDrawerTitle: true,
     },
     salon: {
+      foliosHeading: true,
+      foliosLead: true,
+      enterFoliosAction: true,
       eyebrow: true,
       title: true,
       lead: true,
@@ -1267,6 +1277,8 @@ const SITE_COPY_KEY_SHAPE = {
     readingBooks: true,
     readingEssays: true,
     readingChapterBubbles: true,
+    salonFolios: true,
+    salonFoliosFiltered: true,
     salonNotes: true,
     salonThreads: true,
     inboxNotifications: true,
