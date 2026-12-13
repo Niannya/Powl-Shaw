@@ -170,8 +170,13 @@ describe("bundle assembly", () => {
     );
     expect(
       manifest.authors
-        .filter((author) => /^(?:破晓)?(?:编辑室|编辑部|官方|佚名|无名)$/u.test(author.displayName))
+        .filter((author) => /^(?:破晓)?(?:编辑室|编辑部|官方)$/u.test(author.displayName))
         .every((author) => !author.isClaimable),
+    ).toBe(true);
+    expect(
+      manifest.authors
+        .filter((a) => ["佚名", "无名"].includes(a.displayName))
+        .every((a) => a.isClaimable),
     ).toBe(true);
     expect(manifest.authors.every((author) => author.linkVisibility === "strictly_isolated")).toBe(
       true,

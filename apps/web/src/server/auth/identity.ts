@@ -98,6 +98,7 @@ export function normalizeUsername(value: string): string {
 }
 
 /** Thrown inside the write transaction when the last active admin would be lost. */
+class ProfilePathTaken extends Error {}
 class MemberForbiddenError extends Error {}
 class LastAdminProtectedError extends Error {}
 
@@ -192,17 +193,6 @@ export async function registerWithInvite(
   const preparedSession = prepareSession(now);
   try {
     const result = await withWriteTransaction(client, async (tx) => {
-      // The account route and historical author redirects share /authors/.
-      const reserved = await tx.execute({
-        sql: `SELECT slug AS path FROM authors WHERE slug=?
-              UNION ALL SELECT public_profile_slug FROM users WHERE public_profile_slug IN (?,?)
-              UNION ALL SELECT value FROM users,json_each(profile_merged_slugs_json) WHERE value IN (?,?) LIMIT 1`,
-        args: [username, username, authorSlug, username, authorSlug],
-      });
-      if (reserved.rows.length)
-        return reserved.rows[0]?.["path"] === username
-          ? ("username_taken" as const)
-          : ("author_slug_taken" as const);
       const redeemed = await tx.execute({
         sql: `UPDATE invite_codes
                  SET used_count = used_count + 1
@@ -213,6 +203,14 @@ export async function registerWithInvite(
       });
       if (redeemed.rowsAffected !== 1) return null;
 
+      // The account route and historical author redirects share /authors/.
+      const reserved = await tx.execute({
+        sql: `SELECT slug AS path FROM authors WHERE slug=?
+              UNION ALL SELECT public_profile_slug FROM users WHERE public_profile_slug IN (?,?)
+              UNION ALL SELECT value FROM users,json_each(profile_merged_slugs_json) WHERE value IN (?,?) LIMIT 1`,
+        args: [username, username, authorSlug, username, authorSlug],
+      });
+      if (reserved.rows.length) throw new ProfilePathTaken(String(reserved.rows[0]?.["path"]));
       await tx.execute({
         sql: `INSERT INTO users (id, username, password_hash, role, status, is_active, created_at)
               VALUES (?, ?, ?, 'member', 'active', 1, ?)`,
@@ -234,8 +232,9 @@ export async function registerWithInvite(
       return { userId, authorId };
     });
     if (!result) return failure("invite_invalid", 400);
-    if (typeof result === "string") return failure(result, 409);
   } catch (error) {
+    if (error instanceof ProfilePathTaken)
+      return failure(error.message === username ? "username_taken" : "author_slug_taken", 409);
     if (isUniqueViolation(error, "users.username")) return failure("username_taken", 409);
     if (isUniqueViolation(error, "authors.slug")) return failure("author_slug_taken", 409);
     throw error;
