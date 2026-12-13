@@ -70,12 +70,6 @@ export function readWorkStandardPaperOverride(workSlug: string | null): boolean 
   }
 }
 
-export function resolveEffectiveStandardPaper(workSlug: string | null): boolean {
-  const override = readWorkStandardPaperOverride(workSlug);
-  if (override !== null) return override;
-  return readGlobalStandardPaper();
-}
-
 export function setGlobalStandardPaper(enabled: boolean): void {
   try {
     if (enabled) {

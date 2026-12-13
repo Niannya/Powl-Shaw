@@ -578,11 +578,6 @@ h1[tabindex="-1"]:focus-visible {
   }
 }
 
-.ps-vertical-review-scroll {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   @keyframes ps-star-pulse {
     0%,
@@ -958,17 +953,6 @@ h1[tabindex="-1"]:focus-visible {
   transform: scaleX(1);
 }
 
-/* Silk canvas: a single pulse of light travels along a selected thread (A1 §一). */
-@keyframes ps-silk-travel {
-  to {
-    stroke-dashoffset: -200;
-  }
-}
-
-.ps-silk-travel {
-  animation: ps-silk-travel 3.6s linear infinite;
-}
-
 /* Work mark: the quill feather sways on the quill end, never on its own axis. */
 .ps-silk-feather {
   transform-box: fill-box;
@@ -985,9 +969,8 @@ h1[tabindex="-1"]:focus-visible {
   }
 }
 
-/* Eliminate duplicate 2px rule when a SectionRule or masthead immediately precedes ControlStrip (zero `!important`) */
-.ps-section-rule:has(+ [data-control-strip]),
-.ps-masthead-band:has(+ [data-control-strip]) {
+/* Eliminate duplicate 2px rule when a SectionRule immediately precedes ControlStrip (zero `!important`) */
+.ps-section-rule:has(+ [data-control-strip]) {
   border-bottom-width: 0;
   border-top-width: 0;
 }
@@ -1325,21 +1308,8 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
   }
 }
 
-@keyframes ps-unmask-wipe {
-  from {
-    clip-path: inset(0 0 0 0);
-  }
-  to {
-    clip-path: inset(0 0 0 100%);
-  }
-}
-
 .ps-ritual-stamp {
   animation: ps-stamp-settle var(--dur-stamp) var(--ease-editorial) both;
-}
-
-.ps-ritual-unmask-bar {
-  animation: ps-unmask-wipe var(--dur-unmask) var(--ease-editorial) forwards;
 }
 
 /* Plan F1+ "朔望同圆" Syzygy Dual-Phase BrandMark Engine (`02 §6`, E3 Crescent R=370 default ⇄ Hover F1+ Sun R=286) */
@@ -1589,22 +1559,10 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
   transition: transform var(--dur-page-fade) var(--ease-editorial);
 }
 
-.ps-book-main-bar {
-  transition: transform var(--dur-page-fade) var(--ease-editorial);
-}
-
-[data-shell="book"][data-header-collapsed="true"] .ps-book-main-bar {
-  transform: translateY(-100%);
-  pointer-events: none;
-}
-
 @media (pointer: coarse), (max-width: 639px) {
   [data-shell="book"][data-header-collapsed="true"] .ps-book-sticky-shell {
     transform: translateY(-100%);
     pointer-events: none;
-  }
-  [data-shell="book"][data-header-collapsed="true"] .ps-book-main-bar {
-    transform: none;
   }
 }
 
@@ -1620,15 +1578,6 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
   border-left: 2px solid var(--accent-vermilion);
   background-color: var(--bg-whisper);
   padding-left: 0.75rem;
-}
-
-/* Optional Vertical Layout for Short Reviews (`<= 36` chars, `06 §3.1`, strictly same primary serif font!) */
-.ps-vertical-short-review {
-  writing-mode: vertical-rl;
-  text-orientation: mixed;
-  font-family: var(--font-body-serif);
-  max-height: 15.5rem;
-  line-height: 1.85;
 }
 
 /* Global Singleton Desktop Work Link Hover Preview (`06 §3.1`, `D75`, `modern-web-guidance` `hovercard`) */
@@ -1743,19 +1692,6 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
   background-color: var(--surface-bubble-drop);
 }
 
-.ps-bubble-quote-mark {
-  background-color: transparent;
-  color: inherit;
-  border-bottom: 1px dotted color-mix(in oklab, var(--accent-vermilion) 65%, transparent);
-  padding-bottom: 1px;
-  cursor: pointer;
-}
-
-.ps-bubble-quote-mark[data-active="true"] {
-  border-bottom-color: var(--accent-vermilion);
-  background-color: var(--surface-bubble-drop);
-}
-
 /* P5 Reading Room Embedded Book Illustrations (`07 §3.3`, intrinsic aspect ratio + smart night dim) */
 .ps-reading-chapter-prose img {
   display: block;
@@ -1857,8 +1793,7 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
     transform: none;
   }
   .ps-epigraph-fade,
-  .ps-ritual-stamp,
-  .ps-ritual-unmask-bar {
+  .ps-ritual-stamp {
     animation: none;
   }
   .ps-spine-action,
@@ -1879,7 +1814,6 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
   .ps-bulletin-summary,
   .ps-bulletin-summary::before,
   .ps-book-sticky-shell,
-  .ps-book-main-bar,
   .ps-syzygy-disc,
   .ps-syzygy-shadow,
   .ps-prose a,

@@ -18,7 +18,6 @@ export {
   applyPaperToDom,
   applyThemeSettingToDom,
   DayNightPaperPopover,
-  DayNightPaperPopover as ThemePaperPopover,
   DayNightToggle,
   isPaperKey,
   PaperSchemePopover,

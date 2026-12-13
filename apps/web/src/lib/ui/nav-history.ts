@@ -65,14 +65,6 @@ export function recordNavigationEntry(url: string): void {
   writeEntries([...entries, entry].slice(-MAX_ENTRIES));
 }
 
-export function getPreviousInAppUrl(currentUrl: string): string | null {
-  const current = toInAppUrl(currentUrl);
-  if (current === null) return null;
-
-  const entries = readEntries();
-  return entries[previousEntryIndex(entries, current)] ?? null;
-}
-
 export function popPreviousInAppUrl(currentUrl: string): string | null {
   const current = toInAppUrl(currentUrl);
   if (current === null) return null;
