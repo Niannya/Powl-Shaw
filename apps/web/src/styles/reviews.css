@@ -339,41 +339,6 @@
   }
 }
 
-@keyframes ps-wind-current {
-  to {
-    stroke-dashoffset: -100;
-  }
-}
-@keyframes ps-wind-string {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(-1.2deg);
-  }
-}
-@keyframes ps-wind-tip {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(3deg);
-  }
-}
-@media (prefers-reduced-motion: no-preference) {
-  .ps-wind-current {
-    animation: ps-wind-current 4.8s ease-out;
-  }
-  .ps-wind-string {
-    transform-origin: 142px 165px;
-    animation: ps-wind-string 2.4s ease-in-out 2 alternate;
-  }
-  .ps-wind-tip {
-    transform-origin: 393px 125px;
-    animation: ps-wind-tip 2s ease-in-out 2 alternate;
-  }
-}
-
 .ps-mode-silk > span,
 .ps-mode-reader > span,
 .ps-arictia-btn > span:has(svg) {

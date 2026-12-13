@@ -2228,7 +2228,6 @@ export const REVIEW_RENEWAL_COPY = {
   delete: "删除评议",
   confirm: "确定删除这篇评议？",
   locked: "修订时保留原署名、票决和引用。",
-  empty: "风已起，尚无一羽落笔。",
-  write: "执笔评议",
+  write: "开始评议",
 } as const;
 export { PROFILE_COPY } from "./profile-copy";

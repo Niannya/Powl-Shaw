@@ -11,7 +11,6 @@ import {
   type PointerEvent,
 } from "react";
 import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
-import { WindIllustration } from "./WindIllustration";
 import { ArictiaButton, EmptyState } from "@/components/primitives";
 import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import { ReviewIcon } from "./ReviewIcons";
@@ -856,12 +855,8 @@ export function ReviewSilkCanvas({
         </section>
       ) : (
         <div className="space-y-3">
-          {!foldedAction && !teaRoomReviews.length && (
-            <div className="flex justify-center bg-[var(--bg-sheet)] pt-7">
-              <WindIllustration />
-            </div>
-          )}
           <EmptyState
+            showWatermark={false}
             message={
               foldedAction
                 ? copy.folded

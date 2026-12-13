@@ -7,7 +7,7 @@ import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@p
 import type { ReviewEventPageBundle } from "@/app/(editorial)/reviews/_data";
 import { loadMoreReviewGroupsAction } from "@/app/(editorial)/reviews/[eventSlug]/actions";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
-import { ArictiaButton, IndexTab } from "@/components/primitives";
+import { ArictiaButton, EmptyState, IndexTab } from "@/components/primitives";
 import { ReviewBookReader } from "@/components/reviews/ReviewBookReader";
 import {
   ReviewComposerPanel,
@@ -16,7 +16,6 @@ import {
 } from "@/components/reviews/ReviewComposerPanel";
 import { ReviewSilkCanvas } from "@/components/reviews/ReviewSilkCanvas";
 import { ReviewIcon } from "./ReviewIcons";
-import { WindIllustration } from "./WindIllustration";
 import { REVIEW_RENEWAL_COPY as renewal, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { ReviewDraftCitation } from "@/lib/ui/review-draft-idb";
 
@@ -321,26 +320,28 @@ export function ReviewWorkspaceClient({
       ) : null}
 
       {/* Main Content Area: Empty State vs Silk Canvas vs Magazine Book Reader */}
-      {isEventCompletelyEmpty && !composerOpen ? (
-        <div className="flex flex-col items-center gap-4 border-y border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-10">
-          <WindIllustration />
-          <p className="m-0 font-[family-name:var(--font-display-serif)] text-lg tracking-wider">
-            {renewal.empty}
-          </p>
-          {canMemberWrite && (
-            <ArictiaButton
-              type="button"
-              tone="zone"
-              onClick={() => {
-                setEditingSeed(null);
-                setComposerOpen(true);
-              }}
-            >
-              <ReviewIcon name="compose" size={16} />
-              {renewal.write}
-            </ArictiaButton>
-          )}
-        </div>
+      {isEventCompletelyEmpty ? (
+        !composerOpen && (
+          <EmptyState
+            message={siteCopy.empty.reviewsEventEmpty}
+            showWatermark={false}
+            action={
+              canMemberWrite && (
+                <ArictiaButton
+                  type="button"
+                  tone="zone"
+                  onClick={() => {
+                    setEditingSeed(null);
+                    setComposerOpen(true);
+                  }}
+                >
+                  <ReviewIcon name="compose" size={16} />
+                  {renewal.write}
+                </ArictiaButton>
+              )
+            }
+          />
+        )
       ) : activeMode === "silk" ? (
         <ReviewSilkCanvas
           workGroups={workGroups}

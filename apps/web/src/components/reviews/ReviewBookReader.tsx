@@ -1,5 +1,4 @@
 "use client";
-import { WindIllustration } from "./WindIllustration";
 import { useRouter } from "next/navigation";
 import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
 import { deleteReviewAction } from "@/app/(editorial)/reviews/[eventSlug]/actions";
@@ -584,7 +583,7 @@ export function ReviewBookReader({
         <section className="min-w-0 bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9">
           {!activeGroup || activeGroup.work.kind !== "work" ? (
             teaRoomReviews.length === 0 ? (
-              <EmptyState message={siteCopy.empty.reviewsEventEmpty} />
+              <EmptyState message={siteCopy.empty.reviewsEventEmpty} showWatermark={false} />
             ) : (
               <WorkHoverPreviewScope className="mx-auto flex w-full max-w-[650px] flex-col gap-6">
                 <section>
@@ -740,12 +739,7 @@ export function ReviewBookReader({
 
               {/* Frameless Magazine Review Stream */}
               {activeGroup.reviews.length === 0 ? (
-                <div className="flex flex-col items-center gap-4 py-7 text-[var(--ink-secondary)]">
-                  <div className="w-full max-w-[24rem]">
-                    <WindIllustration />
-                  </div>
-                  {siteCopy.empty.reviewsEventEmpty}
-                </div>
+                <EmptyState message={siteCopy.empty.reviewsEventEmpty} showWatermark={false} />
               ) : (
                 <div className="divide-y divide-[var(--border-hair)] bg-[var(--bg-sheet)]">
                   {activeGroup.reviews.map((review) => {
