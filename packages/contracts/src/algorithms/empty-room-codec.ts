@@ -76,6 +76,15 @@ const baseBlockFields = {
   orientation: z.enum(EMPTY_ROOM_ORIENTATIONS),
   rotation: z.number().int().min(-180).max(180),
   pinned: z.boolean(),
+  layout: z
+    .object({
+      wrap: z.number().int().min(4).max(40),
+      size: z.number().int().min(50).max(200),
+      leading: z.number().int().min(100).max(250),
+      tracking: z.number().int().min(0).max(50),
+      align: z.enum(["start", "center", "end"]),
+    })
+    .optional(),
 };
 
 export const emptyRoomQuoteRefBlockSchema = z
