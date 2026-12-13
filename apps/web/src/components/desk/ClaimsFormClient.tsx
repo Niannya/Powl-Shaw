@@ -2,7 +2,7 @@
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -27,6 +27,7 @@ const COPY = STUDIO_COPY.claims;
 
 export interface ClaimsFormClientProps {
   readonly initialQuery: string;
+  readonly initialResults?: { works: readonly ClaimableWork[]; more: boolean } | undefined;
   readonly actor: {
     readonly role: "member" | "curator" | "admin";
     readonly username: string;
@@ -95,6 +96,7 @@ function workMeta(work: ClaimableWork): string {
 export function ClaimsFormClient({
   actor,
   initialQuery,
+  initialResults,
   initialClaims,
   initialOwnPenNames,
   initialWorkTitlesById,
@@ -110,10 +112,12 @@ export function ClaimsFormClient({
   });
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
-  const [searchResults, setSearchResults] = useState<readonly ClaimableWork[]>([]);
-  const [more, setMore] = useState(false);
+  const [searchResults, setSearchResults] = useState<readonly ClaimableWork[]>(
+    initialResults?.works ?? [],
+  );
+  const [more, setMore] = useState(initialResults?.more ?? false);
   const [searching, setSearching] = useState(false);
-  const [hasSearched, setHasSearched] = useState(false);
+  const [hasSearched, setHasSearched] = useState(!!initialResults);
   const [searchError, setSearchError] = useState<string | null>(null);
   const searchSeqRef = useRef(0);
 
@@ -174,10 +178,6 @@ export function ClaimsFormClient({
     },
     [catalog.errors.unauthorized, catalog.errors.unexpectedErrorDescription],
   );
-
-  useEffect(() => {
-    if (initialQuery.trim()) void performSearch(initialQuery);
-  }, [performSearch, initialQuery]);
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

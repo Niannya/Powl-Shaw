@@ -1,5 +1,6 @@
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
+import { searchClaimableWorksAction } from "./actions";
 import type { Metadata } from "next";
 import { ClaimsFormClient } from "@/components/desk/ClaimsFormClient";
 import { listOwnClaims, listOwnPenNames } from "@/server/auth/claims";
@@ -24,7 +25,11 @@ export default async function DeskClaimsPage({
   const { q, author } = await searchParams;
   const actor = await requireDeskActor("/desk/claims");
   const handle = await getDatabase();
-  const [claims, ownPenNames] = await Promise.all([
+  const query = (typeof q === "string" ? q : typeof author === "string" ? author : "")
+    .trim()
+    .slice(0, 200);
+  const [claims, ownPenNames, results] = await Promise.all([
+    query ? searchClaimableWorksAction(query) : null,
     listOwnClaims(handle.client, actor.id),
     listOwnPenNames(handle.client, actor.id),
   ]);
@@ -83,13 +88,9 @@ export default async function DeskClaimsPage({
     <DeskNavigation actor={actor}>
       <ClaimsFormClient
         actor={{ role: actor.role, username: actor.username }}
-        initialQuery={
-          typeof q === "string"
-            ? q.slice(0, 200)
-            : typeof author === "string"
-              ? author.slice(0, 200)
-              : ""
-        }
+        key={query}
+        initialQuery={query}
+        initialResults={results?.ok ? results : undefined}
         initialClaims={claims}
         initialOwnPenNames={ownPenNames}
         initialWorkTitlesById={workTitleById}
