@@ -3,6 +3,7 @@
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -324,6 +325,8 @@ export function EmptyRoomClient({
   const [exportingPng, setExportingPng] = useState<boolean>(false);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
 
+  const inspectorRef = useRef<HTMLDivElement | null>(null);
+  const selectedBlockRef = useRef<HTMLDivElement | null>(null);
   const trayRef = useRef<HTMLUListElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const shuffleBagRef = useRef<string[]>([]);
@@ -349,6 +352,19 @@ export function EmptyRoomClient({
     () => (primarySelectedId ? (blocks.find((b) => b.id === primarySelectedId) ?? null) : null),
     [blocks, primarySelectedId],
   );
+
+  // Keep the paper in view when the mobile drawer opens. At high zoom only the selection may fit.
+  useLayoutEffect(() => {
+    const drawer = inspectorRef.current;
+    const canvas = canvasRef.current;
+    const selected = selectedBlockRef.current;
+    if (!drawer || !canvas || !selected || getComputedStyle(drawer).position !== "fixed") return;
+    const bottom = drawer.getBoundingClientRect().top - 12;
+    const paper = canvas.getBoundingClientRect();
+    const target = paper.height <= bottom - 72 ? paper : selected.getBoundingClientRect();
+    if (target.bottom > bottom)
+      window.scrollBy({ top: target.bottom - bottom, behavior: "instant" });
+  }, [primarySelectedId]);
 
   // Restore stateless `#room=` URL Hash on initial load (`09 §3 R1`)
   useEffect(() => {
@@ -1086,7 +1102,7 @@ export function EmptyRoomClient({
 
   // Shared Four-Axis Specimen Controls (rendered inline on `>= 1024px` and as fixed bottom drawer on `< 1024px`)
   const renderInspectorControls = (block: RoomCanvasBlock) => (
-    <div className="flex flex-col gap-1.5">
+    <div className="mx-auto flex max-w-[30rem] flex-col gap-1.5">
       <div className="flex items-center justify-between">
         <span
           lang="en"
@@ -1098,6 +1114,34 @@ export function EmptyRoomClient({
             rot: block.rotation,
           })}
         </span>
+
+        {/* Axis 3: Ink Depth (Icon-only, zero visible text labels) */}
+        <div
+          role="group"
+          aria-label={p3.inkGroupAria}
+          className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
+        >
+          {inkOptions.map((opt) => {
+            const active = block.ink === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                aria-label={opt.aria}
+                title={opt.aria}
+                aria-pressed={active}
+                onClick={() => patchPrimaryBlock((b) => ({ ...b, ink: opt.key }))}
+                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
+                  active
+                    ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                    : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                <InkIcon kind={opt.key} />
+              </button>
+            );
+          })}
+        </div>
 
         <button
           type="button"
@@ -1169,36 +1213,8 @@ export function EmptyRoomClient({
           })}
         </div>
 
-        {/* Axis 3: Ink Depth (Icon-only, zero visible text labels) */}
-        <div
-          role="group"
-          aria-label={p3.inkGroupAria}
-          className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
-        >
-          {inkOptions.map((opt) => {
-            const active = block.ink === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                aria-label={opt.aria}
-                title={opt.aria}
-                aria-pressed={active}
-                onClick={() => patchPrimaryBlock((b) => ({ ...b, ink: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
-                  active
-                    ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                    : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <InkIcon kind={opt.key} />
-              </button>
-            );
-          })}
-        </div>
-
         {/* Axis 4: Orientation, Rotation Slider, 复位, 固定, 连线, 移出 */}
-        <div className="mt-1 flex w-full flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+        <div className="flex w-full flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
           <button
             type="button"
             aria-pressed={block.orientation === "horizontal"}
@@ -1247,16 +1263,17 @@ export function EmptyRoomClient({
           <button
             type="button"
             onClick={() => patchPrimaryBlock((b) => ({ ...b, rotation: 0 }))}
-            className="min-h-[34px] cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+            className="min-h-[34px] min-w-11 cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
           >
             {wanderCopy.axisRotateReset}
           </button>
-
+        </div>
+        <div className="grid w-full grid-cols-3 gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
           <button
             type="button"
             aria-pressed={block.pinned}
             onClick={() => patchPrimaryBlock((b) => ({ ...b, pinned: !b.pinned }))}
-            className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+            className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
               block.pinned
                 ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                 : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -1270,7 +1287,7 @@ export function EmptyRoomClient({
             type="button"
             aria-pressed={linkingFromId === block.id}
             onClick={() => setLinkingFromId((curr) => (curr === block.id ? null : block.id))}
-            className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+            className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
               linkingFromId === block.id
                 ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                 : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -1283,7 +1300,7 @@ export function EmptyRoomClient({
           <button
             type="button"
             onClick={() => handleRemoveBlocks([block.id])}
-            className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--accent-vermilion)] bg-transparent px-2.5 text-[var(--accent-vermilion-ink)] hover:bg-[var(--surface-mark-reading)] [@media(pointer:coarse)]:min-h-[44px]"
+            className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border border-[var(--accent-vermilion)] bg-transparent px-2.5 text-[var(--accent-vermilion-ink)] hover:bg-[var(--surface-mark-reading)] [@media(pointer:coarse)]:min-h-[44px]"
           >
             <Icon name="trash-2" size={13} />
             <span>{wanderCopy.axisRemoveAction}</span>
@@ -1313,8 +1330,8 @@ export function EmptyRoomClient({
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 lg:contents">
-          <div className="lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3.5 lg:contents">
+          <div className="mr-1 lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
             <ArictiaButton tone="zone" leadingGlyph="✥" onClick={handleDraw}>
               {wanderCopy.drawAction}
             </ArictiaButton>
@@ -1395,7 +1412,7 @@ export function EmptyRoomClient({
 
         <section
           aria-labelledby="wander-tray-heading"
-          className="flex min-w-0 flex-col border-y border-[var(--border-hair)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-t-0"
+          className="flex min-w-0 flex-col border-y border-[var(--border-hair)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:overflow-y-auto lg:border-t-0 lg:[contain:size]"
         >
           <div className="flex flex-wrap items-center justify-between gap-x-2 lg:block">
             <h2
@@ -1421,7 +1438,7 @@ export function EmptyRoomClient({
                   type="button"
                   aria-pressed={poolFilter === poolKey}
                   onClick={() => setPoolFilter(poolKey)}
-                  className="ps-spine-action ps-spine-action--compact cursor-pointer border-0 bg-transparent px-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium"
+                  className="ps-spine-action ps-spine-action--compact cursor-pointer [@media(pointer:coarse)]:min-w-11 border-0 bg-transparent px-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium"
                 >
                   <span>{poolLabels[poolKey]}</span>
                 </button>
@@ -1430,7 +1447,10 @@ export function EmptyRoomClient({
           </div>
 
           {primaryBlock && (
-            <div className="fixed inset-x-0 bottom-0 z-[95] max-h-[44dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:static lg:z-auto lg:mt-3 lg:max-h-none lg:shrink-0 lg:border-b lg:border-[var(--border-hair)] lg:px-1 lg:pb-3">
+            <div
+              ref={inspectorRef}
+              className="fixed inset-x-0 bottom-0 z-[125] max-h-[44dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:static lg:z-auto lg:mt-3 lg:max-h-none lg:shrink-0 lg:border-b lg:border-[var(--border-hair)] lg:px-1 lg:pb-3"
+            >
               {renderInspectorControls(primaryBlock)}
             </div>
           )}
@@ -1442,17 +1462,17 @@ export function EmptyRoomClient({
           ) : (
             <ul
               ref={trayRef}
-              className="m-0 flex max-h-44 snap-x list-none gap-4 overflow-auto overscroll-x-contain border-t border-dashed border-[var(--border-hair)] p-0 [overflow-anchor:none] lg:mt-3 lg:h-0 lg:max-h-none lg:flex-1 lg:snap-none lg:flex-col lg:gap-0 lg:divide-y lg:divide-[var(--border-hair)]"
+              className="m-0 flex h-36 snap-x list-none gap-4 overflow-auto overscroll-x-contain border-t border-dashed border-[var(--border-hair)] p-0 [overflow-anchor:none] lg:mt-3 lg:h-0 lg:flex-1 lg:snap-none lg:flex-col lg:gap-0 lg:divide-y lg:divide-[var(--border-hair)]"
             >
               {tray.map((frag) => (
                 <li
                   key={frag.fragmentId}
-                  className="flex w-[90%] shrink-0 snap-start self-start flex-col justify-between gap-1 border-r border-[var(--border-hair)] py-2 pr-3 last:border-r-0 sm:w-[46%] lg:w-full lg:gap-2 lg:border-r-0 lg:py-4"
+                  className="flex w-[90%] shrink-0 snap-start flex-col justify-between gap-1 border-r border-[var(--border-hair)] py-2 pr-3 last:border-r-0 sm:w-[46%] lg:w-full lg:gap-2 lg:border-r-0 lg:py-4"
                 >
-                  <p className="m-0 font-[family-name:var(--font-marginalia)] text-[1rem] leading-[1.75] text-[var(--ink-primary)] [overflow-wrap:anywhere]">
+                  <p className="m-0 overflow-y-auto font-[family-name:var(--font-marginalia)] text-[1rem] leading-[1.75] lg:overflow-visible text-[var(--ink-primary)] [overflow-wrap:anywhere]">
                     {frag.text}
                   </p>
-                  <div className="flex flex-wrap items-center justify-between gap-x-3">
+                  <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-3">
                     <span className="truncate font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                       {frag.sourceAuthorLabel
                         ? `《${frag.sourceTitle}》 · ${frag.sourceAuthorLabel}`
@@ -1598,6 +1618,7 @@ export function EmptyRoomClient({
                 return (
                   <div
                     key={block.id}
+                    ref={isSingleSelected ? selectedBlockRef : null}
                     data-room-block={block.id}
                     role="group"
                     tabIndex={0}
