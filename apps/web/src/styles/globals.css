@@ -705,15 +705,32 @@ h1[tabindex="-1"]:focus-visible {
 }
 
 .ps-room-actions {
-  gap: 24px;
+  gap: clamp(32px, 9vw, 40px);
 }
 .ps-room-actions .ps-arictia-btn {
   padding-inline: clamp(6px, 2.5vw, 12px);
 }
+@media (max-width: 1023px) {
+  .ps-room-actions .ps-arictia-btn {
+    min-height: 38px;
+    padding-block: 6px;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  /* Keep the pointer target at least 44px tall outside the compact ink frame. */
+  .ps-room-actions .ps-arictia-btn > span:last-child {
+    position: static;
+  }
+  .ps-room-actions .ps-arictia-btn > span:last-child::before {
+    content: "";
+    position: absolute;
+    inset: -3px 0;
+  }
+}
 @media (min-width: 1024px) {
   .ps-room-actions {
     margin-inline-start: 6px;
-    gap: clamp(24px, 4cqi, 40px);
+    gap: clamp(32px, 6cqi, 48px);
   }
   .ps-room-actions .ps-arictia-btn {
     padding-inline: clamp(16px, 3cqi, 32px);
