@@ -180,7 +180,7 @@ export default async function ReviewEventPage({
         ]}
         backHref="/reviews"
       />
-      <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--border-hair)] pb-4">
+      <header className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 border-b border-[var(--border-hair)] pb-4">
         <h1
           id="review-event-heading"
           tabIndex={-1}
