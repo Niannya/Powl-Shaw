@@ -189,7 +189,7 @@ async function listPatchableFiles(currentDir) {
   return files;
 }
 
-async function listEveryFile(currentDir) {
+async function listEveryFile(currentDir, distRoot = currentDir) {
   let entries;
   try {
     entries = await readdir(currentDir, { withFileTypes: true });
@@ -203,7 +203,9 @@ async function listEveryFile(currentDir) {
     const full = join(currentDir, entry.name);
     if (entry.isDirectory()) {
       if (unscannedDirectories.has(entry.name)) continue;
-      files.push(...(await listEveryFile(full)));
+      // Next keeps the independent development server output alongside production.
+      if (currentDir === distRoot && entry.name === "dev") continue;
+      files.push(...(await listEveryFile(full, distRoot)));
     } else if (entry.isFile()) {
       files.push(full);
     }
