@@ -28,7 +28,7 @@ export default async function DeskClaimsPage({
   const query = (typeof q === "string" ? q : typeof author === "string" ? author : "")
     .trim()
     .slice(0, 200);
-  const [claims, ownPenNames, results] = await Promise.all([
+  const [results, claims, ownPenNames] = await Promise.all([
     query ? searchClaimableWorksAction(query) : null,
     listOwnClaims(handle.client, actor.id),
     listOwnPenNames(handle.client, actor.id),
