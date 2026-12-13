@@ -33,12 +33,12 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
   return (
     <aside
       aria-label={SALON_FOLIOS_COPY.filterLegend}
-      className="flex min-w-0 flex-col gap-7 lg:col-span-3"
+      className="flex min-w-0 flex-col gap-6 lg:col-span-3"
     >
       {motifs.length > 0 ? (
         <section
           aria-labelledby="folio-motifs-heading"
-          className="flex flex-col gap-3 border-t border-[var(--border-hair)] pt-3"
+          className="flex flex-col gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] p-5"
         >
           <SectionHeading id="folio-motifs-heading">
             {SALON_FOLIOS_COPY.motifHeading}
@@ -72,24 +72,25 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
       {echoes.length > 0 ? (
         <section
           aria-labelledby="folio-echoes-heading"
-          className="flex flex-col gap-3 border-t border-[var(--border-hair)] pt-3"
+          className="flex flex-col gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] p-5"
         >
           <SectionHeading id="folio-echoes-heading">{SALON_FOLIOS_COPY.echoHeading}</SectionHeading>
           <ul className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
             {echoes.map((echo) => (
               <li
                 key={`${echo.workSlug}-${echo.createdAt}-${echo.displayName}`}
-                className="py-2.5 first:pt-0"
+                className="py-4 first:pt-0 last:pb-0"
               >
                 <div className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                   <PublicSignature
+                    avatarSize={32}
                     name={echo.displayName || SALON_FOLIOS_COPY.readerFallback}
                     publicProfile={echo.badge}
                   />
                 </div>
                 <Link
                   href={`/works/${encodeURIComponent(echo.workSlug)}#work-comments-heading`}
-                  className="group flex min-h-[24px] flex-col gap-0.5 no-underline [@media(pointer:coarse)]:min-h-[44px]"
+                  className="group mt-2 flex min-h-[24px] flex-col gap-1.5 no-underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
                   <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                     {SALON_FOLIOS_COPY.echoOnWorkTemplate.replace("{title}", echo.workTitle)}

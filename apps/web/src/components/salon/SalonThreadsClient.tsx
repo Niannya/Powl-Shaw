@@ -183,6 +183,7 @@ export function SalonThreadsClient({
                             </span>
                           ) : null}
                           <PublicSignature
+                            avatarSize={32}
                             name={item.post.displayName}
                             publicProfile={item.post.publicProfile}
                             nameClassName="text-[var(--ink-primary)]"

@@ -322,9 +322,9 @@ export function ReviewWorkspaceClient({
 
       {/* Main Content Area: Empty State vs Silk Canvas vs Magazine Book Reader */}
       {isEventCompletelyEmpty && !composerOpen ? (
-        <div className="flex flex-col items-center gap-5 border-y border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-12">
+        <div className="flex flex-col items-center gap-4 border-y border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-10">
           <WindIllustration />
-          <p className="font-[family-name:var(--font-display-serif)] text-lg tracking-wider">
+          <p className="m-0 font-[family-name:var(--font-display-serif)] text-lg tracking-wider">
             {renewal.empty}
           </p>
           {canMemberWrite && (

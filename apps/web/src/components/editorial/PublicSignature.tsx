@@ -65,7 +65,7 @@ export function PublicSignature({
   return (
     <Link
       href={peopleHrefForProfileSlug(slug)}
-      className={`inline-flex min-w-0 items-center gap-1.5 [@media(pointer:coarse)]:min-h-[44px] ${className} ${linkClassName}`}
+      className={`inline-flex min-w-0 items-center ${avatarSize === 24 ? "gap-1.5" : "gap-2.5"} [@media(pointer:coarse)]:min-h-[44px] ${className} ${linkClassName}`}
     >
       <Avatar
         nickname={publicProfile?.nickname ?? name}

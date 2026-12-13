@@ -523,7 +523,7 @@ export function EditorialHeader({
                   aria-expanded={accountOpen}
                   aria-controls={`ps-account-${accountPopoverId}`}
                   style={accountTriggerStyle}
-                  className="inline-flex min-h-[34px] max-w-[10.5rem] cursor-pointer items-center gap-1 border border-transparent bg-transparent px-1.5 text-[var(--ink-primary)] hover:border-[var(--border-hair)] [@media(pointer:coarse)]:min-h-[44px]"
+                  className="inline-flex min-h-[44px] max-w-[10.5rem] cursor-pointer items-center gap-1 border border-transparent bg-transparent px-1.5 text-[var(--ink-primary)] hover:border-[var(--border-hair)] [@media(pointer:coarse)]:min-h-[44px]"
                 >
                   {accountDisplayName ? (
                     <Avatar
@@ -532,7 +532,9 @@ export function EditorialHeader({
                       size={32}
                     />
                   ) : null}
-                  <span className="max-w-[8em] truncate">{displayAccount}</span>
+                  <span className={accountDisplayName ? "sr-only" : "max-w-[8em] truncate"}>
+                    {displayAccount}
+                  </span>
                   <Icon name="chevron-down" size={13} />
                 </button>
                 <div

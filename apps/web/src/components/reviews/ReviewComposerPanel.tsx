@@ -4,7 +4,7 @@ import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D71`, `D72`, `D75`):
  * - Primary content: Wide frameless-edge stationery writing surface (`--bg-sheet`, `2px` vermilion top rule), free temporary alias input (`--border-control`, never `#9E3E37`), Markdown body textarea, `ArictiaButton` `发布评议`.
- * - Secondary content: `[换名]` inspiration cycler, optional `[对照原文]` slide-out preview column, pass-vote 3-state selector (silently hidden on own works), collapsible non-mandatory `评议维度参考`, pending quote citations chips.
+ * - Secondary content: `[换名]` inspiration cycler, optional `[对照原文]` slide-out preview column, pass-vote 3-state selector (silently hidden on own works), pending quote citations chips.
  * - Tertiary content: Live net word count (`>= 240` heavy review indicator), local draft status & offline notice.
  */
 
@@ -124,7 +124,6 @@ export function ReviewComposerPanel({
   const [bodyMarkdown, setBodyMarkdown] = useState(editingSeed?.bodyMarkdown ?? "");
   const [passVote, setPassVote] = useState<ReviewPassVote | null>(editingSeed?.passVote ?? null);
   const [asSelf, setAsSelf] = useState(false);
-  const [dimensionsOpen, setDimensionsOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
   const [originalPreview, setOriginalPreview] = useState<OriginalPreviewState | null>(null);
   const [draftStatus, setDraftStatus] = useState<string | null>(null);
@@ -541,7 +540,7 @@ export function ReviewComposerPanel({
             </div>
           ) : null}
 
-          {/* Body Textarea + Collapsible Non-Mandatory Dimension Prompts (`D75`) */}
+          {/* Body */}
           <div className="flex flex-col gap-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2">
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
@@ -588,29 +587,11 @@ export function ReviewComposerPanel({
               required
             />
 
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <button
-                type="button"
-                aria-expanded={dimensionsOpen}
-                onClick={() => setDimensionsOpen((prev) => !prev)}
-                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border-0 bg-transparent px-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)]"
-              >
-                <Icon name={dimensionsOpen ? "chevron-up" : "chevron-down"} size={13} />
-                <span>{revCopy.promptDimensionsTrigger}</span>
-              </button>
-
-              {draftStatus ? (
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {draftStatus}
-                  {netWords >= LONG_REVIEW_MIN_WORDS ? ` · ${p4.readerLongReviewBadge}` : ""}
-                </span>
-              ) : null}
-            </div>
-
-            {dimensionsOpen ? (
-              <p className="m-0 border-l-2 border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2.5 font-[family-name:var(--font-marginalia)] text-[0.88rem] leading-[1.7] text-[var(--ink-secondary)]">
-                {revCopy.promptDimensionsList}
-              </p>
+            {draftStatus ? (
+              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                {draftStatus}
+                {netWords >= LONG_REVIEW_MIN_WORDS ? ` · ${p4.readerLongReviewBadge}` : ""}
+              </span>
             ) : null}
           </div>
 

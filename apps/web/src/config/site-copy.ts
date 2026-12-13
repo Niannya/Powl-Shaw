@@ -839,7 +839,7 @@ export const APPEARANCE_COPY = Object.freeze({
   dayNightSwitchToLight: "切换至白昼模式",
   searchTriggerAriaTemplate: "检索全站作品与内容（{shortcut}）",
   reviewsCurrentLabel: "当期评议",
-  reviewsPastLabel: "往届评议",
+  reviewsPastLabel: "往期评议",
 });
 
 /**
@@ -1419,7 +1419,11 @@ export const P4_UI_COPY = Object.freeze({
   },
   reviews: {
     currentReviewsLabel: "当期评议",
-    pastReviewsLabel: "往届评议",
+    pastReviewsLabel: "往期评议",
+    jumpLabel: "快速选场",
+    jumpAction: "前往",
+    pastEmpty: "暂无公开的往期评议。",
+    overviewLongTemplate: "重评 {count}",
     overviewMetaTemplate: "{works} 篇 · {reviews} 评",
     overviewLongBadge: "评议",
     freeAliasInspirationPool: Object.freeze([
@@ -1970,6 +1974,8 @@ export const SALON_FOLIOS_COPY = {
 export const REVIEW_WORKSPACE_COPY = {
   silk: {
     windReset: "顺风归位",
+    pause: "暂停动效",
+    resume: "继续动效",
     stageHint: "拖拽羽印或线轴即可移动；点击选中丝线，方向键微移。",
     movedNode: "已移动「{name}」。",
     windLegend: "风场",

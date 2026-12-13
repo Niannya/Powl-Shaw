@@ -93,6 +93,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                           <PublicSignature
+                            avatarSize={32}
                             name={item.post.displayName}
                             publicProfile={item.post.publicProfile}
                             nameClassName="text-[var(--ink-primary)]"
@@ -197,6 +198,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                               </span>
                             ) : null}
                             <PublicSignature
+                              avatarSize={32}
                               name={item.post.displayName}
                               publicProfile={item.post.publicProfile}
                               nameClassName="text-[var(--ink-primary)]"

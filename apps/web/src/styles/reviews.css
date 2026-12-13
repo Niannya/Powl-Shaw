@@ -75,7 +75,7 @@
     transform: translateY(0px) rotate(-3deg);
   }
   35% {
-    transform: translateY(-5px) rotate(2.5deg);
+    transform: translateY(-3px) rotate(2.5deg);
   }
   70% {
     transform: translateY(2px) rotate(-1.2deg);
@@ -103,6 +103,10 @@
   animation: ps-silk-pulse 3.2s linear infinite;
 }
 
+.ps-silk-stage[data-paused="true"] :is(.ps-silk-featherfloat, .ps-silk-pulse) {
+  animation-play-state: paused;
+}
+
 .ps-silk-node {
   transition:
     opacity 180ms ease-out,
@@ -122,7 +126,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  background: var(--bg-page);
+  background: var(--bg-sheet);
   padding-inline: 0.25rem;
   font-family: var(--font-ui);
   font-size: 12px;
@@ -343,36 +347,36 @@
 
 @keyframes ps-wind-current {
   to {
-    stroke-dashoffset: -200;
+    stroke-dashoffset: -100;
   }
 }
 @keyframes ps-wind-string {
   from {
-    transform: rotate(-2.5deg);
+    transform: rotate(0deg);
   }
   to {
-    transform: rotate(2.5deg);
+    transform: rotate(-1.2deg);
   }
 }
 @keyframes ps-wind-tip {
   from {
-    transform: rotate(-5deg);
+    transform: rotate(0deg);
   }
   to {
-    transform: rotate(6deg);
+    transform: rotate(3deg);
   }
 }
 @media (prefers-reduced-motion: no-preference) {
   .ps-wind-current {
-    animation: ps-wind-current 18s linear infinite;
+    animation: ps-wind-current 4.8s ease-out;
   }
   .ps-wind-string {
-    transform-origin: 55px 141px;
-    animation: ps-wind-string 7.2s ease-in-out infinite alternate;
+    transform-origin: 142px 165px;
+    animation: ps-wind-string 2.4s ease-in-out 2 alternate;
   }
   .ps-wind-tip {
-    transform-origin: 8px 46px;
-    animation: ps-wind-tip 5.3s ease-in-out infinite alternate;
+    transform-origin: 393px 125px;
+    animation: ps-wind-tip 2s ease-in-out 2 alternate;
   }
 }
 

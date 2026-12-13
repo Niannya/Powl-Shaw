@@ -35,15 +35,16 @@ export function FolioByline({ entry }: Readonly<BylineProps>) {
 
   const prefix = formatSiteCopy(SALON_FOLIOS_COPY.authoredByTemplate, { names: "" }).trimEnd();
   const rowClass =
-    "inline-flex min-h-[24px] flex-wrap items-center gap-x-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]";
+    "inline-flex min-h-[32px] flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]";
 
   return (
     <span className={rowClass}>
-      <span className="mr-1">{prefix}</span>
+      <span className="sr-only">{prefix}</span>
       {authors.slice(0, 2).map((author, idx) => (
         <span key={author.slug} className="inline-flex items-center">
           {idx > 0 ? <span aria-hidden="true">、</span> : null}
           <PublicSignature
+            avatarSize={32}
             name={author.displayName}
             profileSlug={projectedProfileSlug(author)}
             avatarUrl={author.avatarUrl}
@@ -69,7 +70,7 @@ interface BadgeRowProps {
 }
 
 /** 右置克制的细线标：形态 / 主题词 / 兼发朱砂 / 仅成员。 */
-function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
+export function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
   const statusLabel = STATUS_GLYPH[entry.status];
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
@@ -82,7 +83,7 @@ function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
       ) : null}
       {entry.motifTag.length > 0 ? <span>{entry.motifTag}</span> : null}
       {entry.coEvent !== null ? (
-        <span className="border-l border-[var(--border-hair)] pl-2.5 text-[var(--zone-salon-accent)]">
+        <span className="border-l border-[var(--border-hair)] pl-2.5 text-[var(--zone-accent-ink)]">
           {formatSiteCopy(SALON_FOLIOS_COPY.coEventTemplate, { title: entry.coEvent.title })}
         </span>
       ) : null}
@@ -95,7 +96,7 @@ function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
   );
 }
 
-function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
+export function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
   const revised =
     entry.updatedAt !== null && entry.updatedAt.slice(0, 10) !== entry.publishedAt.slice(0, 10);
   return (
@@ -117,13 +118,11 @@ function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
 export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
   const headingId = `folio-entry-${entry.slug}`;
   return (
-    <article aria-labelledby={headingId} className="py-7 first:pt-1">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1.5">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-[var(--ink-muted)]">
+    <article aria-labelledby={headingId} className="py-7">
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[var(--ink-muted)]">
           <FolioByline entry={entry} />
-          <span aria-hidden="true" className="text-[var(--ink-muted)]">
-            ·
-          </span>
+
           <FolioDates entry={entry} />
         </div>
         <FolioBadges entry={entry} />
@@ -150,12 +149,12 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
       ) : null}
 
       {entry.excerpt.length > 0 ? (
-        <p className="mt-2.5 mb-0 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.95rem] leading-[1.88] tracking-[0.01em] text-[var(--ink-secondary)]">
+        <p className="mt-4 mb-0 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.95rem] leading-[1.88] tracking-[0.01em] text-[var(--ink-secondary)]">
           {entry.excerpt}
         </p>
       ) : null}
 
-      <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+      <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
         <Link
           href={`/works/${encodeURIComponent(entry.slug)}`}
           className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] [@media(pointer:coarse)]:min-h-[44px]"

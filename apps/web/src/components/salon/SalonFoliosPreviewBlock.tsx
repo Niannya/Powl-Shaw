@@ -1,38 +1,28 @@
 import Link from "next/link";
 
 import { EmptyState } from "@/components/primitives";
-import { FolioByline } from "./SalonFolioEntry";
-import { SALON_FOLIOS_COPY, formatSiteCopy } from "@/config/site-copy";
+import { FolioBadges, FolioByline, FolioDates } from "./SalonFolioEntry";
+import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import type { SalonFoliosPreview } from "@/server/salon/folios";
 
 export interface SalonFoliosPreviewBlockProps {
   readonly preview: SalonFoliosPreview;
 }
 
-function folioDate(iso: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
-  return match === null ? iso : `${match[1]}·${match[2]}·${match[3]}`;
-}
-
 export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreviewBlockProps>) {
   return (
     <section
       aria-labelledby="salon-folios-preview-heading"
-      className="flex min-w-0 flex-col gap-4 border border-[var(--border-hair)] border-t-[3px] [border-top-style:double] border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 pt-5 pb-4 sm:px-7"
+      className="flex min-w-0 flex-col gap-1 border border-[var(--border-hair)] border-t-[3px] [border-top-style:double] border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 pt-5 pb-4 sm:px-7"
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--border-hair)] pb-3">
-        <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-          <h2
-            id="salon-folios-preview-heading"
-            lang="en"
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
-          >
-            {SALON_FOLIOS_COPY.foliosHeading}
-          </h2>
-          <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.86rem] leading-[1.7] text-[var(--ink-muted)]">
-            {SALON_FOLIOS_COPY.foliosLead}
-          </p>
-        </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-3">
+        <h2
+          id="salon-folios-preview-heading"
+          lang="en"
+          className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
+        >
+          {SALON_FOLIOS_COPY.foliosHeading}
+        </h2>
         <Link
           href="/salon/folios"
           className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
@@ -43,59 +33,61 @@ export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreview
       </div>
 
       {preview.hasAny ? (
-        <div className="grid grid-cols-1 gap-x-9 gap-y-4 sm:grid-cols-2">
-          {preview.entries.map((entry) => (
-            <article key={entry.workId} className="min-w-0">
-              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                <FolioByline entry={entry} />
-                {entry.byline.length > 0 ? <span aria-hidden="true">·</span> : null}
-                {entry.chapter ? (
-                  <span>
-                    {formatSiteCopy(SALON_FOLIOS_COPY.serialTemplate, {
-                      chapter: entry.chapter.index,
-                    })}
-                  </span>
-                ) : (
-                  <span>
-                    {formatSiteCopy(SALON_FOLIOS_COPY.firstPublishedTemplate, { date: "" })}
-                    <time
-                      dateTime={entry.publishedAt}
-                      className="font-[family-name:var(--font-mono)] tabular-nums"
-                    >
-                      {folioDate(entry.publishedAt)}
-                    </time>
-                  </span>
-                )}
-                {entry.membersOnly ? <span>{SALON_FOLIOS_COPY.membersOnlyBadge}</span> : null}
-                {entry.coEvent !== null ? (
-                  <span className="border-l border-[var(--border-hair)] pl-2 text-[var(--zone-salon-accent)]">
-                    {SALON_FOLIOS_COPY.coEventTemplate.replace("{title}", entry.coEvent.title)}
-                  </span>
-                ) : null}
-              </div>
-              <h3 className="mt-1 mb-0 max-w-[24rem] font-[family-name:var(--font-display-serif)] text-[1.02rem] leading-[1.42] font-normal tracking-[0.02em] text-[var(--ink-primary)]">
-                <Link
-                  href={`/works/${encodeURIComponent(entry.slug)}`}
-                  className="ps-tap-44 inline-flex items-center text-inherit no-underline underline-offset-[0.2em] transition-colors duration-[120ms] hover:underline hover:decoration-[var(--border-subtle-strong)]"
-                >
-                  《{entry.title}》
-                </Link>
-              </h3>
-              {entry.excerpt.length > 0 ? (
-                <p className="mt-1 mb-0 line-clamp-2 max-w-[26rem] font-[family-name:var(--font-marginalia)] text-[0.9rem] leading-[1.82] text-[var(--ink-secondary)]">
-                  {entry.excerpt}
-                </p>
-              ) : null}
-              <Link
-                href={`/works/${encodeURIComponent(entry.slug)}`}
-                data-tone="salon"
-                className="ps-sweep-link ps-tap-44 mt-2 inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
+        <div className="grid min-w-0 gap-x-8 lg:grid-cols-2">
+          {preview.entries.map((entry, index) => {
+            const lead = index === 0;
+            return (
+              <article
+                key={entry.workId}
+                className={
+                  lead
+                    ? "flex min-w-0 flex-col justify-center gap-4 py-7 " +
+                      (preview.entries.length === 1
+                        ? "lg:col-span-2"
+                        : "lg:row-span-3 lg:border-r lg:border-[var(--border-hair)] lg:pr-8")
+                    : "flex min-w-0 flex-col gap-2 border-t border-[var(--border-hair)] py-4 lg:[&:nth-child(2)]:border-0"
+                }
               >
-                {formatSiteCopy(SALON_FOLIOS_COPY.continueReadingTemplate, { title: entry.title })}
-                <span aria-hidden="true"> →</span>
-              </Link>
-            </article>
-          ))}
+                <div className="flex items-center gap-3">
+                  <span
+                    aria-hidden="true"
+                    className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--zone-accent-ink)] tabular-nums"
+                  >
+                    {String(index + 1).padStart(2, "0")}
+                  </span>
+                  <FolioDates entry={entry} />
+                </div>
+                <h3
+                  className={
+                    "m-0 font-[family-name:var(--font-display-serif)] leading-[1.42] font-normal tracking-[0.03em] text-[var(--ink-primary)] " +
+                    (lead ? "text-[1.35rem] sm:text-[1.7rem]" : "text-[1.06rem]")
+                  }
+                >
+                  <Link
+                    href={"/works/" + encodeURIComponent(entry.slug)}
+                    className="ps-tap-44 group inline-flex max-w-full items-center gap-3 text-inherit no-underline hover:text-[var(--zone-accent-ink)]"
+                  >
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{entry.title}</span>
+                    <span
+                      aria-hidden="true"
+                      className="shrink-0 text-base text-[var(--zone-accent-ink)] motion-safe:transition-transform motion-safe:group-hover:translate-x-1"
+                    >
+                      →
+                    </span>
+                  </Link>
+                </h3>
+                {lead && entry.excerpt ? (
+                  <p className="m-0 line-clamp-4 max-w-[42rem] border-l border-[var(--zone-salon-accent)] pl-4 font-[family-name:var(--font-marginalia)] text-[1.02rem] leading-[1.88] text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+                    {entry.excerpt}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                  <FolioByline entry={entry} />
+                  <FolioBadges entry={entry} />
+                </div>
+              </article>
+            );
+          })}
         </div>
       ) : (
         <EmptyState message={SALON_FOLIOS_COPY.emptyFirst} />

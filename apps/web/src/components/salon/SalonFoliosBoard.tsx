@@ -40,7 +40,7 @@ const MODE_LABELS: Record<(typeof SALON_FOLIOS_MODES)[number], string> = {
 const FILTER_LINK_BASE =
   "ps-tap-44 inline-flex min-h-[24px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px]";
 const FILTER_LINK_ON =
-  "text-[var(--zone-accent-ink)] underline decoration-[var(--border-subtle-strong)]";
+  "text-[var(--zone-accent-ink)] underline decoration-[var(--zone-salon-accent)] underline-offset-4";
 const FILTER_LINK_OFF =
   "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline hover:decoration-[var(--border-hair)]";
 
@@ -52,11 +52,11 @@ interface FilterRowProps {
 /** 一组筛选是一行真实链接，不做客户端状态；键盘 Tab 即可逐枚遍历。 */
 function FilterRow({ label, items }: Readonly<FilterRowProps>) {
   return (
-    <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1.5">
+    <div className="flex flex-wrap items-center gap-x-4 lg:flex-col lg:items-start lg:gap-2">
       <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--ink-muted)]">
         {label}
       </span>
-      <ul className="m-0 flex list-none flex-wrap gap-x-3.5 gap-y-1 p-0">
+      <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 sm:gap-x-4">
         {items.map((item) => (
           <li key={item.value}>
             <Link
@@ -94,10 +94,7 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
         ]}
       />
 
-      <header className="border-b border-[var(--border-hair)] pb-5">
-        <p className="m-0 mb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--zone-accent-ink)]">
-          {SALON_FOLIOS_COPY.eyebrow}
-        </p>
+      <header className="flex flex-wrap items-center justify-between gap-4 py-2">
         <h1
           id="salon-folios-heading"
           tabIndex={-1}
@@ -106,15 +103,15 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
         >
           {SALON_FOLIOS_COPY.foliosHeading}
         </h1>
-        <p className="mt-2.5 mb-0 max-w-[44rem] font-[family-name:var(--font-marginalia)] text-[0.95rem] leading-[1.84] text-[var(--ink-secondary)]">
-          {SALON_FOLIOS_COPY.foliosLead}
-        </p>
+        <ArictiaButton href="/desk/editor?source=folios" tone="ink">
+          {SALON_FOLIOS_COPY.publishFolioAction}
+        </ArictiaButton>
       </header>
 
       {filtersVisible ? (
         <section
           aria-label={SALON_FOLIOS_COPY.filterLegend}
-          className="flex flex-col gap-2.5 border-b border-[var(--border-hair)] pb-4"
+          className="grid gap-1 border-y border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 py-3 sm:px-5 sm:py-4 lg:grid-cols-[1fr_1fr_1.2fr] lg:gap-x-6"
         >
           <FilterRow
             label={SALON_FOLIOS_COPY.viewLegend}
@@ -144,7 +141,7 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
             }))}
           />
           {filtered ? (
-            <div className="flex justify-end">
+            <div className="flex justify-end lg:col-span-3">
               <Link
                 href={salonFoliosHref(query, {
                   scope: "all",
@@ -182,8 +179,13 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-x-10 gap-y-8 lg:grid-cols-12">
-          <div className="min-w-0 lg:col-span-9">
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div
+            className={
+              "min-w-0 border border-[var(--border-hair)] border-t-[3px] [border-top-style:double] border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 sm:px-8 " +
+              (view.motifs.length || view.echoes.length ? "lg:col-span-9" : "lg:col-span-12")
+            }
+          >
             {query.view === "catalog" ? (
               <ul className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
                 {view.entries.map((entry) => (
@@ -203,7 +205,7 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
             {view.nextCursor !== null || query.cursor !== null ? (
               <nav
                 aria-label={SALON_FOLIOS_COPY.paginationLabel}
-                className="mt-6 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hair)] pt-4"
+                className="mb-6 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hair)] pt-4"
               >
                 {query.cursor !== null ? (
                   <Link
@@ -230,12 +232,6 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
           <SalonFoliosSidebar motifs={view.motifs} echoes={view.echoes} query={query} />
         </div>
       )}
-
-      <div className="flex justify-end">
-        <ArictiaButton href="/desk/editor?source=folios" tone="ink">
-          {SALON_FOLIOS_COPY.publishFolioAction}
-        </ArictiaButton>
-      </div>
     </div>
   );
 }

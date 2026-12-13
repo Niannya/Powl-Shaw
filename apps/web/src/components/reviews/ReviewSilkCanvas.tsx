@@ -11,6 +11,7 @@ import {
   type PointerEvent,
 } from "react";
 import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
+import { WindIllustration } from "./WindIllustration";
 import { ArictiaButton, EmptyState } from "@/components/primitives";
 import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import { ReviewIcon } from "./ReviewIcons";
@@ -41,11 +42,10 @@ const WORK_TOP = 48;
 const WORK_BOTTOM = 318;
 const MIN_WORK_GAP = 88;
 
-/**
- * 流风等高风场：逐条移自蓝图的 6 条主风弧（原值未改），替代旧版世界地图折线。
- * 颜色取令牌，透明度沿用蓝图逐条设定。
- */
+/** 风弧避开标注密集区。 */
 const WIND_FIELD: readonly { d: string; opacity?: number; dash?: string }[] = [
+  { d: "M-20 403Q131 381 322 261T641 170Q831 125 1030 8", dash: "68 8 1 7", opacity: 0.1 },
+  { d: "M28 314C214 271 321 151 540 117S880 33 1000 -18", dash: "30 12", opacity: 0.07 },
   { d: "M-40 430 C 180 390, 290 250, 520 215 C 720 185, 860 120, 1040 40" },
   { d: "M-40 465 C 210 420, 320 285, 560 250 C 760 220, 890 155, 1040 85", dash: "4 6" },
   { d: "M-20 340 C 190 290, 310 155, 540 125 C 740 100, 880 50, 1040 -10", opacity: 0.045 },
@@ -253,6 +253,7 @@ export function ReviewSilkCanvas({
   const [onlySelected, setOnlySelected] = useState(false);
   const [dragging, setDragging] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
+  const [paused, setPaused] = useState(false);
   const [zoom, setZoom] = useState(100);
   const [readerOpen, setReaderOpen] = useState(false);
   const [dockLeft, setDockLeft] = useState(false);
@@ -513,6 +514,13 @@ export function ReviewSilkCanvas({
                 <ReviewIcon name="wind-reset" size={14} />
                 {local.windReset}
               </button>
+              <button
+                type="button"
+                className={control + " motion-reduce:hidden"}
+                onClick={() => setPaused(!paused)}
+              >
+                {paused ? local.resume : local.pause}
+              </button>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               <button
@@ -560,7 +568,7 @@ export function ReviewSilkCanvas({
             {announcement}
           </span>
           <div className="relative min-w-0">
-            <div ref={viewport} data-silk-stage="" className="ps-silk-stage">
+            <div ref={viewport} data-silk-stage="" data-paused={paused} className="ps-silk-stage">
               <div
                 ref={drawing}
                 style={{ width: `${zoom}%`, height: `${zoom}%` }}
@@ -576,7 +584,7 @@ export function ReviewSilkCanvas({
                     aria-hidden="true"
                     className="ps-silk-wind"
                     fill="none"
-                    stroke="var(--ink-primary)"
+                    stroke="var(--accent-indigo)"
                     strokeOpacity="0.065"
                     strokeWidth="1"
                   >
@@ -723,7 +731,7 @@ export function ReviewSilkCanvas({
                       >
                         <ReviewIcon
                           name={n.kind === "work" ? "work-feather" : "judge-spool"}
-                          size={26}
+                          size={32}
                           className={
                             active || allSelected
                               ? "text-[var(--accent-vermilion-ink)]"
@@ -848,6 +856,11 @@ export function ReviewSilkCanvas({
         </section>
       ) : (
         <div className="space-y-3">
+          {!foldedAction && !teaRoomReviews.length && (
+            <div className="flex justify-center bg-[var(--bg-sheet)] pt-7">
+              <WindIllustration />
+            </div>
+          )}
           <EmptyState
             message={
               foldedAction

@@ -232,6 +232,7 @@ export function SalonThreadDetailClient({
               <div className="flex flex-wrap items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 <div className="flex flex-wrap items-baseline gap-2.5">
                   <PublicSignature
+                    avatarSize={32}
                     name={item.post.displayName}
                     publicProfile={item.post.publicProfile}
                     nameClassName="text-[var(--ink-primary)] font-medium"
@@ -397,6 +398,7 @@ export function SalonThreadDetailClient({
                                   </span>
                                 ) : null}
                                 <PublicSignature
+                                  avatarSize={32}
                                   name={floor.reply.displayName}
                                   publicProfile={floor.reply.publicProfile}
                                   nameClassName="text-[var(--ink-primary)] font-medium"

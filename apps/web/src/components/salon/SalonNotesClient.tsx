@@ -97,6 +97,7 @@ function NoteStreamCard({
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
             <PublicSignature
+              avatarSize={32}
               name={item.post.displayName}
               publicProfile={item.post.publicProfile}
               nameClassName="text-[var(--ink-primary)] font-semibold"
@@ -226,6 +227,7 @@ function NoteStreamCard({
                     <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                       <span className="flex flex-wrap items-baseline gap-x-1.5">
                         <PublicSignature
+                          avatarSize={32}
                           name={r.reply.displayName}
                           publicProfile={r.reply.publicProfile}
                           nameClassName="text-[var(--ink-primary)]"

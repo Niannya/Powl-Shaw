@@ -2,8 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 
 /**
  * PowlShaw V6 评议脊柱图标（Engraved 1.35px square/miter）。
- * 原样移自 `D:/Downloads/powlshaw_reviews_icons_v2 (1).svg` 的 17 枚 symbol：
- * viewBox、path、stroke-width、fill-opacity 与线帽均保持源稿，不做二次绘制。
+ * 羽毛和线轴是空态插画的小尺寸简化版。
  * 颜色一律 `currentColor`（spool 的纸底用 `--bg-sheet`），由调用处按四态令牌着色。
  */
 export type ReviewIconName =
@@ -34,20 +33,14 @@ const SPRITES: Record<ReviewIconName, Sprite> = {
     body: (
       <>
         <path
-          d="M22.8 5.2C18.2 5.4 13.4 7.7 9.8 11.7c-1.8 2-3.1 4.2-3.9 6.5l1.8-.3c2.4-.5 4.9-1.7 7-3.6l-1.5-.6 2.5-.5c2.2-1.8 4.4-4.5 7.1-8Z"
+          d="M7 19Q6 12 14 7L13 10Q17 5 25 3Q24 9 20 13L17 14L19 14.5Q15 19 7 19Z"
           fill="currentColor"
-          fillOpacity="0.09"
+          fillOpacity=".08"
         />
-        <path d="M22.8 5.2C18.2 5.4 13.4 7.7 9.8 11.7c-1.7 1.9-3 4.1-3.8 6.4" strokeWidth="1.25" />
+        <path d="M3 24Q9 16 15 13T24 4" strokeWidth="1.55" />
         <path
-          d="M22.8 5.2c-.8 3.6-2.9 6.9-5.8 9.2l-2.3.5 1.4.6c-2.2 1.7-4.8 2.8-7.6 3.2"
-          strokeWidth="1.25"
-        />
-        <path d="M4.2 21.8C8.6 17.2 14.5 11.8 21.6 6.2" strokeWidth="1.35" />
-        <path
-          d="M11.6 14.2l-1.4-2.1M14.8 11.4l-1.3-2M17.8 8.8l-1-1.6"
-          strokeWidth="0.9"
-          strokeOpacity="0.55"
+          d="M9 17L11 12M12 15L15 10M16 12L19 8M9 18L14 17M13 15L17 14M17 12L21 10"
+          strokeWidth=".8"
         />
       </>
     ),
@@ -56,15 +49,16 @@ const SPRITES: Record<ReviewIconName, Sprite> = {
     width: 28,
     height: 28,
     body: (
-      <>
+      <g transform="rotate(-9 14 14)">
+        <path d="M6 6L9 9V19L6 22Q14 26 22 22L19 19V9L22 6Z" fill="var(--bg-sheet)" />
+        <ellipse cx="14" cy="6" rx="8" ry="2.4" fill="var(--bg-sheet)" />
+        <ellipse cx="14" cy="6" rx="2" ry=".8" fill="currentColor" stroke="none" />
         <path
-          d="M7.5 6.5h13l-2.2 3.2v8.6l2.2 3.2h-13l2.2-3.2V9.7L7.5 6.5Z"
-          fill="var(--bg-sheet)"
-          strokeWidth="1.35"
+          d="M9 11Q14 13 19 11M9 14Q14 16 19 14M9 17Q14 19 19 17M7 21Q14 23 21 21"
+          strokeWidth="1"
         />
-        <path d="M9.7 11.6h8.6M9.7 14h8.6M9.7 16.4h8.6" strokeWidth="1.05" strokeOpacity="0.55" />
-        <circle cx="14" cy="14" r="1.7" fill="currentColor" stroke="none" />
-      </>
+        <path d="M9 17L19 11" strokeWidth=".9" />
+      </g>
     ),
   },
   reviewed: {

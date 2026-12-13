@@ -225,12 +225,15 @@ export function ReviewCrossMatrix({
                   onMouseLeave={() => setActiveRow(null)}
                   className={isRowActive ? "ps-matrix-row--active" : undefined}
                 >
-                  <th scope="row" className="border-b border-[var(--border-hair)] px-3 py-1.5">
+                  <th
+                    scope="row"
+                    className="border-b border-[var(--border-hair)] px-3 py-1.5 font-normal"
+                  >
                     <button
                       type="button"
                       onClick={() => onSelectWorkSlug(workSlug)}
                       onFocus={() => setActiveRow(row.rowKey)}
-                      className="inline-flex min-h-[36px] min-w-[36px] max-w-[200px] cursor-pointer items-baseline gap-1.5 truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--font-display-serif)] text-[0.9rem] text-[var(--ink-primary)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                      className="inline-flex min-h-[36px] min-w-[36px] max-w-[200px] cursor-pointer items-baseline gap-1.5 truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--font-display-serif)] text-[0.9rem] font-normal text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                     >
                       <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
                         {String(indexLabel).padStart(2, "0")}
