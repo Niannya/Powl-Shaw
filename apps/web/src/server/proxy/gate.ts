@@ -56,6 +56,8 @@ export interface GateInput {
   nowSeconds: number;
 }
 
+const COLLECTION_EDITOR = /^\/salon\/(?:threads|folios)\/new\/?$/;
+
 const FAIL_CLOSED_PREFIXES = [
   "/desk",
   "/inbox",
@@ -72,7 +74,10 @@ function matchesPrefix(pathname: string, prefix: string): boolean {
 }
 
 export function isFailClosedPath(pathname: string): boolean {
-  return FAIL_CLOSED_PREFIXES.some((prefix) => matchesPrefix(pathname, prefix));
+  return (
+    COLLECTION_EDITOR.test(pathname) ||
+    FAIL_CLOSED_PREFIXES.some((prefix) => matchesPrefix(pathname, prefix))
+  );
 }
 
 function segmentsOf(pathname: string): string[] {
@@ -175,6 +180,9 @@ async function gateDesk(
   search: string,
   actor: ProxyActor | null,
 ): Promise<ProxyDecision | null> {
+  if (COLLECTION_EDITOR.test(pathname)) {
+    return actor ? pass(actor, "desk_member") : loginRedirect(pathname, search, false);
+  }
   if (matchesPrefix(pathname, "/inbox") || matchesPrefix(pathname, "/authors/me")) {
     if (!actor) return loginRedirect(pathname, search, false);
     return pass(actor, "inbox_member");

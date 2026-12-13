@@ -1016,6 +1016,11 @@ export async function listClaimableWorks(
   const term = query.trim();
   if (!term || term.length > 200 || !Number.isSafeInteger(offset) || offset < 0) return [];
   const pattern = `%${escapeLike(term)}%`;
+  const editions = ["一", "二", "三", "四", "五", "六", "七", "八", "九", "十"];
+  const alternate = pattern.replace(
+    /第(10|[1-9一二三四五六七八九十])届/g,
+    (_, n: string) => "第" + (editions[Number(n) - 1] ?? String(editions.indexOf(n) + 1)) + "届",
+  );
   const result = await client.execute({
     sql: `SELECT w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.created_at AS created_at,
@@ -1039,13 +1044,13 @@ export async function listClaimableWorks(
                OR EXISTS (
                  SELECT 1 FROM event_submissions es
                    JOIN events e ON e.id = es.event_id
-                  WHERE es.work_id = w.id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' AND e.title LIKE ? ESCAPE '\\'
+                  WHERE es.work_id = w.id AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' AND (e.title LIKE ? ESCAPE '\\' OR e.title LIKE ? ESCAPE '\\')
                )
              )
            GROUP BY w.id
            ORDER BY w.created_at DESC, w.id DESC
            LIMIT ? OFFSET ?`,
-    args: [pattern, pattern, pattern, pattern, CLAIMABLE_WORKS_LIMIT, offset],
+    args: [pattern, pattern, pattern, pattern, alternate, CLAIMABLE_WORKS_LIMIT, offset],
   });
   return result.rows.map((row) => {
     const record: RowRecord = row;

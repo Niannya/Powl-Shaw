@@ -310,6 +310,21 @@ describe("internal signature primitives", () => {
 });
 
 describe("first-byte gate matrix (fixture-driven)", () => {
+  it.each(["/salon/threads/new", "/salon/folios/new"])(
+    "allows only members to use %s before post lookup",
+    async (pathname) => {
+      const input = { client, pathname, nowSeconds: NOW };
+      expect(isFailClosedPath(pathname)).toBe(true);
+      expect(await evaluateGate({ ...input, sessionToken: null })).toMatchObject({
+        kind: "redirect",
+        location: "/login?next=" + encodeURIComponent(pathname),
+      });
+      expect(await evaluateGate({ ...input, sessionToken: TOKENS.member! })).toMatchObject({
+        kind: "pass",
+        privateNoStore: true,
+      });
+    },
+  );
   for (const testCase of fixture.cases) {
     it(testCase.name, async () => {
       const actor = testCase.actor;

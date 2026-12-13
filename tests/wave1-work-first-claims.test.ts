@@ -113,6 +113,9 @@ describe("work-first claims · discovery", () => {
     expect(
       (await listClaimableWorks(db.client, "第十届")).map(({ workSlug }) => workSlug).sort(),
     ).toEqual(["lighthouse", "tide"]);
+    expect(await listClaimableWorks(db.client, "第10届")).toEqual(
+      await listClaimableWorks(db.client, "第十届"),
+    );
     expect(await listClaimableWorks(db.client, "关闭之书")).toEqual([]);
     expect(await listClaimableWorks(db.client, "未揭面之书")).toEqual([]);
   });
