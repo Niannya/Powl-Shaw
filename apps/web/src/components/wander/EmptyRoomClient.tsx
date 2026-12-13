@@ -39,7 +39,7 @@ import {
 } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P3_UI_COPY } from "@/config/site-copy";
 import {
   exportEmptyRoomPostcardPngDataUrl,
   type EmptyRoomExportBlock,
