@@ -191,6 +191,7 @@ export interface CuratorConsoleClientProps {
 }
 
 export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorConsoleClientProps>) {
+  const catalog = useSiteCopy();
   const [filter, setFilter] = useState<Filter>(detail?.event.takenDownAt ? "deleted" : "all");
   const [search, setSearch] = useState("");
   const events = dashboard.events.filter((event) => {
@@ -252,7 +253,7 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
                 </span>
               </Link>
             ))}
-            {!events.length ? <p>{c.empty}</p> : null}
+            {!events.length ? <p>{catalog.empty.curatorEvents}</p> : null}
           </div>
         </aside>
         <EventEditor key={detail?.event.id ?? "new"} dashboard={dashboard} detail={detail} />

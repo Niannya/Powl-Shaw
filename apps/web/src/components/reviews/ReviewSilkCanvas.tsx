@@ -786,7 +786,7 @@ export function ReviewSilkCanvas({
                   className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-[max(12px,env(safe-area-inset-bottom))] focus-visible:outline-[var(--accent-vermilion-ink)]"
                 >
                   {chosen.length === 0 ? (
-                    <p>{copy.empty}</p>
+                    <p>{siteCopy.empty.silkSelection}</p>
                   ) : (
                     chosen.map((edge, index) => (
                       <article

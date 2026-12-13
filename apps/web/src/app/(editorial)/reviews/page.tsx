@@ -225,7 +225,7 @@ export default async function ReviewsOverviewPage() {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--border-hair)] py-5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
-            <span className="mr-auto">{labels.pastEmpty}</span>
+            <span className="mr-auto">{siteCopy.empty.reviewsPast}</span>
             <Link className="ps-tap-44 inline-flex items-center" href="/powlshaw">
               {siteCopy.pages.powlshaw.title} ↗
             </Link>

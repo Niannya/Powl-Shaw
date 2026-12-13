@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArictiaButton, EmptyState, Icon } from "@/components/primitives";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
 import { getDatabase } from "@/server/db";
 import {
@@ -60,6 +61,7 @@ function targetHref(item: BookshelfItem): string {
 export default async function DeskBookshelfPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<{ filter?: string | string[] }> }>) {
+  const siteCopy = await getResolvedSiteCopyCached();
   const query = await searchParams;
   const filter = parseFilter(query.filter);
   const actor = await requireDeskActor("/desk/bookshelf");
@@ -115,13 +117,13 @@ export default async function DeskBookshelfPage({
 
       {view.items.length === 0 ? (
         <EmptyState
-          message={COPY.empty}
+          message={siteCopy.empty.bookshelf}
           showWatermark={false}
           action={<ArictiaButton href="/reading">{COPY.emptyAction}</ArictiaButton>}
         />
       ) : items.length === 0 ? (
         <EmptyState
-          message={COPY.emptyFiltered}
+          message={siteCopy.empty.bookshelfFiltered}
           showWatermark={false}
           action={<ArictiaButton href="/desk/bookshelf">{COPY.emptyFilteredAction}</ArictiaButton>}
         />

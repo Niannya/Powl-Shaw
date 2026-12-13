@@ -600,6 +600,24 @@ export interface SiteCopyCatalog {
     };
   };
   readonly empty: {
+    readonly binderyNoEligible: string;
+    readonly inviteListEmpty: string;
+    readonly usersEmpty: string;
+    readonly worksEmpty: string;
+    readonly claimsHistoryEmpty: string;
+    readonly essayHighlightsEmpty: string;
+    readonly sidenotesEmpty: string;
+    readonly revisionsEmpty: string;
+    readonly penNamesEmpty: string;
+    readonly manageEmptyPending: string;
+    readonly manageEmptyHeld: string;
+    readonly manageEmptyPublic: string;
+    readonly notesCountEmpty: string;
+    readonly silkSelection: string;
+    readonly curatorEvents: string;
+    readonly reviewsPast: string;
+    readonly bookshelfFiltered: string;
+    readonly bookshelf: string;
     readonly authorProfilePreparing: string;
     readonly authorWorks: string;
     readonly authorReviews: string;
@@ -1274,6 +1292,24 @@ const SITE_COPY_KEY_SHAPE = {
     },
   },
   empty: {
+    binderyNoEligible: true,
+    inviteListEmpty: true,
+    usersEmpty: true,
+    worksEmpty: true,
+    claimsHistoryEmpty: true,
+    essayHighlightsEmpty: true,
+    sidenotesEmpty: true,
+    revisionsEmpty: true,
+    penNamesEmpty: true,
+    manageEmptyPending: true,
+    manageEmptyHeld: true,
+    manageEmptyPublic: true,
+    notesCountEmpty: true,
+    silkSelection: true,
+    curatorEvents: true,
+    reviewsPast: true,
+    bookshelfFiltered: true,
+    bookshelf: true,
     authorProfilePreparing: true,
     authorWorks: true,
     authorReviews: true,

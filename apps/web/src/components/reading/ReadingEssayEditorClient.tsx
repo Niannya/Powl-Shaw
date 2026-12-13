@@ -381,7 +381,7 @@ export function ReadingEssayEditorClient({
       ) : null}
 
       {myHighlights.length === 0 ? (
-        <EmptyState message={p5.essayHighlightsEmpty} showWatermark={false} />
+        <EmptyState message={catalog.empty.essayHighlightsEmpty} showWatermark={false} />
       ) : filteredHighlights.length === 0 ? (
         <EmptyState
           message={catalog.empty.searchFiltered}

@@ -64,7 +64,7 @@ export function BinderyDock() {
     try {
       const bundle = await fetchAnthologyBundleAction(basket.slugs);
       if (bundle.works.length === 0) {
-        setNotice({ variant: "error", text: p3.binderyNoEligible });
+        setNotice({ variant: "error", text: catalog.empty.binderyNoEligible });
         return;
       }
       const blob = await buildAnthologyEpubBlob(bundle, p6.binderyCoverTitle);

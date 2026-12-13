@@ -569,7 +569,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
 
             {authorsMeta.length === 0 ? (
               <p className="m-0 mt-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-                {P2_UI_COPY.desk.penNamesEmpty}
+                {catalog.empty.penNamesEmpty}
               </p>
             ) : (
               <ul className="m-0 mt-3 flex list-none flex-col gap-3 p-0">

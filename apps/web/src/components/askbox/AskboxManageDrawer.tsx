@@ -359,10 +359,10 @@ export function AskboxManageDrawer({
 
   const emptyMessage =
     activeTab === "pending_private"
-      ? askCopy.manageEmptyPending
+      ? catalog.empty.manageEmptyPending
       : activeTab === "answered_held"
-        ? askCopy.manageEmptyHeld
-        : askCopy.manageEmptyPublic;
+        ? catalog.empty.manageEmptyHeld
+        : catalog.empty.manageEmptyPublic;
 
   return (
     <PaperDrawer open={open} onClose={handleClose} title={askCopy.manageDrawerTitle} side="right">

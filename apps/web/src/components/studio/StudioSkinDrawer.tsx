@@ -521,7 +521,7 @@ export function StudioSkinDrawer({
 
               {sidenotes.length === 0 ? (
                 <p className="m-0 border border-dashed border-[var(--border-control)] p-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {studioCopy.sidenotesEmpty}
+                  {catalog.empty.sidenotesEmpty}
                 </p>
               ) : (
                 <div className="flex flex-col gap-3">
@@ -635,7 +635,7 @@ export function StudioSkinDrawer({
         {activeTab === "revisions" ? (
           <div className="flex flex-col gap-4">
             {scopedRevisions.length === 0 ? (
-              <EmptyState message={studioCopy.revisionsEmpty} showWatermark={false} />
+              <EmptyState message={catalog.empty.revisionsEmpty} showWatermark={false} />
             ) : (
               <>
                 <div className="flex flex-col gap-1.5">

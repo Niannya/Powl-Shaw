@@ -270,7 +270,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
 
           {works.length === 0 ? (
             <EmptyState
-              message={P2_UI_COPY.desk.worksEmpty}
+              message={catalog.empty.worksEmpty}
               action={
                 <ArictiaButton href="/desk/editor">
                   {P2_UI_COPY.desk.worksEmptyAction}
@@ -633,7 +633,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
 
           {claims.length === 0 ? (
             <p className="m-0 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-3 py-2.5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-muted)]">
-              {P2_UI_COPY.desk.claimsHistoryEmpty}
+              {catalog.empty.claimsHistoryEmpty}
             </p>
           ) : (
             <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0">

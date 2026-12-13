@@ -392,7 +392,7 @@ export function SalonNotesClient({
             </p>
             {view.monthlyCounts.length === 0 ? (
               <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] text-[var(--ink-muted)]">
-                {p6.notesCountEmpty}
+                {catalog.empty.notesCountEmpty}
               </p>
             ) : (
               <ol className="m-0 list-none space-y-1 border-l border-[var(--border-hair)] pl-3">

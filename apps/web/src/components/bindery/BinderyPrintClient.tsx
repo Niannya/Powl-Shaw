@@ -386,7 +386,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
         </p>
       ) : !bundle || bundle.works.length === 0 ? (
         <div className="mx-auto max-w-[148mm]">
-          <EmptyState message={p3.binderyNoEligible} />
+          <EmptyState message={catalog.empty.binderyNoEligible} />
         </div>
       ) : (
         <>

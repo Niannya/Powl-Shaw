@@ -611,7 +611,7 @@ export function ClaimsFormClient({
           </div>
 
           {claims.length === 0 ? (
-            <EmptyState message={P2_UI_COPY.desk.claimsHistoryEmpty} showWatermark={false} />
+            <EmptyState message={catalog.empty.claimsHistoryEmpty} showWatermark={false} />
           ) : (
             <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0">
               {claims.map((claim) => {

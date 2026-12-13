@@ -688,7 +688,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
             <div className="mt-4">
               {invites.length === 0 ? (
-                <EmptyState message={P2_UI_COPY.admin.inviteListEmpty} />
+                <EmptyState message={catalog.empty.inviteListEmpty} />
               ) : (
                 <div className="overflow-x-auto">
                   <table className="w-full border-collapse text-left">
@@ -911,7 +911,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
             <div className="mt-4">
               {filteredUsers.length === 0 ? (
-                <EmptyState message={P2_UI_COPY.admin.usersEmpty} />
+                <EmptyState message={catalog.empty.usersEmpty} />
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {filteredUsers.map((user) => {
@@ -1102,7 +1102,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
             <div className="mt-4">
               {filteredWorks.length === 0 ? (
-                <EmptyState message={P2_UI_COPY.desk.worksEmpty} />
+                <EmptyState message={catalog.empty.worksEmpty} />
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {filteredWorks.map((work) => {

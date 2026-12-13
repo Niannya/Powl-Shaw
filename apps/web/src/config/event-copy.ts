@@ -18,7 +18,6 @@ export const EVENT_COPY = {
   filters: { all: "全部", live: "进行中", archived: "已归档", deleted: "已删除" },
   list: "活动列表",
   search: "按标题或地址筛选",
-  empty: "暂无符合条件的活动。",
   stageLabels: { prep: "筹备", writing: "写作", review: "评议", talk: "创作谈", archived: "归档" },
   saved: "已保存",
   retry: "重新载入",
