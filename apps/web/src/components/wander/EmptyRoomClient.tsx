@@ -324,6 +324,7 @@ export function EmptyRoomClient({
   const [exportingPng, setExportingPng] = useState<boolean>(false);
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null);
 
+  const trayRef = useRef<HTMLUListElement | null>(null);
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const shuffleBagRef = useRef<string[]>([]);
   const longPressTimerRef = useRef<number | null>(null);
@@ -550,6 +551,7 @@ export function EmptyRoomClient({
       // Ignore storage quota issues
     }
 
+    trayRef.current?.scrollTo(0, 0);
     setTray((prev) => [picked, ...prev].slice(0, 18));
   }, [
     blocks,
@@ -561,7 +563,7 @@ export function EmptyRoomClient({
     tray,
   ]);
 
-  // Place fragment from bottom `碎纸袋` into the 4:3 room (stripping attribution inside room)
+  // Place fragment from `碎纸袋` into the 4:3 room (stripping attribution inside room)
   const handlePlaceFragment = useCallback(
     (fragment: WanderFragmentDto) => {
       if (blocks.length >= EMPTY_ROOM_MAX_BLOCKS) {
@@ -574,7 +576,7 @@ export function EmptyRoomClient({
       const idx = blocks.length;
       const col = idx % 3;
       const row = Math.floor(idx / 3) % 3;
-      const x = clamp(240 + col * 260 + ((idx * 37) % 44) - 22, 180, 820);
+      const x = clamp(270 + col * 230 + ((idx * 37) % 44) - 22, 180, 820);
       const y = clamp(230 + row * 145 + ((idx * 29) % 32) - 16, 200, 560);
 
       const nextBlock: RoomCanvasBlock = {
@@ -961,6 +963,7 @@ export function EmptyRoomClient({
     setLinkingFromId(null);
 
     if (event.pointerType === "touch") {
+      setSelectedIds([]);
       const pos = clientToLogical(event.clientX, event.clientY);
       longPressTimerRef.current = window.setTimeout(() => {
         longPressTimerRef.current = null;
@@ -1083,21 +1086,33 @@ export function EmptyRoomClient({
 
   // Shared Four-Axis Specimen Controls (rendered inline on `>= 1024px` and as fixed bottom drawer on `< 1024px`)
   const renderInspectorControls = (block: RoomCanvasBlock) => (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5">
-      {/* Coordinates readout */}
-      <span
-        lang="en"
-        className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums"
-      >
-        {formatSiteCopy(p3.coordTemplate, {
-          x: String(Math.round((block.x / LOGICAL_W) * 100)).padStart(2, "0"),
-          y: String(Math.round((block.y / LOGICAL_H) * 100)).padStart(2, "0"),
-          rot: block.rotation,
-        })}
-      </span>
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between">
+        <span
+          lang="en"
+          className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums"
+        >
+          {formatSiteCopy(p3.coordTemplate, {
+            x: String(Math.round((block.x / LOGICAL_W) * 100)).padStart(2, "0"),
+            y: String(Math.round((block.y / LOGICAL_H) * 100)).padStart(2, "0"),
+            rot: block.rotation,
+          })}
+        </span>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <span aria-hidden="true" className="hidden h-6 w-px bg-[var(--border-hair)] sm:block" />
+        <button
+          type="button"
+          aria-label={p3.closeInspector}
+          title={p3.closeInspector}
+          className="ps-icon-action h-9 w-9 [@media(pointer:coarse)]:h-11 [@media(pointer:coarse)]:w-11"
+          onClick={() => {
+            setSelectedIds([]);
+            setLinkingFromId(null);
+          }}
+        >
+          <Icon name="x" size={15} />
+        </button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-y-1.5">
         {/* Axis 1: Material (Icon-only, zero visible text labels) */}
         <div
           role="group"
@@ -1114,7 +1129,7 @@ export function EmptyRoomClient({
                 title={opt.aria}
                 aria-pressed={active}
                 onClick={() => patchPrimaryBlock((b) => ({ ...b, material: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] max-sm:h-[44px] max-sm:w-[44px] ${
+                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
                   active
                     ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                     : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
@@ -1125,8 +1140,6 @@ export function EmptyRoomClient({
             );
           })}
         </div>
-
-        <span aria-hidden="true" className="hidden h-6 w-px bg-[var(--border-hair)] sm:block" />
 
         {/* Axis 2: Text Scale (Icon-only, zero visible text labels) */}
         <div
@@ -1144,7 +1157,7 @@ export function EmptyRoomClient({
                 title={opt.aria}
                 aria-pressed={active}
                 onClick={() => patchPrimaryBlock((b) => ({ ...b, scale: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] max-sm:h-[44px] max-sm:w-[44px] ${
+                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
                   active
                     ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                     : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
@@ -1155,8 +1168,6 @@ export function EmptyRoomClient({
             );
           })}
         </div>
-
-        <span aria-hidden="true" className="hidden h-6 w-px bg-[var(--border-hair)] sm:block" />
 
         {/* Axis 3: Ink Depth (Icon-only, zero visible text labels) */}
         <div
@@ -1174,7 +1185,7 @@ export function EmptyRoomClient({
                 title={opt.aria}
                 aria-pressed={active}
                 onClick={() => patchPrimaryBlock((b) => ({ ...b, ink: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] max-sm:h-[44px] max-sm:w-[44px] ${
+                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
                   active
                     ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                     : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
@@ -1186,15 +1197,13 @@ export function EmptyRoomClient({
           })}
         </div>
 
-        <span aria-hidden="true" className="hidden h-6 w-px bg-[var(--border-hair)] sm:block" />
-
         {/* Axis 4: Orientation, Rotation Slider, 复位, 固定, 连线, 移出 */}
-        <div className="inline-flex flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+        <div className="mt-1 flex w-full flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
           <button
             type="button"
             aria-pressed={block.orientation === "horizontal"}
             onClick={() => patchPrimaryBlock((b) => ({ ...b, orientation: "horizontal" }))}
-            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors max-sm:min-h-[44px] ${
+            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
               block.orientation === "horizontal"
                 ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                 : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -1213,7 +1222,7 @@ export function EmptyRoomClient({
                 y: clamp(b.y, 260, 500),
               }))
             }
-            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors max-sm:min-h-[44px] ${
+            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
               block.orientation === "vertical"
                 ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
                 : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
@@ -1232,13 +1241,13 @@ export function EmptyRoomClient({
             onChange={(e) =>
               patchPrimaryBlock((b) => ({ ...b, rotation: Number(e.target.value) || 0 }))
             }
-            className="h-6 w-24 accent-[var(--zone-wander-ink)] sm:w-28"
+            className="h-7 min-w-14 flex-1 accent-[var(--zone-wander-ink)] [@media(pointer:coarse)]:h-11"
           />
 
           <button
             type="button"
             onClick={() => patchPrimaryBlock((b) => ({ ...b, rotation: 0 }))}
-            className="min-h-[34px] cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] max-sm:min-h-[44px]"
+            className="min-h-[34px] cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
           >
             {wanderCopy.axisRotateReset}
           </button>
@@ -1285,16 +1294,12 @@ export function EmptyRoomClient({
   );
 
   return (
-    <div data-zone="wander" className="flex flex-col gap-6 pb-20 lg:pb-6">
+    <div data-zone="wander" className="flex flex-col gap-4 pb-20 lg:pb-6">
       <RouteHeadingFocus targetId="wander-page-heading" />
 
       <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: wanderCopy.title }]} />
 
-      {/* Header: Eyebrow + Title (Zero lead paragraph per user Q6) */}
-      <header className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-4">
-        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
-          {wanderCopy.eyebrow}
-        </p>
+      <header className="flex flex-wrap items-baseline gap-x-5 gap-y-1 border-b border-[var(--border-hair)] pb-3">
         <h1
           id="wander-page-heading"
           tabIndex={-1}
@@ -1302,144 +1307,396 @@ export function EmptyRoomClient({
         >
           {wanderCopy.title}
         </h1>
+        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
+          {wanderCopy.eyebrow}
+        </p>
       </header>
 
-      {/* Top Toolbar: Single primary `ArictiaButton` (`抽取`) + framed secondary room actions + Pool Filter + Icon Tools + Exports */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-3.5">
-          <ArictiaButton tone="zone" leadingGlyph="✥" onClick={handleDraw}>
-            {wanderCopy.drawAction}
-          </ArictiaButton>
-
-          <button
-            type="button"
-            onClick={handleArrangeRoom}
-            className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-            data-tone="wander"
-          >
-            {wanderCopy.arrangeRoomAction}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleShuffleRoom}
-            className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-            data-tone="wander"
-          >
-            {wanderCopy.shuffleRoomAction}
-          </button>
-
-          {/* Lightweight Pool Filter (`全站随机 / 作品摘句 / 评议金句`) */}
-          <div
-            role="group"
-            aria-label={wanderCopy.drawAction}
-            className="flex flex-wrap items-center gap-x-4 gap-y-1"
-          >
-            {EMPTY_ROOM_DRAW_POOLS.map((poolKey) => (
-              <button
-                key={poolKey}
-                type="button"
-                aria-pressed={poolFilter === poolKey}
-                onClick={() => setPoolFilter(poolKey)}
-                className="ps-spine-action ps-spine-action--compact cursor-pointer border-0 bg-transparent px-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium"
-              >
-                <span>{poolLabels[poolKey]}</span>
-              </button>
-            ))}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
+        <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 lg:contents">
+          <div className="lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
+            <ArictiaButton tone="zone" leadingGlyph="✥" onClick={handleDraw}>
+              {wanderCopy.drawAction}
+            </ArictiaButton>
           </div>
+          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:items-center lg:gap-3.5">
+            <button
+              type="button"
+              onClick={handleArrangeRoom}
+              className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+              data-tone="wander"
+            >
+              {wanderCopy.arrangeRoomAction}
+            </button>
 
-          {/* Icon-only Handwritten Note & Grid/Crop Marks Toggle (per user Q7) */}
-          <div className="inline-flex items-center gap-1 border-l border-[var(--border-hair)] pl-2.5">
             <button
               type="button"
-              aria-label={p3.addNoteIconAria}
-              title={p3.addNoteIconAria}
-              onClick={() => openAddNoteDialog()}
-              className="ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px]"
+              onClick={handleShuffleRoom}
+              className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+              data-tone="wander"
             >
-              <Icon name="pen-line" size={16} />
+              {wanderCopy.shuffleRoomAction}
             </button>
-            <button
-              type="button"
-              aria-label={p3.gridToggleIconAria}
-              title={p3.gridToggleIconAria}
-              aria-pressed={showGrid}
-              onClick={() => setShowGrid((prev) => !prev)}
-              className={`ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
-                showGrid ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"
-              }`}
-            >
-              <Icon name="grid-3x3" size={16} />
-            </button>
-            <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hair)]" />
-            <button
-              type="button"
-              aria-label="缩小画布"
-              title="缩小画布"
-              disabled={canvasZoom <= 0.6}
-              onClick={() => adjustZoom(-0.15)}
-              className={zoomButtonClassName}
-            >
-              −
-            </button>
-            <button
-              type="button"
-              aria-label={`当前缩放 ${Math.round(canvasZoom * 100)}%，点击重置为 100%`}
-              title="重置为 100%"
-              onClick={() => setCanvasZoom(1)}
-              className={zoomButtonClassName}
-            >
-              {Math.round(canvasZoom * 100)}%
-            </button>
-            <button
-              type="button"
-              aria-label="放大画布"
-              title="放大画布"
-              disabled={canvasZoom >= 1.8}
-              onClick={() => adjustZoom(0.15)}
-              className={zoomButtonClassName}
-            >
-              +
-            </button>
+            <div className="inline-flex items-center gap-1 lg:ml-auto">
+              <button
+                type="button"
+                aria-label={p3.addNoteIconAria}
+                title={p3.addNoteIconAria}
+                onClick={() => openAddNoteDialog()}
+                className="ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px]"
+              >
+                <Icon name="pen-line" size={16} />
+              </button>
+              <button
+                type="button"
+                aria-label={p3.gridToggleIconAria}
+                title={p3.gridToggleIconAria}
+                aria-pressed={showGrid}
+                onClick={() => setShowGrid((prev) => !prev)}
+                className={`ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
+                  showGrid ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"
+                }`}
+              >
+                <Icon name="grid-3x3" size={16} />
+              </button>
+              <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hair)]" />
+              <button
+                type="button"
+                aria-label="缩小画布"
+                title="缩小画布"
+                disabled={canvasZoom <= 0.6}
+                onClick={() => adjustZoom(-0.15)}
+                className={zoomButtonClassName}
+              >
+                −
+              </button>
+              <button
+                type="button"
+                aria-label={`当前缩放 ${Math.round(canvasZoom * 100)}%，点击重置为 100%`}
+                title="重置为 100%"
+                onClick={() => setCanvasZoom(1)}
+                className={zoomButtonClassName}
+              >
+                {Math.round(canvasZoom * 100)}%
+              </button>
+              <button
+                type="button"
+                aria-label="放大画布"
+                title="放大画布"
+                disabled={canvasZoom >= 1.8}
+                onClick={() => adjustZoom(0.15)}
+                className={zoomButtonClassName}
+              >
+                +
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Export & Share Actions */}
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-          <button
-            type="button"
-            data-tone="wander"
-            className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
-            disabled={exportingPng}
-            onClick={() => void handleExportPng()}
+        <section
+          aria-labelledby="wander-tray-heading"
+          className="flex min-w-0 flex-col border-y border-[var(--border-hair)] lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:border-t-0"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-x-2 lg:block">
+            <h2
+              id="wander-tray-heading"
+              className="m-0 flex min-h-11 items-center gap-2 font-[family-name:var(--font-display-serif)] text-[1.04rem] font-normal tracking-[0.1em] text-[var(--ink-primary)] lg:pr-32 lg:text-[1.18rem]"
+            >
+              {wanderCopy.trayHeading}
+              <span
+                aria-live="polite"
+                className="font-[family-name:var(--font-mono)] text-[12px] tracking-normal text-[var(--ink-muted)] tabular-nums"
+              >
+                {tray.length}
+              </span>
+            </h2>
+            <div
+              role="group"
+              aria-label={wanderCopy.drawAction}
+              className="flex flex-wrap items-center gap-x-4 gap-y-1"
+            >
+              {EMPTY_ROOM_DRAW_POOLS.map((poolKey) => (
+                <button
+                  key={poolKey}
+                  type="button"
+                  aria-pressed={poolFilter === poolKey}
+                  onClick={() => setPoolFilter(poolKey)}
+                  className="ps-spine-action ps-spine-action--compact cursor-pointer border-0 bg-transparent px-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium"
+                >
+                  <span>{poolLabels[poolKey]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {primaryBlock && (
+            <div className="fixed inset-x-0 bottom-0 z-[95] max-h-[44dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:static lg:z-auto lg:mt-3 lg:max-h-none lg:shrink-0 lg:border-b lg:border-[var(--border-hair)] lg:px-1 lg:pb-3">
+              {renderInspectorControls(primaryBlock)}
+            </div>
+          )}
+
+          {tray.length === 0 ? (
+            <p className="m-0 border-t border-dashed border-[var(--border-hair)] py-3 font-[family-name:var(--font-ui)] text-[13px] leading-6 font-medium text-[var(--ink-secondary)] lg:mt-3 lg:py-5">
+              {p3.trayHint}
+            </p>
+          ) : (
+            <ul
+              ref={trayRef}
+              className="m-0 flex max-h-44 snap-x list-none gap-4 overflow-auto overscroll-x-contain border-t border-dashed border-[var(--border-hair)] p-0 [overflow-anchor:none] lg:mt-3 lg:h-0 lg:max-h-none lg:flex-1 lg:snap-none lg:flex-col lg:gap-0 lg:divide-y lg:divide-[var(--border-hair)]"
+            >
+              {tray.map((frag) => (
+                <li
+                  key={frag.fragmentId}
+                  className="flex w-[90%] shrink-0 snap-start self-start flex-col justify-between gap-1 border-r border-[var(--border-hair)] py-2 pr-3 last:border-r-0 sm:w-[46%] lg:w-full lg:gap-2 lg:border-r-0 lg:py-4"
+                >
+                  <p className="m-0 font-[family-name:var(--font-marginalia)] text-[1rem] leading-[1.75] text-[var(--ink-primary)] [overflow-wrap:anywhere]">
+                    {frag.text}
+                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-x-3">
+                    <span className="truncate font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      {frag.sourceAuthorLabel
+                        ? `《${frag.sourceTitle}》 · ${frag.sourceAuthorLabel}`
+                        : `《${frag.sourceTitle}》`}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() => handlePlaceFragment(frag)}
+                        className="min-h-[34px] cursor-pointer border border-[var(--zone-wander-ink)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-wander-ink)] transition-colors hover:bg-[var(--zone-wander-ink)] hover:text-[var(--bg-sheet)] [@media(pointer:coarse)]:min-h-[44px]"
+                      >
+                        {wanderCopy.sendToRoomAction}
+                      </button>
+                      <Link
+                        href={frag.sourceHref}
+                        className="inline-flex min-h-[34px] min-w-11 items-center justify-center font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)] underline decoration-[var(--border-control)] underline-offset-[0.22em] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                      >
+                        {wanderCopy.openOriginalWork}
+                      </Link>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+          <div
+            onWheel={(e) => {
+              if (e.ctrlKey || e.metaKey) {
+                e.preventDefault();
+                adjustZoom(e.deltaY < 0 ? 0.1 : -0.1);
+              }
+            }}
+            className="aspect-[4/3] w-full overflow-auto bg-[var(--bg-page)]"
           >
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="download" size={14} />
-              {wanderCopy.exportPostcardAction}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-tone="wander"
-            className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
-            onClick={handleExportCanvas}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="file-code-2" size={14} />
-              {wanderCopy.exportCanvasAction}
-            </span>
-          </button>
-          <button
-            type="button"
-            data-tone="wander"
-            className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
-            onClick={() => void handleCopyShareLink()}
-          >
-            <span className="inline-flex items-center gap-1.5">
-              <Icon name="share-2" size={14} />
-              {wanderCopy.copyShareLinkAction}
-            </span>
-          </button>
+            <div
+              ref={canvasRef}
+              data-wander-canvas="true"
+              onPointerDown={handleCanvasPointerDown}
+              onPointerMove={handleCanvasPointerMove}
+              onPointerUp={handleCanvasPointerUp}
+              onPointerCancel={handleCanvasPointerUp}
+              onDoubleClick={(e) => {
+                if (e.target !== e.currentTarget) return;
+                openAddNoteDialog(clientToLogical(e.clientX, e.clientY));
+              }}
+              className="relative mx-auto aspect-[4/3] overflow-hidden [container-type:size] border border-[var(--border-hair)] bg-[var(--bg-sheet)] select-none"
+              style={{
+                width: `${Math.round(canvasZoom * 100)}%`,
+                ...(showGrid
+                  ? {
+                      backgroundImage:
+                        "radial-gradient(circle, color-mix(in oklab, var(--zone-wander-ink) 18%, transparent) 1px, transparent 1px)",
+                      backgroundSize: "28px 28px",
+                    }
+                  : {}),
+              }}
+            >
+              {/* Four-corner crop marks (`⌜ ⌝ ⌞ ⌟`) */}
+              {showGrid ? (
+                <div aria-hidden="true" className="pointer-events-none absolute inset-2.5">
+                  <span className="absolute top-0 left-0 h-3 w-3 border-t border-l border-[var(--zone-wander-ink)] opacity-55" />
+                  <span className="absolute top-0 right-0 h-3 w-3 border-t border-r border-[var(--zone-wander-ink)] opacity-55" />
+                  <span className="absolute bottom-0 left-0 h-3 w-3 border-b border-l border-[var(--zone-wander-ink)] opacity-55" />
+                  <span className="absolute right-0 bottom-0 h-3 w-3 border-r border-b border-[var(--zone-wander-ink)] opacity-55" />
+                </div>
+              ) : null}
+
+              {/* Crimson Silk Links SVG Layer */}
+              {links.length > 0 ? (
+                <svg
+                  aria-hidden="true"
+                  viewBox={`0 0 ${LOGICAL_W} ${LOGICAL_H}`}
+                  preserveAspectRatio="none"
+                  className="pointer-events-none absolute inset-0 h-full w-full"
+                >
+                  {links.map(([fromId, toId]) => {
+                    const a = blocks.find((b) => b.id === fromId);
+                    const b = blocks.find((item) => item.id === toId);
+                    if (!a || !b) return null;
+                    const mx = (a.x + b.x) / 2;
+                    const my = (a.y + b.y) / 2 + 28;
+                    return (
+                      <path
+                        key={`${fromId}-${toId}`}
+                        d={`M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`}
+                        fill="none"
+                        stroke="var(--accent-vermilion)"
+                        strokeWidth="1.4"
+                        strokeDasharray="5 5"
+                        opacity="0.72"
+                      />
+                    );
+                  })}
+                </svg>
+              ) : null}
+
+              {/* Desktop Marquee Multi-Select Rectangle */}
+              {marquee ? (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute z-[30] border border-dashed border-[var(--zone-wander-ink)] bg-[var(--halo-ink)]"
+                  style={{
+                    left: `${(Math.min(marquee.startX, marquee.curX) / LOGICAL_W) * 100}%`,
+                    top: `${(Math.min(marquee.startY, marquee.curY) / LOGICAL_H) * 100}%`,
+                    width: `${(Math.abs(marquee.curX - marquee.startX) / LOGICAL_W) * 100}%`,
+                    height: `${(Math.abs(marquee.curY - marquee.startY) / LOGICAL_H) * 100}%`,
+                  }}
+                />
+              ) : null}
+
+              {/* Quiet typographic empty-canvas cue when blank (`pointer-events-none`, zero attribution) */}
+              {blocks.length === 0 ? (
+                <p className="pointer-events-none absolute inset-0 m-0 flex items-center justify-center px-6 text-center font-[family-name:var(--font-marginalia)] text-[0.95rem] tracking-[0.06em] text-[var(--ink-muted)]">
+                  {P6_UI_COPY.wander.emptyCanvasCue}
+                </p>
+              ) : null}
+
+              {/* Pure-Text Blocks inside the Room (Zero Attribution!) */}
+              {blocks.map((block) => {
+                const isSelected = selectedIds.includes(block.id);
+                const isSingleSelected = primarySelectedId === block.id;
+
+                const materialClass =
+                  block.material === "bare"
+                    ? "bg-transparent border border-transparent px-2 py-1"
+                    : block.material === "sheet"
+                      ? "bg-[var(--bg-sheet)] border border-[var(--border-hair)] px-2 py-1 sm:px-4 sm:py-3 shadow-[0_2px_10px_color-mix(in_oklab,var(--ink-primary)_6%,transparent)]"
+                      : "bg-[var(--bg-sheet)] border border-[var(--zone-wander-ink)] px-2 py-1 sm:px-4 sm:py-3";
+
+                const scaleClass =
+                  block.scale === "note"
+                    ? "font-[family-name:var(--font-marginalia)] text-[clamp(0.8rem,1.25vw,0.95rem)] leading-[1.75]"
+                    : block.scale === "pull"
+                      ? "font-[family-name:var(--font-display-serif)] text-[clamp(1.1rem,2.1vw,1.55rem)] leading-[1.55]"
+                      : "font-[family-name:var(--font-body-serif)] text-[clamp(0.9rem,1.5vw,1.1rem)] leading-[1.75]";
+
+                const inkClass =
+                  block.ink === "muted" ? "text-[var(--ink-muted)]" : "text-[var(--ink-primary)]";
+
+                return (
+                  <div
+                    key={block.id}
+                    data-room-block={block.id}
+                    role="group"
+                    tabIndex={0}
+                    aria-label={block.text}
+                    onPointerDown={(e) => handleBlockPointerDown(e, block)}
+                    onPointerMove={handleBlockPointerMove}
+                    onPointerUp={handleBlockPointerUp}
+                    onKeyDown={(e) => handleBlockKeyDown(e, block)}
+                    onFocus={() => {
+                      if (!selectedIds.includes(block.id)) {
+                        setSelectedIds([block.id]);
+                      }
+                    }}
+                    className={`absolute w-max max-w-[44%] cursor-grab touch-none transition-shadow active:cursor-grabbing ${materialClass} ${scaleClass} ${inkClass} ${
+                      isSelected
+                        ? "z-[20] ring-1 ring-[var(--zone-wander-ink)] ring-offset-2 ring-offset-[var(--bg-sheet)]"
+                        : "z-[10]"
+                    }`}
+                    style={{
+                      left: `${(block.x / LOGICAL_W) * 100}%`,
+                      top: `${(block.y / LOGICAL_H) * 100}%`,
+                      transform: `translate(-50%, -50%) rotate(${block.rotation}deg)`,
+                      writingMode:
+                        block.orientation === "vertical" ? "vertical-rl" : "horizontal-tb",
+                    }}
+                  >
+                    {/* Vermilion Pin Dot when `固定` is active */}
+                    {block.pinned ? (
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-[var(--accent-vermilion)]"
+                      />
+                    ) : null}
+
+                    <span className="block max-h-[56cqh] max-w-[40cqw] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+                      {block.text}
+                    </span>
+
+                    {/* Desktop `pointer: fine` Corner Drag-to-Rotate Micro-Handle (`D75`) */}
+                    {isSingleSelected ? (
+                      <button
+                        type="button"
+                        aria-label={p3.rotationHandleAria}
+                        title={p3.rotationHandleAria}
+                        onPointerDown={(e) => handleRotateHandleDown(e, block)}
+                        onPointerMove={handleRotateHandleMove}
+                        onPointerUp={handleRotateHandleUp}
+                        className="hidden h-5 w-5 cursor-crosshair items-center justify-center border border-[var(--zone-wander-ink)] bg-[var(--bg-sheet)] text-[var(--zone-wander-ink)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:fine)]:absolute [@media(pointer:fine)]:-top-3 [@media(pointer:fine)]:-right-3 [@media(pointer:fine)]:inline-flex"
+                      >
+                        <Icon name="rotate-ccw" size={11} />
+                      </button>
+                    ) : null}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-[var(--border-hair)] pb-2 lg:col-start-1">
+          <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums">
+            {formatSiteCopy(p3.placedCount, { count: blocks.length, limit: EMPTY_ROOM_MAX_BLOCKS })}
+          </span>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <button
+              type="button"
+              data-tone="wander"
+              className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              disabled={exportingPng}
+              onClick={() => void handleExportPng()}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="download" size={14} />
+                {wanderCopy.exportPostcardAction}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-tone="wander"
+              className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              onClick={handleExportCanvas}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="file-code-2" size={14} />
+                {wanderCopy.exportCanvasAction}
+              </span>
+            </button>
+            <button
+              type="button"
+              data-tone="wander"
+              className="ps-sweep-link cursor-pointer border-0 bg-transparent px-0.5 py-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px]"
+              onClick={() => void handleCopyShareLink()}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="share-2" size={14} />
+                {wanderCopy.copyShareLinkAction}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1467,267 +1724,6 @@ export function EmptyRoomClient({
           >
             {wanderCopy.axisRemoveAction}
           </button>
-        </div>
-      ) : null}
-
-      {/* Extracted Works/Scraps Tray (`碎纸袋`) — compact, scannable grid above the canvas */}
-      <section
-        aria-labelledby="wander-tray-heading"
-        className="border-y border-[var(--border-hair)] bg-[var(--bg-panel)] px-3 py-3"
-      >
-        <div className="mb-2 flex items-baseline justify-between gap-4">
-          <h2
-            id="wander-tray-heading"
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] font-normal tracking-[0.1em] text-[var(--ink-primary)]"
-          >
-            {wanderCopy.trayHeading}
-          </h2>
-          <span
-            lang="en"
-            className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums"
-          >
-            {tray.length}
-          </span>
-        </div>
-
-        {tray.length === 0 ? (
-          <p className="m-0 py-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-            {p3.trayEmptyNotice}
-          </p>
-        ) : (
-          <ul className="m-0 grid list-none grid-cols-1 gap-2 p-0 sm:grid-cols-2 lg:grid-cols-4">
-            {tray.map((frag) => (
-              <li
-                key={frag.fragmentId}
-                className="flex flex-col justify-between gap-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-3"
-              >
-                <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.78] text-[var(--ink-primary)]">
-                  {frag.text}
-                </p>
-                <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hair)] pt-2">
-                  <span className="truncate font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                    {frag.sourceAuthorLabel
-                      ? `《${frag.sourceTitle}》 · ${frag.sourceAuthorLabel}`
-                      : `《${frag.sourceTitle}》`}
-                  </span>
-                  <div className="flex shrink-0 items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => handlePlaceFragment(frag)}
-                      className="min-h-[34px] cursor-pointer border border-[var(--zone-wander-ink)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-wander-ink)] transition-colors hover:bg-[var(--zone-wander-ink)] hover:text-[var(--bg-sheet)] max-sm:min-h-[44px]"
-                    >
-                      {wanderCopy.sendToRoomAction}
-                    </button>
-                    <Link
-                      href={frag.sourceHref}
-                      className="inline-flex min-h-[34px] items-center font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)] underline decoration-[var(--border-control)] underline-offset-[0.22em] hover:text-[var(--ink-primary)] max-sm:min-h-[44px]"
-                    >
-                      {wanderCopy.openOriginalWork}
-                    </Link>
-                  </div>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Desktop `>= 1024px` Sticky Four-Axis Specimen Control Bar (Fixed height slot prevents CLS) */}
-      {primaryBlock ? (
-        <div className="hidden border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-2.5 lg:block">
-          {renderInspectorControls(primaryBlock)}
-        </div>
-      ) : null}
-
-      {/* 4:3 Locked Pure-Text White-Cube Canvas (`--bg-sheet`, zero attribution inside, blank when empty) */}
-      <div
-        onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) {
-            e.preventDefault();
-            adjustZoom(e.deltaY < 0 ? 0.1 : -0.1);
-          }
-        }}
-        className="w-full overflow-auto border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-whisper)] p-2"
-      >
-        <div
-          ref={canvasRef}
-          data-wander-canvas="true"
-          onPointerDown={handleCanvasPointerDown}
-          onPointerMove={handleCanvasPointerMove}
-          onPointerUp={handleCanvasPointerUp}
-          onDoubleClick={(e) => {
-            if (e.target !== e.currentTarget) return;
-            openAddNoteDialog(clientToLogical(e.clientX, e.clientY));
-          }}
-          className="relative mx-auto aspect-[4/3] overflow-hidden border border-[var(--border-hair)] bg-[var(--bg-sheet)] select-none"
-          style={{
-            width: `${Math.round(canvasZoom * 100)}%`,
-            ...(showGrid
-              ? {
-                  backgroundImage:
-                    "radial-gradient(circle, color-mix(in oklab, var(--zone-wander-ink) 18%, transparent) 1px, transparent 1px)",
-                  backgroundSize: "28px 28px",
-                }
-              : {}),
-          }}
-        >
-          {/* Four-corner crop marks (`⌜ ⌝ ⌞ ⌟`) */}
-          {showGrid ? (
-            <div aria-hidden="true" className="pointer-events-none absolute inset-2.5">
-              <span className="absolute top-0 left-0 h-3 w-3 border-t border-l border-[var(--zone-wander-ink)] opacity-55" />
-              <span className="absolute top-0 right-0 h-3 w-3 border-t border-r border-[var(--zone-wander-ink)] opacity-55" />
-              <span className="absolute bottom-0 left-0 h-3 w-3 border-b border-l border-[var(--zone-wander-ink)] opacity-55" />
-              <span className="absolute right-0 bottom-0 h-3 w-3 border-r border-b border-[var(--zone-wander-ink)] opacity-55" />
-            </div>
-          ) : null}
-
-          {/* Crimson Silk Links SVG Layer */}
-          {links.length > 0 ? (
-            <svg
-              aria-hidden="true"
-              viewBox={`0 0 ${LOGICAL_W} ${LOGICAL_H}`}
-              preserveAspectRatio="none"
-              className="pointer-events-none absolute inset-0 h-full w-full"
-            >
-              {links.map(([fromId, toId]) => {
-                const a = blocks.find((b) => b.id === fromId);
-                const b = blocks.find((item) => item.id === toId);
-                if (!a || !b) return null;
-                const mx = (a.x + b.x) / 2;
-                const my = (a.y + b.y) / 2 + 28;
-                return (
-                  <path
-                    key={`${fromId}-${toId}`}
-                    d={`M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`}
-                    fill="none"
-                    stroke="var(--accent-vermilion)"
-                    strokeWidth="1.4"
-                    strokeDasharray="5 5"
-                    opacity="0.72"
-                  />
-                );
-              })}
-            </svg>
-          ) : null}
-
-          {/* Desktop Marquee Multi-Select Rectangle */}
-          {marquee ? (
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute z-[30] border border-dashed border-[var(--zone-wander-ink)] bg-[var(--halo-ink)]"
-              style={{
-                left: `${(Math.min(marquee.startX, marquee.curX) / LOGICAL_W) * 100}%`,
-                top: `${(Math.min(marquee.startY, marquee.curY) / LOGICAL_H) * 100}%`,
-                width: `${(Math.abs(marquee.curX - marquee.startX) / LOGICAL_W) * 100}%`,
-                height: `${(Math.abs(marquee.curY - marquee.startY) / LOGICAL_H) * 100}%`,
-              }}
-            />
-          ) : null}
-
-          {/* Quiet typographic empty-canvas cue when blank (`pointer-events-none`, zero attribution) */}
-          {blocks.length === 0 ? (
-            <p className="pointer-events-none absolute inset-0 m-0 flex items-center justify-center px-6 text-center font-[family-name:var(--font-marginalia)] text-[0.95rem] tracking-[0.06em] text-[var(--ink-muted)] opacity-75">
-              {P6_UI_COPY.wander.emptyCanvasCue}
-            </p>
-          ) : null}
-
-          {/* Pure-Text Blocks inside the Room (Zero Attribution!) */}
-          {blocks.map((block) => {
-            const isSelected = selectedIds.includes(block.id);
-            const isSingleSelected = primarySelectedId === block.id;
-
-            const materialClass =
-              block.material === "bare"
-                ? "bg-transparent border border-transparent px-2 py-1"
-                : block.material === "sheet"
-                  ? "bg-[var(--bg-sheet)] border border-[var(--border-hair)] px-4 py-3 shadow-[0_2px_10px_color-mix(in_oklab,var(--ink-primary)_6%,transparent)]"
-                  : "bg-[var(--bg-sheet)] border border-[var(--zone-wander-ink)] px-4 py-3";
-
-            const scaleClass =
-              block.scale === "note"
-                ? "font-[family-name:var(--font-marginalia)] text-[clamp(0.8rem,1.25vw,0.95rem)] leading-[1.75]"
-                : block.scale === "pull"
-                  ? "font-[family-name:var(--font-display-serif)] text-[clamp(1.1rem,2.1vw,1.55rem)] leading-[1.55]"
-                  : "font-[family-name:var(--font-body-serif)] text-[clamp(0.9rem,1.5vw,1.1rem)] leading-[1.75]";
-
-            const inkClass =
-              block.ink === "muted" ? "text-[var(--ink-muted)]" : "text-[var(--ink-primary)]";
-
-            return (
-              <div
-                key={block.id}
-                data-room-block={block.id}
-                role="group"
-                tabIndex={0}
-                aria-label={block.text}
-                onPointerDown={(e) => handleBlockPointerDown(e, block)}
-                onPointerMove={handleBlockPointerMove}
-                onPointerUp={handleBlockPointerUp}
-                onKeyDown={(e) => handleBlockKeyDown(e, block)}
-                onFocus={() => {
-                  if (!selectedIds.includes(block.id)) {
-                    setSelectedIds([block.id]);
-                  }
-                }}
-                className={`absolute max-w-[44%] cursor-grab touch-none transition-shadow active:cursor-grabbing ${materialClass} ${scaleClass} ${inkClass} ${
-                  isSelected
-                    ? "z-[20] ring-1 ring-[var(--zone-wander-ink)] ring-offset-2 ring-offset-[var(--bg-sheet)]"
-                    : "z-[10]"
-                }`}
-                style={{
-                  left: `${(block.x / LOGICAL_W) * 100}%`,
-                  top: `${(block.y / LOGICAL_H) * 100}%`,
-                  transform: `translate(-50%, -50%) rotate(${block.rotation}deg)`,
-                  writingMode: block.orientation === "vertical" ? "vertical-rl" : "horizontal-tb",
-                  maxHeight: block.orientation === "vertical" ? "64%" : undefined,
-                  overflowY: block.orientation === "vertical" ? "auto" : undefined,
-                }}
-              >
-                {/* Vermilion Pin Dot when `固定` is active */}
-                {block.pinned ? (
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute -top-1.5 left-1/2 h-2.5 w-2.5 -translate-x-1/2 rounded-full bg-[var(--accent-vermilion)]"
-                  />
-                ) : null}
-
-                <span className="block whitespace-pre-wrap break-words">{block.text}</span>
-
-                {/* Desktop `pointer: fine` Corner Drag-to-Rotate Micro-Handle (`D75`) */}
-                {isSingleSelected ? (
-                  <button
-                    type="button"
-                    aria-label={p3.rotationHandleAria}
-                    title={p3.rotationHandleAria}
-                    onPointerDown={(e) => handleRotateHandleDown(e, block)}
-                    onPointerMove={handleRotateHandleMove}
-                    onPointerUp={handleRotateHandleUp}
-                    className="hidden h-5 w-5 cursor-crosshair items-center justify-center border border-[var(--zone-wander-ink)] bg-[var(--bg-sheet)] text-[var(--zone-wander-ink)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:fine)]:absolute [@media(pointer:fine)]:-top-3 [@media(pointer:fine)]:-right-3 [@media(pointer:fine)]:inline-flex"
-                  >
-                    <Icon name="rotate-ccw" size={11} />
-                  </button>
-                ) : null}
-              </div>
-            );
-          })}
-
-          {/* Quiet corner block-count indicator (tabular mono) */}
-          <span
-            lang="en"
-            className="pointer-events-none absolute right-3 bottom-2 font-[family-name:var(--font-mono)] text-[11px] tracking-[0.08em] text-[var(--ink-muted)] tabular-nums opacity-75"
-          >
-            {blocks.length}/{EMPTY_ROOM_MAX_BLOCKS}
-          </span>
-        </div>
-      </div>
-
-      {/* Narrow Screen `< 1024px` Fixed Bottom Drawer for Selected Block (`safe-area-inset-bottom` aware) */}
-      {primaryBlock ? (
-        <div
-          className="fixed inset-x-0 bottom-0 z-[90] border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-4 pt-3 shadow-[0_-8px_24px_color-mix(in_oklab,var(--ink-primary)_10%,transparent)] lg:hidden"
-          style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}
-        >
-          {renderInspectorControls(primaryBlock)}
         </div>
       ) : null}
 
