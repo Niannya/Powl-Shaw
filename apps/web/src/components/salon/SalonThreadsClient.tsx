@@ -116,7 +116,7 @@ export function SalonThreadsClient({
             <div className="flex flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium">
               <Link
                 href={buildThreadsHref("activity")}
-                className={`no-underline ${
+                className={`ps-tap-44 inline-flex items-center no-underline ${
                   view.sort === "activity"
                     ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
                     : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
@@ -129,7 +129,7 @@ export function SalonThreadsClient({
               </span>
               <Link
                 href={buildThreadsHref("created")}
-                className={`no-underline ${
+                className={`ps-tap-44 inline-flex items-center no-underline ${
                   view.sort === "created"
                     ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
                     : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
@@ -203,7 +203,7 @@ export function SalonThreadsClient({
 
                       <Link
                         href={`/salon/threads/${encodeURIComponent(item.postRef)}`}
-                        className="mt-2 block font-[family-name:var(--font-display-serif)] text-[1.08rem] leading-[1.42] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
+                        className="ps-tap-44 mt-2 flex items-center font-[family-name:var(--font-display-serif)] text-[1.08rem] leading-[1.42] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
                       >
                         {item.post.title || salonCopy.threadsHeading}
                       </Link>

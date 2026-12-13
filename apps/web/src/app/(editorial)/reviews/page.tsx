@@ -118,13 +118,13 @@ export default async function ReviewsOverviewPage() {
   const hasPast = pastMain.length + pastSpecial.length > 0;
   const sectionClass = "scroll-mt-[calc(var(--shell-total-h)+1.5rem)]";
   const headingClass =
-    "m-0 mb-4 font-[family-name:var(--font-display-serif)] text-[1.18rem] font-normal tracking-[0.06em]";
+    "m-0 mb-3 font-[family-name:var(--font-display-serif)] text-[1.18rem] font-normal tracking-[0.06em]";
 
   return (
-    <div data-zone="core" className="flex w-full flex-col gap-8">
+    <div data-zone="core" className="flex w-full flex-col gap-6">
       <RouteHeadingFocus targetId="reviews-overview-heading" />
       <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: copy.overviewTitle }]} />
-      <header className="flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+      <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
         <div>
           <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--accent-vermilion-ink)]">
             {copy.eyebrow}
@@ -132,7 +132,7 @@ export default async function ReviewsOverviewPage() {
           <h1
             id="reviews-overview-heading"
             tabIndex={-1}
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.7rem,3vw,2.25rem)] font-normal tracking-[0.04em] outline-none"
+            className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.7rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.04em] outline-none"
           >
             {copy.overviewTitle}
           </h1>
@@ -179,11 +179,11 @@ export default async function ReviewsOverviewPage() {
             {current.map((item) => (
               <li
                 key={item.eventSlug}
-                className="min-w-0 border-[var(--border-hair)] not-first:border-t lg:even:border-l lg:even:pl-7 lg:[&:nth-child(2)]:border-t-0 lg:only:col-span-2"
+                className="min-w-0 border-[var(--border-hair)] not-first:border-t lg:even:border-l lg:even:pl-7 lg:[&:nth-child(2)]:border-t-0 lg:last:odd:col-span-2"
               >
                 <Link
                   href={item.href}
-                  className="group flex items-center justify-between gap-4 py-5 text-[var(--ink-primary)] no-underline sm:py-6"
+                  className="group flex items-center justify-between gap-4 py-4 text-[var(--ink-primary)] no-underline sm:py-5"
                 >
                   <span className="flex min-w-0 flex-col gap-2">
                     <span className="flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
