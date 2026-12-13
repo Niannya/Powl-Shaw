@@ -29,6 +29,7 @@ import {
 import { withWriteTransaction } from "@/server/auth/identity";
 import { canManageEvent, canPlanEvents } from "@/server/auth/management";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
+import { rebuildReviewSearchDocument } from "@/server/search/documents";
 import { mergePendingTagsInTransaction } from "@/server/cache/pending-tags";
 import { getDatabase } from "@/server/db";
 import {
@@ -807,7 +808,7 @@ export async function previewEditorialWorkbookImportAction(
     const bytes = new Uint8Array(await file.arrayBuffer());
     const parsed = await parseReviewWorkbook(bytes);
 
-    const [existingRes, tracksRes] = await Promise.all([
+    const [existingRes, tracksRes, withdrawnRes] = await Promise.all([
       staff.client.execute({
         sql: `SELECT r.id, COALESCE(NULLIF(u.profile_nickname,''),r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote, r.version, r.deleted_at
                 FROM reviews r
@@ -819,7 +820,12 @@ export async function previewEditorialWorkbookImportAction(
         sql: "SELECT slug, name FROM event_tracks WHERE event_id = ?",
         args: [eventId],
       }),
+      staff.client.execute({
+        sql: "SELECT r.id FROM reviews r JOIN event_submissions es ON es.id=r.submission_id WHERE r.event_id=? AND es.advancement_status='withdrawn'",
+        args: [eventId],
+      }),
     ]);
+    const withdrawnIds = new Set(withdrawnRes.rows.map((r) => String(r["id"])));
 
     const existingById = new Map<
       string,
@@ -885,8 +891,8 @@ export async function previewEditorialWorkbookImportAction(
       }
 
       const existing = existingById.get(rec.reviewRef);
-      if (existing) {
-        if (existing.deleted) {
+      if (existing || withdrawnIds.has(rec.reviewRef)) {
+        if (!existing || existing.deleted) {
           errorCount += 1;
           previewRows.push({
             rowIndex: idx + 2,
@@ -899,7 +905,7 @@ export async function previewEditorialWorkbookImportAction(
             passVote: rec.passVote,
             version: rec.version,
             status: "conflict",
-            reason: "原评议已被软删除，不可覆盖恢复",
+            reason: existing ? "原评议已被软删除，不可覆盖恢复" : "作品已撤稿，原评议仅供查阅",
             oldBodyMarkdown: "",
             newBodyMarkdown: rec.bodyMarkdown,
           });
@@ -1153,7 +1159,9 @@ export async function commitEditorialWorkbookImportAction(options: {
         if (row.status === "update") {
           const upd = await tx.execute({
             sql: `UPDATE reviews
-                     SET body_markdown = ?,
+                     SET edit_history_json=json_insert(edit_history_json,'$[#]',json_object(
+                         'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
+                         last_editor_id=?, body_markdown = ?,
                          body_html = ?,
                          is_long_review = ?,
                          version = version + 1,
@@ -1161,6 +1169,7 @@ export async function commitEditorialWorkbookImportAction(options: {
                    WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL
                      AND ${workbookReviewInScope("reviews")}`,
             args: [
+              staff.actor.id,
               row.newBodyMarkdown,
               bodyHtml,
               isLong,
@@ -1170,8 +1179,10 @@ export async function commitEditorialWorkbookImportAction(options: {
               row.version,
             ],
           });
-          if (upd.rowsAffected > 0) updated += 1;
-          else skipped += 1;
+          if (upd.rowsAffected > 0) {
+            await rebuildReviewSearchDocument(tx, row.reviewRef, nowIso);
+            updated += 1;
+          } else skipped += 1;
         } else {
           const trackId = trackIdBySlug.get(row.trackSlug);
           if (!trackId) {
@@ -1216,13 +1227,17 @@ export async function commitEditorialWorkbookImportAction(options: {
               nowIso,
             ],
           });
-          if (ins.rowsAffected > 0) created += 1;
-          else skipped += 1;
+          if (ins.rowsAffected > 0) {
+            await rebuildReviewSearchDocument(tx, insertId, nowIso);
+            created += 1;
+          } else skipped += 1;
         }
       }
 
       const tags = [
         cacheTag.event(options.eventSlug),
+        cacheTag.searchFacets(),
+        cacheTag.publicProfiles(),
         cacheTag.eventsIndex(),
         cacheTag.reviews(eventId),
         cacheTag.reviewsIndex(),

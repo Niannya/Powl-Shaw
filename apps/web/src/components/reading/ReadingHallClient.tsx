@@ -100,14 +100,17 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
   const featuredEnrollment = featured ? (enrolledMap[featured.slug] ?? null) : null;
 
   return (
-    <div className="flex flex-col gap-[var(--spacing-2)]">
+    <div className="flex flex-col gap-6">
       <RouteHeadingFocus targetId="reading-hall-heading" />
       <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: readingCopy.title }]} />
       <header className="border-b border-[var(--border-hair)] pb-5">
+        <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--accent-vermilion-ink)]">
+          {p5.hallEyebrow}
+        </p>
         <h1
           id="reading-hall-heading"
           tabIndex={-1}
-          className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.75rem,3vw,2.25rem)] font-normal tracking-[0.04em] text-[var(--ink-primary)]"
+          className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.7rem,3vw,2.25rem)] leading-[1.28] outline-none font-normal tracking-[0.04em] text-[var(--ink-primary)]"
         >
           {readingCopy.title}
         </h1>

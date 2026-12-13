@@ -45,7 +45,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
         <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: salonCopy.title }]} />
 
         <header className="border-b border-[var(--border-hair)] pb-5">
-          <p className="m-0 mb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--zone-accent-ink)]">
+          <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.14em] text-[var(--zone-accent-ink)]">
             {salonCopy.eyebrow}
           </p>
           <h1

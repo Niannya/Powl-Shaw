@@ -266,9 +266,9 @@ export async function loadCuratorDashboardData(actor: SessionActor): Promise<Cur
                      (SELECT COUNT(*) FROM event_submissions es
                        WHERE es.event_id = e.id AND es.advancement_status <> 'withdrawn') AS submission_count,
                      (SELECT COUNT(*) FROM reviews r
-                       WHERE r.event_id = e.id AND r.deleted_at IS NULL) AS review_count,
+                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND (r.submission_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.id=r.submission_id AND es.track_id=r.track_id AND es.event_id=e.id AND es.advancement_status<>'withdrawn'))) AS review_count,
                      (SELECT COUNT(*) FROM reviews r
-                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND r.is_long_review = 1) AS long_review_count
+                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND (r.submission_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.id=r.submission_id AND es.track_id=r.track_id AND es.event_id=e.id AND es.advancement_status<>'withdrawn')) AND r.is_long_review = 1) AS long_review_count
                 FROM events e
                WHERE e.id IN (${placeholders})
                ORDER BY e.created_at DESC, e.sort_order DESC
@@ -369,11 +369,11 @@ export async function loadCuratorEventDetailData(
                  et.name AS track_name, et.track_variant,
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.visibility AS work_visibility, w.version AS work_version,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.deleted_at IS NULL) AS review_count,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.deleted_at IS NULL AND r.is_long_review = 1) AS long_review_count,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.deleted_at IS NULL AND r.pass_vote = 'pass') AS pass_votes,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.deleted_at IS NULL AND r.pass_vote = 'fail') AS fail_votes,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.deleted_at IS NULL AND r.pass_vote = 'abstain') AS abstain_votes
+                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL) AS review_count,
+                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.is_long_review = 1) AS long_review_count,
+                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'pass') AS pass_votes,
+                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'fail') AS fail_votes,
+                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'abstain') AS abstain_votes
             FROM event_submissions es
             JOIN event_tracks et ON et.id = es.track_id
             JOIN works w ON w.id = es.work_id

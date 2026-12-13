@@ -1320,7 +1320,10 @@ export function EmptyRoomClient({
 
       <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: wanderCopy.title }]} />
 
-      <header className="flex flex-wrap items-baseline gap-x-5 gap-y-1 border-b border-[var(--border-hair)] pb-3">
+      <header className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-4">
+        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
+          {wanderCopy.eyebrow}
+        </p>
         <h1
           id="wander-page-heading"
           tabIndex={-1}
@@ -1328,9 +1331,6 @@ export function EmptyRoomClient({
         >
           {wanderCopy.title}
         </h1>
-        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
-          {wanderCopy.eyebrow}
-        </p>
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">

@@ -95,7 +95,11 @@ function buildGraph(groups: readonly ReviewWorkGroupDto[]) {
     for (const review of group.reviews) {
       const ref = review.reviewRef;
       if (edges.has(ref)) continue;
-      const work = node(`work:${slug}`, "work", title);
+      const work = node(
+        `work:${slug}`,
+        "work",
+        group.work.withdrawn ? P4_UI_COPY.reviews.withdrawnLabel + " · " + title : title,
+      );
       const judge = node(
         `reviewer:${resolveDisplayTrailId(review)}`,
         "judge",
@@ -856,7 +860,7 @@ export function ReviewSilkCanvas({
       ) : (
         <div className="space-y-3">
           <EmptyState
-            showWatermark={false}
+            showWatermark={!foldedAction && teaRoomReviews.length === 0}
             message={
               foldedAction
                 ? copy.folded

@@ -449,7 +449,8 @@ export function ReviewBookReader({
 
   const isSelfActiveWork =
     activeWorkSlug !== null && Boolean(viewerState?.mySelfWorkSlugs.includes(activeWorkSlug));
-  const canPostscript = viewerState !== null && (isSelfActiveWork || canPlanEvents);
+  const withdrawn = activeGroup?.work.kind === "work" && activeGroup.work.withdrawn;
+  const canPostscript = !withdrawn && viewerState !== null && (isSelfActiveWork || canPlanEvents);
 
   return (
     <div className="flex flex-col gap-6">
@@ -518,6 +519,11 @@ export function ReviewBookReader({
                           {String(group.work.indexLabel).padStart(2, "0")}
                         </span>
                         <span className="truncate font-[family-name:var(--font-display-serif)] text-[0.92rem]">
+                          {group.work.withdrawn && (
+                            <span className="mr-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                              {P4_UI_COPY.reviews.withdrawnLabel}
+                            </span>
+                          )}
                           {group.work.title}
                         </span>
                       </span>
@@ -583,7 +589,7 @@ export function ReviewBookReader({
         <section className="min-w-0 bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9">
           {!activeGroup || activeGroup.work.kind !== "work" ? (
             teaRoomReviews.length === 0 ? (
-              <EmptyState message={siteCopy.empty.reviewsEventEmpty} showWatermark={false} />
+              <EmptyState message={siteCopy.empty.reviewsEventEmpty} />
             ) : (
               <WorkHoverPreviewScope className="mx-auto flex w-full max-w-[650px] flex-col gap-6">
                 <section>
@@ -634,6 +640,7 @@ export function ReviewBookReader({
                         className="text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
                       >
                         《{activeGroup.work.title}》
+                        {activeGroup.work.withdrawn && P4_UI_COPY.reviews.withdrawnLabel}
                       </Link>
                     </h2>
                   </div>
@@ -688,7 +695,10 @@ export function ReviewBookReader({
               ) : null}
 
               {/* Floating Text-Selection Citation Bar (Member-Only, zero DOM mutation) */}
-              {activeSelection && viewerState?.canWriteReview && activeWorkSlug ? (
+              {!activeGroup.work.withdrawn &&
+              activeSelection &&
+              viewerState?.canWriteReview &&
+              activeWorkSlug ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 border border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-4 py-2.5">
                   <span className="truncate font-[family-name:var(--font-body-serif)] text-[0.86rem] text-[var(--ink-primary)]">
                     「{activeSelection.anchor.quotedExcerpt}」
@@ -739,7 +749,7 @@ export function ReviewBookReader({
 
               {/* Frameless Magazine Review Stream */}
               {activeGroup.reviews.length === 0 ? (
-                <EmptyState message={siteCopy.empty.reviewsEventEmpty} showWatermark={false} />
+                <EmptyState message={siteCopy.empty.reviewsEventEmpty} />
               ) : (
                 <div className="divide-y divide-[var(--border-hair)] bg-[var(--bg-sheet)]">
                   {activeGroup.reviews.map((review) => {
@@ -789,7 +799,11 @@ export function ReviewBookReader({
                             reviewBodyRefs.current[review.reviewRef] = el;
                           }}
                           onMouseUp={() => {
-                            if (!viewerState?.canWriteReview) return;
+                            if (
+                              !viewerState?.canWriteReview ||
+                              (activeGroup.work.kind === "work" && activeGroup.work.withdrawn)
+                            )
+                              return;
                             const bodyEl = reviewBodyRefs.current[review.reviewRef];
                             if (!bodyEl) return;
                             const anchor = extractSelectionCitation(bodyEl);
@@ -833,7 +847,7 @@ export function ReviewBookReader({
                             </button>
                           ) : null}
 
-                          {viewerState ? (
+                          {viewerState && !withdrawn ? (
                             <button
                               type="button"
                               aria-pressed={isSeconded}

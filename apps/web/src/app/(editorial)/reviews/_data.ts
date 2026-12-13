@@ -249,10 +249,11 @@ export async function loadReviewEventPageBundle(options: {
             sql: `SELECT DISTINCT w.slug
                     FROM reviews r
                     JOIN events e ON e.id = r.event_id
-                    JOIN event_submissions es ON es.id = r.submission_id
+                    JOIN event_submissions es ON es.id = r.submission_id AND es.event_id=r.event_id AND es.track_id=r.track_id
+                    JOIN event_tracks t ON t.id=es.track_id
                     JOIN works w ON w.id = es.work_id
-                   WHERE e.slug = ? AND r.reviewer_user_id = ? AND r.deleted_at IS NULL`,
-            args: [options.eventSlug, options.actor.id],
+                   WHERE e.slug = ? AND t.slug=? AND r.reviewer_user_id = ? AND r.deleted_at IS NULL`,
+            args: [options.eventSlug, activeTrackSlug, options.actor.id],
           }),
         ])
       : Promise.resolve(null),

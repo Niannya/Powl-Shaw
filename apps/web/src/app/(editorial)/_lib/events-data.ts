@@ -482,12 +482,14 @@ async function assembleVolumePageBundle(options: {
       ...section,
       entries: section.entries.map((entry) => {
         if ("kind" in entry) return entry;
-        anthologySlugs.push(entry.slug);
-        workOptions.push({ slug: entry.slug, title: entry.title });
+        if (!entry.withdrawn && !anthologySlugs.includes(entry.slug)) {
+          anthologySlugs.push(entry.slug);
+          workOptions.push({ slug: entry.slug, title: entry.title });
+        }
         return {
           ...entry,
           reviewsHref:
-            volume.event.status !== "archived" || volume.reviewCount > 0
+            volume.reviewsHref !== null || entry.withdrawn
               ? `/reviews/${encodeURIComponent(volume.event.slug)}?${new URLSearchParams({ track, work: entry.slug })}`
               : null,
         };

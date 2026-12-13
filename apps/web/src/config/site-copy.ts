@@ -1445,6 +1445,7 @@ export const P4_UI_COPY = Object.freeze({
       "天文台学徒",
       "旧报夹",
     ] as const),
+    withdrawnLabel: "已撤稿",
     composerTargetWorkLabel: "评议篇目",
     composerTeaRoomOption: "自由评议 / 评委闲谈（不指定单篇）",
     composerBindAuthorLabel: "选择公开关联笔名",
@@ -1689,6 +1690,7 @@ export const P4_UI_COPY = Object.freeze({
 export const P5_UI_COPY = Object.freeze({
   reading: {
     issueNumberTemplate: "NO. {num}",
+    hallEyebrow: "SHARED",
     featuredEyebrow: "当期共读主推",
     catalogEyebrow: "往期与在读编目",
     summaryMetaTemplate: "{members} 位成员共读中 · {bubbles} 条批注 · {essays} 篇长评",

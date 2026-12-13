@@ -111,7 +111,7 @@ export function ReviewWorkspaceClient({
   const workOptions: readonly ComposerWorkOption[] = useMemo(() => {
     const opts: ComposerWorkOption[] = [];
     for (const g of pinnedSelectable === null ? workGroups : [...workGroups, pinnedSelectable]) {
-      if (g.work.kind === "work") {
+      if (g.work.kind === "work" && !g.work.withdrawn) {
         opts.push({
           slug: g.work.workSlug,
           title: g.work.title,
@@ -182,6 +182,7 @@ export function ReviewWorkspaceClient({
     if (!review.editSource) return;
     const plainBody = review.editSource.markdown;
     setEditingSeed({
+      eventSlug: review.editSource.eventSlug ?? view.event.slug,
       version: review.editSource.version,
       reviewRef: review.reviewRef,
       workSlug,
@@ -277,7 +278,9 @@ export function ReviewWorkspaceClient({
           </div>
 
           {/* STRICTLY MEMBER-ONLY WRITE REVIEW CTA: ZERO button & ZERO blank spacer in guest DOM (`06 §3.1`, `D71`) */}
-          {canMemberWrite && !isEventCompletelyEmpty ? (
+          {canMemberWrite &&
+          (isTeaRoomTrack || !hasVisibleWorks || workOptions.length > 0) &&
+          !isEventCompletelyEmpty ? (
             <ArictiaButton
               type="button"
               tone="zone"
@@ -297,7 +300,7 @@ export function ReviewWorkspaceClient({
       {canMemberWrite && composerOpen && view.viewerState ? (
         <ReviewComposerPanel
           key={editingSeed?.reviewRef ?? `new:${selectedWorkSlug ?? "tea"}`}
-          eventSlug={view.event.slug}
+          eventSlug={editingSeed?.eventSlug ?? view.event.slug}
           trackSlug={view.activeTrackSlug}
           isTeaRoomTrack={isTeaRoomTrack}
           enablePassTicket={view.enablePassTicket}
@@ -324,7 +327,6 @@ export function ReviewWorkspaceClient({
         !composerOpen && (
           <EmptyState
             message={siteCopy.empty.reviewsEventEmpty}
-            showWatermark={false}
             action={
               canMemberWrite && (
                 <ArictiaButton

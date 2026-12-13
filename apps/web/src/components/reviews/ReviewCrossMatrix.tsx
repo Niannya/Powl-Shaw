@@ -80,7 +80,7 @@ export function ReviewCrossMatrix({
       const cells = new Map<string, ReviewCell>();
 
       for (const review of group.reviews) {
-        reviewTotal += 1;
+        if (!group.work.withdrawn) reviewTotal += 1;
         const columnKey =
           review.asSelf || review.isBoundJudge
             ? review.reviewerTrailKey
@@ -88,7 +88,7 @@ export function ReviewCrossMatrix({
         const column = columnCounts.get(columnKey);
         columnCounts.set(columnKey, {
           label: review.judgeDisplayName || p4.freeAliasBadge,
-          reviewCount: (column?.reviewCount ?? 0) + 1,
+          reviewCount: (column?.reviewCount ?? 0) + (group.work.withdrawn ? 0 : 1),
         });
         cells.set(columnKey, { reviewRef: review.reviewRef, passVote: review.passVote });
       }
@@ -124,8 +124,9 @@ export function ReviewCrossMatrix({
           </h3>
           <p className="mt-1 mb-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
             {formatSiteCopy(revCopy.matrixStatsTemplate, {
-              works: matrixRows.length,
-              judges: columns.length,
+              works: matrixRows.filter((row) => row.entry.kind === "work" && !row.entry.withdrawn)
+                .length,
+              judges: columns.filter((column) => column.reviewCount > 0).length,
               reviews: totalReviews,
             })}
           </p>
@@ -238,7 +239,10 @@ export function ReviewCrossMatrix({
                       <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
                         {String(indexLabel).padStart(2, "0")}
                       </span>
-                      <span className="truncate">{title}</span>
+                      <span className="truncate">
+                        {row.entry.withdrawn && P4_UI_COPY.reviews.withdrawnLabel + " · "}
+                        {title}
+                      </span>
                     </button>
                   </th>
 

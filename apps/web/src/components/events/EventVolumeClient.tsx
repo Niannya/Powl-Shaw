@@ -84,6 +84,9 @@ function mainEditionRuleNote(
 
 type Track = EventVolumeViewDto["sections"][number];
 
+function activeCount(entries: readonly WorkIndexListEntryDto[]) {
+  return entries.filter((entry) => !("withdrawn" in entry && entry.withdrawn)).length;
+}
 function groupStages(sections: readonly Track[], main: boolean, edition: number | null) {
   const groups = new Map<
     string,
@@ -112,7 +115,7 @@ function groupStages(sections: readonly Track[], main: boolean, edition: number 
       friendship,
     };
     group.tracks.push({ section, subtitle });
-    group.count += section.entries.length;
+    group.count += activeCount(section.entries);
     groups.set(key, group);
   }
   // Preserve the source order within each set; the friendship appendix alone moves.
@@ -280,7 +283,8 @@ export function EventVolumeClient({
   const { event, sections, keywords, reviewsHref, reviewCount } = volume;
 
   const totalVisibleWorks = sections.reduce(
-    (sum, sec) => sum + sec.entries.filter((entry) => !("kind" in entry)).length,
+    (sum, sec) =>
+      sum + sec.entries.filter((entry) => !("kind" in entry) && !entry.withdrawn).length,
     0,
   );
   const hasAnyEntries = sections.some((sec) => sec.entries.length > 0);
@@ -560,7 +564,7 @@ export function EventVolumeClient({
                             </h3>
                             <span>
                               {formatSiteCopy(p4Copy.sectionCountTemplate, {
-                                count: section.entries.length,
+                                count: activeCount(section.entries),
                               })}
                             </span>
                           </div>
@@ -575,7 +579,7 @@ export function EventVolumeClient({
                                 </h3>
                                 <span>
                                   {formatSiteCopy(p4Copy.sectionCountTemplate, {
-                                    count: group.entries.length,
+                                    count: activeCount(group.entries),
                                   })}
                                 </span>
                               </div>
@@ -612,7 +616,13 @@ export function EventVolumeClient({
                                             : entry.indexLabel
                                         }
                                         href={`/works/${encodeURIComponent(entry.slug)}`}
-                                        title={entry.title}
+                                        title={
+                                          entry.withdrawn
+                                            ? P4_UI_COPY.reviews.withdrawnLabel +
+                                              " · " +
+                                              entry.title
+                                            : entry.title
+                                        }
                                         subtitleHook={entry.subtitleHook}
                                         trackVariant={entry.trackVariant}
                                         motifTag={entry.motifTag || null}

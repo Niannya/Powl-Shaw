@@ -45,6 +45,7 @@ export interface ComposerWorkOption {
 }
 
 export interface ComposerEditingSeed {
+  readonly eventSlug: string;
   readonly version: number;
   readonly reviewRef: string;
   readonly workSlug: string | null;
@@ -116,7 +117,9 @@ export function ReviewComposerPanel({
 
   const defaultWorkSlug = isTeaRoomTrack
     ? null
-    : (editingSeed?.workSlug ?? initialWorkSlug ?? workOptions[0]?.slug ?? null);
+    : editingSeed
+      ? editingSeed.workSlug
+      : (workOptions.find((w) => w.slug === initialWorkSlug)?.slug ?? workOptions[0]?.slug ?? null);
 
   const [selectedWorkSlug, setSelectedWorkSlug] = useState<string | null>(defaultWorkSlug);
   const [aliasIndex, setAliasIndex] = useState(0);
@@ -413,7 +416,7 @@ export function ReviewComposerPanel({
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)] sm:col-span-2">
               {p4.composerTargetHeading}
             </p>
-            {!isTeaRoomTrack && workOptions.length > 0 ? (
+            {!isTeaRoomTrack && selectedWorkSlug !== null && workOptions.length > 0 ? (
               <HairlineSelect
                 label={p4.composerTargetWorkLabel}
                 value={selectedWorkSlug ?? ""}
