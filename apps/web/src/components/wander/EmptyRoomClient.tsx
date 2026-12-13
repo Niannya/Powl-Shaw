@@ -833,13 +833,14 @@ export function EmptyRoomClient({
       await navigator.clipboard.writeText(shareUrl);
       setNotice({ variant: "success", text: wanderCopy.shareLinkCopiedNotice });
     } catch {
-      setNotice({ variant: "info", text: wanderCopy.shareLinkCopiedNotice });
+      setNotice({ variant: "info", text: p3.copyShareFallback });
     }
   }, [
     blocks,
     links,
     p3.exportEmptyNotice,
     showGrid,
+    p3.copyShareFallback,
     wanderCopy.hashTooLongNotice,
     wanderCopy.shareLinkCopiedNotice,
   ]);
@@ -1311,7 +1312,10 @@ export function EmptyRoomClient({
   );
 
   return (
-    <div data-zone="wander" className="flex flex-col gap-4 pb-20 lg:pb-6">
+    <div
+      data-zone="wander"
+      className={`flex flex-col gap-4 ${primaryBlock ? "pb-[min(44dvh,17rem)]" : "pb-20"} lg:pb-6`}
+    >
       <RouteHeadingFocus targetId="wander-page-heading" />
 
       <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: wanderCopy.title }]} />

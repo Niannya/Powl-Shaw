@@ -1270,6 +1270,7 @@ export const P3_UI_COPY = Object.freeze({
     trayEmptyNotice: "当前池里没有更多纸片了。",
     trayHint: "抽取一句，点「拼贴」放到白布上。",
     closeInspector: "收起纸片调节",
+    copyShareFallback: "浏览器未能复制链接，请从地址栏复制当前网址。",
     placedCount: "已落字 {count} / {limit}",
     poolReviewNotice: "当前历史库尚无公开评议摘句，已保留作品池待抽取。",
     restoredFromHashNotice: "已从分享短链复原空房间布置。",
