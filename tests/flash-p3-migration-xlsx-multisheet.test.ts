@@ -597,17 +597,17 @@ const describeRealFixtures = legacySourceRoot ? describe : describe.skip;
 describeRealFixtures("real legacy XLSX review sheets", () => {
   it.each([
     {
-      relativePath: "5.第五届破晓/2022年冬季活动/2022冬活猜作者暨颁奖表.xlsx",
+      relativePath: "5.第五届破晓/2022冬活-交换写作/2022冬活猜作者暨颁奖表.xlsx",
       expectedCount: 12,
       expectedSheet: "原作者评议",
     },
     {
-      relativePath: "7.第七届破晓/2024冬活改写后稿/2024写作组冬日活动表.xlsx",
+      relativePath: "7.第七届破晓/2024冬活-交换写作/2024写作组冬日活动表.xlsx",
       expectedCount: 202,
       expectedSheet: "评议表",
     },
     {
-      relativePath: "9.第九届破晓/2026夏活/2026夏日活动表.xlsx",
+      relativePath: "9.第九届破晓/2026夏活-融合召唤/2026夏日活动表.xlsx",
       expectedCount: 40,
       expectedSheet: "评议表",
     },

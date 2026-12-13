@@ -325,7 +325,8 @@ function collectDocxFiles(directory: string): string[] {
 
 describeRealFixtures("real legacy DOCX hyperlink fields", () => {
   it("repairs the fifth-five tower field hyperlink", async () => {
-    const relativePath = "1.第一届破晓/奇幻组半决赛第一组B2《五十五号海上塔》.docx";
+    const relativePath =
+      "1.第一届破晓/奇幻组/第一届破晓·半决赛（第五轮）/第一组/奇幻组半决赛第一组B2《五十五号海上塔》.docx";
     const filePath = join(legacySourceRoot, relativePath);
     expect(existsSync(filePath)).toBe(true);
 
@@ -366,8 +367,8 @@ describeRealFixtures("real legacy DOCX hyperlink fields", () => {
 
 describeRealFixtures("real legacy DOCX conversion residue hygiene", () => {
   it.each([
-    "8.第八届破晓/八届破晓一轮科幻/（新稿）勇者的第三十九次屠龙.docx",
-    "9.第九届破晓/九届破晓一轮科幻/SFA-749.docx",
+    "8.第八届破晓/第八届破晓第一轮/八届破晓一轮科幻/（新稿）勇者的第三十九次屠龙.docx",
+    "9.第九届破晓/第九届破晓第一轮/九届破晓一轮科幻/SFA-749.docx",
   ])("removes private-use and replacement characters from %s", async (relativePath) => {
     const filePath = join(legacySourceRoot, relativePath);
     expect(existsSync(filePath)).toBe(true);
@@ -385,7 +386,7 @@ describeRealFixtures("real legacy DOCX conversion residue hygiene", () => {
 
 describeRealFixtures("real legacy DOCX text reviews", () => {
   it("extracts named final reviewers without biographies, ratings or vote results", async () => {
-    const relativePath = "1.第一届破晓/第一届“破晓”决赛特邀评委评议表.docx";
+    const relativePath = "1.第一届破晓/评议表（暂不处理）/第一届“破晓”决赛特邀评委评议表.docx";
     const result = await convertDocx(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
       {
@@ -405,7 +406,7 @@ describeRealFixtures("real legacy DOCX text reviews", () => {
   });
 
   it("extracts plain-title final reviews with numbered comments", async () => {
-    const relativePath = "1.第一届破晓/第一届“破晓”决赛评议表.docx";
+    const relativePath = "1.第一届破晓/评议表（暂不处理）/第一届“破晓”决赛评议表.docx";
     const result = await convertDocx(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
       {
@@ -423,7 +424,7 @@ describeRealFixtures("real legacy DOCX text reviews", () => {
   });
 
   it("extracts second-round A/B works and numbered evaluations", async () => {
-    const relativePath = "2.第二届破晓/第二届“破晓”奇幻组决赛评议表.docx";
+    const relativePath = "2.第二届破晓/评议表及其他（暂不处理）/第二届“破晓”奇幻组决赛评议表.docx";
     const result = await convertDocx(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
       {
@@ -443,7 +444,8 @@ describeRealFixtures("real legacy DOCX text reviews", () => {
   });
 
   it("extracts second-round fourth-round A/B/C/D works and evaluations", async () => {
-    const relativePath = "2.第二届破晓/第二届“破晓”奇幻组第四轮评议表.docx";
+    const relativePath =
+      "2.第二届破晓/评议表及其他（暂不处理）/第二届“破晓”奇幻组第四轮评议表.docx";
     const result = await convertDocx(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
       {
@@ -460,7 +462,7 @@ describeRealFixtures("real legacy DOCX text reviews", () => {
   });
 
   it("extracts SFW editor bracket comments", async () => {
-    const relativePath = "3.第三届破晓/第三届“破晓”SFW编辑评议意见.docx";
+    const relativePath = "3.第三届破晓/评议表（暂不处理）/第三届“破晓”SFW编辑评议意见.docx";
     const result = await convertDocx(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
       {
@@ -482,7 +484,7 @@ describeRealFixtures("real legacy DOCX text reviews", () => {
 
 describeRealOfficeFixtures("real legacy DOC text reviews", () => {
   it("extracts the third-round DOC lettered works and numbered evaluations", async () => {
-    const relativePath = "2.第二届破晓/第二届“破晓”奇幻组第三轮评议表.doc";
+    const relativePath = "2.第二届破晓/评议表及其他（暂不处理）/第二届“破晓”奇幻组第三轮评议表.doc";
     const filePath = join(legacySourceRoot, relativePath);
     expect(existsSync(filePath)).toBe(true);
 

@@ -64,7 +64,7 @@ describe("pdf extraction hygiene", () => {
 
 describeRealFixtures("real legacy PDF extraction", () => {
   it("falls back to PDF.js when pdftotext loses the Chinese CMap", async () => {
-    const relativePath = "9.第九届破晓/九届破晓二轮外场/外场-《太空电梯》报告体科幻实验.pdf";
+    const relativePath = "9.第九届破晓/第九届破晓外场/外场-《太空电梯》报告体科幻实验.pdf";
     const text = await extractPdfText(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
     );
@@ -77,7 +77,7 @@ describeRealFixtures("real legacy PDF extraction", () => {
   }, 60_000);
 
   it("keeps a normal PDF body while replacing form feeds", async () => {
-    const relativePath = "10.第十届破晓/第十届破晓新月一轮正赛/《北纬零度的冰山》.pdf";
+    const relativePath = "10.第十届破晓/第十届破晓第一轮/《北纬零度的冰山》.pdf";
     const text = await extractPdfText(
       new Uint8Array(readFileSync(join(legacySourceRoot, relativePath))),
     );
