@@ -65,9 +65,9 @@ export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreview
                 >
                   <Link
                     href={"/works/" + encodeURIComponent(entry.slug)}
-                    className="ps-tap-44 group inline-flex max-w-full items-center gap-3 text-inherit no-underline hover:text-[var(--zone-accent-ink)]"
+                    className="ps-work-row ps-folio-title ps-tap-44 group inline-flex max-w-full items-center gap-3"
                   >
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{entry.title}</span>
+                    <span className="ps-work-row-title min-w-0">{entry.title}</span>
                     <span
                       aria-hidden="true"
                       className="shrink-0 text-base text-[var(--zone-accent-ink)] motion-safe:transition-transform motion-safe:group-hover:translate-x-1"

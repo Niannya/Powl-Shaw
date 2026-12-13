@@ -442,10 +442,10 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 <li>
                   <Link
                     href="/desk/admin/reading"
-                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                    className="ps-work-row relative flex min-h-[52px] items-center justify-between gap-3 px-4 py-2 no-underline"
                   >
                     <span className="min-w-0">
-                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                      <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
                         {P2_UI_COPY.desk.management.readingTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
@@ -463,10 +463,10 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 <li>
                   <Link
                     href="/desk/curator"
-                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                    className="ps-work-row relative flex min-h-[52px] items-center justify-between gap-3 px-4 py-2 no-underline"
                   >
                     <span className="min-w-0">
-                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                      <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
                         {P2_UI_COPY.desk.management.eventTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
@@ -484,10 +484,10 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 <li>
                   <Link
                     href="/desk/admin"
-                    className="flex min-h-[52px] items-center justify-between gap-3 py-2 no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)]"
+                    className="ps-work-row relative flex min-h-[52px] items-center justify-between gap-3 px-4 py-2 no-underline"
                   >
                     <span className="min-w-0">
-                      <span className="block font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
+                      <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
                         {P2_UI_COPY.desk.management.founderTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">

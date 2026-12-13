@@ -223,7 +223,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                         </Link>
 
                         {excerpt ? (
-                          <p className="mt-1.5 mb-0 line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.72] text-[var(--ink-secondary)]">
+                          <p className="mt-2 mb-0 ml-3 line-clamp-2 border-l border-[var(--border-salon-cite)] pl-3 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.82] text-[var(--ink-secondary)]">
                             {excerpt}
                           </p>
                         ) : null}

@@ -90,9 +90,9 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
                 </div>
                 <Link
                   href={`/works/${encodeURIComponent(echo.workSlug)}#work-comments-heading`}
-                  className="group mt-2 flex min-h-[24px] flex-col gap-1.5 no-underline [@media(pointer:coarse)]:min-h-[44px]"
+                  className="ps-work-row ps-folio-title group mt-2 flex min-h-[24px] flex-col gap-1.5 no-underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
-                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  <span className="ps-work-row-title w-fit max-w-full font-[family-name:var(--font-ui)] text-[12px] font-medium">
                     {SALON_FOLIOS_COPY.echoOnWorkTemplate.replace("{title}", echo.workTitle)}
                   </span>
                   <span className="line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.82rem] leading-[1.62] text-[var(--ink-secondary)] group-hover:text-[var(--ink-primary)]">

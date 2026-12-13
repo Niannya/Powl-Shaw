@@ -333,16 +333,28 @@
 
 /* ── 读本：模式切换（线轴 / 读本）与执笔入口 ───────────────── */
 
-.ps-mode-silk[aria-selected="true"] {
-  color: var(--ink-muted);
-  text-decoration: underline;
-  text-underline-offset: 3px;
+@media (prefers-reduced-motion: reduce) {
+  .ps-action-btn.ps-motion-toggle {
+    display: none;
+  }
 }
-.ps-mode-reader[aria-selected="true"] {
+
+.ps-review-select:has(select:valid) {
+  color: var(--accent-vermilion-ink);
+}
+
+.ps-review-select:is(:focus-within, :has(select:valid))::after {
+  transform: scaleX(1);
+}
+
+.ps-review-select select {
+  font: inherit;
+}
+
+.ps-review-select option,
+.ps-review-select optgroup {
   color: var(--ink-primary);
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 3px;
+  background: var(--bg-page);
 }
 
 @keyframes ps-wind-current {

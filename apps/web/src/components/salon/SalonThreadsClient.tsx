@@ -85,11 +85,11 @@ export function SalonThreadsClient({
             <h1
               id="salon-threads-heading"
               tabIndex={-1}
-              className="m-0 font-[family-name:var(--font-mono)] text-[1rem] font-medium tracking-[0.18em] text-[var(--zone-accent-ink)] outline-none"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-[1.28] font-normal tracking-[0.14em] text-[var(--zone-accent-ink)] outline-none"
             >
               {salonCopy.threadsHeading}
             </h1>
-            <p className="mt-1.5 mb-0 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.9rem] leading-[1.75] text-[var(--ink-secondary)]">
+            <p className="mt-2 mb-0 ml-4 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.9rem] leading-[1.75] text-[var(--ink-secondary)]">
               {salonCopy.lead}
             </p>
           </div>
@@ -209,7 +209,7 @@ export function SalonThreadsClient({
                       </Link>
 
                       {excerpt ? (
-                        <p className="mt-1.5 mb-0 line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.74] text-[var(--ink-secondary)]">
+                        <p className="mt-2 mb-0 ml-3 line-clamp-2 border-l border-[var(--border-salon-cite)] pl-3 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.82] text-[var(--ink-secondary)]">
                           {excerpt}
                         </p>
                       ) : null}

@@ -489,15 +489,12 @@ export function EventVolumeClient({
 
             {/* Primary & Secondary Volume Actions (1 primary ArictiaButton + quiet spine-underline actions) */}
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-              {reviewsHref ? (
-                <ArictiaButton href={reviewsHref} leadingGlyph="✥">
-                  {powlshawCopy.enterReviewsLink}
-                </ArictiaButton>
-              ) : (
-                <ArictiaButton href={`/reviews/${encodeURIComponent(event.slug)}`} tone="ink">
-                  {powlshawCopy.enterReviewsLink}
-                </ArictiaButton>
-              )}
+              <ArictiaButton
+                href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
+                leadingGlyph="✥"
+              >
+                {powlshawCopy.enterReviewsLink}
+              </ArictiaButton>
 
               {anthologySlugs.length > 0 ? (
                 <button

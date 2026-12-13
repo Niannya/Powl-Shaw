@@ -33,7 +33,7 @@ export interface ReviewSilkCanvasProps {
 const copy = P4_UI_COPY.reviews.silk;
 const local = REVIEW_WORKSPACE_COPY.silk;
 const control =
-  "inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)] aria-pressed:border-[var(--accent-vermilion)] aria-pressed:text-[var(--accent-vermilion-ink)] aria-pressed:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]";
+  "ps-action-btn ps-action-btn--compact min-w-8 disabled:cursor-not-allowed disabled:border-dashed disabled:opacity-60";
 
 /** 设计空间：与已审对蓝图一致，横向 1000 单位、纵向 520 单位。 */
 const STAGE_W = 1000;
@@ -516,7 +516,7 @@ export function ReviewSilkCanvas({
               </button>
               <button
                 type="button"
-                className={control + " motion-reduce:hidden"}
+                className={control + " ps-motion-toggle"}
                 onClick={() => setPaused(!paused)}
               >
                 {paused ? local.resume : local.pause}

@@ -376,7 +376,7 @@ h1[tabindex="-1"]:focus-visible {
   transition: transform 320ms var(--ease-editorial);
 }
 
-.ps-action-btn:is(:hover, :focus-visible) {
+.ps-action-btn:not(:disabled):is(:hover, :focus-visible) {
   background-color: var(--action-hover-wash);
 }
 
@@ -515,13 +515,13 @@ h1[tabindex="-1"]:focus-visible {
   transition: transform 320ms var(--ease-editorial);
 }
 
-.ps-action-btn:is(:hover, :focus-visible),
+.ps-action-btn:not(:disabled):is(:hover, :focus-visible),
 .ps-sweep-link:is(:hover, :focus-visible) {
   color: var(--action-hover-ink);
   text-decoration: none;
 }
 
-.ps-action-btn:is(:hover, :focus-visible)::after,
+.ps-action-btn:not(:disabled):is(:hover, :focus-visible)::after,
 .ps-sweep-link:is(:hover, :focus-visible)::after {
   transform: scaleX(1);
 }
@@ -856,6 +856,38 @@ h1[tabindex="-1"]:focus-visible {
   transform: scaleY(0);
 }
 
+.ps-action-btn:is([aria-pressed="true"], [aria-expanded="true"], :active:not(:disabled)) {
+  background: var(--action-hover-wash);
+  color: var(--action-hover-ink);
+  border-color: currentColor;
+}
+
+.ps-action-btn:is([aria-pressed="true"], [aria-expanded="true"], :active:not(:disabled))::after {
+  transform: scaleX(1);
+}
+
+.ps-avatar {
+  transition:
+    border-color var(--dur-hover) var(--ease-editorial),
+    box-shadow var(--dur-hover) var(--ease-editorial);
+}
+
+:is(a, button):is(:hover, :focus-visible, :active, [aria-expanded="true"]) > .ps-avatar {
+  border-color: var(--zone-accent-ink);
+  box-shadow:
+    0 0 0 2px var(--bg-sheet),
+    0 0 0 3px var(--zone-accent-ink);
+}
+
+/* Align the type with its neighbours, reserving the gutter for the hover bar. */
+.ps-folio-title {
+  position: relative;
+  margin-inline-start: -0.75rem;
+  padding-inline-start: 0.75rem;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+
 /* WorkIndexRow Hover Bar & Title Nudge */
 .ps-work-row::before {
   content: "";
@@ -868,7 +900,7 @@ h1[tabindex="-1"]:focus-visible {
   transition: opacity var(--dur-hover) var(--ease-editorial);
 }
 
-.ps-work-row:hover::before {
+.ps-work-row:is(:hover, :focus-within, :active)::before {
   opacity: 1;
 }
 
@@ -897,12 +929,12 @@ h1[tabindex="-1"]:focus-visible {
   transition: transform 320ms var(--ease-editorial);
 }
 
-.ps-work-row:hover .ps-work-row-title {
+.ps-work-row:is(:hover, :focus-within, :active) .ps-work-row-title {
   transform: translateX(2px);
-  color: var(--accent-vermilion-ink);
+  color: var(--zone-accent-ink);
 }
 
-.ps-work-row:hover .ps-work-row-title::after {
+.ps-work-row:is(:hover, :focus-within, :active) .ps-work-row-title::after {
   transform: scaleX(1);
 }
 

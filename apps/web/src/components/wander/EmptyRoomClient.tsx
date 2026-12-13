@@ -1334,30 +1334,32 @@ export function EmptyRoomClient({
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-3.5 lg:contents">
+        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-3 sm:gap-x-5 lg:contents">
           <div className="mr-1 lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
             <ArictiaButton tone="zone" leadingGlyph="✥" onClick={handleDraw}>
               {wanderCopy.drawAction}
             </ArictiaButton>
           </div>
           <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:items-center lg:gap-3.5">
-            <button
-              type="button"
-              onClick={handleArrangeRoom}
-              className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-              data-tone="wander"
-            >
-              {wanderCopy.arrangeRoomAction}
-            </button>
+            <div className="inline-flex items-center justify-center gap-4 sm:gap-6 lg:flex-1 lg:gap-8">
+              <button
+                type="button"
+                onClick={handleArrangeRoom}
+                className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+                data-tone="wander"
+              >
+                {wanderCopy.arrangeRoomAction}
+              </button>
 
-            <button
-              type="button"
-              onClick={handleShuffleRoom}
-              className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-              data-tone="wander"
-            >
-              {wanderCopy.shuffleRoomAction}
-            </button>
+              <button
+                type="button"
+                onClick={handleShuffleRoom}
+                className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+                data-tone="wander"
+              >
+                {wanderCopy.shuffleRoomAction}
+              </button>
+            </div>
             <div className="inline-flex items-center gap-1 lg:ml-auto">
               <button
                 type="button"
@@ -1486,13 +1488,14 @@ export function EmptyRoomClient({
                       <button
                         type="button"
                         onClick={() => handlePlaceFragment(frag)}
-                        className="min-h-[34px] cursor-pointer border border-[var(--zone-wander-ink)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-wander-ink)] transition-colors hover:bg-[var(--zone-wander-ink)] hover:text-[var(--bg-sheet)] [@media(pointer:coarse)]:min-h-[44px]"
+                        data-tone="wander"
+                        className="ps-btn-ink-bar font-[family-name:var(--font-ui)] text-[12px] font-medium"
                       >
                         {wanderCopy.sendToRoomAction}
                       </button>
                       <Link
                         href={frag.sourceHref}
-                        className="inline-flex min-h-[34px] min-w-11 items-center justify-center font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)] underline decoration-[var(--border-control)] underline-offset-[0.22em] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                        className="ps-sweep-link min-h-[34px] min-w-11 justify-center font-[family-name:var(--font-body-serif)] text-[0.84rem]"
                       >
                         {wanderCopy.openOriginalWork}
                       </Link>

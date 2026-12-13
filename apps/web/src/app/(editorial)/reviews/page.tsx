@@ -4,7 +4,7 @@ import { loadReviewsOverviewData } from "@/app/(editorial)/reviews/_data";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { ReviewJump } from "@/components/reviews/ReviewJump";
 import { ReviewIcon } from "@/components/reviews/ReviewIcons";
-import { RouteHeadingFocus } from "@/components/primitives";
+import { ArictiaButton, RouteHeadingFocus } from "@/components/primitives";
 import { CURRENT_PERIOD_NOTICE, formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { ReviewsIndexItem } from "@/server/reviews/queries";
@@ -71,7 +71,7 @@ function ArchiveGroup({ title, items }: { title: string; items: readonly Reviews
           <li key={item.eventSlug}>
             <Link
               href={item.href}
-              className="ps-work-row group relative flex min-h-[56px] flex-wrap items-center justify-between gap-x-5 gap-y-1 py-4 text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+              className="ps-work-row group relative flex min-h-[56px] flex-wrap items-center justify-between gap-x-5 gap-y-1 px-4 py-4 text-[var(--ink-primary)] no-underline"
             >
               <span className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
                 {edition(item) && (
@@ -79,7 +79,7 @@ function ArchiveGroup({ title, items }: { title: string; items: readonly Reviews
                     {edition(item)}
                   </span>
                 )}
-                <span className="font-[family-name:var(--font-display-serif)] [overflow-wrap:anywhere]">
+                <span className="ps-work-row-title font-[family-name:var(--font-display-serif)] [overflow-wrap:anywhere]">
                   {item.eventTitle}
                 </span>
               </span>
@@ -163,27 +163,19 @@ export default async function ReviewsOverviewPage() {
         aria-labelledby="review-current-title"
         className={sectionClass}
       >
-        <div className="flex items-baseline justify-between">
-          <h2 id="review-current-title" className={headingClass}>
-            {labels.currentReviewsLabel}
-          </h2>
-          <a
-            href="#past-reviews"
-            className="ps-tap-44 inline-flex items-center font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)] no-underline hover:underline"
-          >
-            {labels.pastReviewsLabel} ↓
-          </a>
-        </div>
+        <h2 id="review-current-title" className={headingClass}>
+          {labels.currentReviewsLabel}
+        </h2>
         {current.length ? (
-          <ol className="relative m-0 grid list-none border border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-5 py-1 outline outline-offset-4 outline-[var(--border-hair)] sm:px-7 lg:grid-cols-2 lg:gap-x-10">
+          <ol className="m-0 list-none divide-y divide-[var(--border-hair)] border border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-3 py-1 outline outline-offset-4 outline-[var(--border-hair)] sm:px-5">
             {current.map((item) => (
               <li
                 key={item.eventSlug}
-                className="min-w-0 border-[var(--border-hair)] not-first:border-t lg:even:border-l lg:even:pl-7 lg:[&:nth-child(2)]:border-t-0 lg:last:odd:col-span-2"
+                className="ps-work-row relative flex min-w-0 flex-wrap items-center justify-between gap-x-6 gap-y-4 px-4 py-5"
               >
                 <Link
                   href={item.href}
-                  className="group flex items-center justify-between gap-4 py-4 text-[var(--ink-primary)] no-underline sm:py-5"
+                  className="min-w-0 flex-auto basis-[12rem] text-[var(--ink-primary)] no-underline"
                 >
                   <span className="flex min-w-0 flex-col gap-2">
                     <span className="flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
@@ -195,18 +187,19 @@ export default async function ReviewsOverviewPage() {
                         <span className="text-[var(--ink-secondary)]">{edition(item)}</span>
                       )}
                     </span>
-                    <span className="font-[family-name:var(--font-display-serif)] text-[1.35rem] leading-snug tracking-[0.04em] [overflow-wrap:anywhere] group-hover:text-[var(--accent-vermilion-ink)] sm:text-[1.55rem]">
+                    <span className="ps-work-row-title w-fit max-w-full font-[family-name:var(--font-display-serif)] text-[1.35rem] leading-snug tracking-[0.04em] [overflow-wrap:anywhere] sm:text-[1.55rem]">
                       {item.eventTitle}
                     </span>
                     <Counts item={item} />
                   </span>
-                  <span
-                    aria-hidden="true"
-                    className="text-[var(--accent-vermilion-ink)] motion-safe:transition-transform motion-safe:group-hover:translate-x-1"
-                  >
-                    →
-                  </span>
                 </Link>
+                <ArictiaButton
+                  className="mr-2 ml-auto shrink-0"
+                  href={item.href}
+                  ariaLabel={labels.enterAction + " · " + item.eventTitle}
+                >
+                  {labels.enterAction}
+                </ArictiaButton>
               </li>
             ))}
           </ol>

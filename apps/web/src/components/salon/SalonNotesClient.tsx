@@ -208,7 +208,9 @@ function NoteStreamCard({
           <button
             type="button"
             onClick={() => setRepliesOpen((prev) => !prev)}
-            className="inline-flex min-h-[32px] cursor-pointer items-center border border-[var(--border-hair)] bg-[var(--surface-salon-cite)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] transition-colors duration-[120ms] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+            aria-expanded={repliesOpen}
+            data-tone="salon"
+            className="ps-action-btn ps-action-btn--compact"
           >
             {repliesOpen
               ? p6.collapseRepliesLabel
@@ -318,11 +320,11 @@ export function SalonNotesClient({
             <h1
               id="salon-notes-heading"
               tabIndex={-1}
-              className="m-0 font-[family-name:var(--font-mono)] text-[1rem] font-medium tracking-[0.18em] text-[var(--zone-accent-ink)] outline-none"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-[1.28] font-normal tracking-[0.14em] text-[var(--zone-accent-ink)] outline-none"
             >
               {salonCopy.notesHeading}
             </h1>
-            <p className="mt-1.5 mb-0 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.9rem] leading-[1.75] text-[var(--ink-secondary)]">
+            <p className="mt-2 mb-0 ml-4 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.9rem] leading-[1.75] text-[var(--ink-secondary)]">
               {salonCopy.lead}
             </p>
           </div>

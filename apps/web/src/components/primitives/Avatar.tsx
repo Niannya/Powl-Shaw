@@ -16,7 +16,7 @@ export function Avatar({ nickname, avatarUrl, size = 24 }: AvatarProps) {
     <span
       aria-hidden="true"
       style={{ width: size, height: size, padding: size === 96 ? 3 : size === 32 ? 2 : 0 }}
-      className={`inline-flex shrink-0 self-center rounded-full bg-[var(--bg-sheet)] ${size >= 32 ? "border border-[var(--border-subtle-strong)]" : ""}`}
+      className={`ps-avatar inline-flex shrink-0 self-center rounded-full bg-[var(--bg-sheet)] ${size >= 32 ? "border border-[var(--border-subtle-strong)]" : ""}`}
     >
       <span
         style={{ fontSize: Math.max(12, Math.round(size * 0.46)) }}

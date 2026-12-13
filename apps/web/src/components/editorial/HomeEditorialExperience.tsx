@@ -48,7 +48,7 @@ function ChronicleRow({
   tone = "core",
 }: Readonly<{ year: number; entries: readonly ChronicleLink[]; tone?: "core" | "indigo" }>) {
   return (
-    <li className="grid grid-cols-[4.75rem_minmax(0,1fr)] items-baseline gap-x-3 border-b border-[var(--border-hair)] px-4 py-3 transition-colors last:border-b-0 hover:bg-[var(--bg-whisper)] focus-within:bg-[var(--bg-whisper)] sm:grid-cols-[4.75rem_minmax(0,1fr)_4.75rem]">
+    <li className="ps-work-row relative grid grid-cols-[4.75rem_minmax(0,1fr)] items-baseline gap-x-3 border-b border-[var(--border-hair)] px-4 py-3 transition-colors last:border-b-0 hover:bg-[var(--bg-whisper)] focus-within:bg-[var(--bg-whisper)] sm:grid-cols-[4.75rem_minmax(0,1fr)_4.75rem]">
       <span className="w-[4.75rem] font-[family-name:var(--font-edition-numeral)] text-[1rem] text-[var(--ink-primary)] tabular-nums">
         {year}
       </span>

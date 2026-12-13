@@ -16,18 +16,20 @@ export function ReviewJump({ children }: { children: ReactNode }) {
         if (typeof slug === "string" && slug) router.push("/reviews/" + encodeURIComponent(slug));
       }}
     >
-      <select
-        required
-        name="event"
-        defaultValue=""
-        aria-label={label.jumpLabel}
-        className="h-11 min-w-0 max-w-[16rem] flex-1 cursor-pointer border-b border-[var(--border-control)] bg-[var(--bg-page)] px-2 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]"
-      >
-        <option value="" disabled>
-          {label.jumpLabel}
-        </option>
-        {children}
-      </select>
+      <span className="ps-spine-action ps-review-select min-w-0 max-w-[16rem] flex-1">
+        <select
+          required
+          name="event"
+          defaultValue=""
+          aria-label={label.jumpLabel}
+          className="h-11 w-full min-w-0 cursor-pointer border-0 bg-[var(--bg-page)] px-1 tracking-[inherit] text-inherit"
+        >
+          <option value="" disabled>
+            {label.jumpLabel}
+          </option>
+          {children}
+        </select>
+      </span>
       <button
         type="submit"
         className="ps-spine-action ps-tap-44 shrink-0 cursor-pointer border-0 bg-transparent"

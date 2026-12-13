@@ -134,9 +134,9 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
       >
         <Link
           href={`/works/${encodeURIComponent(entry.slug)}`}
-          className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center text-inherit no-underline underline-offset-[0.22em] transition-colors duration-[120ms] hover:underline hover:decoration-[var(--border-subtle-strong)]"
+          className="ps-work-row ps-folio-title ps-tap-44 inline-flex max-w-full items-center"
         >
-          {entry.title}
+          <span className="ps-work-row-title">{entry.title}</span>
         </Link>
       </h3>
 
@@ -155,14 +155,6 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
       ) : null}
 
       <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
-        <Link
-          href={`/works/${encodeURIComponent(entry.slug)}`}
-          className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] [@media(pointer:coarse)]:min-h-[44px]"
-          data-tone="salon"
-        >
-          {formatSiteCopy(SALON_FOLIOS_COPY.continueReadingTemplate, { title: entry.title })}
-          <span aria-hidden="true"> →</span>
-        </Link>
         {entry.doneCount > 0 || entry.wishCount > 0 ? (
           <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
             {formatSiteCopy(SALON_FOLIOS_COPY.doneCountTemplate, { count: entry.doneCount })}
@@ -170,6 +162,15 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
             {formatSiteCopy(SALON_FOLIOS_COPY.wishCountTemplate, { count: entry.wishCount })}
           </span>
         ) : null}
+        <Link
+          href={`/works/${encodeURIComponent(entry.slug)}`}
+          aria-label={SALON_FOLIOS_COPY.readAction + " · " + entry.title}
+          className="ps-sweep-link ml-auto font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
+          data-tone="salon"
+        >
+          {SALON_FOLIOS_COPY.readAction}
+          <span aria-hidden="true">→</span>
+        </Link>
       </div>
     </article>
   );
@@ -186,9 +187,9 @@ export function SalonFolioCatalogRow({ entry }: Readonly<{ entry: SalonFolioEntr
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
           <Link
             href={`/works/${encodeURIComponent(entry.slug)}`}
-            className="min-w-0 font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.5] tracking-[0.02em] text-[var(--ink-primary)] no-underline underline-offset-[0.2em] transition-colors duration-[120ms] hover:underline hover:decoration-[var(--border-subtle-strong)] [@media(pointer:coarse)]:min-h-[44px]"
+            className="ps-work-row ps-folio-title ps-tap-44 inline-flex min-w-0 items-center font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.5] tracking-[0.02em]"
           >
-            《{entry.title}》
+            <span className="ps-work-row-title">《{entry.title}》</span>
           </Link>
           <FolioByline entry={entry} />
         </div>
