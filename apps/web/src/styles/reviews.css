@@ -99,6 +99,7 @@
   }
 }
 .ps-silk-pulse {
+  fill: none;
   animation: ps-silk-pulse 3.2s linear infinite;
 }
 
