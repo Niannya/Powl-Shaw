@@ -1072,11 +1072,13 @@ e2e("production CSP on the real next start runtime", () => {
       },
     );
     await waitForServer(base);
-  });
+  }, 100_000);
 
   afterAll(async () => {
     if (child) killTree(child);
-    if (dataDir) await rm(dataDir, { recursive: true, force: true });
+    // Windows may briefly retain the SQLite handle after the Next process exits.
+    if (dataDir)
+      await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
   });
 
   async function get(pathname: string, init?: RequestInit): Promise<Response> {

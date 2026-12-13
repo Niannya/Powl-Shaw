@@ -796,7 +796,7 @@ export async function buildBundle(options: BuildBundleOptions): Promise<BundleBu
     const authorRaw =
       override?.authorName ?? guessAuthorName(candidate.fileName) ?? ANONYMOUS_AUTHOR_NAME;
     const authorName = redactPii(authorRaw, candidate.sourceId).text.slice(0, 60);
-    const owner = buildOwnerAuthor(candidate.edition ?? 0, candidate.sourceId, authorName);
+    const owner = buildOwnerAuthor(candidate.sourceId, authorName);
     addAuthor(owner);
 
     const mediaSourceIds: string[] = [];

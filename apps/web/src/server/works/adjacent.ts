@@ -299,8 +299,8 @@ function loadPrimaryEvent(client: LibsqlClient, workId: string): Promise<EventRo
       sql: `SELECT e.*
               FROM event_submissions es
               JOIN events e ON e.id = es.event_id
-             WHERE es.work_id = ?
-             ORDER BY e.created_at DESC, e.id DESC
+             WHERE es.work_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
+           ORDER BY e.created_at DESC, e.id DESC
              LIMIT 1`,
       args: [workId],
     })

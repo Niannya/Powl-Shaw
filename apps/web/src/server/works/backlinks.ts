@@ -75,7 +75,7 @@ async function loadVolume(client: LibsqlClient, workId: string): Promise<VolumeR
     sql: `SELECT e.*
             FROM event_submissions es
             JOIN events e ON e.id = es.event_id
-           WHERE es.work_id = ?
+           WHERE es.work_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
            ORDER BY e.created_at DESC, e.id DESC
            LIMIT 1`,
     args: [workId],
@@ -102,7 +102,7 @@ async function countEventReviews(
             FROM reviews r
             JOIN event_submissions es ON es.id = r.submission_id
            WHERE r.event_id = ?
-             AND es.work_id = ?
+             AND es.work_id = ? AND es.event_id = r.event_id AND es.track_id = r.track_id AND es.advancement_status <> 'withdrawn'
              AND r.deleted_at IS NULL`,
     args: [eventId, workId],
   });

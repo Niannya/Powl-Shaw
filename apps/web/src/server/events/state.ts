@@ -675,9 +675,11 @@ export async function decideSubmission(
     )
       return eventWriteFailure("forbidden", 403);
     const updated = await tx.execute({
-      sql: `UPDATE event_submissions SET advancement_status=?,manual_result_label=?,decided_by_id=?,decided_at=?
+      sql: `UPDATE event_submissions SET status_history_json=CASE WHEN ?='withdrawn' THEN json_insert(status_history_json,'$[#]',json_object('at',?,'status','withdrawn')) ELSE status_history_json END, advancement_status=?,manual_result_label=?,decided_by_id=?,decided_at=?
           WHERE id=? AND event_id=? AND advancement_status <> 'withdrawn'`,
       args: [
+        input.advancementStatus,
+        now.toISOString(),
         input.advancementStatus,
         input.manualResultLabel.trim().slice(0, 80) || null,
         actorId,

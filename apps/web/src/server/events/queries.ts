@@ -57,6 +57,7 @@ export interface EventCounts {
   readonly workCount: number;
   readonly reviewCount: number;
   readonly longReviewCount: number;
+  readonly hasHistory?: boolean;
 }
 
 export async function loadEventCountsById(
@@ -80,19 +81,21 @@ export async function loadEventCountsById(
                AND (s.is_protected = 0 OR w.visibility = 'published')
              GROUP BY es.event_id
           ), review_counts AS (
-            SELECT r.event_id, COUNT(*) AS reviews, SUM(r.is_long_review = 1) AS long_reviews
+            SELECT r.event_id, COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
+            COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn' AND r.is_long_review=1) AS long_reviews,
+            COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
               FROM reviews r
               JOIN scope s ON s.id = r.event_id
               LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
               LEFT JOIN works w ON w.id = es.work_id
              WHERE r.deleted_at IS NULL AND (r.submission_id IS NULL OR (
-               es.advancement_status <> 'withdrawn' AND w.visibility = 'published' AND NOT EXISTS (
+               es.track_id=r.track_id AND w.visibility = 'published' AND NOT EXISTS (
                  SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
                )
              ))
              GROUP BY r.event_id
           )
-          SELECT s.id, w.works, r.reviews, r.long_reviews FROM scope s
+          SELECT s.id, w.works, r.reviews, r.long_reviews, r.history FROM scope s
             LEFT JOIN work_counts w ON w.event_id = s.id
             LEFT JOIN review_counts r ON r.event_id = s.id`,
     args: eventId === undefined ? [] : [eventId],
@@ -104,6 +107,7 @@ export async function loadEventCountsById(
         workCount: Number(row["works"] ?? 0),
         reviewCount: Number(row["reviews"] ?? 0),
         longReviewCount: Number(row["long_reviews"] ?? 0),
+        ...(Number(row?.["history"] ?? 0) > 0 ? { hasHistory: true } : {}),
       },
     ]),
   );
@@ -140,18 +144,20 @@ export async function loadEditionCounts(
                AND w.visibility IN ('published', 'members_only')
                AND (s.is_protected = 0 OR w.visibility = 'published')
           ), review_counts AS (
-            SELECT COUNT(*) AS reviews, COALESCE(SUM(r.is_long_review = 1), 0) AS long_reviews
+            SELECT COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
+            COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn' AND r.is_long_review=1) AS long_reviews,
+            COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
               FROM reviews r
               JOIN scope s ON s.id = r.event_id
               LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
               LEFT JOIN works w ON w.id = es.work_id
              WHERE r.deleted_at IS NULL AND (r.submission_id IS NULL OR (
-               es.advancement_status <> 'withdrawn' AND w.visibility = 'published' AND NOT EXISTS (
+               es.track_id=r.track_id AND w.visibility = 'published' AND NOT EXISTS (
                  SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
                )
              ))
           )
-          SELECT w.works, r.reviews, r.long_reviews
+          SELECT w.works, r.reviews, r.long_reviews, r.history
             FROM work_counts w CROSS JOIN review_counts r`,
     args: [...eventIds],
   });
@@ -160,6 +166,7 @@ export async function loadEditionCounts(
     workCount: Number(row?.["works"] ?? 0),
     reviewCount: Number(row?.["reviews"] ?? 0),
     longReviewCount: Number(row?.["long_reviews"] ?? 0),
+    ...(Number(row?.["history"] ?? 0) > 0 ? { hasHistory: true } : {}),
   };
 }
 
@@ -397,18 +404,18 @@ export async function getEventVolumeView(
 
   const submissions = await client.execute({
     sql: `WITH dedup AS (
-            SELECT w.*, es.selected_keywords_json, es.event_id AS source_event_id,
+            SELECT w.*, es.advancement_status, es.selected_keywords_json, es.event_id AS source_event_id,
                    et.sort_order AS track_order,
                    et.slug AS track_slug, et.name AS track_name,
                    et.track_variant AS track_variant,
                    ROW_NUMBER() OVER (
-                     PARTITION BY w.id
-                     ORDER BY et.sort_order ASC, et.slug ASC, es.sort_order ASC
+                     PARTITION BY w.id,et.slug
+                     ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
                    ) AS dedup_rank
               FROM event_submissions es
               JOIN works w ON w.id = es.work_id
               JOIN event_tracks et ON et.id = es.track_id
-             WHERE es.event_id IN (${eventIdSql}) AND es.advancement_status <> 'withdrawn'
+             WHERE es.event_id IN (${eventIdSql})
                AND w.visibility IN ('published', 'members_only')
                AND (? IS NULL OR et.slug = ?)
           )
@@ -497,6 +504,18 @@ export async function getEventVolumeView(
       audience,
     });
     if (entry === null) continue;
+    if (row["advancement_status"] === "withdrawn") {
+      bucket.entries.push(
+        "slug" in entry
+          ? {
+              ...entry,
+              withdrawn: true,
+              reviewsHref: `/reviews/${eventRow.slug}?track=${encodeURIComponent(trackSlug)}`,
+            }
+          : entry,
+      );
+      continue;
+    }
     bucket.entries.push(entry);
     if (work.visibility === "members_only" && audience === "guest") continue;
     const selected = row["selected_keywords_json"];
@@ -529,7 +548,11 @@ export async function getEventVolumeView(
     keywords: [...keywords],
     sections,
     reviewsHref:
-      eventRow.status !== "archived" || reviewCount > 0 ? `/reviews/${eventRow.slug}` : null,
+      eventRow.status !== "archived" ||
+      reviewCount > 0 ||
+      eventIds.some((id) => eventCounts.get(id)?.hasHistory)
+        ? `/reviews/${eventRow.slug}`
+        : null,
     reviewCount,
     anthologyWorkSlugs: [],
   };

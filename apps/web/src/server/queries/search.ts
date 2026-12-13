@@ -518,11 +518,12 @@ async function searchReviewsGroup(
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, e.slug AS event_slug,
-                 w.title AS work_title
+                 w.title AS work_title, et.slug AS track_slug,es.advancement_status
             FROM ${DOCUMENT_SOURCE}
             JOIN reviews r ON r.id = sd.entity_id AND r.deleted_at IS NULL
             JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
             LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.status='active' AND u.is_active=1
+            JOIN event_tracks et ON et.id=r.track_id AND et.event_id=r.event_id
             LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
             LEFT JOIN works w ON w.id = es.work_id
            WHERE sd.doc_type = 'review'
@@ -531,7 +532,7 @@ async function searchReviewsGroup(
                (r.submission_id IS NULL AND sd.related_work_id IS NULL)
                OR (${workScope} AND (sd.related_work_id IS NULL OR sd.related_work_id = w.id))
              )
-             AND (r.submission_id IS NULL OR (es.advancement_status <> 'withdrawn' AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)))
+             AND (r.submission_id IS NULL OR (es.track_id=r.track_id AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)))
              AND ${match.sql}
            ORDER BY r.created_at DESC, r.id ASC
            LIMIT ?`,
@@ -548,7 +549,11 @@ async function searchReviewsGroup(
       return {
         group: "reviews",
         title,
-        href: `/reviews/${eventSlug}`,
+        href:
+          `/reviews/${eventSlug}` +
+          (row["advancement_status"] === "withdrawn"
+            ? "?track=" + encodeURIComponent(readString(row, "track_slug"))
+            : ""),
         subtitleMeta: judge === null ? "评议" : `评议 · ${judge}`,
         trackVariant: null,
         isSpoilerZone: readNumber(row, "is_spoiler_zone") === 1,

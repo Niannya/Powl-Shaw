@@ -50,7 +50,21 @@ export async function applyPragmas(client: Client): Promise<void> {
   // Turso rejects the local SQLite tuning PRAGMAs. Keep the FK enablement and check.
   const statements = client.protocol === "file" ? SQLITE_PRAGMAS : [ENABLE_FOREIGN_KEYS];
   for (const statement of statements) {
-    await client.execute(statement);
+    // Parallel prerender workers can meet WAL recovery before busy_timeout is set.
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await client.execute(statement);
+        break;
+      } catch (error) {
+        if (
+          statement !== SQLITE_PRAGMAS[0] ||
+          attempt >= 5 ||
+          !(error instanceof Error && "code" in error && error.code === "SQLITE_BUSY")
+        )
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 50 * 2 ** attempt));
+      }
+    }
   }
   // WAL is unavailable for :memory: databases; the remaining pragmas must still hold.
   const fk = await client.execute("PRAGMA foreign_keys");

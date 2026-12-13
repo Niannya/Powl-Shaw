@@ -457,11 +457,7 @@ export function guessAuthorName(fileName: string): string | null {
   return null;
 }
 
-export function buildOwnerAuthor(
-  edition: number,
-  workSourceId: string,
-  displayName: string,
-): BundleAuthor {
+export function buildOwnerAuthor(workSourceId: string, displayName: string): BundleAuthor {
   return {
     id: deterministicId("author", `owner:${workSourceId}`),
     legacySourceId: `owner:${workSourceId}`,

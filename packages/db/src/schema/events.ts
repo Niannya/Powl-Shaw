@@ -151,6 +151,7 @@ export const eventSubmissions = sqliteTable(
     workId: text("work_id")
       .notNull()
       .references(() => works.id, { onDelete: "restrict" }),
+    statusHistoryJson: text("status_history_json").notNull().default("[]"),
     initialSubmittedAt: text("initial_submitted_at").notNull(),
     advancementStatus: text("advancement_status", {
       enum: ["none", "passed", "finalist", "loss_once", "eliminated", "withdrawn"],
@@ -181,7 +182,10 @@ export const eventSubmissions = sqliteTable(
     intakeContentHash: text("intake_content_hash"),
   },
   (t) => [
-    uniqueIndex("uniq_event_submission").on(t.eventId, t.workId),
+    uniqueIndex("uniq_submission_track").on(t.eventId, t.workId, t.trackId),
+    uniqueIndex("uniq_active_submission")
+      .on(t.eventId, t.workId)
+      .where(sql`${t.advancementStatus} <> 'withdrawn'`),
     index("idx_submissions_match_group").on(t.matchGroupId, t.initialSubmittedAt),
     uniqueIndex("uniq_event_submissions_intake_key")
       .on(t.eventId, t.intakeIdempotencyKey)

@@ -257,6 +257,7 @@ export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, read
     event_match_votes: Object.freeze(["voter_user_id"]),
     // Operator identity and retry bookkeeping belong only in disaster recovery.
     event_submissions: Object.freeze([
+      "status_history_json",
       "intake_operator_user_id",
       "intake_idempotency_key",
       "intake_content_hash",

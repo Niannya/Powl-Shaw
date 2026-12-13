@@ -33,7 +33,8 @@ export async function planSubmissions(
     sql: `SELECT es.id, es.advancement_status, e.id AS event_id, e.slug, e.intake_open, e.status,
                  e.taken_down_at, t.slug AS track_slug
            FROM event_submissions es JOIN events e ON e.id = es.event_id
-           JOIN event_tracks t ON t.id = es.track_id WHERE es.work_id = ?`,
+           JOIN event_tracks t ON t.id = es.track_id WHERE es.work_id = ?
+           ORDER BY es.advancement_status <> 'withdrawn', json_extract(es.status_history_json, '$[#-1].at'), es.rowid`,
     args: [workId],
   });
   const existing = new Map(previous.rows.map((row) => [readString(row["slug"]), row]));
@@ -95,21 +96,25 @@ export async function planSubmissions(
     if (!event) return worksWriteFailure("event_not_found", 404);
     if (!allowed(event)) return worksWriteFailure("event_closed", 409);
     const eventId = readString(event["id"]);
+    const requestedTrack = trackSlug ?? prior?.["track_slug"] ?? null;
     const track = (
       await tx.execute({
         sql: `SELECT id, track_variant, is_out_of_comp_bucket FROM event_tracks
             WHERE event_id = ? AND is_tea_room = 0 AND (? IS NULL OR slug = ?)
             ORDER BY is_out_of_comp_bucket, sort_order, id LIMIT 1`,
-        args: [eventId, trackSlug, trackSlug],
+        args: [eventId, requestedTrack, requestedTrack],
       })
     ).rows[0];
     if (!track) return worksWriteFailure("track_not_found", 400);
     plan.assignedOutOfComp ||=
       track["track_variant"] === "out_of_comp" || readNumber(track["is_out_of_comp_bucket"]) === 1;
+    const sameTrack = previous.rows.find(
+      (row) => row["event_id"] === eventId && row["track_slug"] === requestedTrack,
+    );
     plan.add.push({
       eventId,
       trackId: readString(track["id"]),
-      previousId: prior ? readString(prior["id"]) : null,
+      previousId: sameTrack ? readString(sameTrack["id"]) : null,
     });
     plan.events.push({ id: eventId, slug: eventSlug });
   }
@@ -124,16 +129,16 @@ export async function applySubmissions(
 ) {
   for (const id of plan.withdraw) {
     await tx.execute({
-      sql: "UPDATE event_submissions SET advancement_status = 'withdrawn' WHERE work_id = ? AND id = ?",
-      args: [workId, id],
+      sql: "UPDATE event_submissions SET advancement_status = 'withdrawn', status_history_json=json_insert(status_history_json,'$[#]',json_object('at',?,'status','withdrawn')) WHERE work_id = ? AND id = ?",
+      args: [nowIso, workId, id],
     });
   }
   for (const { eventId, trackId, previousId } of plan.add) {
     if (previousId) {
       // Restore the original row and its votes, reviews and first timestamp.
       await tx.execute({
-        sql: "UPDATE event_submissions SET advancement_status = 'none', track_id = ? WHERE id = ? AND work_id = ?",
-        args: [trackId, previousId, workId],
+        sql: "UPDATE event_submissions SET advancement_status = 'none', status_history_json=json_insert(status_history_json,'$[#]',json_object('at',?,'status','resumed')) WHERE id = ? AND work_id = ? AND track_id = ?",
+        args: [nowIso, previousId, workId, trackId],
       });
     } else {
       await tx.execute({

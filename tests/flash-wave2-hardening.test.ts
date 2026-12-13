@@ -295,7 +295,7 @@ describe("Wave 2 Core hardening regressions", () => {
     }
   });
 
-  it("enforces withdrawn/unpublished visibility parity on review citations and postscripts", async () => {
+  it("keeps withdrawn entries readable but excludes unpublished reviews and their citations", async () => {
     const db = await createP2Database();
     try {
       await db.client.execute({
@@ -351,6 +351,16 @@ describe("Wave 2 Core hardening regressions", () => {
         args: [P2_NOW, P2_NOW],
       });
 
+      const archived = await getReviewEventView(db.client, { eventSlug: "ev-w2" });
+      expect(archived?.workGroups).toHaveLength(2);
+      expect(
+        archived?.workGroups.find((g) => g.work.kind === "work" && g.work.withdrawn)?.reviews[0]
+          ?.reviewRef,
+      ).toBe("rev-wd");
+      await db.client.execute({
+        sql: "UPDATE works SET visibility='draft' WHERE id=?",
+        args: [workWithdrawn],
+      });
       const view = await getReviewEventView(db.client, { eventSlug: "ev-w2" });
       expect(view).not.toBeNull();
       expect(view?.workGroups).toHaveLength(1);

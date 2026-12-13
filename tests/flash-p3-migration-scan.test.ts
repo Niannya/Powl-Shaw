@@ -180,7 +180,7 @@ describe("catalog synthesis", () => {
   });
 
   it("creates claimable named owner authors and one editorial author per edition", () => {
-    const owner = buildOwnerAuthor(1, "1.第一届破晓/奇幻组/a.docx", "张三");
+    const owner = buildOwnerAuthor("1.第一届破晓/奇幻组/a.docx", "张三");
     expect(owner.isClaimable).toBe(true);
     expect(owner.linkVisibility).toBe("strictly_isolated");
     expect(owner.slug).toMatch(/^legacy-a-[0-9a-hjkmnp-tv-z]{8}$/u);
@@ -194,7 +194,7 @@ describe("catalog synthesis", () => {
   it.each(["破晓编辑室", "编辑部", "官方", "佚名", "无名", ""])(
     "keeps official or anonymous owner author %j unclaimable",
     (displayName) => {
-      const owner = buildOwnerAuthor(1, "1.第一届破晓/奇幻组/a.docx", displayName);
+      const owner = buildOwnerAuthor("1.第一届破晓/奇幻组/a.docx", displayName);
       expect(owner.isClaimable).toBe(false);
       expect(owner.linkVisibility).toBe("strictly_isolated");
     },

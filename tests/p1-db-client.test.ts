@@ -3,7 +3,12 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { createDatabase, createLibsqlClient, type LibsqlClient } from "../packages/db/src/client";
+import {
+  applyPragmas,
+  createDatabase,
+  createLibsqlClient,
+  type LibsqlClient,
+} from "../packages/db/src/client";
 
 const localOnlyPragmas = new Set([
   "PRAGMA journal_mode = WAL",
@@ -97,4 +102,20 @@ describe("database connection PRAGMAs", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+});
+
+it("retries a transient local WAL lock before busy_timeout is active", async () => {
+  const client = createLibsqlClient({ url: ":memory:" });
+  try {
+    const spy = vi
+      .spyOn(client, "execute")
+      .mockRejectedValueOnce(Object.assign(new Error("recovery"), { code: "SQLITE_BUSY" }));
+    await applyPragmas(client);
+    expect(spy.mock.calls.slice(0, 2).map(([sql]) => sql)).toEqual([
+      "PRAGMA journal_mode = WAL",
+      "PRAGMA journal_mode = WAL",
+    ]);
+  } finally {
+    client.close();
+  }
 });

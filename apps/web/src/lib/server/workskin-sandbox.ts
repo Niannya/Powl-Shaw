@@ -237,7 +237,6 @@ export interface WorkskinCssResult {
 
 const rewriteSelector = (
   selector: string,
-  workSlug: string,
   warn: (code: string, message: string) => void,
 ): string | null => {
   let blocked = false;
@@ -545,11 +544,7 @@ const processDeclaration = (
   }
 };
 
-const processRules = (
-  root: Root,
-  options: WorkskinSandboxOptions,
-  warnings: CssSandboxWarningDto[],
-): void => {
+const processRules = (root: Root, warnings: CssSandboxWarningDto[]): void => {
   root.walkRules((rule) => {
     const position = nodePosition(rule);
     let ancestor = rule.parent;
@@ -600,7 +595,7 @@ const processRules = (
     }
     const rewritten: string[] = [];
     for (const selector of rule.selectors) {
-      const next = rewriteSelector(selector, options.workSlug, (code, message) => {
+      const next = rewriteSelector(selector, (code, message) => {
         warnings.push(makeWarning(code, "stripped", message, position.line, position.column));
       });
       if (!next) continue;
@@ -1148,7 +1143,7 @@ export function scopeWorkskinCss(
       decl.remove();
     }
   });
-  processRules(root, options, warnings);
+  processRules(root, warnings);
   appendReducedMotionFreeze(root, options, renames);
   // The compiled artifact is public-ish (every reader receives it); authored
   // comments may carry identifying notes, so they never leave the compiler.

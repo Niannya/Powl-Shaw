@@ -4,6 +4,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { upsertReview } from "../apps/web/src/server/reviews/write";
+import { loadEventCountsById } from "../apps/web/src/server/events/queries";
+import { getReviewEventView } from "../apps/web/src/server/reviews/queries";
 import type { DatabaseHandle } from "../packages/db/src/client";
 import { publishWork, type PublishWorkPayload } from "../apps/web/src/server/works/publish";
 import {
@@ -438,6 +441,126 @@ describe("independent event submissions", () => {
       ),
     ).toBe(1);
     expect(await countRows(handle.client, "event_submissions", "work_id=?", [workId])).toBe(2);
+  });
+
+  it("keeps withdrawn A readable, accepts independent votes on B and restores A", async () => {
+    const { client } = handle;
+    const { owner, workId, eventId, trackId, submissionId } = await seedBoundWork();
+    const second = await seedTrack(client, { eventId, slug: "prose" });
+    const reviewerUserId = await seedUser(client, {});
+    const firstReview = await seedReview(client, {
+      eventId,
+      trackId,
+      submissionId,
+      reviewerUserId,
+      passVote: "pass",
+    });
+    const revise = (expectedVersion: number, trackSlug?: string) =>
+      publishWork(client, {
+        actorId: owner.userId,
+        existingWorkId: workId,
+        now: NOW,
+        payload: payload([owner.slug], {
+          expectedVersion,
+          ...(trackSlug
+            ? { submissions: [{ eventSlug: "winter", trackSlug }] }
+            : { withdrawEventSlugs: ["winter"] }),
+        }),
+      });
+    const read = (trackSlug: string) =>
+      getReviewEventView(client, {
+        eventSlug: "winter",
+        trackSlug,
+        actorId: reviewerUserId,
+        now: NOW,
+      });
+    expect(await revise(2)).toMatchObject({ ok: true });
+    const history = await read("literary");
+    const review = (trackSlug: string) =>
+      upsertReview(
+        client,
+        reviewerUserId,
+        {
+          eventSlug: "winter",
+          workSlug: "bound-entry",
+          trackSlug,
+          judgeDisplayName: "新评",
+          bodyMarkdown: "第二赛道的评议",
+          passVote: "fail",
+          bindPublicJudgeProfile: false,
+          citations: [],
+        },
+        NOW,
+      );
+    expect((await loadEventCountsById(client)).get(eventId)).toMatchObject({
+      workCount: 0,
+      reviewCount: 0,
+      hasHistory: true,
+    });
+    expect((await review("literary")).ok).toBe(false);
+    expect(history?.workGroups[0]).toMatchObject({
+      work: { withdrawn: true },
+      reviews: [{ reviewRef: firstReview, isEditableByViewer: false }],
+    });
+    expect(history?.matrixRows[0]?.voteSummary.passCount).toBe(1);
+    expect(await revise(3, "prose")).toMatchObject({ ok: true });
+    expect((await read("prose"))?.workGroups[0]?.reviews).toEqual([]);
+    const newId = String(
+      (
+        await client.execute({
+          sql: "SELECT id FROM event_submissions WHERE track_id=?",
+          args: [second],
+        })
+      ).rows[0]?.["id"],
+    );
+    expect(newId).not.toBe(submissionId);
+    expect(await review("prose")).toMatchObject({ ok: true });
+    expect((await review("prose")).ok).toBe(false);
+    expect((await loadEventCountsById(client)).get(eventId)).toMatchObject({
+      workCount: 1,
+      reviewCount: 1,
+      hasHistory: true,
+    });
+    await expect(
+      seedReview(client, {
+        eventId,
+        trackId: second,
+        submissionId: newId,
+        reviewerUserId,
+        passVote: "pass",
+      }),
+    ).rejects.toThrow(/unique/i);
+    expect((await read("prose"))?.matrixRows[0]?.voteSummary).toMatchObject({
+      passCount: 0,
+      failCount: 1,
+    });
+    expect(await revise(4, "literary")).toMatchObject({ ok: false });
+    expect(await revise(4)).toMatchObject({ ok: true });
+    expect(await revise(5, "literary")).toMatchObject({ ok: true });
+    expect((await read("literary"))?.workGroups[0]).toMatchObject({
+      work: { reviewCount: 1 },
+      reviews: [{ reviewRef: firstReview, passVote: "pass" }],
+    });
+    expect((await read("prose"))?.workGroups[0]).toMatchObject({
+      work: { withdrawn: true },
+      reviews: [{ passVote: "fail" }],
+    });
+    expect(
+      await countRows(
+        client,
+        "event_submissions",
+        "work_id=? AND advancement_status<>'withdrawn'",
+        [workId],
+      ),
+    ).toBe(1);
+    expect(
+      await countRows(
+        client,
+        "event_submissions",
+        "id=? AND json_array_length(status_history_json)=2",
+        [submissionId],
+      ),
+    ).toBe(1);
   });
 
   it("refuses a closed withdrawal atomically even when the second event is open", async () => {

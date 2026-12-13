@@ -181,7 +181,7 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         client,
         companions.map((companion) => companion.id),
       );
-      if (counts.reviewCount === 0) continue;
+      if (counts.reviewCount === 0 && !counts.hasHistory) continue;
       item = {
         eventSlug: editionRow.slug,
         eventTitle: editionRow.title,
@@ -200,7 +200,7 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
       if (!counts) continue;
       // Archived sources stay out of the catalogue until they have a visible
       // review; current rounds stay linkable while the stage is still empty.
-      if (row.status === "archived" && counts.reviewCount === 0) continue;
+      if (row.status === "archived" && counts.reviewCount === 0 && !counts.hasHistory) continue;
       item = {
         eventSlug: row.slug,
         eventTitle: row.title,
@@ -232,6 +232,8 @@ interface TrackRow {
 interface ReviewJoinRow {
   readonly id: string;
   readonly event_id: string;
+  readonly event_slug: string;
+  readonly advancement_status: string | null;
   readonly version: number;
   readonly as_self: number;
   readonly self_account: string | null;
@@ -261,7 +263,6 @@ const ELIGIBLE_REVIEW_PREDICATE_SQL = `
   AND (r.submission_id IS NULL OR (
     es.event_id = r.event_id
     AND es.track_id = r.track_id
-    AND es.advancement_status <> 'withdrawn'
     AND w.visibility = 'published'
   ))
 `;
@@ -275,7 +276,7 @@ async function loadReviewRows(
   eventIds: readonly string[],
 ): Promise<ReviewJoinRow[]> {
   const result = await client.execute({
-    sql: `SELECT r.id, r.event_id, r.judge_id,r.version,r.as_self,
+    sql: `SELECT r.id, r.event_id, es.advancement_status, (SELECT slug FROM events WHERE id=r.event_id) AS event_slug, r.judge_id,r.version,r.as_self,
                  CASE WHEN r.as_self=1 THEN r.reviewer_user_id END AS self_account,
                  COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name,
                  r.body_markdown, r.body_html, r.pass_vote, r.is_long_review, r.created_at,
@@ -340,7 +341,7 @@ async function loadCitationRows(
                AND tet.event_id = tr.event_id
                AND (tr.submission_id IS NULL OR (
                  tes.event_id = tr.event_id AND tes.track_id = tr.track_id
-                 AND tes.advancement_status <> 'withdrawn' AND tw.visibility = 'published'
+                 AND tw.visibility = 'published'
                ))
              ))`,
     args: [...eventIds],
@@ -469,6 +470,7 @@ async function loadViewerContext(
   const editable = await client.execute({
     sql: `SELECT id FROM reviews
            WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
+             AND (submission_id IS NULL OR EXISTS (SELECT 1 FROM event_submissions es WHERE es.id=reviews.submission_id AND es.advancement_status <> 'withdrawn'))
              AND (?=1 OR (reviewer_user_id = ? AND ?=1)) AND deleted_at IS NULL`,
     args: [...eventIds, staff ? 1 : 0, actorId, reviewOpen ? 1 : 0],
   });
@@ -553,16 +555,16 @@ export async function getReviewEventView(
   const seconds = await loadSecondRows(client, scopedEventIds);
   const workRows = await client.execute({
     sql: `WITH dedup AS (
-            SELECT w.*, es.track_id, et.slug AS track_slug,
+            SELECT w.*, es.advancement_status, es.track_id, et.slug AS track_slug,
                    ROW_NUMBER() OVER (
-                     PARTITION BY w.id
-                     ORDER BY et.sort_order ASC, et.slug ASC, es.sort_order ASC
+                     PARTITION BY w.id, et.slug
+                     ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
                    ) AS dedup_rank
               FROM event_submissions es
               JOIN works w ON w.id = es.work_id
               JOIN event_tracks et ON et.id = es.track_id
              WHERE es.event_id IN (${sqlPlaceholders(scopedEventIds.length)})
-               AND es.advancement_status <> 'withdrawn' AND w.visibility = 'published'
+               AND w.visibility = 'published'
           )
           SELECT * FROM dedup
            WHERE dedup_rank = 1
@@ -604,6 +606,7 @@ export async function getReviewEventView(
   // edition envelope spans several events whose sibling rows carry different
   // `track_id` values for the same logical track.
   const workCountByTrack = new Map<string, number>();
+  const historyTracks = new Set<string>();
   for (const raw of workRows.rows) {
     const work = raw as unknown as WorkRow & { track_id: string; track_slug: string };
     const workCredits = credits.get(work.id) ?? [];
@@ -611,6 +614,10 @@ export async function getReviewEventView(
     if (bylines === null) continue;
     const workRevealed = workCredits.every((credit) => credit.credit.is_revealed === 1);
     if (!scopeReadable(work.visibility, workRevealed)) continue;
+    if (raw["advancement_status"] === "withdrawn") {
+      historyTracks.add(work.track_slug);
+      continue;
+    }
     workCountByTrack.set(work.track_slug, (workCountByTrack.get(work.track_slug) ?? 0) + 1);
   }
   const freeReviewCountByTrack = new Map<string, number>();
@@ -629,6 +636,7 @@ export async function getReviewEventView(
   // review is not offered at all; an explicit `?track=` pointing at one falls
   // back to the default instead of presenting an empty tab.
   const trackHasContent = (track: TrackRow): boolean =>
+    historyTracks.has(track.slug) ||
     (workCountByTrack.get(track.slug) ?? 0) > 0 ||
     (freeReviewCountByTrack.get(track.slug) ?? 0) > 0;
   const requestedTrack =
@@ -638,6 +646,7 @@ export async function getReviewEventView(
   const defaultTrack =
     tracks.find((track) => (workCountByTrack.get(track.slug) ?? 0) > 0) ??
     tracks.find((track) => (freeReviewCountByTrack.get(track.slug) ?? 0) > 0) ??
+    tracks.find((track) => historyTracks.has(track.slug)) ??
     tracks.find((track) => track.is_tea_room !== 1) ??
     tracks[0]!;
   const activeTrack =
@@ -648,7 +657,7 @@ export async function getReviewEventView(
     (track) => trackHasContent(track) || track.slug === activeTrack.slug,
   );
 
-  const reviewsByWork = new Map<string, ReviewJoinRow[]>();
+  const reviewsByTrackWork = new Map<string, ReviewJoinRow[]>();
   const teaRoomReviews: ReviewEntryViewDto[] = [];
   const reviewerTrailMap = new Map<
     string,
@@ -667,11 +676,14 @@ export async function getReviewEventView(
       (credit) => credit.credit.is_revealed === 1,
     );
     if (!scopeReadable(row.work_visibility, allRevealed)) continue;
+    if (row.advancement_status !== "withdrawn")
+      trackCounts.set(row.track_slug, (trackCounts.get(row.track_slug) ?? 0) + 1);
     if (row.track_slug !== activeTrack.slug) continue;
-    const list = reviewsByWork.get(row.work_id ?? "") ?? [];
+    // Same-slug companion rounds share one track. Keep all their visible reviews.
+    if (row.work_id === null) continue;
+    const list = reviewsByTrackWork.get(row.work_id) ?? [];
     list.push(row);
-    reviewsByWork.set(row.work_id ?? "", list);
-    trackCounts.set(row.track_slug, (trackCounts.get(row.track_slug) ?? 0) + 1);
+    reviewsByTrackWork.set(row.work_id, list);
 
     const trail = trailKeyFor(row, activeTrack.slug);
     if (!reviewerTrailMap.has(trail)) {
@@ -716,7 +728,7 @@ export async function getReviewEventView(
     const workRevealed = workCredits.every((credit) => credit.credit.is_revealed === 1);
     if (!scopeReadable(work.visibility, workRevealed)) continue;
     index += 1;
-    const workReviewRows = reviewsByWork.get(work.id) ?? [];
+    const workReviewRows = reviewsByTrackWork.get(work.id) ?? [];
     const cells: Record<string, ReviewMatrixCellDto> = {};
     for (const reviewRow of workReviewRows) {
       const trail = trailKeyFor(reviewRow, activeTrack.slug);
@@ -734,6 +746,7 @@ export async function getReviewEventView(
         kind: "work",
         indexLabel: String(index),
         workSlug: work.slug,
+        ...(raw["advancement_status"] === "withdrawn" ? { withdrawn: true } : {}),
         trackVariant: activeTrack.track_variant,
         title: work.title,
         byline: bylines,
@@ -772,6 +785,7 @@ export async function getReviewEventView(
         kind: "work",
         indexLabel: String(index),
         workSlug: work.slug,
+        ...(raw["advancement_status"] === "withdrawn" ? { withdrawn: true } : {}),
         trackVariant: activeTrack.track_variant,
         title: work.title,
         byline: bylines,
@@ -900,7 +914,13 @@ function buildEntry(
     reviewRef: row.id,
     ...(row.as_self === 1 ? { asSelf: true } : {}),
     ...(viewer?.myEditableReviewRefs.includes(row.id)
-      ? { editSource: { version: row.version, markdown: row.body_markdown } }
+      ? {
+          editSource: {
+            eventSlug: row.event_slug,
+            version: row.version,
+            markdown: row.body_markdown,
+          },
+        }
       : {}),
     reviewerTrailKey: trailKeyFor(row, row.track_slug),
     judgeDisplayName: row.judge_display_name,
