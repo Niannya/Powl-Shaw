@@ -81,7 +81,7 @@ describe("D80 account and owned bylines", () => {
       await updateOwnerAccountProfile(client, other, {
         nickname: "不同",
         signature: "",
-        slug: "sun",
+        ...{ slug: "sun" },
         expectedVersion: 0,
       }),
     ).toMatchObject({ code: "invalid_input" });
