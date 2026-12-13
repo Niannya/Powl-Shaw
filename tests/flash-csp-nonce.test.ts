@@ -1030,26 +1030,23 @@ e2e("production CSP on the real next start runtime", () => {
     dataDir = await mkdtemp(join(tmpdir(), "powlshaw-csp-e2e-"));
     databasePath = join(dataDir, "local.db");
     const databaseUrl = `file:${databasePath.replaceAll("\\", "/")}`;
-    // `/home` and `/wander` now render per request, so the runtime needs the P1
-    // schema (and ideally the seeded rows). Copy the local database when present;
-    // otherwise create the schema with the same gate CI runs before `pnpm build`.
+    // Apply current migrations to the disposable copy even when local data predates the build.
     const repoDb = join(process.cwd(), ".local-data", "local.db");
     if (existsSync(repoDb)) {
       copyFileSync(repoDb, databasePath);
       for (const suffix of ["-wal", "-shm"]) {
         if (existsSync(repoDb + suffix)) copyFileSync(repoDb + suffix, databasePath + suffix);
       }
-    } else {
-      const prepared = spawnSync(
-        process.execPath,
-        ["scripts/db-fk-check.mjs", "--url", databaseUrl, "--keep"],
-        { cwd: process.cwd(), encoding: "utf8" },
+    }
+    const prepared = spawnSync(
+      process.execPath,
+      ["scripts/db-fk-check.mjs", "--url", databaseUrl, "--keep"],
+      { cwd: process.cwd(), encoding: "utf8" },
+    );
+    if (prepared.status !== 0) {
+      throw new Error(
+        "Could not prepare the E2E database: " + (prepared.stderr || prepared.stdout || ""),
       );
-      if (prepared.status !== 0) {
-        throw new Error(
-          "Could not prepare the E2E database: " + (prepared.stderr || prepared.stdout || ""),
-        );
-      }
     }
 
     const port = await freePort();
