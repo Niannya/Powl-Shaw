@@ -40,6 +40,7 @@ export async function CollectionPage({
         {personal ? c.personalHelp : c.listHelp}
       </p>
       <CollectionEditor
+        key={draft?.id ?? base}
         personal={personal}
         options={options}
         draft={draft}

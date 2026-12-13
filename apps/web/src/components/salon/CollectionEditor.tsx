@@ -1,6 +1,5 @@
 "use client";
 import { useState, type FormEvent } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { ArictiaButton, HairlineInput } from "@/components/primitives";
 import { saveCollectionAction } from "@/app/(editorial)/salon/actions";
@@ -15,7 +14,6 @@ type Props = {
 const action =
   "ps-tap-44 min-h-[44px] cursor-pointer px-2 text-sm text-[var(--zone-accent-ink)] underline underline-offset-4 disabled:opacity-50 disabled:no-underline";
 export function CollectionEditor({ personal, options, draft, limit }: Props) {
-  const router = useRouter();
   const [title, setTitle] = useState(draft?.title ?? "");
   const [intro, setIntro] = useState(draft?.intro === draft?.kind ? "" : (draft?.intro ?? ""));
   const [kind, setKind] = useState<Selection["kind"]>(
@@ -61,8 +59,8 @@ export function CollectionEditor({ personal, options, draft, limit }: Props) {
         selection: { kind, slugs },
       });
       if (result.ok) {
-        router.push("/salon/threads/" + encodeURIComponent(result.postId));
-        router.refresh();
+        // Discard the submitted form, including its busy state, before a new edit.
+        window.location.replace("/salon/threads/" + encodeURIComponent(result.postId));
         return;
       }
       setError(
