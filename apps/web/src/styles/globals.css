@@ -700,6 +700,26 @@ h1[tabindex="-1"]:focus-visible {
   color: var(--ink-primary);
 }
 
+.ps-arictia-btn.ps-room-draw {
+  color: var(--accent-vermilion-ink);
+}
+
+.ps-room-actions {
+  gap: 24px;
+}
+.ps-room-actions .ps-arictia-btn {
+  padding-inline: 12px;
+}
+@media (min-width: 1024px) {
+  .ps-room-actions {
+    margin-inline-start: 6px;
+    gap: clamp(24px, 4cqi, 40px);
+  }
+  .ps-room-actions .ps-arictia-btn {
+    padding-inline: clamp(16px, 3cqi, 32px);
+  }
+}
+
 .ps-arictia-btn[data-tone="secondary"] {
   --arictia-hover-bg: var(--halo-ink);
   color: var(--ink-secondary);

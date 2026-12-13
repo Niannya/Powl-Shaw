@@ -509,6 +509,10 @@ export const SITE_COPY = {
       essayNotesDrawerTitle: "本书个人划线与批注",
     },
     salon: {
+      publishFolioAction: "发布作品",
+      readAction: "前往阅读",
+      clearFilters: "清除筛选",
+      newNoteAction: "发布动态",
       foliosHeading: "FOLIOS",
       foliosLead: "独立散叶与兼发佳作同陈于此，以纯文字与纸墨相见。",
       enterFoliosAction: "查看全部 →",
@@ -695,6 +699,9 @@ export const SITE_COPY = {
     readingBooks: "共读室尚无开放中的共读书目。",
     readingEssays: "本书尚未收录可按当前进度阅读的长篇书评。",
     readingChapterBubbles: "本章尚无共享批注，选中任意句子即可添加第一条批注。",
+    currentPeriod: "当期破晓正在策划中，请注意公告信息。",
+    mainEvents: "正赛尚在筹备中，暂未收录已公开正赛卷册。",
+    specialEvents: "历年活动尚在整理中，暂未收录已公开活动卷册。",
     salonFolios: "暂无动态",
     salonFoliosFiltered: "当前条件下暂无符合的散叶。",
     salonNotes: "暂无动态",
@@ -1329,6 +1336,10 @@ export const P3_UI_COPY = Object.freeze({
     navBulletinsConsole: "公告与关于破晓编辑",
     copyPageTitle: "全站文案、门廊短句与音轨管理",
     copyFieldLabels: {
+      "empty.currentPeriod": "当期正赛、活动与评议 · 空态",
+      "empty.mainEvents": "历年正赛 · 空态",
+      "empty.specialEvents": "历年活动 · 空态",
+      "pages.salon.newNoteAction": "展厅 · NOTES 入口",
       "empty.wanderEmptyRoom": "空房间 · 画布空态",
       "empty.authorReading": "作者主页 · 阅读墙空态",
       "empty.salonFolios": "展厅 · FOLIOS 空态",
@@ -1337,11 +1348,13 @@ export const P3_UI_COPY = Object.freeze({
       "empty.salonThreads": "展厅 · THREADS 空态",
       "pages.events.activitiesByEdition": "正赛与活动 · 按届查找",
     } satisfies Partial<Record<CopyOverrideKey, string>>,
-    copyInactive: "当前版本没有对应展示位置。可重置此前保存的文案。",
+    copyNoMatches: "没有找到匹配的文案。",
+    copyClearSearch: "清除筛选",
+    copyInactive: "历史文案 · 已下线，保留原值供查阅或重置。",
     copyTabOverrides: "全站文案覆写",
     copyTabEpigraphs: "门廊 12 句短句库",
     copyTabAudio: "门廊隐藏音轨",
-    copySearchPlaceholder: "按文案键名或内容筛选（如 home / wander / colophon）……",
+    copySearchPlaceholder: "搜索栏目、键名、默认或已保存文案，如展厅 THREADS",
     copyNamespaceAll: "全部命名空间",
     copyOnlyModified: "仅看已覆写项",
     copyDefaultLabel: "默认文案",
@@ -1387,12 +1400,6 @@ export const P3_UI_COPY = Object.freeze({
  * V6 P4 Supplementary UI Microcopy (`05-events.md`, `06-reviews-askbox.md`).
  * Kept as a separate frozen export so `SITE_COPY` leaf keys stay 1:1 synchronized with `@powlshaw/contracts` `CopyOverrideKey`.
  */
-/**
- * Shared sentence for a live window that has no scheduled activity yet.
- * Both the current-period pages and the reviews overview read this one line.
- */
-export const CURRENT_PERIOD_NOTICE = "当期破晓正在策划中，请注意公告信息。";
-
 export const P4_UI_COPY = Object.freeze({
   events: {
     volumeMetaTemplate: "共 {works} 篇作品 · {reviews} 则评议",
@@ -1407,8 +1414,6 @@ export const P4_UI_COPY = Object.freeze({
     talkSummarySectionEyebrow: "创作谈三拍闭环",
     errataReasonLabel: "勘误缘由",
     errataChangesLabel: "修订纪要",
-    emptyMainEvents: "正赛尚在筹备中，暂未收录已公开正赛卷册。",
-    emptySpecialEvents: "历年活动尚在整理中，暂未收录已公开活动卷册。",
     editionNumberTemplate: "第 {n} 届",
     editionBadge: "第{n}届",
     unnumberedEdition: "其他活动",
@@ -1428,7 +1433,6 @@ export const P4_UI_COPY = Object.freeze({
     latestPowlshawArchiveLink: "最近的往期正赛 →",
     currentPeriodEventsTitle: "当期活动",
     currentPeriodPowlshawTitle: "当期正赛",
-    currentPeriodNotice: CURRENT_PERIOD_NOTICE,
   },
   reviews: {
     currentReviewsLabel: "当期评议",
@@ -1944,9 +1948,7 @@ export const P5_UI_COPY = Object.freeze({
 export const SALON_FOLIOS_COPY = {
   eyebrow: "GALLERY",
   readerFallback: "读者",
-  publishFolioAction: "发布作品",
   publishFirstFolioAction: "发表第一篇作品",
-  readAction: "前往阅读",
   backToFolios: "← 返回 FOLIOS",
   filterLegend: "筛选",
   viewLegend: "视图",
@@ -1964,7 +1966,6 @@ export const SALON_FOLIOS_COPY = {
   motifHeading: "MOTIFS",
   echoHeading: "ECHOES",
   echoOnWorkTemplate: "评《{title}》",
-  clearFilters: "清除筛选",
   paginationLabel: "分页",
   nextPage: "下一页 →",
   firstPage: "← 回到第一页",

@@ -429,6 +429,10 @@ export interface SiteCopyCatalog {
       readonly essayNotesDrawerTitle: string;
     };
     readonly salon: {
+      readonly publishFolioAction: string;
+      readonly readAction: string;
+      readonly clearFilters: string;
+      readonly newNoteAction: string;
       readonly foliosHeading: string;
       readonly foliosLead: string;
       readonly enterFoliosAction: string;
@@ -613,6 +617,9 @@ export interface SiteCopyCatalog {
     readonly readingBooks: string;
     readonly readingEssays: string;
     readonly readingChapterBubbles: string;
+    readonly currentPeriod: string;
+    readonly mainEvents: string;
+    readonly specialEvents: string;
     readonly salonFolios: string;
     readonly salonFoliosFiltered: string;
     readonly salonNotes: string;
@@ -1093,6 +1100,10 @@ const SITE_COPY_KEY_SHAPE = {
       essayNotesDrawerTitle: true,
     },
     salon: {
+      publishFolioAction: true,
+      readAction: true,
+      clearFilters: true,
+      newNoteAction: true,
       foliosHeading: true,
       foliosLead: true,
       enterFoliosAction: true,
@@ -1277,6 +1288,9 @@ const SITE_COPY_KEY_SHAPE = {
     readingBooks: true,
     readingEssays: true,
     readingChapterBubbles: true,
+    currentPeriod: true,
+    mainEvents: true,
+    specialEvents: true,
     salonFolios: true,
     salonFoliosFiltered: true,
     salonNotes: true,

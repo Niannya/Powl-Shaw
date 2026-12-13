@@ -153,7 +153,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                 className="ps-btn-editorial-rule font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                发布动态
+                {salonCopy.newNoteAction}
               </Link>
             </div>
           </section>

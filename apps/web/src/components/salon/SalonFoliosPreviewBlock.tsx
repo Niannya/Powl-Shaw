@@ -3,7 +3,6 @@ import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 import { EmptyState } from "@/components/primitives";
 import { FolioBadges, FolioByline, FolioDates } from "./SalonFolioEntry";
-import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import type { SalonFoliosPreview } from "@/server/salon/folios";
 
 export interface SalonFoliosPreviewBlockProps {
@@ -100,7 +99,7 @@ export async function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosP
           data-tone="salon"
           className="ps-btn-editorial-rule ps-tap-44 font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
         >
-          {SALON_FOLIOS_COPY.publishFolioAction}
+          {pages.salon.publishFolioAction}
         </Link>
       </div>
     </section>

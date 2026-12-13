@@ -81,18 +81,19 @@ const COPY_GROUPS: readonly CopyGroup[] = [
     prefixes: ["pages.work.", "pages.authorProfile.", "pages.about.", "pages.auth."],
   },
   { id: "desk", label: "后台与空态提示", prefixes: ["desk.", "pages.inbox.", "empty.", "errors."] },
-  { id: "other", label: "其他", prefixes: [] },
+  { id: "history", label: "历史文案", prefixes: [] },
 ];
 
 const fieldLabels: Partial<Record<CopyOverrideKey, string>> = P3_UI_COPY.adminP3.copyFieldLabels;
 
 function groupIdForCopyKey(key: CopyOverrideKey): string {
+  if (INACTIVE_COPY_KEYS.has(key)) return "history";
   for (const group of COPY_GROUPS) {
     if (group.prefixes.some((prefix) => key.startsWith(prefix))) {
       return group.id;
     }
   }
-  return "other";
+  return "desk";
 }
 
 function normalizeEpigraphLine(raw: string): string {
@@ -158,23 +159,28 @@ export function AdminCopyClient({
   const isSearching = onlyModified || searchQuery.trim().length > 0;
 
   const filteredKeys = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+    const terms = searchQuery.trim().toLowerCase().split(/\s+/u);
     return COPY_OVERRIDE_KEYS.filter((key) => {
       const overrideText = draftOverrides[key] ?? "";
-      if (INACTIVE_COPY_KEYS.has(key) && baselineOverrides[key] === undefined) return false;
+      const group = groupIdForCopyKey(key);
       if (onlyModified && !overrideText.trim() && !baselineOverrides[key]) {
         return false;
       }
-      if (!q) {
-        return onlyModified || groupIdForCopyKey(key) === activeGroup;
+      if (!searchQuery.trim()) {
+        return onlyModified || group === activeGroup;
       }
       const defaultText = getSiteCopyByKey(SITE_COPY, key);
-      return (
-        key.toLowerCase().includes(q) ||
-        fieldLabels[key]?.toLowerCase().includes(q) ||
-        defaultText.toLowerCase().includes(q) ||
-        overrideText.toLowerCase().includes(q)
-      );
+      const text = [
+        key,
+        fieldLabels[key],
+        COPY_GROUPS.find((g) => g.id === group)?.label,
+        defaultText,
+        overrideText,
+        baselineOverrides[key],
+      ]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((term) => text.includes(term));
     });
   }, [activeGroup, baselineOverrides, draftOverrides, onlyModified, searchQuery]);
 
@@ -371,7 +377,7 @@ export function AdminCopyClient({
                       onChange={(e) => setOnlyModified(e.target.checked)}
                       className="h-4 w-4 accent-[var(--ink-primary)]"
                     />
-                    <span>仅看已修改</span>
+                    <span>{P3_UI_COPY.adminP3.copyOnlyModified}</span>
                   </label>
                 </div>
 
@@ -408,7 +414,10 @@ export function AdminCopyClient({
               </div>
             </div>
 
-            <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
+            <p
+              role="status"
+              className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums"
+            >
               {isSearching
                 ? `检索结果 ${filteredKeys.length} 项`
                 : `${COPY_GROUPS.find((group) => group.id === activeGroup)?.label ?? "全站文案"} · ${filteredKeys.length} 项`}
@@ -416,10 +425,10 @@ export function AdminCopyClient({
 
             {filteredKeys.length === 0 ? (
               <EmptyState
-                message={catalog.empty.searchFiltered}
+                message={P3_UI_COPY.adminP3.copyNoMatches}
                 action={
                   <PaperButton variant="secondary" onClick={handleResetFilters}>
-                    {catalog.empty.searchClearAction}
+                    {P3_UI_COPY.adminP3.copyClearSearch}
                   </PaperButton>
                 }
               />
@@ -472,6 +481,9 @@ export function AdminCopyClient({
                         {INACTIVE_COPY_KEYS.has(key) ? (
                           <p className="text-[13px] text-[var(--ink-secondary)]">
                             {P3_UI_COPY.adminP3.copyInactive}
+                            {currentDraft && (
+                              <span className="block break-words">{currentDraft}</span>
+                            )}
                           </p>
                         ) : useTextarea ? (
                           <HairlineTextarea

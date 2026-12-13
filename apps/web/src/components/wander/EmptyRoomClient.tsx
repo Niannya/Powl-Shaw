@@ -1355,29 +1355,23 @@ export function EmptyRoomClient({
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-3 sm:gap-x-5 lg:contents">
           <div className="mr-1 lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
-            <ArictiaButton tone="zone" leadingGlyph="✥" onClick={handleDraw}>
+            <ArictiaButton
+              tone="zone"
+              className="ps-room-draw"
+              leadingGlyph="✥"
+              onClick={handleDraw}
+            >
               {wanderCopy.drawAction}
             </ArictiaButton>
           </div>
-          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:flex-wrap lg:items-center lg:justify-end lg:gap-x-8 lg:gap-y-3">
-            <div className="inline-flex items-center justify-center gap-4 sm:gap-5">
-              <button
-                type="button"
-                onClick={handleArrangeRoom}
-                className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-                data-tone="wander"
-              >
+          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:flex-wrap lg:items-center lg:justify-between lg:gap-x-8 lg:gap-y-3 lg:[container-type:inline-size]">
+            <div className="ps-room-actions inline-flex items-center">
+              <ArictiaButton tone="ink" onClick={handleArrangeRoom}>
                 {wanderCopy.arrangeRoomAction}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleShuffleRoom}
-                className="ps-action-btn ps-action-btn--compact cursor-pointer font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-                data-tone="wander"
-              >
+              </ArictiaButton>
+              <ArictiaButton tone="ink" onClick={handleShuffleRoom}>
                 {wanderCopy.shuffleRoomAction}
-              </button>
+              </ArictiaButton>
             </div>
             <div className="inline-flex items-center gap-1">
               <button

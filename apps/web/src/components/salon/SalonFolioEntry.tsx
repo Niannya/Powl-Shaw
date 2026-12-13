@@ -115,7 +115,10 @@ export function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
  * 书卷摘录流条目（设计稿 §3.2）：眉行 → 题名 → 连载副行 → 朱雀仿宋摘录 → 落款尾行。
  * 全程零图片、零卡片套娃；条目之间只靠 `divide-y` 的 1px 细线与 28–32px 留白隔断。
  */
-export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
+export function SalonFolioEntry({
+  entry,
+  readAction,
+}: Readonly<{ entry: SalonFolioEntryDto; readAction: string }>) {
   const headingId = `folio-entry-${entry.slug}`;
   return (
     <article aria-labelledby={headingId} className="py-7">
@@ -164,11 +167,11 @@ export function SalonFolioEntry({ entry }: Readonly<{ entry: SalonFolioEntryDto 
         ) : null}
         <Link
           href={`/works/${encodeURIComponent(entry.slug)}`}
-          aria-label={SALON_FOLIOS_COPY.readAction + " · " + entry.title}
+          aria-label={readAction + " · " + entry.title}
           className="ps-sweep-link ml-auto font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
           data-tone="salon"
         >
-          {SALON_FOLIOS_COPY.readAction}
+          {readAction}
           <span aria-hidden="true">→</span>
         </Link>
       </div>

@@ -5,7 +5,7 @@ import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { ReviewJump } from "@/components/reviews/ReviewJump";
 import { ReviewIcon } from "@/components/reviews/ReviewIcons";
 import { ArictiaButton, RouteHeadingFocus } from "@/components/primitives";
-import { CURRENT_PERIOD_NOTICE, formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { ReviewsIndexItem } from "@/server/reviews/queries";
 
@@ -200,7 +200,7 @@ export default async function ReviewsOverviewPage() {
           </ol>
         ) : (
           <p className="m-0 border border-dashed border-[var(--border-control)] p-6 text-center text-[var(--ink-secondary)]">
-            {hasPast ? CURRENT_PERIOD_NOTICE : siteCopy.empty.reviewsOverview}
+            {hasPast ? siteCopy.empty.currentPeriod : siteCopy.empty.reviewsOverview}
           </p>
         )}
       </section>

@@ -43,7 +43,7 @@ export default async function CurrentEventsPage({
         >
           {P4_UI_COPY.events.currentPeriodEventsTitle}
         </h1>
-        <EmptyState message={P4_UI_COPY.events.currentPeriodNotice} />
+        <EmptyState message={siteCopy.empty.currentPeriod} />
         <p className="mt-6 mb-0">
           <Link href={page.latestArchiveHref} className="ps-spine-action ps-tap-44">
             {page.hasArchive ? EVENT_COPY.latestArchive : P4_UI_COPY.events.archiveIndexLink}

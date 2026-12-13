@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { loadEventVolumePageBundle } from "@/app/(editorial)/_lib/events-data";
 import { EventVolumeClient } from "@/components/events/EventVolumeClient";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
-import { P4_UI_COPY } from "@/config/site-copy";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 export const instant = false;
@@ -33,7 +32,7 @@ export default async function EventsIndexPage() {
         >
           {siteCopy.pages.events.title}
         </h1>
-        <EmptyState message={P4_UI_COPY.events.emptySpecialEvents} />
+        <EmptyState message={siteCopy.empty.specialEvents} />
       </div>
     );
   }

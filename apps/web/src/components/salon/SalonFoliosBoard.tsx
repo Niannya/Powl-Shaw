@@ -106,7 +106,7 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
           {pages.salon.foliosHeading}
         </h1>
         <ArictiaButton href="/desk/editor?source=folios" tone="ink">
-          {SALON_FOLIOS_COPY.publishFolioAction}
+          {pages.salon.publishFolioAction}
         </ArictiaButton>
       </header>
 
@@ -153,7 +153,7 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
                 })}
                 className={`${FILTER_LINK_BASE} ${FILTER_LINK_OFF}`}
               >
-                {SALON_FOLIOS_COPY.clearFilters}
+                {pages.salon.clearFilters}
               </Link>
             </div>
           ) : null}
@@ -176,7 +176,7 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
               className="ps-btn-editorial-rule inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
               data-tone="salon"
             >
-              {SALON_FOLIOS_COPY.clearFilters}
+              {pages.salon.clearFilters}
             </Link>
           }
         />
@@ -198,7 +198,7 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
               <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
                 {view.entries.map((entry) => (
                   <li key={entry.workId}>
-                    <SalonFolioEntry entry={entry} />
+                    <SalonFolioEntry entry={entry} readAction={pages.salon.readAction} />
                   </li>
                 ))}
               </ol>
