@@ -2,14 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 import { Avatar } from "@/components/primitives/Avatar";
 import { PROFILE_COPY as copy } from "@/config/profile-copy";
 import {
   ACCOUNT_AVATAR_ACCEPT,
   ACCOUNT_AVATAR_MAX_BYTES,
-  PROFILE_SLUG,
   fieldClass,
   lineClass,
   type ProfileSettings,
@@ -19,37 +18,33 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
   const router = useRouter();
   const [settings, setSettings] = useState(initial);
   const { profile, version, bio, defaultMarkPublic, askbox, pens } = settings;
-  const [storedSlug, setStoredSlug] = useState(initial.profile.slug);
-  const [checked, setChecked] = useState<{ slug: string; available: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const file = useRef<HTMLInputElement>(null);
-  const validSlug = PROFILE_SLUG.test(profile.slug);
-  const available =
-    profile.slug === storedSlug ? true : checked?.slug === profile.slug ? checked.available : null;
-  useEffect(() => {
-    if (!PROFILE_SLUG.test(profile.slug) || profile.slug === storedSlug) return;
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void fetch(`/api/profile?slug=${encodeURIComponent(profile.slug)}`, {
-        signal: controller.signal,
-        cache: "no-store",
-      })
-        .then(async (resp) => {
-          if (resp.ok) {
-            const result: { available: boolean } = await resp.json();
-            if (!controller.signal.aborted)
-              setChecked({ slug: profile.slug, available: result.available });
-          }
-        })
-        .catch(() => {});
-    }, 350);
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, [profile.slug, storedSlug]);
-
+  const [attempted, setAttempted] = useState(false);
+  const errors = {
+    nickname:
+      !profile.nickname.trim() || Array.from(profile.nickname.trim()).length > 24
+        ? copy.nicknameError
+        : "",
+    signature: Array.from(profile.signature.trim()).length > 60 ? copy.signatureError : "",
+    bio: Array.from(bio.trim()).length > 800 ? copy.bioError : "",
+  };
+  const feedback = (name: keyof typeof errors) => ({
+    name,
+    "aria-invalid": attempted && !!errors[name],
+    "aria-describedby": attempted && errors[name] ? "error-" + name : undefined,
+  });
+  const errorFor = (name: keyof typeof errors) =>
+    attempted && errors[name] ? (
+      <span
+        className="block text-sm text-[var(--accent-vermilion-ink)]"
+        id={"error-" + name}
+        role="alert"
+      >
+        {errors[name]}
+      </span>
+    ) : null;
   const replace = <K extends keyof typeof profile>(key: K, value: string) =>
     setSettings((prev) => ({ ...prev, profile: { ...prev.profile, [key]: value } }));
   async function save(avatar?: File | null) {
@@ -74,7 +69,6 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
             expectedVersion: version,
             nickname: profile.nickname,
             signature: profile.signature,
-            slug: profile.slug,
             bio,
             defaultMarkPublic,
             askbox,
@@ -92,17 +86,15 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
       const data: { profile: typeof profile; version: number; error?: string } = await res.json();
       if (!res.ok) {
         setNotice(
-          data.error === "slug_collision"
-            ? copy.unavailable
-            : res.status === 409
-              ? copy.conflict
-              : res.status === 413 || data.error?.startsWith("avatar_")
-                ? copy.invalidImage
-                : copy.error,
+          res.status === 409
+            ? copy.conflict
+            : res.status === 413 || data.error?.startsWith("avatar_")
+              ? copy.invalidImage
+              : copy.error,
         );
         return;
       }
-      setStoredSlug(data.profile.slug);
+      setAttempted(false);
       setSettings((prev) => ({
         ...prev,
         version: data.version,
@@ -121,26 +113,29 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
   }
   const submit = (e: FormEvent) => {
     e.preventDefault();
+    setAttempted(true);
+    const invalid = Object.entries(errors).find(([, message]) => message);
+    if (invalid) {
+      setNotice("");
+      (e.target as HTMLFormElement)
+        .querySelector<HTMLElement>('[name="' + invalid[0] + '"]')
+        ?.focus();
+      return;
+    }
     void save();
   };
-  const valid =
-    profile.nickname.trim() &&
-    Array.from(profile.nickname.trim()).length <= 24 &&
-    Array.from(profile.signature).length <= 60 &&
-    Array.from(bio).length <= 800 &&
-    validSlug &&
-    available !== false;
   const section = "border-t border-[var(--border-hair)] py-6 space-y-3";
   const hint = "text-sm font-medium text-[var(--ink-muted)]";
   const title = "font-[family-name:var(--font-display-serif)] text-xl text-[var(--ink-primary)]";
   return (
     <form
       className="mx-auto w-full max-w-[56rem] border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-7 sm:p-10"
+      noValidate
       onSubmit={submit}
     >
       <header className="mb-7 flex flex-wrap items-center justify-between gap-3">
         <h1 className="font-[family-name:var(--font-display-serif)] text-3xl">{copy.edit}</h1>
-        <Link className="ps-spine-action" href={`/authors/${storedSlug}`}>
+        <Link className="ps-spine-action" href={`/authors/${profile.slug}`}>
           {copy.home}
         </Link>
       </header>
@@ -184,9 +179,11 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
         <div className="min-w-0 space-y-5">
           <label className="block">
             {copy.nickname}
+            {errorFor("nickname")}
             <input
               className={fieldClass}
               required
+              {...feedback("nickname")}
               value={profile.nickname}
               onChange={(e) => replace("nickname", e.target.value)}
             />
@@ -194,34 +191,18 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
               {copy.nicknameHelp}　{Array.from(profile.nickname).length}/24
             </span>
           </label>
-          <label className="block">
-            {copy.slug}
-            <span className="flex items-center gap-1">
-              <span className={hint}>/authors/</span>
-              <input
-                className={fieldClass}
-                required
-                autoCapitalize="none"
-                spellCheck={false}
-                value={profile.slug}
-                maxLength={32}
-                onChange={(e) => replace("slug", e.target.value)}
-              />
-            </span>
-            <span className={hint} aria-live="polite">
-              {!validSlug
-                ? copy.slugHelp
-                : available === null
-                  ? copy.checking
-                  : available
-                    ? copy.available
-                    : copy.unavailable}
-            </span>
-          </label>
+          <p className={hint}>
+            {copy.slug}　
+            <Link className="break-all underline" href={"/authors/" + profile.slug}>
+              /authors/{profile.slug}
+            </Link>
+          </p>
           <label className="block">
             {copy.signature}
+            {errorFor("signature")}
             <input
               className={fieldClass}
+              {...feedback("signature")}
               value={profile.signature}
               onChange={(e) => replace("signature", e.target.value)}
             />
@@ -229,9 +210,11 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
           </label>
           <label className="block">
             {copy.bio}
+            {errorFor("bio")}
             <textarea
               className={fieldClass}
               rows={5}
+              {...feedback("bio")}
               value={bio}
               onChange={(e) => setSettings({ ...settings, bio: e.target.value })}
             />
@@ -327,7 +310,7 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
       </fieldset>
       <footer className="flex flex-wrap items-center justify-end gap-5 border-t border-[var(--border-hair)] pt-5">
         <p role="status">{busy ? copy.busy : notice}</p>
-        <ArictiaButton disabled={busy || !valid} type="submit">
+        <ArictiaButton disabled={busy} type="submit">
           {copy.save}
         </ArictiaButton>
       </footer>

@@ -16,19 +16,6 @@ import { P2_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 const USERNAME_RE = /^[a-z0-9_-]{2,32}$/;
-const AUTHOR_SLUG_RE = /^[a-z0-9-]{2,48}$/;
-
-function toSuggestedAuthorSlug(username: string): string {
-  return username
-    .trim()
-    .toLowerCase()
-    .replace(/_/g, "-")
-    .replace(/[^a-z0-9-]+/g, "-")
-    .replace(/-+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48);
-}
-
 function resolveRateLimitMessage(response: Response, payload: unknown): string {
   return formatRetryAfterMessage(parseRetryAfterSeconds(response, payload));
 }
@@ -254,7 +241,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint}
+          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -314,9 +301,6 @@ export function RegisterForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [initialDisplayName, setInitialDisplayName] = useState("");
-  const [initialAuthorSlug, setInitialAuthorSlug] = useState("");
-  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
-
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
@@ -325,20 +309,7 @@ export function RegisterForm() {
     username?: string;
     password?: string;
     initialDisplayName?: string;
-    initialAuthorSlug?: string;
   }>({});
-
-  const handleUsernameChange = (nextValue: string) => {
-    setUsername(nextValue);
-    if (!slugManuallyEdited) {
-      setInitialAuthorSlug(toSuggestedAuthorSlug(nextValue));
-    }
-  };
-
-  const handleAuthorSlugChange = (nextValue: string) => {
-    setSlugManuallyEdited(true);
-    setInitialAuthorSlug(nextValue);
-  };
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -349,7 +320,6 @@ export function RegisterForm() {
     const trimmedInvite = inviteCode.trim();
     const normalizedUsername = username.trim().toLowerCase();
     const trimmedDisplayName = initialDisplayName.trim();
-    const normalizedSlug = initialAuthorSlug.trim().toLowerCase();
 
     const nextErrors: typeof fieldErrors = {};
     if (trimmedInvite.length < 4 || trimmedInvite.length > 64) {
@@ -362,12 +332,8 @@ export function RegisterForm() {
       nextErrors.password = P2_UI_COPY.auth.passwordHint;
     }
     if (trimmedDisplayName.length < 1 || trimmedDisplayName.length > 48) {
-      nextErrors.initialDisplayName = P2_UI_COPY.auth.errorInvalidInput;
+      nextErrors.initialDisplayName = "请填写 1–48 字的初始笔名。";
     }
-    if (!AUTHOR_SLUG_RE.test(normalizedSlug)) {
-      nextErrors.initialAuthorSlug = P2_UI_COPY.auth.authorSlugHint;
-    }
-
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
       setFormError(P2_UI_COPY.auth.errorInvalidInput);
@@ -386,7 +352,9 @@ export function RegisterForm() {
           username: normalizedUsername,
           password,
           initialDisplayName: trimmedDisplayName,
-          initialAuthorSlug: normalizedSlug,
+          initialAuthorSlug: normalizedUsername.includes("_")
+            ? crypto.randomUUID()
+            : normalizedUsername,
         }),
       });
       const payload = (await response.json().catch(() => null)) as {
@@ -413,12 +381,9 @@ export function RegisterForm() {
       ) {
         setFieldErrors({ inviteCode: catalog.errors.inviteCodeInvalid });
         setFormError(catalog.errors.inviteCodeInvalid);
-      } else if (code === "username_taken") {
+      } else if (code === "username_taken" || code === "author_slug_taken") {
         setFieldErrors({ username: P2_UI_COPY.auth.errorUsernameTaken });
         setFormError(P2_UI_COPY.auth.errorUsernameTaken);
-      } else if (code === "author_slug_taken") {
-        setFieldErrors({ initialAuthorSlug: P2_UI_COPY.auth.errorAuthorSlugTaken });
-        setFormError(P2_UI_COPY.auth.errorAuthorSlugTaken);
       } else if (code === "invalid_input" || code === "invalid_json") {
         setFormError(P2_UI_COPY.auth.errorInvalidInput);
       } else {
@@ -460,10 +425,10 @@ export function RegisterForm() {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint}
+          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
-          onChange={(e) => handleUsernameChange(e.target.value)}
+          onChange={(e) => setUsername(e.target.value)}
           error={fieldErrors.username ?? null}
           disabled={submitting}
           required
@@ -499,24 +464,6 @@ export function RegisterForm() {
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
-        />
-
-        <HairlineInput
-          label={P2_UI_COPY.auth.authorSlugLabel}
-          hint={P2_UI_COPY.auth.authorSlugHint}
-          name="initialAuthorSlug"
-          value={initialAuthorSlug}
-          onChange={(e) => handleAuthorSlugChange(e.target.value)}
-          error={fieldErrors.initialAuthorSlug ?? null}
-          disabled={submitting}
-          required
-          minLength={2}
-          maxLength={48}
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          className="font-[family-name:var(--font-mono)] text-[0.9rem]"
         />
 
         <div className="pt-2">
@@ -655,7 +602,7 @@ export function ResetPasswordForm() {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint}
+          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}

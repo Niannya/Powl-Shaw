@@ -19,9 +19,9 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function DeskClaimsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ q?: string | string[] }>;
+  searchParams: Promise<{ q?: string | string[]; author?: string }>;
 }) {
-  const { q } = await searchParams;
+  const { q, author } = await searchParams;
   const actor = await requireDeskActor("/desk/claims");
   const handle = await getDatabase();
   const [claims, ownPenNames] = await Promise.all([
@@ -83,7 +83,13 @@ export default async function DeskClaimsPage({
     <DeskNavigation actor={actor}>
       <ClaimsFormClient
         actor={{ role: actor.role, username: actor.username }}
-        initialQuery={typeof q === "string" ? q.slice(0, 200) : ""}
+        initialQuery={
+          typeof q === "string"
+            ? q.slice(0, 200)
+            : typeof author === "string"
+              ? author.slice(0, 200)
+              : ""
+        }
         initialClaims={claims}
         initialOwnPenNames={ownPenNames}
         initialWorkTitlesById={workTitleById}

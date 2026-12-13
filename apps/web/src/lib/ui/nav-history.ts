@@ -80,7 +80,7 @@ export function popPreviousInAppUrl(currentUrl: string): string | null {
   return previous;
 }
 
-export function useTrackNavigationHistory(): void {
+export function NavigationHistoryTracker() {
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
@@ -89,4 +89,5 @@ export function useTrackNavigationHistory(): void {
 
     recordNavigationEntry(window.location.pathname + window.location.search);
   }, [pathname, searchParams]);
+  return null;
 }

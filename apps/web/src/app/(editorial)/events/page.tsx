@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import type { Metadata } from "next";
 import { loadEventVolumePageBundle } from "@/app/(editorial)/_lib/events-data";
 import { EventVolumeClient } from "@/components/events/EventVolumeClient";
@@ -24,6 +25,7 @@ export default async function EventsIndexPage() {
   if (!bundle) {
     return (
       <div className="w-full border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-10">
+        <BreadcrumbBar items={[{ label: siteCopy.pages.events.title }]} />
         <RouteHeadingFocus targetId="events-empty-heading" />
         <h1
           id="events-empty-heading"

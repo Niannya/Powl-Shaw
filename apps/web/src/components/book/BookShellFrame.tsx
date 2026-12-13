@@ -1,10 +1,9 @@
 "use client";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { P5_UI_COPY } from "@/config/site-copy";
 import { BinderyDock } from "@/components/bindery/BinderyDock";
 import { BackToTopButton } from "@/components/editorial/BackToTopButton";
 import { Colophon } from "@/components/editorial/Colophon";
@@ -21,7 +20,7 @@ import {
 } from "@/lib/ui/appearance";
 import { BookShellControlsProvider, useBookShellOverrides } from "@/lib/ui/book-shell-context";
 import { useClientPathname } from "@/lib/ui/client-pathname";
-import { popPreviousInAppUrl, useTrackNavigationHistory } from "@/lib/ui/nav-history";
+import { popPreviousInAppUrl } from "@/lib/ui/nav-history";
 import {
   FONT_SIZE_STEPS_PX,
   setGlobalStandardPaper,
@@ -51,17 +50,9 @@ export interface BookShellFrameProps {
 export function BookShellFrame({ children }: Readonly<BookShellFrameProps>) {
   return (
     <BookShellControlsProvider>
-      <Suspense fallback={null}>
-        <NavigationHistoryTracker />
-      </Suspense>
       <BookShellFrameInner>{children}</BookShellFrameInner>
     </BookShellControlsProvider>
   );
-}
-
-function NavigationHistoryTracker() {
-  useTrackNavigationHistory();
-  return null;
 }
 
 function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
@@ -137,12 +128,8 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const isRetractedVisual = retracted && !toolsDrawerOpen && !headerHasFocus;
   const showStandardPaper = overrides?.showStandardPaper ?? !isReadingRoomRoute;
   const backHref = overrides?.backHref ?? (isReadingRoomRoute ? "/reading" : "/home");
-  const backLabel =
-    overrides?.backLabel ??
-    (isReadingRoomRoute ? P5_UI_COPY.reading.backToBookLink : readerBar.back);
-  const backCompactLabel =
-    overrides?.backCompactLabel ??
-    (isReadingRoomRoute ? P5_UI_COPY.reading.backToBookCompact : readerBar.backCompact);
+  const backLabel = overrides?.backLabel ?? readerBar.back;
+  const backCompactLabel = overrides?.backCompactLabel ?? readerBar.backCompact;
   const centerTitle = overrides?.centerTitle ?? catalog.prologue.brandTitle;
 
   const handleBack = () => {
@@ -192,7 +179,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
           <div className="flex shrink-0 items-center gap-0.5">
             <Link
               href={backHref}
-              aria-label={backLabel}
+              aria-label="返回上一页"
               onClick={(event) => {
                 event.preventDefault();
                 handleBack();
@@ -277,6 +264,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 <span aria-hidden="true" className="h-3 w-px bg-[var(--border-hair)]" />
                 <Link
                   href={backHref}
+                  aria-label="返回上一页"
                   onClick={(event) => {
                     event.preventDefault();
                     handleBack();

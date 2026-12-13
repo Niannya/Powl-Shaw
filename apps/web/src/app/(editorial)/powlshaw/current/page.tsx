@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -35,6 +36,7 @@ export default async function CurrentPowlshawPage({
   if (page.kind === "empty") {
     return (
       <div className="w-full border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-10">
+        <BreadcrumbBar items={[{ label: P4_UI_COPY.events.currentPeriodPowlshawTitle }]} />
         <RouteHeadingFocus targetId="current-powlshaw-heading" />
         <h1
           id="current-powlshaw-heading"

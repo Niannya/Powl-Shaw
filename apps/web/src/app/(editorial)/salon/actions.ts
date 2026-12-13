@@ -26,6 +26,7 @@ function invalidateSalonCaches(channel?: SalonChannel, postId?: string): void {
   revalidateTag(cacheTag.salon(), "max");
   if (!channel || channel === "notes") revalidateTag(cacheTag.salon("notes"), "max");
   if (!channel || channel === "threads") revalidateTag(cacheTag.salon("threads"), "max");
+  revalidatePath("/salon/folios");
   revalidatePath("/salon");
   revalidatePath("/salon/notes");
   revalidatePath("/salon/threads");
@@ -242,4 +243,35 @@ export async function deleteSalonReplyAction(input: {
   }
   invalidateSalonCaches(input.channel, input.postId);
   return { ok: true };
+}
+
+export async function saveCollectionAction(input: {
+  postId?: string;
+  title: string;
+  intro: string;
+  members: boolean;
+  selection: import("@/server/salon/collections").Selection;
+}): Promise<SalonActionResult<{ postId: string }>> {
+  const { handle, actor } = await requireSessionActor();
+  if (!actor) return { ok: false, code: "unauthorized" };
+  if (!input?.selection || typeof input.intro !== "string" || typeof input.members !== "boolean")
+    return { ok: false, code: "invalid_input" };
+  const params = {
+    actor,
+    selection: input.selection,
+    rawInput: {
+      channel: "threads",
+      title: input.title,
+      bodyMarkdown: input.intro.trim() || input.selection.kind,
+      visibility: input.members ? "members_only" : "public",
+      authorSlug: null,
+    },
+  };
+  const result = input.postId
+    ? await updateSalonPost(handle.client, { ...params, postId: input.postId })
+    : await createSalonPost(handle.client, params);
+  if (!result.ok)
+    return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
+  invalidateSalonCaches("threads", result.postId);
+  return { ok: true, postId: result.postId };
 }

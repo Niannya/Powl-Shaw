@@ -111,6 +111,7 @@ export function ClaimsFormClient({
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [searchResults, setSearchResults] = useState<readonly ClaimableWork[]>([]);
+  const [more, setMore] = useState(false);
   const [searching, setSearching] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
@@ -139,13 +140,14 @@ export function ClaimsFormClient({
       : (initialOwnPenNames.find((pen) => pen.slug === selectedPenSlug)?.displayName ?? "");
 
   const performSearch = useCallback(
-    async (query: string) => {
+    async (query: string, offset = 0) => {
+      if (!query.trim()) return;
       const seq = searchSeqRef.current + 1;
       searchSeqRef.current = seq;
       setSearching(true);
       setSearchError(null);
       try {
-        const result = await searchClaimableWorksAction(query);
+        const result = await searchClaimableWorksAction(query, offset);
         if (searchSeqRef.current !== seq) return;
         if (!result.ok) {
           setSearchError(
@@ -157,7 +159,8 @@ export function ClaimsFormClient({
           setHasSearched(true);
           return;
         }
-        setSearchResults(result.works);
+        setMore(result.more);
+        setSearchResults((old) => (offset ? [...old, ...result.works] : result.works));
         setHasSearched(true);
       } catch {
         if (searchSeqRef.current === seq) {
@@ -173,11 +176,8 @@ export function ClaimsFormClient({
   );
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      void performSearch(searchQuery);
-    }, 280);
-    return () => window.clearTimeout(timer);
-  }, [performSearch, searchQuery]);
+    if (initialQuery.trim()) void performSearch(initialQuery);
+  }, [performSearch, initialQuery]);
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -189,8 +189,10 @@ export function ClaimsFormClient({
     setSubmitError(null);
     if (selectedIdSet.has(work.workId)) {
       setSelectedWorks((prev) => prev.filter((item) => item.workId !== work.workId));
+    } else if (selectedWorks.length >= 100) {
+      setSubmitError("每次最多选择 100 篇作品。");
     } else if (selectedWorks.length && (work.intake || selectedWorks.some((item) => item.intake))) {
-      setSearchError(COPY.onlyOne);
+      setSubmitError(COPY.onlyOne);
     } else {
       setSelectedWorks((prev) => [...prev, work]);
     }
@@ -303,7 +305,17 @@ export function ClaimsFormClient({
               label={COPY.search}
               placeholder={catalog.desk.claims.searchPlaceholder}
               value={searchQuery}
-              onChange={(event) => setSearchQuery(event.target.value)}
+              required
+              maxLength={200}
+              onChange={(event) => {
+                searchSeqRef.current++;
+                setSearching(false);
+                setMore(false);
+                setSearchError(null);
+                setHasSearched(false);
+                setSearchResults([]);
+                setSearchQuery(event.target.value);
+              }}
               containerClassName="flex-1"
             />
             <ArictiaButton type="submit" disabled={searching}>
@@ -390,6 +402,15 @@ export function ClaimsFormClient({
                 })}
               </ul>
             )
+          ) : null}
+          {more && !searchError ? (
+            <ArictiaButton
+              type="button"
+              disabled={searching}
+              onClick={() => void performSearch(searchQuery, searchResults.length)}
+            >
+              加载更多作品
+            </ArictiaButton>
           ) : null}
         </section>
 

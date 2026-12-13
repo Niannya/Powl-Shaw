@@ -51,6 +51,8 @@ export function SalonThreadDetailClient({
   const threadScopeRef = useRef<HTMLElement | null>(null);
 
   const { item, singleWorkCard, anthologyWorks } = detail;
+  const personal = item.post.prefixTag === "个人合集";
+  const curated = personal || item.post.prefixTag === "书单" || item.post.prefixTag === "文章单";
   const [editing, setEditing] = useState(false);
   const [replyBody, setReplyBody] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -206,10 +208,12 @@ export function SalonThreadDetailClient({
           items={[
             { label: "首页", href: "/home" },
             { label: salonCopy.title, href: "/salon" },
-            { label: salonCopy.threadsHeading, href: "/salon/threads" },
+            personal
+              ? { label: salonCopy.foliosHeading, href: "/salon/folios" }
+              : { label: salonCopy.threadsHeading, href: "/salon/threads" },
             { label: threadTitle },
           ]}
-          backHref="/salon/threads"
+          backHref={personal ? "/salon/folios" : "/salon/threads"}
           rightSlot={
             <Link
               href={onlyOp ? threadBaseHref : `${threadBaseHref}?onlyOp=1`}
@@ -257,7 +261,15 @@ export function SalonThreadDetailClient({
                     {item.canEdit && !item.post.isDeleted ? (
                       <button
                         type="button"
-                        onClick={() => setEditing((prev) => !prev)}
+                        onClick={() =>
+                          curated
+                            ? router.push(
+                                (personal ? "/salon/folios/new" : "/salon/threads/new") +
+                                  "?edit=" +
+                                  encodeURIComponent(item.postRef),
+                              )
+                            : setEditing((prev) => !prev)
+                        }
                         className="cursor-pointer border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                       >
                         {editing ? p6.cancelAction : p6.editAction}
@@ -281,6 +293,7 @@ export function SalonThreadDetailClient({
                 tabIndex={-1}
                 className="m-0 mt-3 font-[family-name:var(--font-display-serif)] text-[clamp(1.45rem,2.6vw,1.9rem)] leading-[1.34] font-normal tracking-[0.02em] text-[var(--ink-primary)] outline-none"
               >
+                {curated ? item.post.prefixTag + " · " : ""}
                 {threadTitle}
               </h1>
             </header>

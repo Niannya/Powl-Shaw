@@ -1,13 +1,17 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { countNetWords, READING_ESSAY_MAX_PUBLIC_QUOTE_WORDS } from "@powlshaw/contracts";
 import {
   ArictiaButton,
   EmptyState,
+  FieldError,
   HairlineInput,
   HairlineSelect,
   Icon,
@@ -178,6 +182,9 @@ export function ReadingEssayEditorClient({
     existingEssay?.maxSpoilerChapterIndex ? String(existingEssay.maxSpoilerChapterIndex) : "",
   );
   const [bodySource, setBodySource] = useState<string>(() => extractInitialSource(existingEssay));
+  const bodyErrorId = useId();
+  const [bodyTouched, setBodyTouched] = useState(false);
+  const bodyError = bodyTouched && !bodySource.trim() ? FORM_COPY.essayBody : null;
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [highlightFilter, setHighlightFilter] = useState<string>("");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -292,8 +299,10 @@ export function ReadingEssayEditorClient({
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (saving || cooldownSeconds > 0 || overPublicQuoteLimit) return;
-    if (!title.trim() || !bodySource.trim() || !authorSlug) {
-      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
+    if (!bodySource.trim()) {
+      setPreviewMode(false);
+      setBodyTouched(true);
+      window.requestAnimationFrame(() => textareaRef.current?.focus());
       return;
     }
 
@@ -448,12 +457,14 @@ export function ReadingEssayEditorClient({
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <Link
-          href={`/reading/${encodeURIComponent(bookSlug)}`}
-          className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-        >
-          {p5.backToBookLink} · 《{bookTitle}》
-        </Link>
+        <BreadcrumbBar
+          compact
+          items={[
+            { label: readingCopy.title, href: "/reading" },
+            { label: bookTitle, href: "/reading/" + encodeURIComponent(bookSlug) },
+            { label: readingCopy.writeEssayAction },
+          ]}
+        />
 
         <button
           type="button"
@@ -510,19 +521,31 @@ export function ReadingEssayEditorClient({
             />
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <HairlineSelect
-                label={p5.essayAuthorLabel}
-                value={authorSlug}
-                onChange={(e) => setAuthorSlug(e.target.value)}
-              >
-                {ownAuthors.map((author) => (
-                  <option key={author.slug} value={author.slug}>
-                    {author.linkVisibility === "strictly_isolated"
-                      ? `${author.displayName}（${p5.enrollIsolatedBadge}）`
-                      : author.displayName}
-                  </option>
-                ))}
-              </HairlineSelect>
+              <div>
+                <HairlineSelect
+                  label={p5.essayAuthorLabel}
+                  required
+                  disabled={!ownAuthors.length}
+                  value={authorSlug}
+                  onChange={(e) => setAuthorSlug(e.target.value)}
+                >
+                  {ownAuthors.map((author) => (
+                    <option key={author.slug} value={author.slug}>
+                      {author.linkVisibility === "strictly_isolated"
+                        ? `${author.displayName}（${p5.enrollIsolatedBadge}）`
+                        : author.displayName}
+                    </option>
+                  ))}
+                </HairlineSelect>
+                {ownAuthors.length === 0 ? (
+                  <p className="mt-2 text-sm text-[var(--ink-secondary)]">
+                    {FORM_COPY.essayPen}{" "}
+                    <Link className="underline" href="/desk/pen-names">
+                      {FORM_COPY.addPen}
+                    </Link>
+                  </p>
+                ) : null}
+              </div>
 
               <HairlineSelect
                 label={p5.essayVisibilityLabel}
@@ -611,6 +634,10 @@ export function ReadingEssayEditorClient({
               ) : (
                 <textarea
                   ref={textareaRef}
+                  aria-invalid={Boolean(bodyError)}
+                  aria-describedby={bodyError ? bodyErrorId : undefined}
+                  onBlur={() => setBodyTouched(true)}
+                  onInvalid={() => setBodyTouched(true)}
                   aria-label={p5.essayBodyLabel}
                   required
                   rows={14}
@@ -620,6 +647,7 @@ export function ReadingEssayEditorClient({
                   className="ps-hairline-field w-full resize-y border-0 border-b border-[var(--border-control)] bg-transparent px-0 py-2 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.85] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)]"
                 />
               )}
+              <FieldError id={bodyErrorId} message={bodyError} />
             </div>
 
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] pt-4">

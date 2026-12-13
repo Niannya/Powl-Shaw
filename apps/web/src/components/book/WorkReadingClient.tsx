@@ -1,5 +1,6 @@
 "use client";
 
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`04 §3.2`, `D74`, `D75`):
@@ -533,32 +534,20 @@ export function WorkReadingClient({
       ) : null}
 
       {/* Staggered Editorial Book Title Block (`BookTitleBlock` + optional `motifTag`, zero D73 rule cards) */}
-      <nav
-        aria-label="页面位置"
-        className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-[var(--border-hair)] pb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]"
-      >
-        <Link
-          href="/home"
-          className="text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
-        >
-          首页
-        </Link>
-        <Icon name="chevron-right" size={12} className="shrink-0 text-[var(--ink-muted)]" />
-        {view.backlinks.volume ? (
-          <>
-            <Link
-              href={view.backlinks.volume.href}
-              className="truncate text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
-            >
-              {view.backlinks.volume.title}
-            </Link>
-            <Icon name="chevron-right" size={12} className="shrink-0 text-[var(--ink-muted)]" />
-          </>
-        ) : null}
-        <span aria-current="page" className="truncate text-[var(--ink-primary)]">
-          {view.work.title}
-        </span>
-      </nav>
+      <BreadcrumbBar
+        hideBack
+        items={[
+          ...(view.backlinks.volume
+            ? [{ label: view.backlinks.volume.title, href: view.backlinks.volume.href }]
+            : []),
+          ...(view.currentChapter && chapterSlugParam
+            ? [
+                { label: view.work.title, href: "/works/" + encodeURIComponent(view.work.slug) },
+                { label: view.currentChapter.title },
+              ]
+            : [{ label: view.work.title }]),
+        ]}
+      />
       <BookTitleBlock
         eyebrow={kickerText}
         motifTag={null}

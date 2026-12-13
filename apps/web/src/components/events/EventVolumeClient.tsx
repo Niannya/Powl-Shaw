@@ -606,66 +606,59 @@ export function EventVolumeClient({
                                 const inBasket = basket.has(entry.slug);
 
                                 return (
-                                  <div
+                                  <WorkIndexRow
                                     key={entry.slug}
-                                    className="flex flex-col sm:flex-row sm:items-center sm:gap-2"
-                                  >
-                                    <div className="min-w-0 flex-1">
-                                      <WorkIndexRow
-                                        indexLabel={
-                                          group.renumber
-                                            ? String(group.startIndex + idx + 1)
-                                            : entry.indexLabel
-                                        }
-                                        href={`/works/${encodeURIComponent(entry.slug)}`}
-                                        title={
-                                          entry.withdrawn
-                                            ? P4_UI_COPY.reviews.withdrawnLabel +
-                                              " · " +
-                                              entry.title
-                                            : entry.title
-                                        }
-                                        subtitleHook={entry.subtitleHook}
-                                        trackVariant={entry.trackVariant}
-                                        motifTag={entry.motifTag || null}
-                                        authorLabel={bylineText}
-                                        wordCount={entry.wordCount}
-                                        publishedDateLabel={entry.publishedDateLabel}
-                                        stampBadge={entry.stampBadge}
-                                        isFinalist={entry.isFinalist}
-                                        totalRowsInBlock={group.entries.length}
-                                        isLast={idx === group.entries.length - 1}
-                                      />
-                                    </div>
-
-                                    <div className="mb-2 flex shrink-0 items-center gap-2 pl-3 sm:mb-0 sm:pl-0">
-                                      {entry.reviewsHref ? (
-                                        <Link
-                                          href={entry.reviewsHref}
-                                          className="inline-flex min-h-[44px] items-center px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline transition-colors duration-[140ms] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+                                    indexLabel={
+                                      group.renumber
+                                        ? String(group.startIndex + idx + 1)
+                                        : entry.indexLabel
+                                    }
+                                    href={`/works/${encodeURIComponent(entry.slug)}`}
+                                    title={
+                                      entry.withdrawn
+                                        ? P4_UI_COPY.reviews.withdrawnLabel + " · " + entry.title
+                                        : entry.title
+                                    }
+                                    subtitleHook={entry.subtitleHook}
+                                    trackVariant={entry.trackVariant}
+                                    motifTag={entry.motifTag || null}
+                                    authorLabel={bylineText}
+                                    wordCount={entry.wordCount}
+                                    publishedDateLabel={entry.publishedDateLabel}
+                                    stampBadge={entry.stampBadge}
+                                    isFinalist={entry.isFinalist}
+                                    totalRowsInBlock={group.entries.length}
+                                    isLast={idx === group.entries.length - 1}
+                                    actions={
+                                      <>
+                                        {entry.reviewsHref ? (
+                                          <Link
+                                            href={entry.reviewsHref}
+                                            className="ps-tap-44 inline-flex min-h-[44px] items-center px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline transition-colors duration-[140ms] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+                                          >
+                                            {p4Copy.workReviewLink}
+                                          </Link>
+                                        ) : null}
+                                        <button
+                                          type="button"
+                                          aria-pressed={inBasket}
+                                          onClick={() => basket.toggle(entry.slug)}
+                                          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium ${
+                                            inBasket
+                                              ? "text-[var(--accent-vermilion-ink)] underline"
+                                              : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
+                                          }`}
                                         >
-                                          {p4Copy.workReviewLink}
-                                        </Link>
-                                      ) : null}
-                                      <button
-                                        type="button"
-                                        aria-pressed={inBasket}
-                                        onClick={() => basket.toggle(entry.slug)}
-                                        className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium ${
-                                          inBasket
-                                            ? "text-[var(--accent-vermilion-ink)] underline"
-                                            : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
-                                        }`}
-                                      >
-                                        <Icon name="bookmark" size={12} />
-                                        <span>
-                                          {inBasket
-                                            ? siteCopy.pages.search.removeFromBasket
-                                            : workCopy.addToBasketAction}
-                                        </span>
-                                      </button>
-                                    </div>
-                                  </div>
+                                          <Icon name="bookmark" size={12} />
+                                          <span>
+                                            {inBasket
+                                              ? siteCopy.pages.search.removeFromBasket
+                                              : workCopy.addToBasketAction}
+                                          </span>
+                                        </button>
+                                      </>
+                                    }
+                                  />
                                 );
                               })}
                             </div>

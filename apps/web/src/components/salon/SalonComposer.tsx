@@ -486,7 +486,7 @@ export function SalonComposer({
     const normalizedBody = normalizeHeimuSyntax(body).trim();
     const trimmedTitle = title.trim();
     if (!normalizedBody || (channel === "threads" && !trimmedTitle)) {
-      setError(p6.errorInvalidInput);
+      setError(!normalizedBody ? "请填写正文。" : "请填写标题。");
       return;
     }
 

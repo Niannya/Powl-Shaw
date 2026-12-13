@@ -698,7 +698,7 @@ export const SITE_COPY = {
     curatorEvents: "暂无符合条件的活动。",
     reviewsPast: "暂无公开的往期评议。",
     bookshelfFiltered: "这个分类还空着。",
-    bookshelf: "尚未选中评议。可继续在图上选线。",
+    bookshelf: "书架还空着。读到喜欢的作品或共读书时，可以标记想读、在读或已读。",
     authorProfilePreparing: "个人主页尚在整理中，暂无已公开作品与阅读记录。",
     authorWorks: "暂未收录该笔名下的已公开作品。",
     authorReviews: "该笔名暂未留下公开绑定的评议记录。",
@@ -907,11 +907,12 @@ export const P2_UI_COPY = Object.freeze({
     roleAdmin: "管理员",
     bookshelf: {
       title: "我的书架",
-      eyebrow: "书桌 · 私人书架",
+      eyebrow: "工作台 · 私人书架",
       intro: "按账号收拢你想读、在读、已读和喜欢的作品与共读书，只有你自己能看到。",
       entryHint: "想读、在读、已读与喜欢的作品和共读书，都收在这一页。",
       entryAction: "进入书架",
-      backToDesk: "返回书桌",
+      backToDesk: "返回工作台",
+      currentAction: "去读破晓",
       emptyAction: "去读书",
       emptyFilteredAction: "查看全部",
       filterAll: "全部",
@@ -2106,7 +2107,7 @@ export const ACCOUNT_PROFILE_COPY = {
   legacyPensLead:
     "旧 /authors/[slug] 地址会转到本主页；主页展示哪些署名与作品，在上面「主页展示」里分别勾选。",
   legacyPensEmpty: "还没有绑定的笔名。",
-  legacyDeskLink: "回书桌",
+  legacyDeskLink: "回工作台",
   editHeading: "编辑资料",
   editLead: "昵称、签名与头像公开可见；保存采用版本校验，避免覆盖别处改动。",
   nicknameLabel: "昵称",
@@ -2209,7 +2210,8 @@ export const DESK_RENEWAL_COPY = {
   selfClaim: "请由其他管理员审核你的申请。",
   works: "涉及作品",
   pens: "笔名管理",
-  bookshelf: "我的作品",
+  myWorks: "我的作品",
+  bookshelf: "我的书架",
   profile: "修改个人资料",
 } as const;
 

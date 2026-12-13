@@ -39,8 +39,8 @@ export function projectedProfileSlug(author: unknown): string | null {
   return PUBLIC_PROFILE_SLUG_PATTERN.test(slug) ? slug : null;
 }
 
-/** Registry alphabet shared by `users.public_profile_slug` (3–32, `a-z0-9-`). */
-export const PUBLIC_PROFILE_SLUG_PATTERN = /^[a-z0-9-]{3,32}$/u;
+/** Registry alphabet shared by `users.public_profile_slug` (2–32, `a-z0-9_-`). */
+export const PUBLIC_PROFILE_SLUG_PATTERN = /^[a-z0-9_-]{2,32}$/u;
 
 /** Canonical public account page for a projected slug. */
 export function peopleHrefForProfileSlug(slug: string): string {

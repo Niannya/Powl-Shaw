@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { connection } from "next/server";
@@ -16,8 +17,10 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function LoginPage() {
   await connection();
+  const { pages } = await getResolvedSiteCopyCached();
   return (
     <div className="py-[var(--spacing-1)]">
+      <BreadcrumbBar items={[{ label: pages.auth.loginTitle }]} />
       <LoginForm />
     </div>
   );

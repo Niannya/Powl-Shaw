@@ -6,6 +6,7 @@ import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import {
   listClaimableAuthors,
   listClaimableWorks,
+  CLAIMABLE_WORKS_LIMIT,
   listOwnPenNames,
   type ClaimableAuthor,
   type ClaimableWork,
@@ -38,15 +39,18 @@ export type ClaimPickerWork = ClaimableWork & { readonly intake: boolean; readon
 
 export async function searchClaimableWorksAction(
   query: string,
+  offset = 0,
 ): Promise<
-  | { readonly ok: true; readonly works: readonly ClaimPickerWork[] }
+  | { readonly ok: true; readonly works: readonly ClaimPickerWork[]; readonly more: boolean }
   | { readonly ok: false; readonly error: string }
 > {
   const session = await currentActor();
   if (session === null) {
     return { ok: false, error: "unauthorized" };
   }
-  const works = await listClaimableWorks(session.client, query);
+  if (typeof query !== "string" || !query.trim()) return { ok: true, works: [], more: false };
+  const works = await listClaimableWorks(session.client, query, offset);
+  if (!works.length) return { ok: true, works: [], more: false };
   const sources = await session.client.execute({
     sql: `SELECT wa.work_id,a.slug,a.display_name,
           EXISTS(SELECT 1 FROM event_submissions es WHERE es.work_id=wa.work_id AND es.intake_idempotency_key IS NOT NULL) AS intake
@@ -57,6 +61,7 @@ export async function searchClaimableWorksAction(
   });
   return {
     ok: true,
+    more: works.length === CLAIMABLE_WORKS_LIMIT,
     works: works.flatMap((work) => {
       const source = sources.rows.find(
         (row) => row["work_id"] === work.workId && row["slug"] === work.sourceAuthorSlug,

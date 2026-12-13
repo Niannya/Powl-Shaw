@@ -20,7 +20,13 @@ import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
-import { ACCOUNT_PROFILE_COPY, formatSiteCopy, P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
+import {
+  DESK_RENEWAL_COPY,
+  ACCOUNT_PROFILE_COPY,
+  formatSiteCopy,
+  P2_UI_COPY,
+  P4_UI_COPY,
+} from "@/config/site-copy";
 
 export interface DeskManagementCapabilities {
   readonly canManageReading: boolean;
@@ -121,11 +127,6 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
   const router = useRouter();
   const { actor, authors, claims } = initialData;
 
-  const [works, setWorks] = useState<readonly DeskWorkSummary[]>(initialData.works);
-  const [filter, setFilter] = useState<VisibilityFilter>("all");
-  const [withdrawNotice, setWithdrawNotice] = useState<string | null>(null);
-  const [withdrawError, setWithdrawError] = useState<string | null>(null);
-
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showPasswords, setShowPasswords] = useState(false);
@@ -133,57 +134,6 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
   const [askboxDrawerOpen, setAskboxDrawerOpen] = useState(false);
-
-  const filteredWorks =
-    filter === "all" ? works : works.filter((work) => work.visibility === filter);
-
-  const filterOptions: readonly { readonly key: VisibilityFilter; readonly label: string }[] = [
-    { key: "all", label: "全部" },
-    { key: "draft", label: P2_UI_COPY.desk.visibilityDraft },
-    { key: "pending_review", label: P2_UI_COPY.desk.visibilityPendingReview },
-    { key: "submitted_sealed", label: P2_UI_COPY.desk.visibilitySealed },
-    { key: "published", label: P2_UI_COPY.desk.visibilityPublished },
-    { key: "members_only", label: P2_UI_COPY.desk.visibilityMembersOnly },
-  ];
-
-  async function handleWithdraw(workId: string): Promise<void> {
-    setWithdrawNotice(null);
-    setWithdrawError(null);
-
-    try {
-      const res = await fetch(`/api/desk/works/${encodeURIComponent(workId)}/withdraw`, {
-        method: "POST",
-      });
-      const payload = (await res.json().catch(() => ({}))) as {
-        readonly ok?: boolean;
-        readonly error?: string;
-        readonly version?: number;
-        readonly retryAfterSeconds?: number;
-      };
-
-      if (!res.ok || !payload.ok) {
-        setWithdrawError(mapWithdrawError(catalog, payload.error, payload.retryAfterSeconds));
-        return;
-      }
-
-      setWorks((prev) =>
-        prev.map((item) =>
-          item.id === workId
-            ? {
-                ...item,
-                visibility: "draft",
-                canSelfWithdraw: false,
-                version: typeof payload.version === "number" ? payload.version : item.version + 1,
-              }
-            : item,
-        ),
-      );
-      setWithdrawNotice(P2_UI_COPY.desk.withdrawSuccessNotice);
-      router.refresh();
-    } catch {
-      setWithdrawError(P2_UI_COPY.auth.errorNetwork);
-    }
-  }
 
   async function handleChangePassword(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -234,176 +184,19 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
       title="账号与笔名"
     >
       <div className="space-y-5">
-        <section aria-labelledby="desk-works-heading" className={CARD_CLASS}>
-          <div className={CARD_HEADER_CLASS}>
-            <div>
-              <h2
-                id="desk-works-heading"
-                className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
-              >
-                我的作品与草稿
-              </h2>
-              <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                所有笔名下的作品都在这里统一管理。
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+        <section className={CARD_CLASS}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-[family-name:var(--font-display-serif)] text-xl">
+              {P2_UI_COPY.desk.worksHeading}
+            </h2>
+            <div className="flex flex-wrap gap-3">
+              <ArictiaButton href="/desk/works">{DESK_RENEWAL_COPY.myWorks}</ArictiaButton>
               <ArictiaButton href="/desk/editor" leadingGlyph="+">
                 {catalog.desk.navNewWork}
               </ArictiaButton>
-              <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                {works.length}
-              </span>
             </div>
           </div>
-
-          {withdrawNotice ? (
-            <StatusNotice variant="success" className="mb-4">
-              {withdrawNotice}
-            </StatusNotice>
-          ) : null}
-          {withdrawError ? (
-            <StatusNotice variant="error" className="mb-4">
-              {withdrawError}
-            </StatusNotice>
-          ) : null}
-
-          {works.length === 0 ? (
-            <EmptyState
-              message={catalog.empty.worksEmpty}
-              action={
-                <ArictiaButton href="/desk/editor">
-                  {P2_UI_COPY.desk.worksEmptyAction}
-                </ArictiaButton>
-              }
-            />
-          ) : (
-            <>
-              <div
-                role="tablist"
-                aria-label={P2_UI_COPY.desk.worksHeading}
-                className="mb-3 flex flex-wrap gap-1.5"
-              >
-                {filterOptions.map((option) => {
-                  const active = filter === option.key;
-                  return (
-                    <button
-                      key={option.key}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setFilter(option.key)}
-                      className={`inline-flex min-h-[36px] ps-tap-44 cursor-pointer items-center border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] ${
-                        active
-                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                          : "border-[var(--border-hair)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {option.label}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {filteredWorks.length === 0 ? (
-                <EmptyState
-                  message={catalog.empty.searchFiltered}
-                  showWatermark={false}
-                  action={
-                    <PaperButton variant="secondary" onClick={() => setFilter("all")}>
-                      查看全部
-                    </PaperButton>
-                  }
-                />
-              ) : (
-                <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0">
-                  {filteredWorks.map((work) => {
-                    const isReadable =
-                      work.visibility === "published" || work.visibility === "members_only";
-                    const authorDisplay =
-                      work.authorNames.length > 0 ? work.authorNames.join(" · ") : actor.username;
-                    return (
-                      <li
-                        key={work.id}
-                        className="border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3.5"
-                      >
-                        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-baseline gap-2.5">
-                              <span className="font-[family-name:var(--font-display-serif)] text-[1.02rem] leading-[1.45] text-[var(--ink-primary)]">
-                                {work.title || P2_UI_COPY.studio.newWorkTitle}
-                              </span>
-                              {work.motifTag ? (
-                                <span className="font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)]">
-                                  {work.motifTag}
-                                </span>
-                              ) : null}
-                            </div>
-                            <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                              <span className="border border-[var(--border-control)] bg-[var(--bg-sheet)] px-1.5 py-0.5 leading-none">
-                                {visibilityLabel(work.visibility)}
-                              </span>
-                              <span>{authorDisplay}</span>
-                              <span className="font-[family-name:var(--font-mono)] tabular-nums text-[var(--ink-muted)]">
-                                {work.wordCount.toLocaleString("en-US")} 字
-                              </span>
-                              <span className="font-[family-name:var(--font-mono)] tabular-nums text-[var(--ink-muted)]">
-                                v{work.version}
-                              </span>
-                            </div>
-                            {work.canReleaseBody || work.canRevealBylines ? (
-                              <WorkDisclosureActions
-                                workSlug={work.slug}
-                                version={work.version}
-                                canReleaseBody={work.canReleaseBody}
-                                canRevealBylines={work.canRevealBylines}
-                              />
-                            ) : null}
-                          </div>
-
-                          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                            {work.isOwner ? (
-                              <Link
-                                href={`/desk/editor/${encodeURIComponent(work.id)}?byline=1#studio-byline`}
-                                className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-                              >
-                                {P2_UI_COPY.desk.claimsBylinedEditAction}
-                              </Link>
-                            ) : null}
-                            <Link
-                              href={`/desk/editor/${encodeURIComponent(work.id)}`}
-                              data-tone="core"
-                              className="ps-action-btn ps-action-btn--compact min-h-[38px] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium no-underline"
-                            >
-                              {P2_UI_COPY.desk.actionEdit}
-                            </Link>
-                            {isReadable ? (
-                              <Link
-                                href={`/works/${encodeURIComponent(work.slug)}`}
-                                className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-                              >
-                                阅读
-                              </Link>
-                            ) : null}
-                            {work.canSelfWithdraw ? (
-                              <DangerConfirmAction
-                                label={P2_UI_COPY.desk.actionWithdraw}
-                                confirmTitle={P2_UI_COPY.desk.withdrawConfirmTitle}
-                                confirmDescription={P2_UI_COPY.desk.withdrawConfirmDesc}
-                                onConfirm={() => handleWithdraw(work.id)}
-                              />
-                            ) : null}
-                          </div>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </>
-          )}
         </section>
-
         <section aria-labelledby="desk-bookshelf-heading" className={CARD_CLASS}>
           <div className={CARD_HEADER_CLASS}>
             <div>
@@ -557,7 +350,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             >
               /authors/me
             </Link>
-            。 新增笔名请前往历史作品认领；资料维护可在
+            。 在创作台填写新笔名，也可以认领历史作品。资料维护可在
             <Link
               href="/authors/me/profile"
               className="ml-1 text-[var(--ink-primary)] underline underline-offset-[0.18em]"
@@ -684,7 +477,6 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
           <form
             onSubmit={(event) => void handleChangePassword(event)}
             className="max-w-[440px] space-y-4"
-            noValidate
           >
             {passwordSuccess ? (
               <StatusNotice variant="success">{passwordSuccess}</StatusNotice>
@@ -740,6 +532,239 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
           onChanged={() => router.refresh()}
         />
       ) : null}
+    </DeskAdminShell>
+  );
+}
+
+export function DeskWorksClient({
+  actor,
+  initialWorks,
+}: {
+  actor: DeskOverviewData["actor"];
+  initialWorks: readonly DeskWorkSummary[];
+}) {
+  const catalog = useSiteCopy();
+  const router = useRouter();
+  const works = initialWorks;
+  const [filter, setFilter] = useState<VisibilityFilter>("all");
+  const [withdrawNotice, setWithdrawNotice] = useState<string | null>(null);
+  const [withdrawError, setWithdrawError] = useState<string | null>(null);
+
+  const filteredWorks =
+    filter === "all" ? works : works.filter((work) => work.visibility === filter);
+
+  const filterOptions: readonly { readonly key: VisibilityFilter; readonly label: string }[] = [
+    { key: "all", label: "全部" },
+    { key: "draft", label: P2_UI_COPY.desk.visibilityDraft },
+    { key: "pending_review", label: P2_UI_COPY.desk.visibilityPendingReview },
+    { key: "submitted_sealed", label: P2_UI_COPY.desk.visibilitySealed },
+    { key: "published", label: P2_UI_COPY.desk.visibilityPublished },
+    { key: "members_only", label: P2_UI_COPY.desk.visibilityMembersOnly },
+  ];
+
+  async function handleWithdraw(workId: string): Promise<void> {
+    setWithdrawNotice(null);
+    setWithdrawError(null);
+
+    try {
+      const res = await fetch(`/api/desk/works/${encodeURIComponent(workId)}/withdraw`, {
+        method: "POST",
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        readonly ok?: boolean;
+        readonly error?: string;
+        readonly version?: number;
+        readonly retryAfterSeconds?: number;
+      };
+
+      if (!res.ok || !payload.ok) {
+        setWithdrawError(mapWithdrawError(catalog, payload.error, payload.retryAfterSeconds));
+        return;
+      }
+
+      setWithdrawNotice(P2_UI_COPY.desk.withdrawSuccessNotice);
+      router.refresh();
+    } catch {
+      setWithdrawError(P2_UI_COPY.auth.errorNetwork);
+    }
+  }
+
+  return (
+    <DeskAdminShell
+      activeSection="works"
+      role={actor.role}
+      username={actor.username}
+      title={DESK_RENEWAL_COPY.myWorks}
+    >
+      <section aria-labelledby="desk-works-heading" className={CARD_CLASS}>
+        <div className={CARD_HEADER_CLASS}>
+          <div>
+            <h2
+              id="desk-works-heading"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
+            >
+              我的作品与草稿
+            </h2>
+            <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+              所有笔名下的作品都在这里统一管理。
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <ArictiaButton href="/desk/editor" leadingGlyph="+">
+              {catalog.desk.navNewWork}
+            </ArictiaButton>
+            <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+              {works.length}
+            </span>
+          </div>
+        </div>
+
+        {withdrawNotice ? (
+          <StatusNotice variant="success" className="mb-4">
+            {withdrawNotice}
+          </StatusNotice>
+        ) : null}
+        {withdrawError ? (
+          <StatusNotice variant="error" className="mb-4">
+            {withdrawError}
+          </StatusNotice>
+        ) : null}
+
+        {works.length === 0 ? (
+          <EmptyState
+            message={catalog.empty.worksEmpty}
+            action={
+              <ArictiaButton href="/desk/editor">{P2_UI_COPY.desk.worksEmptyAction}</ArictiaButton>
+            }
+          />
+        ) : (
+          <>
+            <div
+              role="tablist"
+              aria-label={P2_UI_COPY.desk.worksHeading}
+              className="mb-3 flex flex-wrap gap-1.5"
+            >
+              {filterOptions.map((option) => {
+                const active = filter === option.key;
+                return (
+                  <button
+                    key={option.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(option.key)}
+                    className={`inline-flex min-h-[36px] ps-tap-44 cursor-pointer items-center border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] ${
+                      active
+                        ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                        : "border-[var(--border-hair)] bg-[var(--bg-panel)] text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredWorks.length === 0 ? (
+              <EmptyState
+                message={catalog.empty.searchFiltered}
+                showWatermark={false}
+                action={
+                  <PaperButton variant="secondary" onClick={() => setFilter("all")}>
+                    查看全部
+                  </PaperButton>
+                }
+              />
+            ) : (
+              <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0">
+                {filteredWorks.map((work) => {
+                  const isReadable =
+                    work.visibility === "published" || work.visibility === "members_only";
+                  const authorDisplay =
+                    work.authorNames.length > 0 ? work.authorNames.join(" · ") : actor.username;
+                  return (
+                    <li
+                      key={work.id}
+                      className="border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3.5"
+                    >
+                      <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-baseline gap-2.5">
+                            <span className="font-[family-name:var(--font-display-serif)] text-[1.02rem] leading-[1.45] text-[var(--ink-primary)]">
+                              {work.title || P2_UI_COPY.studio.newWorkTitle}
+                            </span>
+                            {work.motifTag ? (
+                              <span className="font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)]">
+                                {work.motifTag}
+                              </span>
+                            ) : null}
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                            <span className="border border-[var(--border-control)] bg-[var(--bg-sheet)] px-1.5 py-0.5 leading-none">
+                              {visibilityLabel(work.visibility)}
+                            </span>
+                            <span>{authorDisplay}</span>
+                            <span className="font-[family-name:var(--font-mono)] tabular-nums text-[var(--ink-muted)]">
+                              {work.wordCount.toLocaleString("en-US")} 字
+                            </span>
+                            <span className="font-[family-name:var(--font-mono)] tabular-nums text-[var(--ink-muted)]">
+                              v{work.version}
+                            </span>
+                          </div>
+                          {work.canReleaseBody || work.canRevealBylines ? (
+                            <WorkDisclosureActions
+                              workSlug={work.slug}
+                              version={work.version}
+                              canReleaseBody={work.canReleaseBody}
+                              canRevealBylines={work.canRevealBylines}
+                            />
+                          ) : null}
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {work.isOwner ? (
+                            <Link
+                              href={`/desk/editor/${encodeURIComponent(work.id)}?byline=1#studio-byline`}
+                              className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                            >
+                              {P2_UI_COPY.desk.claimsBylinedEditAction}
+                            </Link>
+                          ) : null}
+                          {work.isOwner ? (
+                            <Link
+                              href={`/desk/editor/${encodeURIComponent(work.id)}`}
+                              data-tone="core"
+                              className="ps-action-btn ps-action-btn--compact min-h-[38px] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium no-underline"
+                            >
+                              {P2_UI_COPY.desk.actionEdit}
+                            </Link>
+                          ) : null}
+                          {isReadable ? (
+                            <Link
+                              href={`/works/${encodeURIComponent(work.slug)}`}
+                              className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                            >
+                              阅读
+                            </Link>
+                          ) : null}
+                          {work.canSelfWithdraw ? (
+                            <DangerConfirmAction
+                              label={P2_UI_COPY.desk.actionWithdraw}
+                              confirmTitle={P2_UI_COPY.desk.withdrawConfirmTitle}
+                              confirmDescription={P2_UI_COPY.desk.withdrawConfirmDesc}
+                              onConfirm={() => handleWithdraw(work.id)}
+                            />
+                          ) : null}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
+        )}
+      </section>
     </DeskAdminShell>
   );
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -8,7 +10,7 @@ import { importDocxAction } from "@/app/(editorial)/desk/editor/actions";
 import { convertMarkdownToStudioHtml } from "@/components/studio/tiptap-extensions";
 import { P2_UI_COPY } from "@/config/site-copy";
 import { STUDIO_COPY } from "@/config/studio-copy";
-import { ArictiaButton, PaperButton, StatusNotice } from "@/components/primitives";
+import { ArictiaButton, FieldError, PaperButton, StatusNotice } from "@/components/primitives";
 
 export interface MailIntakeTrackOption {
   readonly id: string;
@@ -132,6 +134,7 @@ export function MailIntakeClient({
     (draft) => !outcomes[draft.draftId] || outcomes[draft.draftId]?.status === "failed",
   );
   const [expanded, setExpanded] = useState<string | null>(null);
+  const [issue, setIssue] = useState<{ id: string; message: string } | null>(null);
 
   const filteredRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -225,6 +228,8 @@ export function MailIntakeClient({
       Pick<DraftRow, "title" | "byline" | "contentText" | "layoutPreset" | "trackSlug">
     >,
   ): void {
+    if (issue && Object.keys(patch).some((field) => issue.id === `${draftId}-${field}`))
+      setIssue(null);
     setDrafts((current) =>
       current.map((draft) => {
         if (draft.draftId !== draftId) return draft;
@@ -261,17 +266,25 @@ export function MailIntakeClient({
       });
       return;
     }
+    setIssue(null);
     for (const draft of actionable) {
-      if (draft.title.trim().length === 0) {
-        setFeedback({ variant: "error", message: "每一篇都需要标题。" });
-        return;
-      }
-      if (draft.contentText.trim().length === 0) {
-        setFeedback({ variant: "error", message: "每一篇都需要正文。" });
-        return;
-      }
-      if (draft.contentText.length > MAX_TEXT_CHARS) {
-        setFeedback({ variant: "error", message: `单篇正文最多 ${MAX_TEXT_CHARS} 字。` });
+      const titleError = !draft.title.trim()
+        ? FORM_COPY.intakeTitle
+        : draft.title.trim().length > 200
+          ? FORM_COPY.tooLong(200)
+          : null;
+      const bodyError = !draft.contentText.trim()
+        ? FORM_COPY.intakeBody
+        : draft.contentText.length > MAX_TEXT_CHARS
+          ? FORM_COPY.tooLong(MAX_TEXT_CHARS)
+          : null;
+      const message = titleError || bodyError;
+      if (message) {
+        const id = `${draft.draftId}-${titleError ? "title" : "contentText"}`;
+        setFeedback(null);
+        setIssue({ id, message: FORM_COPY.intakeError(drafts.indexOf(draft) + 1, message) });
+        if (!titleError) setExpanded(draft.draftId);
+        window.requestAnimationFrame(() => document.getElementById(id)?.focus());
         return;
       }
     }
@@ -493,6 +506,8 @@ export function MailIntakeClient({
               <tbody>
                 {drafts.map((draft, index) => {
                   const outcome = outcomes[draft.draftId];
+                  const titleId = `${draft.draftId}-title`;
+                  const contentId = `${draft.draftId}-contentText`;
                   return (
                     <tr key={draft.draftId} className="border-b border-[var(--border-hair)]">
                       <td className="py-4">
@@ -508,6 +523,11 @@ export function MailIntakeClient({
                             </span>
                             <input
                               aria-label={`第 ${index + 1} 篇标题`}
+                              id={titleId}
+                              aria-invalid={issue?.id === titleId}
+                              aria-describedby={
+                                issue?.id === titleId ? `${titleId}-error` : undefined
+                              }
                               value={draft.title}
                               maxLength={200}
                               onChange={(event) =>
@@ -571,6 +591,10 @@ export function MailIntakeClient({
                               移除
                             </button>
                           </div>
+                          <FieldError
+                            id={`${titleId}-error`}
+                            message={issue?.id === titleId ? issue.message : null}
+                          />
                           <details
                             className="group"
                             open={expanded === draft.draftId}
@@ -589,12 +613,21 @@ export function MailIntakeClient({
                             </summary>
                             <textarea
                               aria-label={`第 ${index + 1} 篇正文`}
+                              id={contentId}
+                              aria-invalid={issue?.id === contentId}
+                              aria-describedby={
+                                issue?.id === contentId ? `${contentId}-error` : undefined
+                              }
                               value={draft.contentText}
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { contentText: event.target.value })
                               }
                               rows={5}
                               className="mt-2 w-full border border-[var(--border-hair)] bg-[var(--bg-subtle)] p-3 font-[family-name:var(--font-serif)] text-[0.9rem] leading-[1.8] text-[var(--ink-primary)]"
+                            />
+                            <FieldError
+                              id={`${contentId}-error`}
+                              message={issue?.id === contentId ? issue.message : null}
                             />
                           </details>
                         </fieldset>

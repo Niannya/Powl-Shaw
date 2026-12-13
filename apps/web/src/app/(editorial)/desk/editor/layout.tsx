@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import type { ReactNode } from "react";
 
 /**
@@ -13,6 +14,15 @@ export default function DeskEditorLayout({ children }: Readonly<{ children: Reac
       data-zone="core"
       className="flex min-h-dvh flex-col bg-[var(--bg-page)] text-[var(--ink-primary)]"
     >
+      <BreadcrumbBar
+        compact
+        className="px-4 py-2 sm:px-6"
+        items={[
+          { label: "工作台", href: "/desk" },
+          { label: "我的作品", href: "/desk/works" },
+          { label: "编辑作品" },
+        ]}
+      />
       {children}
     </div>
   );

@@ -290,7 +290,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     <div className="flex flex-wrap items-baseline gap-2.5">
                       <Link
                         href={`/works/${encodeURIComponent(item.slug)}`}
-                        className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                        className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center ps-work-row-title min-w-0 [overflow-wrap:anywhere] font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
                       >
                         {item.title}
                       </Link>
@@ -329,7 +329,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     {item.publishedDateLabel ?? "—"}
                   </span>
 
-                  <div className="flex justify-start sm:justify-end">
+                  <div className="flex justify-end">
                     <button
                       type="button"
                       aria-pressed={inBasket}

@@ -201,14 +201,14 @@ export function SearchDirectoryClient({
           </span>
           <Link
             href={`/works/${encodeURIComponent(item.slug)}`}
-            className="ps-work-row-title truncate font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--ink-primary)] transition-colors hover:text-[var(--accent-vermilion-ink)]"
+            className="ps-work-row-title min-w-0 [overflow-wrap:anywhere] sm:truncate font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--ink-primary)] transition-colors hover:text-[var(--accent-vermilion-ink)]"
           >
             {item.title}
           </Link>
           {item.isFinalist ? <Stamp variant="finalist" className="shrink-0" /> : null}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 pl-[2.75rem] sm:justify-end sm:pl-0">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 pl-[2.75rem] [overflow-wrap:anywhere] sm:justify-end sm:pl-0">
           {item.motifTag ? (
             <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
               {item.motifTag}
@@ -227,7 +227,7 @@ export function SearchDirectoryClient({
             type="button"
             aria-pressed={inStapler}
             onClick={() => handleToggleStapler(item.slug)}
-            className={`min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+            className={`max-sm:ml-auto min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
               inStapler
                 ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
                 : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)]"

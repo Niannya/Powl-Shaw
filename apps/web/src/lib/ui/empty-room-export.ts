@@ -1,3 +1,4 @@
+import { defaultRoomLayout, wrapRoomText, type RoomLayout } from "./empty-room-layout";
 import { layoutVerticalCjkText } from "@powlshaw/contracts";
 
 export interface EmptyRoomExportBlock {
@@ -13,6 +14,8 @@ export interface EmptyRoomExportBlock {
   readonly rotateDeg?: number;
   readonly pinned?: boolean;
   readonly maxCharsPerColumn?: number;
+  readonly layout?: RoomLayout | undefined;
+  readonly relativeSize?: number | undefined;
 }
 
 export interface EmptyRoomExportSilkLink {
@@ -187,7 +190,14 @@ export async function renderEmptyRoomPostcardCanvas(
   for (const block of blocks) {
     const center = centers.get(block.id);
     if (!center) continue;
-    const fontSize = fontSizeForScale(block.scale);
+    const format = block.layout ?? defaultRoomLayout(block.scale, block.orientation);
+    const fontSize = block.relativeSize
+      ? block.relativeSize * sheetW
+      : (fontSizeForScale(block.scale) * format.size) / 100;
+    const lineHeight = (fontSize * format.leading) / 100;
+    const spacing = (fontSize * format.tracking) / 100;
+    const alignment = format.align === "start" ? 0 : format.align === "center" ? 0.5 : 1;
+    const wrapped = wrapRoomText(block.text, block.maxCharsPerColumn ?? format.wrap);
     const fontFamily = fontFamilyForScale(block.scale);
     const textColor = block.ink === "muted" ? inkMuted : inkPrimary;
     const padX = block.material === "bare" ? 8 : 18;
@@ -200,9 +210,11 @@ export async function renderEmptyRoomPostcardCanvas(
     }
 
     if (block.orientation === "vertical") {
-      const layout = layoutVerticalCjkText(block.text, {
+      const layout = layoutVerticalCjkText(wrapped.text, {
         fontSize,
-        maxCharsPerColumn: block.maxCharsPerColumn ?? 14,
+        charStep: fontSize + spacing,
+        columnStep: lineHeight,
+        maxCharsPerColumn: block.text.length || 1,
       });
       verticalGlyphCount += layout.glyphs.length;
 
@@ -224,9 +236,12 @@ export async function renderEmptyRoomPostcardCanvas(
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
 
+      const rows = wrapped.text.split("\n").map((line) => Array.from(line).length);
       for (const glyph of layout.glyphs) {
         const gx = originX + padX + glyph.x + glyph.offsetX;
-        const gy = originY + padY + glyph.y + glyph.offsetY;
+        const offset =
+          (layout.maxRows - (rows[glyph.column] ?? 0)) * (fontSize + spacing) * alignment;
+        const gy = originY + padY + glyph.y + glyph.offsetY + offset;
         ctx.save();
         ctx.translate(gx, gy);
         if (glyph.rotateDeg !== 0) {
@@ -244,8 +259,8 @@ export async function renderEmptyRoomPostcardCanvas(
       }
     } else {
       ctx.font = `400 ${fontSize}px ${fontFamily}`;
-      const lines = block.text.replace(/\r\n?/g, "\n").split("\n");
-      const lineHeight = fontSize * 1.65;
+      const lines = wrapped.text.split("\n");
+      ctx.letterSpacing = `${spacing}px`;
       const maxLineW = lines.reduce((m, line) => Math.max(m, ctx.measureText(line).width), 0);
       const boxW = maxLineW + padX * 2;
       const boxH = lines.length * lineHeight + padY * 2 - (lineHeight - fontSize);
@@ -261,10 +276,15 @@ export async function renderEmptyRoomPostcardCanvas(
       }
 
       ctx.fillStyle = textColor;
-      ctx.textAlign = "left";
+      ctx.textAlign =
+        format.align === "start" ? "left" : format.align === "center" ? "center" : "right";
       ctx.textBaseline = "middle";
       lines.forEach((line, idx) => {
-        ctx.fillText(line, originX + padX, originY + padY + fontSize / 2 + idx * lineHeight);
+        ctx.fillText(
+          line,
+          originX + padX + maxLineW * alignment,
+          originY + padY + fontSize / 2 + idx * lineHeight,
+        );
       });
 
       if (block.pinned) {

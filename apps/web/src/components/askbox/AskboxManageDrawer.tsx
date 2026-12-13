@@ -523,8 +523,15 @@ export function AskboxManageDrawer({
                         </p>
                       </div>
 
-                      <div className="flex flex-col gap-2.5 border-t border-dashed border-[var(--border-hair)] pt-3">
+                      <form
+                        className="flex flex-col gap-2.5 border-t border-dashed border-[var(--border-hair)] pt-3"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void handleAnswerSubmit(item);
+                        }}
+                      >
                         <HairlineTextarea
+                          required
                           label={p2Copy.askboxAnswerLabel}
                           rows={3}
                           maxLength={20000}
@@ -533,6 +540,8 @@ export function AskboxManageDrawer({
                           error={itemErrors[item.itemRef] ?? null}
                           onChange={(e) => {
                             const val = e.target.value;
+                            if (itemErrors[item.itemRef])
+                              setItemErrors((prev) => ({ ...prev, [item.itemRef]: "" }));
                             setDraftAnswers((prev) => ({ ...prev, [item.itemRef]: val }));
                           }}
                         />
@@ -556,15 +565,15 @@ export function AskboxManageDrawer({
                           <PaperButton
                             variant="primary"
                             busy={isSaving}
-                            disabled={!draftValue.trim() || savingItemRef !== null}
-                            onClick={() => void handleAnswerSubmit(item)}
+                            type="submit"
+                            disabled={savingItemRef !== null}
                             className="px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium"
                           >
                             <Icon name="pen-line" size={13} />
                             <span>{askCopy.manageAnswerSubmit}</span>
                           </PaperButton>
                         </div>
-                      </div>
+                      </form>
                     </article>
                   );
                 })}

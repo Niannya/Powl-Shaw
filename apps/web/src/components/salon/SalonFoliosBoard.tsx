@@ -1,3 +1,5 @@
+import { collectionCopy as c } from "@/config/collection-copy";
+import type { folioCollections } from "@/server/salon/collections";
 import Link from "next/link";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
@@ -16,6 +18,7 @@ import { SalonFolioCatalogRow, SalonFolioEntry } from "@/components/salon/SalonF
 import { SalonFoliosSidebar } from "@/components/salon/SalonFoliosSidebar";
 
 export interface SalonFoliosBoardProps {
+  readonly collections?: Awaited<ReturnType<typeof folioCollections>>;
   readonly view: SalonFoliosViewDto;
   readonly query: SalonFoliosQuery;
 }
@@ -79,7 +82,11 @@ function FilterRow({ label, items }: Readonly<FilterRowProps>) {
  * 门廊式页眉（GALLERY / FOLIOS）→ 三组筛选 → 9 : 3 主栏 + 编目边栏 → 游标分页 → 右下「发布作品」。
  * 首次空态隐藏筛选与边栏；筛选无结果保留筛选并提供「清除筛选」。
  */
-export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps>) {
+export async function SalonFoliosBoard({
+  view,
+  query,
+  collections = [],
+}: Readonly<SalonFoliosBoardProps>) {
   const { pages, empty } = await getResolvedSiteCopyCached();
   const filtersVisible = view.hasAny;
   const filtered = salonFoliosIsFiltered(query);
@@ -105,10 +112,36 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
         >
           {pages.salon.foliosHeading}
         </h1>
-        <ArictiaButton href="/desk/editor?source=folios" tone="ink">
-          {pages.salon.publishFolioAction}
-        </ArictiaButton>
+        <div className="flex flex-wrap gap-3">
+          <ArictiaButton href="/salon/folios/new" tone="ink">
+            {c.personal}
+          </ArictiaButton>
+          <ArictiaButton href="/desk/editor?source=folios" tone="ink">
+            {pages.salon.publishFolioAction}
+          </ArictiaButton>
+        </div>
       </header>
+      {collections.length ? (
+        <section className="border-y border-[var(--border-hair)] py-4">
+          <h2 className="mb-2 text-lg">{c.folioHeading}</h2>
+          <ul className="grid gap-x-6 sm:grid-cols-2">
+            {collections.map((item) => (
+              <li key={item.id} className="min-w-0">
+                <Link
+                  className="flex min-h-[44px] items-center justify-between gap-3 py-2 wrap-anywhere hover:underline"
+                  href={"/salon/threads/" + encodeURIComponent(item.id)}
+                >
+                  <span>{item.title}</span>
+                  <span className="text-sm text-[var(--ink-secondary)]">
+                    {item.members ? c.memberLabel + " · " : ""}
+                    {item.name}
+                  </span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
 
       {filtersVisible ? (
         <section
@@ -161,7 +194,9 @@ export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoar
       ) : null}
 
       {!view.hasAny ? (
-        <EmptyState message={empty.salonFolios} />
+        collections.length ? null : (
+          <EmptyState message={empty.salonFolios} />
+        )
       ) : view.entries.length === 0 ? (
         <EmptyState
           message={empty.salonFoliosFiltered}

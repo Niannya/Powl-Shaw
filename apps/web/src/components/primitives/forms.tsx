@@ -1,11 +1,16 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
   useState,
   type ButtonHTMLAttributes,
+  type ChangeEvent,
+  type FocusEvent,
+  type InvalidEvent,
   type InputHTMLAttributes,
   type ReactNode,
   type SelectHTMLAttributes,
@@ -233,6 +238,7 @@ export function FieldError({ id, message, className = "" }: Readonly<FieldErrorP
   return (
     <p
       id={id}
+      role="alert"
       className={`m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[0.8rem] leading-[1.5] text-[var(--accent-vermilion-ink)] ${className}`.trim()}
     >
       <span aria-hidden="true">{prefix}</span>
@@ -275,6 +281,82 @@ export function StatusNotice({ variant, children, className = "" }: Readonly<Sta
   );
 }
 
+type NativeField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+function syncFieldValidity(field: NativeField | null) {
+  if (!field || field.type === "password") return;
+  let error = "";
+  if (field.required && field.value !== "" && !field.value.trim()) error = FORM_COPY.spaces;
+  if (!(field instanceof HTMLSelectElement) && field.value !== "") {
+    // Browser length constraints don't apply to programmatically restored values.
+    if (field.minLength > field.value.length) error = FORM_COPY.tooShort(field.minLength);
+    if (field.maxLength >= 0 && field.value.length > field.maxLength)
+      error = FORM_COPY.tooLong(field.maxLength);
+  }
+  field.setCustomValidity(error);
+}
+
+function fieldMessage(field: NativeField) {
+  const { validity } = field;
+  if (validity.valueMissing)
+    return field instanceof HTMLSelectElement ? FORM_COPY.select : FORM_COPY.required;
+  if (field instanceof HTMLInputElement) {
+    if (validity.patternMismatch && field.title) return field.title;
+    if (field.type === "number") {
+      if (validity.rangeUnderflow) return FORM_COPY.minimum(field.min);
+      if (validity.rangeOverflow) return FORM_COPY.maximum(field.max);
+      if (validity.stepMismatch && (!field.step || field.step === "1")) return FORM_COPY.integer;
+    }
+  }
+
+  return field.validationMessage;
+}
+
+/** Leave the first edit quiet. After blur or a submit attempt, explain errors next to
+ * the control and clear them as soon as the value is corrected. */
+function useFieldValidity<T extends NativeField>(
+  value: unknown,
+  onBlur?: (event: FocusEvent<T>) => void,
+  onChange?: (event: ChangeEvent<T>) => void,
+  onInvalid?: (event: InvalidEvent<T>) => void,
+) {
+  const [issue, setIssue] = useState<{ value: string; message: string } | null>(null);
+  const check = (field: T) => {
+    syncFieldValidity(field);
+    setIssue({ value: field.value, message: fieldMessage(field) });
+  };
+  return {
+    message: issue && (value == null || String(value) === issue.value) ? issue.message : null,
+    handlers: {
+      // Recheck controlled values replaced by an import, a successful save or a form reset.
+      ref: (field: T | null) => syncFieldValidity(field),
+      onBlur(event: FocusEvent<T>) {
+        // Inserting an error during pointerdown can move the submit button out
+        // from under the pointer. Let the browser fire invalid on submission.
+        const next = event.relatedTarget;
+        const submitting =
+          next instanceof HTMLButtonElement &&
+          next.type === "submit" &&
+          next.form &&
+          next.form === event.currentTarget.form &&
+          !next.formNoValidate &&
+          !next.form.noValidate;
+        if (!submitting) check(event.currentTarget);
+        onBlur?.(event);
+      },
+      onChange(event: ChangeEvent<T>) {
+        if (issue) check(event.currentTarget);
+        else syncFieldValidity(event.currentTarget);
+        onChange?.(event);
+      },
+      onInvalid(event: InvalidEvent<T>) {
+        check(event.currentTarget);
+        onInvalid?.(event);
+      },
+    },
+  };
+}
+
 export interface HairlineInputProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string;
   hint?: string;
@@ -305,10 +387,8 @@ export function HairlineInput({
   const inputId = providedId ?? autoId;
   const hintId = `${inputId}-hint`;
   const errorId = `${inputId}-error`;
-  const [nativeError, setNativeError] = useState<string | null>(null);
-  const [touched, setTouched] = useState(false);
-
-  const activeError = error || (touched ? nativeError : null);
+  const validity = useFieldValidity<HTMLInputElement>(rest.value, onBlur, onChange, onInvalid);
+  const activeError = error || validity.message;
   const describedBy = [hint ? hintId : null, activeError ? errorId : null]
     .filter(Boolean)
     .join(" ");
@@ -334,24 +414,7 @@ export function HairlineInput({
         disabled={disabled}
         aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
-        onBlur={(e) => {
-          setTouched(true);
-          setNativeError(e.currentTarget.validity.valid ? null : e.currentTarget.validationMessage);
-          onBlur?.(e);
-        }}
-        onChange={(e) => {
-          if (touched) {
-            setNativeError(
-              e.currentTarget.validity.valid ? null : e.currentTarget.validationMessage,
-            );
-          }
-          onChange?.(e);
-        }}
-        onInvalid={(e) => {
-          setTouched(true);
-          setNativeError(e.currentTarget.validationMessage);
-          onInvalid?.(e);
-        }}
+        {...validity.handlers}
         className={`ps-hairline-field min-h-[42px] w-full bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.98rem] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
@@ -382,13 +445,20 @@ export function HairlineTextarea({
   rows = 4,
   containerClassName = "",
   className = "",
+  onBlur,
+  onChange,
+  onInvalid,
   ...rest
 }: Readonly<HairlineTextareaProps>) {
   const autoId = useId();
+  const validity = useFieldValidity<HTMLTextAreaElement>(rest.value, onBlur, onChange, onInvalid);
   const textareaId = providedId ?? autoId;
   const hintId = `${textareaId}-hint`;
   const errorId = `${textareaId}-error`;
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ");
+  const activeError = error || validity.message;
+  const describedBy = [hint ? hintId : null, activeError ? errorId : null]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className={`flex flex-col ${containerClassName}`.trim()}>
@@ -410,18 +480,19 @@ export function HairlineTextarea({
         id={textareaId}
         rows={rows}
         disabled={disabled}
-        aria-invalid={error ? "true" : "false"}
+        {...validity.handlers}
+        aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
         className={`ps-hairline-field w-full resize-y bg-transparent px-0 py-2 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.8] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
-            : error
+            : activeError
               ? "border-0 border-b-2 border-[var(--accent-vermilion-ink)]"
               : "border-0 border-b border-[var(--border-control)] focus:border-b-2 focus:border-[var(--ink-primary)]"
         } ${className}`.trim()}
         {...rest}
       />
-      <FieldError id={errorId} message={error} />
+      <FieldError id={errorId} message={activeError} />
     </div>
   );
 }
@@ -442,13 +513,20 @@ export function HairlineSelect({
   children,
   containerClassName = "",
   className = "",
+  onBlur,
+  onChange,
+  onInvalid,
   ...rest
 }: Readonly<HairlineSelectProps>) {
   const autoId = useId();
+  const validity = useFieldValidity<HTMLSelectElement>(rest.value, onBlur, onChange, onInvalid);
   const selectId = providedId ?? autoId;
   const hintId = `${selectId}-hint`;
   const errorId = `${selectId}-error`;
-  const describedBy = [hint ? hintId : null, error ? errorId : null].filter(Boolean).join(" ");
+  const activeError = error || validity.message;
+  const describedBy = [hint ? hintId : null, activeError ? errorId : null]
+    .filter(Boolean)
+    .join(" ");
 
   return (
     <div className={`flex flex-col ${containerClassName}`.trim()}>
@@ -469,12 +547,13 @@ export function HairlineSelect({
       <select
         id={selectId}
         disabled={disabled}
-        aria-invalid={error ? "true" : "false"}
+        {...validity.handlers}
+        aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
         className={`ps-hairline-field min-h-[42px] w-full bg-[var(--bg-book-page)] px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.85rem] text-[var(--ink-primary)] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
-            : error
+            : activeError
               ? "border-0 border-b-2 border-[var(--accent-vermilion-ink)]"
               : "border-0 border-b border-[var(--border-control)] focus:border-b-2 focus:border-[var(--ink-primary)]"
         } ${className}`.trim()}
@@ -482,7 +561,7 @@ export function HairlineSelect({
       >
         {children}
       </select>
-      <FieldError id={errorId} message={error} />
+      <FieldError id={errorId} message={activeError} />
     </div>
   );
 }

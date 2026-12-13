@@ -1,5 +1,6 @@
 "use client";
 
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
 
@@ -15,6 +16,7 @@ export default function AppError({
 
   return (
     <main className="mx-auto flex min-h-[60dvh] max-w-[44rem] flex-col justify-center px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">
+      <BreadcrumbBar items={[{ label: errors.unexpectedErrorTitle }]} />
       <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-2)]">
         <h1 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.56rem] font-normal tracking-[0.03em]">
           {errors.unexpectedErrorTitle}

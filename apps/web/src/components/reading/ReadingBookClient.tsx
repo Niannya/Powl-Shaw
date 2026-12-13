@@ -1,5 +1,6 @@
 "use client";
 
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState } from "react";
@@ -106,14 +107,9 @@ export function ReadingBookClient({
 
   return (
     <div className="flex flex-col gap-[var(--spacing-2)]">
-      <div>
-        <Link
-          href="/reading"
-          className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-        >
-          {p5.backToHallLink}
-        </Link>
-      </div>
+      <BreadcrumbBar
+        items={[{ label: readingCopy.title, href: "/reading" }, { label: overview.book.title }]}
+      />
 
       {/* Book Typographic Folio Header */}
       <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 sm:px-9 sm:py-9">

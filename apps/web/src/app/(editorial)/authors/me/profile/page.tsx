@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { notFound } from "next/navigation";
 import { getDatabase } from "@/server/db";
 import { getProfileSettings } from "@/server/auth/account-profile";
@@ -11,5 +12,10 @@ export default async function ProfilePage() {
   const { client } = await getDatabase();
   const settings = await getProfileSettings(client, actor.id);
   if (!settings) notFound();
-  return <AccountProfileEditor initial={settings} />;
+  return (
+    <>
+      <BreadcrumbBar items={[{ label: "工作台", href: "/desk" }, { label: PROFILE_COPY.edit }]} />
+      <AccountProfileEditor initial={settings} />
+    </>
+  );
 }

@@ -1,18 +1,12 @@
 "use client";
 
-import { Suspense, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { BinderyDock } from "@/components/bindery/BinderyDock";
 import { resolveZoneForPathname } from "@/config/zone-tokens";
 import { useClientPathname } from "@/lib/ui/client-pathname";
-import { useTrackNavigationHistory } from "@/lib/ui/nav-history";
 
 export interface EditorialZoneScopeProps {
   readonly children: ReactNode;
-}
-
-function NavigationHistoryTracker() {
-  useTrackNavigationHistory();
-  return null;
 }
 
 /**
@@ -31,9 +25,6 @@ export function EditorialZoneScope({ children }: Readonly<EditorialZoneScopeProp
       data-zone={zone}
       className="flex min-h-dvh flex-col overflow-x-clip bg-[var(--bg-page)] text-[var(--ink-primary)]"
     >
-      <Suspense fallback={null}>
-        <NavigationHistoryTracker />
-      </Suspense>
       {children}
       <BinderyDock />
     </div>

@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
+  WORK_SELF_WITHDRAW_WINDOW_MINUTES,
   workTypographyConfigSchema,
   type PublicWorkBgmDto,
   type PublicWorkSidenoteDto,
@@ -67,7 +68,7 @@ export async function requireDeskActor(nextPath = "/desk"): Promise<SessionActor
 
 function projectProfileSlug(row: Row): { readonly profileSlug?: string } {
   const slug = str(row, "profile_slug").trim();
-  return /^[a-z0-9-]{3,32}$/u.test(slug) ? { profileSlug: slug } : {};
+  return /^[a-z0-9_-]{2,32}$/u.test(slug) ? { profileSlug: slug } : {};
 }
 
 export interface DeskAuthorSummary {
@@ -105,7 +106,10 @@ export interface DeskOverviewData {
   readonly claims: readonly OwnPenNameClaim[];
 }
 
-export async function loadDeskOverviewData(actor: SessionActor): Promise<DeskOverviewData> {
+export async function loadDeskOverviewData(
+  actor: SessionActor,
+  includeWorks = true,
+): Promise<DeskOverviewData> {
   const handle = await getDatabase();
   const client = handle.client;
 
@@ -120,8 +124,10 @@ export async function loadDeskOverviewData(actor: SessionActor): Promise<DeskOve
              ORDER BY a.created_at ASC, a.id ASC`,
       args: [actor.id],
     }),
-    client.execute({
-      sql: `SELECT DISTINCT w.id, w.slug, w.title, w.motif_tag, w.visibility,
+    !includeWorks
+      ? { rows: [] }
+      : client.execute({
+          sql: `SELECT DISTINCT w.id, w.slug, w.title, w.motif_tag, w.visibility,
                             w.structure_mode, w.layout_preset, w.word_count,
                             w.version, COALESCE(w.content_updated_at, w.created_at) AS updated_at,
                             w.initial_published_at, w.draft_owner_user_id
@@ -129,10 +135,9 @@ export async function loadDeskOverviewData(actor: SessionActor): Promise<DeskOve
               LEFT JOIN work_authors wa ON wa.work_id = w.id
               LEFT JOIN authors a ON a.id = wa.author_id
              WHERE a.claimed_by_user_id = ? OR (w.visibility='draft' AND w.draft_owner_user_id = ?)
-             ORDER BY COALESCE(w.content_updated_at, w.created_at) DESC, w.id DESC
-             LIMIT 100`,
-      args: [actor.id, actor.id],
-    }),
+             ORDER BY COALESCE(w.content_updated_at, w.created_at) DESC, w.id DESC`,
+          args: [actor.id, actor.id],
+        }),
     listOwnClaims(client, actor.id),
   ]);
 
@@ -153,14 +158,13 @@ export async function loadDeskOverviewData(actor: SessionActor): Promise<DeskOve
   const creditCountByWork = new Map<string, number>();
   const revealedCountByWork = new Map<string, number>();
   if (workIds.length > 0) {
-    const placeholders = workIds.map(() => "?").join(", ");
     const creditsRes = await client.execute({
       sql: `SELECT wa.work_id, a.display_name, wa.role, a.claimed_by_user_id, wa.is_revealed
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
-             WHERE wa.work_id IN (${placeholders})
+             WHERE wa.work_id IN (SELECT value FROM json_each(?))
              ORDER BY wa.sort_order ASC, wa.id ASC`,
-      args: workIds,
+      args: [JSON.stringify(workIds)],
     });
     for (const row of creditsRes.rows) {
       const workId = str(row, "work_id");
@@ -184,7 +188,10 @@ export async function loadDeskOverviewData(actor: SessionActor): Promise<DeskOve
   const works: DeskWorkSummary[] = await Promise.all(
     worksRes.rows.map(async (row) => {
       const id = str(row, "id");
-      const canSelfWithdraw = await canSelfWithdrawWork(client, id, actor.id);
+      const canSelfWithdraw =
+        Date.parse(str(row, "initial_published_at")) >=
+          Date.now() - WORK_SELF_WITHDRAW_WINDOW_MINUTES * 60_000 &&
+        (await canSelfWithdrawWork(client, id, actor.id));
       const owner =
         ownerClaimedByWork.get(id) === actor.id ||
         (row["visibility"] === "draft" && row["draft_owner_user_id"] === actor.id);

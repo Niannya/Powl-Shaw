@@ -1,8 +1,8 @@
 "use client";
 
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
-import Link from "next/link";
 import type { AnthologyBundleDto } from "@powlshaw/contracts";
 import { PDFDocument } from "pdf-lib";
 import { fetchAnthologyBundleAction } from "@/app/(editorial)/search/actions";
@@ -295,18 +295,13 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
   return (
     <div className="ps-bindery-root min-h-dvh overflow-x-clip bg-[var(--bg-page)] px-4 py-6 text-[var(--ink-primary)] sm:px-8">
+      <BreadcrumbBar
+        className="ps-bindery-controls mx-auto max-w-[780px]"
+        items={[{ label: searchCopy.title, href: "/search" }, { label: p3.binderyPrintTitle }]}
+      />
       {/* Screen-only control strip (hidden in `@media print`) */}
       <div className="ps-bindery-controls mx-auto mb-6 flex max-w-[780px] flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-4">
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/search"
-            className="inline-flex min-h-[36px] items-center font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
-          >
-            {p3.binderyBackToSearch}
-          </Link>
-          <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {p3.binderyPrintTitle}
-          </span>
           {bundle && bundle.works.length > 0 ? (
             <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] tabular-nums">
               {formatSiteCopy(p6.binderyCountTemplate, { count: bundle.works.length })}

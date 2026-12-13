@@ -366,15 +366,21 @@ export function EditorialHeader({
   return (
     <>
       <header className="sticky top-0 z-[100] h-[var(--header-main-h)] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]">
-        <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 sm:px-6">
+        <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
           {/* Left: Brand + EST. 2017 + 6 Primary Channels + Independent Empty Room */}
-          <div className="flex min-w-0 items-center gap-4 xl:gap-6">
+          <div className="flex min-w-0 items-center gap-4 max-sm:@container max-sm:flex-1 xl:gap-6">
             <Link
               href="/home"
               aria-label={nav.brandHomeAriaLabel}
-              className="ps-syzygy-trigger inline-flex min-h-[44px] shrink-0 items-center gap-2 text-[var(--ink-primary)] no-underline"
+              className="ps-syzygy-trigger inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center gap-2 text-[var(--ink-primary)] no-underline"
             >
-              <BrandMark size={28} showWordmark hideLatinOnMobile enableViewTransition />
+              <BrandMark
+                size={28}
+                showWordmark
+                hideLatinOnMobile
+                enableViewTransition
+                className="@max-[5rem]:[&>span]:hidden"
+              />
               <span className="hidden font-[family-name:var(--font-mono)] text-[11px] tracking-[0.08em] text-[var(--ink-muted)] xl:inline">
                 {topbar.estLabel}
               </span>
@@ -606,7 +612,7 @@ export function EditorialHeader({
               type="button"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 text-[var(--ink-primary)] lg:hidden"
+              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 text-[var(--ink-primary)] max-[399px]:gap-1 max-[399px]:px-1 lg:hidden"
             >
               <span>{nav.mobileDrawerOpen}</span>
               <span aria-hidden="true">☰</span>

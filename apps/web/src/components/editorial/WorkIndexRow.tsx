@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { TrackVariant } from "@powlshaw/contracts";
 import { Hairline } from "@/components/primitives/Hairline";
@@ -27,6 +28,7 @@ export interface WorkIndexRowProps {
   isLast?: boolean;
   ruleStyle?: "translucent" | "svg-dotted";
   className?: string;
+  actions?: ReactNode;
 }
 
 /**
@@ -49,57 +51,65 @@ export function WorkIndexRow({
   isLast = false,
   ruleStyle = "translucent",
   className = "",
+  actions,
 }: Readonly<WorkIndexRowProps>) {
   const showBottomRule = totalRowsInBlock > 8 && !isLast;
   const formattedCount = wordCount.toLocaleString("en-US");
 
   return (
     <div className={className}>
-      <Link
-        href={href}
-        className="ps-work-row group relative flex min-h-[calc(1.75*var(--lh-mobile))] flex-col justify-center gap-1 px-3 py-2 text-[var(--ink-primary)] no-underline transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:bg-[var(--bg-whisper)] sm:min-h-[calc(1.5*var(--lh))] sm:flex-row sm:items-baseline sm:justify-between sm:gap-4 sm:py-1.5"
-      >
-        <div className="flex min-w-0 items-baseline gap-2.5">
-          <span className="w-[2.5em] shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-            {indexLabel}
-          </span>
-          <span className="ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)]">
-            {title}
-          </span>
-          {subtitleHook ? (
-            <span className="hidden truncate font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)] lg:inline">
-              — {subtitleHook}
+      <div className="flex min-w-0 flex-col sm:flex-row sm:items-center sm:gap-2">
+        <Link
+          href={href}
+          className="ps-work-row group relative flex min-w-0 sm:flex-1 min-h-[calc(1.75*var(--lh-mobile))] flex-col justify-center gap-1 px-3 py-2 text-[var(--ink-primary)] no-underline transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:bg-[var(--bg-whisper)] sm:min-h-[calc(1.5*var(--lh))] sm:flex-row sm:items-baseline sm:justify-between sm:gap-4 sm:py-1.5"
+        >
+          <div className="flex min-w-0 items-baseline gap-2.5">
+            <span className="w-[2.5em] shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+              {indexLabel}
             </span>
-          ) : null}
-        </div>
+            <span className="ps-work-row-title min-w-0 [overflow-wrap:anywhere] font-[family-name:var(--font-display-serif)] text-[1.02rem] tracking-[0.02em] text-[var(--ink-primary)]">
+              {title}
+            </span>
+            {subtitleHook ? (
+              <span className="hidden truncate font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)] lg:inline">
+                — {subtitleHook}
+              </span>
+            ) : null}
+          </div>
 
-        <div className="flex shrink-0 flex-wrap items-baseline justify-end gap-3 pl-[calc(2.5em+0.75rem)] sm:pl-0">
-          {motifTag ? (
-            <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
-              {motifTag}
+          <div className="flex min-w-0 flex-wrap items-baseline justify-end gap-3 [overflow-wrap:anywhere] pl-[calc(2.5em+0.75rem)] sm:pl-0">
+            {motifTag ? (
+              <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
+                {motifTag}
+              </span>
+            ) : null}
+            {isFinalist ? <Stamp variant="finalist" /> : null}
+            {stampBadge === "new" ? <Stamp variant="new" /> : null}
+            {stampBadge === "updated" ? <Stamp variant="updated" /> : null}
+            {authorLabel.trim().length > 0 ? (
+              <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
+                {authorLabel}
+              </span>
+            ) : null}
+            <span className="inline-flex items-baseline gap-0.5 text-[var(--ink-muted)]">
+              <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
+                {formattedCount}
+              </span>
+              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium">字</span>
             </span>
-          ) : null}
-          {isFinalist ? <Stamp variant="finalist" /> : null}
-          {stampBadge === "new" ? <Stamp variant="new" /> : null}
-          {stampBadge === "updated" ? <Stamp variant="updated" /> : null}
-          {authorLabel.trim().length > 0 ? (
-            <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
-              {authorLabel}
-            </span>
-          ) : null}
-          <span className="inline-flex items-baseline gap-0.5 text-[var(--ink-muted)]">
-            <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
-              {formattedCount}
-            </span>
-            <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium">字</span>
-          </span>
-          {publishedDateLabel ? (
-            <span className="hidden font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums lg:inline">
-              {publishedDateLabel}
-            </span>
-          ) : null}
-        </div>
-      </Link>
+            {publishedDateLabel ? (
+              <span className="hidden font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums lg:inline">
+                {publishedDateLabel}
+              </span>
+            ) : null}
+          </div>
+        </Link>
+        {actions ? (
+          <div className="flex flex-wrap items-center justify-end gap-2 px-3 pb-2 sm:shrink-0 sm:p-0">
+            {actions}
+          </div>
+        ) : null}
+      </div>
       {showBottomRule ? <Hairline tier={ruleStyle === "svg-dotted" ? "l3-dotted" : "l3"} /> : null}
     </div>
   );

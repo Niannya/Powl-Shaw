@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { notFound } from "next/navigation";
 import { getDatabase } from "@/server/db";
 import { listPenNames } from "@/server/works/pen-names";
@@ -11,5 +12,12 @@ export default async function PenNames() {
   const { client } = await getDatabase();
   const list = await listPenNames(client, actor.id);
   if (!list) notFound();
-  return <PenNamesClient initial={list} />;
+  return (
+    <>
+      <BreadcrumbBar
+        items={[{ label: "工作台", href: "/desk" }, { label: PROFILE_COPY.penTitle }]}
+      />
+      <PenNamesClient initial={list} />
+    </>
+  );
 }

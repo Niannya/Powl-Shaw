@@ -1,5 +1,7 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useMemo, useState, type FormEvent } from "react";
@@ -140,7 +142,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
   const [maxUsesInput, setMaxUsesInput] = useState("1");
   const [expiresDaysInput, setExpiresDaysInput] = useState("");
   const [inviteSubmitting, setInviteSubmitting] = useState(false);
-  const [inviteFieldError, setInviteFieldError] = useState<string | null>(null);
   const [issuedInvite, setIssuedInvite] = useState<{
     readonly code: string;
     readonly maxUses: number;
@@ -237,22 +238,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     const trimmedDays = expiresDaysInput.trim();
     const parsedDays = trimmedDays.length > 0 ? Number(trimmedDays) : null;
 
-    if (
-      trimmedLabel.length < 1 ||
-      trimmedLabel.length > 64 ||
-      !Number.isInteger(parsedMaxUses) ||
-      parsedMaxUses < 1 ||
-      parsedMaxUses > 500 ||
-      (parsedDays !== null && (!Number.isFinite(parsedDays) || parsedDays <= 0))
-    ) {
-      setInviteFieldError(P2_UI_COPY.auth.errorInvalidInput);
-      return;
-    }
-
     const expiresAt =
       parsedDays !== null ? new Date(Date.now() + parsedDays * 86400000).toISOString() : null;
 
-    setInviteFieldError(null);
     setFeedback(null);
     setInviteSubmitting(true);
 
@@ -603,7 +591,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
             <form
               onSubmit={(event) => void handleIssueInvite(event)}
-              noValidate
               className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-3 sm:items-end"
             >
               <HairlineInput
@@ -612,11 +599,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 maxLength={64}
                 required
                 value={batchLabel}
-                error={inviteFieldError}
-                onChange={(e) => {
-                  setBatchLabel(e.target.value);
-                  if (inviteFieldError) setInviteFieldError(null);
-                }}
+                onChange={(e) => setBatchLabel(e.target.value)}
               />
               <HairlineInput
                 label={P2_UI_COPY.admin.inviteMaxUsesLabel}
@@ -625,10 +608,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 max={500}
                 required
                 value={maxUsesInput}
-                onChange={(e) => {
-                  setMaxUsesInput(e.target.value);
-                  if (inviteFieldError) setInviteFieldError(null);
-                }}
+                onChange={(e) => setMaxUsesInput(e.target.value)}
                 className="font-[family-name:var(--font-mono)]"
               />
               <HairlineInput
@@ -637,10 +617,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 min={1}
                 max={3650}
                 value={expiresDaysInput}
-                onChange={(e) => {
-                  setExpiresDaysInput(e.target.value);
-                  if (inviteFieldError) setInviteFieldError(null);
-                }}
+                onChange={(e) => setExpiresDaysInput(e.target.value)}
                 className="font-[family-name:var(--font-mono)]"
               />
               <div className="sm:col-span-3">
@@ -1072,6 +1049,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end">
               <HairlineInput
                 label="作品路径"
+                hint={FORM_COPY.takedown}
+                error={takedownSlug && !trimmedTakedownSlug ? FORM_COPY.spaces : null}
                 placeholder={P2_UI_COPY.admin.takedownSlugPlaceholder}
                 value={takedownSlug}
                 onChange={(e) => setTakedownSlug(e.target.value)}

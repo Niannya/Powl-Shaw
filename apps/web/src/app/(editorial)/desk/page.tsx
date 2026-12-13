@@ -18,7 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default async function DeskPage() {
   const actor = await requireDeskActor("/desk");
-  const [data, handle] = await Promise.all([loadDeskOverviewData(actor), getDatabase()]);
+  const [data, handle] = await Promise.all([loadDeskOverviewData(actor, false), getDatabase()]);
   const [canManageReadingBooks, canPlan, members, moderation] = await Promise.all([
     canManageReading(handle.client, actor.id),
     canPlanEvents(handle.client, actor.id),

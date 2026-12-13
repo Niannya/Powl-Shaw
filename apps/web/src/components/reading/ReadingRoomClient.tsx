@@ -1,5 +1,6 @@
 "use client";
 
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -445,8 +446,6 @@ export function ReadingRoomClient({
     () => ({
       mode: "reading_room" as const,
       backHref: `/reading/${encodeURIComponent(book.slug)}`,
-      backLabel: p5.backToBookLink,
-      backCompactLabel: p5.backToBookCompact,
       centerTitle: currentChapter.title,
       showStandardPaper: false,
       tocTrigger: {
@@ -487,8 +486,6 @@ export function ReadingRoomClient({
       bubblesVisible,
       currentChapter.title,
       handleToggleSpoilerLock,
-      p5.backToBookCompact,
-      p5.backToBookLink,
       p5.workBubblesToggleOff,
       p5.workBubblesToggleOn,
       readerBar.spoilerLockOff,
@@ -510,6 +507,14 @@ export function ReadingRoomClient({
   return (
     <div className="flex flex-col">
       <RouteHeadingFocus targetId="reading-chapter-heading" />
+      <BreadcrumbBar
+        hideBack
+        items={[
+          { label: readingCopy.title, href: "/reading" },
+          { label: book.title, href: "/reading/" + encodeURIComponent(book.slug) },
+          { label: currentChapter.title },
+        ]}
+      />
 
       {/* Chapter Opening Typographic Header (Pure Single-Column Golden Folio) */}
       <header className="mb-[var(--spacing-1)] border-b border-[var(--border-hair)] pb-5">

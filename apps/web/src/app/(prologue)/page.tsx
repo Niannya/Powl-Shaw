@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { ViewTransition } from "react";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
@@ -89,6 +90,7 @@ export default async function ProloguePage() {
       className="grid min-h-dvh grid-rows-[auto_1fr_auto] bg-[var(--bg-page)] px-6 py-5 sm:px-10 sm:py-7"
     >
       <div className="flex min-h-11 items-center justify-end gap-1.5 sm:min-h-9">
+        <BreadcrumbBar compact className="mr-auto" items={[{ label: "扉页" }]} />
         <PaperSchemePopover />
         <DayNightToggle />
       </div>

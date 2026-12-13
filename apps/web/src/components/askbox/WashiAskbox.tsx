@@ -324,6 +324,7 @@ export function WashiAskbox({
 
               <HairlineTextarea
                 label={reviewCopy.askboxTitle}
+                required
                 rows={4}
                 maxLength={ASKBOX_MAX_QUESTION_LENGTH}
                 value={questionText}
@@ -343,7 +344,7 @@ export function WashiAskbox({
               <div className="flex items-center justify-end gap-3">
                 <ArictiaButton
                   type="submit"
-                  disabled={submitting || cooldownSeconds > 0 || questionText.trim().length === 0}
+                  disabled={submitting || cooldownSeconds > 0}
                   leadingGlyph="✥"
                 >
                   {submitting

@@ -1,4 +1,6 @@
 import type { Metadata } from "next";
+import { getDatabase } from "@/server/db";
+import { folioCollections } from "@/server/salon/collections";
 import { connection } from "next/server";
 import { loadSalonFoliosPageData } from "@/app/(editorial)/salon/_data";
 import { SalonFoliosBoard } from "@/components/salon/SalonFoliosBoard";
@@ -45,8 +47,9 @@ async function SalonFoliosStream({ searchParams }: Readonly<SalonFoliosPageProps
     sort: firstParam(sp.sort),
     cursor: firstParam(sp.cursor),
   };
-  const { view, query } = await loadSalonFoliosPageData(raw);
-  return <SalonFoliosBoard view={view} query={query} />;
+  const { view, query, viewer } = await loadSalonFoliosPageData(raw);
+  const collections = await folioCollections((await getDatabase()).client, !!viewer.actor);
+  return <SalonFoliosBoard collections={collections} view={view} query={query} />;
 }
 
 /**

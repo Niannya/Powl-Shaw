@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import Link from "next/link";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -9,6 +10,7 @@ export default async function NotFound() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[46rem] flex-col justify-center bg-[var(--bg-page)] px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">
+      <BreadcrumbBar items={[{ label: "404" }]} />
       <div className="relative border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-2)]">
         <TowerPlate tone="mist" size="masthead" placement="overhang" />
 
@@ -24,7 +26,7 @@ export default async function NotFound() {
           </div>
 
           <h1 className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.5rem,3vw,2.05rem)] leading-[1.35] font-normal tracking-[0.04em] text-[var(--ink-primary)]">
-            {errors.forbiddenTitle}
+            {errors.notFoundTitle}
           </h1>
         </div>
 

@@ -1,5 +1,7 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type ReactNode, type FormEvent } from "react";
 import Link from "next/link";
@@ -519,6 +521,7 @@ function EventEditor({
                     minLength={2}
                     maxLength={80}
                     pattern="[a-z0-9\-]+"
+                    title={FORM_COPY.slug}
                     label={c.slug}
                     value={form.slug}
                     onChange={(e) => fields({ slug: e.target.value })}
@@ -870,6 +873,7 @@ function EventEditor({
             <HairlineInput
               label={c.deletionPrompt}
               value={titleCheck}
+              error={titleCheck && titleCheck !== event?.title ? FORM_COPY.titleConfirmation : null}
               onChange={(e) => setTitleCheck(e.target.value)}
             />
           </>

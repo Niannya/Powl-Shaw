@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { loadEventVolumePageBundle } from "@/app/(editorial)/_lib/events-data";
@@ -38,6 +39,7 @@ export default async function PowlshawIndexPage({
   if (!bundle) {
     return (
       <div className="w-full border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-10">
+        <BreadcrumbBar items={[{ label: siteCopy.pages.powlshaw.title }]} />
         <RouteHeadingFocus targetId="powlshaw-empty-heading" />
         <h1
           id="powlshaw-empty-heading"

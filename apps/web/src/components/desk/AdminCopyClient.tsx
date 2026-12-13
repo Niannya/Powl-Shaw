@@ -1,5 +1,7 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -7,6 +9,7 @@ import {
   COPY_OVERRIDE_KEYS,
   MAX_COPY_OVERRIDE_LENGTH,
   PROLOGUE_EPIGRAPH_LEAD,
+  SAFE_PROLOGUE_AUDIO_KEY_REGEX,
   type CopyOverrideKey,
   type CopyOverridesMap,
 } from "@powlshaw/contracts";
@@ -146,6 +149,16 @@ export function AdminCopyClient({
   );
   const [nextRowSeq, setNextRowSeq] = useState(() => initialEpigraphs.length + 100);
   const [audioAssetInput, setAudioAssetInput] = useState(initialAudioAssetKey ?? "");
+  const [checkedSettings, setCheckedSettings] = useState(false);
+  const normalizedPool = epigraphRows.map((row) => normalizeEpigraphLine(row.text));
+  const epigraphIssues = normalizedPool.map((line, index) => {
+    if (!line) return FORM_COPY.required;
+    if (Array.from(line).length > 120) return FORM_COPY.tooLong(120);
+    const first = normalizedPool.indexOf(line);
+    return first === index ? null : FORM_COPY.epigraphRepeat(first + 1);
+  });
+  const trimmedAudio = audioAssetInput.trim();
+  const invalidAudio = Boolean(trimmedAudio && !SAFE_PROLOGUE_AUDIO_KEY_REGEX.test(trimmedAudio));
   const [savingPrologue, setSavingPrologue] = useState(false);
 
   const dirtyCount = useMemo(
@@ -203,7 +216,13 @@ export function AdminCopyClient({
       const trimmed = (draftOverrides[key] ?? "").trim();
       if (trimmed.length === 0) continue;
       if (trimmed.length > MAX_COPY_OVERRIDE_LENGTH) {
-        setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
+        setActiveGroup(groupIdForCopyKey(key));
+        setSearchQuery(key);
+        setOnlyModified(false);
+        setFeedback({
+          variant: "error",
+          message: `${fieldLabels[key] ?? key}，${FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH)}`,
+        });
         return;
       }
       payload[key] = trimmed;
@@ -270,21 +289,19 @@ export function AdminCopyClient({
     event.preventDefault();
     if (savingPrologue) return;
 
-    const normalizedPool = epigraphRows.map((row) => normalizeEpigraphLine(row.text));
+    setCheckedSettings(true);
     if (normalizedPool.length < 1 || normalizedPool.length > 200) {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
+      setFeedback({ variant: "error", message: FORM_COPY.epigraphCount });
       return;
     }
-    const seen = new Set<string>();
-    for (const line of normalizedPool) {
-      if (line.length === 0 || Array.from(line).length > 120 || seen.has(line)) {
-        setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
-        return;
-      }
-      seen.add(line);
+    const issueIndex = epigraphIssues.findIndex(Boolean);
+    if (issueIndex !== -1 || invalidAudio) {
+      setFeedback(null);
+      setActiveTab(issueIndex !== -1 ? "epigraphs" : "audio");
+      const id = issueIndex !== -1 ? `epigraph-${issueIndex}` : "prologue-audio";
+      window.requestAnimationFrame(() => document.getElementById(id)?.focus());
+      return;
     }
-
-    const trimmedAudio = audioAssetInput.trim();
     const audioAssetKey = trimmedAudio.length > 0 ? trimmedAudio : null;
 
     setFeedback(null);
@@ -308,6 +325,7 @@ export function AdminCopyClient({
           text: line,
         })),
       );
+      setCheckedSettings(false);
       setAudioAssetInput(result.data.audioAssetKey ?? "");
       setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.epigraphSavedNotice });
       router.refresh();
@@ -493,7 +511,7 @@ export function AdminCopyClient({
                             maxLength={MAX_COPY_OVERRIDE_LENGTH}
                             placeholder={P3_UI_COPY.adminP3.copyOverridePlaceholder}
                             value={currentDraft}
-                            error={isTooLong ? P2_UI_COPY.auth.errorInvalidInput : null}
+                            error={isTooLong ? FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH) : null}
                             containerClassName="[&>label]:sr-only"
                             onChange={(e) => {
                               const val = e.target.value;
@@ -510,7 +528,7 @@ export function AdminCopyClient({
                             maxLength={MAX_COPY_OVERRIDE_LENGTH}
                             placeholder={P3_UI_COPY.adminP3.copyOverridePlaceholder}
                             value={currentDraft}
-                            error={isTooLong ? P2_UI_COPY.auth.errorInvalidInput : null}
+                            error={isTooLong ? FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH) : null}
                             containerClassName="[&>label]:sr-only"
                             onChange={(e) => {
                               const val = e.target.value;
@@ -573,11 +591,9 @@ export function AdminCopyClient({
           <form onSubmit={(e) => void handleSavePrologueSettings(e)} noValidate className="mt-5">
             <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
               {epigraphRows.map((row, idx) => {
-                const normalizedPreview = normalizeEpigraphLine(row.text);
+                const normalizedPreview = normalizedPool[idx] ?? "";
                 const hasLead = normalizedPreview.startsWith(PROLOGUE_EPIGRAPH_LEAD);
                 const charCount = Array.from(normalizedPreview).length;
-                const rowError =
-                  charCount === 0 || charCount > 120 ? P2_UI_COPY.auth.errorInvalidInput : null;
 
                 return (
                   <li key={row.id} className="py-4">
@@ -585,8 +601,9 @@ export function AdminCopyClient({
                       <HairlineInput
                         label={`#${idx + 1}`}
                         value={row.text}
-                        maxLength={120}
-                        error={rowError}
+                        id={`epigraph-${idx}`}
+                        required
+                        error={checkedSettings ? (epigraphIssues[idx] ?? null) : null}
                         containerClassName="flex-1"
                         onChange={(e) => {
                           const val = e.target.value;
@@ -670,7 +687,9 @@ export function AdminCopyClient({
 
           <form onSubmit={(e) => void handleSavePrologueSettings(e)} noValidate className="mt-5">
             <HairlineInput
+              id="prologue-audio"
               label={P3_UI_COPY.adminP3.audioKeyLabel}
+              error={checkedSettings && invalidAudio ? FORM_COPY.audioKey : null}
               placeholder={P3_UI_COPY.adminP3.audioKeyPlaceholder}
               maxLength={256}
               value={audioAssetInput}

@@ -11,7 +11,9 @@ import {
   ArictiaButton,
   DangerConfirmAction,
   EmptyState,
+  HairlineInput,
   HairlineSelect,
+  HairlineTextarea,
   Icon,
   PaperButton,
   PaperDrawer,
@@ -417,33 +419,32 @@ export function BubbleNotesDrawer({
         ) : null}
 
         {openReplyRef === bubble.bubbleRef && canWrite && !bubble.isWithdrawnPlaceholder ? (
-          <div className="mt-3 flex gap-2 border-t border-[var(--border-hair)] pt-2.5">
-            <input
-              type="text"
-              aria-label={p5.replyPlaceholder}
+          <form
+            className="mt-3 flex items-start gap-2 border-t border-[var(--border-hair)] pt-2.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleSubmitReply(bubble.bubbleRef);
+            }}
+          >
+            <HairlineInput
+              required
+              maxLength={1000}
+              containerClassName="min-w-0 flex-1 [&>label]:sr-only"
+              label={p5.replyPlaceholder}
               placeholder={p5.replyPlaceholder}
               value={replyDrafts[bubble.bubbleRef] ?? ""}
               onChange={(e) =>
                 setReplyDrafts((prev) => ({ ...prev, [bubble.bubbleRef]: e.target.value }))
               }
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  void handleSubmitReply(bubble.bubbleRef);
-                }
-              }}
-              className="min-h-[40px] min-w-0 flex-1 border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-b-2 focus:border-[var(--ink-primary)]"
             />
             <PaperButton
               variant="secondary"
-              disabled={
-                busyReplyRef === bubble.bubbleRef || !(replyDrafts[bubble.bubbleRef] ?? "").trim()
-              }
-              onClick={() => void handleSubmitReply(bubble.bubbleRef)}
+              disabled={busyReplyRef === bubble.bubbleRef}
+              type="submit"
             >
               {p5.replySubmitAction}
             </PaperButton>
-          </div>
+          </form>
         ) : null}
       </article>
     );
@@ -628,8 +629,13 @@ export function BubbleNotesDrawer({
                 )
               ) : null}
 
-              <textarea
-                aria-label={p5.composerHeading}
+              <HairlineTextarea
+                key={effectiveComposeMode}
+                label={
+                  effectiveComposeMode === "chapter_note" ? chapterNotesTitle : p5.composerHeading
+                }
+                required={effectiveComposeMode === "chapter_note"}
+                containerClassName="[&>label]:sr-only"
                 rows={3}
                 maxLength={1000}
                 placeholder={
@@ -639,7 +645,6 @@ export function BubbleNotesDrawer({
                 }
                 value={noteText}
                 onChange={(e) => setNoteText(e.target.value)}
-                className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-sheet)] p-2.5 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.7] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--ink-primary)]"
               />
 
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -677,9 +682,7 @@ export function BubbleNotesDrawer({
                   disabled={
                     submitting ||
                     cooldownSeconds > 0 ||
-                    (effectiveComposeMode === "chapter_note"
-                      ? noteText.trim().length === 0
-                      : !pendingAnchor)
+                    (effectiveComposeMode === "quote" && !pendingAnchor)
                   }
                 >
                   {cooldownSeconds > 0

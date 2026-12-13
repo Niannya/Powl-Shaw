@@ -135,7 +135,6 @@ export function WorkCommentsSection({
   const [submitting, setSubmitting] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
-  const [fieldError, setFieldError] = useState<string | null>(null);
 
   const workCopy = catalog.pages.work;
   const p2WorkCopy = P2_UI_COPY.work;
@@ -224,12 +223,6 @@ export function WorkCommentsSection({
     setStatusSuccess(null);
 
     const normalizedMarkdown = contentMarkdown.trim().replace(/\/heimu\{([^{}]+)\}/g, "%%$1%%");
-    if (normalizedMarkdown.length < 1 || normalizedMarkdown.length > 4000) {
-      setFieldError(P2_UI_COPY.auth.errorInvalidInput);
-      return;
-    }
-
-    setFieldError(null);
     setSubmitting(true);
 
     const effectiveAsBlindAuthor = canUseBlindAlias && asAnonymousWorkAuthor;
@@ -497,7 +490,6 @@ export function WorkCommentsSection({
         ) : (
           <form
             ref={formRef}
-            noValidate
             onSubmit={(e) => void handleSubmit(e)}
             className="flex flex-col gap-4 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-4 sm:p-5"
           >
@@ -566,7 +558,7 @@ export function WorkCommentsSection({
               placeholder={workCopy.commentPlaceholder}
               value={contentMarkdown}
               onChange={(e) => setContentMarkdown(e.target.value)}
-              error={fieldError}
+              required
               disabled={submitting}
               rows={4}
               maxLength={4000}

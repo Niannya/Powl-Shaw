@@ -132,15 +132,6 @@ export function AdminBulletinsClient({
 
     const trimmedBody = bodyMarkdown.trim();
     const trimmedDetail = detailMarkdown.trim();
-    if (
-      trimmedBody.length === 0 ||
-      trimmedBody.length > BULLETIN_BODY_MAX_CHARS ||
-      trimmedDetail.length > BULLETIN_DETAIL_MAX_CHARS
-    ) {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
-      return;
-    }
-
     let publishedAtIso: string | null | undefined;
     const trimmedPublished = publishedAtInput.trim();
     if (trimmedPublished.length > 0) {
@@ -225,11 +216,6 @@ export function AdminBulletinsClient({
     event.preventDefault();
     if (savingAbout) return;
 
-    if (charterMd.length > ABOUT_MAX_CHARS) {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
-      return;
-    }
-
     setFeedback(null);
     setSavingAbout(true);
     try {
@@ -289,7 +275,7 @@ export function AdminBulletinsClient({
                 : P3_UI_COPY.adminP3.bulletinNewAction
             }
           >
-            <form onSubmit={(e) => void handleSaveBulletin(e)} noValidate className="space-y-5">
+            <form onSubmit={(e) => void handleSaveBulletin(e)} className="space-y-5">
               <div>
                 <HairlineTextarea
                   label={P3_UI_COPY.adminP3.bulletinBodyLabel}
@@ -448,7 +434,7 @@ export function AdminBulletinsClient({
               </Link>
             </div>
 
-            <form onSubmit={(e) => void handleSaveAboutCharter(e)} noValidate className="space-y-4">
+            <form onSubmit={(e) => void handleSaveAboutCharter(e)} className="space-y-4">
               <div>
                 <HairlineTextarea
                   label={P3_UI_COPY.adminP3.aboutMarkdownLabel}

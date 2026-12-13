@@ -21,6 +21,7 @@ export function DeskGrants({
 }
 export type DeskSectionId =
   | "pen-names"
+  | "works"
   | "bookshelf"
   | "profile"
   | "overview"
@@ -72,6 +73,13 @@ function deskNavItems(desk: SiteCopyCatalog["desk"]): readonly NavEntry[] {
       id: "pen-names",
       label: desk.navPenNames,
       href: "/desk/pen-names",
+      icon: "file-text",
+      group: "personal",
+    },
+    {
+      id: "works",
+      label: copy.myWorks,
+      href: "/desk/works",
       icon: "file-text",
       group: "personal",
     },

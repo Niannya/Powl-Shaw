@@ -210,7 +210,7 @@ export function WorkBacklinksBar({
           {backlinks.eventReviews && backlinks.eventReviews.count > 0 ? (
             <Link
               href={backlinks.eventReviews.href}
-              className="inline-flex min-h-[36px] items-center gap-1 text-[var(--accent-vermilion-ink)] no-underline underline-offset-[0.2em] hover:underline"
+              className="ps-tap-44 inline-flex min-h-[36px] max-sm:ml-auto items-center gap-1 text-[var(--accent-vermilion-ink)] no-underline underline-offset-[0.2em] hover:underline"
             >
               <span>
                 {formatSiteCopy(workCopy.backlinkReviewsTemplate, {
@@ -350,7 +350,7 @@ export function WorkBacklinksBar({
           type="button"
           aria-pressed={inBasket}
           onClick={handleToggleBasket}
-          className={`inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border px-3 transition-colors duration-[140ms] ${
+          className={`max-sm:ml-auto inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border px-3 transition-colors duration-[140ms] ${
             inBasket
               ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] hover:bg-[var(--bg-whisper)]"
               : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"

@@ -1,5 +1,7 @@
 "use client";
 
+import { FORM_COPY } from "@/config/form-copy";
+
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
@@ -266,7 +268,6 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
   const [copyrightBasisInput, setCopyrightBasisInput] = useState<CopyrightBasis>("public_domain");
   const [copyrightNoteInput, setCopyrightNoteInput] = useState("");
   const [scheduleRows, setScheduleRows] = useState<ScheduleRowDraft[]>(buildDefaultScheduleRows);
-  const [formError, setFormError] = useState<string | null>(null);
   const [savingBook, setSavingBook] = useState(false);
 
   // Upload & split panel state
@@ -349,7 +350,6 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     setScheduleRows(toScheduleDrafts(book.scheduleWeeks, nextRowKey));
     setSelectedBookId(book.id);
     setSubTab("edit");
-    setFormError(null);
     setFeedback(null);
     setUploadFeedback(null);
   };
@@ -366,7 +366,6 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     setCopyrightNoteInput("");
     setScheduleRows(buildDefaultScheduleRows());
     setSubTab("edit");
-    setFormError(null);
     setFeedback(null);
   };
 
@@ -412,37 +411,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     const introMarkdown = introInput.trim();
     const copyrightNote = copyrightNoteInput.trim();
 
-    if (
-      !/^[a-z0-9-]+$/.test(slug) ||
-      slug.length < 2 ||
-      slug.length > 80 ||
-      title.length < 1 ||
-      title.length > 200 ||
-      bookAuthor.length < 1 ||
-      bookAuthor.length > 120 ||
-      introMarkdown.length > 10000 ||
-      copyrightNote.length > 500
-    ) {
-      setFormError(P2_UI_COPY.auth.errorInvalidInput);
-      return;
-    }
-
     const parsedScheduleWeeks: ReadingScheduleWeekDto[] = [];
     for (const row of scheduleRows) {
       const weekNumber = Number(row.weekNumber.trim());
       const targetChapterIndex = Number(row.targetChapterIndex.trim());
       const label = row.label.trim();
-      const hasAnyInput = label.length > 0 || row.weekNumber.trim().length > 0;
-      if (!hasAnyInput) continue;
-      if (
-        !Number.isInteger(weekNumber) ||
-        weekNumber < 1 ||
-        !Number.isInteger(targetChapterIndex) ||
-        targetChapterIndex < 1
-      ) {
-        setFormError(P2_UI_COPY.auth.errorInvalidInput);
-        return;
-      }
       parsedScheduleWeeks.push({
         weekNumber,
         label,
@@ -451,7 +424,6 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       });
     }
 
-    setFormError(null);
     setFeedback(null);
     setSavingBook(true);
 
@@ -522,7 +494,15 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     });
 
   const handleUploadBook = async () => {
-    if (!uploadableSelectedBook || !selectedFile || uploading) return;
+    if (!uploadableSelectedBook || uploading) return;
+    if (!selectedFile) {
+      setUploadFeedback({
+        variant: "error",
+        message: P5_UI_COPY.adminReading.uploadSelectFileLabel,
+      });
+      fileInputRef.current?.focus();
+      return;
+    }
 
     const targetBook = uploadableSelectedBook;
     const file = selectedFile;
@@ -927,20 +907,19 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
             <form
               onSubmit={(event) => void handleSaveBook(event)}
-              noValidate
               className="mt-5 space-y-5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-5"
             >
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <HairlineInput
                   label={P5_UI_COPY.adminReading.slugLabel}
                   required
+                  minLength={2}
+                  title={FORM_COPY.slug}
+                  pattern="[a-z0-9\-]{2,80}"
                   disabled={Boolean(editingSlug)}
                   maxLength={80}
                   value={slugInput}
-                  onChange={(e) => {
-                    setSlugInput(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
+                  onChange={(e) => setSlugInput(e.target.value)}
                   className="font-[family-name:var(--font-mono)]"
                 />
                 <HairlineInput
@@ -948,10 +927,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   required
                   maxLength={200}
                   value={titleInput}
-                  onChange={(e) => {
-                    setTitleInput(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
+                  onChange={(e) => setTitleInput(e.target.value)}
                 />
               </div>
 
@@ -961,10 +937,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   required
                   maxLength={120}
                   value={bookAuthorInput}
-                  onChange={(e) => {
-                    setBookAuthorInput(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
+                  onChange={(e) => setBookAuthorInput(e.target.value)}
                 />
                 <HairlineSelect
                   label={P5_UI_COPY.adminReading.statusLabel}
@@ -1013,10 +986,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   rows={2}
                   maxLength={500}
                   value={copyrightNoteInput}
-                  onChange={(e) => {
-                    setCopyrightNoteInput(e.target.value);
-                    if (formError) setFormError(null);
-                  }}
+                  onChange={(e) => setCopyrightNoteInput(e.target.value)}
                 />
               </div>
 
@@ -1025,10 +995,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 rows={4}
                 maxLength={10000}
                 value={introInput}
-                onChange={(e) => {
-                  setIntroInput(e.target.value);
-                  if (formError) setFormError(null);
-                }}
+                onChange={(e) => setIntroInput(e.target.value)}
               />
 
               {/* Dynamic weekly schedule rows */}
@@ -1052,6 +1019,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         <HairlineInput
                           label="周次"
                           type="number"
+                          required
                           min={1}
                           value={row.weekNumber}
                           onChange={(e) =>
@@ -1070,6 +1038,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         <HairlineInput
                           label={P5_UI_COPY.adminReading.scheduleTargetChapterLabel}
                           type="number"
+                          required
                           min={1}
                           value={row.targetChapterIndex}
                           onChange={(e) =>
@@ -1101,8 +1070,6 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   </ul>
                 ) : null}
               </div>
-
-              {formError ? <StatusNotice variant="error">{formError}</StatusNotice> : null}
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <ArictiaButton type="submit" tone="zone" disabled={savingBook}>
@@ -1157,6 +1124,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                       ref={fileInputRef}
                       id={fileInputId}
                       type="file"
+                      required
+                      aria-invalid={uploadFeedback?.variant === "error" && !selectedFile}
+                      aria-describedby={uploadFeedback ? `${fileInputId}-feedback` : undefined}
                       accept=".epub,.txt,.md,application/epub+zip,text/plain,text/markdown"
                       disabled={uploading}
                       onChange={handleFileSelected}
@@ -1167,16 +1137,18 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   {uploadStage ? <StatusNotice variant="info">{uploadStage}</StatusNotice> : null}
 
                   {uploadFeedback ? (
-                    <StatusNotice variant={uploadFeedback.variant}>
-                      {uploadFeedback.message}
-                    </StatusNotice>
+                    <div id={`${fileInputId}-feedback`}>
+                      <StatusNotice variant={uploadFeedback.variant}>
+                        {uploadFeedback.message}
+                      </StatusNotice>
+                    </div>
                   ) : null}
 
                   <div className="pt-1">
                     <ArictiaButton
                       type="button"
                       tone="zone"
-                      disabled={!selectedFile || uploading}
+                      disabled={uploading}
                       onClick={() => void handleUploadBook()}
                     >
                       <Icon name="upload" size={14} />
@@ -1246,6 +1218,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               label={P5_UI_COPY.adminReading.slugLabel}
               placeholder={P5_UI_COPY.adminReading.takedownConfirmInputPlaceholder}
               value={takedownConfirmSlug}
+              error={takedownConfirmSlug && !slugMatchesConfirm ? FORM_COPY.bookConfirmation : null}
               disabled={takedownSubmitting}
               onChange={(e) => setTakedownConfirmSlug(e.target.value)}
               className="font-[family-name:var(--font-mono)]"

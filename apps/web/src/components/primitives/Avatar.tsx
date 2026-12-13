@@ -8,7 +8,7 @@ export interface AvatarProps {
 export function Avatar({ nickname, avatarUrl, size = 24 }: AvatarProps) {
   const valid =
     avatarUrl &&
-    /^\/api\/media\/avatars\/[a-z0-9-]{3,32}\/[a-f0-9]{64}-(96|192|512)\.webp$/u.test(avatarUrl);
+    /^\/api\/media\/avatars\/[a-z0-9_-]{2,32}\/[a-f0-9]{64}-(96|192|512)\.webp$/u.test(avatarUrl);
   const src = valid
     ? avatarUrl.replace(/-(96|192|512)\.webp$/u, size === 96 ? "-192.webp" : "-96.webp")
     : null;

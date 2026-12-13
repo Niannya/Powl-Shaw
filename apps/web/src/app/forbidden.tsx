@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import Link from "next/link";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -13,6 +14,7 @@ export default async function Forbidden() {
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[46rem] flex-col justify-center bg-[var(--bg-page)] px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">
+      <BreadcrumbBar items={[{ label: "403" }]} />
       <div className="relative border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-2)]">
         <TowerPlate tone="mist" size="masthead" placement="overhang" />
 

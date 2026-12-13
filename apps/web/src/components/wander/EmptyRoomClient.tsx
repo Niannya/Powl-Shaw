@@ -1,5 +1,9 @@
 "use client";
 
+import { WANDER_LAYOUT_COPY as copy } from "@/config/wander-copy";
+import { defaultRoomLayout, wrapRoomText, type RoomLayout } from "@/lib/ui/empty-room-layout";
+import { RoomTypesetting } from "./RoomTypesetting";
+import styles from "./RoomTypesetting.module.css";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useCallback,
@@ -63,6 +67,7 @@ interface RoomCanvasBlock {
   readonly orientation: EmptyRoomOrientation;
   readonly rotation: number;
   readonly pinned: boolean;
+  readonly layout?: RoomLayout | undefined;
   /** Present for `quote_ref` blocks so `#room=` encodes compact public references only. */
   readonly fragment?: WanderFragmentDto;
 }
@@ -82,6 +87,23 @@ const SESSION_BAG_KEY = "ps:wander:drawn_ids";
 
 function clamp(val: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, val));
+}
+
+// Use the actual rotated paper edges. Long quotations can span most of a phone screen.
+function measureRoomEdges(canvas: HTMLElement) {
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const bounds = new Map<string, { edgeX: number; edgeY: number }>();
+  if (width && height) {
+    for (const el of canvas.querySelectorAll<HTMLElement>("[data-room-block]")) {
+      const rect = el.getBoundingClientRect();
+      bounds.set(el.dataset.roomBlock!, {
+        edgeX: clamp(Math.ceil((rect.width / 2 / width) * LOGICAL_W), 40, LOGICAL_W / 2),
+        edgeY: clamp(Math.ceil((rect.height / 2 / height) * LOGICAL_H), 40, LOGICAL_H / 2),
+      });
+    }
+  }
+  return bounds;
 }
 
 function shuffleIds(ids: readonly string[]): string[] {
@@ -128,6 +150,7 @@ function toContractState(
       orientation: b.orientation,
       rotation: Math.round(clamp(b.rotation, -180, 180)),
       pinned: b.pinned,
+      layout: b.layout,
     };
     if (b.kind === "quote_ref" && b.fragment) {
       return {
@@ -315,7 +338,10 @@ export function EmptyRoomClient({
   const [tray, setTray] = useState<WanderFragmentDto[]>([]);
   const [selectedIds, setSelectedIds] = useState<readonly string[]>([]);
   const [linkingFromId, setLinkingFromId] = useState<string | null>(null);
+  const [editingLayout, setEditingLayout] = useState(false);
   const [noteDialogOpen, setNoteDialogOpen] = useState<boolean>(false);
+  const [noteError, setNoteError] = useState(false);
+  const noteInputRef = useRef<HTMLTextAreaElement>(null);
   const [noteDraft, setNoteDraft] = useState<string>("");
   const [noteTargetPos, setNoteTargetPos] = useState<{ x: number; y: number } | null>(null);
   const adjustZoom = (delta: number) =>
@@ -340,6 +366,9 @@ export function EmptyRoomClient({
     readonly startClientX: number;
     readonly startClientY: number;
     readonly origins: ReadonlyMap<string, { readonly x: number; readonly y: number }>;
+    readonly edges: ReturnType<typeof measureRoomEdges>;
+    readonly canvasWidth: number;
+    readonly canvasHeight: number;
     moved: boolean;
   } | null>(null);
   const rotateStateRef = useRef<{
@@ -357,18 +386,49 @@ export function EmptyRoomClient({
     [blocks, primarySelectedId],
   );
 
+  // Refit on layout changes. A drag reuses its initial bounds to avoid forced layout at every move.
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !blocks.length) return;
+    const fit = () => {
+      if (dragStateRef.current) return;
+      const edges = measureRoomEdges(canvas);
+      let adjusted = false;
+      const next = blocks.map((b) => {
+        const edge = edges.get(b.id);
+        if (b.pinned || !edge) return b;
+        const x = clamp(b.x, edge.edgeX, LOGICAL_W - edge.edgeX);
+        const y = clamp(b.y, edge.edgeY, LOGICAL_H - edge.edgeY);
+        if (x === b.x && y === b.y) return b;
+        adjusted = true;
+        return { ...b, x, y };
+      });
+      if (adjusted) setBlocks(next);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, [blocks, canvasZoom]);
+
   // Keep the paper in view when the mobile drawer opens. At high zoom only the selection may fit.
   useLayoutEffect(() => {
     const drawer = inspectorRef.current;
     const canvas = canvasRef.current;
     const selected = selectedBlockRef.current;
-    if (!drawer || !canvas || !selected || getComputedStyle(drawer).position !== "fixed") return;
+    if (
+      dragStateRef.current ||
+      !drawer ||
+      !canvas ||
+      !selected ||
+      getComputedStyle(drawer).position !== "fixed"
+    )
+      return;
     const bottom = drawer.getBoundingClientRect().top - 12;
     const paper = canvas.getBoundingClientRect();
     const target = paper.height <= bottom - 72 ? paper : selected.getBoundingClientRect();
     if (target.bottom > bottom)
       window.scrollBy({ top: target.bottom - bottom, behavior: "instant" });
-  }, [primarySelectedId]);
+  }, [primarySelectedId, editingLayout]);
 
   // Restore stateless `#room=` URL Hash on initial load (`09 §3 R1`)
   useEffect(() => {
@@ -401,6 +461,7 @@ export function EmptyRoomClient({
             orientation: block.orientation,
             rotation: block.rotation,
             pinned: block.pinned,
+            layout: block.layout,
           };
         }
         const key = fragmentMatchKey(
@@ -422,6 +483,7 @@ export function EmptyRoomClient({
           orientation: block.orientation,
           rotation: block.rotation,
           pinned: block.pinned,
+          layout: block.layout,
           ...(matched ? { fragment: matched } : {}),
         };
       });
@@ -666,6 +728,7 @@ export function EmptyRoomClient({
       setNotice(null);
       setNoteTargetPos(pos ?? null);
       setNoteDraft("");
+      setNoteError(false);
       setNoteDialogOpen(true);
     },
     [blocks.length, wanderCopy.maxBlocksReachedNotice],
@@ -673,7 +736,11 @@ export function EmptyRoomClient({
 
   const handleConfirmAddNote = useCallback(() => {
     const cleaned = noteDraft.replace(/\r\n?/g, "\n").trim();
-    if (!cleaned) return;
+    if (!cleaned) {
+      setNoteError(true);
+      noteInputRef.current?.focus();
+      return;
+    }
     if (Array.from(cleaned).length > EMPTY_ROOM_MAX_USER_NOTE_CHARS) return;
     if (blocks.length >= EMPTY_ROOM_MAX_BLOCKS) {
       setNoteDialogOpen(false);
@@ -764,18 +831,29 @@ export function EmptyRoomClient({
     setExportingPng(true);
     setNotice(null);
     try {
-      const exportBlocks: EmptyRoomExportBlock[] = blocks.map((b) => ({
-        id: b.id,
-        text: b.text,
-        xPct: (b.x / LOGICAL_W) * 100,
-        yPct: (b.y / LOGICAL_H) * 100,
-        orientation: b.orientation,
-        scale: b.scale,
-        material: b.material,
-        ink: b.ink,
-        rotateDeg: b.rotation,
-        pinned: b.pinned,
-      }));
+      const canvas = canvasRef.current;
+      const rendered = canvas?.querySelectorAll<HTMLElement>("[data-room-block]");
+      const exportBlocks: EmptyRoomExportBlock[] = blocks.map((b, index) => {
+        const element = rendered?.[index];
+        const relativeSize =
+          element && canvas?.clientWidth
+            ? parseFloat(getComputedStyle(element).fontSize) / canvas.clientWidth
+            : undefined;
+        return {
+          relativeSize,
+          id: b.id,
+          text: b.text,
+          xPct: (b.x / LOGICAL_W) * 100,
+          yPct: (b.y / LOGICAL_H) * 100,
+          orientation: b.orientation,
+          scale: b.scale,
+          material: b.material,
+          ink: b.ink,
+          rotateDeg: b.rotation,
+          pinned: b.pinned,
+          layout: b.layout,
+        };
+      });
       const exportLinks = links.map(([fromBlockId, toBlockId]) => ({ fromBlockId, toBlockId }));
       const { dataUrl } = await exportEmptyRoomPostcardPngDataUrl(exportBlocks, exportLinks, {
         showGrid,
@@ -805,7 +883,9 @@ export function EmptyRoomClient({
     const state = toContractState(blocks, links, showGrid);
     const resolvedQuotesByBlockId: Record<string, string> = {};
     for (const block of blocks) {
-      resolvedQuotesByBlockId[block.id] = block.text;
+      resolvedQuotesByBlockId[block.id] = block.layout
+        ? wrapRoomText(block.text, block.layout.wrap).text
+        : block.text;
     }
     const serialized = serializeEmptyRoomJsonCanvas(state, { resolvedQuotesByBlockId });
     if (!serialized) {
@@ -882,6 +962,9 @@ export function EmptyRoomClient({
     block: RoomCanvasBlock,
   ) => {
     event.stopPropagation();
+    if (!event.isPrimary || event.button !== 0) return;
+    event.preventDefault();
+    event.currentTarget.focus({ preventScroll: true });
     if (linkingFromId) {
       if (linkingFromId !== block.id) {
         toggleSilkLink(linkingFromId, block.id);
@@ -898,9 +981,13 @@ export function EmptyRoomClient({
         : [block.id];
     setSelectedIds(activeSelection);
 
+    // The pin locks the anchor and rotation for pointer and keyboard movement alike.
+    if (block.pinned) return;
+    const canvas = canvasRef.current;
+    if (!canvas || !canvas.clientWidth || !canvas.clientHeight) return;
     const origins = new Map<string, { x: number; y: number }>();
     for (const item of blocks) {
-      if (activeSelection.includes(item.id)) {
+      if (!item.pinned && activeSelection.includes(item.id)) {
         origins.set(item.id, { x: item.x, y: item.y });
       }
     }
@@ -909,6 +996,9 @@ export function EmptyRoomClient({
       startClientX: event.clientX,
       startClientY: event.clientY,
       origins,
+      edges: measureRoomEdges(canvas),
+      canvasWidth: canvas.clientWidth,
+      canvasHeight: canvas.clientHeight,
       moved: false,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -917,21 +1007,21 @@ export function EmptyRoomClient({
   const handleBlockPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = dragStateRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
-    const rect = canvasRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    const dx = ((event.clientX - drag.startClientX) / rect.width) * LOGICAL_W;
-    const dy = ((event.clientY - drag.startClientY) / rect.height) * LOGICAL_H;
-    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
-      drag.moved = true;
-    }
+    const deltaX = event.clientX - drag.startClientX;
+    const deltaY = event.clientY - drag.startClientY;
+    if (!drag.moved && Math.hypot(deltaX, deltaY) < 4) return;
+    drag.moved = true;
+    const dx = (deltaX / drag.canvasWidth) * LOGICAL_W;
+    const dy = (deltaY / drag.canvasHeight) * LOGICAL_H;
     setBlocks((prev) =>
       prev.map((item) => {
         const origin = drag.origins.get(item.id);
-        if (!origin) return item;
+        const edge = drag.edges.get(item.id);
+        if (item.pinned || !origin || !edge) return item;
         return {
           ...item,
-          x: Math.round(clamp(origin.x + dx, 40, LOGICAL_W - 40)),
-          y: Math.round(clamp(origin.y + dy, 40, LOGICAL_H - 40)),
+          x: Math.round(clamp(origin.x + dx, edge.edgeX, LOGICAL_W - edge.edgeX)),
+          y: Math.round(clamp(origin.y + dy, edge.edgeY, LOGICAL_H - edge.edgeY)),
         };
       }),
     );
@@ -952,6 +1042,7 @@ export function EmptyRoomClient({
     block: RoomCanvasBlock,
   ) => {
     event.stopPropagation();
+    if (block.pinned || !event.isPrimary || event.button !== 0) return;
     const blockEl = event.currentTarget.closest<HTMLElement>("[data-room-block]");
     if (!blockEl) return;
     const rect = blockEl.getBoundingClientRect();
@@ -980,7 +1071,9 @@ export function EmptyRoomClient({
     while (nextDeg > 180) nextDeg -= 360;
     while (nextDeg < -180) nextDeg += 360;
     setBlocks((prev) =>
-      prev.map((item) => (item.id === rot.blockId ? { ...item, rotation: nextDeg } : item)),
+      prev.map((item) =>
+        !item.pinned && item.id === rot.blockId ? { ...item, rotation: nextDeg } : item,
+      ),
     );
   };
 
@@ -995,7 +1088,7 @@ export function EmptyRoomClient({
 
   // Blank canvas pointer: desktop fine marquee multi-select, touch long-press to write note
   const handleCanvasPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget) return;
+    if (event.target !== event.currentTarget || !event.isPrimary || event.button !== 0) return;
     setLinkingFromId(null);
 
     if (event.pointerType === "touch") {
@@ -1063,7 +1156,7 @@ export function EmptyRoomClient({
       const dy = event.key === "ArrowUp" ? -step : event.key === "ArrowDown" ? step : 0;
       setBlocks((prev) =>
         prev.map((item) =>
-          targetSet.has(item.id)
+          !item.pinned && targetSet.has(item.id)
             ? {
                 ...item,
                 x: Math.round(clamp(item.x + dx, 40, LOGICAL_W - 40)),
@@ -1135,6 +1228,15 @@ export function EmptyRoomClient({
           })}
         </span>
 
+        <button
+          type="button"
+          aria-expanded={editingLayout}
+          className={styles.toggle}
+          onClick={() => setEditingLayout((value) => !value)}
+        >
+          {editingLayout ? copy.done : copy.edit}
+        </button>
+
         {/* Axis 3: Ink Depth (Icon-only, zero visible text labels) */}
         <div
           role="group"
@@ -1176,157 +1278,177 @@ export function EmptyRoomClient({
           <Icon name="x" size={15} />
         </button>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-y-1.5">
-        {/* Axis 1: Material (Icon-only, zero visible text labels) */}
-        <div
-          role="group"
-          aria-label={p3.materialGroupAria}
-          className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
-        >
-          {materialOptions.map((opt) => {
-            const active = block.material === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                aria-label={opt.aria}
-                title={opt.aria}
-                aria-pressed={active}
-                onClick={() => patchPrimaryBlock((b) => ({ ...b, material: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
-                  active
-                    ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                    : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <MaterialIcon kind={opt.key} />
-              </button>
-            );
-          })}
+      {editingLayout ? (
+        <RoomTypesetting
+          layout={block.layout ?? defaultRoomLayout(block.scale, block.orientation)}
+          position={block}
+          vertical={block.orientation === "vertical"}
+          pinned={block.pinned}
+          onChange={(layout) => patchPrimaryBlock((b) => ({ ...b, layout }))}
+          onMove={(point) => patchPrimaryBlock((b) => (b.pinned ? b : { ...b, ...point }))}
+          onReset={() => patchPrimaryBlock((b) => ({ ...b, layout: undefined }))}
+        />
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-y-1.5">
+          {/* Axis 1: Material (Icon-only, zero visible text labels) */}
+          <div
+            role="group"
+            aria-label={p3.materialGroupAria}
+            className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
+          >
+            {materialOptions.map((opt) => {
+              const active = block.material === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-label={opt.aria}
+                  title={opt.aria}
+                  aria-pressed={active}
+                  onClick={() => patchPrimaryBlock((b) => ({ ...b, material: opt.key }))}
+                  className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
+                    active
+                      ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                      : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <MaterialIcon kind={opt.key} />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Axis 2: Text Scale (Icon-only, zero visible text labels) */}
+          <div
+            role="group"
+            aria-label={p3.scaleGroupAria}
+            className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
+          >
+            {scaleOptions.map((opt) => {
+              const active = block.scale === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-label={opt.aria}
+                  title={opt.aria}
+                  aria-pressed={active}
+                  onClick={() => patchPrimaryBlock((b) => ({ ...b, scale: opt.key }))}
+                  className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
+                    active
+                      ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                      : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <ScaleIcon kind={opt.key} />
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Axis 4: Orientation, Rotation Slider, 复位, 固定, 连线, 移出 */}
+          <div className="flex w-full flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+            <button
+              type="button"
+              aria-pressed={block.orientation === "horizontal"}
+              onClick={() => patchPrimaryBlock((b) => ({ ...b, orientation: "horizontal" }))}
+              className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+                block.orientation === "horizontal"
+                  ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                  : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              {wanderCopy.axisOrientHorizontal}
+            </button>
+            <button
+              type="button"
+              aria-pressed={block.orientation === "vertical"}
+              onClick={() =>
+                patchPrimaryBlock((b) => ({
+                  ...b,
+                  orientation: "vertical",
+                  x: b.pinned ? b.x : clamp(b.x, 150, 850),
+                  y: b.pinned ? b.y : clamp(b.y, 260, 500),
+                }))
+              }
+              className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+                block.orientation === "vertical"
+                  ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                  : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              {wanderCopy.axisOrientVertical}
+            </button>
+
+            <input
+              type="range"
+              min={-180}
+              max={180}
+              step={1}
+              disabled={block.pinned}
+              value={block.rotation}
+              aria-label={p3.rotationSliderAria}
+              onChange={(e) =>
+                patchPrimaryBlock((b) => ({ ...b, rotation: Number(e.target.value) || 0 }))
+              }
+              className="h-7 min-w-14 flex-1 accent-[var(--zone-wander-ink)] [@media(pointer:coarse)]:h-11"
+            />
+
+            <button
+              type="button"
+              disabled={block.pinned}
+              onClick={() => patchPrimaryBlock((b) => ({ ...b, rotation: 0 }))}
+              className="min-h-[34px] min-w-11 cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              {wanderCopy.axisRotateReset}
+            </button>
+          </div>
+          <div className="grid w-full grid-cols-3 gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+            <button
+              type="button"
+              aria-pressed={block.pinned}
+              onClick={() => patchPrimaryBlock((b) => ({ ...b, pinned: !b.pinned }))}
+              className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+                block.pinned
+                  ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                  : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <Icon name={block.pinned ? "pin" : "pin-off"} size={13} />
+              <span>{block.pinned ? copy.unpin : wanderCopy.axisPinAction}</span>
+            </button>
+
+            <button
+              type="button"
+              aria-pressed={linkingFromId === block.id}
+              onClick={() => setLinkingFromId((curr) => (curr === block.id ? null : block.id))}
+              className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
+                linkingFromId === block.id
+                  ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                  : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <Icon name="link-2" size={13} />
+              <span>{wanderCopy.axisLinkSilkAction}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleRemoveBlocks([block.id])}
+              className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border border-[var(--accent-vermilion)] bg-transparent px-2.5 text-[var(--accent-vermilion-ink)] hover:bg-[var(--surface-mark-reading)] [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              <Icon name="trash-2" size={13} />
+              <span>{wanderCopy.axisRemoveAction}</span>
+            </button>
+          </div>
         </div>
-
-        {/* Axis 2: Text Scale (Icon-only, zero visible text labels) */}
-        <div
-          role="group"
-          aria-label={p3.scaleGroupAria}
-          className="inline-flex items-center border border-[var(--border-hair)] bg-[var(--bg-page)]"
-        >
-          {scaleOptions.map((opt) => {
-            const active = block.scale === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                aria-label={opt.aria}
-                title={opt.aria}
-                aria-pressed={active}
-                onClick={() => patchPrimaryBlock((b) => ({ ...b, scale: opt.key }))}
-                className={`inline-flex h-[34px] w-[34px] cursor-pointer items-center justify-center border transition-colors duration-[140ms] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
-                  active
-                    ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                    : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <ScaleIcon kind={opt.key} />
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Axis 4: Orientation, Rotation Slider, 复位, 固定, 连线, 移出 */}
-        <div className="flex w-full flex-wrap items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-          <button
-            type="button"
-            aria-pressed={block.orientation === "horizontal"}
-            onClick={() => patchPrimaryBlock((b) => ({ ...b, orientation: "horizontal" }))}
-            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
-              block.orientation === "horizontal"
-                ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
-          >
-            {wanderCopy.axisOrientHorizontal}
-          </button>
-          <button
-            type="button"
-            aria-pressed={block.orientation === "vertical"}
-            onClick={() =>
-              patchPrimaryBlock((b) => ({
-                ...b,
-                orientation: "vertical",
-                x: clamp(b.x, 150, 850),
-                y: clamp(b.y, 260, 500),
-              }))
-            }
-            className={`min-h-[34px] cursor-pointer border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
-              block.orientation === "vertical"
-                ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
-          >
-            {wanderCopy.axisOrientVertical}
-          </button>
-
-          <input
-            type="range"
-            min={-180}
-            max={180}
-            step={1}
-            value={block.rotation}
-            aria-label={p3.rotationSliderAria}
-            onChange={(e) =>
-              patchPrimaryBlock((b) => ({ ...b, rotation: Number(e.target.value) || 0 }))
-            }
-            className="h-7 min-w-14 flex-1 accent-[var(--zone-wander-ink)] [@media(pointer:coarse)]:h-11"
-          />
-
-          <button
-            type="button"
-            onClick={() => patchPrimaryBlock((b) => ({ ...b, rotation: 0 }))}
-            className="min-h-[34px] min-w-11 cursor-pointer border border-[var(--border-control)] bg-transparent px-2 text-[var(--ink-secondary)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
-          >
-            {wanderCopy.axisRotateReset}
-          </button>
-        </div>
-        <div className="grid w-full grid-cols-3 gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-          <button
-            type="button"
-            aria-pressed={block.pinned}
-            onClick={() => patchPrimaryBlock((b) => ({ ...b, pinned: !b.pinned }))}
-            className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
-              block.pinned
-                ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
-          >
-            <Icon name={block.pinned ? "pin" : "pin-off"} size={13} />
-            <span>{wanderCopy.axisPinAction}</span>
-          </button>
-
-          <button
-            type="button"
-            aria-pressed={linkingFromId === block.id}
-            onClick={() => setLinkingFromId((curr) => (curr === block.id ? null : block.id))}
-            className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border px-2.5 transition-colors [@media(pointer:coarse)]:min-h-[44px] ${
-              linkingFromId === block.id
-                ? "border-[var(--zone-wander-ink)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
-          >
-            <Icon name="link-2" size={13} />
-            <span>{wanderCopy.axisLinkSilkAction}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleRemoveBlocks([block.id])}
-            className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 border border-[var(--accent-vermilion)] bg-transparent px-2.5 text-[var(--accent-vermilion-ink)] hover:bg-[var(--surface-mark-reading)] [@media(pointer:coarse)]:min-h-[44px]"
-          >
-            <Icon name="trash-2" size={13} />
-            <span>{wanderCopy.axisRemoveAction}</span>
-          </button>
-        </div>
-      </div>
+      )}
+      <span
+        role="status"
+        className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+      >
+        {block.pinned ? copy.locked : copy.move}
+      </span>
     </div>
   );
 
@@ -1615,6 +1737,24 @@ export function EmptyRoomClient({
 
               {/* Pure-Text Blocks inside the Room (Zero Attribution!) */}
               {blocks.map((block) => {
+                const layout = block.layout ?? defaultRoomLayout(block.scale, block.orientation);
+                const wrapped = wrapRoomText(block.text, layout.wrap);
+                const inline = wrapped.longest * (1 + layout.tracking / 100);
+                const cross = (wrapped.lineCount * layout.leading) / 100;
+                const vertical = block.orientation === "vertical";
+                const radians = (block.rotation * Math.PI) / 180;
+                const cos = Math.abs(Math.cos(radians));
+                const sin = Math.abs(Math.sin(radians));
+                const w = vertical ? cross : inline;
+                const h = vertical ? inline : cross;
+                const widthEm = w * cos + h * sin;
+                const heightEm = h * cos + w * sin;
+                const widthLimit = block.pinned
+                  ? clamp((200 * Math.min(block.x, LOGICAL_W - block.x)) / LOGICAL_W, 8, 80)
+                  : 80;
+                const heightLimit = block.pinned
+                  ? clamp((200 * Math.min(block.y, LOGICAL_H - block.y)) / LOGICAL_H, 8, 80)
+                  : 80;
                 const isSelected = selectedIds.includes(block.id);
                 const isSingleSelected = primarySelectedId === block.id;
 
@@ -1627,10 +1767,16 @@ export function EmptyRoomClient({
 
                 const scaleClass =
                   block.scale === "note"
-                    ? "font-[family-name:var(--font-marginalia)] text-[clamp(0.8rem,1.25vw,0.95rem)] leading-[1.75]"
+                    ? "font-[family-name:var(--font-marginalia)]"
                     : block.scale === "pull"
-                      ? "font-[family-name:var(--font-display-serif)] text-[clamp(1.1rem,2.1vw,1.55rem)] leading-[1.55]"
-                      : "font-[family-name:var(--font-body-serif)] text-[clamp(0.9rem,1.5vw,1.1rem)] leading-[1.75]";
+                      ? "font-[family-name:var(--font-display-serif)]"
+                      : "font-[family-name:var(--font-body-serif)]";
+                const baseSize =
+                  block.scale === "note"
+                    ? "clamp(0.8rem,1.6cqw,0.95rem)"
+                    : block.scale === "pull"
+                      ? "clamp(1.1rem,2.7cqw,1.55rem)"
+                      : "clamp(0.9rem,2cqw,1.1rem)";
 
                 const inkClass =
                   block.ink === "muted" ? "text-[var(--ink-muted)]" : "text-[var(--ink-primary)]";
@@ -1643,16 +1789,19 @@ export function EmptyRoomClient({
                     role="group"
                     tabIndex={0}
                     aria-label={block.text}
+                    data-pinned={block.pinned}
                     onPointerDown={(e) => handleBlockPointerDown(e, block)}
                     onPointerMove={handleBlockPointerMove}
                     onPointerUp={handleBlockPointerUp}
+                    onPointerCancel={handleBlockPointerUp}
+                    onLostPointerCapture={handleBlockPointerUp}
                     onKeyDown={(e) => handleBlockKeyDown(e, block)}
                     onFocus={() => {
                       if (!selectedIds.includes(block.id)) {
                         setSelectedIds([block.id]);
                       }
                     }}
-                    className={`absolute w-max max-w-[44%] cursor-grab touch-none transition-shadow active:cursor-grabbing ${materialClass} ${scaleClass} ${inkClass} ${
+                    className={`absolute w-max touch-none select-none [-webkit-touch-callout:none] [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:min-w-11 transition-shadow ${block.pinned ? "cursor-default" : "cursor-grab active:cursor-grabbing"} ${materialClass} ${scaleClass} ${inkClass} ${
                       isSelected
                         ? "z-[20] ring-1 ring-[var(--zone-wander-ink)] ring-offset-2 ring-offset-[var(--bg-sheet)]"
                         : "z-[10]"
@@ -1661,6 +1810,11 @@ export function EmptyRoomClient({
                       left: `${(block.x / LOGICAL_W) * 100}%`,
                       top: `${(block.y / LOGICAL_H) * 100}%`,
                       transform: `translate(-50%, -50%) rotate(${block.rotation}deg)`,
+                      // Long quotations stay on the sheet without introducing a nested scroll area.
+                      fontSize: `min(calc(${baseSize} * ${layout.size / 100}), ${widthLimit / widthEm}cqw, ${heightLimit / heightEm}cqh)`,
+                      letterSpacing: `${layout.tracking / 100}em`,
+                      lineHeight: layout.leading / 100,
+                      textAlign: layout.align,
                       writingMode:
                         block.orientation === "vertical" ? "vertical-rl" : "horizontal-tb",
                     }}
@@ -1673,12 +1827,10 @@ export function EmptyRoomClient({
                       />
                     ) : null}
 
-                    <span className="block max-h-[56cqh] max-w-[40cqw] overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {block.text}
-                    </span>
+                    <span className="pointer-events-none block whitespace-pre">{wrapped.text}</span>
 
                     {/* Desktop `pointer: fine` Corner Drag-to-Rotate Micro-Handle (`D75`) */}
-                    {isSingleSelected ? (
+                    {isSingleSelected && !block.pinned ? (
                       <button
                         type="button"
                         aria-label={p3.rotationHandleAria}
@@ -1686,6 +1838,8 @@ export function EmptyRoomClient({
                         onPointerDown={(e) => handleRotateHandleDown(e, block)}
                         onPointerMove={handleRotateHandleMove}
                         onPointerUp={handleRotateHandleUp}
+                        onPointerCancel={handleRotateHandleUp}
+                        onLostPointerCapture={handleRotateHandleUp}
                         className="hidden h-5 w-5 cursor-crosshair items-center justify-center border border-[var(--zone-wander-ink)] bg-[var(--bg-sheet)] text-[var(--zone-wander-ink)] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] [@media(pointer:fine)]:absolute [@media(pointer:fine)]:-top-3 [@media(pointer:fine)]:-right-3 [@media(pointer:fine)]:inline-flex"
                       >
                         <Icon name="rotate-ccw" size={11} />
@@ -1776,14 +1930,30 @@ export function EmptyRoomClient({
       >
         <div className="flex flex-col gap-3">
           <textarea
+            ref={noteInputRef}
             value={noteDraft}
-            onChange={(e) => setNoteDraft(e.target.value)}
+            aria-label={wanderCopy.addNoteDialogTitle}
+            aria-invalid={noteError}
+            aria-describedby={noteError ? "wander-note-error" : undefined}
+            onChange={(e) => {
+              setNoteDraft(e.target.value);
+              if (e.target.value.trim()) setNoteError(false);
+            }}
             maxLength={EMPTY_ROOM_MAX_USER_NOTE_CHARS}
             rows={4}
             autoFocus
             placeholder={wanderCopy.addNotePlaceholder}
             className="w-full resize-none border border-[var(--border-control)] bg-[var(--bg-page)] p-3 font-[family-name:var(--font-marginalia)] text-[0.95rem] leading-[1.75] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
           />
+          {noteError && (
+            <p
+              id="wander-note-error"
+              role="alert"
+              className="m-0 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--accent-vermilion-ink)]"
+            >
+              {copy.noteRequired}
+            </p>
+          )}
           <div className="flex items-center justify-between gap-3">
             <span
               lang="en"
@@ -1797,11 +1967,7 @@ export function EmptyRoomClient({
               <PaperButton variant="secondary" onClick={() => setNoteDialogOpen(false)}>
                 {wanderCopy.noteDialogCancel}
               </PaperButton>
-              <PaperButton
-                variant="primary"
-                disabled={noteDraft.trim().length === 0}
-                onClick={handleConfirmAddNote}
-              >
+              <PaperButton variant="primary" onClick={handleConfirmAddNote}>
                 {wanderCopy.noteDialogSubmit}
               </PaperButton>
             </div>

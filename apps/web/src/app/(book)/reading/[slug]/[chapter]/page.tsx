@@ -1,3 +1,4 @@
+import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -42,15 +43,27 @@ export default async function ReadingChapterRoomPage(props: {
     if (result.reason === "not_found" || result.reason === "invalid_input") {
       notFound();
     }
+    const catalog = await getResolvedSiteCopyCached();
     return (
       <div className="py-10">
+        <BreadcrumbBar
+          hideBack
+          items={[
+            { label: catalog.pages.reading.title, href: "/reading" },
+            {
+              label: P5_UI_COPY.reading.backToBookLink,
+              href: "/reading/" + encodeURIComponent(slug),
+            },
+            { label: catalog.errors.forbiddenTitle },
+          ]}
+        />
         <RouteHeadingFocus targetId="reading-locked-heading" />
         <h1
           id="reading-locked-heading"
           tabIndex={-1}
           className="m-0 mb-4 font-[family-name:var(--font-display-serif)] text-[1.4rem] font-normal text-[var(--ink-primary)]"
         >
-          {(await getResolvedSiteCopyCached()).errors.forbiddenTitle}
+          {catalog.errors.forbiddenTitle}
         </h1>
         <EmptyState
           message={

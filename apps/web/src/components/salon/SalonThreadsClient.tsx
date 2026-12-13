@@ -9,7 +9,8 @@ import type { SalonThreadsViewDto } from "@powlshaw/contracts";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
-import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
+import { collectionCopy as c } from "@/config/collection-copy";
+import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
@@ -96,6 +97,9 @@ export function SalonThreadsClient({
               {salonCopy.lead}
             </p>
           </div>
+          <ArictiaButton tone="ink" href="/salon/threads/new">
+            {c.list}
+          </ArictiaButton>
         </header>
 
         {composerOpen ? (
@@ -208,6 +212,7 @@ export function SalonThreadsClient({
                         href={`/salon/threads/${encodeURIComponent(item.postRef)}`}
                         className="ps-tap-44 mt-2 flex items-center font-[family-name:var(--font-display-serif)] text-[1.08rem] leading-[1.42] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
                       >
+                        {item.post.prefixTag ? item.post.prefixTag + " · " : ""}
                         {item.post.title || salonCopy.threadsHeading}
                       </Link>
 
