@@ -1,9 +1,10 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import type { ReadingProgressMatrixPrivateDto } from "@powlshaw/contracts";
 import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 
 export interface ProgressMatrixSectionProps {
   readonly bookSlug: string;
@@ -36,7 +37,9 @@ export function ProgressMatrixSection({
   onMatrixUpdated,
   onOpenEnroll,
 }: Readonly<ProgressMatrixSectionProps>) {
-  const readingCopy = SITE_COPY.pages.reading;
+  const catalog = useSiteCopy();
+
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   const [expanded, setExpanded] = useState<boolean>(false);
@@ -80,7 +83,7 @@ export function ProgressMatrixSection({
         }),
       });
       if (!response.ok) {
-        setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+        setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         return;
       }
       const updated = (await response.json()) as {
@@ -117,7 +120,7 @@ export function ProgressMatrixSection({
           : `已标记第 ${targetChapter} 章为已读。`,
       });
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setSaving(false);
       setPendingConfirmChapter(null);

@@ -1,7 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
-import { SITE_COPY } from "@/config/site-copy";
 
 export default function AppError({
   reset,
@@ -9,7 +9,9 @@ export default function AppError({
   error: Error & { digest?: string };
   reset: () => void;
 }>) {
-  const { errors } = SITE_COPY;
+  const catalog = useSiteCopy();
+
+  const { errors } = catalog;
 
   return (
     <main className="mx-auto flex min-h-[60dvh] max-w-[44rem] flex-col justify-center px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">

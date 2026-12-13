@@ -1,10 +1,11 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { fetchAnthologyBundleAction } from "@/app/(editorial)/search/actions";
 import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import { buildAnthologyEpubBlob } from "@/lib/ui/book-anthology-epub";
 import { downloadBlob } from "@/lib/ui/download-blob";
@@ -23,8 +24,10 @@ import { PDFDocument } from "pdf-lib";
  * - Respects `env(safe-area-inset-bottom)` and `pointer: coarse` `>= 44px` hit targets.
  */
 export function BinderyDock() {
+  const catalog = useSiteCopy();
+
   const basket = useBinderyBasket();
-  const searchCopy = SITE_COPY.pages.search;
+  const searchCopy = catalog.pages.search;
   const p3 = P3_UI_COPY.search;
   const p6 = P6_UI_COPY.salon;
 
@@ -72,7 +75,7 @@ export function BinderyDock() {
           : "";
       setNotice({ variant: "success", text: `${p3.binderyEpubDone}${skipNote}` });
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setExportingEpub(false);
     }
@@ -166,7 +169,7 @@ export function BinderyDock() {
                   onClick={() => setCollapsed(true)}
                   className="min-h-[32px] cursor-pointer border-0 bg-transparent px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
-                  {SITE_COPY.chrome.nav.mobileDrawerClose}
+                  {catalog.chrome.nav.mobileDrawerClose}
                 </button>
               </div>
 

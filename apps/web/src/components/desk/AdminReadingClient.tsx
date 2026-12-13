@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import type { ReadingScheduleWeekDto } from "@powlshaw/contracts";
@@ -18,7 +20,7 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P3_UI_COPY, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, P3_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 export interface AdminReadingBookItem {
@@ -162,25 +164,26 @@ function resolveExpectedMime(fileName: string): string {
 }
 
 function resolveApiErrorMessage(
+  catalog: SiteCopyCatalog,
   status: number,
   errorCode?: string,
   detail?: string,
   retryAfterSeconds?: number | null,
 ): string {
   if (errorCode === "unauthorized" || status === 401) {
-    return SITE_COPY.errors.unauthorized;
+    return catalog.errors.unauthorized;
   }
   if (errorCode === "forbidden" || errorCode === "book_taken_down" || status === 403) {
     return errorCode === "book_taken_down"
       ? P5_UI_COPY.adminReading.takenDownReadonlyNotice
-      : SITE_COPY.errors.forbiddenTitle;
+      : catalog.errors.forbiddenTitle;
   }
   if (errorCode === "not_found" || errorCode === "target_not_found" || status === 404) {
-    return SITE_COPY.errors.notFoundTitle;
+    return catalog.errors.notFoundTitle;
   }
   if (errorCode === "slug_taken") return P5_UI_COPY.adminReading.slugTaken;
   if (status === 409) {
-    return SITE_COPY.errors.versionConflict;
+    return catalog.errors.versionConflict;
   }
   if (errorCode === "rate_limited" || status === 429) {
     return formatRetryAfterMessage(retryAfterSeconds);
@@ -196,19 +199,22 @@ function resolveApiErrorMessage(
       : P2_UI_COPY.auth.errorInvalidInput;
   }
   if (status >= 500) {
-    return `${SITE_COPY.errors.serviceUnavailableTitle}：${SITE_COPY.errors.serviceUnavailableDescription}`;
+    return `${catalog.errors.serviceUnavailableTitle}：${catalog.errors.serviceUnavailableDescription}`;
   }
-  return detail || SITE_COPY.errors.unexpectedErrorDescription;
+  return detail || catalog.errors.unexpectedErrorDescription;
 }
 
-function formatStatusLabel(status: AdminReadingBookItem["status"]): string {
+function formatStatusLabel(
+  catalog: SiteCopyCatalog,
+  status: AdminReadingBookItem["status"],
+): string {
   switch (status) {
     case "recruiting":
-      return SITE_COPY.pages.reading.statusRecruiting;
+      return catalog.pages.reading.statusRecruiting;
     case "active":
-      return SITE_COPY.pages.reading.statusActive;
+      return catalog.pages.reading.statusActive;
     case "concluded":
-      return SITE_COPY.pages.reading.statusConcluded;
+      return catalog.pages.reading.statusConcluded;
     case "taken_down":
       return P5_UI_COPY.adminReading.takedownStatusBadge;
   }
@@ -226,6 +232,8 @@ function formatCopyrightBasisLabel(basis: CopyrightBasis): string {
 }
 
 export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadingClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -310,7 +318,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       if (!res.ok) {
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(res.status, (await res.json()).error),
+          message: resolveApiErrorMessage(catalog, res.status, (await res.json()).error),
         });
         return;
       }
@@ -469,7 +477,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errBody = (await response.json().catch(() => ({}))) as { error?: string };
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(response.status, errBody.error),
+          message: resolveApiErrorMessage(catalog, response.status, errBody.error),
         });
         return;
       }
@@ -545,6 +553,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         setUploadFeedback({
           variant: "error",
           message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+            catalog,
             presignRes.status,
             errPayload.error,
             errPayload.message,
@@ -590,6 +599,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         setUploadFeedback({
           variant: "error",
           message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+            catalog,
             commitRes.status,
             errPayload.error,
           )}`,
@@ -609,6 +619,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           setUploadFeedback({
             variant: "error",
             message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+              catalog,
               pollRes.status,
               errPayload.error,
             )}`,
@@ -647,7 +658,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         if (job.status === "failed") {
           setUploadFeedback({
             variant: "error",
-            message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${job.error || SITE_COPY.errors.unexpectedErrorDescription}`,
+            message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${job.error || catalog.errors.unexpectedErrorDescription}`,
           });
           return;
         }
@@ -656,7 +667,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       if (mountedRef.current) {
         setUploadFeedback({
           variant: "info",
-          message: SITE_COPY.chrome.status.loadingDelayed,
+          message: catalog.chrome.status.loadingDelayed,
         });
       }
     } catch {
@@ -696,7 +707,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errBody = (await response.json().catch(() => ({}))) as { error?: string };
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(response.status, errBody.error),
+          message: resolveApiErrorMessage(catalog, response.status, errBody.error),
         });
         return;
       }
@@ -780,7 +791,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
             <div className="mt-5">
               {books.length === 0 ? (
-                <EmptyState message={SITE_COPY.empty.readingBooks} />
+                <EmptyState message={catalog.empty.readingBooks} />
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {books.map((book) => {
@@ -788,7 +799,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                     const isSelected = selectedBookId === book.id;
                     const statusLabel = book.deletedAt
                       ? P5_UI_COPY.adminReading.deleted
-                      : formatStatusLabel(book.status);
+                      : formatStatusLabel(catalog, book.status);
                     const copyrightLabel = formatCopyrightBasisLabel(book.copyrightBasis);
 
                     return (
@@ -834,12 +845,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                                 })}
                               </span>
                               <span>
-                                {formatSiteCopy(
-                                  SITE_COPY.pages.reading.publicEnrolledCountTemplate,
-                                  {
-                                    count: book.enrolledMemberCount,
-                                  },
-                                )}
+                                {formatSiteCopy(catalog.pages.reading.publicEnrolledCountTemplate, {
+                                  count: book.enrolledMemberCount,
+                                })}
                               </span>
                               <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                                 {book.createdDateLabel}
@@ -968,9 +976,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                       {P5_UI_COPY.adminReading.takedownStatusBadge}
                     </option>
                   )}
-                  <option value="recruiting">{SITE_COPY.pages.reading.statusRecruiting}</option>
-                  <option value="active">{SITE_COPY.pages.reading.statusActive}</option>
-                  <option value="concluded">{SITE_COPY.pages.reading.statusConcluded}</option>
+                  <option value="recruiting">{catalog.pages.reading.statusRecruiting}</option>
+                  <option value="active">{catalog.pages.reading.statusActive}</option>
+                  <option value="concluded">{catalog.pages.reading.statusConcluded}</option>
                 </HairlineSelect>
                 <HairlineSelect
                   label={P5_UI_COPY.adminReading.accessModeLabel}

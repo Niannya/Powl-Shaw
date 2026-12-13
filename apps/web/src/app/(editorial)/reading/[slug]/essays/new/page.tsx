@@ -1,8 +1,8 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { ReadingEssayEditorClient } from "@/components/reading/ReadingEssayEditorClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { getDatabase } from "@/server/db";
 import { loadMyBookEssayWorkspace } from "@/server/reading/essays";
@@ -10,10 +10,13 @@ import { loadReadingBookOverviewSafe, loadViewerAuthors } from "../../../_data";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.pages.reading.writeEssayAction,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.pages.reading.writeEssayAction,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function NewReadingEssayPage(props: { params: Promise<{ slug: string }> }) {
   await connection();

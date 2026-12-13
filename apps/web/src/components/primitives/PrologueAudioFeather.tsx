@@ -1,12 +1,12 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useId, useRef, useState } from "react";
 import {
   PROLOGUE_AUDIO_DEFAULT_VOLUME,
   PROLOGUE_AUDIO_FADE_MS,
   SAFE_PROLOGUE_AUDIO_KEY_REGEX,
 } from "@powlshaw/contracts";
-import { SITE_COPY } from "@/config/site-copy";
 
 export interface PrologueAudioFeatherProps {
   /**
@@ -242,9 +242,12 @@ const prologueAudioController = new PrologueAudioController();
  */
 export function PrologueAudioFeather({
   audioAssetKey,
-  ariaLabel = SITE_COPY.prologue.audioToggleAriaLabel,
+  ariaLabel: customAriaLabel,
   className = "",
 }: Readonly<PrologueAudioFeatherProps>) {
+  const catalog = useSiteCopy();
+  const ariaLabel = customAriaLabel ?? catalog.prologue.audioToggleAriaLabel;
+
   const src = resolvePrologueAudioSrc(audioAssetKey);
   const instanceId = useId();
   const ownerTokenRef = useRef<symbol | null>(null);

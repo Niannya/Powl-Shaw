@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -27,7 +28,7 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY } from "@/config/site-copy";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
@@ -110,6 +111,8 @@ export function WorkCommentsSection({
   viewerState,
   isLoggedIn,
 }: Readonly<WorkCommentsSectionProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const formRef = useRef<HTMLFormElement | null>(null);
   const blindCheckboxId = useId();
@@ -134,7 +137,7 @@ export function WorkCommentsSection({
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
-  const workCopy = SITE_COPY.pages.work;
+  const workCopy = catalog.pages.work;
   const p2WorkCopy = P2_UI_COPY.work;
   const canUseBlindAlias = Boolean(viewerState?.isWorkAuthor && viewerState.blindStageAliasCode);
   const ownAuthors = viewerState?.ownAuthors ?? [];
@@ -201,11 +204,11 @@ export function WorkCommentsSection({
 
       const code = payload?.error;
       if (response.status === 401 || code === "unauthorized") {
-        setStatusError(SITE_COPY.errors.unauthorized);
+        setStatusError(catalog.errors.unauthorized);
       } else if (response.status === 403 || code === "forbidden") {
-        setStatusError(SITE_COPY.errors.forbiddenDescription);
+        setStatusError(catalog.errors.forbiddenDescription);
       } else if (response.status === 404 || code === "comment_not_found") {
-        setStatusError(SITE_COPY.errors.notFoundTitle);
+        setStatusError(catalog.errors.notFoundTitle);
       } else {
         setStatusError(P2_UI_COPY.auth.errorNetwork);
       }
@@ -298,13 +301,13 @@ export function WorkCommentsSection({
 
       const code = payload?.error;
       if (response.status === 401 || code === "unauthorized") {
-        setStatusError(SITE_COPY.errors.unauthorized);
+        setStatusError(catalog.errors.unauthorized);
       } else if (response.status === 429 || code === "rate_limited") {
         setStatusError(formatRetryAfterMessage(parseRetryAfterSeconds(response, payload)));
       } else if (code === "author_not_owned") {
-        setStatusError(SITE_COPY.errors.forbiddenDescription);
+        setStatusError(catalog.errors.forbiddenDescription);
       } else if (code === "target_not_found") {
-        setStatusError(SITE_COPY.errors.notFoundTitle);
+        setStatusError(catalog.errors.notFoundTitle);
       } else if (code === "invalid_input" || code === "invalid_parent" || code === "invalid_json") {
         setStatusError(P2_UI_COPY.auth.errorInvalidInput);
       } else {
@@ -346,7 +349,7 @@ export function WorkCommentsSection({
 
       <div className="mt-[var(--spacing-1)]">
         {comments.length === 0 ? (
-          <EmptyState message={SITE_COPY.empty.workComments} showWatermark={false} />
+          <EmptyState message={catalog.empty.workComments} showWatermark={false} />
         ) : (
           <ol className="m-0 list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] p-0">
             {comments.map((thread) => {
@@ -488,7 +491,7 @@ export function WorkCommentsSection({
               data-tone="core"
               className="ps-action-btn min-h-[44px] px-4 no-underline"
             >
-              {SITE_COPY.chrome.nav.login}
+              {catalog.chrome.nav.login}
             </Link>
           </div>
         ) : (
@@ -574,7 +577,7 @@ export function WorkCommentsSection({
                 <span className="inline-flex items-center justify-center gap-1.5 leading-none">
                   <Icon name="send" size={14} />
                   <span className="-mr-[0.16em]">
-                    {submitting ? SITE_COPY.chrome.status.loadingDelayed : workCopy.commentSubmit}
+                    {submitting ? catalog.chrome.status.loadingDelayed : workCopy.commentSubmit}
                   </span>
                 </span>
               </ArictiaButton>

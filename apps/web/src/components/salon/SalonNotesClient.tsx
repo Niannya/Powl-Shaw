@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -16,7 +17,7 @@ import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
-import { formatSiteCopy, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
 
 export interface SalonNotesClientProps {
   readonly view: SalonNotesViewDto;
@@ -33,8 +34,10 @@ function NoteStreamCard({
   isLoggedIn: boolean;
   ownAuthors: readonly ViewerAuthorOption[];
 }>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const salonCopy = SITE_COPY.pages.salon;
+  const salonCopy = catalog.pages.salon;
   const p6 = P6_UI_COPY.salon;
 
   const [editing, setEditing] = useState(false);
@@ -297,8 +300,10 @@ export function SalonNotesClient({
   isLoggedIn,
   ownAuthors,
 }: Readonly<SalonNotesClientProps>) {
-  const salonCopy = SITE_COPY.pages.salon;
-  const emptyCopy = SITE_COPY.empty;
+  const catalog = useSiteCopy();
+
+  const salonCopy = catalog.pages.salon;
+  const emptyCopy = catalog.empty;
   const p6 = P6_UI_COPY.salon;
 
   return (
@@ -310,7 +315,7 @@ export function SalonNotesClient({
           items={[
             { label: "首页", href: "/home" },
             { label: salonCopy.title, href: "/salon" },
-            { label: "NOTES" },
+            { label: salonCopy.notesHeading },
           ]}
           backHref="/salon"
         />

@@ -1,3 +1,4 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { loadDeskOverviewData, requireDeskActor } from "@/app/(editorial)/desk/_data";
@@ -5,16 +6,18 @@ import {
   PrivateDrawerClient,
   type PrivateDrawerSourceMeta,
 } from "@/components/desk/PrivateDrawerClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { getDatabase } from "@/server/db";
 import { loadPrivateDrawer } from "@/server/reading/drawer";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.desk.drawer.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.desk.drawer.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function DeskDrawerPage() {
   const actor = await requireDeskActor("/desk/drawer");

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,7 +12,7 @@ import {
   Icon,
   StatusNotice,
 } from "@/components/primitives";
-import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 const USERNAME_RE = /^[a-z0-9_-]{2,32}$/;
@@ -151,6 +152,8 @@ export interface LoginFormProps {
 }
 
 export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const resolveTargetNext = (): string => {
     if (nextPath) return normalizeSafeNextPath(nextPath, "/home");
@@ -171,7 +174,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
     password?: string;
   }>({});
 
-  const authCopy = SITE_COPY.pages.auth;
+  const authCopy = catalog.pages.auth;
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -278,7 +281,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 
         <div className="pt-2">
           <ArictiaButton type="submit" disabled={submitting} className="w-full">
-            {submitting ? SITE_COPY.chrome.status.loadingDelayed : authCopy.loginSubmit}
+            {submitting ? catalog.chrome.status.loadingDelayed : authCopy.loginSubmit}
           </ArictiaButton>
         </div>
 
@@ -302,8 +305,10 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 }
 
 export function RegisterForm() {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const authCopy = SITE_COPY.pages.auth;
+  const authCopy = catalog.pages.auth;
 
   const [inviteCode, setInviteCode] = useState("");
   const [username, setUsername] = useState("");
@@ -406,8 +411,8 @@ export function RegisterForm() {
         code === "invite_exhausted" ||
         code === "invite_expired"
       ) {
-        setFieldErrors({ inviteCode: SITE_COPY.errors.inviteCodeInvalid });
-        setFormError(SITE_COPY.errors.inviteCodeInvalid);
+        setFieldErrors({ inviteCode: catalog.errors.inviteCodeInvalid });
+        setFormError(catalog.errors.inviteCodeInvalid);
       } else if (code === "username_taken") {
         setFieldErrors({ username: P2_UI_COPY.auth.errorUsernameTaken });
         setFormError(P2_UI_COPY.auth.errorUsernameTaken);
@@ -516,7 +521,7 @@ export function RegisterForm() {
 
         <div className="pt-2">
           <ArictiaButton type="submit" disabled={submitting} className="w-full">
-            {submitting ? SITE_COPY.chrome.status.loadingDelayed : authCopy.registerSubmit}
+            {submitting ? catalog.chrome.status.loadingDelayed : authCopy.registerSubmit}
           </ArictiaButton>
         </div>
 
@@ -534,7 +539,9 @@ export function RegisterForm() {
 }
 
 export function ResetPasswordForm() {
-  const authCopy = SITE_COPY.pages.auth;
+  const catalog = useSiteCopy();
+
+  const authCopy = catalog.pages.auth;
 
   const [username, setUsername] = useState("");
   const [resetToken, setResetToken] = useState("");
@@ -606,8 +613,8 @@ export function ResetPasswordForm() {
       if (response.status === 429 || code === "rate_limited") {
         setFormError(resolveRateLimitMessage(response, payload));
       } else if (code === "reset_token_invalid" || code === "reset_token_expired") {
-        setFieldErrors({ resetToken: SITE_COPY.errors.resetTokenExpired });
-        setFormError(SITE_COPY.errors.resetTokenExpired);
+        setFieldErrors({ resetToken: catalog.errors.resetTokenExpired });
+        setFormError(catalog.errors.resetTokenExpired);
       } else if (code === "account_suspended" || code === "account_inactive") {
         setFormError(P2_UI_COPY.auth.errorAccountSuspended);
       } else if (code === "account_deactivated") {
@@ -693,7 +700,7 @@ export function ResetPasswordForm() {
 
         <div className="pt-2">
           <ArictiaButton type="submit" disabled={submitting} className="w-full">
-            {submitting ? SITE_COPY.chrome.status.loadingDelayed : authCopy.resetSubmit}
+            {submitting ? catalog.chrome.status.loadingDelayed : authCopy.resetSubmit}
           </ArictiaButton>
         </div>
 

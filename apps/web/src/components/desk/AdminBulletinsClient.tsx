@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -16,7 +17,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { P2_UI_COPY, P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY, P3_UI_COPY } from "@/config/site-copy";
 import { deleteBulletinAction, saveBulletinAction } from "@/server/actions/site-config";
 import { saveAboutCharterAction } from "@/app/(editorial)/desk/admin/bulletins/actions";
 
@@ -85,6 +86,8 @@ export function AdminBulletinsClient({
   initialBulletins,
   initialCharterMd,
 }: Readonly<AdminBulletinsClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<BulletinsTabKey>("bulletins");
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -337,7 +340,7 @@ export function AdminBulletinsClient({
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <ArictiaButton type="submit" tone="zone" disabled={savingBulletin}>
                   {savingBulletin
-                    ? SITE_COPY.chrome.status.loadingDelayed
+                    ? catalog.chrome.status.loadingDelayed
                     : P3_UI_COPY.adminP3.bulletinSaveAction}
                 </ArictiaButton>
                 {editingId ? (
@@ -351,7 +354,7 @@ export function AdminBulletinsClient({
 
           <GroupCard title={P3_UI_COPY.adminP3.bulletinsTabList}>
             {bulletins.length === 0 ? (
-              <EmptyState message={SITE_COPY.empty.homeBulletins} />
+              <EmptyState message={catalog.empty.homeBulletins} />
             ) : (
               <ul className="m-0 list-none space-y-3 p-0">
                 {bulletins.map((item) => {
@@ -375,7 +378,7 @@ export function AdminBulletinsClient({
                             </span>
                             {item.isPinned ? (
                               <span className="border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--accent-vermilion-ink)]">
-                                {SITE_COPY.pages.salon.pinnedBadge}
+                                {catalog.pages.salon.pinnedBadge}
                               </span>
                             ) : null}
                             {hasDetail ? (
@@ -468,7 +471,7 @@ export function AdminBulletinsClient({
 
                 <ArictiaButton type="submit" tone="zone" disabled={savingAbout}>
                   {savingAbout
-                    ? SITE_COPY.chrome.status.loadingDelayed
+                    ? catalog.chrome.status.loadingDelayed
                     : P3_UI_COPY.adminP3.aboutSaveAction}
                 </ArictiaButton>
               </div>

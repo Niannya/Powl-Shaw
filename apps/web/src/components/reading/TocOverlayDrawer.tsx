@@ -1,9 +1,10 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
 import type { ReadingTocChapterDto } from "@powlshaw/contracts";
 import { Icon, PaperDrawer } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 
 export interface TocOverlayDrawerProps {
   readonly open: boolean;
@@ -32,7 +33,9 @@ export function TocOverlayDrawer({
   isReadonlyMode,
   chapters,
 }: Readonly<TocOverlayDrawerProps>) {
-  const readingCopy = SITE_COPY.pages.reading;
+  const catalog = useSiteCopy();
+
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   return (

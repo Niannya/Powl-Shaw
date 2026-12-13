@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useCallback,
   useEffect,
@@ -38,7 +39,7 @@ import {
 } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
 import {
   exportEmptyRoomPostcardPngDataUrl,
   type EmptyRoomExportBlock,
@@ -288,8 +289,11 @@ function InkIcon({ kind }: Readonly<{ kind: EmptyRoomInkTone }>) {
  */
 export function EmptyRoomClient({
   fragments,
-  wanderCopy = SITE_COPY.pages.wander,
+  wanderCopy: customWanderCopy,
 }: Readonly<EmptyRoomClientProps>) {
+  const catalog = useSiteCopy();
+  const wanderCopy = customWanderCopy ?? catalog.pages.wander;
+
   const p3 = P3_UI_COPY.wander;
 
   const fragmentByMatchKey = useMemo(() => {
@@ -779,11 +783,18 @@ export function EmptyRoomClient({
       triggerFileDownload(dataUrl, `powlshaw-empty-room-${Date.now()}.png`);
       setNotice({ variant: "success", text: p3.exportPngSuccess });
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setExportingPng(false);
     }
-  }, [blocks, links, p3.exportEmptyNotice, p3.exportPngSuccess, showGrid]);
+  }, [
+    catalog.errors.unexpectedErrorDescription,
+    blocks,
+    links,
+    p3.exportEmptyNotice,
+    p3.exportPngSuccess,
+    showGrid,
+  ]);
 
   // Export open JSON Canvas v1.0 `.canvas`
   const handleExportCanvas = useCallback(() => {
@@ -798,7 +809,7 @@ export function EmptyRoomClient({
     }
     const serialized = serializeEmptyRoomJsonCanvas(state, { resolvedQuotesByBlockId });
     if (!serialized) {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
       return;
     }
     const blob = new Blob([serialized], { type: "application/json;charset=utf-8" });
@@ -806,7 +817,14 @@ export function EmptyRoomClient({
     triggerFileDownload(url, `powlshaw-empty-room-${Date.now()}.canvas`);
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     setNotice({ variant: "success", text: p3.exportCanvasSuccess });
-  }, [blocks, links, p3.exportCanvasSuccess, p3.exportEmptyNotice, showGrid]);
+  }, [
+    catalog.errors.unexpectedErrorDescription,
+    blocks,
+    links,
+    p3.exportCanvasSuccess,
+    p3.exportEmptyNotice,
+    showGrid,
+  ]);
 
   // Copy stateless `<= 2000` char `#room=` share URL
   const handleCopyShareLink = useCallback(async () => {
@@ -822,7 +840,7 @@ export function EmptyRoomClient({
         text:
           encoded.reason === "hash_too_long"
             ? wanderCopy.hashTooLongNotice
-            : SITE_COPY.errors.unexpectedErrorDescription,
+            : catalog.errors.unexpectedErrorDescription,
       });
       return;
     }
@@ -836,6 +854,7 @@ export function EmptyRoomClient({
       setNotice({ variant: "info", text: p3.copyShareFallback });
     }
   }, [
+    catalog.errors.unexpectedErrorDescription,
     blocks,
     links,
     p3.exportEmptyNotice,

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState, type FormEvent } from "react";
 import {
   CHAPTER_NOTE_PARAGRAPH_INDEX,
@@ -16,7 +17,7 @@ import {
   PaperDrawer,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import type { CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
@@ -70,7 +71,9 @@ export function BubbleNotesDrawer({
   initialComposeMode = "quote",
   onMutated,
 }: Readonly<BubbleNotesDrawerProps>) {
-  const readingCopy = SITE_COPY.pages.reading;
+  const catalog = useSiteCopy();
+
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   const [scopeFilter, setScopeFilter] = useState<"all" | "mine">("all");
@@ -140,13 +143,13 @@ export function BubbleNotesDrawer({
           const seconds = parseRetryAfterSeconds(res, errPayload);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
-          setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+          setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         }
         return;
       }
       await onMutated();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setBusyReactionKey(null);
     }
@@ -172,7 +175,7 @@ export function BubbleNotesDrawer({
           const seconds = parseRetryAfterSeconds(res, errPayload);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
-          setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+          setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         }
         return;
       }
@@ -180,7 +183,7 @@ export function BubbleNotesDrawer({
       setOpenReplyRef(null);
       await onMutated();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setBusyReplyRef(null);
     }
@@ -194,12 +197,12 @@ export function BubbleNotesDrawer({
         { method: "DELETE" },
       );
       if (!res.ok) {
-        setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+        setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         return;
       }
       await onMutated();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     }
   };
 
@@ -256,7 +259,7 @@ export function BubbleNotesDrawer({
           startCooldown(seconds ?? 30);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
-          setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+          setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         }
         return;
       }
@@ -265,7 +268,7 @@ export function BubbleNotesDrawer({
       setNotice({ variant: "success", text: p5.composerSuccessNotice });
       await onMutated();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setSubmitting(false);
     }
@@ -371,7 +374,7 @@ export function BubbleNotesDrawer({
                 }
                 className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline max-sm:min-h-[44px]"
               >
-                {SITE_COPY.pages.work.replyAction}
+                {catalog.pages.work.replyAction}
               </button>
             ) : null}
 
@@ -554,7 +557,7 @@ export function BubbleNotesDrawer({
 
           {quoteBubbles.length === 0 ? (
             <EmptyState
-              message={SITE_COPY.empty.readingChapterBubbles}
+              message={catalog.empty.readingChapterBubbles}
               showWatermark={false}
               className="py-7"
             />

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import {
   ACTIVE_FLEURON_STYLES,
@@ -16,7 +17,7 @@ import {
   type WorkSkinGroupId,
   type WorkTypographyConfigDto,
 } from "@powlshaw/contracts";
-import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY } from "@/config/site-copy";
 import {
   DangerConfirmAction,
   EmptyState,
@@ -111,6 +112,8 @@ export function StudioSkinDrawer({
   currentContentHtml,
   onRollbackRevision,
 }: Readonly<StudioSkinDrawerProps>) {
+  const catalog = useSiteCopy();
+
   const [expandedGroup, setExpandedGroup] = useState<WorkSkinGroupId>(() =>
     resolveGroupForPreset(layoutPreset),
   );
@@ -119,7 +122,7 @@ export function StudioSkinDrawer({
     "auto",
   );
 
-  const editorCopy = SITE_COPY.desk.editor;
+  const editorCopy = catalog.desk.editor;
   const studioCopy = P2_UI_COPY.studio;
   const cssBytes = useMemo(() => byteLengthUtf8(rawCustomCss), [rawCustomCss]);
 
@@ -600,7 +603,7 @@ export function StudioSkinDrawer({
                 <Icon name="image" size={14} />
                 <span>
                   {uploadingAttachment
-                    ? SITE_COPY.chrome.status.loadingDelayed
+                    ? catalog.chrome.status.loadingDelayed
                     : studioCopy.attachmentUploadButton}
                 </span>
                 <input

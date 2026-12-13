@@ -1,4 +1,6 @@
 "use client";
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 
 import { createContext, useContext, type ReactNode } from "react";
 import Link from "next/link";
@@ -50,92 +52,94 @@ interface NavEntry {
   readonly group: "personal" | "editorial" | "club";
 }
 
-const DESK_NAV_ITEMS: readonly NavEntry[] = [
-  {
-    id: "overview",
-    label: "账号与笔名",
-    href: "/desk",
-    icon: "user-check",
-    group: "personal",
-  },
-  {
-    id: "profile",
-    label: copy.profile,
-    href: "/authors/me/profile",
-    icon: "user-check",
-    group: "personal",
-  },
-  {
-    id: "pen-names",
-    label: copy.pens,
-    href: "/desk/pen-names",
-    icon: "file-text",
-    group: "personal",
-  },
-  {
-    id: "bookshelf",
-    label: copy.bookshelf,
-    href: "/desk/bookshelf",
-    icon: "layers",
-    group: "personal",
-  },
-  {
-    id: "claims",
-    label: "历史作品认领",
-    href: "/desk/claims",
-    icon: "file-text",
-    group: "personal",
-  },
-  {
-    id: "drawer",
-    label: "私密抽屉",
-    href: "/desk/drawer",
-    icon: "lock",
-    group: "personal",
-  },
-  {
-    id: "inbox",
-    label: "站内消息",
-    href: "/inbox",
-    icon: "inbox",
-    group: "personal",
-  },
-  {
-    id: "curator",
-    label: "活动编务",
-    href: "/desk/curator",
-    icon: "layers",
-    group: "editorial",
-  },
-  {
-    id: "copy",
-    label: "文案与门廊",
-    href: "/desk/admin/copy",
-    icon: "sliders-horizontal",
-    group: "editorial",
-  },
-  {
-    id: "bulletins",
-    label: "公告与关于",
-    href: "/desk/admin/bulletins",
-    icon: "archive",
-    group: "editorial",
-  },
-  {
-    id: "admin",
-    label: "社团管理",
-    href: "/desk/admin",
-    icon: "shield",
-    group: "club",
-  },
-  {
-    id: "reading",
-    label: "共读书目",
-    href: "/desk/admin/reading",
-    icon: "book-open",
-    group: "club",
-  },
-];
+function deskNavItems(desk: SiteCopyCatalog["desk"]): readonly NavEntry[] {
+  return [
+    {
+      id: "overview",
+      label: "账号与笔名",
+      href: "/desk",
+      icon: "user-check",
+      group: "personal",
+    },
+    {
+      id: "profile",
+      label: copy.profile,
+      href: "/authors/me/profile",
+      icon: "user-check",
+      group: "personal",
+    },
+    {
+      id: "pen-names",
+      label: desk.navPenNames,
+      href: "/desk/pen-names",
+      icon: "file-text",
+      group: "personal",
+    },
+    {
+      id: "bookshelf",
+      label: copy.bookshelf,
+      href: "/desk/bookshelf",
+      icon: "layers",
+      group: "personal",
+    },
+    {
+      id: "claims",
+      label: desk.navHistoricalClaims,
+      href: "/desk/claims",
+      icon: "file-text",
+      group: "personal",
+    },
+    {
+      id: "drawer",
+      label: desk.navPrivateDrawer,
+      href: "/desk/drawer",
+      icon: "lock",
+      group: "personal",
+    },
+    {
+      id: "inbox",
+      label: "站内消息",
+      href: "/inbox",
+      icon: "inbox",
+      group: "personal",
+    },
+    {
+      id: "curator",
+      label: desk.navCuratorConsole,
+      href: "/desk/curator",
+      icon: "layers",
+      group: "editorial",
+    },
+    {
+      id: "copy",
+      label: "文案与门廊",
+      href: "/desk/admin/copy",
+      icon: "sliders-horizontal",
+      group: "editorial",
+    },
+    {
+      id: "bulletins",
+      label: "公告与关于",
+      href: "/desk/admin/bulletins",
+      icon: "archive",
+      group: "editorial",
+    },
+    {
+      id: "admin",
+      label: desk.navAdminConsole,
+      href: "/desk/admin",
+      icon: "shield",
+      group: "club",
+    },
+    {
+      id: "reading",
+      label: "共读书目",
+      href: "/desk/admin/reading",
+      icon: "book-open",
+      group: "club",
+    },
+  ];
+}
 
 const ROLE_LABEL: Record<"member" | "curator" | "admin", string> = {
   member: "成员",
@@ -160,7 +164,7 @@ export function DeskAdminShell({
   children,
 }: Readonly<DeskAdminShellProps>) {
   const grants = useContext(GrantsContext);
-  const visibleItems = DESK_NAV_ITEMS.filter(({ id, group }) => {
+  const visibleItems = deskNavItems(useSiteCopy().desk).filter(({ id, group }) => {
     if (group === "personal" || role === "admin") return true;
     if (id === "admin") return grants.includes("members") || grants.includes("moderation");
     return grants.includes(id === "curator" ? "events" : id === "reading" ? "reading" : "content");

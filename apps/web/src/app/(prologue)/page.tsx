@@ -1,4 +1,5 @@
 import { ViewTransition } from "react";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { PROLOGUE_EPIGRAPH_INIT_SCRIPT, PROLOGUE_EPIGRAPH_LEAD } from "@powlshaw/contracts";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -19,15 +20,18 @@ import { getPrologueCachedData } from "@/server/queries/prologue";
 export const instant = false;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const data = await getPrologueCachedData().catch(() => null);
+  const [data, catalog] = await Promise.all([
+    getPrologueCachedData().catch(() => null),
+    getResolvedSiteCopyCached(),
+  ]);
   const title = data
     ? `${data.copy.brandTitle} · ${data.copy.brandLatin}`
-    : SITE_COPY.chrome.siteTitle;
+    : catalog.chrome.siteTitle;
   return {
     title: {
       absolute: title,
     },
-    description: SITE_COPY.chrome.siteDescription,
+    description: catalog.chrome.siteDescription,
     robots: { index: true, follow: true },
   };
 }

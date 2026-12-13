@@ -1,7 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { loadSalonFoliosPageData } from "@/app/(editorial)/salon/_data";
-import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import { SalonFoliosBoard } from "@/components/salon/SalonFoliosBoard";
 import type { SalonFoliosSearchParams } from "@/server/salon/folios";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
@@ -11,8 +10,8 @@ export const instant = false;
 export async function generateMetadata(): Promise<Metadata> {
   const copy = await getResolvedSiteCopyCached();
   return {
-    title: `${SALON_FOLIOS_COPY.foliosHeading} · ${copy.pages.salon.title}`,
-    description: SALON_FOLIOS_COPY.foliosLead,
+    title: `${copy.pages.salon.foliosHeading} · ${copy.pages.salon.title}`,
+    description: copy.pages.salon.foliosLead,
     robots: { index: false, follow: false },
   };
 }

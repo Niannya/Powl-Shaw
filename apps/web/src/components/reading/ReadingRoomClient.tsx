@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -18,7 +19,7 @@ import {
   RouteHeadingFocus,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
@@ -62,9 +63,11 @@ export function ReadingRoomClient({
   initialWorkbench,
   ownAuthors,
 }: Readonly<ReadingRoomClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const readingCopy = SITE_COPY.pages.reading;
-  const readerBar = SITE_COPY.chrome.readerBar;
+  const readingCopy = catalog.pages.reading;
+  const readerBar = catalog.chrome.readerBar;
   const p5 = P5_UI_COPY.reading;
 
   const [workbench, setWorkbench] = useState<ReadingWorkbenchDto>(initialWorkbench);
@@ -290,11 +293,12 @@ export function ReadingRoomClient({
     } else {
       setBannerNotice({
         variant: "error",
-        text: SITE_COPY.errors.unexpectedErrorDescription,
+        text: catalog.errors.unexpectedErrorDescription,
       });
     }
     setTogglingLock(false);
   }, [
+    catalog.errors.unexpectedErrorDescription,
     buildProgressPayload,
     p5.spoilerLockToggledOff,
     p5.spoilerLockToggledOn,
@@ -351,14 +355,14 @@ export function ReadingRoomClient({
           const seconds = parseRetryAfterSeconds(res, errPayload);
           setBannerNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
-          setBannerNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+          setBannerNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         }
         return;
       }
       setBannerNotice({ variant: "success", text: p5.selectionPrivateSavedNotice });
       await refreshWorkbench();
     } catch {
-      setBannerNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setBannerNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setSavingQuickPrivate(false);
     }
@@ -380,7 +384,7 @@ export function ReadingRoomClient({
         buildProgressPayload({ completedChapterIndices: completed }),
       );
       if (!result.ok) {
-        setBannerNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+        setBannerNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
         return;
       }
       setWorkbench((previous) => ({
@@ -425,7 +429,7 @@ export function ReadingRoomClient({
       }
       setBannerNotice(
         publishError
-          ? { variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription }
+          ? { variant: "error", text: catalog.errors.serviceUnavailableDescription }
           : {
               variant: "success",
               text: publishToWall ? p5.finishBookMarkedNotice : p5.finishChapterRecorded,
@@ -529,7 +533,7 @@ export function ReadingRoomClient({
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
           <span className="tabular-nums">
-            {formatSiteCopy(SITE_COPY.pages.work.wordCountTemplate, {
+            {formatSiteCopy(catalog.pages.work.wordCountTemplate, {
               count: currentChapter.wordCount.toLocaleString("en-US"),
             })}
           </span>

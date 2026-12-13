@@ -1,17 +1,20 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { DeskOverviewClient } from "@/components/desk/DeskOverviewClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { canManageReading, canPlanEvents, hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 import { loadDeskOverviewData, requireDeskActor } from "./_data";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.desk.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.desk.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function DeskPage() {
   const actor = await requireDeskActor("/desk");

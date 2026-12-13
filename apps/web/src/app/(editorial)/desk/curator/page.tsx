@@ -1,3 +1,4 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import Forbidden from "@/app/forbidden";
@@ -6,14 +7,16 @@ import {
   requireCuratorActor,
 } from "@/app/(editorial)/desk/curator/_data";
 import { CuratorConsoleClient } from "@/components/desk/CuratorConsoleClient";
-import { SITE_COPY } from "@/config/site-copy";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.desk.curator.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.desk.curator.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function DeskCuratorPage() {
   const actor = await requireCuratorActor("/desk/curator");

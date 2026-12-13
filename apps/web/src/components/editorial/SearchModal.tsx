@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -10,7 +11,7 @@ import {
   type SearchResponseDto,
 } from "@powlshaw/contracts";
 import { Icon, PaperDialog } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P3_UI_COPY } from "@/config/site-copy";
 
 export interface SearchModalProps {
   readonly open: boolean;
@@ -37,10 +38,12 @@ function renderExcerptSegments(segments: SearchHitDto["excerptSegments"]) {
 }
 
 export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchModalProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const modalCopy = SITE_COPY.chrome.searchModal;
+  const modalCopy = catalog.chrome.searchModal;
   const p3 = P3_UI_COPY.search;
-  const statusCopy = SITE_COPY.chrome.status;
+  const statusCopy = catalog.chrome.status;
 
   const [query, setQuery] = useState<string>("");
   const [response, setResponse] = useState<SearchResponseDto | null>(null);
@@ -100,7 +103,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           signal: controller.signal,
         });
         if (!res.ok) {
-          setErrorText(SITE_COPY.errors.unexpectedErrorDescription);
+          setErrorText(catalog.errors.unexpectedErrorDescription);
           return;
         }
         const data = (await res.json()) as SearchResponseDto;
@@ -108,7 +111,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         setActiveIndex(data.totalCount > 0 ? 0 : -1);
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setErrorText(SITE_COPY.errors.serviceUnavailableTitle);
+        setErrorText(catalog.errors.serviceUnavailableTitle);
       } finally {
         if (loadingTimer !== null) window.clearTimeout(loadingTimer);
         setShowLoadingText(false);
@@ -120,7 +123,12 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
       if (loadingTimer !== null) window.clearTimeout(loadingTimer);
       controller.abort();
     };
-  }, [open, query]);
+  }, [
+    catalog.errors.serviceUnavailableTitle,
+    catalog.errors.unexpectedErrorDescription,
+    open,
+    query,
+  ]);
 
   const flatEntries = useMemo<readonly FlatResultEntry[]>(() => {
     if (!response) return [];
@@ -254,7 +262,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         {trimmedQuery && response ? (
           flatEntries.length === 0 ? (
             <p className="m-0 py-3 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-muted)]">
-              {formatSiteCopy(SITE_COPY.empty.searchNoResultsTemplate, { query: trimmedQuery })}
+              {formatSiteCopy(catalog.empty.searchNoResultsTemplate, { query: trimmedQuery })}
             </p>
           ) : (
             <div className="flex max-h-[52vh] flex-col gap-4 overflow-y-auto pr-1">
@@ -381,7 +389,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           >
             {trimmedQuery
               ? formatSiteCopy(p3.modalViewAllTemplate, { query: trimmedQuery })
-              : `${SITE_COPY.pages.home.viewAllWorksLink} →`}
+              : `${catalog.pages.home.viewAllWorksLink} →`}
           </Link>
         </div>
       </div>

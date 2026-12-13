@@ -1,15 +1,18 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { RegisterForm } from "@/components/auth/AuthForms";
-import { SITE_COPY } from "@/config/site-copy";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.pages.auth.registerTitle,
-  description: SITE_COPY.pages.auth.registerLead,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.pages.auth.registerTitle,
+    description: catalog.pages.auth.registerLead,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function RegisterPage() {
   await connection();

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import type { AnthologyBundleDto } from "@powlshaw/contracts";
@@ -13,7 +14,7 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import { buildAnthologyEpubBlob } from "@/lib/ui/book-anthology-epub";
 import { downloadBlob } from "@/lib/ui/download-blob";
@@ -65,10 +66,12 @@ const PAGEDJS_A5_CSS = `
  *   booklet imposition (`(8,1),(2,7),(6,3),(4,5)` for 8 pages) right beside `window.print()`.
  */
 export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientProps>) {
+  const catalog = useSiteCopy();
+
   const basket = useBinderyBasket();
   const p3 = P3_UI_COPY.search;
   const p6 = P6_UI_COPY.salon;
-  const searchCopy = SITE_COPY.pages.search;
+  const searchCopy = catalog.pages.search;
 
   const targetSlugs = querySlugs.length > 0 ? querySlugs : basket.slugs;
   const slugsKey = targetSlugs.join(",");
@@ -110,14 +113,14 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
           setBundleState({
             key: slugsKey,
             data: null,
-            error: SITE_COPY.errors.serviceUnavailableTitle,
+            error: catalog.errors.serviceUnavailableTitle,
           });
         }
       });
     return () => {
       active = false;
     };
-  }, [slugsKey]);
+  }, [catalog.errors.serviceUnavailableTitle, slugsKey]);
 
   const loading = slugsKey.length > 0 && bundleState.key !== slugsKey;
   const bundle = slugsKey.length > 0 && bundleState.key === slugsKey ? bundleState.data : null;
@@ -253,7 +256,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
       downloadBlob(blob, `powlshaw-anthology-${Date.now()}.epub`);
       setActionNotice({ variant: "success", text: p3.binderyEpubDone });
     } catch {
-      setActionNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setActionNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setExportingEpub(false);
     }
@@ -379,7 +382,7 @@ export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientPr
 
       {loading ? (
         <p className="mx-auto max-w-[148mm] py-10 text-center font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-muted)]">
-          {SITE_COPY.chrome.status.loadingDelayed}
+          {catalog.chrome.status.loadingDelayed}
         </p>
       ) : !bundle || bundle.works.length === 0 ? (
         <div className="mx-auto max-w-[148mm]">

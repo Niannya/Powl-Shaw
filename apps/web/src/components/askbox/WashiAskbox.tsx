@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.2`, `03 §3.2`, `D55`, `D74`):
  * - Primary content: Public answered Q&A stationery stream (`问 / 答` separated by dashed hairlines inside `max-w-[560px]` measure).
@@ -26,7 +27,7 @@ import {
   Icon,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 
@@ -91,7 +92,9 @@ export function WashiAskbox({
   id,
   className = "",
 }: Readonly<WashiAskboxProps>) {
-  const reviewCopy = SITE_COPY.pages.reviews;
+  const catalog = useSiteCopy();
+
+  const reviewCopy = catalog.pages.reviews;
   const askCopy = P4_UI_COPY.askbox;
   const p2Copy = P2_UI_COPY.authorProfile;
 
@@ -145,7 +148,7 @@ export function WashiAskbox({
     if (submitting || cooldownSeconds > 0) return;
     const trimmed = questionText.trim();
     if (trimmed.length === 0 || trimmed.length > ASKBOX_MAX_QUESTION_LENGTH) {
-      setNotice({ variant: "error", text: SITE_COPY.pages.reviews.askboxQuestionPlaceholder });
+      setNotice({ variant: "error", text: catalog.pages.reviews.askboxQuestionPlaceholder });
       return;
     }
 
@@ -180,7 +183,7 @@ export function WashiAskbox({
       setQuestionText("");
       setNotice({ variant: "success", text: askCopy.submitSuccessNotice });
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setSubmitting(false);
     }
@@ -229,7 +232,7 @@ export function WashiAskbox({
               <span>
                 {composeOpen
                   ? P4_UI_COPY.reviews.composerCloseAction
-                  : SITE_COPY.pages.authorProfile.askboxComposeLink}
+                  : catalog.pages.authorProfile.askboxComposeLink}
               </span>
             </button>
           ) : (
@@ -344,7 +347,7 @@ export function WashiAskbox({
                   leadingGlyph="✥"
                 >
                   {submitting
-                    ? SITE_COPY.chrome.status.loadingDelayed
+                    ? catalog.chrome.status.loadingDelayed
                     : cooldownSeconds > 0
                       ? `${reviewCopy.askboxSubmitAction} (${cooldownSeconds}s)`
                       : reviewCopy.askboxSubmitAction}
@@ -359,7 +362,7 @@ export function WashiAskbox({
       {publicItems.length === 0 ? (
         <EmptyState
           message={
-            scopeType === "event_talk" ? SITE_COPY.empty.askboxPublic : SITE_COPY.empty.authorAskbox
+            scopeType === "event_talk" ? catalog.empty.askboxPublic : catalog.empty.authorAskbox
           }
           showWatermark={false}
         />

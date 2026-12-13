@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type ReactNode, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -39,7 +40,7 @@ import {
 import { CuratorAdvancementPanel } from "./CuratorAdvancementPanel";
 import { CuratorXlsxImportModal } from "./CuratorXlsxImportModal";
 import { DeskAdminShell } from "./DeskAdminShell";
-import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P4_UI_COPY } from "@/config/site-copy";
 import { EVENT_COPY as c } from "@/config/event-copy";
 
 const copy = P4_UI_COPY.curator;
@@ -152,6 +153,8 @@ function TalkThreadSelector({
   disabled: boolean;
   onChange: (nextValue: string) => void;
 }>) {
+  const catalog = useSiteCopy();
+
   const matchedOption = salonThreads.some((t) => t.id === value) ? value : "";
 
   return (
@@ -165,7 +168,7 @@ function TalkThreadSelector({
         className="font-[family-name:var(--font-mono)] text-[0.86rem]"
       />
       <HairlineSelect
-        label={SITE_COPY.pages.salon.threadsHeading}
+        label={catalog.pages.salon.threadsHeading}
         value={matchedOption}
         disabled={disabled}
         onChange={(e) => onChange(e.target.value)}
@@ -265,6 +268,8 @@ function EventEditor({
   dashboard: CuratorDashboardData;
   detail: CuratorEventDetailData | undefined;
 }) {
+  const catalog = useSiteCopy();
+
   const event = detail?.event;
   const router = useRouter();
   const [form, setForm] = useState(() => draft(event));
@@ -309,7 +314,7 @@ function EventEditor({
       done(result.data);
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: SITE_COPY.errors.unexpectedErrorDescription });
+      setFeedback({ variant: "error", message: catalog.errors.unexpectedErrorDescription });
     } finally {
       setBusy(false);
       setDialog(null);

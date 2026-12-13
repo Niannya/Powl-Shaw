@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,7 +13,7 @@ import {
   Stamp,
 } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import type { PublicReadingBookListItemDto } from "@/server/reading/queries";
 import type { ReadingHallPrivateContext } from "@/app/(editorial)/reading/_data";
 import { EnrollDialog } from "./EnrollDialog";
@@ -21,14 +23,17 @@ export interface ReadingHallClientProps {
   readonly privateContext: ReadingHallPrivateContext;
 }
 
-function statusLabel(status: PublicReadingBookListItemDto["status"]): string {
+function statusLabel(
+  catalog: SiteCopyCatalog,
+  status: PublicReadingBookListItemDto["status"],
+): string {
   switch (status) {
     case "recruiting":
-      return SITE_COPY.pages.reading.statusRecruiting;
+      return catalog.pages.reading.statusRecruiting;
     case "active":
-      return SITE_COPY.pages.reading.statusActive;
+      return catalog.pages.reading.statusActive;
     case "concluded":
-      return SITE_COPY.pages.reading.statusConcluded;
+      return catalog.pages.reading.statusConcluded;
   }
 }
 
@@ -76,8 +81,10 @@ function ReadingSummaryMeta({
  * - Tokens: `--bg-sheet`, `--bg-whisper`, `--ink-primary/secondary/muted`, `--accent-vermilion`, `--accent-vermilion-ink`.
  */
 export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHallClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const readingCopy = SITE_COPY.pages.reading;
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   const [enrolledMap, setEnrolledMap] = useState(privateContext.enrolledBySlug);
@@ -120,7 +127,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
       </header>
 
       {!featured ? (
-        <EmptyState message={SITE_COPY.empty.readingBooks} />
+        <EmptyState message={catalog.empty.readingBooks} />
       ) : (
         <>
           {/* Current Featured Book Typographic Spread (Zero Cover Image, Elevated Pure-White Sheet) */}
@@ -135,7 +142,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                     num: String(issueNumberBySlug.get(featured.slug) ?? 1).padStart(2, "0"),
                   })}
                 </span>
-                <Stamp>{statusLabel(featured.status)}</Stamp>
+                <Stamp>{statusLabel(catalog, featured.status)}</Stamp>
                 <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                   {formatSiteCopy(p5.chaptersCountTemplate, { count: featured.totalChapters })}
                 </span>
@@ -198,7 +205,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                   </ArictiaButton>
                 ) : (
                   <ArictiaButton href="/login?next=/reading" tone="ink">
-                    {SITE_COPY.chrome.nav.login}
+                    {catalog.chrome.nav.login}
                   </ArictiaButton>
                 )}
 
@@ -277,7 +284,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                             </span>
                           </div>
                           <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-                            {statusLabel(book.status)} ·{" "}
+                            {statusLabel(catalog, book.status)} ·{" "}
                             <ReadingSummaryMeta
                               members={book.enrolledMemberCount}
                               bubbles={book.totalSharedBubblesCount}

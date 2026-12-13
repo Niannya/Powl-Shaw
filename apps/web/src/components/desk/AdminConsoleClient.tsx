@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -17,12 +19,7 @@ import {
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { DeskAdminShell } from "./DeskAdminShell";
 import { GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
-import {
-  formatSiteCopy,
-  P2_UI_COPY,
-  DESK_RENEWAL_COPY as copy,
-  SITE_COPY,
-} from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, DESK_RENEWAL_COPY as copy } from "@/config/site-copy";
 import type {
   AdminClaimRecord,
   AdminConsoleData,
@@ -50,12 +47,13 @@ function formatIsoTimestamp(iso: string): string {
 }
 
 function resolveAdminApiError(
+  catalog: SiteCopyCatalog,
   status: number,
   errorCode?: string | undefined,
   retryAfterSeconds?: number | undefined,
 ): string {
   if (errorCode === "unauthorized" || status === 401) {
-    return SITE_COPY.errors.unauthorized;
+    return catalog.errors.unauthorized;
   }
   if (errorCode === "rate_limited" || status === 429) {
     if (typeof retryAfterSeconds === "number" && Number.isFinite(retryAfterSeconds)) {
@@ -63,22 +61,22 @@ function resolveAdminApiError(
         seconds: Math.max(1, Math.ceil(retryAfterSeconds)),
       });
     }
-    return SITE_COPY.errors.rateLimited;
+    return catalog.errors.rateLimited;
   }
   if (errorCode === "author_already_claimed") {
     return P2_UI_COPY.desk.claimErrorAlreadyClaimed;
   }
   if (errorCode === "claim_not_pending" || errorCode === "version_conflict" || status === 409) {
-    return SITE_COPY.errors.versionConflict;
+    return catalog.errors.versionConflict;
   }
   if (errorCode === "cannot_modify_self") {
     return "不能修改自己的管理员角色或账号状态";
   }
   if (errorCode === "forbidden" || status === 403) {
-    return SITE_COPY.errors.forbiddenTitle;
+    return catalog.errors.forbiddenTitle;
   }
   if (errorCode === "not_found" || status === 404) {
-    return SITE_COPY.errors.notFoundTitle;
+    return catalog.errors.notFoundTitle;
   }
   if (
     errorCode === "invalid_input" ||
@@ -94,9 +92,9 @@ function resolveAdminApiError(
     errorCode === "works_write_failed" ||
     status >= 500
   ) {
-    return `${SITE_COPY.errors.serviceUnavailableTitle}：${SITE_COPY.errors.serviceUnavailableDescription}`;
+    return `${catalog.errors.serviceUnavailableTitle}：${catalog.errors.serviceUnavailableDescription}`;
   }
-  return SITE_COPY.errors.unexpectedErrorDescription;
+  return catalog.errors.unexpectedErrorDescription;
 }
 
 async function readErrorDetails(
@@ -127,6 +125,8 @@ export interface AdminConsoleClientProps {
 }
 
 export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTabKey>(
     initialData.members ? "invites" : "takedown",
@@ -219,7 +219,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         setCopiedKey((prev) => (prev === key ? null : prev));
       }, 2500);
     } catch {
-      setFeedback({ variant: "error", message: SITE_COPY.errors.unexpectedErrorDescription });
+      setFeedback({ variant: "error", message: catalog.errors.unexpectedErrorDescription });
     }
   };
 
@@ -271,7 +271,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
         });
         return;
       }
@@ -324,7 +324,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
         });
         return;
       }
@@ -385,8 +385,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
           variant: "error",
           message:
             res.status === 403
-              ? SITE_COPY.errors.forbiddenTitle
-              : SITE_COPY.errors.unexpectedErrorDescription,
+              ? catalog.errors.forbiddenTitle
+              : catalog.errors.unexpectedErrorDescription,
         });
         return;
       }
@@ -411,7 +411,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     const draft = userDrafts[userId];
     if (!draft) return;
     if (userId === initialData.actor.id && draft.status !== "active") {
-      setFeedback({ variant: "error", message: SITE_COPY.errors.forbiddenDescription });
+      setFeedback({ variant: "error", message: catalog.errors.forbiddenDescription });
       return;
     }
 
@@ -431,7 +431,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
         });
         return;
       }
@@ -472,7 +472,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
         });
         return;
       }
@@ -510,7 +510,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
         });
         return;
       }
@@ -552,7 +552,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
       <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-6 sm:p-8">
         <div
           role="tablist"
-          aria-label={SITE_COPY.desk.admin.title}
+          aria-label={catalog.desk.admin.title}
           className="mb-6 flex flex-wrap gap-1 border-b border-[var(--border-hair)]"
         >
           {initialData.members && (
@@ -646,7 +646,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
               <div className="sm:col-span-3">
                 <ArictiaButton type="submit" tone="zone" disabled={inviteSubmitting}>
                   {inviteSubmitting
-                    ? SITE_COPY.chrome.status.loadingDelayed
+                    ? catalog.chrome.status.loadingDelayed
                     : P2_UI_COPY.admin.inviteIssueSubmit}
                 </ArictiaButton>
               </div>
@@ -695,7 +695,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                     <thead>
                       <tr className="border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                         <th className="py-2.5 pr-4 font-medium">
-                          {SITE_COPY.pages.auth.inviteCodeLabel}
+                          {catalog.pages.auth.inviteCodeLabel}
                         </th>
                         <th className="py-2.5 pr-4 font-medium">
                           {P2_UI_COPY.admin.inviteBatchLabel}
@@ -797,7 +797,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
                               <div className="flex flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                                 <span>
-                                  {SITE_COPY.pages.auth.usernameLabel}：{claim.applicantUsername}
+                                  {catalog.pages.auth.usernameLabel}：{claim.applicantUsername}
                                 </span>
                                 <span className="font-[family-name:var(--font-mono)] text-[0.78rem] text-[var(--ink-muted)]">
                                   {formatIsoTimestamp(claim.createdAt)}
@@ -1015,7 +1015,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                     {P2_UI_COPY.admin.userDeactivateConfirmDesc}
                                   </p>
                                   <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                                    {SITE_COPY.pages.auth.usernameLabel}：{user.username}
+                                    {catalog.pages.auth.usernameLabel}：{user.username}
                                   </p>
                                 </>
                               }
@@ -1040,7 +1040,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                             onClick={() => void handleIssueResetCode(user)}
                           >
                             <Icon name="key-round" size={14} className="mr-1.5" />
-                            {SITE_COPY.desk.admin.issueResetTokenAction}
+                            {catalog.desk.admin.issueResetTokenAction}
                           </PaperButton>
                         </div>
                       </li>

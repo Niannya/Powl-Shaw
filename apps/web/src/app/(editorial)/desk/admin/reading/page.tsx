@@ -1,3 +1,4 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
@@ -6,17 +7,19 @@ import {
   AdminReadingClient,
   type AdminReadingBookItem,
 } from "@/components/desk/AdminReadingClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 import { listAdminReadingBooks } from "@/server/reading/admin";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.desk.admin.readingAdminHeading,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.desk.admin.readingAdminHeading,
+    robots: { index: false, follow: false },
+  };
+}
 
 function normalizeAccessMode(value: unknown): AdminReadingBookItem["accessMode"] {
   return value === "concluded_members_readonly" ? "concluded_members_readonly" : "enrolled_only";

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -24,6 +25,7 @@ import {
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import {
   getSiteCopyByKey,
+  INACTIVE_COPY_KEYS,
   P2_UI_COPY,
   P3_UI_COPY,
   PROLOGUE_CURATED_EPIGRAPH_POOL,
@@ -71,16 +73,18 @@ const COPY_GROUPS: readonly CopyGroup[] = [
   { id: "reviews", label: "评议与提问箱", prefixes: ["pages.reviews."] },
   { id: "reading", label: "共读室", prefixes: ["pages.reading."] },
   { id: "lab", label: "实验室", prefixes: ["pages.lab."] },
-  { id: "salon", label: "讨论室", prefixes: ["pages.salon."] },
+  { id: "salon", label: "展厅", prefixes: ["pages.salon.", "empty.salon"] },
   { id: "wander", label: "空房间与检索", prefixes: ["pages.wander.", "pages.search."] },
   {
     id: "works",
     label: "作品与作者",
-    prefixes: ["pages.work.", "pages.author.", "pages.about.", "pages.auth."],
+    prefixes: ["pages.work.", "pages.authorProfile.", "pages.about.", "pages.auth."],
   },
-  { id: "desk", label: "后台与空态提示", prefixes: ["desk.", "empty.", "errors."] },
+  { id: "desk", label: "后台与空态提示", prefixes: ["desk.", "pages.inbox.", "empty.", "errors."] },
   { id: "other", label: "其他", prefixes: [] },
 ];
+
+const fieldLabels: Partial<Record<CopyOverrideKey, string>> = P3_UI_COPY.adminP3.copyFieldLabels;
 
 function groupIdForCopyKey(key: CopyOverrideKey): string {
   for (const group of COPY_GROUPS) {
@@ -119,6 +123,8 @@ export function AdminCopyClient({
   initialAudioAssetKey,
   builtInAudioPath,
 }: Readonly<AdminCopyClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<CopyAdminTabKey>("overrides");
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
@@ -149,26 +155,28 @@ export function AdminCopyClient({
     [draftOverrides, baselineOverrides],
   );
 
-  const isSearching = searchQuery.trim().length > 0;
+  const isSearching = onlyModified || searchQuery.trim().length > 0;
 
   const filteredKeys = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return COPY_OVERRIDE_KEYS.filter((key) => {
       const overrideText = draftOverrides[key] ?? "";
-      if (onlyModified && overrideText.trim().length === 0) {
+      if (INACTIVE_COPY_KEYS.has(key) && baselineOverrides[key] === undefined) return false;
+      if (onlyModified && !overrideText.trim() && !baselineOverrides[key]) {
         return false;
       }
       if (!q) {
-        return groupIdForCopyKey(key) === activeGroup;
+        return onlyModified || groupIdForCopyKey(key) === activeGroup;
       }
       const defaultText = getSiteCopyByKey(SITE_COPY, key);
       return (
         key.toLowerCase().includes(q) ||
+        fieldLabels[key]?.toLowerCase().includes(q) ||
         defaultText.toLowerCase().includes(q) ||
         overrideText.toLowerCase().includes(q)
       );
     });
-  }, [activeGroup, draftOverrides, onlyModified, searchQuery]);
+  }, [activeGroup, baselineOverrides, draftOverrides, onlyModified, searchQuery]);
 
   const handleSwitchTab = (tab: CopyAdminTabKey) => {
     setActiveTab(tab);
@@ -198,7 +206,7 @@ export function AdminCopyClient({
     setFeedback(null);
     setSavingOverrides(true);
     try {
-      const result = await saveSiteCopyOverridesAction(payload);
+      const result = await saveSiteCopyOverridesAction(payload, baselineOverrides);
       if (!result.ok) {
         setFeedback({ variant: "error", message: result.error.message });
         return;
@@ -350,7 +358,7 @@ export function AdminCopyClient({
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
                 <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
                   <HairlineInput
-                    label={SITE_COPY.chrome.nav.search}
+                    label={catalog.chrome.nav.search}
                     placeholder={P3_UI_COPY.adminP3.copySearchPlaceholder}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
@@ -372,7 +380,7 @@ export function AdminCopyClient({
                     已修改 {dirtyCount} 项
                   </span>
                   <ArictiaButton type="submit" tone="zone" disabled={savingOverrides}>
-                    {savingOverrides ? SITE_COPY.chrome.status.loadingDelayed : "保存全部修改"}
+                    {savingOverrides ? catalog.chrome.status.loadingDelayed : "保存全部修改"}
                   </ArictiaButton>
                 </div>
               </div>
@@ -385,6 +393,7 @@ export function AdminCopyClient({
                     aria-pressed={!isSearching && activeGroup === group.id}
                     onClick={() => {
                       setActiveGroup(group.id);
+                      setOnlyModified(false);
                       setSearchQuery("");
                     }}
                     className={`inline-flex min-h-[44px] items-center border-b-2 px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] ${
@@ -407,10 +416,10 @@ export function AdminCopyClient({
 
             {filteredKeys.length === 0 ? (
               <EmptyState
-                message={SITE_COPY.empty.searchFiltered}
+                message={catalog.empty.searchFiltered}
                 action={
                   <PaperButton variant="secondary" onClick={handleResetFilters}>
-                    {SITE_COPY.empty.searchClearAction}
+                    {catalog.empty.searchClearAction}
                   </PaperButton>
                 }
               />
@@ -430,12 +439,19 @@ export function AdminCopyClient({
                       className="border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3.5"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <code className="font-[family-name:var(--font-mono)] text-[11px] leading-[1.5] break-all text-[var(--ink-muted)]">
-                          {key}
-                        </code>
+                        <div className="min-w-0">
+                          {fieldLabels[key] && (
+                            <div className="font-[family-name:var(--font-ui)] text-[13px] font-medium">
+                              {fieldLabels[key]}
+                            </div>
+                          )}
+                          <code className="font-[family-name:var(--font-mono)] text-[11px] leading-[1.5] break-all text-[var(--ink-muted)]">
+                            {key}
+                          </code>
+                        </div>
                         <PaperButton
                           variant="secondary"
-                          disabled={!isOverridden}
+                          disabled={savingOverrides || !isOverridden}
                           onClick={() =>
                             setDraftOverrides((prev) => ({
                               ...prev,
@@ -453,9 +469,14 @@ export function AdminCopyClient({
                       </p>
 
                       <div className="mt-2">
-                        {useTextarea ? (
+                        {INACTIVE_COPY_KEYS.has(key) ? (
+                          <p className="text-[13px] text-[var(--ink-secondary)]">
+                            {P3_UI_COPY.adminP3.copyInactive}
+                          </p>
+                        ) : useTextarea ? (
                           <HairlineTextarea
-                            label={key}
+                            disabled={savingOverrides}
+                            label={fieldLabels[key] ?? key}
                             rows={2}
                             maxLength={MAX_COPY_OVERRIDE_LENGTH}
                             placeholder={P3_UI_COPY.adminP3.copyOverridePlaceholder}
@@ -472,7 +493,8 @@ export function AdminCopyClient({
                           />
                         ) : (
                           <HairlineInput
-                            label={key}
+                            disabled={savingOverrides}
+                            label={fieldLabels[key] ?? key}
                             maxLength={MAX_COPY_OVERRIDE_LENGTH}
                             placeholder={P3_UI_COPY.adminP3.copyOverridePlaceholder}
                             value={currentDraft}
@@ -500,7 +522,7 @@ export function AdminCopyClient({
 
             <div className="flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] pt-5">
               <ArictiaButton type="submit" tone="zone" disabled={savingOverrides}>
-                {savingOverrides ? SITE_COPY.chrome.status.loadingDelayed : "保存全部修改"}
+                {savingOverrides ? catalog.chrome.status.loadingDelayed : "保存全部修改"}
               </ArictiaButton>
             </div>
           </form>
@@ -510,7 +532,7 @@ export function AdminCopyClient({
       {activeTab === "epigraphs" ? (
         <div role="tabpanel" aria-label="门廊 12 句短句">
           <SectionRule
-            eyebrow={SITE_COPY.desk.admin.epigraphPoolHeading}
+            eyebrow={catalog.desk.admin.epigraphPoolHeading}
             spacingTop="none"
             trailing={
               <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
@@ -622,7 +644,7 @@ export function AdminCopyClient({
             <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] pt-5">
               <ArictiaButton type="submit" tone="zone" disabled={savingPrologue}>
                 {savingPrologue
-                  ? SITE_COPY.chrome.status.loadingDelayed
+                  ? catalog.chrome.status.loadingDelayed
                   : P3_UI_COPY.adminP3.epigraphSaveAction}
               </ArictiaButton>
             </div>
@@ -632,7 +654,7 @@ export function AdminCopyClient({
 
       {activeTab === "audio" ? (
         <div role="tabpanel" aria-label="门廊背景音轨">
-          <SectionRule eyebrow={SITE_COPY.desk.admin.prologueAudioHeading} spacingTop="none" />
+          <SectionRule eyebrow={catalog.desk.admin.prologueAudioHeading} spacingTop="none" />
 
           <form onSubmit={(e) => void handleSavePrologueSettings(e)} noValidate className="mt-5">
             <HairlineInput
@@ -657,7 +679,7 @@ export function AdminCopyClient({
             <div className="mt-6 flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] pt-5">
               <ArictiaButton type="submit" tone="zone" disabled={savingPrologue}>
                 {savingPrologue
-                  ? SITE_COPY.chrome.status.loadingDelayed
+                  ? catalog.chrome.status.loadingDelayed
                   : P3_UI_COPY.adminP3.epigraphSaveAction}
               </ArictiaButton>
             </div>

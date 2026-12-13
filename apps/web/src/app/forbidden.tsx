@@ -1,5 +1,5 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import Link from "next/link";
-import { SITE_COPY } from "@/config/site-copy";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { TowerPlate } from "@/components/primitives/TowerPlate";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
@@ -8,8 +8,8 @@ import { ArictiaButton } from "@/components/primitives/ArictiaButton";
  * Fallback 403 boundary (`09 §4 R5`); primary page-level true HTTP 403 goes via `proxy.ts`
  * first-byte rewrite to `/_forbidden` (`P0-01`, `D26`).
  */
-export default function Forbidden() {
-  const { errors } = SITE_COPY;
+export default async function Forbidden() {
+  const { errors } = await getResolvedSiteCopyCached();
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[46rem] flex-col justify-center bg-[var(--bg-page)] px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">

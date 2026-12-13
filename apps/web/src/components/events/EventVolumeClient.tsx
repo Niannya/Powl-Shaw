@@ -123,15 +123,16 @@ function groupStages(sections: readonly Track[], main: boolean, edition: number 
 }
 
 function ActivityDirectory({
+  label,
   items,
   activeId,
   mode = "activities",
 }: {
   items: readonly CycleWheelItem[];
   activeId: string;
+  label: string;
   mode?: "activities" | "editions";
 }) {
-  const label = P4_UI_COPY.events.activitiesByEdition;
   if (mode === "editions") {
     return (
       <details className="mt-3 pt-1">
@@ -530,6 +531,7 @@ export function EventVolumeClient({
 
           {showPeriodSwitcher ? (
             <ActivityDirectory
+              label={eventsCopy.activitiesByEdition}
               items={wheelItems}
               activeId={activeWheelId}
               mode={isMain ? "editions" : "activities"}

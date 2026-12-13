@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -19,7 +21,7 @@ import {
   type ClaimPickerWork as ClaimableWork,
 } from "@/app/(editorial)/desk/claims/actions";
 import type { OwnPenName, OwnPenNameClaim } from "@/server/auth/claims";
-import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY } from "@/config/site-copy";
 
 const COPY = STUDIO_COPY.claims;
 
@@ -53,6 +55,7 @@ function claimStatusLabel(status: OwnPenNameClaim["status"]): string {
 }
 
 function mapSubmitClaimError(
+  catalog: SiteCopyCatalog,
   code: string | undefined,
   retryAfterSeconds: number | null | undefined,
 ): string {
@@ -67,18 +70,18 @@ function mapSubmitClaimError(
     case "invalid_target":
       return P2_UI_COPY.desk.claimErrorInvalidTarget;
     case "unauthorized":
-      return SITE_COPY.errors.unauthorized;
+      return catalog.errors.unauthorized;
     case "rate_limited":
       return typeof retryAfterSeconds === "number" &&
         Number.isFinite(retryAfterSeconds) &&
         retryAfterSeconds > 0
         ? `操作过于频繁，请 ${Math.ceil(retryAfterSeconds)} 秒后再试。`
-        : SITE_COPY.errors.rateLimited;
+        : catalog.errors.rateLimited;
     case "invalid_input":
     case "invalid_json":
       return P2_UI_COPY.auth.errorInvalidInput;
     default:
-      return SITE_COPY.errors.unexpectedErrorDescription;
+      return catalog.errors.unexpectedErrorDescription;
   }
 }
 
@@ -97,6 +100,8 @@ export function ClaimsFormClient({
   initialWorkTitlesById,
   initialBylinedWorks,
 }: Readonly<ClaimsFormClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
 
   const [claims, setClaims] = useState<readonly OwnPenNameClaim[]>(initialClaims);
@@ -133,36 +138,39 @@ export function ClaimsFormClient({
       ? newPenName.trim()
       : (initialOwnPenNames.find((pen) => pen.slug === selectedPenSlug)?.displayName ?? "");
 
-  const performSearch = useCallback(async (query: string) => {
-    const seq = searchSeqRef.current + 1;
-    searchSeqRef.current = seq;
-    setSearching(true);
-    setSearchError(null);
-    try {
-      const result = await searchClaimableWorksAction(query);
-      if (searchSeqRef.current !== seq) return;
-      if (!result.ok) {
-        setSearchError(
-          result.error === "unauthorized"
-            ? SITE_COPY.errors.unauthorized
-            : SITE_COPY.errors.unexpectedErrorDescription,
-        );
-        setSearchResults([]);
+  const performSearch = useCallback(
+    async (query: string) => {
+      const seq = searchSeqRef.current + 1;
+      searchSeqRef.current = seq;
+      setSearching(true);
+      setSearchError(null);
+      try {
+        const result = await searchClaimableWorksAction(query);
+        if (searchSeqRef.current !== seq) return;
+        if (!result.ok) {
+          setSearchError(
+            result.error === "unauthorized"
+              ? catalog.errors.unauthorized
+              : catalog.errors.unexpectedErrorDescription,
+          );
+          setSearchResults([]);
+          setHasSearched(true);
+          return;
+        }
+        setSearchResults(result.works);
         setHasSearched(true);
-        return;
+      } catch {
+        if (searchSeqRef.current === seq) {
+          setSearchError(P2_UI_COPY.auth.errorNetwork);
+        }
+      } finally {
+        if (searchSeqRef.current === seq) {
+          setSearching(false);
+        }
       }
-      setSearchResults(result.works);
-      setHasSearched(true);
-    } catch {
-      if (searchSeqRef.current === seq) {
-        setSearchError(P2_UI_COPY.auth.errorNetwork);
-      }
-    } finally {
-      if (searchSeqRef.current === seq) {
-        setSearching(false);
-      }
-    }
-  }, []);
+    },
+    [catalog.errors.unauthorized, catalog.errors.unexpectedErrorDescription],
+  );
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -234,7 +242,7 @@ export function ClaimsFormClient({
       };
 
       if (!res.ok || !payload.claimId) {
-        setSubmitError(mapSubmitClaimError(payload.error, payload.retryAfterSeconds));
+        setSubmitError(mapSubmitClaimError(catalog, payload.error, payload.retryAfterSeconds));
         return;
       }
 
@@ -569,7 +577,7 @@ export function ClaimsFormClient({
 
             <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-hair)] pt-3">
               <ArictiaButton type="submit" disabled={submitting}>
-                {submitting ? SITE_COPY.chrome.status.loadingDelayed : "提交认领申请"}
+                {submitting ? catalog.chrome.status.loadingDelayed : "提交认领申请"}
               </ArictiaButton>
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 {selectedWorks.length > 0

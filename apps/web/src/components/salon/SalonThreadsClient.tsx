@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState } from "react";
 import Link from "next/link";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
@@ -11,7 +12,7 @@ import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { formatSiteCopy, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
 
 export interface SalonThreadsClientProps {
   readonly view: SalonThreadsViewDto;
@@ -52,9 +53,11 @@ export function SalonThreadsClient({
   isLoggedIn,
   ownAuthors,
 }: Readonly<SalonThreadsClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const salonCopy = SITE_COPY.pages.salon;
-  const emptyCopy = SITE_COPY.empty;
+  const salonCopy = catalog.pages.salon;
+  const emptyCopy = catalog.empty;
   const p6 = P6_UI_COPY.salon;
 
   const [composerOpen, setComposerOpen] = useState(false);
@@ -75,7 +78,7 @@ export function SalonThreadsClient({
           items={[
             { label: "首页", href: "/home" },
             { label: salonCopy.title, href: "/salon" },
-            { label: "THREADS" },
+            { label: salonCopy.threadsHeading },
           ]}
           backHref="/salon"
         />

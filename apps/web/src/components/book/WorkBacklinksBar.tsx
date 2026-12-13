@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import type {
@@ -7,7 +8,7 @@ import type {
   WorkBacklinksDto,
   WorkReadingViewDto,
 } from "@powlshaw/contracts";
-import { P2_UI_COPY, SITE_COPY, formatSiteCopy } from "@/config/site-copy";
+import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
 import {
   HairlineInput,
   HairlineSelect,
@@ -42,7 +43,9 @@ export function WorkBacklinksBar({
   viewerState,
   isLoggedIn,
 }: Readonly<WorkBacklinksBarProps>) {
-  const workCopy = SITE_COPY.pages.work;
+  const catalog = useSiteCopy();
+
+  const workCopy = catalog.pages.work;
   const p2Work = P2_UI_COPY.work;
   const basket = useBinderyBasket();
 
@@ -355,7 +358,7 @@ export function WorkBacklinksBar({
         >
           <Icon name="bookmark" size={14} />
           <span>
-            {inBasket ? SITE_COPY.pages.search.removeFromBasket : workCopy.addToBasketAction}
+            {inBasket ? catalog.pages.search.removeFromBasket : workCopy.addToBasketAction}
           </span>
           {basket.count > 0 ? (
             <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
@@ -409,7 +412,7 @@ export function WorkBacklinksBar({
           </label>
           <div className="flex items-center justify-end gap-2">
             <PaperButton variant="secondary" onClick={() => setMarkEditorOpen(false)}>
-              {SITE_COPY.chrome.nav.mobileDrawerClose}
+              {catalog.chrome.nav.mobileDrawerClose}
             </PaperButton>
             <PaperButton variant="primary" busy={savingMark} onClick={() => void persistMark()}>
               {workCopy.markSaveAction}

@@ -1,11 +1,11 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import Link from "next/link";
-import { SITE_COPY } from "@/config/site-copy";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { TowerPlate } from "@/components/primitives/TowerPlate";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 
-export default function NotFound() {
-  const { errors } = SITE_COPY;
+export default async function NotFound() {
+  const { errors } = await getResolvedSiteCopyCached();
 
   return (
     <main className="mx-auto flex min-h-dvh max-w-[46rem] flex-col justify-center bg-[var(--bg-page)] px-6 py-[var(--spacing-3)] text-[var(--ink-primary)]">

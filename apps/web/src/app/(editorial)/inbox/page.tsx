@@ -1,17 +1,20 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { DeskNavigation } from "@/app/(editorial)/desk/DeskNavigation";
 import type { Metadata } from "next";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { InboxClient, type InboxAuthorMeta } from "@/components/inbox/InboxClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { getDatabase } from "@/server/db";
 import { loadInboxPage } from "@/server/notifications/inbox";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.pages.inbox.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.pages.inbox.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function InboxPage() {
   const actor = await requireDeskActor("/inbox");

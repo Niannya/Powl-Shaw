@@ -1,9 +1,10 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { Suspense, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P5_UI_COPY } from "@/config/site-copy";
 import { BinderyDock } from "@/components/bindery/BinderyDock";
 import { BackToTopButton } from "@/components/editorial/BackToTopButton";
 import { Colophon } from "@/components/editorial/Colophon";
@@ -64,6 +65,8 @@ function NavigationHistoryTracker() {
 }
 
 function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
+  const catalog = useSiteCopy();
+
   useRoutePopoverCleanup();
   const router = useRouter();
   const pathname = useClientPathname();
@@ -130,7 +133,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
     }
   };
 
-  const { readerBar, nav, topbar } = SITE_COPY.chrome;
+  const { readerBar, nav, topbar } = catalog.chrome;
   const isRetractedVisual = retracted && !toolsDrawerOpen && !headerHasFocus;
   const showStandardPaper = overrides?.showStandardPaper ?? !isReadingRoomRoute;
   const backHref = overrides?.backHref ?? (isReadingRoomRoute ? "/reading" : "/home");
@@ -140,7 +143,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const backCompactLabel =
     overrides?.backCompactLabel ??
     (isReadingRoomRoute ? P5_UI_COPY.reading.backToBookCompact : readerBar.backCompact);
-  const centerTitle = overrides?.centerTitle ?? SITE_COPY.prologue.brandTitle;
+  const centerTitle = overrides?.centerTitle ?? catalog.prologue.brandTitle;
 
   const handleBack = () => {
     const previousUrl = popPreviousInAppUrl(window.location.pathname + window.location.search);
@@ -433,7 +436,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         ) : null}
         <button
           type="button"
-          aria-label={SITE_COPY.pages.salon.collapsedExpandAction}
+          aria-label={catalog.pages.salon.collapsedExpandAction}
           onClick={() => setRetracted(false)}
           className="inline-flex min-h-[44px] cursor-pointer items-center border-l border-[var(--border-hair)] bg-transparent pr-1 pl-2 text-[var(--ink-secondary)]"
         >

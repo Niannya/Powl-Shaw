@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
@@ -10,7 +11,7 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P5_UI_COPY } from "@/config/site-copy";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 
 export interface EnrollDialogProps {
@@ -39,7 +40,9 @@ export function EnrollDialog({
   ownAuthors,
   onEnrolled,
 }: Readonly<EnrollDialogProps>) {
-  const readingCopy = SITE_COPY.pages.reading;
+  const catalog = useSiteCopy();
+
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string>(ownAuthors[0]?.slug ?? "");
@@ -67,18 +70,18 @@ export function EnrollDialog({
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { error?: string } | null;
         if (response.status === 401 || payload?.error === "unauthorized") {
-          setErrorMessage(SITE_COPY.errors.unauthorized);
+          setErrorMessage(catalog.errors.unauthorized);
         } else if (response.status === 404) {
-          setErrorMessage(SITE_COPY.errors.readingTakenDownTitle);
+          setErrorMessage(catalog.errors.readingTakenDownTitle);
         } else {
-          setErrorMessage(SITE_COPY.errors.unexpectedErrorDescription);
+          setErrorMessage(catalog.errors.unexpectedErrorDescription);
         }
         return;
       }
       setEnrolledDone(true);
       onEnrolled({ spoilerLockEnabled, authorSlug });
     } catch {
-      setErrorMessage(SITE_COPY.errors.serviceUnavailableDescription);
+      setErrorMessage(catalog.errors.serviceUnavailableDescription);
     } finally {
       setSubmitting(false);
     }
@@ -112,7 +115,7 @@ export function EnrollDialog({
           <StatusNotice variant="success">{p5.enrollSuccessNotice}</StatusNotice>
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             <PaperButton variant="secondary" onClick={handleDialogClose}>
-              {SITE_COPY.chrome.nav.mobileDrawerClose}
+              {catalog.chrome.nav.mobileDrawerClose}
             </PaperButton>
             <Link
               href={`/reading/${encodeURIComponent(bookSlug)}/1`}

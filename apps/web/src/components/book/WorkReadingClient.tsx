@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`04 §3.2`, `D74`, `D75`):
  * - Primary content: Staggered `<BookTitleBlock />` + isolated `.work-skin-canvas` literary prose folio.
@@ -26,7 +27,7 @@ import {
   type WorkReadingViewDto,
   type WorkTypographyConfigDto,
 } from "@powlshaw/contracts";
-import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY, P6_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
   Fleuron,
@@ -85,10 +86,12 @@ export function WorkReadingClient({
   view,
   canQuoteToPublicNotes = false,
 }: Readonly<WorkReadingClientProps>) {
-  const workCopy = SITE_COPY.pages.work;
+  const catalog = useSiteCopy();
+
+  const workCopy = catalog.pages.work;
   const p2Work = P2_UI_COPY.work;
   const p6Work = P6_UI_COPY.work;
-  const readerBar = SITE_COPY.chrome.readerBar;
+  const readerBar = catalog.chrome.readerBar;
 
   const isLoggedIn = useAuthCookie();
   const { effectiveStandardPaper, globalStandardPaper } = useReaderPrefs(view.work.slug);
@@ -191,8 +194,8 @@ export function WorkReadingClient({
       ...(isLoggedIn
         ? {
             notesTrigger: {
-              label: `${SITE_COPY.pages.reading.notesDrawerTrigger} (${workBubbles.length})`,
-              compactLabel: SITE_COPY.pages.reading.notesDrawerTrigger,
+              label: `${catalog.pages.reading.notesDrawerTrigger} (${workBubbles.length})`,
+              compactLabel: catalog.pages.reading.notesDrawerTrigger,
               onClick: () => {
                 setFocusedBubbleParagraph(null);
                 setWorkComposeMode("chapter_note");
@@ -203,6 +206,7 @@ export function WorkReadingClient({
         : {}),
     };
   }, [
+    catalog.pages.reading.notesDrawerTrigger,
     chapterSlugParam,
     isLoggedIn,
     readerBar.bubblesToggle,

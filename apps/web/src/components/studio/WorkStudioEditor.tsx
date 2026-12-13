@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`04 §3.1`, `D74`, `D75`):
  * - Primary content: Manuscript title + Tiptap prose canvas (elevated `--bg-sheet` on active 4-paper `--bg-page`).
@@ -39,7 +40,7 @@ import {
 } from "@powlshaw/contracts";
 import { STUDIO_COPY as COPY } from "@/config/studio-copy";
 import { StudioPublicationFields, type PublicationSettings } from "./StudioPublicationFields";
-import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
   ArictiaButton,
@@ -134,9 +135,11 @@ export function WorkStudioEditor({
   initialData,
   initialBylineFocus = false,
 }: Readonly<WorkStudioEditorProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const existing = initialData.existingWork;
-  const editorCopy = SITE_COPY.desk.editor;
+  const editorCopy = catalog.desk.editor;
   const studioCopy = P2_UI_COPY.studio;
   const deskCopy = P2_UI_COPY.desk;
 
@@ -307,7 +310,7 @@ export function WorkStudioEditor({
       attributes: {
         class:
           "ps-prose min-h-[54vh] outline-none font-[family-name:var(--font-body-serif)] text-[1rem] leading-[var(--lh)] text-[var(--ink-primary)]",
-        "aria-label": SITE_COPY.desk.title,
+        "aria-label": catalog.desk.title,
       },
       handleKeyDown: (_view, event) => {
         if (slashMenuOpen) {
@@ -475,7 +478,7 @@ export function WorkStudioEditor({
           });
           if (res.status === 409) {
             setSaveState("conflict");
-            setFeedback({ variant: "error", text: SITE_COPY.errors.versionConflict });
+            setFeedback({ variant: "error", text: catalog.errors.versionConflict });
             return;
           }
           if (res.ok) {
@@ -492,6 +495,7 @@ export function WorkStudioEditor({
       window.clearTimeout(serverTimer);
     };
   }, [
+    catalog.errors.versionConflict,
     idbKey,
     localSnapshot,
     workId,
@@ -795,18 +799,18 @@ export function WorkStudioEditor({
       });
       if (res.status === 409) {
         setSaveState("conflict");
-        setFeedback({ variant: "error", text: SITE_COPY.errors.versionConflict });
+        setFeedback({ variant: "error", text: catalog.errors.versionConflict });
         return;
       }
       if (!res.ok) {
-        setFeedback({ variant: "error", text: SITE_COPY.errors.unexpectedErrorTitle });
+        setFeedback({ variant: "error", text: catalog.errors.unexpectedErrorTitle });
         return;
       }
       setSaveState("saved");
       setFeedback({ variant: "success", text: editorCopy.autosaveSavedHint });
     } catch {
       setSaveState("offline");
-      setFeedback({ variant: "info", text: SITE_COPY.chrome.status.offlineBanner });
+      setFeedback({ variant: "info", text: catalog.chrome.status.offlineBanner });
     }
   };
 
@@ -884,7 +888,7 @@ export function WorkStudioEditor({
 
       if (body.error === "version_conflict") {
         setSaveState("conflict");
-        setFeedback({ variant: "error", text: SITE_COPY.errors.versionConflict });
+        setFeedback({ variant: "error", text: catalog.errors.versionConflict });
         return;
       }
       if (res.status === 429 || body.error === "rate_limited") {
@@ -895,7 +899,7 @@ export function WorkStudioEditor({
         return;
       }
       if (res.status === 503) {
-        setFeedback({ variant: "error", text: SITE_COPY.errors.serviceUnavailableTitle });
+        setFeedback({ variant: "error", text: catalog.errors.serviceUnavailableTitle });
         return;
       }
       if (!res.ok || !body.ok) {
@@ -1190,7 +1194,7 @@ export function WorkStudioEditor({
               onClick={() => void handlePublish()}
             >
               {publishing
-                ? SITE_COPY.chrome.status.loadingDelayed
+                ? catalog.chrome.status.loadingDelayed
                 : existing
                   ? editorCopy.publishUpdateAction
                   : editorCopy.publishAction}
@@ -1202,10 +1206,10 @@ export function WorkStudioEditor({
       {/* Offline / Restored / Local Draft Recovery / Feedback Banners */}
       <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-2 px-4 pt-3 sm:px-6">
         {isOffline ? (
-          <StatusNotice variant="info">{SITE_COPY.chrome.status.offlineBanner}</StatusNotice>
+          <StatusNotice variant="info">{catalog.chrome.status.offlineBanner}</StatusNotice>
         ) : null}
         {onlineRestoredNotice ? (
-          <StatusNotice variant="success">{SITE_COPY.chrome.status.onlineRestored}</StatusNotice>
+          <StatusNotice variant="success">{catalog.chrome.status.onlineRestored}</StatusNotice>
         ) : null}
         {pendingLocalDraft ? (
           <StatusNotice variant="info">

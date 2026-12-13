@@ -1,5 +1,8 @@
+"use client";
+
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { TrackVariant } from "@powlshaw/contracts";
-import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 
 export interface TrackGlyphProps {
   track: TrackVariant;
@@ -31,11 +34,13 @@ export function TrackGlyph({
   showLabel = false,
   className = "",
 }: Readonly<TrackGlyphProps>) {
+  const catalog = useSiteCopy();
+
   if (track === "literary" && !showLabel) {
     return null;
   }
 
-  const { glyphs } = SITE_COPY.chrome;
+  const { glyphs } = catalog.chrome;
   const trackName =
     track === "literary"
       ? glyphs.trackLiterary

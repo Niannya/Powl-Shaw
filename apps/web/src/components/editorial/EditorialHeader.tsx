@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -10,13 +11,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ACCOUNT_PROFILE_COPY,
-  APPEARANCE_COPY,
-  P4_UI_COPY,
-  SALON_FOLIOS_COPY,
-  SITE_COPY,
-} from "@/config/site-copy";
+import { ACCOUNT_PROFILE_COPY, APPEARANCE_COPY, P4_UI_COPY } from "@/config/site-copy";
 import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -89,6 +84,8 @@ export function EditorialHeader({
   navigation = { main: "/powlshaw", special: "/events" },
   unreadInboxCount,
 }: Readonly<EditorialHeaderProps>) {
+  const catalog = useSiteCopy();
+
   useRoutePopoverCleanup();
   const pathname = useClientPathname();
   const router = useRouter();
@@ -232,8 +229,8 @@ export function EditorialHeader({
     };
   }, [isLoggedIn, pathname]);
 
-  const { nav, topbar, colophon } = SITE_COPY.chrome;
-  const { pages, prologue } = SITE_COPY;
+  const { nav, topbar, colophon } = catalog.chrome;
+  const { pages, prologue } = catalog;
   const reviewsCopy = P4_UI_COPY.reviews;
   const searchShortcut = isApple ? nav.searchShortcutMac : nav.searchShortcutOther;
   const searchTriggerLabel = APPEARANCE_COPY.searchTriggerAriaTemplate.replace(
@@ -330,7 +327,7 @@ export function EditorialHeader({
       label: nav.salon,
       href: "/salon",
       subItems: [
-        { label: SALON_FOLIOS_COPY.foliosHeading, href: "/salon/folios" },
+        { label: pages.salon.foliosHeading, href: "/salon/folios" },
         { label: pages.salon.notesHeading, href: "/salon/notes" },
         { label: pages.salon.threadsHeading, href: "/salon/threads" },
       ],

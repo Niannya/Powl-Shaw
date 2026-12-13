@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import type { ReactNode } from "react";
@@ -9,7 +10,7 @@ import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { P6_UI_COPY, SALON_FOLIOS_COPY, SITE_COPY, formatSiteCopy } from "@/config/site-copy";
+import { P6_UI_COPY, formatSiteCopy } from "@/config/site-copy";
 
 export interface SalonPortalClientProps {
   readonly view: SalonPortalViewDto;
@@ -33,8 +34,10 @@ function plainExcerpt(html: string | null, limit = 160): string {
 }
 
 export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClientProps>) {
-  const salonCopy = SITE_COPY.pages.salon;
-  const emptyCopy = SITE_COPY.empty;
+  const catalog = useSiteCopy();
+
+  const salonCopy = catalog.pages.salon;
+  const emptyCopy = catalog.empty;
   const p6 = P6_UI_COPY.salon;
 
   return (
@@ -79,7 +82,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                 className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                {SALON_FOLIOS_COPY.enterFoliosAction}
+                {salonCopy.enterNotesAction}
               </Link>
             </div>
 
@@ -172,7 +175,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                 className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >
-                {SALON_FOLIOS_COPY.enterFoliosAction}
+                {salonCopy.enterThreadsAction}
               </Link>
             </div>
 

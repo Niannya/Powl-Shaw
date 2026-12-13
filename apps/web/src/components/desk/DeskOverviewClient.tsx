@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,13 +20,7 @@ import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
-import {
-  ACCOUNT_PROFILE_COPY,
-  formatSiteCopy,
-  P2_UI_COPY,
-  P4_UI_COPY,
-  SITE_COPY,
-} from "@/config/site-copy";
+import { ACCOUNT_PROFILE_COPY, formatSiteCopy, P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
 
 export interface DeskManagementCapabilities {
   readonly canManageReading: boolean;
@@ -70,35 +66,40 @@ function claimStatusLabel(status: "pending" | "approved" | "rejected"): string {
   }
 }
 
-function formatRetryAfter(seconds: number | null | undefined): string {
+function formatRetryAfter(catalog: SiteCopyCatalog, seconds: number | null | undefined): string {
   if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
     return formatSiteCopy(P2_UI_COPY.auth.errorRetryAfterTemplate, {
       seconds: Math.ceil(seconds),
     });
   }
-  return SITE_COPY.errors.rateLimited;
+  return catalog.errors.rateLimited;
 }
 
 function mapWithdrawError(
+  catalog: SiteCopyCatalog,
   code: string | undefined,
   retryAfterSeconds: number | null | undefined,
 ): string {
   switch (code) {
     case "unauthorized":
-      return SITE_COPY.errors.unauthorized;
+      return catalog.errors.unauthorized;
     case "rate_limited":
-      return formatRetryAfter(retryAfterSeconds);
+      return formatRetryAfter(catalog, retryAfterSeconds);
     case "withdraw_blocked":
       return P2_UI_COPY.desk.withdrawConfirmDesc;
     default:
-      return SITE_COPY.errors.unexpectedErrorDescription;
+      return catalog.errors.unexpectedErrorDescription;
   }
 }
 
-function mapChangePasswordError(code: string | undefined, retryAfterHeader: string | null): string {
+function mapChangePasswordError(
+  catalog: SiteCopyCatalog,
+  code: string | undefined,
+  retryAfterHeader: string | null,
+): string {
   switch (code) {
     case "unauthorized":
-      return SITE_COPY.errors.unauthorized;
+      return catalog.errors.unauthorized;
     case "invalid_credentials":
       return P2_UI_COPY.auth.errorInvalidCredentials;
     case "invalid_input":
@@ -107,14 +108,16 @@ function mapChangePasswordError(code: string | undefined, retryAfterHeader: stri
       return P2_UI_COPY.auth.errorInvalidInput;
     case "rate_limited": {
       const parsed = retryAfterHeader ? Number(retryAfterHeader) : NaN;
-      return formatRetryAfter(Number.isFinite(parsed) ? parsed : null);
+      return formatRetryAfter(catalog, Number.isFinite(parsed) ? parsed : null);
     }
     default:
-      return SITE_COPY.errors.unexpectedErrorDescription;
+      return catalog.errors.unexpectedErrorDescription;
   }
 }
 
 export function DeskOverviewClient({ initialData, management }: Readonly<DeskOverviewClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const { actor, authors, claims } = initialData;
 
@@ -159,7 +162,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
       };
 
       if (!res.ok || !payload.ok) {
-        setWithdrawError(mapWithdrawError(payload.error, payload.retryAfterSeconds));
+        setWithdrawError(mapWithdrawError(catalog, payload.error, payload.retryAfterSeconds));
         return;
       }
 
@@ -207,7 +210,9 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
       };
 
       if (!res.ok || !payload.ok) {
-        setPasswordError(mapChangePasswordError(payload.error, res.headers.get("retry-after")));
+        setPasswordError(
+          mapChangePasswordError(catalog, payload.error, res.headers.get("retry-after")),
+        );
         return;
       }
 
@@ -244,7 +249,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <ArictiaButton href="/desk/editor" leadingGlyph="+">
-                {SITE_COPY.desk.navNewWork}
+                {catalog.desk.navNewWork}
               </ArictiaButton>
               <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                 {works.length}
@@ -302,7 +307,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
 
               {filteredWorks.length === 0 ? (
                 <EmptyState
-                  message={SITE_COPY.empty.searchFiltered}
+                  message={catalog.empty.searchFiltered}
                   showWatermark={false}
                   action={
                     <PaperButton variant="secondary" onClick={() => setFilter("all")}>
@@ -695,7 +700,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               onChange={(event) => setCurrentPassword(event.target.value)}
             />
             <HairlineInput
-              label={SITE_COPY.pages.auth.newPasswordLabel}
+              label={catalog.pages.auth.newPasswordLabel}
               hint={P2_UI_COPY.auth.passwordHint}
               type={showPasswords ? "text" : "password"}
               autoComplete="new-password"

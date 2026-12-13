@@ -1,8 +1,9 @@
 import Link from "next/link";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { SALON_FOLIOS_COPY, SITE_COPY } from "@/config/site-copy";
+import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import { salonFoliosHref, salonFoliosIsFiltered } from "@/components/salon/salon-folios-href";
 import {
   SALON_FOLIOS_MODES,
@@ -78,7 +79,8 @@ function FilterRow({ label, items }: Readonly<FilterRowProps>) {
  * 门廊式页眉（GALLERY / FOLIOS）→ 三组筛选 → 9 : 3 主栏 + 编目边栏 → 游标分页 → 右下「发布作品」。
  * 首次空态隐藏筛选与边栏；筛选无结果保留筛选并提供「清除筛选」。
  */
-export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps>) {
+export async function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps>) {
+  const { pages, empty } = await getResolvedSiteCopyCached();
   const filtersVisible = view.hasAny;
   const filtered = salonFoliosIsFiltered(query);
 
@@ -89,8 +91,8 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
       <BreadcrumbBar
         items={[
           { label: "首页", href: "/home" },
-          { label: SITE_COPY.pages.salon.title, href: "/salon" },
-          { label: SALON_FOLIOS_COPY.foliosHeading },
+          { label: pages.salon.title, href: "/salon" },
+          { label: pages.salon.foliosHeading },
         ]}
       />
 
@@ -101,7 +103,7 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
           lang="en"
           className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.7rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.14em] text-[var(--ink-primary)] outline-none"
         >
-          {SALON_FOLIOS_COPY.foliosHeading}
+          {pages.salon.foliosHeading}
         </h1>
         <ArictiaButton href="/desk/editor?source=folios" tone="ink">
           {SALON_FOLIOS_COPY.publishFolioAction}
@@ -159,10 +161,10 @@ export function SalonFoliosBoard({ view, query }: Readonly<SalonFoliosBoardProps
       ) : null}
 
       {!view.hasAny ? (
-        <EmptyState message={SALON_FOLIOS_COPY.emptyFirst} />
+        <EmptyState message={empty.salonFolios} />
       ) : view.entries.length === 0 ? (
         <EmptyState
-          message={SALON_FOLIOS_COPY.emptyFiltered}
+          message={empty.salonFoliosFiltered}
           action={
             <Link
               href={salonFoliosHref(query, {

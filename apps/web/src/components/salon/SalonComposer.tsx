@@ -1,4 +1,5 @@
 "use client";
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 
 import {
   useCallback,
@@ -131,6 +132,9 @@ export function SalonComposer({
   onCancel,
 }: Readonly<SalonComposerProps>) {
   const router = useRouter();
+  const salon = useSiteCopy().pages.salon;
+  const publishLabel =
+    channel === "notes" ? salon.publishNoteAction : P6_UI_COPY.salon.submitThreadAction;
   const p6 = P6_UI_COPY.salon;
 
   const inlineListboxId = useId();
@@ -603,7 +607,7 @@ export function SalonComposer({
             }}
             maxLength={120}
             required
-            placeholder="拟一则标题……"
+            placeholder={p6.threadTitlePlaceholder}
             className="w-full border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           />
         </div>
@@ -780,7 +784,7 @@ export function SalonComposer({
           maxLength={channel === "notes" ? 4000 : 20000}
           required
           aria-controls={inlineOpen ? inlineListboxId : undefined}
-          placeholder="写下……"
+          placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
           className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
             channel === "notes"
               ? "font-[family-name:var(--font-marginalia)]"
@@ -924,10 +928,10 @@ export function SalonComposer({
             {submitting
               ? p6.submittingAction
               : cooldownSeconds > 0
-                ? `${editPostId ? p6.saveEditAction : "发布"} (${cooldownSeconds}s)`
+                ? `${editPostId ? p6.saveEditAction : publishLabel} (${cooldownSeconds}s)`
                 : editPostId
                   ? p6.saveEditAction
-                  : "发布"}
+                  : publishLabel}
           </button>
         </div>
       </div>

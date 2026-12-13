@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   answerAskboxItemAction,
@@ -21,7 +22,7 @@ import {
   PaperDrawer,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
 import { Avatar } from "@/components/primitives/Avatar";
 import type { AskboxInboxItem } from "@/server/askbox/queries";
 
@@ -62,9 +63,11 @@ export function AskboxManageDrawer({
   initialAuthorSlug,
   onChanged,
 }: Readonly<AskboxManageDrawerProps>) {
+  const catalog = useSiteCopy();
+
   const askCopy = P4_UI_COPY.askbox;
-  const reviewCopy = SITE_COPY.pages.reviews;
-  const drawerCopy = SITE_COPY.desk.drawer;
+  const reviewCopy = catalog.pages.reviews;
+  const drawerCopy = catalog.desk.drawer;
   const p2Copy = P2_UI_COPY.authorProfile;
 
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(null);
@@ -98,25 +101,28 @@ export function AskboxManageDrawer({
   const loading =
     open && Boolean(activeAuthorSlug) && inbox === null && loadFailedSlug !== activeAuthorSlug;
 
-  const refreshInbox = useCallback(async (slug: string) => {
-    if (!slug) return;
-    const seq = ++requestSeqRef.current;
-    try {
-      const res = await loadOwnAskboxInboxAction(slug);
-      if (seq !== requestSeqRef.current) return;
-      if (!res.ok) {
+  const refreshInbox = useCallback(
+    async (slug: string) => {
+      if (!slug) return;
+      const seq = ++requestSeqRef.current;
+      try {
+        const res = await loadOwnAskboxInboxAction(slug);
+        if (seq !== requestSeqRef.current) return;
+        if (!res.ok) {
+          setLoadFailedSlug(slug);
+          setNotice({ variant: "error", text: res.error.message });
+          return;
+        }
+        setLoadFailedSlug(null);
+        setInboxState({ slug, data: res.data });
+      } catch {
+        if (seq !== requestSeqRef.current) return;
         setLoadFailedSlug(slug);
-        setNotice({ variant: "error", text: res.error.message });
-        return;
+        setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
       }
-      setLoadFailedSlug(null);
-      setInboxState({ slug, data: res.data });
-    } catch {
-      if (seq !== requestSeqRef.current) return;
-      setLoadFailedSlug(slug);
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
-    }
-  }, []);
+    },
+    [catalog.errors.unexpectedErrorDescription],
+  );
 
   useEffect(() => {
     if (!open || !activeAuthorSlug) return;
@@ -136,12 +142,12 @@ export function AskboxManageDrawer({
       .catch(() => {
         if (!active || seq !== requestSeqRef.current) return;
         setLoadFailedSlug(activeAuthorSlug);
-        setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+        setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
       });
     return () => {
       active = false;
     };
-  }, [open, activeAuthorSlug]);
+  }, [catalog.errors.unexpectedErrorDescription, open, activeAuthorSlug]);
 
   const pendingItems = useMemo(
     () => (inbox?.items ?? []).filter((item) => item.status === "pending_private"),
@@ -216,7 +222,7 @@ export function AskboxManageDrawer({
       });
       onChanged?.();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setTogglingPause(false);
     }
@@ -254,7 +260,7 @@ export function AskboxManageDrawer({
       });
       onChanged?.();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
       setBatchArchiving(false);
     }
@@ -309,7 +315,7 @@ export function AskboxManageDrawer({
     } catch {
       setItemErrors((prev) => ({
         ...prev,
-        [item.itemRef]: SITE_COPY.errors.unexpectedErrorDescription,
+        [item.itemRef]: catalog.errors.unexpectedErrorDescription,
       }));
     } finally {
       setSavingItemRef(null);
@@ -345,7 +351,7 @@ export function AskboxManageDrawer({
       setNotice({ variant: "success", text: res.data.message });
       onChanged?.();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     }
   };
 
@@ -388,7 +394,7 @@ export function AskboxManageDrawer({
         {notice ? <StatusNotice variant={notice.variant}>{notice.text}</StatusNotice> : null}
 
         {authors.length === 0 ? (
-          <EmptyState message={SITE_COPY.empty.authorAskbox} showWatermark={false} />
+          <EmptyState message={catalog.empty.authorAskbox} showWatermark={false} />
         ) : loading ? (
           <DelayedLoadingText active />
         ) : inbox ? (

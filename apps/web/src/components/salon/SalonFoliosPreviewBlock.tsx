@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 import { EmptyState } from "@/components/primitives";
 import { FolioBadges, FolioByline, FolioDates } from "./SalonFolioEntry";
@@ -9,7 +10,8 @@ export interface SalonFoliosPreviewBlockProps {
   readonly preview: SalonFoliosPreview;
 }
 
-export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreviewBlockProps>) {
+export async function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreviewBlockProps>) {
+  const { pages, empty } = await getResolvedSiteCopyCached();
   return (
     <section
       aria-labelledby="salon-folios-preview-heading"
@@ -21,14 +23,14 @@ export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreview
           lang="en"
           className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
         >
-          {SALON_FOLIOS_COPY.foliosHeading}
+          {pages.salon.foliosHeading}
         </h2>
         <Link
           href="/salon/folios"
           className="ps-sweep-link inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
           data-tone="salon"
         >
-          {SALON_FOLIOS_COPY.enterFoliosAction}
+          {pages.salon.enterFoliosAction}
         </Link>
       </div>
 
@@ -90,7 +92,7 @@ export function SalonFoliosPreviewBlock({ preview }: Readonly<SalonFoliosPreview
           })}
         </div>
       ) : (
-        <EmptyState message={SALON_FOLIOS_COPY.emptyFirst} />
+        <EmptyState message={empty.salonFolios} />
       )}
       <div className="flex justify-end border-t border-[var(--border-hair)] pt-3">
         <Link

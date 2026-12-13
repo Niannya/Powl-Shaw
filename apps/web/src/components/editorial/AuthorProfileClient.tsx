@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`03 §3.2`, `D74`, `D75`):
  * - Primary content: Author Songti masthead + active stateless tab panel (works chronicle / reviews / 28px soft dot-grid reading wall / max-w-[560px] stationery askbox).
@@ -19,7 +20,7 @@ import type { AuthorOwnershipDto } from "@powlshaw/contracts";
 import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { P2_UI_COPY, SITE_COPY, formatSiteCopy } from "@/config/site-copy";
+import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
 import {
   EmptyState,
   HairlineInput,
@@ -96,10 +97,12 @@ export interface AuthorProfileClientProps {
 }
 
 export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const copy = SITE_COPY.pages.authorProfile;
+  const copy = catalog.pages.authorProfile;
   const p2Copy = P2_UI_COPY.authorProfile;
-  const emptyCopy = SITE_COPY.empty;
+  const emptyCopy = catalog.empty;
   const basket = useBinderyBasket();
 
   const [activeTab, setActiveTab] = useState<ProfileTabKey>("overview");
@@ -217,7 +220,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
           const seconds = parseRetryAfterSeconds(res, err);
           setMemoNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
-          setMemoNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorTitle });
+          setMemoNotice({ variant: "error", text: catalog.errors.unexpectedErrorTitle });
         }
         return;
       }
@@ -340,8 +343,8 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                       <Icon name="bookmark" size={12} />
                       <span>
                         {inBasket
-                          ? SITE_COPY.pages.search.removeFromBasket
-                          : SITE_COPY.pages.work.addToBasketAction}
+                          ? catalog.pages.search.removeFromBasket
+                          : catalog.pages.work.addToBasketAction}
                       </span>
                     </button>
                   </div>
@@ -605,7 +608,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                       label={p2Copy.memoTagsLabel}
                       value={tagsDraft}
                       onChange={(e) => setTagsDraft(e.target.value)}
-                      placeholder={SITE_COPY.pages.work.markTagsPlaceholder}
+                      placeholder={catalog.pages.work.markTagsPlaceholder}
                     />
                     <HairlineTextarea
                       label={p2Copy.memoTextLabel}
@@ -614,7 +617,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                       maxLength={140}
                       value={memoDraft}
                       onChange={(e) => setMemoDraft(e.target.value)}
-                      placeholder={SITE_COPY.pages.work.markMemoPlaceholder}
+                      placeholder={catalog.pages.work.markMemoPlaceholder}
                     />
                     <div className="flex items-center justify-end gap-2">
                       <PaperButton variant="secondary" onClick={() => setEditingMemo(false)}>

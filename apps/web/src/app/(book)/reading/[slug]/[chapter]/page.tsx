@@ -1,10 +1,11 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { ReadingRoomClient } from "@/components/reading/ReadingRoomClient";
-import { P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P5_UI_COPY } from "@/config/site-copy";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { loadViewerAuthors } from "@/app/(editorial)/reading/_data";
 import { getDatabase } from "@/server/db";
@@ -12,10 +13,13 @@ import { loadReadingWorkbench } from "@/server/reading/workbench";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.pages.reading.title,
-  robots: { index: false, follow: false, noarchive: true },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.pages.reading.title,
+    robots: { index: false, follow: false, noarchive: true },
+  };
+}
 
 export default async function ReadingChapterRoomPage(props: {
   params: Promise<{ slug: string; chapter: string }>;
@@ -46,7 +50,7 @@ export default async function ReadingChapterRoomPage(props: {
           tabIndex={-1}
           className="m-0 mb-4 font-[family-name:var(--font-display-serif)] text-[1.4rem] font-normal text-[var(--ink-primary)]"
         >
-          {SITE_COPY.errors.forbiddenTitle}
+          {(await getResolvedSiteCopyCached()).errors.forbiddenTitle}
         </h1>
         <EmptyState
           message={

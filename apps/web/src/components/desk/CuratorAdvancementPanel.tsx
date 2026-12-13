@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +18,7 @@ import {
 } from "@/components/primitives";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import { EVENT_COPY as c } from "@/config/event-copy";
-import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P4_UI_COPY } from "@/config/site-copy";
 
 export interface CuratorAdvancementPanelProps {
   readonly eventSlug: string;
@@ -48,6 +49,8 @@ export function CuratorAdvancementPanel({
   eventSlug,
   submissions,
 }: Readonly<CuratorAdvancementPanelProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
   const [draftOverrides, setDraftOverrides] = useState<Record<string, Partial<AdvancementDraft>>>(
     {},
@@ -115,7 +118,7 @@ export function CuratorAdvancementPanel({
     } catch {
       setFeedback({
         variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
+        message: catalog.errors.unexpectedErrorDescription,
       });
     } finally {
       setBusyId(null);
@@ -143,7 +146,7 @@ export function CuratorAdvancementPanel({
         <p>{withdrawing?.workTitle}</p>
         <p>{c.withdrawHint}</p>
       </PaperDialog>
-      <SectionRule eyebrow={SITE_COPY.desk.curator.confirmAdvancementTitle} spacingTop="none" />
+      <SectionRule eyebrow={catalog.desk.curator.confirmAdvancementTitle} spacingTop="none" />
 
       <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-secondary)]">
         {copy.advancementHeading}
@@ -152,7 +155,7 @@ export function CuratorAdvancementPanel({
       {feedback ? <StatusNotice variant={feedback.variant}>{feedback.message}</StatusNotice> : null}
 
       {submissions.length === 0 ? (
-        <EmptyState message={SITE_COPY.empty.eventTrackSubmissions} />
+        <EmptyState message={catalog.empty.eventTrackSubmissions} />
       ) : (
         <div className="overflow-x-auto border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
           <table className="w-full min-w-[820px] border-collapse text-left">
@@ -232,10 +235,10 @@ export function CuratorAdvancementPanel({
                     </td>
 
                     <td className="px-3.5 py-3.5 font-[family-name:var(--font-mono)] text-[0.82rem] whitespace-nowrap tabular-nums text-[var(--ink-primary)]">
-                      <span>{SITE_COPY.chrome.status.successPrefix} </span>
+                      <span>{catalog.chrome.status.successPrefix} </span>
                       <span>{row.passVotes}</span>
                       <span className="mx-1 text-[var(--ink-muted)]">/</span>
-                      <span>{SITE_COPY.chrome.status.dangerPrefix} </span>
+                      <span>{catalog.chrome.status.dangerPrefix} </span>
                       <span>{row.failVotes}</span>
                       <span className="mx-1 text-[var(--ink-muted)]">/</span>
                       <span>— </span>

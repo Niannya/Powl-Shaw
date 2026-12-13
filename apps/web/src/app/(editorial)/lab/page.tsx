@@ -1,3 +1,4 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
@@ -7,7 +8,8 @@ import { getLabHallViewCached } from "@/server/salon";
 export const instant = false;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const view = await getLabHallViewCached();
+  const { pages } = await getResolvedSiteCopyCached();
+  const view = await getLabHallViewCached(pages.lab);
   return {
     title: view.title,
     description: view.lead,
@@ -21,7 +23,8 @@ export async function generateMetadata(): Promise<Metadata> {
  */
 export default async function LabHallPage() {
   await connection();
-  const view = await getLabHallViewCached();
+  const { pages } = await getResolvedSiteCopyCached();
+  const view = await getLabHallViewCached(pages.lab);
   const items = [
     ...view.items.filter((item) => item.status !== "planning").slice(0, 5),
     ...view.items.filter((item) => item.status === "planning").slice(0, 1),
@@ -31,7 +34,7 @@ export default async function LabHallPage() {
     <div data-zone="core" className="flex w-full flex-col gap-6">
       <RouteHeadingFocus targetId="lab-hall-heading" />
 
-      <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: "实验室" }]} />
+      <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: view.title }]} />
 
       <section
         aria-labelledby="lab-hall-heading"

@@ -1,8 +1,9 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "@/components/primitives";
-import { P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P5_UI_COPY } from "@/config/site-copy";
 import { extractSelectionAnchor, type CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 
 export interface SelectionFloatBarProps {
@@ -33,6 +34,8 @@ export function SelectionFloatBar({
   onQuickPrivateSave,
   onTransferToNotes,
 }: Readonly<SelectionFloatBarProps>) {
+  const catalog = useSiteCopy();
+
   const p5 = P5_UI_COPY.reading;
   const [captured, setCaptured] = useState<CapturedSelectionAnchor | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -131,7 +134,7 @@ export function SelectionFloatBar({
           className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--zone-salon-accent)] bg-transparent px-3 text-[var(--zone-salon-ink)] hover:bg-[var(--bg-whisper)]"
         >
           <Icon name="send" size={12} />
-          <span>{SITE_COPY.pages.salon.sendHighlightToNotesAction}</span>
+          <span>{catalog.pages.salon.sendHighlightToNotesAction}</span>
         </button>
       ) : null}
 

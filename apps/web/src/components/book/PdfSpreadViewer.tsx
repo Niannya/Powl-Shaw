@@ -1,7 +1,8 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState } from "react";
-import { P2_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY } from "@/config/site-copy";
 import { DelayedLoadingText, Icon, PaperButton, StatusNotice } from "@/components/primitives";
 
 export interface PdfSpreadViewerProps {
@@ -20,6 +21,8 @@ export function PdfSpreadViewer({
   fileName,
   declaredPageCount,
 }: Readonly<PdfSpreadViewerProps>) {
+  const catalog = useSiteCopy();
+
   const [numPages, setNumPages] = useState<number>(declaredPageCount ?? 0);
   const [currentPage, setCurrentPage] = useState<number>(1);
   const [spreadMode, setSpreadMode] = useState<"double" | "single">("double");
@@ -170,7 +173,7 @@ export function PdfSpreadViewer({
       {loading ? (
         <DelayedLoadingText
           delayMs={200}
-          label={SITE_COPY.chrome.status.loadingDelayed}
+          label={catalog.chrome.status.loadingDelayed}
           minHeightClass="min-h-[260px] justify-center"
         />
       ) : error ? (

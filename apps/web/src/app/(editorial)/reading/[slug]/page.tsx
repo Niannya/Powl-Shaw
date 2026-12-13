@@ -1,10 +1,10 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { DelayedLoadingText } from "@/components/primitives";
 import { ReadingBookClient } from "@/components/reading/ReadingBookClient";
-import { SITE_COPY } from "@/config/site-copy";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
 import { loadReadingBookOverviewSafe, loadReadingBookPrivateContext } from "../_data";
 
@@ -13,12 +13,13 @@ export const instant = false;
 export async function generateMetadata(props: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
   const { slug } = await props.params;
   const loaded = await loadReadingBookOverviewSafe(slug);
   return {
     title: loaded
-      ? `${loaded.overview.book.title} · ${SITE_COPY.pages.reading.title}`
-      : SITE_COPY.pages.reading.title,
+      ? `${loaded.overview.book.title} · ${catalog.pages.reading.title}`
+      : catalog.pages.reading.title,
     robots: { index: false, follow: false },
   };
 }

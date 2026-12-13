@@ -1,5 +1,7 @@
+"use client";
+
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { ReactNode } from "react";
-import { SITE_COPY } from "@/config/site-copy";
 
 export type StampVariant = "finalist" | "new" | "updated" | "ink" | "vermilion-ink";
 
@@ -25,7 +27,9 @@ export function Stamp({
   children,
   className = "",
 }: Readonly<StampProps>) {
-  const { glyphs } = SITE_COPY.chrome;
+  const catalog = useSiteCopy();
+
+  const { glyphs } = catalog.chrome;
 
   const defaultLabel =
     variant === "finalist"

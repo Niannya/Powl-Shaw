@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -21,7 +22,7 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
 import type { PrivateDrawerBubble, PrivateDrawerView } from "@/server/reading/drawer";
 
 export interface PrivateDrawerWorkDraft {
@@ -70,10 +71,12 @@ export function PrivateDrawerClient({
   bubbleSources,
   actor,
 }: Readonly<PrivateDrawerClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const drawerCopy = SITE_COPY.desk.drawer;
+  const drawerCopy = catalog.desk.drawer;
   const p5Copy = P5_UI_COPY.drawer;
-  const emptyCopy = SITE_COPY.empty;
+  const emptyCopy = catalog.empty;
 
   const [activeTab, setActiveTab] = useState<DrawerTabKey>("drafts");
   const [highlightQuery, setHighlightQuery] = useState("");
@@ -147,7 +150,7 @@ export function PrivateDrawerClient({
               <EmptyState
                 message={emptyCopy.drawerDrafts}
                 action={
-                  <ArictiaButton href="/desk/editor">{SITE_COPY.desk.navNewWork}</ArictiaButton>
+                  <ArictiaButton href="/desk/editor">{catalog.desk.navNewWork}</ArictiaButton>
                 }
               />
             ) : (
@@ -191,7 +194,7 @@ export function PrivateDrawerClient({
                                     {visLabel}
                                   </span>
                                   <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-                                    {formatSiteCopy(SITE_COPY.pages.work.wordCountTemplate, {
+                                    {formatSiteCopy(catalog.pages.work.wordCountTemplate, {
                                       count: work.wordCount.toLocaleString("en-US"),
                                     })}
                                   </span>
@@ -303,7 +306,7 @@ export function PrivateDrawerClient({
               <div className="space-y-5">
                 <div className="grid grid-cols-1 gap-4 border-b border-[var(--border-hair)] pb-5 sm:grid-cols-3">
                   <HairlineInput
-                    label={SITE_COPY.chrome.nav.search}
+                    label={catalog.chrome.nav.search}
                     placeholder={p5Copy.highlightsSearchPlaceholder}
                     value={highlightQuery}
                     onChange={(e) => setHighlightQuery(e.target.value)}
@@ -338,7 +341,7 @@ export function PrivateDrawerClient({
                           setSourceFilter("all");
                         }}
                       >
-                        {SITE_COPY.pages.search.resetFilters}
+                        {catalog.pages.search.resetFilters}
                       </PaperButton>
                     }
                   />

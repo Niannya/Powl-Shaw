@@ -1,15 +1,18 @@
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { SITE_COPY } from "@/config/site-copy";
 import { WorkStudioEditor } from "@/components/studio/WorkStudioEditor";
 import { loadStudioInitialData, requireDeskActor } from "../../_data";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: SITE_COPY.desk.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const catalog = await getResolvedSiteCopyCached();
+  return {
+    title: catalog.desk.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function EditWorkEditorPage({
   params,

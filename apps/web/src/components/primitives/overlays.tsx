@@ -1,7 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useId, useRef, type ReactNode } from "react";
-import { SITE_COPY } from "@/config/site-copy";
 
 export interface PaperDialogProps {
   open: boolean;
@@ -35,6 +35,8 @@ export function PaperDialog({
   children,
   footer,
 }: Readonly<PaperDialogProps>) {
+  const catalog = useSiteCopy();
+
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const pressedOutsideRef = useRef(false);
   const titleId = useId();
@@ -118,10 +120,10 @@ export function PaperDialog({
             <button
               type="button"
               onClick={() => dialogRef.current?.close()}
-              aria-label={SITE_COPY.chrome.nav.mobileDrawerClose}
+              aria-label={catalog.chrome.nav.mobileDrawerClose}
               className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-end bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.8rem] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
             >
-              [ {SITE_COPY.chrome.nav.mobileDrawerClose} ]
+              [ {catalog.chrome.nav.mobileDrawerClose} ]
             </button>
           ) : null}
         </div>
@@ -162,6 +164,8 @@ export function PaperDrawer({
   widthClass,
   children,
 }: Readonly<PaperDrawerProps>) {
+  const catalog = useSiteCopy();
+
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
@@ -236,7 +240,7 @@ export function PaperDrawer({
             onClick={() => dialogRef.current?.close()}
             className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.8rem] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
           >
-            [ {SITE_COPY.chrome.nav.mobileDrawerClose} ]
+            [ {catalog.chrome.nav.mobileDrawerClose} ]
           </button>
         </div>
         <div className="flex-1">{children}</div>

@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useId, useRef, useState, type ChangeEvent } from "react";
 import {
   commitEditorialWorkbookImportAction,
@@ -18,7 +20,7 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
 import { computeWordDiff } from "@/lib/ui/text-diff";
 
 export interface CuratorXlsxImportModalProps {
@@ -71,14 +73,17 @@ function renderStatusBadge(status: WorkbookDiffPreviewRow["status"]) {
   }
 }
 
-function formatPassVoteLabel(vote: WorkbookDiffPreviewRow["passVote"]): string {
+function formatPassVoteLabel(
+  catalog: SiteCopyCatalog,
+  vote: WorkbookDiffPreviewRow["passVote"],
+): string {
   switch (vote) {
     case "pass":
-      return SITE_COPY.pages.reviews.votePass;
+      return catalog.pages.reviews.votePass;
     case "fail":
-      return SITE_COPY.pages.reviews.voteFail;
+      return catalog.pages.reviews.voteFail;
     case "abstain":
-      return SITE_COPY.pages.reviews.voteAbstain;
+      return catalog.pages.reviews.voteAbstain;
     default:
       return "—";
   }
@@ -89,6 +94,8 @@ export function CuratorXlsxImportModal({
   blindConflictLocked,
   onImported,
 }: Readonly<CuratorXlsxImportModalProps>) {
+  const catalog = useSiteCopy();
+
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [exporting, setExporting] = useState(false);
@@ -114,12 +121,12 @@ export function CuratorXlsxImportModal({
       triggerBase64XlsxDownload(result.data.fileName, result.data.base64);
       setFeedback({
         variant: "success",
-        message: `${SITE_COPY.desk.curator.exportEditorWorkbook}（${result.data.fileName}）`,
+        message: `${catalog.desk.curator.exportEditorWorkbook}（${result.data.fileName}）`,
       });
     } catch {
       setFeedback({
         variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
+        message: catalog.errors.unexpectedErrorDescription,
       });
     } finally {
       setExporting(false);
@@ -146,7 +153,7 @@ export function CuratorXlsxImportModal({
     } catch {
       setFeedback({
         variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
+        message: catalog.errors.unexpectedErrorDescription,
       });
     } finally {
       setPreviewing(false);
@@ -186,7 +193,7 @@ export function CuratorXlsxImportModal({
     } catch {
       setFeedback({
         variant: "error",
-        message: SITE_COPY.errors.unexpectedErrorDescription,
+        message: catalog.errors.unexpectedErrorDescription,
       });
     } finally {
       setCommitting(false);
@@ -202,9 +209,7 @@ export function CuratorXlsxImportModal({
       </p>
 
       {blindConflictLocked ? (
-        <StatusNotice variant="error">
-          {SITE_COPY.desk.curator.conflictOfInterestBanner}
-        </StatusNotice>
+        <StatusNotice variant="error">{catalog.desk.curator.conflictOfInterestBanner}</StatusNotice>
       ) : null}
 
       {feedback ? <StatusNotice variant={feedback.variant}>{feedback.message}</StatusNotice> : null}
@@ -213,7 +218,7 @@ export function CuratorXlsxImportModal({
         <div className="flex flex-col justify-between gap-4 border-b border-[var(--border-hair)] pb-4 sm:border-r sm:border-b-0 sm:pr-5 sm:pb-0">
           <div className="space-y-1">
             <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--ink-primary)]">
-              {SITE_COPY.desk.curator.exportEditorWorkbook}
+              {catalog.desk.curator.exportEditorWorkbook}
             </p>
             <p className="m-0 font-[family-name:var(--font-mono)] text-[0.78rem] text-[var(--ink-muted)]">
               {eventSlug}-editorial-reviews.xlsx
@@ -227,7 +232,7 @@ export function CuratorXlsxImportModal({
               onClick={() => void handleExport()}
             >
               <Icon name="download" size={14} />
-              <span>{SITE_COPY.desk.curator.exportEditorWorkbook}</span>
+              <span>{catalog.desk.curator.exportEditorWorkbook}</span>
             </PaperButton>
           </div>
         </div>
@@ -238,7 +243,7 @@ export function CuratorXlsxImportModal({
               htmlFor={fileInputId}
               className="block font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--ink-primary)]"
             >
-              {SITE_COPY.desk.curator.importEditorWorkbook}
+              {catalog.desk.curator.importEditorWorkbook}
             </label>
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
               {copy.xlsxUploadLabel}
@@ -257,7 +262,7 @@ export function CuratorXlsxImportModal({
             />
             {previewing ? (
               <span className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-muted)]">
-                「{SITE_COPY.chrome.status.loadingDelayed}」
+                「{catalog.chrome.status.loadingDelayed}」
               </span>
             ) : null}
           </div>
@@ -280,7 +285,7 @@ export function CuratorXlsxImportModal({
               disabled={committing}
               onClick={() => setDialogOpen(false)}
             >
-              {SITE_COPY.chrome.nav.mobileDrawerClose}
+              {catalog.chrome.nav.mobileDrawerClose}
             </PaperButton>
             <ArictiaButton
               type="button"
@@ -290,7 +295,7 @@ export function CuratorXlsxImportModal({
             >
               <Icon name="upload" size={14} />
               <span>
-                {committing ? SITE_COPY.chrome.status.loadingDelayed : copy.xlsxCommitAction}
+                {committing ? catalog.chrome.status.loadingDelayed : copy.xlsxCommitAction}
               </span>
             </ArictiaButton>
           </>
@@ -321,7 +326,7 @@ export function CuratorXlsxImportModal({
             ) : null}
 
             {preview.rows.length === 0 ? (
-              <EmptyState message={SITE_COPY.empty.reviewsEventEmpty} showWatermark={false} />
+              <EmptyState message={catalog.empty.reviewsEventEmpty} showWatermark={false} />
             ) : (
               <div className="max-h-[56svh] space-y-3 overflow-y-auto pr-1">
                 {preview.rows.map((row) => {
@@ -351,7 +356,7 @@ export function CuratorXlsxImportModal({
 
                         <div className="flex flex-wrap items-center gap-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                           <span>{row.judgeDisplayName}</span>
-                          <span>{formatPassVoteLabel(row.passVote)}</span>
+                          <span>{formatPassVoteLabel(catalog, row.passVote)}</span>
                           <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                             v{row.version}
                           </span>
@@ -360,7 +365,7 @@ export function CuratorXlsxImportModal({
 
                       {row.reason ? (
                         <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
-                          {SITE_COPY.chrome.status.errorPrefix} {row.reason}
+                          {catalog.chrome.status.errorPrefix} {row.reason}
                         </p>
                       ) : null}
 

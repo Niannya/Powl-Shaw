@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -10,7 +11,6 @@ import {
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from "react";
-import { SITE_COPY } from "@/config/site-copy";
 import { PaperDialog } from "./overlays";
 
 export interface DelayedLoadingTextProps {
@@ -29,10 +29,13 @@ export interface DelayedLoadingTextProps {
 export function DelayedLoadingText({
   active = true,
   delayMs = 400,
-  label = SITE_COPY.chrome.status.loadingDelayed,
+  label: customLabel,
   minHeightClass = "min-h-[var(--lh)]",
   className = "",
 }: Readonly<DelayedLoadingTextProps>) {
+  const catalog = useSiteCopy();
+  const label = customLabel ?? catalog.chrome.status.loadingDelayed;
+
   const [elapsed, setElapsed] = useState(false);
 
   useEffect(() => {
@@ -72,13 +75,16 @@ export interface PaperButtonProps extends ButtonHTMLAttributes<HTMLButtonElement
 export function PaperButton({
   variant = "primary",
   busy = false,
-  busyLabel = SITE_COPY.chrome.status.loadingDelayed,
+  busyLabel: customBusyLabel,
   disabled,
   children,
   className = "",
   type = "button",
   ...rest
 }: Readonly<PaperButtonProps>) {
+  const catalog = useSiteCopy();
+  const busyLabel = customBusyLabel ?? catalog.chrome.status.loadingDelayed;
+
   const isDisabled = Boolean(disabled || busy);
 
   if (variant === "secondary") {
@@ -137,14 +143,17 @@ export function DangerConfirmAction({
   confirmTitle,
   confirmDescription,
   confirmActionLabel,
-  cancelActionLabel = SITE_COPY.chrome.nav.mobileDrawerClose,
+  cancelActionLabel: customCancelActionLabel,
   disabled = false,
   onConfirm,
   className = "",
 }: Readonly<DangerConfirmActionProps>) {
+  const catalog = useSiteCopy();
+  const cancelActionLabel = customCancelActionLabel ?? catalog.chrome.nav.mobileDrawerClose;
+
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const prefix = SITE_COPY.chrome.status.dangerPrefix;
+  const prefix = catalog.chrome.status.dangerPrefix;
   const normalizedLabel = label.startsWith(prefix) ? label : `${prefix} ${label}`;
 
   const handleConfirm = async () => {
@@ -217,8 +226,10 @@ export interface FieldErrorProps {
  * Exclusively pairs fullwidth `！` prefix with `--accent-vermilion-ink` (`>= 7.19:1` AAA).
  */
 export function FieldError({ id, message, className = "" }: Readonly<FieldErrorProps>) {
+  const catalog = useSiteCopy();
+
   if (!message) return null;
-  const prefix = SITE_COPY.chrome.status.errorPrefix;
+  const prefix = catalog.chrome.status.errorPrefix;
   return (
     <p
       id={id}
@@ -241,7 +252,9 @@ export interface StatusNoticeProps {
  * `success` strictly uses `--ink-primary` + `✓` prefix (zero green hues allowed).
  */
 export function StatusNotice({ variant, children, className = "" }: Readonly<StatusNoticeProps>) {
-  const { successPrefix, errorPrefix } = SITE_COPY.chrome.status;
+  const catalog = useSiteCopy();
+
+  const { successPrefix, errorPrefix } = catalog.chrome.status;
   const colorClass =
     variant === "error"
       ? "border-[var(--accent-vermilion-ink)] text-[var(--accent-vermilion-ink)]"

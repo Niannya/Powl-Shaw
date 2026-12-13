@@ -1,5 +1,7 @@
+"use client";
+
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useId, ViewTransition } from "react";
-import { SITE_COPY } from "@/config/site-copy";
 
 /**
  * PowlShaw Brand Mark (`方案 F1+ · 朔望同圆` — Enlarged Tangent Sun R=286 ⇄ E3 Crescent R=370).
@@ -79,9 +81,11 @@ export function BrandMark({
   ariaLabel,
   className = "",
 }: Readonly<BrandMarkProps>) {
+  const catalog = useSiteCopy();
+
   const rawId = useId();
   const maskId = `ps-syzygy-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const { brandTitle, brandLatin, sealAriaLabel } = SITE_COPY.prologue;
+  const { brandTitle, brandLatin, sealAriaLabel } = catalog.prologue;
 
   const useMicro = micro ?? size <= 24;
   const birdD = useMicro ? BRAND_MARK_MICRO_BIRD_D : BRAND_MARK_BIRD_D;

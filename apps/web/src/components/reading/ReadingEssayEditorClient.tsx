@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -15,7 +16,7 @@ import {
   RouteHeadingFocus,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
@@ -156,8 +157,10 @@ export function ReadingEssayEditorClient({
   existingEssay,
   myHighlights,
 }: Readonly<ReadingEssayEditorClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const readingCopy = SITE_COPY.pages.reading;
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
   const draftStorageKey = `ps:reading:essay-draft:${bookSlug}`;
 
@@ -290,7 +293,7 @@ export function ReadingEssayEditorClient({
     e.preventDefault();
     if (saving || cooldownSeconds > 0 || overPublicQuoteLimit) return;
     if (!title.trim() || !bodySource.trim() || !authorSlug) {
-      setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
       return;
     }
 
@@ -326,13 +329,13 @@ export function ReadingEssayEditorClient({
           startCooldown(seconds ?? 30);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else if (payload?.error === "quote_limit_exceeded") {
-          setNotice({ variant: "error", text: SITE_COPY.errors.publicEssayQuoteLimitExceeded });
+          setNotice({ variant: "error", text: catalog.errors.publicEssayQuoteLimitExceeded });
         } else if (response.status === 401) {
-          setNotice({ variant: "error", text: SITE_COPY.errors.unauthorized });
+          setNotice({ variant: "error", text: catalog.errors.unauthorized });
         } else if (response.status === 404) {
-          setNotice({ variant: "error", text: SITE_COPY.errors.readingTakenDownTitle });
+          setNotice({ variant: "error", text: catalog.errors.readingTakenDownTitle });
         } else {
-          setNotice({ variant: "error", text: SITE_COPY.errors.unexpectedErrorDescription });
+          setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
         }
         return;
       }
@@ -349,7 +352,7 @@ export function ReadingEssayEditorClient({
       });
       router.refresh();
     } catch {
-      setNotice({ variant: "error", text: SITE_COPY.errors.serviceUnavailableDescription });
+      setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
     } finally {
       setSaving(false);
     }
@@ -381,11 +384,11 @@ export function ReadingEssayEditorClient({
         <EmptyState message={p5.essayHighlightsEmpty} showWatermark={false} />
       ) : filteredHighlights.length === 0 ? (
         <EmptyState
-          message={SITE_COPY.empty.searchFiltered}
+          message={catalog.empty.searchFiltered}
           showWatermark={false}
           action={
             <PaperButton variant="secondary" onClick={() => setHighlightFilter("")}>
-              {SITE_COPY.empty.searchClearAction}
+              {catalog.empty.searchClearAction}
             </PaperButton>
           }
         />

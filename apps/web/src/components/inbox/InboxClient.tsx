@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { InboxNotificationItemDto, InboxPageViewDto } from "@powlshaw/contracts";
@@ -19,7 +21,7 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { P2_UI_COPY, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P2_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 export interface InboxAuthorMeta {
@@ -42,14 +44,19 @@ interface RevealedRssSecret {
   readonly url: string;
 }
 
-function mapApiError(status: number, code?: string, retryAfterSeconds?: number | null): string {
+function mapApiError(
+  catalog: SiteCopyCatalog,
+  status: number,
+  code?: string,
+  retryAfterSeconds?: number | null,
+): string {
   if (status === 401 || code === "unauthorized") {
-    return SITE_COPY.errors.unauthorized;
+    return catalog.errors.unauthorized;
   }
   if (status === 429 || code === "rate_limited") {
     return formatRetryAfterMessage(retryAfterSeconds);
   }
-  return SITE_COPY.errors.unexpectedErrorDescription;
+  return catalog.errors.unexpectedErrorDescription;
 }
 
 function sanitizeInternalHref(rawUrl: string): string {
@@ -65,6 +72,8 @@ function formatInboxTimestamp(iso: string): string {
 }
 
 export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<InboxClientProps>) {
+  const catalog = useSiteCopy();
+
   const [filter, setFilter] = useState<"all" | "unread">(initialInbox.filter);
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(
     initialInbox.selectedAuthorSlug,
@@ -125,7 +134,9 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       if (controller.signal.aborted) return;
 
       if (!res.ok || !payload || payload.ok === false) {
-        setListError(mapApiError(res.status, payload?.error, parseRetryAfterSeconds(res, payload)));
+        setListError(
+          mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
+        );
         return;
       }
 
@@ -166,7 +177,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
         const payload = (await res.json().catch(() => null)) as { readonly error?: string } | null;
         if (!options?.keepalive) {
           setListError(
-            mapApiError(res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
+            mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
           );
         }
         return;
@@ -214,7 +225,9 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       });
       if (!res.ok) {
         const payload = (await res.json().catch(() => null)) as { readonly error?: string } | null;
-        setListError(mapApiError(res.status, payload?.error, parseRetryAfterSeconds(res, payload)));
+        setListError(
+          mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
+        );
         return;
       }
 
@@ -253,7 +266,9 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       } | null;
 
       if (!res.ok || !payload?.ok || typeof payload.token !== "string") {
-        setRssError(mapApiError(res.status, payload?.error, parseRetryAfterSeconds(res, payload)));
+        setRssError(
+          mapApiError(catalog, res.status, payload?.error, parseRetryAfterSeconds(res, payload)),
+        );
         return;
       }
 
@@ -285,7 +300,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       await navigator.clipboard.writeText(url);
       setRssCopied(true);
     } catch {
-      setRssError(SITE_COPY.errors.unexpectedErrorDescription);
+      setRssError(catalog.errors.unexpectedErrorDescription);
     }
   }
 
@@ -306,14 +321,14 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
               busy={markingAll}
               onClick={() => void handleMarkAllRead()}
             >
-              {SITE_COPY.pages.inbox.markAllReadAction}
+              {catalog.pages.inbox.markAllReadAction}
             </PaperButton>
           ) : null}
 
           <ArictiaButton tone="ink" onClick={() => setRssDrawerOpen(true)} className="min-h-[44px]">
             <span className="inline-flex items-center gap-1.5 font-[family-name:var(--font-ui)] text-[13px] font-medium tracking-[0.04em]">
               <Icon name="rss" size={14} />
-              <span>{SITE_COPY.pages.inbox.rssSettingsTrigger}</span>
+              <span>{catalog.pages.inbox.rssSettingsTrigger}</span>
             </span>
           </ArictiaButton>
         </>
@@ -326,21 +341,21 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
           <div className="flex flex-col gap-4 border-b border-[var(--border-hair)] pb-4 sm:flex-row sm:items-end sm:justify-between">
             <div
               role="tablist"
-              aria-label={SITE_COPY.pages.inbox.title}
+              aria-label={catalog.pages.inbox.title}
               className="flex flex-wrap items-center gap-2"
             >
               <IndexTab
                 active={filter === "all"}
                 onClick={() => void handleFilterChange("all", selectedAuthorSlug)}
               >
-                {SITE_COPY.pages.inbox.tabAll}
+                {catalog.pages.inbox.tabAll}
               </IndexTab>
               <IndexTab
                 active={filter === "unread"}
                 count={unreadCount}
                 onClick={() => void handleFilterChange("unread", selectedAuthorSlug)}
               >
-                {SITE_COPY.pages.inbox.tabUnread}
+                {catalog.pages.inbox.tabUnread}
               </IndexTab>
             </div>
 
@@ -376,7 +391,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
 
         {items.length === 0 && !loadingList ? (
           <div className="mt-4">
-            <EmptyState message={SITE_COPY.empty.inboxNotifications} />
+            <EmptyState message={catalog.empty.inboxNotifications} />
           </div>
         ) : (
           <ul className="m-0 mt-4 list-none space-y-3 p-0">
@@ -480,7 +495,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
           {revealedSecret ? (
             <div className="border border-[var(--ink-primary)] bg-[var(--bg-whisper)] p-4">
               <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
-                {SITE_COPY.pages.inbox.rssOneTimeSecretHint}
+                {catalog.pages.inbox.rssOneTimeSecretHint}
               </p>
               <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-primary)]">
                 {revealedSecret.targetLabel}
@@ -522,10 +537,10 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
 
               {hasAccountRssToken ? (
                 <DangerConfirmAction
-                  label={SITE_COPY.pages.inbox.rssResetDanger}
+                  label={catalog.pages.inbox.rssResetDanger}
                   confirmTitle={P5_UI_COPY.inbox.rssResetConfirmTitle}
                   confirmDescription={P5_UI_COPY.inbox.rssResetConfirmDesc}
-                  confirmActionLabel={SITE_COPY.pages.inbox.rssResetDanger}
+                  confirmActionLabel={catalog.pages.inbox.rssResetDanger}
                   disabled={rssBusyKey !== null}
                   onConfirm={() => handleRotateRssToken(null, "账号级通知订阅")}
                 />
@@ -536,7 +551,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                   disabled={rssBusyKey !== null}
                   onClick={() => void handleRotateRssToken(null, "账号级通知订阅")}
                 >
-                  {SITE_COPY.pages.inbox.rssGenerateAction}
+                  {catalog.pages.inbox.rssGenerateAction}
                 </PaperButton>
               )}
             </div>
@@ -578,10 +593,10 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                     <div className="mt-3">
                       {author.hasRssToken ? (
                         <DangerConfirmAction
-                          label={SITE_COPY.pages.inbox.rssResetDanger}
+                          label={catalog.pages.inbox.rssResetDanger}
                           confirmTitle={P5_UI_COPY.inbox.rssResetConfirmTitle}
                           confirmDescription={P5_UI_COPY.inbox.rssResetConfirmDesc}
-                          confirmActionLabel={SITE_COPY.pages.inbox.rssResetDanger}
+                          confirmActionLabel={catalog.pages.inbox.rssResetDanger}
                           disabled={rssBusyKey !== null}
                           onConfirm={() => handleRotateRssToken(author.slug, author.displayName)}
                         />
@@ -592,7 +607,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                           disabled={rssBusyKey !== null}
                           onClick={() => void handleRotateRssToken(author.slug, author.displayName)}
                         >
-                          {SITE_COPY.pages.inbox.rssGenerateAction}
+                          {catalog.pages.inbox.rssGenerateAction}
                         </PaperButton>
                       )}
                     </div>

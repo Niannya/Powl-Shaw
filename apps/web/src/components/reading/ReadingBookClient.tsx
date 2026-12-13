@@ -1,5 +1,7 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -14,7 +16,7 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
@@ -26,14 +28,17 @@ export interface ReadingBookClientProps {
   readonly privateContext: ReadingBookPrivateContext;
 }
 
-function statusLabel(status: ReadingBookOverviewDto["book"]["status"]): string {
+function statusLabel(
+  catalog: SiteCopyCatalog,
+  status: ReadingBookOverviewDto["book"]["status"],
+): string {
   switch (status) {
     case "recruiting":
-      return SITE_COPY.pages.reading.statusRecruiting;
+      return catalog.pages.reading.statusRecruiting;
     case "active":
-      return SITE_COPY.pages.reading.statusActive;
+      return catalog.pages.reading.statusActive;
     case "concluded":
-      return SITE_COPY.pages.reading.statusConcluded;
+      return catalog.pages.reading.statusConcluded;
   }
 }
 
@@ -48,8 +53,10 @@ export function ReadingBookClient({
   accessMode,
   privateContext,
 }: Readonly<ReadingBookClientProps>) {
+  const catalog = useSiteCopy();
+
   const router = useRouter();
-  const readingCopy = SITE_COPY.pages.reading;
+  const readingCopy = catalog.pages.reading;
   const p5 = P5_UI_COPY.reading;
 
   const [matrix, setMatrix] = useState<ReadingProgressMatrixPrivateDto | null>(
@@ -82,7 +89,7 @@ export function ReadingBookClient({
         { cache: "no-store" },
       );
       if (!res.ok) {
-        setEssayError(SITE_COPY.errors.unexpectedErrorDescription);
+        setEssayError(catalog.errors.unexpectedErrorDescription);
         return;
       }
       const data = (await res.json()) as { contentHtml?: string };
@@ -91,7 +98,7 @@ export function ReadingBookClient({
         [essayRef]: data.contentHtml ?? p5.essayNoContentFallback,
       }));
     } catch {
-      setEssayError(SITE_COPY.errors.serviceUnavailableDescription);
+      setEssayError(catalog.errors.serviceUnavailableDescription);
     } finally {
       setLoadingEssayRef(null);
     }
@@ -111,7 +118,7 @@ export function ReadingBookClient({
       {/* Book Typographic Folio Header */}
       <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 sm:px-9 sm:py-9">
         <div className="flex flex-wrap items-center gap-3">
-          <Stamp>{statusLabel(overview.book.status)}</Stamp>
+          <Stamp>{statusLabel(catalog, overview.book.status)}</Stamp>
           <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
             {formatSiteCopy(p5.chaptersCountTemplate, { count: overview.totalChapters })}
           </span>
@@ -170,7 +177,7 @@ export function ReadingBookClient({
                 href={`/login?next=${encodeURIComponent(`/reading/${overview.book.slug}`)}`}
                 tone="ink"
               >
-                {SITE_COPY.chrome.nav.login}
+                {catalog.chrome.nav.login}
               </ArictiaButton>
             )}
 
@@ -255,7 +262,7 @@ export function ReadingBookClient({
 
         {overview.essays.length === 0 ? (
           <EmptyState
-            message={SITE_COPY.empty.readingEssays}
+            message={catalog.empty.readingEssays}
             action={
               privateContext.isLoggedIn ? (
                 <ArictiaButton

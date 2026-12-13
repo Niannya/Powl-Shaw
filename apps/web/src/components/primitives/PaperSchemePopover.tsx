@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -8,7 +9,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
-import { APPEARANCE_COPY, SITE_COPY } from "@/config/site-copy";
+import { APPEARANCE_COPY } from "@/config/site-copy";
 import { applyPaperToDom, useAppearanceState, V6_PAPERS } from "@/lib/ui/appearance";
 
 const noopSubscribe = () => () => {};
@@ -45,6 +46,8 @@ export function PaperSchemePopover({
   variant = "default",
   className = "",
 }: Readonly<PaperSchemePopoverProps>) {
+  const catalog = useSiteCopy();
+
   const rawId = useId();
   const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
   const popoverId = `ps-paper-scheme-${safeId}`;
@@ -98,7 +101,7 @@ export function PaperSchemePopover({
     };
   }, [supportsAnchor]);
 
-  const { prologue } = SITE_COPY;
+  const { prologue } = catalog;
   const triggerStyle = supportsAnchor ? ({ anchorName } as CSSProperties) : undefined;
   const popoverStyle: CSSProperties = supportsAnchor
     ? ({ positionAnchor: anchorName } as CSSProperties)
