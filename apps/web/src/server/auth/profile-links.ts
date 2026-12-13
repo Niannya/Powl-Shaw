@@ -4,8 +4,6 @@ class PenLinks extends Map<string, string> {
   readonly avatars = new Map<string, string>();
 }
 
-export const ACTIVE_ACCOUNT_SQL = "status = 'active' AND is_active = 1";
-
 /** Pen slugs are public archive slugs; this only bounds the lookup payload. */
 const PEN_SLUG_MAX_LENGTH = 200;
 
@@ -55,13 +53,6 @@ export async function loadPenProfileSlugs(
     if (avatar) links.avatars.set(penSlug, avatar);
   }
   return links;
-}
-
-export interface PenProfileLink {
-  readonly slug: string;
-  readonly displayName: string;
-  readonly profileSlug?: string;
-  readonly avatarUrl?: string;
 }
 
 type NamedPen = { readonly slug: string; readonly displayName: string };

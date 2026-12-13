@@ -7,7 +7,7 @@ import {
   sign as signBytes,
   verify as verifyBytes,
 } from "node:crypto";
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { TABLE_NAMES, type TableName } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
@@ -1443,13 +1443,4 @@ export async function verifyDailyBackup(input: {
     manifestSha256,
     manifest,
   };
-}
-
-export async function pathExists(path: string): Promise<boolean> {
-  try {
-    await stat(path);
-    return true;
-  } catch {
-    return false;
-  }
 }

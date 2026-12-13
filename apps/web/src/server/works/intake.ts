@@ -931,47 +931,6 @@ export async function listClaimableIntakeWorks(
   }));
 }
 
-export interface OwnIntakeClaim {
-  readonly claimId: string;
-  readonly status: "pending" | "approved" | "rejected";
-  readonly createdAt: string;
-  readonly workSlug: string;
-  readonly workTitle: string;
-  readonly eventSlug: string;
-  readonly eventTitle: string;
-}
-
-export async function listOwnIntakeClaims(
-  client: Executor,
-  userId: string,
-): Promise<OwnIntakeClaim[]> {
-  const result = await client.execute({
-    sql: `SELECT c.id AS claim_id, c.status, c.created_at,
-                 w.slug AS work_slug, w.title AS work_title,
-                 e.slug AS event_slug, e.title AS event_title
-            FROM pen_name_claims c
-            JOIN event_submissions es ON es.work_id IN (
-              SELECT value FROM json_each(c.target_work_ids_json)
-            ) AND es.intake_idempotency_key IS NOT NULL
-            JOIN works w ON w.id = es.work_id
-            JOIN events e ON e.id = es.event_id
-           WHERE c.user_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
-           GROUP BY c.id
-           ORDER BY c.created_at DESC
-           LIMIT 50`,
-    args: [userId],
-  });
-  return result.rows.map((row) => ({
-    claimId: readString(row["claim_id"]),
-    status: readString(row["status"]) as OwnIntakeClaim["status"],
-    createdAt: readString(row["created_at"]),
-    workSlug: readString(row["work_slug"]),
-    workTitle: readString(row["work_title"]),
-    eventSlug: readString(row["event_slug"]),
-    eventTitle: readString(row["event_title"]),
-  }));
-}
-
 export interface IntakeClaimTarget {
   readonly claimId: string;
   readonly status: "pending" | "approved" | "rejected";

@@ -638,8 +638,6 @@ export async function takeDownEvent(
   return changeLifecycle(client, input, { reason }, now);
 }
 
-export const softDeleteEvent = takeDownEvent;
-
 export async function restoreEvent(client: LibsqlClient, input: LifecycleInput, now?: Date) {
   return changeLifecycle(client, input, { restore: true }, now);
 }

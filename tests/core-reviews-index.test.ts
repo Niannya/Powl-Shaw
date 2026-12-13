@@ -10,7 +10,7 @@
  * - Friendship events stay reachable as standalone pages, but never become
  *   catalogue rows. Directory visibility never implies write permission.
  */
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { getReviewsIndexView, getReviewEventView } from "../apps/web/src/server/reviews/queries.js";
 import {
@@ -125,6 +125,39 @@ function findBySlug<T extends { readonly eventSlug: string }>(
 }
 
 describe("getReviewsIndexView catalogue grouping", () => {
+  it("counts distinct works for several volumes without a query per edition", async () => {
+    const { client: db } = await createP2Database();
+    const authorId = await seedAuthor(db, { id: "author-batch", slug: "author-batch" });
+    for (const edition of [1, 2, 3]) {
+      for (const round of [1, 2]) {
+        const slug = "legacy-" + edition + (round === 1 ? "" : "-round-2");
+        await seedCatalogEvent(db, authorId, {
+          id: slug,
+          slug,
+          title: slug,
+          category: "powlshaw_main",
+          status: "archived",
+          editionNumber: edition,
+          createdIndex: edition * 10 + round,
+          workId: "work-" + edition,
+          reuseWork: round === 2,
+        });
+      }
+    }
+
+    const queries = vi.spyOn(db, "execute");
+    try {
+      const view = await getReviewsIndexView(db);
+      expect(view.mainEvents).toHaveLength(3);
+      for (const item of view.mainEvents) {
+        expect(item.workCount).toBe(1);
+        expect(item.reviewCount).toBe(2);
+      }
+      expect(queries.mock.calls.length).toBeLessThanOrEqual(3);
+    } finally {
+      queries.mockRestore();
+    }
+  });
   it("excludes archived friendship events and exposes the numeric edition", async () => {
     const { client: db } = await createP2Database();
     const authorId = await seedAuthor(db, {

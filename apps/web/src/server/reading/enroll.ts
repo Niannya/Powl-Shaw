@@ -11,7 +11,6 @@ import { randomUUID } from "node:crypto";
 
 import {
   cacheTag,
-  CHAPTER_NOTE_PARAGRAPH_INDEX,
   type EnrollReadingBookInput,
   type SyncReadingProgressInput,
 } from "@powlshaw/contracts";
@@ -274,12 +273,4 @@ export async function syncReadingProgress(
     spoilerLockEnabled: n(row["spoiler_lock_enabled"]) === 1,
     updatedAt: s(row["updated_at"]),
   };
-}
-
-/**
- * Chapter-note toggle keeps the sentinel (`paragraph_index = -1`) out of normal
- * anchor validation; the route reuses this to decide chapter-note mode.
- */
-export function isChapterNoteParagraph(paragraphIndex: number): boolean {
-  return paragraphIndex === CHAPTER_NOTE_PARAGRAPH_INDEX;
 }

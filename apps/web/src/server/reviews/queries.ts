@@ -39,7 +39,7 @@ import { readEventLifecycle } from "../events/lifecycle.ts";
 import {
   isEditionCompanionEvent,
   isFriendshipEvent,
-  loadEditionCounts,
+  loadEditionWorkCounts,
   loadEditionEventIds,
   loadEventCountsById,
   selectEditionEntry,
@@ -149,6 +149,10 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
     archivedCompanionsByEdition.set(row.edition_number, bucket);
   }
 
+  const mergedIds = [...archivedCompanionsByEdition.values()]
+    .filter((companions) => companions.length > 1)
+    .flatMap((companions) => companions.map((event) => event.id));
+  const editionWorkCounts = await loadEditionWorkCounts(client, mergedIds);
   const consumed = new Set<string>();
   for (const row of rows) {
     if (row.status === "archived" && isFriendshipEvent(row)) continue;
@@ -176,11 +180,12 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         row.edition_number,
       );
       const editionRow = canonical?.row ?? row;
-      const counts = await loadEditionCounts(
-        client,
-        companions.map((companion) => companion.id),
+      const reviewCount = companions.reduce(
+        (total, event) => total + (countsById.get(event.id)?.reviewCount ?? 0),
+        0,
       );
-      if (counts.reviewCount === 0 && !counts.hasHistory) continue;
+      if (!reviewCount && !companions.some((event) => countsById.get(event.id)?.hasHistory))
+        continue;
       item = {
         eventSlug: editionRow.slug,
         eventTitle: editionRow.title,
@@ -188,8 +193,11 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         editionNumber: editionRow.edition_number,
         displayCode: editionOnlyCode(row.edition_number),
         status: editionRow.status,
-        workCount: counts.workCount,
-        reviewCount: counts.reviewCount,
+        workCount:
+          companions.length === 1
+            ? (countsById.get(row.id)?.workCount ?? 0)
+            : (editionWorkCounts.get(row.edition_number) ?? 0),
+        reviewCount,
         href: `/reviews/${editionRow.slug}`,
       };
     } else {

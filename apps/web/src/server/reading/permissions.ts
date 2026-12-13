@@ -67,14 +67,6 @@ export function parseCompletedIndices(json: string): number[] {
   return [...seen].sort((left, right) => left - right);
 }
 
-export function serializeCompletedIndices(values: Iterable<number>): string {
-  const seen = new Set<number>();
-  for (const value of values) {
-    if (Number.isInteger(value) && value >= 1) seen.add(value);
-  }
-  return JSON.stringify([...seen].sort((left, right) => left - right));
-}
-
 /** Union merge, capped to the book's chapter count so a bad client payload cannot grow the row. */
 export function mergeCompletedIndices(
   existing: readonly number[],
@@ -217,10 +209,6 @@ export function isChapterUnlocked(access: ReadingAccess, chapterIndex: number): 
   }
   if (access.enrollment.spoiler_lock_enabled === 0) return true;
   return chapterIndex <= access.enrollment.last_chapter_index;
-}
-
-export interface ReadingAccessView extends ReadingAccess {
-  readonly chapter: ReadingChapterRow | null;
 }
 
 export async function loadReadingAccess(

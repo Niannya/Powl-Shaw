@@ -565,10 +565,3 @@ async function commitReadingBook(input: {
     storageKey: assets[0]?.storageKey ?? "",
   };
 }
-
-export async function listUploadJob(
-  client: LibsqlClient,
-  jobId: string,
-): Promise<UploadJobRow | null> {
-  return getUploadJob(client, jobId);
-}

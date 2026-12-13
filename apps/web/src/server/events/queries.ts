@@ -59,26 +59,35 @@ export interface EventCounts {
   readonly hasHistory?: boolean;
 }
 
+// Keep the same eligible works for individual events and merged editions.
+const VISIBLE_WORKS_SQL = `
+  SELECT es.event_id, es.work_id, s.edition_number
+    FROM event_submissions es
+    JOIN scope s ON s.id = es.event_id
+    JOIN works w ON w.id = es.work_id
+   WHERE es.advancement_status <> 'withdrawn'
+     AND w.visibility IN ('published', 'members_only')
+     AND (s.is_protected = 0 OR w.visibility = 'published')`;
+
+function eventScopeSql(eventIds?: readonly string[]): string {
+  return `SELECT id, edition_number, blind_release_mode = 'at_deadline' OR CASE
+            WHEN json_valid(capabilities_config_json) THEN COALESCE(
+              json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
+            ) ELSE 0 END AS is_protected
+          FROM events WHERE taken_down_at IS NULL
+          ${eventIds ? "AND id IN (" + eventIds.map(() => "?").join(", ") + ")" : ""}`;
+}
+
 export async function loadEventCountsById(
   client: LibsqlClient,
-  eventId?: string,
+  eventIds?: readonly string[],
 ): Promise<ReadonlyMap<string, EventCounts>> {
+  if (eventIds?.length === 0) return new Map();
   const counts = await client.execute({
-    sql: `WITH scope AS (
-            SELECT id, blind_release_mode = 'at_deadline' OR CASE
-              WHEN json_valid(capabilities_config_json) THEN COALESCE(
-                json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
-              ) ELSE 0 END AS is_protected
-              FROM events WHERE taken_down_at IS NULL ${eventId === undefined ? "" : "AND id = ?"}
-          ), work_counts AS (
-            SELECT es.event_id, COUNT(*) AS works
-              FROM event_submissions es
-              JOIN scope s ON s.id = es.event_id
-              JOIN works w ON w.id = es.work_id
-             WHERE es.advancement_status <> 'withdrawn'
-               AND w.visibility IN ('published', 'members_only')
-               AND (s.is_protected = 0 OR w.visibility = 'published')
-             GROUP BY es.event_id
+    sql: `WITH scope AS (${eventScopeSql(eventIds)}),
+          visible_works AS (${VISIBLE_WORKS_SQL}),
+          work_counts AS (
+            SELECT event_id, COUNT(*) AS works FROM visible_works GROUP BY event_id
           ), review_counts AS (
             SELECT r.event_id, COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
             COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
@@ -96,7 +105,7 @@ export async function loadEventCountsById(
           SELECT s.id, w.works, r.reviews, r.history FROM scope s
             LEFT JOIN work_counts w ON w.event_id = s.id
             LEFT JOIN review_counts r ON r.event_id = s.id`,
-    args: eventId === undefined ? [] : [eventId],
+    args: eventIds ? [...eventIds] : [],
   });
   return new Map(
     counts.rows.map((row) => [
@@ -110,86 +119,20 @@ export async function loadEventCountsById(
   );
 }
 
-/**
- * Counts for one edition volume. Unlike summing `loadEventCountsById`, a work
- * that advances through several rounds of the same edition is counted once,
- * matching the reader's deduplicated volume view. Reviews keep the per-source
- * visibility rules: withdrawn submissions, unpublished works and works with any
- * unrevealed author are excluded.
- */
-export async function loadEditionCounts(
+/** Reviews belong to a single event. Only works need deduplication across rounds. */
+export async function loadEditionWorkCounts(
   client: LibsqlClient,
   eventIds: readonly string[],
-): Promise<EventCounts> {
-  if (eventIds.length === 0) {
-    return { workCount: 0, reviewCount: 0 };
-  }
-  const placeholders = eventIds.map(() => "?").join(", ");
+): Promise<ReadonlyMap<number, number>> {
+  if (eventIds.length === 0) return new Map();
   const result = await client.execute({
-    sql: `WITH scope AS (
-            SELECT id, blind_release_mode = 'at_deadline' OR CASE
-              WHEN json_valid(capabilities_config_json) THEN COALESCE(
-                json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
-              ) ELSE 0 END AS is_protected
-              FROM events WHERE id IN (${placeholders}) AND taken_down_at IS NULL
-          ), work_counts AS (
-            SELECT COUNT(DISTINCT es.work_id) AS works
-              FROM event_submissions es
-              JOIN scope s ON s.id = es.event_id
-              JOIN works w ON w.id = es.work_id
-             WHERE es.advancement_status <> 'withdrawn'
-               AND w.visibility IN ('published', 'members_only')
-               AND (s.is_protected = 0 OR w.visibility = 'published')
-          ), review_counts AS (
-            SELECT COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
-            COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
-              FROM reviews r
-              JOIN scope s ON s.id = r.event_id
-              LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
-              LEFT JOIN works w ON w.id = es.work_id
-             WHERE r.deleted_at IS NULL AND (r.submission_id IS NULL OR (
-               es.track_id=r.track_id AND w.visibility = 'published' AND NOT EXISTS (
-                 SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-               )
-             ))
-          )
-          SELECT w.works, r.reviews, r.history
-            FROM work_counts w CROSS JOIN review_counts r`,
+    sql: `WITH scope AS (${eventScopeSql(eventIds)}),
+          visible_works AS (${VISIBLE_WORKS_SQL})
+          SELECT edition_number, COUNT(DISTINCT work_id) AS works
+            FROM visible_works GROUP BY edition_number`,
     args: [...eventIds],
   });
-  const row = result.rows[0];
-  return {
-    workCount: Number(row?.["works"] ?? 0),
-    reviewCount: Number(row?.["reviews"] ?? 0),
-    ...(Number(row?.["history"] ?? 0) > 0 ? { hasHistory: true } : {}),
-  };
-}
-
-export interface ReviewsIndexItem {
-  readonly eventSlug: string;
-  readonly eventTitle: string;
-  readonly category: "powlshaw_main" | "special_event";
-  readonly displayCode: string;
-  readonly status: string;
-  readonly workCount: number;
-  readonly reviewCount: number;
-  readonly href: string;
-}
-
-export interface ReviewsIndexView {
-  readonly currentEvents: readonly ReviewsIndexItem[];
-  readonly mainEvents: readonly ReviewsIndexItem[];
-  readonly specialEvents: readonly ReviewsIndexItem[];
-}
-
-function displayCode(row: EventRow): string {
-  const edition = row.edition_number === null ? "" : `第${numeral(row.edition_number - 1)}届`;
-  return edition.trim();
-}
-
-/** `legacy-<n>` is the canonical main-edition volume slug. */
-export function isMainEditionSlug(slug: string): boolean {
-  return /^legacy-\d+$/u.test(slug);
+  return new Map(result.rows.map((row) => [Number(row["edition_number"]), Number(row["works"])]));
 }
 
 /**
@@ -286,40 +229,6 @@ export async function loadEditionEventIds(
     ids.push(String(row["id"]));
   }
   return ids.length > 0 ? ids : [event.id];
-}
-
-/**
- * Independent `/reviews` overview (`06 §2`): both event categories, grouped by
- * category, with counts computed server-side and no viewer identity.
- */
-export async function getReviewsIndexView(client: LibsqlClient): Promise<ReviewsIndexView> {
-  const result = await client.execute({
-    sql: `SELECT * FROM events WHERE taken_down_at IS NULL
-           ORDER BY sort_order ASC, created_at ASC`,
-  });
-  const rows = result.rows as unknown as EventRow[];
-  const currentEvents: ReviewsIndexItem[] = [];
-  const mainEvents: ReviewsIndexItem[] = [];
-  const specialEvents: ReviewsIndexItem[] = [];
-  const countsById = await loadEventCountsById(client);
-  for (const row of rows) {
-    const counts = countsById.get(row.id);
-    if (!counts || (row.status === "archived" && counts.reviewCount === 0)) continue;
-    const item: ReviewsIndexItem = {
-      eventSlug: row.slug,
-      eventTitle: row.title,
-      category: row.category,
-      displayCode: displayCode(row),
-      status: row.status,
-      workCount: counts.workCount,
-      reviewCount: counts.reviewCount,
-      href: `/reviews/${row.slug}`,
-    };
-    if (row.status !== "archived") currentEvents.push(item);
-    else if (row.category === "powlshaw_main") mainEvents.push(item);
-    else specialEvents.push(item);
-  }
-  return { currentEvents, mainEvents, specialEvents };
 }
 
 export type CycleWheelItem = CycleWheelItemDto;
@@ -530,7 +439,7 @@ export async function getEventVolumeView(
   const sections: EventVolumeSectionDto[] = [...sectionsByKey.values()].map(
     ({ header, entries }) => ({ ...header, entries }),
   );
-  const eventCounts = await loadEventCountsById(client);
+  const eventCounts = await loadEventCountsById(client, eventIds);
   const reviewCount = eventIds.reduce(
     (total, eventId) => total + (eventCounts.get(eventId)?.reviewCount ?? 0),
     0,
