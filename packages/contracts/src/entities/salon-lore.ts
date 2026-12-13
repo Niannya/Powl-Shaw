@@ -10,7 +10,7 @@ export interface SalonPostRow {
   /** V6 channel discriminator (`'notes'` micro-stream vs `'threads'` cataloged discussion, `08 §5`). */
   channel: SalonChannel;
   /** Retained nullable for historical migration & proposal compatibility; no longer forced on V6 forms. */
-  prefix_tag: LegacySalonPrefixTag | null;
+  prefix_tag: LegacySalonPrefixTag | "个人合集" | "书单" | "文章单" | null;
   proposal_status: "open" | "adopted" | "archived" | null;
   title: string | null;
   body_markdown: string;
