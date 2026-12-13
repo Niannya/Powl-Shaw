@@ -5,9 +5,9 @@ import { deleteReviewAction } from "@/app/(editorial)/reviews/[eventSlug]/action
 
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D74`, `D75`):
- * - Primary content: Frameless single-column magazine reader on elevated pure-white sheet (`max-w-[650px]` measure), heavy reviews elevated via `2px` vermilion left border + vermilion display name.
+ * - Primary content: Frameless single-column magazine reader.
  * - Secondary content: Left 3-col work rail on `--bg-page` (`2px` vermilion active bar, `J/K` keyboard jumping disabled in inputs), `[并读原文 ◫]` drawer, collapsible `ReviewCrossMatrix`, reader `.xlsx` export, hot-cited paragraph banner (`::highlight(ps-citation)`), desktop singleton `WorkHoverPreviewScope`.
- * - Tertiary content: Non-scoring filters (`全部 / 仅看重评 ◉ / 被引述或有附议 / 我未评`), single-layer postscripts (`> 3` auto-collapsed), member text-selection citation trigger.
+ * - Tertiary content: Non-scoring filters (`全部 / 被引述或有附议 / 我未评`), single-layer postscripts (`> 3` auto-collapsed), member text-selection citation trigger.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

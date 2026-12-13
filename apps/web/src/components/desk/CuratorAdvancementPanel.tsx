@@ -243,7 +243,7 @@ export function CuratorAdvancementPanel({
                     </td>
 
                     <td className="px-3.5 py-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap tabular-nums text-[var(--ink-secondary)]">
-                      共 {row.reviewCount} · 长评 {row.longReviewCount}
+                      共 {row.reviewCount}
                     </td>
 
                     <td className="px-3.5 py-2.5 min-w-[190px]">

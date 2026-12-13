@@ -399,11 +399,6 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     《{rev.workTitle}》
                   </span>
                 )}
-                {rev.isLongReview ? (
-                  <span className="border border-[var(--accent-vermilion)] px-1.5 py-0.5 text-[12px] text-[var(--accent-vermilion-ink)]">
-                    {p2Copy.reviewLongBadge}
-                  </span>
-                ) : null}
               </div>
               <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                 {rev.publishedYear}

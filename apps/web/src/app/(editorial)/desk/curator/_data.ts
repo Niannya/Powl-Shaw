@@ -57,7 +57,6 @@ export interface CuratorEventRecord {
   readonly errata: readonly EventErratumDto[];
   readonly submissionCount: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   readonly isEngagedConflict: boolean;
   readonly intakeOpen: boolean;
   readonly reviewOpen: boolean;
@@ -80,7 +79,6 @@ export interface CuratorSubmissionRow {
   readonly failVotes: number;
   readonly abstainVotes: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   /** True only when `canEditManuscript` allows this actor into /desk/editor/[id]. */
   readonly canEdit: boolean;
   readonly workVersion: number;
@@ -216,7 +214,6 @@ async function hydrateCuratorEventRow(
     errata: parseErrata(String(row["errata_log_json"] ?? "[]")),
     submissionCount: Number(row["submission_count"] ?? 0),
     reviewCount: Number(row["review_count"] ?? 0),
-    longReviewCount: Number(row["long_review_count"] ?? 0),
     isEngagedConflict: false,
     intakeOpen: eventAllowsIntake({
       status: String(row["status"] ?? "prep"),
@@ -266,9 +263,7 @@ export async function loadCuratorDashboardData(actor: SessionActor): Promise<Cur
                      (SELECT COUNT(*) FROM event_submissions es
                        WHERE es.event_id = e.id AND es.advancement_status <> 'withdrawn') AS submission_count,
                      (SELECT COUNT(*) FROM reviews r
-                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND (r.submission_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.id=r.submission_id AND es.track_id=r.track_id AND es.event_id=e.id AND es.advancement_status<>'withdrawn'))) AS review_count,
-                     (SELECT COUNT(*) FROM reviews r
-                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND (r.submission_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.id=r.submission_id AND es.track_id=r.track_id AND es.event_id=e.id AND es.advancement_status<>'withdrawn')) AND r.is_long_review = 1) AS long_review_count
+                       WHERE r.event_id = e.id AND r.deleted_at IS NULL AND (r.submission_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.id=r.submission_id AND es.track_id=r.track_id AND es.event_id=e.id AND es.advancement_status<>'withdrawn'))) AS review_count
                 FROM events e
                WHERE e.id IN (${placeholders})
                ORDER BY e.created_at DESC, e.sort_order DESC
@@ -370,7 +365,6 @@ export async function loadCuratorEventDetailData(
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.visibility AS work_visibility, w.version AS work_version,
                  (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL) AS review_count,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.is_long_review = 1) AS long_review_count,
                  (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'pass') AS pass_votes,
                  (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'fail') AS fail_votes,
                  (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'abstain') AS abstain_votes
@@ -485,7 +479,6 @@ export async function loadCuratorEventDetailData(
         failVotes: Number(r["fail_votes"] ?? 0),
         abstainVotes: Number(r["abstain_votes"] ?? 0),
         reviewCount: Number(r["review_count"] ?? 0),
-        longReviewCount: Number(r["long_review_count"] ?? 0),
         canEdit: editableByWork.get(workId) ?? false,
         workVersion: Number(r["work_version"] ?? 0),
         canReleaseBody: visibility === "submitted_sealed",

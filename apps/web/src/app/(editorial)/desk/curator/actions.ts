@@ -5,8 +5,6 @@ import { cookies } from "next/headers";
 import {
   appendEventErratumInputSchema,
   cacheTag,
-  countNetWords,
-  isLongReviewWordCount,
   REVIEW_DISPLAY_NAME_MAX_LENGTH,
   upsertEventInputSchema,
   type ActionResult,
@@ -656,7 +654,7 @@ export async function exportEditorialWorkbookAction(
 
     const rowsRes = await staff.client.execute({
       sql: `SELECT r.id, COALESCE(NULLIF(u.profile_nickname,''),r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
-                   r.is_long_review, r.version, r.created_at,
+                   r.version, r.created_at,
                    et.slug AS track_slug, et.name AS track_name,
                    w.slug AS work_slug, w.title AS work_title,
                    (SELECT COUNT(*) FROM review_seconds rs WHERE rs.review_id = r.id) AS seconds_count
@@ -737,7 +735,6 @@ export async function exportEditorialWorkbookAction(
         passVote: (typeof r["pass_vote"] === "string"
           ? r["pass_vote"]
           : null) as ReviewPassVote | null,
-        isLongReview: Number(r["is_long_review"] ?? 0) === 1,
         version: Number(r["version"] ?? 1),
         bodyMarkdown: String(r["body_markdown"] ?? ""),
         citations: citByReview.get(id) ?? [],
@@ -1152,8 +1149,6 @@ export async function commitEditorialWorkbookImportAction(options: {
       let skipped = options.rows.length - actionable.length;
 
       for (const row of actionable) {
-        const netWords = countNetWords(row.newBodyMarkdown);
-        const isLong = isLongReviewWordCount(netWords) ? 1 : 0;
         const bodyHtml = renderReviewBodyHtml(row.newBodyMarkdown);
 
         if (row.status === "update") {
@@ -1163,7 +1158,6 @@ export async function commitEditorialWorkbookImportAction(options: {
                          'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
                          last_editor_id=?, body_markdown = ?,
                          body_html = ?,
-                         is_long_review = ?,
                          version = version + 1,
                          updated_at = ?
                    WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL
@@ -1172,7 +1166,6 @@ export async function commitEditorialWorkbookImportAction(options: {
               staff.actor.id,
               row.newBodyMarkdown,
               bodyHtml,
-              isLong,
               nowIso,
               row.reviewRef,
               eventId,
@@ -1209,9 +1202,9 @@ export async function commitEditorialWorkbookImportAction(options: {
           const ins = await tx.execute({
             sql: `INSERT OR IGNORE INTO reviews
                     (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-                     reviewer_user_id, body_markdown, body_html, pass_vote, is_long_review,
+                     reviewer_user_id, body_markdown, body_html, pass_vote,
                      import_dedup_hash, version, deleted_at, updated_at, created_at)
-                  VALUES (?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, 1, NULL, ?, ?)`,
+                  VALUES (?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, 1, NULL, ?, ?)`,
             args: [
               insertId,
               eventId,
@@ -1221,7 +1214,6 @@ export async function commitEditorialWorkbookImportAction(options: {
               row.newBodyMarkdown,
               bodyHtml,
               row.passVote,
-              isLong,
               dedupHash,
               nowIso,
               nowIso,

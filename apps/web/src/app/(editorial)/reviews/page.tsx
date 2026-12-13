@@ -50,11 +50,6 @@ function Counts({ item }: { item: ReviewsIndexItem }) {
         works: item.workCount,
         reviews: item.reviewCount,
       })}
-      {item.longReviewCount > 0 && (
-        <span className="text-[var(--accent-vermilion-ink)]">
-          {formatSiteCopy(labels.overviewLongTemplate, { count: item.longReviewCount })}
-        </span>
-      )}
     </span>
   );
 }

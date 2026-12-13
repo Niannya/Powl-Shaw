@@ -441,7 +441,6 @@ export const SITE_COPY = {
       matrixDrawerTrigger: "展开交叉点阵",
       matrixStatsTemplate: "共 {works} 篇作品 · {judges} 位评委 · {reviews} 则有效评议",
       filterAll: "全部",
-      filterLongOnly: "仅看重评 ◉",
       filterCitedOrSeconded: "被引述或有附议",
       filterUnreviewedByMe: "我未评",
       votePass: "通过",
@@ -1215,7 +1214,6 @@ export const P2_UI_COPY = Object.freeze({
     overviewMoreReviews: "更多评议专栏",
     overviewMoreReading: "查看完整点格子阅读墙",
     overviewMoreAskbox: "查看全部已答回复",
-    reviewLongBadge: "重评",
   },
 });
 
@@ -1428,9 +1426,7 @@ export const P4_UI_COPY = Object.freeze({
     jumpAction: "前往",
     enterAction: "前往评议",
     pastEmpty: "暂无公开的往期评议。",
-    overviewLongTemplate: "重评 {count}",
     overviewMetaTemplate: "{works} 篇 · {reviews} 评",
-    overviewLongBadge: "评议",
     freeAliasInspirationPool: Object.freeze([
       "夜航船",
       "站台旧怀表",
@@ -1488,7 +1484,6 @@ export const P4_UI_COPY = Object.freeze({
     readerParallelOriginalAction: "并读原文 ◫",
     readerCollapseMatrix: "收起交叉点阵",
     readerWorksRailAria: "参评篇目目录",
-    readerLongReviewBadge: "评议",
     readerEditMineAction: "修订",
     readerCitePromptAction: "引述所选片段至评议",
     readerPostscriptHeading: "附言",

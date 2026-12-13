@@ -69,7 +69,6 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
   ReviewActionResult<{
     readonly reviewId: string;
     readonly version: number;
-    readonly isLongReview: boolean;
     readonly netWordCount: number;
     readonly excerpt: string;
   }>
@@ -124,7 +123,6 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
       data: {
         reviewId: outcome.reviewId,
         version: outcome.version,
-        isLongReview: outcome.isLongReview,
         netWordCount: outcome.netWordCount,
         excerpt: outcome.excerpt,
       },
@@ -314,7 +312,7 @@ export async function exportReaderWorkbookAction(
       : "w.visibility = 'published'";
     const rowsRes = await client.execute({
       sql: `SELECT r.id, COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
-                   r.is_long_review, r.version, r.created_at,
+                   r.version, r.created_at,
                    et.slug AS track_slug, et.name AS track_name,
                    w.slug AS work_slug, w.title AS work_title,
                    (SELECT COUNT(*) FROM review_seconds rs WHERE rs.review_id = r.id) AS seconds_count
@@ -414,7 +412,6 @@ export async function exportReaderWorkbookAction(
         passVote: (typeof row["pass_vote"] === "string"
           ? row["pass_vote"]
           : null) as ReviewPassVote | null,
-        isLongReview: Number(row["is_long_review"] ?? 0) === 1,
         version: Number(row["version"] ?? 1),
         bodyMarkdown: String(row["body_markdown"] ?? ""),
         citations: citByReview.get(id) ?? [],

@@ -5,14 +5,13 @@ import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D71`, `D72`, `D75`):
  * - Primary content: Wide frameless-edge stationery writing surface (`--bg-sheet`, `2px` vermilion top rule), free temporary alias input (`--border-control`, never `#9E3E37`), Markdown body textarea, `ArictiaButton` `发布评议`.
  * - Secondary content: `[换名]` inspiration cycler, optional `[对照原文]` slide-out preview column, pass-vote 3-state selector (silently hidden on own works), pending quote citations chips.
- * - Tertiary content: Live net word count (`>= 240` heavy review indicator), local draft status & offline notice.
+ * - Tertiary content: Live net word count, local draft status & offline notice.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import {
   countNetWords,
-  LONG_REVIEW_MIN_WORDS,
   REVIEW_DISPLAY_NAME_MAX_LENGTH,
   type ReviewPassVote,
   type SiteCopyCatalog,
@@ -593,7 +592,6 @@ export function ReviewComposerPanel({
             {draftStatus ? (
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 {draftStatus}
-                {netWords >= LONG_REVIEW_MIN_WORDS ? ` · ${p4.readerLongReviewBadge}` : ""}
               </span>
             ) : null}
           </div>
