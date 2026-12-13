@@ -9,7 +9,6 @@ import {
   useSyncExternalStore,
   type CSSProperties,
 } from "react";
-import { APPEARANCE_COPY } from "@/config/site-copy";
 import { applyPaperToDom, useAppearanceState, V6_PAPERS } from "@/lib/ui/appearance";
 
 const noopSubscribe = () => () => {};
@@ -130,8 +129,8 @@ export function PaperSchemePopover({
         popoverTarget={popoverId}
         aria-expanded={open}
         aria-controls={popoverId}
-        aria-label={APPEARANCE_COPY.paperPopoverAria}
-        title={APPEARANCE_COPY.paperPopoverAria}
+        aria-label={catalog.chrome.topbar.themeToggleAria}
+        title={catalog.chrome.topbar.themeToggleAria}
         style={triggerStyle}
         data-open={open ? "true" : undefined}
         className={`ps-icon-action ${sizeClass}`}

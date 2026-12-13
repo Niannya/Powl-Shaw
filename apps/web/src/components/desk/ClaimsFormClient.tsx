@@ -301,7 +301,7 @@ export function ClaimsFormClient({
           >
             <HairlineInput
               label={COPY.search}
-              placeholder={COPY.placeholder}
+              placeholder={catalog.desk.claims.searchPlaceholder}
               value={searchQuery}
               onChange={(event) => setSearchQuery(event.target.value)}
               containerClassName="flex-1"
@@ -567,7 +567,7 @@ export function ClaimsFormClient({
             {submitError ? <StatusNotice variant="error">{submitError}</StatusNotice> : null}
 
             <HairlineTextarea
-              label="核验说明（选填）"
+              label={catalog.desk.claims.proofNoteLabel}
               placeholder={P2_UI_COPY.desk.claimsProofPlaceholder}
               maxLength={2000}
               rows={3}
@@ -577,7 +577,9 @@ export function ClaimsFormClient({
 
             <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-hair)] pt-3">
               <ArictiaButton type="submit" disabled={submitting}>
-                {submitting ? catalog.chrome.status.loadingDelayed : "提交认领申请"}
+                {submitting
+                  ? catalog.chrome.status.loadingDelayed
+                  : catalog.desk.claims.submitClaimAction}
               </ArictiaButton>
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 {selectedWorks.length > 0

@@ -1,5 +1,6 @@
 "use client";
 
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { APPEARANCE_COPY } from "@/config/site-copy";
 import { toggleEffectiveTheme } from "@/lib/ui/appearance";
 
@@ -22,6 +23,7 @@ export function DayNightToggle({
   variant = "default",
   className = "",
 }: Readonly<DayNightToggleProps>) {
+  const { prologue } = useSiteCopy();
   const sizeClass = compact
     ? "h-[44px] w-[44px]"
     : variant === "eyebrow"
@@ -34,7 +36,7 @@ export function DayNightToggle({
     <button
       type="button"
       onClick={() => toggleEffectiveTheme(true)}
-      title={APPEARANCE_COPY.dayNightToggleTitle}
+      title={prologue.themeSwitchAriaLabel}
       className={`ps-icon-action ${sizeClass} ${className}`.trim()}
     >
       {/* Day active: arictia 12-ray double-ring star-sun */}

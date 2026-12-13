@@ -106,7 +106,7 @@ export const SITE_COPY = {
     siteDescription: "破晓写作组文学档案馆（EST. 2017）、正赛与活动评议主场及共同体阅读客厅。",
     topbar: {
       estLabel: "EST. 2017",
-      themeToggleAria: "展开四案素纸底色面板",
+      themeToggleAria: "选择页面素纸底色",
       themeLightFull: "昼 · 素纸",
       themeDarkFull: "夜 · 墨砚",
       paperSectionLabel: "底色",
@@ -232,10 +232,10 @@ export const SITE_COPY = {
       drawPoolReviews: "评议池",
       shuffleRoomAction: "打乱房间",
       arrangeRoomAction: "布置房间",
-      addNoteAction: "+ 写便条",
+      addNoteAction: "新建便条",
       addNoteDialogTitle: "在房间里落下一句",
       addNotePlaceholder: "写下一行短句（纯文本，最多 140 字）……",
-      gridToggleLabel: "微点阵与刻度",
+      gridToggleLabel: "切换微点阵与裁切刻度",
       marqueeSelectHint: "拖拽空白处可框选多块微移",
       tiltHandleHint: "拖拽字块边角微柄可直接旋转角度",
       maxBlocksReachedNotice: "房间纸片已满 24 枚上限，可先移出旧纸片再放入新纸片。",
@@ -642,9 +642,9 @@ export const SITE_COPY = {
     claims: {
       title: "历史作品认领",
       lead: "先检索历史作品标题，选中属于你的作品，再选择或填写笔名提交认领。",
-      searchPlaceholder: "搜索历史作品标题……",
+      searchPlaceholder: "输入作品标题、署名或活动名称",
       isolateOnApproveLabel: "核准后设为独立笔名（不与主账号公开关联）",
-      proofNoteLabel: "身份核验说明",
+      proofNoteLabel: "核验说明（选填）",
       submitClaimAction: "提交认领申请",
     },
     curator: {
@@ -678,11 +678,11 @@ export const SITE_COPY = {
     authorProfilePreparing: "个人主页尚在整理中，暂无已公开作品与阅读记录。",
     authorWorks: "暂未收录该笔名下的已公开作品。",
     authorReviews: "该笔名暂未留下公开绑定的评议记录。",
-    authorReading: "尚无公开展示的点格子阅读标记或长篇书评。",
+    authorReading: "暂时没有公开的阅读标记。",
     authorAskbox: "提问箱尚未公开展示已答回复",
     homeRecentWorks: "暂无",
     homeBulletins: "暂无",
-    wanderEmptyRoom: "房间暂无纸片。点上方「抽取」拾取一句，或点「+ 写便条」添加一句。",
+    wanderEmptyRoom: "眼睛注视着作品为它开的道路。",
     searchFiltered: "当前筛选条件下未找到匹配篇目，可放宽排除项或重置条件。",
     searchNoResultsTemplate: "未找到与「{query}」匹配的公开记录。",
     searchClearAction: "清空检索词",
@@ -838,8 +838,6 @@ export function formatSiteCopy(
  * Kept as a separate frozen export so `SITE_COPY` leaf keys remain 1:1 synchronized with `@powlshaw/contracts` `CopyOverrideKey`.
  */
 export const APPEARANCE_COPY = Object.freeze({
-  paperPopoverAria: "选择页面素纸底色",
-  dayNightToggleTitle: "切换昼夜模式",
   dayNightSwitchToDark: "切换至夜间模式",
   dayNightSwitchToLight: "切换至白昼模式",
   searchTriggerAriaTemplate: "检索全站作品与内容（{shortcut}）",
@@ -1258,8 +1256,6 @@ export const P3_UI_COPY = Object.freeze({
     coverNumeralFallback: "10",
   },
   wander: {
-    addNoteIconAria: "新建便条",
-    gridToggleIconAria: "切换微点阵与裁切刻度",
     clearRoomIconAria: "清空房间",
     materialGroupAria: "底材",
     scaleGroupAria: "字阶",
@@ -1333,6 +1329,8 @@ export const P3_UI_COPY = Object.freeze({
     navBulletinsConsole: "公告与关于破晓编辑",
     copyPageTitle: "全站文案、门廊短句与音轨管理",
     copyFieldLabels: {
+      "empty.wanderEmptyRoom": "空房间 · 画布空态",
+      "empty.authorReading": "作者主页 · 阅读墙空态",
       "empty.salonFolios": "展厅 · FOLIOS 空态",
       "empty.salonFoliosFiltered": "展厅 · FOLIOS 筛选无结果",
       "empty.salonNotes": "展厅 · NOTES 空态",
@@ -2017,7 +2015,6 @@ export const P6_UI_COPY = Object.freeze({
     threadTitleLabel: "标题",
     threadTitlePlaceholder: "拟一则标题……",
     threadBodyLabel: "正文（支持 [[作品名]] 或 /works/slug 自动关联站内篇目）",
-    noteBodyPlaceholder: "写下……",
     threadBodyPlaceholder: "写下……",
     visibilityPublic: "公开可见",
     visibilityMembersOnly: "仅受邀成员可见",
@@ -2029,7 +2026,6 @@ export const P6_UI_COPY = Object.freeze({
     editAction: "修订",
     cancelAction: "取消",
     replyButtonLabel: "回复",
-    submitNoteAction: "发布",
     replyPlaceholder: "写下回应（支持 /heimu 剧透黑幕，单层回复）……",
     replySubmitAction: "发送回复",
     quoteFloorTemplate: "引用 #{floor}",
@@ -2095,9 +2091,7 @@ export const P6_UI_COPY = Object.freeze({
     authorPostscriptPrefixTemplate: "作者附言 · {name}",
     bubbleCountLabelTemplate: "{paragraph} · {count} 条批注",
   },
-  wander: {
-    emptyCanvasCue: "眼睛注视着作品为它开的道路。",
-  },
+  wander: {},
 });
 
 export const ACCOUNT_PROFILE_COPY = {
@@ -2240,8 +2234,6 @@ export { PROFILE_COPY } from "./profile-copy";
 // Historical contract keys without a display target. Keep saved values recoverable and resettable.
 export const INACTIVE_COPY_KEYS: ReadonlySet<CopyOverrideKey> = new Set<CopyOverrideKey>([
   "prologue.brandSubtitle",
-  "prologue.themeSwitchAriaLabel",
-  "chrome.topbar.themeToggleAria",
   "chrome.readerBar.coReadingMode",
   "chrome.searchModal.closeLabel",
   "pages.home.offseasonLead",
@@ -2249,8 +2241,6 @@ export const INACTIVE_COPY_KEYS: ReadonlySet<CopyOverrideKey> = new Set<CopyOver
   "pages.home.chronicleEditionSuffix",
   "pages.home.bulletinExpandAction",
   "pages.home.bulletinCollapseAction",
-  "pages.wander.addNoteAction",
-  "pages.wander.gridToggleLabel",
   "pages.wander.marqueeSelectHint",
   "pages.wander.tiltHandleHint",
   "pages.search.loadMore",
@@ -2297,10 +2287,7 @@ export const INACTIVE_COPY_KEYS: ReadonlySet<CopyOverrideKey> = new Set<CopyOver
   "desk.navAccountSettings",
   "desk.editor.deleteDraftDanger",
   "desk.drawer.reportQuestionDanger",
-  "desk.claims.searchPlaceholder",
   "desk.claims.isolateOnApproveLabel",
-  "desk.claims.proofNoteLabel",
-  "desk.claims.submitClaimAction",
   "desk.curator.confirmRevealDanger",
   "desk.admin.invitesHeading",
   "desk.admin.usersHeading",
@@ -2312,8 +2299,6 @@ export const INACTIVE_COPY_KEYS: ReadonlySet<CopyOverrideKey> = new Set<CopyOver
   "desk.admin.copyOverridesHeading",
   "desk.admin.bulletinsAndCharterHeading",
   "empty.authorProfilePreparing",
-  "empty.authorReading",
-  "empty.wanderEmptyRoom",
   "empty.reviewsFiltered",
   "errors.notFoundEyebrow",
   "errors.notFoundDescription",

@@ -431,7 +431,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
   const renderReadingWallSection = (isOverview = false) => {
     // Empty state hides view switchers & filters (`refactoring-ui §8.4`, `03 §3.2`)
     if (!hasAnyReadingData) {
-      return <EmptyState message={labels.wallEmpty} showWatermark={false} />;
+      return <EmptyState message={emptyCopy.authorReading} showWatermark={false} />;
     }
 
     const displayedMarks = isOverview ? marks.slice(0, 12) : marks;

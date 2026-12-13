@@ -33,7 +33,6 @@ export const PROFILE_COPY = {
   emptyPens: "还没有笔名。新建笔名后即可接收提问。",
   hiddenHint: "隐藏只影响主页陈列。公开署名仍会显示头像并链接到你的主页。",
   wall: "点格子",
-  wallEmpty: "暂时没有公开的阅读标记。",
   folios: "展台",
   emptyFolios: "展台暂未收录作品。",
   claim: "认领作品",

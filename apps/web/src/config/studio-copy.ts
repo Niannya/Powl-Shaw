@@ -72,6 +72,5 @@ export const STUDIO_COPY = {
     received: "代收稿",
     pending: "已申请，等待审核",
     search: "搜索作品",
-    placeholder: "输入作品标题、署名或活动名称",
   },
 } as const;

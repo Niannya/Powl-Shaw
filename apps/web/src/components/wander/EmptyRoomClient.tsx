@@ -1359,8 +1359,8 @@ export function EmptyRoomClient({
               {wanderCopy.drawAction}
             </ArictiaButton>
           </div>
-          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:items-center lg:gap-3.5">
-            <div className="inline-flex items-center justify-center gap-4 sm:gap-6 lg:flex-1 lg:gap-8">
+          <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:flex-wrap lg:items-center lg:justify-end lg:gap-x-8 lg:gap-y-3">
+            <div className="inline-flex items-center justify-center gap-4 sm:gap-5">
               <button
                 type="button"
                 onClick={handleArrangeRoom}
@@ -1379,11 +1379,11 @@ export function EmptyRoomClient({
                 {wanderCopy.shuffleRoomAction}
               </button>
             </div>
-            <div className="inline-flex items-center gap-1 lg:ml-auto">
+            <div className="inline-flex items-center gap-1">
               <button
                 type="button"
-                aria-label={p3.addNoteIconAria}
-                title={p3.addNoteIconAria}
+                aria-label={wanderCopy.addNoteAction}
+                title={wanderCopy.addNoteAction}
                 onClick={() => openAddNoteDialog()}
                 className="ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px]"
               >
@@ -1391,8 +1391,8 @@ export function EmptyRoomClient({
               </button>
               <button
                 type="button"
-                aria-label={p3.gridToggleIconAria}
-                title={p3.gridToggleIconAria}
+                aria-label={wanderCopy.gridToggleLabel}
+                title={wanderCopy.gridToggleLabel}
                 aria-pressed={showGrid}
                 onClick={() => setShowGrid((prev) => !prev)}
                 className={`ps-icon-action h-[36px] w-[36px] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px] ${
@@ -1615,7 +1615,7 @@ export function EmptyRoomClient({
               {/* Quiet typographic empty-canvas cue when blank (`pointer-events-none`, zero attribution) */}
               {blocks.length === 0 ? (
                 <p className="pointer-events-none absolute inset-0 m-0 flex items-center justify-center px-6 text-center font-[family-name:var(--font-marginalia)] text-[0.95rem] tracking-[0.06em] text-[var(--ink-muted)]">
-                  {P6_UI_COPY.wander.emptyCanvasCue}
+                  {catalog.empty.wanderEmptyRoom}
                 </p>
               ) : null}
 
