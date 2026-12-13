@@ -551,7 +551,8 @@ export async function getSearchDirectoryWorks(
 ): Promise<SearchPageViewDto> {
   "use cache";
   cacheLife("minutes");
-  cacheTag("search-facets", "public-profiles", "events-index");
+  cacheTag("search-facets");
+  cacheTag("events-index", "public-profiles");
   const handle = await getDatabase();
   return searchDirectoryWorks(handle.client, filter);
 }

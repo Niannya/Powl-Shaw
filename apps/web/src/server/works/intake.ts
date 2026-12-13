@@ -908,7 +908,7 @@ export async function listClaimableIntakeWorks(
             JOIN work_authors wa ON wa.work_id = w.id AND wa.is_revealed = 1
             JOIN authors a ON a.id = wa.author_id
            WHERE es.intake_idempotency_key IS NOT NULL
-             AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' 
+             AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
              AND w.visibility IN ('published', 'members_only')
              AND a.is_claimable = 1
              AND a.claimed_by_user_id IS NULL
@@ -955,7 +955,7 @@ export async function listOwnIntakeClaims(
             ) AND es.intake_idempotency_key IS NOT NULL
             JOIN works w ON w.id = es.work_id
             JOIN events e ON e.id = es.event_id
-           WHERE c.user_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn' 
+           WHERE c.user_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
            GROUP BY c.id
            ORDER BY c.created_at DESC
            LIMIT 50`,

@@ -440,7 +440,8 @@ export async function loadHomePageData(
 async function getHomePageDataCached(): Promise<HomePageViewDto> {
   "use cache";
   cacheLife("minutes");
-  cacheTag("home", "events-index", "public-profiles");
+  cacheTag("home");
+  cacheTag("events-index", "public-profiles");
   const handle = await getDatabase();
   return loadHomePageData(handle.client);
 }
