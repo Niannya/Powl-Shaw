@@ -123,6 +123,12 @@ export function StudioSkinDrawer({
   );
 
   const editorCopy = catalog.desk.editor;
+  const groupTitles = {
+    editorial_classic: catalog.pages.work.skinGroupEditorial,
+    poetry_manuscript: catalog.pages.work.skinGroupPoetry,
+    dossier_stage: catalog.pages.work.skinGroupDossier,
+    multimodal_free: catalog.pages.work.skinGroupMultimodal,
+  };
   const studioCopy = P2_UI_COPY.studio;
   const cssBytes = useMemo(() => byteLengthUtf8(rawCustomCss), [rawCustomCss]);
 
@@ -240,7 +246,7 @@ export function StudioSkinDrawer({
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] font-medium text-[var(--ink-primary)]">
-                            {meta.title}
+                            {groupTitles[group.id]}
                           </span>
                           <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
                             {group.presets.length}

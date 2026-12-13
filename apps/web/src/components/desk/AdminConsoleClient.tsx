@@ -545,7 +545,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
       activeSection="admin"
       role={initialData.actor.role}
       username={initialData.actor.username}
-      title="社团管理"
+      title={catalog.desk.admin.title}
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
@@ -569,7 +569,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 count={pendingClaimsCount}
                 onClick={() => handleSwitchTab("claims")}
               >
-                {"作品认领审批"}
+                {catalog.desk.admin.claimsApprovalHeading}
               </IndexTab>
               <IndexTab
                 active={activeTab === "users"}
@@ -599,7 +599,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
         {activeTab === "invites" ? (
           <div role="tabpanel" aria-label={"邀请码"}>
-            <SectionRule eyebrow="邀请码管理" spacingTop="none" />
+            <SectionRule eyebrow={catalog.desk.admin.invitesHeading} spacingTop="none" />
 
             <form
               onSubmit={(event) => void handleIssueInvite(event)}
@@ -748,8 +748,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         ) : null}
 
         {activeTab === "claims" ? (
-          <div role="tabpanel" aria-label={"作品认领审批"}>
-            <SectionRule eyebrow="作品认领审批" spacingTop="none" />
+          <div role="tabpanel" aria-label={catalog.desk.admin.claimsApprovalHeading}>
+            <SectionRule eyebrow={catalog.desk.admin.claimsApprovalHeading} spacingTop="none" />
 
             <div className="mt-5">
               {sortedClaims.length === 0 ? (
@@ -868,7 +868,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
         {activeTab === "users" ? (
           <div role="tabpanel" aria-label={copy.title}>
-            <SectionRule eyebrow="成员与角色" spacingTop="none" />
+            <SectionRule eyebrow={catalog.desk.admin.usersHeading} spacingTop="none" />
 
             {issuedResetCode ? (
               <div className="mt-5 border border-[var(--border-control)] bg-[var(--bg-whisper)] p-4">
@@ -1057,7 +1057,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             <SectionRule eyebrow="作品下架管理" spacingTop="none" />
 
             <StatusNotice variant="info" className="mt-5">
-              下架后，访客将无法再访问该作品，相关检索与回链也会同步失效。
+              {catalog.desk.admin.workTakedownConfirmNotice}
             </StatusNotice>
 
             <div className="mt-5 max-w-[320px]">
@@ -1079,8 +1079,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 className="font-[family-name:var(--font-mono)]"
               />
               <DangerConfirmAction
-                label="下架作品"
-                confirmTitle="下架作品"
+                label={catalog.desk.admin.workTakedownAction}
+                confirmTitle={catalog.desk.admin.workTakedownAction}
                 confirmDescription={
                   <>
                     <p className="m-0">

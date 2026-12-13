@@ -323,7 +323,7 @@ export function AdminCopyClient({
       activeSection="copy"
       role={actor.role}
       username={actor.username}
-      title="全站文案与门廊"
+      title={catalog.desk.admin.copyOverridesHeading}
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 

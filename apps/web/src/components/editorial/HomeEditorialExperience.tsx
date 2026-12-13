@@ -95,7 +95,12 @@ export function HomeEditorialExperience({
   const p3 = P3_UI_COPY.home;
 
   const { cover, recentWorks, bulletins } = data;
-  const coverEyebrow = homeCopy.mainEventEyebrow;
+  const coverEyebrow =
+    cover.kind === "offseason_archive"
+      ? homeCopy.offseasonEyebrow
+      : cover.kind === "special_event"
+        ? homeCopy.specialEventEyebrow
+        : homeCopy.mainEventEyebrow;
   const coverNumeral = "10";
   const coverTitle = homeCopy.offseasonTitle;
   const directoryHref = cover.kind === "special_event" ? navigation.special : navigation.main;

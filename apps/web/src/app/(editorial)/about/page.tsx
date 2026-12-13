@@ -13,8 +13,8 @@ export const instant = false;
 export async function generateMetadata(): Promise<Metadata> {
   const copy = await getResolvedSiteCopyCached();
   return {
-    title: copy.pages.about.eyebrow,
-    description: copy.chrome.siteDescription,
+    title: copy.pages.about.title,
+    description: copy.pages.about.lead,
     robots: { index: true, follow: true },
   };
 }

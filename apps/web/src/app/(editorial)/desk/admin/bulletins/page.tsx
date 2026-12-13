@@ -7,16 +7,19 @@ import {
   AdminBulletinsClient,
   type AdminBulletinItem,
 } from "@/components/desk/AdminBulletinsClient";
-import { P3_UI_COPY } from "@/config/site-copy";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: P3_UI_COPY.adminP3.bulletinsPageTitle,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const copy = await getResolvedSiteCopyCached();
+  return {
+    title: copy.desk.admin.bulletinsAndCharterHeading,
+    robots: { index: false, follow: false },
+  };
+}
 
 function str(row: Record<string, unknown>, key: string): string {
   const value = row[key];

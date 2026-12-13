@@ -9,7 +9,8 @@ import {
   type AnswerAskboxItemInput,
   type SubmitAskboxQuestionInput,
 } from "@powlshaw/contracts";
-import { P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { P4_UI_COPY } from "@/config/site-copy";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import { withWriteTransaction } from "@/server/auth/identity";
@@ -93,7 +94,10 @@ export async function loadViewerAskboxContextAction(): Promise<
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: {
+        code: "server_error",
+        message: (await getResolvedSiteCopyCached()).errors.unexpectedErrorDescription,
+      },
     };
   }
 }
@@ -113,10 +117,11 @@ export type AskboxActionResult<T> =
 export async function submitAskboxQuestionAction(
   input: SubmitAskboxQuestionInput,
 ): Promise<AskboxActionResult<{ readonly itemRef: string; readonly status: "pending_private" }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const parsed = submitAskboxQuestionInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -124,24 +129,24 @@ export async function submitAskboxQuestionAction(
         ok: false,
         error: {
           code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
+          message: parsed.error.issues[0]?.message ?? siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
 
     const outcome = await submitAskboxQuestion(resolved.client, resolved.actor.id, parsed.data);
     if (!outcome.ok) {
-      let message: string = SITE_COPY.errors.unexpectedErrorDescription;
+      let message: string = siteCopy.errors.unexpectedErrorDescription;
       if (outcome.code === "rate_limited") {
         message = formatRetryAfterMessage(outcome.retryAfterSeconds);
       } else if (outcome.code === "askbox_disabled")
-        message = SITE_COPY.pages.reviews.askboxClosedNotice;
+        message = siteCopy.pages.reviews.askboxClosedNotice;
       else if (outcome.code === "anonymous_not_allowed") {
         message = "该作者提问箱未开启匿名投递，请选择署名提问。";
       } else if (outcome.code === "not_found") {
         message = "目标提问箱或关联作品不存在或暂不可投递。";
       } else if (outcome.code === "forbidden") {
-        message = SITE_COPY.errors.unauthorized;
+        message = siteCopy.errors.unauthorized;
       }
       return {
         ok: false,
@@ -160,7 +165,7 @@ export async function submitAskboxQuestionAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -174,10 +179,11 @@ export interface OwnAskboxInboxPayload extends AskboxInboxView {
 export async function loadOwnAskboxInboxAction(
   authorSlug: string,
 ): Promise<ActionResult<OwnAskboxInboxPayload>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const inbox = await getAskboxInbox(resolved.client, {
       authorSlug,
@@ -190,8 +196,8 @@ export async function loadOwnAskboxInboxAction(
           code: inbox.code,
           message:
             inbox.code === "forbidden"
-              ? SITE_COPY.errors.unauthorized
-              : SITE_COPY.errors.unexpectedErrorDescription,
+              ? siteCopy.errors.unauthorized
+              : siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
@@ -217,7 +223,7 @@ export async function loadOwnAskboxInboxAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -229,10 +235,11 @@ export async function answerAskboxItemAction(input: AnswerAskboxItemInput): Prom
     readonly version: number;
   }>
 > {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const parsed = answerAskboxItemInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -240,17 +247,17 @@ export async function answerAskboxItemAction(input: AnswerAskboxItemInput): Prom
         ok: false,
         error: {
           code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
+          message: parsed.error.issues[0]?.message ?? siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
     const outcome = await answerAskboxItem(resolved.client, resolved.actor.id, parsed.data);
     if (!outcome.ok) {
-      let message: string = SITE_COPY.errors.unexpectedErrorDescription;
-      if (outcome.code === "version_conflict") message = SITE_COPY.errors.versionConflict;
-      else if (outcome.code === "forbidden") message = SITE_COPY.errors.unauthorized;
+      let message: string = siteCopy.errors.unexpectedErrorDescription;
+      if (outcome.code === "version_conflict") message = siteCopy.errors.versionConflict;
+      else if (outcome.code === "forbidden") message = siteCopy.errors.unauthorized;
       else if (outcome.code === "askbox_disabled")
-        message = SITE_COPY.pages.reviews.askboxClosedNotice;
+        message = siteCopy.pages.reviews.askboxClosedNotice;
       return { ok: false, error: { code: outcome.code, message } };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -265,7 +272,7 @@ export async function answerAskboxItemAction(input: AnswerAskboxItemInput): Prom
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -274,10 +281,11 @@ export async function toggleAuthorAskboxAction(
   authorSlug: string,
   enabled: boolean,
 ): Promise<ActionResult<{ readonly askboxEnabled: boolean }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const now = new Date();
     const outcome = await withWriteTransaction(resolved.client, async (tx) => {
@@ -297,14 +305,14 @@ export async function toggleAuthorAskboxAction(
     });
 
     if (!outcome) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     await revalidateBestEffort(outcome.cacheTags);
     return { ok: true, data: { askboxEnabled: enabled } };
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -313,10 +321,11 @@ export async function batchArchiveAskboxItemsAction(
   authorSlug: string,
   itemRefs: readonly string[],
 ): Promise<ActionResult<{ readonly archivedCount: number }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const uniqueRefs = [...new Set(itemRefs.map((r) => r.trim()).filter(Boolean))].slice(0, 100);
     if (uniqueRefs.length === 0) {
@@ -346,14 +355,14 @@ export async function batchArchiveAskboxItemsAction(
     });
 
     if (!outcome) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     await revalidateBestEffort(outcome.cacheTags);
     return { ok: true, data: { archivedCount: outcome.archivedCount } };
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -367,10 +376,11 @@ export async function muteAskboxSenderAction(
   authorSlug: string,
   itemRef: string,
 ): Promise<ActionResult<{ readonly muted: true; readonly message: string }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const resolved = await resolveSessionActor();
     if (!resolved) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const now = new Date();
     const outcome = await withWriteTransaction(resolved.client, async (tx) => {
@@ -414,8 +424,8 @@ export async function muteAskboxSenderAction(
           code: outcome.code,
           message:
             outcome.code === "forbidden"
-              ? SITE_COPY.errors.unauthorized
-              : SITE_COPY.errors.unexpectedErrorDescription,
+              ? siteCopy.errors.unauthorized
+              : siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
@@ -427,7 +437,7 @@ export async function muteAskboxSenderAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }

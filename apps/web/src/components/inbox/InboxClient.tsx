@@ -312,7 +312,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       activeSection="inbox"
       role={actor.role}
       username={actor.username}
-      title="站内消息"
+      title={catalog.pages.inbox.title}
       headerActions={
         <>
           {unreadCount > 0 ? (

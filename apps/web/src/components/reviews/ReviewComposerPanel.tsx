@@ -462,7 +462,7 @@ export function ReviewComposerPanel({
                 className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
               >
                 <Icon name="shuffle" size={13} />
-                <span>[{p4.composerSwapAliasLabel}]</span>
+                <span>[{revCopy.swapAliasAction}]</span>
               </button>
             </div>
           </div>

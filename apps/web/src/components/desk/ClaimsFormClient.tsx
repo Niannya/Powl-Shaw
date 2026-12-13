@@ -268,7 +268,7 @@ export function ClaimsFormClient({
       activeSection="claims"
       role={actor.role}
       username={actor.username}
-      title={COPY.title}
+      title={catalog.desk.claims.title}
     >
       <div className="space-y-5">
         <section
@@ -287,7 +287,7 @@ export function ClaimsFormClient({
                 {COPY.select}
               </h2>
               <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
-                {COPY.instructions}
+                {catalog.desk.claims.lead}
               </p>
             </div>
             <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">

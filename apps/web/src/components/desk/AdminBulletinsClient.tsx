@@ -253,7 +253,7 @@ export function AdminBulletinsClient({
       activeSection="bulletins"
       role={actor.role}
       username={actor.username}
-      title="公告与关于破晓"
+      title={catalog.desk.admin.bulletinsAndCharterHeading}
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 

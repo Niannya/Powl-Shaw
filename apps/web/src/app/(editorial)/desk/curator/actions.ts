@@ -15,7 +15,7 @@ import {
 } from "@powlshaw/contracts";
 import { EVENT_COPY } from "@/config/event-copy";
 import { isAdminEngagedWithEvent } from "@/server/events/conflicts";
-import { SITE_COPY } from "@/config/site-copy";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { renderReviewBodyHtml } from "@/lib/server/review-body-html";
 import {
   buildReviewWorkbook,
@@ -197,20 +197,24 @@ async function requireStaffSession() {
   return { actor, client: handle.client };
 }
 
-function mapEventError(code: string): string {
-  return (
-    EVENT_COPY.errors[code as keyof typeof EVENT_COPY.errors] ??
-    SITE_COPY.errors.unexpectedErrorDescription
-  );
+function mapEventError(fallback: string, code: string): string {
+  return EVENT_COPY.errors[code as keyof typeof EVENT_COPY.errors] ?? fallback;
 }
 
 export async function saveCuratorEventAction(
   payload: SaveCuratorEventPayload,
 ): Promise<ActionResult<{ eventSlug: string; version: number; status: EventStatus }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff)
-      return { ok: false, error: { code: "forbidden", message: mapEventError("forbidden") } };
+      return {
+        ok: false,
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
+      };
     const parsed = upsertEventInputSchema.safeParse(payload);
     if (
       !parsed.success ||
@@ -219,7 +223,10 @@ export async function saveCuratorEventAction(
     )
       return {
         ok: false,
-        error: { code: "invalid_input", message: mapEventError("invalid_input") },
+        error: {
+          code: "invalid_input",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "invalid_input"),
+        },
       };
     const result =
       payload.mode === "create"
@@ -229,7 +236,13 @@ export async function saveCuratorEventAction(
             expectedVersion: parsed.data.expectedVersion!,
           });
     if (!result.ok)
-      return { ok: false, error: { code: result.code, message: mapEventError(result.code) } };
+      return {
+        ok: false,
+        error: {
+          code: result.code,
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, result.code),
+        },
+      };
     await revalidateBestEffort(result.cacheTags);
     return {
       ok: true,
@@ -238,7 +251,7 @@ export async function saveCuratorEventAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -254,7 +267,10 @@ const VALID_ADVANCEMENT_STATUSES = new Set<
   "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn"
 >(["none", "passed", "finalist", "loss_once", "eliminated", "withdrawn"]);
 
-function parseAdvanceCuratorEventInput(raw: unknown):
+function parseAdvanceCuratorEventInput(
+  fallback: string,
+  raw: unknown,
+):
   | {
       readonly ok: true;
       readonly data: {
@@ -265,7 +281,7 @@ function parseAdvanceCuratorEventInput(raw: unknown):
     }
   | { readonly ok: false; readonly message: string } {
   if (typeof raw !== "object" || raw === null) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
+    return { ok: false, message: fallback };
   }
   const obj = raw as Record<string, unknown>;
   const eventSlug = typeof obj["eventSlug"] === "string" ? obj["eventSlug"].trim() : "";
@@ -280,7 +296,7 @@ function parseAdvanceCuratorEventInput(raw: unknown):
     !Number.isInteger(expectedVersion) ||
     expectedVersion < 1
   ) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
+    return { ok: false, message: fallback };
   }
   return {
     ok: true,
@@ -292,7 +308,10 @@ function parseAdvanceCuratorEventInput(raw: unknown):
   };
 }
 
-function parseConfirmSubmissionAdvancementInput(raw: unknown):
+function parseConfirmSubmissionAdvancementInput(
+  fallback: string,
+  raw: unknown,
+):
   | {
       readonly ok: true;
       readonly data: {
@@ -305,7 +324,7 @@ function parseConfirmSubmissionAdvancementInput(raw: unknown):
     }
   | { readonly ok: false; readonly message: string } {
   if (typeof raw !== "object" || raw === null) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
+    return { ok: false, message: fallback };
   }
   const obj = raw as Record<string, unknown>;
   const eventSlug = typeof obj["eventSlug"] === "string" ? obj["eventSlug"].trim() : "";
@@ -325,7 +344,7 @@ function parseConfirmSubmissionAdvancementInput(raw: unknown):
     typeof manualResultLabel !== "string" ||
     manualResultLabel.length > 200
   ) {
-    return { ok: false, message: SITE_COPY.errors.unexpectedErrorDescription };
+    return { ok: false, message: fallback };
   }
   return {
     ok: true,
@@ -351,12 +370,16 @@ export async function advanceCuratorEventAction(options: {
     readonly releasedWorks: number;
   }>
 > {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
-    const parsed = parseAdvanceCuratorEventInput(options);
+    const parsed = parseAdvanceCuratorEventInput(
+      siteCopy.errors.unexpectedErrorDescription,
+      options,
+    );
     if (!parsed.ok) {
       return {
         ok: false,
@@ -375,7 +398,10 @@ export async function advanceCuratorEventAction(options: {
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code) },
+        error: {
+          code: outcome.code,
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, outcome.code),
+        },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -391,7 +417,7 @@ export async function advanceCuratorEventAction(options: {
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -401,13 +427,16 @@ export interface CuratorLifecycleWriteOptions {
   readonly expectedVersion: number;
 }
 
-function parseLifecycleWriteOptions(raw: unknown):
+function parseLifecycleWriteOptions(
+  fallback: string,
+  raw: unknown,
+):
   | {
       readonly ok: true;
       readonly data: CuratorLifecycleWriteOptions;
     }
   | { readonly ok: false; readonly message: string } {
-  const message = SITE_COPY.errors.unexpectedErrorDescription;
+  const message = fallback;
   if (typeof raw !== "object" || raw === null) return { ok: false, message };
   const obj = raw as Record<string, unknown>;
   const eventSlug = typeof obj["eventSlug"] === "string" ? obj["eventSlug"].trim() : "";
@@ -433,16 +462,20 @@ async function runLifecycleWrite(
     | { readonly ok: false; readonly code: string; readonly reason?: string }
   >,
 ): Promise<ActionResult<{ readonly version: number }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     const outcome = await write(staff.client, staff.actor.id);
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code) },
+        error: {
+          code: outcome.code,
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, outcome.code),
+        },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -450,7 +483,7 @@ async function runLifecycleWrite(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -458,14 +491,15 @@ async function runLifecycleWrite(
 export async function setCuratorEventIntakeAction(
   options: CuratorLifecycleWriteOptions & { readonly enabled: boolean },
 ): Promise<ActionResult<{ readonly version: number }>> {
-  const parsed = parseLifecycleWriteOptions(options);
+  const siteCopy = await getResolvedSiteCopyCached();
+  const parsed = parseLifecycleWriteOptions(siteCopy.errors.unexpectedErrorDescription, options);
   if (!parsed.ok) {
     return { ok: false, error: { code: "invalid_input", message: parsed.message } };
   }
   if (typeof options.enabled !== "boolean") {
     return {
       ok: false,
-      error: { code: "invalid_input", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "invalid_input", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
   return runLifecycleWrite(async (client, actorId) => {
@@ -484,7 +518,10 @@ export async function setCuratorEventIntakeAction(
 export async function takeDownCuratorEventAction(
   options: CuratorLifecycleWriteOptions & { readonly reason: string },
 ): Promise<ActionResult<{ readonly version: number }>> {
-  const parsed = parseLifecycleWriteOptions(options);
+  const parsed = parseLifecycleWriteOptions(
+    (await getResolvedSiteCopyCached()).errors.unexpectedErrorDescription,
+    options,
+  );
   if (!parsed.ok) {
     return { ok: false, error: { code: "invalid_input", message: parsed.message } };
   }
@@ -516,7 +553,10 @@ export async function takeDownCuratorEventAction(
 export async function restoreCuratorEventAction(
   options: CuratorLifecycleWriteOptions,
 ): Promise<ActionResult<{ readonly version: number }>> {
-  const parsed = parseLifecycleWriteOptions(options);
+  const parsed = parseLifecycleWriteOptions(
+    (await getResolvedSiteCopyCached()).errors.unexpectedErrorDescription,
+    options,
+  );
   if (!parsed.ok) {
     return { ok: false, error: { code: "invalid_input", message: parsed.message } };
   }
@@ -535,10 +575,11 @@ export async function restoreCuratorEventAction(
 export async function appendCuratorErratumAction(
   input: AppendEventErratumInput,
 ): Promise<ActionResult<{ readonly version: number; readonly errataCount: number }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     const parsed = appendEventErratumInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -546,21 +587,27 @@ export async function appendCuratorErratumAction(
         ok: false,
         error: {
           code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
+          message: parsed.error.issues[0]?.message ?? siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
     if (!(await canManageEventBySlug(staff.client, staff.actor.id, parsed.data.eventSlug))) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
     const outcome = await appendEventErratum(staff.client, staff.actor.id, parsed.data);
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code) },
+        error: {
+          code: outcome.code,
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, outcome.code),
+        },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -568,7 +615,7 @@ export async function appendCuratorErratumAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -584,12 +631,16 @@ export async function confirmSubmissionAdvancementAction(options: {
     "none" | "passed" | "finalist" | "loss_once" | "eliminated" | "withdrawn";
   readonly manualResultLabel: string;
 }): Promise<ActionResult<{ readonly submissionId: string }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
-    const parsed = parseConfirmSubmissionAdvancementInput(options);
+    const parsed = parseConfirmSubmissionAdvancementInput(
+      siteCopy.errors.unexpectedErrorDescription,
+      options,
+    );
     if (!parsed.ok) {
       return {
         ok: false,
@@ -604,7 +655,10 @@ export async function confirmSubmissionAdvancementAction(options: {
     if (!outcome.ok) {
       return {
         ok: false,
-        error: { code: outcome.code, message: mapEventError(outcome.code) },
+        error: {
+          code: outcome.code,
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, outcome.code),
+        },
       };
     }
     await revalidateBestEffort(outcome.cacheTags);
@@ -612,7 +666,7 @@ export async function confirmSubmissionAdvancementAction(options: {
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -624,10 +678,11 @@ export async function confirmSubmissionAdvancementAction(options: {
 export async function exportEditorialWorkbookAction(
   eventSlug: string,
 ): Promise<ActionResult<{ readonly fileName: string; readonly base64: string }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     const conflictCheck = await isEventBlindConflictBlocked(
       staff.client,
@@ -635,12 +690,15 @@ export async function exportEditorialWorkbookAction(
       staff.actor.id,
     );
     if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
+      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
     if (conflictCheck.blocked) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
     const eventId = conflictCheck.eventId;
@@ -648,7 +706,10 @@ export async function exportEditorialWorkbookAction(
     if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
 
@@ -758,7 +819,7 @@ export async function exportEditorialWorkbookAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -767,10 +828,11 @@ export async function previewEditorialWorkbookImportAction(
   eventSlug: string,
   formData: FormData,
 ): Promise<ActionResult<WorkbookImportPreviewResult>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     const file = formData.get("file");
     if (!(file instanceof File) || file.size === 0 || file.size > 10 * 1024 * 1024) {
@@ -786,19 +848,25 @@ export async function previewEditorialWorkbookImportAction(
       staff.actor.id,
     );
     if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
+      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
     if (conflictCheck.blocked) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
     const eventId = conflictCheck.eventId;
     if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
 
@@ -1054,10 +1122,11 @@ export async function commitEditorialWorkbookImportAction(options: {
 }): Promise<
   ActionResult<{ readonly created: number; readonly updated: number; readonly skipped: number }>
 > {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const staff = await requireStaffSession();
     if (!staff) {
-      return { ok: false, error: { code: "forbidden", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
     const conflictCheck = await isEventBlindConflictBlocked(
       staff.client,
@@ -1065,18 +1134,24 @@ export async function commitEditorialWorkbookImportAction(options: {
       staff.actor.id,
     );
     if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
+      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
     if (conflictCheck.blocked) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
     if (!(await canManageEvent(staff.client, staff.actor.id, conflictCheck.eventId!))) {
       return {
         ok: false,
-        error: { code: "forbidden", message: mapEventError("forbidden") },
+        error: {
+          code: "forbidden",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
+        },
       };
     }
 
@@ -1239,7 +1314,7 @@ export async function commitEditorialWorkbookImportAction(options: {
     });
 
     if (!outcome) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
+      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
     await revalidateBestEffort(outcome.cacheTags);
     return {
@@ -1249,7 +1324,7 @@ export async function commitEditorialWorkbookImportAction(options: {
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }

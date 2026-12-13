@@ -9,17 +9,18 @@ import {
 } from "@powlshaw/contracts";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { AdminCopyClient } from "@/components/desk/AdminCopyClient";
-import { P3_UI_COPY, PROLOGUE_CURATED_EPIGRAPH_POOL } from "@/config/site-copy";
+import { PROLOGUE_CURATED_EPIGRAPH_POOL } from "@/config/site-copy";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { STATIC_PROLOGUE_AUDIO_PATH } from "@/lib/ui/prologue-audio-manifest.generated";
 import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: P3_UI_COPY.adminP3.copyPageTitle,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const copy = await getResolvedSiteCopyCached();
+  return { title: copy.desk.admin.copyOverridesHeading, robots: { index: false, follow: false } };
+}
 
 function parseJsonSafe(raw: unknown): unknown {
   if (typeof raw !== "string") return null;

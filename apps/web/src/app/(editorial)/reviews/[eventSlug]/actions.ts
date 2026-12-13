@@ -16,7 +16,7 @@ import {
   loadPaginatedReviewWorkGroups,
   REVIEWS_PAGE_BATCH_SIZE,
 } from "@/app/(editorial)/reviews/_data";
-import { SITE_COPY } from "@/config/site-copy";
+import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import {
   buildReviewWorkbook,
@@ -73,10 +73,11 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
     readonly excerpt: string;
   }>
 > {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const { actor, client } = await resolveOptionalSession();
     if (!actor) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const parsed = upsertReviewInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -84,26 +85,26 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
         ok: false,
         error: {
           code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
+          message: parsed.error.issues[0]?.message ?? siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
 
     const outcome = await upsertReview(client, actor.id, parsed.data);
     if (!outcome.ok) {
-      let message: string = SITE_COPY.errors.unexpectedErrorDescription;
+      let message: string = siteCopy.errors.unexpectedErrorDescription;
       if (outcome.code === "rate_limited") {
         message = formatRetryAfterMessage(outcome.retryAfterSeconds);
-      } else if (outcome.code === "self_vote") message = SITE_COPY.errors.selfPassVoteBlocked;
+      } else if (outcome.code === "self_vote") message = siteCopy.errors.selfPassVoteBlocked;
       else if (outcome.code === "vote_already_cast") {
-        message = SITE_COPY.errors.duplicateReviewVoteBlocked;
-      } else if (outcome.code === "version_conflict") message = SITE_COPY.errors.versionConflict;
+        message = siteCopy.errors.duplicateReviewVoteBlocked;
+      } else if (outcome.code === "version_conflict") message = siteCopy.errors.versionConflict;
       else if (outcome.code === "event_closed") {
         message = "本场活动当前不处于评议期，无法提交新评议。";
       } else if (outcome.code === "review_exists") {
         message = "你已对本篇作品提交过评议，请直接点击该条评议的「修订」更新。";
       } else if (outcome.code === "forbidden" || outcome.code === "author_not_claimed") {
-        message = SITE_COPY.errors.unauthorized;
+        message = siteCopy.errors.unauthorized;
       }
       return {
         ok: false,
@@ -130,7 +131,7 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -142,16 +143,17 @@ export async function toggleReviewSecondAction(input: ToggleReviewSecondInput): 
     readonly seconded: boolean;
   }>
 > {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const { actor, client } = await resolveOptionalSession();
     if (!actor) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const parsed = toggleReviewSecondInputSchema.safeParse(input);
     if (!parsed.success) {
       return {
         ok: false,
-        error: { code: "invalid_input", message: SITE_COPY.errors.unexpectedErrorDescription },
+        error: { code: "invalid_input", message: siteCopy.errors.unexpectedErrorDescription },
       };
     }
     const outcome = await toggleReviewSecond(client, actor.id, parsed.data);
@@ -161,7 +163,7 @@ export async function toggleReviewSecondAction(input: ToggleReviewSecondInput): 
           ? formatRetryAfterMessage(outcome.retryAfterSeconds)
           : outcome.reason === "self_second"
             ? "不能附议自己提交的评议。"
-            : SITE_COPY.errors.unexpectedErrorDescription;
+            : siteCopy.errors.unexpectedErrorDescription;
       return {
         ok: false,
         error: {
@@ -185,7 +187,7 @@ export async function toggleReviewSecondAction(input: ToggleReviewSecondInput): 
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
@@ -193,10 +195,11 @@ export async function toggleReviewSecondAction(input: ToggleReviewSecondInput): 
 export async function createReviewPostscriptAction(
   input: CreateReviewPostscriptInput,
 ): Promise<ReviewActionResult<{ readonly postscriptId: string }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const { actor, client } = await resolveOptionalSession();
     if (!actor) {
-      return { ok: false, error: { code: "unauthorized", message: SITE_COPY.errors.unauthorized } };
+      return { ok: false, error: { code: "unauthorized", message: siteCopy.errors.unauthorized } };
     }
     const parsed = createReviewPostscriptInputSchema.safeParse(input);
     if (!parsed.success) {
@@ -204,7 +207,7 @@ export async function createReviewPostscriptAction(
         ok: false,
         error: {
           code: "invalid_input",
-          message: parsed.error.issues[0]?.message ?? SITE_COPY.errors.unexpectedErrorDescription,
+          message: parsed.error.issues[0]?.message ?? siteCopy.errors.unexpectedErrorDescription,
         },
       };
     }
@@ -217,7 +220,7 @@ export async function createReviewPostscriptAction(
             ? "每条评议仅允许同一位成员追加一条单层附言。"
             : outcome.code === "forbidden"
               ? "仅作品作者本人或编务人员可追加单层附言。"
-              : SITE_COPY.errors.unexpectedErrorDescription;
+              : siteCopy.errors.unexpectedErrorDescription;
       return {
         ok: false,
         error: {
@@ -234,24 +237,25 @@ export async function createReviewPostscriptAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }
 
 export async function deleteReviewAction(reviewRef: string, version: number) {
+  const siteCopy = await getResolvedSiteCopyCached();
   const { actor, client } = await resolveOptionalSession();
-  if (!actor) return { ok: false, message: SITE_COPY.errors.unauthorized };
+  if (!actor) return { ok: false, message: siteCopy.errors.unauthorized };
   const result = await deleteReview(client, actor.id, reviewRef, version);
   if (!result.ok)
     return {
       ok: false,
       message:
         result.status === 409
-          ? SITE_COPY.errors.versionConflict
+          ? siteCopy.errors.versionConflict
           : result.status === 403
-            ? SITE_COPY.errors.forbiddenTitle
-            : SITE_COPY.errors.unexpectedErrorDescription,
+            ? siteCopy.errors.forbiddenTitle
+            : siteCopy.errors.unexpectedErrorDescription,
     };
   await revalidateBestEffort(result.cacheTags);
   return { ok: true, message: "" };
@@ -281,7 +285,10 @@ export async function loadMoreReviewGroupsAction(options: {
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: {
+        code: "server_error",
+        message: (await getResolvedSiteCopyCached()).errors.unexpectedErrorDescription,
+      },
     };
   }
 }
@@ -294,6 +301,7 @@ export async function exportReaderWorkbookAction(
   eventSlug: string,
   trackSlug?: string,
 ): Promise<ActionResult<{ readonly fileName: string; readonly base64: string }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
   try {
     const { actor, client } = await resolveOptionalSession();
     const evRes = await client.execute({
@@ -302,7 +310,7 @@ export async function exportReaderWorkbookAction(
     });
     const ev = evRes.rows[0];
     if (!ev) {
-      return { ok: false, error: { code: "not_found", message: SITE_COPY.errors.notFoundTitle } };
+      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
     const eventId = String(ev["id"]);
     const eventTitle = String(ev["title"]);
@@ -435,7 +443,7 @@ export async function exportReaderWorkbookAction(
   } catch {
     return {
       ok: false,
-      error: { code: "server_error", message: SITE_COPY.errors.unexpectedErrorDescription },
+      error: { code: "server_error", message: siteCopy.errors.unexpectedErrorDescription },
     };
   }
 }

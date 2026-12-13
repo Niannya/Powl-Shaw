@@ -559,8 +559,8 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     key={p.key}
                     type="button"
                     aria-pressed={active}
-                    aria-label={p.label}
-                    title={p.label}
+                    aria-label={catalog.prologue[p.label]}
+                    title={catalog.prologue[p.label]}
                     onClick={() => applyPaperToDom(p.key, true)}
                     className={`flex h-[44px] w-full cursor-pointer items-center justify-center border p-1 transition-colors duration-[140ms] ${
                       active

@@ -7,7 +7,7 @@ import {
   THEME_STORAGE_KEY,
   type PaperTheme,
 } from "@powlshaw/contracts";
-import { SITE_COPY } from "@/config/site-copy";
+import type { SiteCopyCatalog } from "@powlshaw/contracts";
 
 export type PaperKey = PaperTheme;
 export type ThemeSetting = "system" | "light" | "dark";
@@ -17,23 +17,23 @@ export const APPEARANCE_EVENT = "ps-appearance-change";
 
 export interface V6PaperOption {
   readonly key: PaperKey;
-  readonly label: string;
+  readonly label: keyof SiteCopyCatalog["prologue"];
   readonly dayHex: string;
   readonly nightHex: string;
 }
 
 export const V6_PAPERS: readonly V6PaperOption[] = [
-  { key: "washi", label: SITE_COPY.prologue.paperWashi, dayHex: "#F9F8F5", nightHex: "#141311" },
+  { key: "washi", label: "paperWashi", dayHex: "#F9F8F5", nightHex: "#141311" },
   {
     key: "porcelain",
-    label: SITE_COPY.prologue.paperPorcelain,
+    label: "paperPorcelain",
     dayHex: "#F6F6F4",
     nightHex: "#131312",
   },
-  { key: "dawn", label: SITE_COPY.prologue.paperDawn, dayHex: "#F4F6F6", nightHex: "#121415" },
+  { key: "dawn", label: "paperDawn", dayHex: "#F4F6F6", nightHex: "#121415" },
   {
     key: "gallery",
-    label: SITE_COPY.prologue.paperGallery,
+    label: "paperGallery",
     dayHex: "#FAFAFA",
     nightHex: "#111111",
   },

@@ -175,8 +175,8 @@ export function PaperSchemePopover({
                 key={p.key}
                 type="button"
                 aria-pressed={active}
-                aria-label={p.label}
-                title={p.label}
+                aria-label={prologue[p.label]}
+                title={prologue[p.label]}
                 onClick={() => applyPaperToDom(p.key, true)}
                 className="flex h-[36px] w-[30px] cursor-pointer items-center justify-center border-0 bg-transparent p-0 [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px]"
               >

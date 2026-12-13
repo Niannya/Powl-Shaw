@@ -753,7 +753,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       activeSection="reading"
       role={actor.role}
       username={actor.username}
-      title="共读书目管理"
+      title={catalog.desk.admin.readingAdminHeading}
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
@@ -879,7 +879,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                                   onClick={() => handleOpenTakedownDialog(book)}
                                   className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium tracking-[0.02em] text-[var(--accent-vermilion-ink)] underline decoration-1 underline-offset-[0.2em] hover:decoration-2"
                                 >
-                                  {P5_UI_COPY.adminReading.down}
+                                  {catalog.desk.admin.readingEmergencyTakedownDanger}
                                 </button>
                               )}
                             </div>

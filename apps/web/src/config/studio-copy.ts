@@ -64,9 +64,7 @@ export const STUDIO_COPY = {
     count: "已载入",
   },
   claims: {
-    title: "作品认领",
     select: "选择要认领的作品",
-    instructions: "可按标题、署名或活动名称查找。代收稿须逐篇申请，其他历史作品可多选。",
     onlyOne: "代收稿须逐篇申请，请先取消已选作品。",
     read: "核对原文",
     received: "代收稿",

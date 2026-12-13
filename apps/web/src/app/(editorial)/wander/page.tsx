@@ -9,7 +9,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const copy = await getResolvedSiteCopyCached();
   return {
     title: copy.pages.wander.title,
-    description: copy.pages.wander.eyebrow,
+    description: copy.pages.wander.lead,
     robots: { index: false, follow: false },
   };
 }

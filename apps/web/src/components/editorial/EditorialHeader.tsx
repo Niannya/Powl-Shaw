@@ -800,8 +800,8 @@ export function EditorialHeader({
                     key={p.key}
                     type="button"
                     aria-pressed={active}
-                    aria-label={p.label}
-                    title={p.label}
+                    aria-label={prologue[p.label]}
+                    title={prologue[p.label]}
                     onClick={() => applyPaperToDom(p.key, true)}
                     className={`flex h-[44px] w-full cursor-pointer items-center justify-center border transition-colors duration-[140ms] ${
                       active
