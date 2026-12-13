@@ -114,3 +114,17 @@
   - `pnpm verify` 串联执行：`pnpm format:check`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm db:fk-check`（及 UI 侧 `verify-tokens-contrast.mjs` / Playwright 门禁）；
   - `pnpm build` 强制校验 Turbopack + `cacheComponents: true` 生产静态壳预渲染与 `phase0-csp.mjs` 脚本哈希白名单，零报错通过。
 - **DSH Headless TDD 闭环铁律**：第一棒 `ds4.1flash` 执行微任务全量初建 + 堆量测试 + `pnpm verify` & `pnpm build` 全绿；第二棒 `GPT-6.2 Sol` 先提交锁死的破防红队测试，再点穴收束直至红队零篡改、双门禁全绿并更新 `state-core.md`。
+
+## Agent skills
+
+### Issue tracker
+
+工单保存在 `.scratch/<feature-slug>/`，见 [本地工单约定](docs/agents/issue-tracker.md)。
+
+### Triage labels
+
+使用五个默认分诊状态，见 [分诊标签](docs/agents/triage-labels.md)。
+
+### Domain docs
+
+全仓共用一份术语表和一组决策记录，见 [领域文档](docs/agents/domain.md)。
