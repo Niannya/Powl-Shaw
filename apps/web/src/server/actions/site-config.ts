@@ -26,6 +26,7 @@ import type {
   SiteSettingValue,
 } from "@powlshaw/contracts";
 import {
+  COPY_OVERRIDE_KEYS,
   copyOverridesSchema,
   prologueAudioAssetKeySchema,
   siteSettingSchemas,
@@ -210,6 +211,7 @@ export async function savePrologueSettingsAction(
  */
 export async function saveSiteCopyOverridesAction(
   overrides: CopyOverridesMap,
+  baseline?: CopyOverridesMap,
 ): Promise<ActionResult<{ readonly overrides: CopyOverridesMap }>> {
   return runStaffAction(async (client, actor) => {
     const parsed = copyOverridesSchema.safeParse(overrides);
@@ -219,9 +221,34 @@ export async function saveSiteCopyOverridesAction(
       });
     }
     const now = new Date().toISOString();
-    await upsertSiteSetting(client, "site.copy_overrides", parsed.data, actor.id, now);
+    if (baseline !== undefined && !copyOverridesSchema.safeParse(baseline).success) {
+      return fail("invalid_input", "文案版本无效，请刷新后重试");
+    }
+    // Reconcile only the fields this editor changed inside the write transaction.
+    const saved = await withWriteTransaction(client, async (tx) => {
+      let next = parsed.data;
+      if (baseline !== undefined) {
+        const row = await tx.execute(
+          "SELECT value_json FROM site_settings WHERE key='site.copy_overrides'",
+        );
+        const current = copyOverridesSchema.parse(
+          JSON.parse(String(row.rows[0]?.["value_json"] ?? "{}")),
+        );
+        const merged = { ...current };
+        for (const key of COPY_OVERRIDE_KEYS) {
+          if (baseline[key] === parsed.data[key]) continue;
+          if (baseline[key] !== current[key] && current[key] !== parsed.data[key]) return null;
+          if (parsed.data[key] === undefined) delete merged[key];
+          else merged[key] = parsed.data[key];
+        }
+        next = merged;
+      }
+      await upsertSiteSetting(tx, "site.copy_overrides", next, actor.id, now);
+      return next;
+    });
+    if (!saved) return fail("version_conflict", "同一项文案已被修改，请保留草稿并刷新后重试");
     await revalidateSiteConfigTags(["site-copy"]);
-    return ok({ overrides: parsed.data });
+    return ok({ overrides: saved });
   });
 }
 

@@ -13,7 +13,7 @@ import {
   LAB_CATALOG_IDS,
   LAB_CATALOG_STATUS_BY_ID,
   type LabCatalogId,
-  type LabCatalogStatus,
+  type SiteCopyCatalog,
   type LabHallViewDto,
 } from "@powlshaw/contracts";
 
@@ -25,59 +25,55 @@ interface LabCatalogCopy {
 }
 
 /** 逐项绑定既有 site-copy 键；新增键必须先进入 D67 词典，此处不得自造文案。 */
-const LAB_CATALOG_COPY: Record<LabCatalogId, LabCatalogCopy> = {
-  lore_cocreation: {
-    title: SITE_COPY.pages.lab.itemLoreTitle,
-    lead: SITE_COPY.pages.lab.itemLoreLead,
-  },
-  crisis_contract: {
-    title: SITE_COPY.pages.lab.itemCrisisTitle,
-    lead: SITE_COPY.pages.lab.itemCrisisLead,
-  },
-  exchange_writing: {
-    title: SITE_COPY.pages.lab.itemExchangeTitle,
-    lead: SITE_COPY.pages.lab.itemExchangeLead,
-  },
-  relay_writing: {
-    title: SITE_COPY.pages.lab.itemRelayTitle,
-    lead: SITE_COPY.pages.lab.itemRelayLead,
-  },
-  literary_map: { title: SITE_COPY.pages.lab.itemMapTitle, lead: SITE_COPY.pages.lab.itemMapLead },
-  pawlkmon_go: {
-    title: SITE_COPY.pages.lab.itemPawlkmonTitle,
-    lead: SITE_COPY.pages.lab.itemPawlkmonLead,
-  },
-};
+type LabCopy = SiteCopyCatalog["pages"]["lab"];
 
-function statusLabelFor(status: LabCatalogStatus): string {
-  return status === "planning"
-    ? SITE_COPY.pages.lab.statusPlanning
-    : SITE_COPY.pages.lab.statusComingSoon;
-}
-
-/** 纯函数：无 DB、无 `next/headers`、无随机数；6 项顺序由 contracts 固定。 */
-export function buildLabHallView(): LabHallViewDto {
+export function buildLabHallView(lab: LabCopy = SITE_COPY.pages.lab): LabHallViewDto {
+  const catalog: Record<LabCatalogId, LabCatalogCopy> = {
+    lore_cocreation: {
+      title: lab.itemLoreTitle,
+      lead: lab.itemLoreLead,
+    },
+    crisis_contract: {
+      title: lab.itemCrisisTitle,
+      lead: lab.itemCrisisLead,
+    },
+    exchange_writing: {
+      title: lab.itemExchangeTitle,
+      lead: lab.itemExchangeLead,
+    },
+    relay_writing: {
+      title: lab.itemRelayTitle,
+      lead: lab.itemRelayLead,
+    },
+    literary_map: { title: lab.itemMapTitle, lead: lab.itemMapLead },
+    pawlkmon_go: {
+      title: lab.itemPawlkmonTitle,
+      lead: lab.itemPawlkmonLead,
+    },
+  };
   return {
-    eyebrow: SITE_COPY.pages.lab.eyebrow,
-    title: SITE_COPY.pages.lab.title,
-    lead: SITE_COPY.pages.lab.lead,
+    eyebrow: lab.eyebrow,
+    title: lab.title,
+    lead: lab.lead,
     items: LAB_CATALOG_IDS.map((id) => {
-      const copy = LAB_CATALOG_COPY[id];
+      const copy = catalog[id];
       const status = LAB_CATALOG_STATUS_BY_ID[id];
       return {
         id,
         title: copy.title,
         lead: copy.lead,
         status,
-        statusLabel: statusLabelFor(status),
+        statusLabel: status === "planning" ? lab.statusPlanning : lab.statusComingSoon,
       };
     }),
   };
 }
 
 /** `/lab` 的唯一数据入口：静态视图进 `'lab'` 缓存标签。 */
-export async function getLabHallViewCached(): Promise<LabHallViewDto> {
+export async function getLabHallViewCached(
+  lab: LabCopy = SITE_COPY.pages.lab,
+): Promise<LabHallViewDto> {
   "use cache";
   cacheTag(CACHE_TAGS.lab());
-  return buildLabHallView();
+  return buildLabHallView(lab);
 }

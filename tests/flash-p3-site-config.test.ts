@@ -222,6 +222,27 @@ describe("saveSiteCopyOverridesAction", () => {
     expect(await countSettings("site.copy_overrides")).toBe(1);
   });
 
+  it("展厅和按届查找可独立保存，旧窗口不会覆盖新设置，同一项冲突不落库", async () => {
+    const first = { "empty.salonThreads": "甲", "empty.salonNotes": "乙" };
+    const second = {
+      "empty.salonFolios": "丙",
+      "empty.salonFoliosFiltered": "丁",
+      "pages.events.activitiesByEdition": "目录",
+    };
+    expect((await saveSiteCopyOverridesAction(first, {})).ok).toBe(true);
+    expect(await saveSiteCopyOverridesAction(second, {})).toMatchObject({
+      ok: true,
+      data: { overrides: { ...first, ...second } },
+    });
+    expect(await saveSiteCopyOverridesAction({ "empty.salonThreads": "冲突" }, {})).toMatchObject({
+      ok: false,
+      error: { code: "version_conflict" },
+    });
+    expect(await readSiteSetting(client, "site.copy_overrides")).toEqual({ ...first, ...second });
+    expect((await saveSiteCopyOverridesAction({}, first)).ok).toBe(true);
+    expect(await readSiteSetting(client, "site.copy_overrides")).toEqual(second);
+  });
+
   it("普通成员 forbidden", async () => {
     mocks.sessionToken = memberToken;
     const result = await saveSiteCopyOverridesAction({
