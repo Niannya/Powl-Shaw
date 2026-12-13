@@ -260,6 +260,8 @@ export type CreateWorkCommentInput = z.input<typeof createWorkCommentInputSchema
 export const upsertEventInputSchema = z.object({
   status: z.enum(["prep", "writing", "review", "talk", "archived"]).optional(),
   acceptingSubmissions: z.boolean().optional(),
+  reviewOpen: z.boolean().optional(),
+  additionalRounds: z.array(z.string().trim().min(1).max(32)).optional(),
   tracks: z
     .array(
       z.object({
