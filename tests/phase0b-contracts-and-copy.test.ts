@@ -53,6 +53,7 @@ import {
   DEFAULT_PROLOGUE_AUDIO_ASSET_KEY,
   formatSiteCopy,
   getSiteCopyByKey,
+  INACTIVE_COPY_KEYS,
   resolveSiteCopy,
   SITE_COPY,
 } from "../apps/web/src/config/site-copy.ts";
@@ -73,6 +74,28 @@ afterAll(() => {
 });
 
 describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph pool", () => {
+  it("resolves independent gallery states and edition labels without altering the defaults", () => {
+    const overrides = {
+      "empty.salonFolios": "散叶为空",
+      "empty.salonFoliosFiltered": "换个条件",
+      "empty.salonNotes": "没有随笔",
+      "empty.salonThreads": "没有讨论",
+      "pages.events.activitiesByEdition": "届次目录",
+      "pages.salon.enterNotesAction": "看随笔",
+      "pages.salon.enterThreadsAction": "看讨论",
+    } as const;
+    const saved = resolveSiteCopy(overrides);
+    for (const key of Object.keys(overrides) as (keyof typeof overrides)[]) {
+      expect(INACTIVE_COPY_KEYS.has(key)).toBe(false);
+      expect(getSiteCopyByKey(saved, key)).toBe(overrides[key]);
+    }
+    const defaults = resolveSiteCopy({});
+    expect(defaults.empty.salonFolios).toBe("暂无动态");
+    expect(defaults.empty.salonThreads).toBe("暂无动态");
+    expect(defaults.pages.events.activitiesByEdition).toBe("按届查找");
+    expect(INACTIVE_COPY_KEYS.has("desk.curator.confirmRevealDanger")).toBe(true);
+  });
+
   it("keeps SITE_COPY leaf paths 1:1 identical with COPY_OVERRIDE_KEYS and covers all 6 namespaces", () => {
     const actualKeys = collectCopyLeafPaths(SITE_COPY as unknown as Record<string, unknown>);
     expect(actualKeys).toEqual([...COPY_OVERRIDE_KEYS]);
