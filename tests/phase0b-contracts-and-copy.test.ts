@@ -74,6 +74,19 @@ afterAll(() => {
 });
 
 describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph pool", () => {
+  it("round-trips all live overrides together without changing archived or default copy", () => {
+    const active = COPY_OVERRIDE_KEYS.filter((key) => !INACTIVE_COPY_KEYS.has(key));
+    const defaults = COPY_OVERRIDE_KEYS.map((key) => getSiteCopyByKey(SITE_COPY, key));
+    const overrides = Object.fromEntries(active.map((key) => [key, "测试 " + key]));
+    const saved = resolveSiteCopy(copyOverridesSchema.parse(overrides));
+    COPY_OVERRIDE_KEYS.forEach((key, index) => {
+      expect(getSiteCopyByKey(saved, key), key).toBe(
+        INACTIVE_COPY_KEYS.has(key) ? defaults[index] : overrides[key],
+      );
+      expect(getSiteCopyByKey(SITE_COPY, key), key).toBe(defaults[index]);
+    });
+  });
+
   it("resolves independent gallery states and edition labels without altering the defaults", () => {
     const overrides = {
       "empty.salonFolios": "散叶为空",
