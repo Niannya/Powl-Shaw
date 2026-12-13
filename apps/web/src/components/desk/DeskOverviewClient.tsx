@@ -189,7 +189,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             <h2 className="font-[family-name:var(--font-display-serif)] text-xl">
               {P2_UI_COPY.desk.worksHeading}
             </h2>
-            <div className="flex flex-wrap gap-3">
+            <div className="flex flex-wrap gap-5">
               <ArictiaButton href="/desk/works">{DESK_RENEWAL_COPY.myWorks}</ArictiaButton>
               <ArictiaButton href="/desk/editor" leadingGlyph="+">
                 {catalog.desk.navNewWork}
@@ -348,7 +348,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               href="/authors/me"
               className="ml-1 text-[var(--ink-primary)] underline underline-offset-[0.18em]"
             >
-              /authors/me
+              /authors/{actor.username}
             </Link>
             。 在创作台填写新笔名，也可以认领历史作品。资料维护可在
             <Link

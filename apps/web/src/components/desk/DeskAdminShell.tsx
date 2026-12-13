@@ -207,7 +207,7 @@ export function DeskAdminShell({
       {/* Mobile / Tablet Compact Horizontal Navigation (`< 1024px`) */}
       <nav
         aria-label="后台导航"
-        className="mb-4 flex gap-3 overflow-x-auto border-b border-[var(--border-hair)] lg:hidden"
+        className="mb-4 flex flex-wrap gap-x-3 border-b border-[var(--border-hair)] lg:hidden"
       >
         {visibleItems.map((item) => {
           const active = item.id === activeSection;

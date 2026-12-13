@@ -35,13 +35,6 @@ export interface ClaimsFormClientProps {
   readonly initialClaims: readonly OwnPenNameClaim[];
   readonly initialOwnPenNames: readonly OwnPenName[];
   readonly initialWorkTitlesById: Readonly<Record<string, string>>;
-  readonly initialBylinedWorks: readonly {
-    readonly id: string;
-    readonly title: string;
-    readonly penNames: string;
-    readonly isOwner: boolean;
-    readonly canEdit: boolean;
-  }[];
 }
 
 function claimStatusLabel(status: OwnPenNameClaim["status"]): string {
@@ -100,7 +93,6 @@ export function ClaimsFormClient({
   initialClaims,
   initialOwnPenNames,
   initialWorkTitlesById,
-  initialBylinedWorks,
 }: Readonly<ClaimsFormClientProps>) {
   const catalog = useSiteCopy();
 
@@ -504,60 +496,6 @@ export function ClaimsFormClient({
               </span>
             </p>
           </div>
-        </section>
-
-        <section
-          aria-labelledby="claims-bylined-heading"
-          className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)]"
-        >
-          <div className="mb-4 border-b border-[var(--border-hair)] pb-2.5">
-            <h2
-              id="claims-bylined-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
-            >
-              {P2_UI_COPY.desk.claimsBylinedHeading}
-            </h2>
-            <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
-              {P2_UI_COPY.desk.claimsBylinedHint}
-            </p>
-          </div>
-
-          {initialBylinedWorks.length === 0 ? (
-            <p className="m-0 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-3 py-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-              {P2_UI_COPY.desk.claimsBylinedEmpty}
-            </p>
-          ) : (
-            <ul className="m-0 grid list-none grid-cols-1 gap-2.5 p-0 sm:grid-cols-2">
-              {initialBylinedWorks.map((work) => (
-                <li
-                  key={work.id}
-                  className="flex min-h-[64px] flex-wrap items-center justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3"
-                >
-                  <div className="min-w-0">
-                    <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.45] text-[var(--ink-primary)]">
-                      《{work.title}》
-                    </p>
-                    <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      {work.penNames || P2_UI_COPY.desk.claimsBylinedPenFallback}
-                    </p>
-                  </div>
-                  {work.canEdit ? (
-                    <Link
-                      href={`/desk/editor/${work.id}${work.isOwner ? "?byline=1#studio-byline" : ""}`}
-                      className="ps-tap-44 inline-flex min-h-[44px] items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
-                    >
-                      {work.isOwner ? P2_UI_COPY.desk.claimsBylinedEditAction : "编辑作品"}
-                      <Icon name="arrow-up-right" size={12} />
-                    </Link>
-                  ) : (
-                    <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      {P2_UI_COPY.desk.claimsBylinedOwnerOnly}
-                    </span>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
         </section>
 
         <section

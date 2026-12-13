@@ -79,7 +79,7 @@ export default async function DeskBookshelfPage({
         username={actor.username}
         title={COPY.title}
         headerActions={
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-5">
             <ArictiaButton href="/reading">{COPY.emptyAction}</ArictiaButton>
             <ArictiaButton href="/powlshaw/current">{COPY.currentAction}</ArictiaButton>
           </div>
