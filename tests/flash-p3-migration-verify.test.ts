@@ -153,7 +153,6 @@ function buildManifest(): BundleManifest {
         judgeDisplayName: "匿名评议人",
         bodyMarkdown: "结构完整，语言准确，予以通过。",
         passVote: "pass",
-        isLongReview: 1,
         importDedupHash: "b".repeat(64),
         reviewerUserId: null,
         publishedDateLabel: "2020-08",

@@ -22,7 +22,6 @@ import type {
   BundleManifest,
   VerifyMigrationResult,
 } from "../../../tools/legacy-migration/src/types.ts";
-import { countWords } from "../../../tools/legacy-migration/src/text.ts";
 import { normalizeTitle } from "../../../tools/legacy-migration/src/catalog.ts";
 import {
   auditPii,
@@ -746,48 +745,6 @@ async function checkReviewInvariants(
   );
   if (dedupDuplicates > 0) violations.push(`duplicate_dedup_hash:${dedupDuplicates}`);
 
-  const topQuarterReviewIds = new Set<string>();
-  const reviewsByRound = new Map<string, (typeof reviews)[number][]>();
-  for (const review of reviews) {
-    const key = `${review.eventId}:${review.trackId}`;
-    const bucket = reviewsByRound.get(key) ?? [];
-    bucket.push(review);
-    reviewsByRound.set(key, bucket);
-    if (countWords(review.bodyMarkdown) >= 240) topQuarterReviewIds.add(review.id);
-  }
-  for (const bucket of reviewsByRound.values()) {
-    const ranked = [...bucket].sort(
-      (left, right) =>
-        countWords(right.bodyMarkdown) - countWords(left.bodyMarkdown) ||
-        left.id.localeCompare(right.id),
-    );
-    for (const review of ranked.slice(0, Math.ceil(bucket.length * 0.25))) {
-      topQuarterReviewIds.add(review.id);
-    }
-  }
-  let longMismatch = 0;
-  let manifestLongMismatch = 0;
-  for (const review of reviews) {
-    if (review.isLongReview !== (topQuarterReviewIds.has(review.id) ? 1 : 0)) {
-      manifestLongMismatch += 1;
-    }
-  }
-  for (let index = 0; index < reviews.length; index += 300) {
-    const slice = reviews.slice(index, index + 300);
-    const placeholders = slice.map(() => "?").join(", ");
-    const rows = await client.execute({
-      sql: `SELECT id, is_long_review FROM reviews WHERE id IN (${placeholders})`,
-      args: slice.map((row) => row.id),
-    });
-    for (const row of rows.rows) {
-      const expected = topQuarterReviewIds.has(String(row.id)) ? 1 : 0;
-      if (Number(row.is_long_review) !== expected) longMismatch += 1;
-    }
-  }
-  if (longMismatch > 0) violations.push(`is_long_review_mismatch:${longMismatch}`);
-  if (manifestLongMismatch > 0)
-    violations.push(`manifest_long_review_mismatch:${manifestLongMismatch}`);
-
   const imported = await countWhere(
     client,
     "SELECT COUNT(*) AS count FROM reviews WHERE import_dedup_hash IS NOT NULL",
@@ -798,7 +755,7 @@ async function checkReviewInvariants(
     ok: violations.length === 0,
     detail:
       violations.length === 0
-        ? `${imported} legacy reviews imported; reviewer_user_id NULL; judge links valid; long-review >=240/top-25% exact`
+        ? `${imported} legacy reviews imported; reviewer_user_id NULL; judge links valid`
         : violations.join(", "),
   };
 }

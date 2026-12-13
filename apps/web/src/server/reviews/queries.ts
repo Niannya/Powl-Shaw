@@ -96,7 +96,6 @@ export interface ReviewsIndexItem {
   readonly status: EventStatus;
   readonly workCount: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   readonly href: string;
 }
 
@@ -191,7 +190,6 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         status: editionRow.status,
         workCount: counts.workCount,
         reviewCount: counts.reviewCount,
-        longReviewCount: counts.longReviewCount,
         href: `/reviews/${editionRow.slug}`,
       };
     } else {
@@ -210,7 +208,6 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         status: row.status,
         workCount: counts.workCount,
         reviewCount: counts.reviewCount,
-        longReviewCount: counts.longReviewCount,
         href: `/reviews/${row.slug}`,
       };
     }
@@ -242,7 +239,6 @@ interface ReviewJoinRow {
   readonly body_markdown: string;
   readonly body_html: string;
   readonly pass_vote: ReviewPassVote | null;
-  readonly is_long_review: number;
   readonly created_at: string;
   readonly track_id: string;
   readonly track_slug: string;
@@ -279,7 +275,7 @@ async function loadReviewRows(
     sql: `SELECT r.id, r.event_id, es.advancement_status, (SELECT slug FROM events WHERE id=r.event_id) AS event_slug, r.judge_id,r.version,r.as_self,
                  CASE WHEN r.as_self=1 THEN r.reviewer_user_id END AS self_account,
                  COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name,
-                 r.body_markdown, r.body_html, r.pass_vote, r.is_long_review, r.created_at,
+                 r.body_markdown, r.body_html, r.pass_vote, r.created_at,
                  r.track_id, et.slug AS track_slug, r.submission_id,
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.visibility AS work_visibility,
@@ -416,7 +412,6 @@ function excerptFor(bodyMarkdown: string): string {
 function cellFor(row: ReviewJoinRow, excerpt: string): ReviewMatrixCellDto {
   return {
     reviewRef: row.id,
-    density: row.is_long_review === 1 ? "long" : "short",
     passVote: row.pass_vote,
     excerpt85: excerpt,
   };
@@ -934,7 +929,6 @@ function buildEntry(
     bodyHtml: row.body_html,
     excerpt60To85: excerptFor(row.body_markdown),
     netWordCount: countNetWords(row.body_markdown),
-    isLongReview: row.is_long_review === 1,
     canVerticalShort: Array.from(plain.replace(/\s+/g, " ").trim()).length <= 36,
     passVote: row.pass_vote,
     isEditableByViewer: viewer?.myEditableReviewRefs.includes(row.id) === true,

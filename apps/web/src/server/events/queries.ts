@@ -56,7 +56,6 @@ export async function getEventDto(client: LibsqlClient, slug: string): Promise<E
 export interface EventCounts {
   readonly workCount: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   readonly hasHistory?: boolean;
 }
 
@@ -82,7 +81,6 @@ export async function loadEventCountsById(
              GROUP BY es.event_id
           ), review_counts AS (
             SELECT r.event_id, COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
-            COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn' AND r.is_long_review=1) AS long_reviews,
             COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
               FROM reviews r
               JOIN scope s ON s.id = r.event_id
@@ -95,7 +93,7 @@ export async function loadEventCountsById(
              ))
              GROUP BY r.event_id
           )
-          SELECT s.id, w.works, r.reviews, r.long_reviews, r.history FROM scope s
+          SELECT s.id, w.works, r.reviews, r.history FROM scope s
             LEFT JOIN work_counts w ON w.event_id = s.id
             LEFT JOIN review_counts r ON r.event_id = s.id`,
     args: eventId === undefined ? [] : [eventId],
@@ -106,7 +104,6 @@ export async function loadEventCountsById(
       {
         workCount: Number(row["works"] ?? 0),
         reviewCount: Number(row["reviews"] ?? 0),
-        longReviewCount: Number(row["long_reviews"] ?? 0),
         ...(Number(row?.["history"] ?? 0) > 0 ? { hasHistory: true } : {}),
       },
     ]),
@@ -125,7 +122,7 @@ export async function loadEditionCounts(
   eventIds: readonly string[],
 ): Promise<EventCounts> {
   if (eventIds.length === 0) {
-    return { workCount: 0, reviewCount: 0, longReviewCount: 0 };
+    return { workCount: 0, reviewCount: 0 };
   }
   const placeholders = eventIds.map(() => "?").join(", ");
   const result = await client.execute({
@@ -145,7 +142,6 @@ export async function loadEditionCounts(
                AND (s.is_protected = 0 OR w.visibility = 'published')
           ), review_counts AS (
             SELECT COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
-            COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn' AND r.is_long_review=1) AS long_reviews,
             COUNT(*) FILTER (WHERE es.advancement_status='withdrawn') as history
               FROM reviews r
               JOIN scope s ON s.id = r.event_id
@@ -157,7 +153,7 @@ export async function loadEditionCounts(
                )
              ))
           )
-          SELECT w.works, r.reviews, r.long_reviews, r.history
+          SELECT w.works, r.reviews, r.history
             FROM work_counts w CROSS JOIN review_counts r`,
     args: [...eventIds],
   });
@@ -165,7 +161,6 @@ export async function loadEditionCounts(
   return {
     workCount: Number(row?.["works"] ?? 0),
     reviewCount: Number(row?.["reviews"] ?? 0),
-    longReviewCount: Number(row?.["long_reviews"] ?? 0),
     ...(Number(row?.["history"] ?? 0) > 0 ? { hasHistory: true } : {}),
   };
 }
@@ -178,7 +173,6 @@ export interface ReviewsIndexItem {
   readonly status: string;
   readonly workCount: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   readonly href: string;
 }
 
@@ -319,7 +313,6 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
       status: row.status,
       workCount: counts.workCount,
       reviewCount: counts.reviewCount,
-      longReviewCount: counts.longReviewCount,
       href: `/reviews/${row.slug}`,
     };
     if (row.status !== "archived") currentEvents.push(item);

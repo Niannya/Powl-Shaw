@@ -941,9 +941,9 @@ export async function runImportReviews(deps: ImportDeps): Promise<ImportPhaseRes
       (counters["reviews"] ??= emptyCounter()),
       `INSERT OR IGNORE INTO reviews
          (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-          reviewer_user_id, body_markdown, body_html, pass_vote, is_long_review,
+          reviewer_user_id, body_markdown, body_html, pass_vote,
           import_dedup_hash, version, updated_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 1, ?, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, 1, ?, ?)`,
       [
         review.id,
         review.eventId,
@@ -954,7 +954,6 @@ export async function runImportReviews(deps: ImportDeps): Promise<ImportPhaseRes
         review.bodyMarkdown,
         renderReviewBodyHtml(review.bodyMarkdown),
         review.passVote,
-        review.isLongReview,
         review.importDedupHash,
         createdAt,
         createdAt,

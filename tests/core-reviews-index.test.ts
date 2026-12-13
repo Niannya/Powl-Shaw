@@ -42,7 +42,6 @@ interface CatalogEventInput {
   readonly withReview?: boolean;
   readonly workVisibility?: "draft" | "pending_review" | "submitted_sealed" | "published";
   readonly authorRevealed?: boolean;
-  readonly isLongReview?: boolean;
   readonly trackSlug?: string;
 }
 
@@ -113,7 +112,6 @@ async function seedCatalogEvent(
     judgeDisplayName: `评者-${input.id}`,
     bodyMarkdown: `对 ${input.title} 的评议。`,
     bodyHtml: `<p>对 ${input.title} 的评议。</p>`,
-    isLongReview: input.isLongReview === true ? 1 : 0,
     createdAt: isoAt(input.createdIndex * 10_000 + 500),
   });
   return { eventId, submissionId, reviewId };
@@ -213,7 +211,6 @@ describe("getReviewsIndexView catalogue grouping", () => {
       createdIndex: 1,
       workId: "work-shared",
       reuseWork: true,
-      isLongReview: true,
     });
     await seedCatalogEvent(db, authorId, {
       id: "event-round-2-9",
@@ -254,7 +251,6 @@ describe("getReviewsIndexView catalogue grouping", () => {
     expect(view.mainEvents.map((item) => item.eventSlug)).not.toContain("legacy-9-friendship");
     expect(merged!.workCount).toBe(2);
     expect(merged!.reviewCount).toBe(3);
-    expect(merged!.longReviewCount).toBe(1);
     expect(merged!.editionNumber).toBe(9);
     expect(merged!.displayCode).toBe("第玖届");
     expect(findBySlug(view.specialEvents, "legacy-9-winter-2026")).toBeDefined();
@@ -384,7 +380,6 @@ describe("getReviewsIndexView catalogue grouping", () => {
     const merged = findBySlug(view.mainEvents, "legacy-7");
     expect(merged).toBeDefined();
     expect(merged!.reviewCount).toBe(1);
-    expect(merged!.longReviewCount).toBe(0);
   });
 
   it("lists a current zero-review round without granting review write permission", async () => {

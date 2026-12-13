@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   canRenderVerticalShortReview,
   CHAPTER_NOTE_PARAGRAPH_INDEX,
-  computeRoundTopQuartileWordThreshold,
   computeSaddleStitchSheets,
   countNetWords,
   decodeEmptyRoomHash,
@@ -11,7 +10,6 @@ import {
   exportEmptyRoomToJsonCanvas,
   extractReviewExcerpt,
   isChapterNoteAnchor,
-  isLongReviewWordCount,
   layoutVerticalCjkText,
   rebindTextAnchor,
   resolveVerticalCjkGlyph,
@@ -148,22 +146,6 @@ describe("rebindTextAnchor (07 R1)", () => {
 });
 
 describe("V6 review metrics & silk excerpt extraction (06 §3.1, 06 §4 R1)", () => {
-  it("flags reviews >= 240 words or in top 25% of a round (>= 4 reviews)", () => {
-    expect(isLongReviewWordCount(240)).toBe(true);
-    expect(isLongReviewWordCount(239)).toBe(false);
-    expect(isLongReviewWordCount(0)).toBe(false);
-
-    // Tiny round (< 4 reviews) does not promote short notes solely via quartile.
-    expect(computeRoundTopQuartileWordThreshold([30, 40, 50])).toBeNull();
-    expect(isLongReviewWordCount(50, [30, 40, 50])).toBe(false);
-
-    // 8-review round: top 25% is top 2 => threshold 180.
-    const round = [40, 75, 90, 110, 130, 150, 180, 210];
-    expect(computeRoundTopQuartileWordThreshold(round)).toBe(180);
-    expect(isLongReviewWordCount(180, round)).toBe(true);
-    expect(isLongReviewWordCount(150, round)).toBe(false);
-  });
-
   it("extracts 60–85 char excerpts at nearest sentence punctuation or falls back to 75 + ……", () => {
     const shortText = "这是一段少于八十五字的评语。";
     expect(extractReviewExcerpt(shortText)).toBe(shortText);

@@ -43,7 +43,6 @@ export interface ReviewWorkbookRecord {
   readonly judgeDisplayName: string;
   readonly publishedDateLabel: string;
   readonly passVote: ReviewPassVote | null;
-  readonly isLongReview: boolean;
   readonly version: number;
   readonly bodyMarkdown: string;
   readonly citations: readonly ReviewWorkbookCitation[];
@@ -198,7 +197,7 @@ export async function buildReviewWorkbook(
     options.mode === "editorial" ? EDITORIAL_SHEET_NAME : REVIEW_SHEET_NAME,
     { views: [{ state: "frozen", ySplit: 1 }] },
   );
-  const headers = ["评议编号", "作品", "赛道", "评议人", "日期", "投票", "长评", "正文", "附议"];
+  const headers = ["评议编号", "作品", "赛道", "评议人", "日期", "投票", "正文", "附议"];
   sheet.addRow(headers.map(escapeSpreadsheetCell));
   styleHeader(sheet.getRow(1));
   sheet.columns = [
@@ -207,7 +206,6 @@ export async function buildReviewWorkbook(
     { width: 14 },
     { width: 18 },
     { width: 14 },
-    { width: 8 },
     { width: 8 },
     { width: 80 },
     { width: 8 },
@@ -220,14 +218,13 @@ export async function buildReviewWorkbook(
       escapeSpreadsheetCell(record.judgeDisplayName),
       escapeSpreadsheetCell(record.publishedDateLabel),
       escapeSpreadsheetCell(passVoteLabel(record.passVote)),
-      record.isLongReview ? "1" : "0",
       escapeSpreadsheetCell(composeBodyCell(record)),
       String(record.secondsCount),
     ]);
-    row.getCell(8).alignment = { wrapText: true, vertical: "top" };
+    row.getCell(7).alignment = { wrapText: true, vertical: "top" };
     row.getCell(2).alignment = { wrapText: true, vertical: "top" };
   }
-  sheet.autoFilter = { from: "A1", to: "I1" };
+  sheet.autoFilter = { from: "A1", to: "H1" };
 
   if (options.mode === "editorial") {
     const meta = workbook.addWorksheet(META_SHEET_NAME);
@@ -288,7 +285,6 @@ const HEADER_ALIASES: Readonly<Record<string, string>> = {
   评委: "judgeDisplayName",
   日期: "publishedDateLabel",
   投票: "passVote",
-  长评: "isLongReview",
   正文: "body",
   评语: "body",
   附议: "secondsCount",
@@ -353,7 +349,6 @@ export async function parseReviewWorkbook(bytes: Uint8Array): Promise<ParsedRevi
       judgeDisplayName: values.get("judgeDisplayName") ?? "",
       publishedDateLabel: values.get("publishedDateLabel") ?? "",
       passVote: parsePassVote(values.get("passVote") ?? ""),
-      isLongReview: values.get("isLongReview") === "1",
       version: metaRow?.version ?? 1,
       bodyMarkdown: appendix.body,
       citations: appendix.citations,

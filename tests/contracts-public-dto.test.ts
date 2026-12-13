@@ -69,7 +69,6 @@ describe("V6 public DTO projectors & zero-leak guarantees", () => {
       body_markdown: "很好的结构",
       body_html: "<p>很好的结构</p>",
       pass_vote: "pass",
-      is_long_review: 1,
       import_dedup_hash: null,
       version: 1,
       deleted_at: null,
@@ -88,7 +87,6 @@ describe("V6 public DTO projectors & zero-leak guarantees", () => {
       judgeDisplayName: "夜航船",
       isBoundJudge: false,
       bodyHtml: "<p>很好的结构</p>",
-      isLongReview: true,
       passVote: "pass",
     });
     expect(JSON.stringify(dto)).not.toContain("secret-user-001");

@@ -172,7 +172,6 @@ export interface BundleReview {
   readonly judgeDisplayName: string;
   readonly bodyMarkdown: string;
   readonly passVote: "pass" | "fail" | "abstain" | null;
-  readonly isLongReview: 0 | 1;
   readonly importDedupHash: string;
   /** 历史评议一律保持 NULL：禁止把任何旧站账号绑定到评议行。 */
   readonly reviewerUserId: null;

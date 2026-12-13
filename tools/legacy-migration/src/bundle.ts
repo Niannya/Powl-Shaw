@@ -36,7 +36,6 @@ import { loadLegacyOverrides } from "./overrides.js";
 import { countPii, escapeHtml, redactPii, type PiiFinding } from "./pii.js";
 import { computeSourceRootHash, parseRoundCode, parseTrackHint, sortInventory } from "./scan.js";
 import type { SheetReviewEntry } from "./convert/xlsx.js";
-import { countWords } from "./text.js";
 import type {
   BundleAuthor,
   BundleComment,
@@ -1918,7 +1917,6 @@ export async function buildBundle(options: BuildBundleOptions): Promise<BundleBu
           (noiseLabel ? "历史评议" : reviewerLabel.length > 0 ? reviewerLabel : "历史评议"),
         bodyMarkdown: split.body,
         passVote: null,
-        isLongReview: countWords(split.body) >= 240 ? 1 : 0,
         importDedupHash,
         reviewerUserId: null,
         publishedDateLabel,
@@ -2010,7 +2008,6 @@ export async function buildBundle(options: BuildBundleOptions): Promise<BundleBu
         judgeDisplayName: displayAlias,
         bodyMarkdown: body,
         passVote: null,
-        isLongReview: countWords(body) >= 240 ? 1 : 0,
         importDedupHash: sha256Hex(
           `${pending.event.id}\u0000${pending.track.slug}\u0000${pending.work.id}\u0000free:${displayAlias}\u0000${body}`,
         ),
@@ -2041,28 +2038,7 @@ export async function buildBundle(options: BuildBundleOptions): Promise<BundleBu
   for (const [index, judge] of eventJudges.entries()) {
     eventJudges[index] = { ...judge, sortOrder: index + 1 };
   }
-  const topQuarterReviewIds = new Set<string>();
-  const reviewsByRound = new Map<string, BundleReview[]>();
-  for (const review of reviewRows) {
-    const key = `${review.eventId}:${review.trackId}`;
-    const bucket = reviewsByRound.get(key) ?? [];
-    bucket.push(review);
-    reviewsByRound.set(key, bucket);
-  }
-  for (const bucket of reviewsByRound.values()) {
-    const topCount = Math.ceil(bucket.length * 0.25);
-    const ranked = [...bucket].sort(
-      (left, right) =>
-        countWords(right.bodyMarkdown) - countWords(left.bodyMarkdown) ||
-        left.id.localeCompare(right.id),
-    );
-    for (const review of ranked.slice(0, topCount)) topQuarterReviewIds.add(review.id);
-  }
-  const reviews: BundleReview[] = reviewRows.map((review) => ({
-    ...review,
-    isLongReview:
-      countWords(review.bodyMarkdown) >= 240 || topQuarterReviewIds.has(review.id) ? 1 : 0,
-  }));
+  const reviews = reviewRows;
 
   // 5) 文学时钟。
   const literaryClock: LiteraryClockEntry[] = mineLiteraryClock(workTexts);
@@ -2222,32 +2198,6 @@ export async function buildBundle(options: BuildBundleOptions): Promise<BundleBu
         const judgeRow = eventJudges[index]!;
         const parentId = parentOfChild.get(judgeRow.eventId);
         if (parentId !== undefined) eventJudges[index] = { ...judgeRow, eventId: parentId };
-      }
-      // [option-a] 折叠把多轮评议并入同一 `event:track` 桶，长评四分位必须按折叠后的桶重算，
-      // 否则 verify 的 is_long_review 不变量会与 manifest 不一致。
-      const foldedTopQuarter = new Set<string>();
-      const foldedBuckets = new Map<string, BundleReview[]>();
-      for (const review of reviews) {
-        const key = `${review.eventId}:${review.trackId}`;
-        const bucket = foldedBuckets.get(key) ?? [];
-        bucket.push(review);
-        foldedBuckets.set(key, bucket);
-      }
-      for (const bucket of foldedBuckets.values()) {
-        const ranked = [...bucket].sort(
-          (left, right) =>
-            countWords(right.bodyMarkdown) - countWords(left.bodyMarkdown) ||
-            left.id.localeCompare(right.id),
-        );
-        for (const review of ranked.slice(0, Math.ceil(bucket.length * 0.25))) {
-          foldedTopQuarter.add(review.id);
-        }
-      }
-      for (let index = 0; index < reviews.length; index += 1) {
-        const review = reviews[index]!;
-        const isLongReview =
-          countWords(review.bodyMarkdown) >= 240 || foldedTopQuarter.has(review.id) ? 1 : 0;
-        if (review.isLongReview !== isLongReview) reviews[index] = { ...review, isLongReview };
       }
       for (let index = events.length - 1; index >= 0; index -= 1) {
         if (parentOfChild.has(events[index]!.id)) events.splice(index, 1);

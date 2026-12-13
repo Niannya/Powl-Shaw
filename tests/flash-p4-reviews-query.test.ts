@@ -137,7 +137,6 @@ async function fixture(): Promise<Fixture> {
     bodyMarkdown: "绑定评委的长评。",
     bodyHtml: "<p>绑定评委的长评。</p>",
     passVote: "pass",
-    isLongReview: 1,
   });
   const free = await seedReview(db, {
     id: "review-free",
@@ -196,7 +195,7 @@ async function fixture(): Promise<Fixture> {
 }
 
 describe("getReviewsIndexView", () => {
-  it("groups events and counts works, reviews and long reviews", async () => {
+  it("groups events and counts works and reviews", async () => {
     const f = await fixture();
     const view = await getReviewsIndexView(f.db);
     const items = [...view.mainEvents, ...view.specialEvents];
@@ -204,7 +203,7 @@ describe("getReviewsIndexView", () => {
     expect(item).toBeDefined();
     expect(item!.workCount).toBe(2); // D77 excludes the sealed work from public totals.
     expect(item!.reviewCount).toBe(4);
-    expect(item!.longReviewCount).toBe(1);
+    expect(item).not.toHaveProperty("longReviewCount");
     expect(item!.href).toBe("/reviews/review-event");
   });
 });
@@ -255,7 +254,7 @@ describe("getReviewEventView", () => {
     expect(folded!.workGroups[0]!.reviews.length).toBeGreaterThan(0);
     expect(folded!.matrixRows[0]!.cellsByReviewerKey).toBeDefined();
     for (const cell of Object.values(folded!.matrixRows[0]!.cellsByReviewerKey)) {
-      expect(cell.density).not.toBe("none");
+      expect(cell).not.toHaveProperty("density");
       expect(cell.excerpt85).not.toBe("");
     }
     const unfolded = await getReviewEventView(f.db, {

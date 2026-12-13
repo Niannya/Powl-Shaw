@@ -950,12 +950,12 @@ describe("bundle deduplication and review identity", () => {
     expect(result.manifest.reviews?.[0]?.trackId).toBe("legacy-4-scifi");
   });
 
-  it("marks the top quarter of each event-track review bucket as long", async () => {
+  it("preserves reviews of all lengths", async () => {
     const bodies = [
       "这是一条很短的评议。",
       "稍长一些的评议二。",
       "这是第三条评议，长度介于两者之间。",
-      "这是本场最长的一条评议正文，应当进入前四分之一并被标记为长评议。",
+      "这是本场最长的一条评议正文。",
     ];
     for (const index of bodies.keys()) {
       await put(
@@ -971,12 +971,8 @@ describe("bundle deduplication and review identity", () => {
       ),
     );
 
-    const result = await build("long-review-quarter");
+    const result = await build("review-lengths");
     expect(result.manifest.reviews).toHaveLength(4);
-    expect(result.manifest.reviews?.filter((review) => review.isLongReview === 1)).toHaveLength(1);
-    expect(
-      result.manifest.reviews?.find((review) => review.isLongReview === 1)?.bodyMarkdown,
-    ).toContain("最长");
   });
 
   it("uses each review sheet track before the source folder track", async () => {

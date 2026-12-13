@@ -34,7 +34,6 @@ export const reviews = sqliteTable(
     bodyMarkdown: text("body_markdown").notNull(),
     bodyHtml: text("body_html").notNull(),
     passVote: text("pass_vote", { enum: ["pass", "fail", "abstain"] }),
-    isLongReview: integer("is_long_review").notNull().default(0),
     importDedupHash: text("import_dedup_hash"),
     version: integer("version").notNull().default(1),
     deletedAt: text("deleted_at"),

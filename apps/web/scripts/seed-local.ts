@@ -1284,7 +1284,6 @@ export async function seedLocalDatabase(
       body_html:
         "<p>评审意见：结构完整，灯的意象贯通全篇。建议第二段收紧节奏，让封缄的动作更早出现。</p>",
       pass_vote: "pass",
-      is_long_review: 1,
       import_dedup_hash: null,
       version: 1,
       deleted_at: null,
@@ -1302,7 +1301,6 @@ export async function seedLocalDatabase(
       body_markdown: "自由署名：我读到的是一封没有寄出的信。它不需要被拆开。",
       body_html: "<p>自由署名：我读到的是一封没有寄出的信。它不需要被拆开。</p>",
       pass_vote: null,
-      is_long_review: 0,
       import_dedup_hash: null,
       version: 1,
       deleted_at: null,

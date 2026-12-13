@@ -513,7 +513,6 @@ export async function loadAuthorProfile(
   // Keep standalone reviews and keep unpublished work placeholders free of prose.
   const reviewRows = await client.execute({
     sql: `SELECT CASE WHEN r.as_self=1 THEN ? ELSE r.judge_display_name END AS judge_display_name,
-                 r.is_long_review AS is_long_review,
                  CASE WHEN r.submission_id IS NULL OR w.visibility = 'published'
                    THEN r.body_html ELSE '' END AS body_html,
                  r.created_at AS created_at,
@@ -552,7 +551,6 @@ export async function loadAuthorProfile(
       workSlug: publishedWorkSlug ? workSlug : null,
       judgeDisplayName: readString(record, "judge_display_name"),
       excerptText: excerptOf(readString(record, "body_html"), REVIEW_EXCERPT_MAX),
-      isLongReview: readNumber(record, "is_long_review") === 1,
       publishedYear: createdAt.slice(0, 4),
     });
   }

@@ -349,7 +349,7 @@ describe("getReviewEventView access predicates under full pagination", () => {
     const cells = Object.values(folded!.matrixRows[0]!.cellsByReviewerKey);
     expect(cells.length).toBeGreaterThan(0);
     for (const cell of cells) {
-      expect(cell.density).not.toBe("none");
+      expect(cell).not.toHaveProperty("density");
       expect(cell.excerpt85).not.toBe("");
     }
     expect(JSON.stringify(folded)).toContain("这段评议在截稿前也能阅读。");

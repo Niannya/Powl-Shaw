@@ -46,6 +46,7 @@ describe("db-migrate CLI", () => {
       "0004_retire_book_originals.sql",
       "0005_admin_rewrite.sql",
       "0006_track_history.sql",
+      "0007_remove_review_classification.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -67,6 +68,9 @@ describe("db-migrate CLI", () => {
         (name) => name !== "__powlshaw_migrations" && !name.startsWith("search_documents_fts_"),
       );
       expect(businessTables.length).toBe(51);
+      expect(
+        (await client.execute("PRAGMA table_info(reviews)")).rows.map((row) => row.name),
+      ).not.toContain("is_long_review");
       expect(names).toContain("search_documents_fts");
       expect(names).toContain("reviews");
       expect(names).toContain("salon_posts");
@@ -101,7 +105,11 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
     await client.execute(
       "INSERT INTO events(id,slug,title,status,category,created_at) VALUES ('e1','old-festival','春','writing','special_event','2025-01-02')",
     );
-    expect(await migrate(client)).toEqual(["0005_admin_rewrite.sql", "0006_track_history.sql"]);
+    expect(await migrate(client)).toEqual([
+      "0005_admin_rewrite.sql",
+      "0006_track_history.sql",
+      "0007_remove_review_classification.sql",
+    ]);
     expect(
       (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],
     ).toMatchObject({ slug: "old-address", visibility: "submitted_sealed", folio_listed: 0 });

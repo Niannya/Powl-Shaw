@@ -334,12 +334,12 @@ describe("Wave 2 Core hardening regressions", () => {
       await db.client.execute({
         sql: `INSERT INTO reviews
                 (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-                 reviewer_user_id, body_markdown, body_html, is_long_review, pass_vote,
+                 reviewer_user_id, body_markdown, body_html, pass_vote,
                  created_at, updated_at)
               VALUES ('rev-pub', 'ev-w2', 'tr-w2', 'sub-pub', NULL, '甲评', NULL,
-                      '评语正文超过二十字以保证正常展示效果。', '<p>评语正文</p>', 0, 'yes', ?, ?),
+                      '评语正文超过二十字以保证正常展示效果。', '<p>评语正文</p>', 'yes', ?, ?),
                      ('rev-wd', 'ev-w2', 'tr-w2', 'sub-wd', NULL, '乙评', NULL,
-                      '退赛稿的评语不应被引用。', '<p>退赛稿评语</p>', 0, NULL, ?, ?)`,
+                      '退赛稿的评语不应被引用。', '<p>退赛稿评语</p>', NULL, ?, ?)`,
         args: [P2_NOW, P2_NOW, P2_NOW, P2_NOW],
       });
       await db.client.execute({

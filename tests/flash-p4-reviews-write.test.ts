@@ -95,14 +95,13 @@ describe("upsertReview — free signature", () => {
     expect(result.excerpt.length).toBeGreaterThan(0);
     expect(result.cacheTags).toContain("reviews-index");
     const row = await f.db.execute({
-      sql: "SELECT judge_id, reviewer_user_id, judge_display_name, body_html, is_long_review FROM reviews WHERE id = ?",
+      sql: "SELECT judge_id, reviewer_user_id, judge_display_name, body_html FROM reviews WHERE id = ?",
       args: [result.reviewId],
     });
     expect(row.rows[0]?.judge_id).toBeNull();
     expect(row.rows[0]?.reviewer_user_id).toBe(f.actor);
     expect(row.rows[0]?.judge_display_name).toBe("自由署名人");
     expect(String(row.rows[0]?.body_html)).toContain("<p>");
-    expect(Number(row.rows[0]?.is_long_review)).toBe(0);
     // 01 §5.5 — the write path converges the search document in the same transaction.
     const doc = await f.db.execute({
       sql: "SELECT doc_type, related_work_id, visibility_scope FROM search_documents WHERE doc_type = 'review' AND entity_id = ?",
@@ -227,7 +226,7 @@ describe("upsertReview — free signature", () => {
     }
   });
 
-  it("promotes a 240-word review to long", async () => {
+  it("counts 240 words without classifying the review", async () => {
     const f = await setup();
     const result = await upsertReview(
       f.db,
@@ -236,10 +235,10 @@ describe("upsertReview — free signature", () => {
       NOW,
     );
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.isLongReview).toBe(true);
+    if (result.ok) expect(result.netWordCount).toBe(240);
   });
 
-  it("does not promote a short review in a small round", async () => {
+  it("counts shorter reviews in the same format", async () => {
     const f = await setup();
     const result = await upsertReview(
       f.db,
@@ -248,7 +247,7 @@ describe("upsertReview — free signature", () => {
       NOW,
     );
     expect(result.ok).toBe(true);
-    if (result.ok) expect(result.isLongReview).toBe(false);
+    if (result.ok) expect(result.netWordCount).toBe(120);
   });
 
   it("rejects a citation that belongs to another event and writes nothing", async () => {
@@ -616,7 +615,7 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
     expect(view).not.toBeNull();
     const cells = Object.values(view?.matrixRows[0]?.cellsByReviewerKey ?? {});
     expect(cells).toHaveLength(1);
-    expect(cells[0]?.density).toBe("short");
+    expect(cells[0]?.reviewRef).toBeTruthy();
     expect(
       (await f.db.execute("SELECT 1 FROM event_judges WHERE COALESCE(judge_persona_alias,'')<>''"))
         .rows,
@@ -642,7 +641,7 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
       now: NOW,
     });
     const cells = Object.values(view?.matrixRows[0]?.cellsByReviewerKey ?? {});
-    expect(cells[0]?.density).toBe("short");
+    expect(cells[0]?.reviewRef).toBeTruthy();
     expect(
       (await f.db.execute("SELECT 1 FROM event_judges WHERE COALESCE(judge_persona_alias,'')<>''"))
         .rows,
@@ -665,7 +664,7 @@ describe("r2 auth hardening — review write limits and judge sentinel", () => {
       now: NOW,
     });
     const cells = Object.values(view?.matrixRows[0]?.cellsByReviewerKey ?? {});
-    expect(cells[0]?.density).not.toBe("none");
+    expect(cells[0]?.reviewRef).toBeTruthy();
   });
 
   async function fillWindow(

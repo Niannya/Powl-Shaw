@@ -35,14 +35,14 @@ afterAll(async () => {
  * schema even though five SQL files were on disk.
  */
 describe("drizzle journal replay", () => {
-  it("applies all seven migrations from the journal", async () => {
+  it("applies all eight migrations from the journal", async () => {
     const url = await tempDatabaseUrl();
     const client = createLibsqlClient({ url });
     try {
       await drizzleMigrate(drizzle(client), { migrationsFolder });
 
       const applied = await client.execute("SELECT id FROM __drizzle_migrations ORDER BY id");
-      expect(applied.rows.length).toBe(7);
+      expect(applied.rows.length).toBe(8);
 
       const tables = await client.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",

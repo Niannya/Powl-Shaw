@@ -604,7 +604,7 @@ describe("P4 defensive invariants · reviews", () => {
     expect(serialized).not.toContain("已删除评议");
   });
 
-  it("marks exact 240 and the top quartile and provides a bounded excerpt", async () => {
+  it("provides a bounded excerpt regardless of review length", async () => {
     const f = await event();
     const work = await entry(f);
     for (const length of [96, 100, 110, 180]) {
@@ -621,10 +621,6 @@ describe("P4 defensive invariants · reviews", () => {
         ),
       );
     }
-    expect(
-      (await db.execute("SELECT is_long_review FROM reviews WHERE judge_display_name = '读者180'"))
-        .rows[0]?.["is_long_review"],
-    ).toBe(1);
     const actor = await seedUser(db);
     const absolute = await entry(f, { slug: "absolute-length" });
     ok(
@@ -635,10 +631,6 @@ describe("P4 defensive invariants · reviews", () => {
         NOW,
       ),
     );
-    expect(
-      (await db.execute("SELECT is_long_review FROM reviews WHERE judge_display_name = '读者240'"))
-        .rows[0]?.["is_long_review"],
-    ).toBe(1);
     const serialized = JSON.stringify(
       await getReviewEventView(db, { eventSlug: fixture.eventSlug, now: new Date(LATER) }),
     );
@@ -657,7 +649,6 @@ describe("P4 defensive invariants · reviews", () => {
       judgeDisplayName: fixture.xlsx.displayAlias,
       publishedDateLabel: "2027-01-10",
       passVote: "pass",
-      isLongReview: true,
       version: 2,
       bodyMarkdown: fixture.xlsx.body,
       citations: [fixture.xlsx.citation],

@@ -31,7 +31,6 @@ function record(overrides: Partial<ReviewWorkbookRecord> = {}): ReviewWorkbookRe
     judgeDisplayName: "评审甲",
     publishedDateLabel: "2026-01-01",
     passVote: "pass",
-    isLongReview: true,
     version: 3,
     bodyMarkdown: "正文第一段。",
     citations: [{ judgeDisplayName: "评审乙", workTitle: "海边", fragment: "引述片段" }],
@@ -58,7 +57,6 @@ describe("reader track", () => {
       workTitle: "海边",
       judgeDisplayName: "评审甲",
       passVote: "pass",
-      isLongReview: true,
       secondsCount: 120,
       bodyMarkdown: "正文第一段。",
     });

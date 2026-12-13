@@ -11,7 +11,6 @@ import {
   cacheTag,
   countNetWords,
   extractReviewExcerpt,
-  isLongReviewWordCount,
   type CacheTag,
   type CreateReviewPostscriptInput,
   type ToggleReviewSecondInput,
@@ -205,20 +204,6 @@ async function loadSubmissionForWork(
   };
 }
 
-async function roundWordCounts(
-  tx: Pick<LibsqlClient, "execute">,
-  eventId: string,
-  excludeReviewId: string | null,
-): Promise<number[]> {
-  const result = await tx.execute({
-    sql: `SELECT body_markdown FROM reviews
-           WHERE event_id = ? AND deleted_at IS NULL
-             AND (? IS NULL OR id <> ?)`,
-    args: [eventId, excludeReviewId, excludeReviewId],
-  });
-  return result.rows.map((row) => countNetWords(s(row["body_markdown"])));
-}
-
 async function loadBoundJudgeId(
   tx: Pick<LibsqlClient, "execute">,
   eventId: string,
@@ -287,7 +272,6 @@ export interface ReviewWriteSuccess {
   readonly ok: true;
   readonly reviewId: string;
   readonly version: number;
-  readonly isLongReview: boolean;
   readonly netWordCount: number;
   readonly excerpt: string;
   readonly cacheTags: readonly CacheTag[];
@@ -434,11 +418,6 @@ export async function upsertReview(
       });
     }
 
-    const roundCounts = await roundWordCounts(tx, event.id, existing?.id ?? null);
-    // The distribution includes the new version of this review, not its previous version.
-    const isLongReview = isLongReviewWordCount(netWordCount, [...roundCounts, netWordCount])
-      ? 1
-      : 0;
     const bodyHtml = renderReviewBodyHtml(input.bodyMarkdown);
     const excerpt = extractReviewExcerpt(extractVisibleText(input.bodyMarkdown, "count"));
 
@@ -450,14 +429,13 @@ export async function upsertReview(
         sql: `UPDATE reviews
                  SET edit_history_json=json_insert(edit_history_json,'$[#]',json_object(
                        'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
-                     last_editor_id=?,body_markdown = ?, body_html = ?, is_long_review = ?,
+                     last_editor_id=?,body_markdown = ?, body_html = ?,
                      version = ?, updated_at = ?
                WHERE id = ? AND version = ? AND deleted_at IS NULL`,
         args: [
           actorId,
           input.bodyMarkdown,
           bodyHtml,
-          isLongReview,
           version,
           nowIso,
           existing.id,
@@ -476,9 +454,9 @@ export async function upsertReview(
       await tx.execute({
         sql: `INSERT INTO reviews
                 (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-                 reviewer_user_id, as_self, body_markdown, body_html, pass_vote, is_long_review,
+                 reviewer_user_id, as_self, body_markdown, body_html, pass_vote,
                  import_dedup_hash, version, deleted_at, updated_at, created_at)
-              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, ?)`,
+              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, ?)`,
         args: [
           reviewId,
           event.id,
@@ -491,7 +469,6 @@ export async function upsertReview(
           input.bodyMarkdown,
           bodyHtml,
           input.passVote,
-          isLongReview,
           nowIso,
           nowIso,
         ],
@@ -558,7 +535,6 @@ export async function upsertReview(
       ok: true as const,
       reviewId,
       version,
-      isLongReview: isLongReview === 1,
       netWordCount,
       excerpt,
       cacheTags: merge.requested,

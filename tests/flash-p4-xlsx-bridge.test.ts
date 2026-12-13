@@ -28,7 +28,6 @@ function record(overrides: Partial<ReviewWorkbookRecord> = {}): ReviewWorkbookRe
     judgeDisplayName: "自由署名人",
     publishedDateLabel: "2026-12-01",
     passVote: "pass",
-    isLongReview: true,
     version: 3,
     bodyMarkdown: "第一段评议。\n\n第二段评议。",
     citations: [
@@ -141,6 +140,7 @@ describe("buildReviewWorkbook — reader track", () => {
     expect(sheetNames(bytes)).toEqual([REVIEW_SHEET_NAME]);
     expect(sheetNames(bytes)).not.toContain(META_SHEET_NAME);
     const strings = sharedStrings(bytes);
+    expect(strings).not.toContain("长评");
     expect(strings).toContain("评议编号");
     expect(strings).toContain("正文");
     expect(strings.some((value) => value.includes("第一段评议。"))).toBe(true);
@@ -155,6 +155,7 @@ describe("buildReviewWorkbook — reader track", () => {
       eventTitle: "P4",
     });
     const strings = sharedStrings(bytes);
+    expect(strings).not.toContain("长评");
     expect(strings).toContain("'=HYPERLINK(1)");
     expect(strings).not.toContain("=HYPERLINK(1)");
   });
@@ -169,6 +170,7 @@ describe("buildReviewWorkbook — editorial track", () => {
     });
     expect(sheetNames(bytes)).toEqual(["编辑台", META_SHEET_NAME]);
     const strings = sharedStrings(bytes);
+    expect(strings).not.toContain("长评");
     expect(strings).toContain("review_ref");
     expect(strings).toContain("version");
     expect(strings).toContain("review-p4-1");
@@ -189,7 +191,6 @@ describe("parseReviewWorkbook", () => {
     expect(first.workTitle).toBe("被评作品");
     expect(first.judgeDisplayName).toBe("自由署名人");
     expect(first.passVote).toBe("pass");
-    expect(first.isLongReview).toBe(true);
     expect(first.bodyMarkdown).toBe("第一段评议。\n\n第二段评议。");
     expect(first.citations[0]?.fragment).toBe("被引用的段落。");
     expect(first.postscripts[0]?.displayAlias).toBe("作者甲");

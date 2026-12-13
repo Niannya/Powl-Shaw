@@ -663,7 +663,6 @@ export async function createRenewalPreviewFixture(): Promise<RenewalPreviewFixtu
       bodyMarkdown: "可读样稿的第一组评议：叙述克制，结尾留白。",
       bodyHtml: "<p>可读样稿的第一组评议：叙述克制，结尾留白。</p>",
       passVote: "pass",
-      isLongReview: 1,
     });
     await seedReview(client, {
       eventId: sameEditionMain,

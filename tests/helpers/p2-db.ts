@@ -427,7 +427,6 @@ export interface SeedReviewInput {
   bodyMarkdown?: string;
   bodyHtml?: string;
   passVote?: string | null;
-  isLongReview?: 0 | 1;
   deletedAt?: string | null;
   createdAt?: string;
 }
@@ -437,9 +436,9 @@ export async function seedReview(client: LibsqlClient, input: SeedReviewInput): 
   await client.execute({
     sql: `INSERT INTO reviews
             (id, event_id, track_id, submission_id, judge_id, judge_display_name,
-             reviewer_user_id, body_markdown, body_html, pass_vote, is_long_review,
+             reviewer_user_id, body_markdown, body_html, pass_vote,
              import_dedup_hash, version, deleted_at, updated_at, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)`,
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, ?, ?, ?)`,
     args: [
       id,
       input.eventId,
@@ -451,7 +450,6 @@ export async function seedReview(client: LibsqlClient, input: SeedReviewInput): 
       input.bodyMarkdown ?? "评议",
       input.bodyHtml ?? "<p>评议</p>",
       input.passVote ?? null,
-      input.isLongReview ?? 0,
       input.deletedAt ?? null,
       input.createdAt ?? P2_NOW,
       input.createdAt ?? P2_NOW,
