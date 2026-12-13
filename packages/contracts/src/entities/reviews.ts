@@ -26,7 +26,6 @@ export interface ReviewRow {
   body_markdown: string;
   body_html: string;
   pass_vote: ReviewPassVote | null;
-  is_long_review: 0 | 1;
   import_dedup_hash: string | null;
   version: number;
   deleted_at: string | null;

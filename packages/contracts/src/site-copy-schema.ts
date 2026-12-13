@@ -362,7 +362,6 @@ export interface SiteCopyCatalog {
       readonly matrixDrawerTrigger: string;
       readonly matrixStatsTemplate: string;
       readonly filterAll: string;
-      readonly filterLongOnly: string;
       readonly filterCitedOrSeconded: string;
       readonly filterUnreviewedByMe: string;
       readonly votePass: string;
@@ -1021,7 +1020,6 @@ const SITE_COPY_KEY_SHAPE = {
       matrixDrawerTrigger: true,
       matrixStatsTemplate: true,
       filterAll: true,
-      filterLongOnly: true,
       filterCitedOrSeconded: true,
       filterUnreviewedByMe: true,
       votePass: true,

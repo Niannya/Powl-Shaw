@@ -34,7 +34,6 @@ export type ReviewDto =
       judgeDisplayName: string;
       isBoundJudge: boolean;
       bodyHtml: string;
-      isLongReview: boolean;
       passVote: ReviewPassVote | null;
     };
 
@@ -53,7 +52,6 @@ export function toReviewDto(
     judgeDisplayName: row.judge_display_name,
     isBoundJudge: row.judge_id !== null,
     bodyHtml: row.body_html,
-    isLongReview: row.is_long_review === 1,
     passVote: scope.kind === "work" && showPassTicket ? row.pass_vote : null,
   };
 }

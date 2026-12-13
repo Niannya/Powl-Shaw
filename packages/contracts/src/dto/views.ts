@@ -341,7 +341,6 @@ export interface AuthorProfileViewDto {
     readonly workSlug: string | null;
     readonly judgeDisplayName: string;
     readonly excerptText: string;
-    readonly isLongReview: boolean;
     readonly publishedYear: string;
   }[];
   readonly readingMarks: readonly {
@@ -735,7 +734,6 @@ export interface ReviewsIndexItemDto {
   readonly status: EventStatus;
   readonly workCount: number;
   readonly reviewCount: number;
-  readonly longReviewCount: number;
   readonly href: string;
 }
 export type ReviewsIndexItemDTO = ReviewsIndexItemDto;
@@ -751,7 +749,6 @@ export type ReviewsIndexViewDTO = ReviewsIndexViewDto;
 
 export interface ReviewMatrixCellDto {
   readonly reviewRef: string;
-  readonly density: "none" | "short" | "long";
   readonly passVote: ReviewPassVote | null;
   readonly excerpt85: string;
 }
@@ -801,7 +798,6 @@ export interface ReviewEntryViewDto {
   readonly bodyHtml: string;
   readonly excerpt60To85: string;
   readonly netWordCount: number;
-  readonly isLongReview: boolean;
   readonly canVerticalShort: boolean;
   readonly passVote: ReviewPassVote | null;
   readonly isEditableByViewer: boolean;
