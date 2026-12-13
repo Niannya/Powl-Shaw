@@ -708,7 +708,7 @@ h1[tabindex="-1"]:focus-visible {
   gap: 24px;
 }
 .ps-room-actions .ps-arictia-btn {
-  padding-inline: 12px;
+  padding-inline: clamp(6px, 2.5vw, 12px);
 }
 @media (min-width: 1024px) {
   .ps-room-actions {

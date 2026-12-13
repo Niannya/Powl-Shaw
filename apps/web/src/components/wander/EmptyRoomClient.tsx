@@ -1353,17 +1353,7 @@ export function EmptyRoomClient({
       </header>
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
-        <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-3 sm:gap-x-5 lg:contents">
-          <div className="mr-1 lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
-            <ArictiaButton
-              tone="zone"
-              className="ps-room-draw"
-              leadingGlyph="✥"
-              onClick={handleDraw}
-            >
-              {wanderCopy.drawAction}
-            </ArictiaButton>
-          </div>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-4 lg:contents">
           <div className="contents lg:col-start-1 lg:row-start-1 lg:flex lg:min-h-11 lg:flex-wrap lg:items-center lg:justify-between lg:gap-x-8 lg:gap-y-3 lg:[container-type:inline-size]">
             <div className="ps-room-actions inline-flex items-center">
               <ArictiaButton tone="ink" onClick={handleArrangeRoom}>
@@ -1373,7 +1363,7 @@ export function EmptyRoomClient({
                 {wanderCopy.shuffleRoomAction}
               </ArictiaButton>
             </div>
-            <div className="inline-flex items-center gap-1">
+            <div className="inline-flex items-center gap-1 max-lg:order-last max-sm:mx-auto">
               <button
                 type="button"
                 aria-label={wanderCopy.addNoteAction}
@@ -1427,6 +1417,16 @@ export function EmptyRoomClient({
               </button>
             </div>
           </div>
+          <div className="ml-auto mr-1 lg:z-10 lg:col-start-2 lg:row-start-1 lg:mr-1.5 lg:self-center lg:justify-self-end">
+            <ArictiaButton
+              tone="zone"
+              className="ps-room-draw"
+              leadingGlyph="✥"
+              onClick={handleDraw}
+            >
+              {wanderCopy.drawAction}
+            </ArictiaButton>
+          </div>
         </div>
 
         <section
@@ -1476,7 +1476,7 @@ export function EmptyRoomClient({
 
           {tray.length === 0 ? (
             <p className="m-0 border-t border-dashed border-[var(--border-hair)] py-3 font-[family-name:var(--font-ui)] text-[13px] leading-6 font-medium text-[var(--ink-secondary)] lg:mt-3 lg:py-5">
-              {p3.trayHint}
+              {wanderCopy.trayHint}
             </p>
           ) : (
             <ul
@@ -1795,14 +1795,14 @@ export function EmptyRoomClient({
             </span>
             <div className="flex items-center gap-2">
               <PaperButton variant="secondary" onClick={() => setNoteDialogOpen(false)}>
-                {p3.noteDialogCancel}
+                {wanderCopy.noteDialogCancel}
               </PaperButton>
               <PaperButton
                 variant="primary"
                 disabled={noteDraft.trim().length === 0}
                 onClick={handleConfirmAddNote}
               >
-                {p3.noteDialogSubmit}
+                {wanderCopy.noteDialogSubmit}
               </PaperButton>
             </div>
           </div>

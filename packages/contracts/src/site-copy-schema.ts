@@ -150,6 +150,9 @@ export interface SiteCopyCatalog {
       readonly title: string;
       readonly lead: string;
       readonly drawAction: string;
+      readonly trayHint: string;
+      readonly noteDialogSubmit: string;
+      readonly noteDialogCancel: string;
       readonly drawPoolAll: string;
       readonly drawPoolWorks: string;
       readonly drawPoolReviews: string;
@@ -821,6 +824,9 @@ const SITE_COPY_KEY_SHAPE = {
       title: true,
       lead: true,
       drawAction: true,
+      trayHint: true,
+      noteDialogSubmit: true,
+      noteDialogCancel: true,
       drawPoolAll: true,
       drawPoolWorks: true,
       drawPoolReviews: true,
