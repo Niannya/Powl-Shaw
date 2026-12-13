@@ -83,7 +83,12 @@ export const emptyRoomQuoteRefBlockSchema = z
     ...baseBlockFields,
     kind: z.literal("quote_ref"),
     sourceKind: z.enum(EMPTY_ROOM_QUOTE_SOURCE_KINDS).optional(),
-    workSlug: publicSlugSchema,
+    // Published works use Unicode title slugs. Keep chapter references on their existing format.
+    workSlug: z
+      .string()
+      .max(80)
+      .regex(/^[\p{L}\p{N}][\p{L}\p{N}-]*$/u)
+      .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links"),
     chapterSlug: publicSlugSchema.optional(),
     refId: z
       .string()
