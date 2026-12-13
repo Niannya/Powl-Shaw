@@ -240,6 +240,19 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
     expect(decoded).toEqual({ ok: true, state: sampleState });
   });
 
+  it("preserves Chinese work slugs in shared rooms and Canvas exports", () => {
+    const state: EmptyRoomState = {
+      ...sampleState,
+      blocks: sampleState.blocks.map((block) =>
+        block.kind === "quote_ref" ? { ...block, workSlug: "海上的小船-7e75f187" } : block,
+      ),
+    };
+    const encoded = encodeEmptyRoomHash(state);
+    expect(encoded.ok).toBe(true);
+    if (encoded.ok) expect(decodeEmptyRoomHash(encoded.hash)).toEqual({ ok: true, state });
+    expect(serializeEmptyRoomJsonCanvas(state)).not.toBeNull();
+  });
+
   it("rejects ULID work slugs, control characters, dangling links, and oversized hashes", () => {
     const withUlid: EmptyRoomState = {
       ...sampleState,
