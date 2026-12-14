@@ -100,10 +100,10 @@ export interface ReviewSecondRow {
   created_at: string;
 }
 
-/** askbox_mutes — strictly internal, composite key (author_id, muted_user_id). */
+/** askbox_mutes — strictly internal, legacy pen or account and muted user. */
 export interface AskboxMuteRow {
   owner_user_id?: string | null;
-  author_id: string;
+  author_id: string | null;
   muted_user_id: string;
   created_at: string;
 }
