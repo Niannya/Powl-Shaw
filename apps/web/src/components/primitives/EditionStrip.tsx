@@ -110,9 +110,11 @@ export function EditionStrip({
                 <span
                   lang={mode === "edition" ? "en" : "zh-CN"}
                   className={
-                    mode !== "edition"
-                      ? "font-[family-name:var(--font-display-serif)] text-[15px] [overflow-wrap:anywhere]"
-                      : "font-[family-name:var(--font-en)] text-[16px] tabular-nums"
+                    mode === "round" && Array.from(item.label).length === 2
+                      ? "font-[family-name:var(--font-display-serif)] text-[1.06rem] font-normal tracking-[-0.02em] scale-x-[0.95] translate-y-[0.1em]"
+                      : mode !== "edition"
+                        ? "font-[family-name:var(--font-display-serif)] text-[15px] [overflow-wrap:anywhere]"
+                        : "font-[family-name:var(--font-en)] text-[16px] tabular-nums"
                   }
                 >
                   {item.label}

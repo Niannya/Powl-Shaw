@@ -378,7 +378,7 @@ export function EventVolumeClient({
           {/* Volume Masthead */}
           <header
             className={`relative z-[2] border-b border-[var(--border-hair)] pb-6 ${
-              isCurrentPeriod ? "pr-[7.25rem] sm:pr-[9rem] lg:pr-[10.5rem]" : ""
+              isCurrentPeriod ? "pr-12 sm:pr-[9rem] lg:pr-[10.5rem]" : ""
             }`.trim()}
           >
             <div className="mb-2 flex flex-wrap items-center gap-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
@@ -396,7 +396,7 @@ export function EventVolumeClient({
             <h1
               id="event-volume-heading"
               tabIndex={-1}
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.6rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.03em] text-[var(--ink-primary)] [overflow-wrap:anywhere] outline-none"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.375rem,6vw,1.6rem)] sm:text-[clamp(1.6rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.03em] text-[var(--ink-primary)] [overflow-wrap:anywhere] outline-none"
             >
               {titleSplit > 0 ? (
                 <>

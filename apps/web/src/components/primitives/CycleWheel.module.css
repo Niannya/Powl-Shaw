@@ -44,3 +44,22 @@
 [aria-current="page"] .year {
   color: var(--accent-vermilion-ink);
 }
+
+/* Keep the label in the same column as longer names. For a pair, the
+   visible ink occupies about 1.8 em. Offset the display face's high baseline
+   independently of the link so the rule and hit area stay fixed. */
+.text[data-pair] {
+  --ceiling: 2rem;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  transform-origin: left center;
+  transform: translateY(0.11em) scaleX(0.92);
+}
+
+[aria-current="page"] .text[data-pair] {
+  --ceiling: 4.875rem;
+}
+
+.text[data-pair="决赛"] {
+  letter-spacing: -0.04em;
+}

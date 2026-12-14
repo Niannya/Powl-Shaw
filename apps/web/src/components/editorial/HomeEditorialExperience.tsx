@@ -101,7 +101,7 @@ export function HomeEditorialExperience({
       : cover.kind === "special_event"
         ? homeCopy.specialEventEyebrow
         : homeCopy.mainEventEyebrow;
-  const coverNumeral = "10";
+  const coverNumeral = cover.kind === "main_event" ? cover.numeral : "10";
   const coverTitle = homeCopy.offseasonTitle;
   const directoryHref = cover.kind === "special_event" ? navigation.special : navigation.main;
   const reviewsHref = cover.eventSlug
@@ -174,7 +174,7 @@ export function HomeEditorialExperience({
           <div className="max-w-[68%] sm:max-w-[56%] lg:max-w-[52%]">
             {/* Editable Current Activity / Issue Eyebrow */}
             <p className="m-0 mb-2 flex flex-wrap items-center gap-2 font-[family-name:var(--font-body-serif)] text-[1.06rem] font-normal tracking-[0.12em] text-[var(--accent-vermilion-ink)] sm:text-[1.15rem]">
-              <span>{coverEyebrow}</span>
+              <span className="text-balance">{coverEyebrow}</span>
             </p>
 
             {/* Giant Edition Numeral (`Georgia / Newsreader 400`, cap 9rem, conditional `>= 1024px` `<ViewTransition>`) */}

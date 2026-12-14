@@ -265,13 +265,14 @@ export function CycleWheel({
             mode === "edition" ? "edition" : "season",
           );
 
-          const labelInner = isCurrent ? (
+          const units = Array.from(slot.item.label).length;
+          const fitName = isCurrent || (mode === "season" && units > 1);
+          const labelInner = fitName ? (
             <span lang="zh-CN" className={styles.name} data-wheel-name="">
               <span
                 className={styles.text}
-                style={
-                  { "--units": Math.max(1, Array.from(slot.item.label).length) } as CSSProperties
-                }
+                data-pair={mode === "round" && units === 2 ? slot.item.label : undefined}
+                style={{ "--units": Math.max(1, units) } as CSSProperties}
               >
                 {slot.item.label}
               </span>
@@ -340,7 +341,7 @@ export function CycleWheel({
                       },
                     }
                   : {})}
-                className={`group relative inline-flex items-center justify-start border-l-[2.5px] py-0.5 pr-2 pl-4 no-underline transition-opacity duration-[140ms] hover:opacity-100 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${isCurrent ? "w-full" : ""} ${
+                className={`group relative inline-flex items-center justify-start border-l-[2.5px] py-0.5 pr-2 pl-4 no-underline transition-opacity duration-[140ms] hover:opacity-100 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${fitName ? "w-full" : ""} ${
                   isFocus
                     ? "border-l-[var(--accent-vermilion)]"
                     : "border-l-transparent hover:border-l-[var(--border-control)]"
