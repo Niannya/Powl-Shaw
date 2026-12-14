@@ -41,8 +41,7 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
+import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { formatSiteCopy, P3_UI_COPY } from "@/config/site-copy";
 import {
   exportEmptyRoomPostcardPngDataUrl,
@@ -1457,22 +1456,7 @@ export function EmptyRoomClient({
       data-zone="wander"
       className={`flex flex-col gap-4 ${primaryBlock ? "pb-[min(44dvh,17rem)]" : "pb-20"} lg:pb-6`}
     >
-      <RouteHeadingFocus targetId="wander-page-heading" />
-
-      <BreadcrumbBar items={[{ label: "首页", href: "/home" }, { label: wanderCopy.title }]} />
-
-      <header className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-4">
-        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
-          {wanderCopy.eyebrow}
-        </p>
-        <h1
-          id="wander-page-heading"
-          tabIndex={-1}
-          className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,2.6vw,2.15rem)] leading-[1.25] font-normal tracking-[0.04em] text-[var(--ink-primary)] outline-none"
-        >
-          {wanderCopy.title}
-        </h1>
-      </header>
+      <RoomHeading id="wander-page-heading" title={wanderCopy.title} eyebrow={wanderCopy.eyebrow} />
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-x-8 gap-y-4 lg:grid-cols-[minmax(0,1fr)_18rem]">
         <div className="flex flex-wrap items-center gap-x-5 gap-y-4 lg:contents">

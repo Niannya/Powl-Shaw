@@ -1,200 +1,56 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
-/**
- * Refactoring UI Workflow B Constraint Brief (`06 §3.2`, `03 §3.2`, `D55`, `D74`):
- * - Primary content: Public answered Q&A stationery stream (`问 / 答` separated by dashed hairlines inside `max-w-[560px]` measure).
- * - Secondary content: Member-only compose form (`<= 1000` chars, real-name pen name OR anonymous toggle, optional target work for `event_talk` with `targetAuthorSlug = null`), owner manage-drawer trigger.
- * - Tertiary content: Rate-limit caption, paused-receiving notice, quiet empty state (`refactoring-ui §8.4`).
- * - Tokens: `--bg-sheet`, `--bg-whisper`, `--border-hair`, `--border-control`, `--accent-vermilion-ink`, `--ink-primary/secondary/muted`.
- */
-
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
+import type { AskboxItemDto, PublicAccountBadgeDto } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
-import type { PublicAccountBadgeDto } from "@powlshaw/contracts";
-import { ASKBOX_MAX_QUESTION_LENGTH, type AskboxItemDto } from "@powlshaw/contracts";
-import {
-  loadViewerAskboxContextAction,
-  submitAskboxQuestionAction,
-  type ViewerAskboxContextDto,
-} from "@/app/(editorial)/_actions/askbox";
-import {
-  ArictiaButton,
-  EmptyState,
-  HairlineSelect,
-  HairlineTextarea,
-  Icon,
-  StatusNotice,
-} from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
-import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
-import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
+import { EmptyState, Icon } from "@/components/primitives";
+import { P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
+import { useSiteCopy } from "@/lib/ui/site-copy-context";
 
-export interface WashiAskboxWorkOption {
-  readonly slug: string;
-  readonly title: string;
-}
-
-export interface WashiAskboxProps {
-  readonly scopeType: "author_room" | "event_talk";
-  readonly targetAuthorSlug?: string | null;
-  readonly targetAuthorDisplayName?: string | null;
-  readonly targetEventSlug?: string | null;
-  readonly targetEventTitle?: string | null;
-  readonly workOptions?: readonly WashiAskboxWorkOption[];
-  readonly askboxEnabled?: boolean;
-  readonly askboxAllowAnonymous?: boolean;
+type WashiAskboxProps = {
   readonly publicItems: readonly (AskboxItemDto & {
     readonly publicProfile?: PublicAccountBadgeDto;
     readonly answeredAt?: string | null;
   })[];
-  readonly initialComposeOpen?: boolean;
-  /** Optional owner trigger to open the Tier-B Askbox Management Drawer. */
-  readonly onOpenManageDrawer?: (() => void) | undefined;
   readonly id?: string;
-  readonly className?: string;
-}
+} & (
+  | {
+      readonly scopeType: "author_room";
+      readonly targetAuthorSlug: string;
+      readonly targetAuthorDisplayName: string;
+      readonly askboxEnabled: boolean;
+      readonly isOwner: boolean;
+    }
+  | {
+      readonly scopeType: "event_talk";
+      readonly targetEventSlug: string;
+      readonly targetEventTitle: string;
+    }
+);
 
-function subscribeAuthCookie(onChange: () => void) {
-  if (typeof window === "undefined") return () => {};
-  window.addEventListener("focus", onChange);
-  window.addEventListener("ps-auth-change", onChange);
-  return () => {
-    window.removeEventListener("focus", onChange);
-    window.removeEventListener("ps-auth-change", onChange);
-  };
-}
-
-function getLoggedInCookieSnapshot(): boolean {
-  if (typeof document === "undefined") return false;
-  return /(?:^|;\s*)ps_logged_in=1(?:;|$)/.test(document.cookie);
-}
-
-/**
- * Shared Washi Stationery Askbox (`06 §3.2`, `03 §3.2`):
- * - Strictly constrained to `max-w-[560px]` stationery letter measure.
- * - Strictly zero private fetch for anonymous visitors (reads `ps_logged_in=1` cookie via `useSyncExternalStore`).
- * - Enforces `D55` (`event_talk` + `targetWorkSlug` always sends `targetAuthorSlug = null`).
- */
-export function WashiAskbox({
-  scopeType,
-  targetAuthorSlug = null,
-  targetAuthorDisplayName = null,
-  targetEventSlug = null,
-  targetEventTitle = null,
-  workOptions = [],
-  askboxEnabled = true,
-  askboxAllowAnonymous = true,
-  publicItems,
-  initialComposeOpen = false,
-  onOpenManageDrawer,
-  id,
-  className = "",
-}: Readonly<WashiAskboxProps>) {
+/** The existing profile and event stationery previews link to the full mailbox. */
+export function WashiAskbox(props: WashiAskboxProps) {
+  const { id, publicItems, scopeType } = props;
   const catalog = useSiteCopy();
-
   const reviewCopy = catalog.pages.reviews;
   const askCopy = P4_UI_COPY.askbox;
   const p2Copy = P2_UI_COPY.authorProfile;
-
-  const isLoggedIn = useSyncExternalStore(
-    subscribeAuthCookie,
-    getLoggedInCookieSnapshot,
-    () => false,
-  );
-
-  const [viewerCtx, setViewerCtx] = useState<ViewerAskboxContextDto | null>(null);
-  const [composeOpen, setComposeOpen] = useState(initialComposeOpen);
-  const [questionText, setQuestionText] = useState("");
-  const [isAnonymous, setIsAnonymous] = useState(askboxAllowAnonymous);
-  const [senderAuthorSlug, setSenderAuthorSlug] = useState<string>("");
-  const [selectedWorkSlug, setSelectedWorkSlug] = useState<string>("");
-  const [submitting, setSubmitting] = useState(false);
-  const [notice, setNotice] = useState<{ variant: "success" | "error"; text: string } | null>(null);
-  const { cooldownSeconds, startCooldown } = useRetryCooldown();
-
-  useEffect(() => {
-    if (!isLoggedIn) {
-      return;
-    }
-    let active = true;
-    void loadViewerAskboxContextAction().then((res) => {
-      if (!active || !res.ok) return;
-      setViewerCtx(res.data);
-      const firstSlug = res.data.ownAuthors[0]?.slug ?? "";
-      setSenderAuthorSlug((prev) => prev || firstSlug);
-    });
-    return () => {
-      active = false;
-    };
-  }, [isLoggedIn]);
-
-  const effectiveViewerCtx = isLoggedIn ? viewerCtx : null;
-
-  const effectiveAnonymous = askboxAllowAnonymous ? isAnonymous : false;
-  const charCount = questionText.length;
-  const heading =
-    scopeType === "event_talk"
-      ? targetEventTitle
-        ? `${targetEventTitle} · ${reviewCopy.askboxTitle}`
-        : askCopy.eventTalkHeading
-      : targetAuthorDisplayName
-        ? `${targetAuthorDisplayName} · ${reviewCopy.askboxTitle}`
-        : askCopy.authorRoomHeading;
-
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (submitting || cooldownSeconds > 0) return;
-    const trimmed = questionText.trim();
-    if (trimmed.length === 0 || trimmed.length > ASKBOX_MAX_QUESTION_LENGTH) {
-      setNotice({ variant: "error", text: catalog.pages.reviews.askboxQuestionPlaceholder });
-      return;
-    }
-
-    setSubmitting(true);
-    setNotice(null);
-    try {
-      const res = await submitAskboxQuestionAction({
-        scopeType,
-        targetEventSlug: scopeType === "event_talk" ? targetEventSlug : null,
-        // D55: `event_talk` targeting a work strictly sends `targetAuthorSlug = null`
-        targetAuthorSlug: scopeType === "author_room" ? targetAuthorSlug : null,
-        targetWorkSlug: scopeType === "event_talk" && selectedWorkSlug ? selectedWorkSlug : null,
-        senderAuthorSlug:
-          !effectiveAnonymous && senderAuthorSlug.length > 0 ? senderAuthorSlug : null,
-        isAnonymous: effectiveAnonymous,
-        questionText: trimmed,
-      });
-
-      if (!res.ok) {
-        if (res.error.code === "rate_limited") {
-          startCooldown(res.error.retryAfterSeconds ?? 60);
-          setNotice({
-            variant: "error",
-            text: formatRetryAfterMessage(res.error.retryAfterSeconds),
-          });
-        } else {
-          setNotice({ variant: "error", text: res.error.message });
-        }
-        return;
-      }
-
-      setQuestionText("");
-      setNotice({ variant: "success", text: askCopy.submitSuccessNotice });
-    } catch {
-      setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
-    } finally {
-      setSubmitting(false);
-    }
-  };
+  const isEvent = scopeType === "event_talk";
+  const title = isEvent ? props.targetEventTitle : props.targetAuthorDisplayName;
+  const heading = title
+    ? `${title} · ${reviewCopy.askboxTitle}`
+    : isEvent ? askCopy.eventTalkHeading : askCopy.authorRoomHeading;
+  const href = isEvent
+    ? boxHref({ event: props.targetEventSlug })
+    : boxHref({ profile: props.targetAuthorSlug });
 
   return (
     <section
       id={id}
       aria-label={heading}
       data-component="washi-askbox"
-      className={`mx-auto w-full max-w-[560px] ${className}`.trim()}
+      className="mx-auto w-full max-w-[560px]"
     >
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-3">
         <div className="flex flex-col gap-0.5">
@@ -202,39 +58,34 @@ export function WashiAskbox({
             {askCopy.sectionEyebrow}
           </span>
           <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] font-normal text-[var(--ink-primary)]">
-            {heading}
+            {isEvent ? heading : (
+              <Link
+                href={href}
+                className="ps-tap-44 inline-flex items-center text-inherit no-underline underline-offset-[0.2em] hover:underline"
+              >
+                {heading}
+              </Link>
+            )}
           </h2>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {onOpenManageDrawer ? (
-            <button
-              type="button"
-              onClick={onOpenManageDrawer}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)]"
+          {!isEvent && props.isOwner ? (
+            <Link
+              href={boxHref({ tab: "received" })}
+              className="inline-flex min-h-[44px] items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--accent-vermilion)]"
             >
               <Icon name="inbox" size={13} />
-              <span>{askCopy.manageDrawerTrigger}</span>
-            </button>
-          ) : null}
-
-          {askboxEnabled ? (
-            <button
-              type="button"
-              aria-expanded={composeOpen}
-              onClick={() => {
-                setComposeOpen((prev) => !prev);
-                setNotice(null);
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] underline-offset-[0.2em] hover:underline"
+              <span>{askCopy.manageAction}</span>
+            </Link>
+          ) : isEvent || props.askboxEnabled ? (
+            <Link
+              href={href}
+              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline underline-offset-[0.2em] hover:underline"
             >
               <Icon name="feather" size={13} />
-              <span>
-                {composeOpen
-                  ? P4_UI_COPY.reviews.composerCloseAction
-                  : catalog.pages.authorProfile.askboxComposeLink}
-              </span>
-            </button>
+              <span>{catalog.pages.authorProfile.askboxComposeLink}</span>
+            </Link>
           ) : (
             <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
               {reviewCopy.askboxClosedNotice}
@@ -242,122 +93,6 @@ export function WashiAskbox({
           )}
         </div>
       </div>
-
-      {/* Member-Only Stationery Compose Area */}
-      {composeOpen && askboxEnabled ? (
-        <div className="mb-8 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-whisper)] p-5">
-          {!isLoggedIn ? (
-            <div className="flex flex-col gap-3">
-              <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.8] text-[var(--ink-secondary)]">
-                {askCopy.loginRequiredHint}
-              </p>
-              <div className="flex items-center justify-between gap-3">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {reviewCopy.askboxLimitHint}
-                </span>
-                <Link
-                  href="/login"
-                  className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:underline"
-                >
-                  {askCopy.loginLinkLabel}
-                </Link>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-              {scopeType === "event_talk" && workOptions.length > 0 ? (
-                <HairlineSelect
-                  label={askCopy.targetWorkLabel}
-                  value={selectedWorkSlug}
-                  onChange={(e) => setSelectedWorkSlug(e.target.value)}
-                >
-                  <option value="">{askCopy.targetEventWholeOption}</option>
-                  {workOptions.map((work) => (
-                    <option key={work.slug} value={work.slug}>
-                      《{work.title}》
-                    </option>
-                  ))}
-                </HairlineSelect>
-              ) : null}
-
-              <div className="flex flex-wrap items-center gap-4">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {askCopy.senderIdentityLabel}
-                </span>
-                <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
-                  <input
-                    type="radio"
-                    name={`askbox-anon-${id ?? scopeType}`}
-                    checked={!effectiveAnonymous}
-                    onChange={() => setIsAnonymous(false)}
-                    className="accent-[var(--accent-vermilion)]"
-                  />
-                  <span>{reviewCopy.askboxRealNameOption}</span>
-                </label>
-                {askboxAllowAnonymous ? (
-                  <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
-                    <input
-                      type="radio"
-                      name={`askbox-anon-${id ?? scopeType}`}
-                      checked={effectiveAnonymous}
-                      onChange={() => setIsAnonymous(true)}
-                      className="accent-[var(--accent-vermilion)]"
-                    />
-                    <span>{reviewCopy.askboxAnonymousOption}</span>
-                  </label>
-                ) : null}
-              </div>
-
-              {!effectiveAnonymous && (effectiveViewerCtx?.ownAuthors.length ?? 0) > 0 ? (
-                <HairlineSelect
-                  label={askCopy.senderPenNameLabel}
-                  value={senderAuthorSlug}
-                  onChange={(e) => setSenderAuthorSlug(e.target.value)}
-                >
-                  {effectiveViewerCtx?.ownAuthors.map((author) => (
-                    <option key={author.slug} value={author.slug}>
-                      {author.displayName}
-                    </option>
-                  ))}
-                </HairlineSelect>
-              ) : null}
-
-              <HairlineTextarea
-                label={reviewCopy.askboxTitle}
-                required
-                rows={4}
-                maxLength={ASKBOX_MAX_QUESTION_LENGTH}
-                value={questionText}
-                onChange={(e) => setQuestionText(e.target.value)}
-                placeholder={reviewCopy.askboxQuestionPlaceholder}
-                hint={`${reviewCopy.askboxLimitHint} · ${formatSiteCopy(askCopy.charCountTemplate, { count: charCount })}`}
-              />
-
-              {cooldownSeconds > 0 ? (
-                <StatusNotice variant="error">
-                  {formatRetryAfterMessage(cooldownSeconds)}
-                </StatusNotice>
-              ) : notice ? (
-                <StatusNotice variant={notice.variant}>{notice.text}</StatusNotice>
-              ) : null}
-
-              <div className="flex items-center justify-end gap-3">
-                <ArictiaButton
-                  type="submit"
-                  disabled={submitting || cooldownSeconds > 0}
-                  leadingGlyph="✥"
-                >
-                  {submitting
-                    ? catalog.chrome.status.loadingDelayed
-                    : cooldownSeconds > 0
-                      ? `${reviewCopy.askboxSubmitAction} (${cooldownSeconds}s)`
-                      : reviewCopy.askboxSubmitAction}
-                </ArictiaButton>
-              </div>
-            </form>
-          )}
-        </div>
-      ) : null}
 
       {/* Public Answered Stationery Stream */}
       {publicItems.length === 0 ? (

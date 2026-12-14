@@ -71,7 +71,6 @@ export default async function EventSlugPage({
       activeWheelId={bundle.activeWheelId}
       anthologySlugs={bundle.anthologySlugs}
       askboxItems={bundle.askboxItems}
-      workOptions={bundle.workOptions}
       isBlindImmediate={bundle.isBlindImmediate}
       siteCopy={siteCopy}
     />

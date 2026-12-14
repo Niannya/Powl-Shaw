@@ -63,7 +63,6 @@ export default async function CurrentEventsPage({
       activeWheelId={page.bundle.activeWheelId}
       anthologySlugs={page.bundle.anthologySlugs}
       askboxItems={page.bundle.askboxItems}
-      workOptions={page.bundle.workOptions}
       isBlindImmediate={page.bundle.isBlindImmediate}
       periodScope="current"
       siteCopy={siteCopy}

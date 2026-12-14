@@ -11,10 +11,11 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
 import type { EventCategory, EventStatus, SiteCopyCatalog } from "@powlshaw/contracts";
 import { getOriginalWorkSlugs } from "@powlshaw/contracts";
 import type { EventPublicAskboxEntry } from "@/app/(editorial)/_lib/events-data";
-import { WashiAskbox, type WashiAskboxWorkOption } from "@/components/askbox/WashiAskbox";
+import { WashiAskbox } from "@/components/askbox/WashiAskbox";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkIndexRow } from "@/components/editorial/WorkIndexRow";
 import {
@@ -42,7 +43,6 @@ export interface EventVolumeClientProps {
   readonly activeWheelId: string;
   readonly anthologySlugs: readonly string[];
   readonly askboxItems: readonly EventPublicAskboxEntry[];
-  readonly workOptions: readonly WashiAskboxWorkOption[];
   readonly isBlindImmediate: boolean;
   readonly focusViewTransitionName?: string | undefined;
   readonly siteCopy?: SiteCopyCatalog;
@@ -246,7 +246,6 @@ export function EventVolumeClient({
   activeWheelId,
   anthologySlugs,
   askboxItems,
-  workOptions,
   isBlindImmediate,
   focusViewTransitionName,
   siteCopy = SITE_COPY,
@@ -486,14 +485,15 @@ export function EventVolumeClient({
             ) : null}
 
             {/* Primary & Secondary Volume Actions (1 primary ArictiaButton + quiet spine-underline actions) */}
-            {!emptyPreparation && (
-              <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+                {!emptyPreparation && (
                 <ArictiaButton
                   href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
                   leadingGlyph="✥"
                 >
                   {powlshawCopy.enterReviewsLink}
                 </ArictiaButton>
+                )}
 
                 {anthologySlugs.length > 0 ? (
                   <button
@@ -508,14 +508,13 @@ export function EventVolumeClient({
                   </button>
                 ) : null}
 
-                <a href="#askbox" className="ps-spine-action">
+                <Link href={boxHref({ event: event.slug })} className="ps-spine-action">
                   <span>{powlshawCopy.enterAskboxLink}</span>
                   <span aria-hidden="true" className="ps-spine-action__arrow">
                     →
                   </span>
-                </a>
+                </Link>
               </div>
-            )}
 
             {basketNotice ? (
               <div className="mt-3">
@@ -732,7 +731,6 @@ export function EventVolumeClient({
                 scopeType="event_talk"
                 targetEventSlug={event.slug}
                 targetEventTitle={event.title}
-                workOptions={workOptions}
                 publicItems={askboxItems}
               />
             </div>

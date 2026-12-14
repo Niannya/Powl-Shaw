@@ -73,7 +73,7 @@ function getSupportsAnchorServer(): boolean {
 /**
  * V6.0 Single-Layer 58px Sticky Translucent Masthead (`00 §4.2`, `02 §2.1`, `D70`, `D74`):
  * - Desktop (`>= 1024px`): Brand + `EST. 2017` + 6 primary channels (`正赛 / 活动 / 共读 / 实验室 ▾ / 评议 ▾ / 展厅 ▾`)
- *   + fine vertical divider + independent `空房间` (`/wander`)
+ *   + fine vertical divider + independent `空房间` and `提问箱`
  * - Right fixed order: frameless icon group (`搜索` · `素纸` · `昼/夜`) | `消息` (logged-in only, zero red dot) · `个人ID▾` (`max-w-[8em]` ellipsis via `useSyncExternalStore` on `ps_logged_in=1`, zero anonymous fetch)
  * - `< 1024px`: Collapses into right-sliding pure-white `PaperDrawer` with `>= 44×44px` hit areas.
  */
@@ -238,6 +238,15 @@ export function EditorialHeader({
     searchShortcut,
   );
 
+  const independentLinks = [
+    { href: "/wander", label: nav.wander },
+    { href: "/askbox", label: pages.reviews.askboxTitle },
+  ].map(({ href, label }) => ({
+    href,
+    label,
+    active: pathname === href || pathname.startsWith(`${href}/`),
+  }));
+
   const primaryChannels: readonly PrimaryChannel[] = [
     {
       key: "powlshaw",
@@ -367,7 +376,7 @@ export function EditorialHeader({
     <>
       <header className="sticky top-0 z-[100] h-[var(--header-main-h)] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]">
         <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
-          {/* Left: Brand + EST. 2017 + 6 Primary Channels + Independent Empty Room */}
+          {/* Left: Brand + EST. 2017 + primary channels + independent pages */}
           <div className="flex min-w-0 items-center gap-4 max-sm:@container max-sm:flex-1 xl:gap-6">
             <Link
               href="/home"
@@ -465,17 +474,20 @@ export function EditorialHeader({
 
               <span aria-hidden="true" className="h-3.5 w-px bg-[var(--border-hair)]" />
 
-              <Link
-                href="/wander"
-                aria-current={pathname === "/wander" ? "page" : undefined}
-                className={`ps-tap-44 inline-flex items-center py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
-                  pathname === "/wander"
-                    ? "border-b-2 border-[var(--zone-wander-ink)] text-[var(--ink-primary)]"
-                    : "border-b-2 border-transparent text-[var(--zone-wander-ink)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {nav.wander}
-              </Link>
+              {independentLinks.map(({ href, label, active }) => (
+                <Link
+                  key={href}
+                  href={href}
+                  aria-current={active ? "page" : undefined}
+                  className={`ps-tap-44 inline-flex items-center py-1 whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                    active
+                      ? "border-b-2 border-[var(--zone-wander-ink)] text-[var(--ink-primary)]"
+                      : "border-b-2 border-transparent text-[var(--zone-wander-ink)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {label}
+                </Link>
+              ))}
             </nav>
           </div>
 
@@ -666,13 +678,17 @@ export function EditorialHeader({
             </div>
           ))}
 
-          <Link
-            href="/wander"
-            onClick={() => setDrawerOpen(false)}
-            className="flex min-h-[48px] items-center justify-between border-b border-[var(--border-hair)] px-2 font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--zone-wander-ink)] no-underline hover:bg-[var(--bg-whisper)]"
-          >
-            <span>{nav.wander}</span>
-          </Link>
+          {independentLinks.map(({ href, label, active }) => (
+            <Link
+              key={href}
+              href={href}
+              aria-current={active ? "page" : undefined}
+              onClick={() => setDrawerOpen(false)}
+              className="flex min-h-[48px] items-center justify-between border-b border-[var(--border-hair)] px-2 font-[family-name:var(--font-display-serif)] text-[1rem] text-[var(--zone-wander-ink)] no-underline hover:bg-[var(--bg-whisper)]"
+            >
+              <span className={active ? "underline underline-offset-4" : undefined}>{label}</span>
+            </Link>
+          ))}
 
           <div className="mt-4 flex flex-col gap-1 border-b border-[var(--border-hair)] pb-4 font-[family-name:var(--font-ui)] text-[13px] font-medium">
             {isLoggedIn ? (

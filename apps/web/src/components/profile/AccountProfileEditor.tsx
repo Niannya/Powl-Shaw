@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
 import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 import { Avatar } from "@/components/primitives/Avatar";
+import { P4_UI_COPY } from "@/config/site-copy";
 import { PROFILE_COPY as copy } from "@/config/profile-copy";
 import {
   ACCOUNT_AVATAR_ACCEPT,
@@ -17,7 +19,7 @@ import {
 export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) {
   const router = useRouter();
   const [settings, setSettings] = useState(initial);
-  const { profile, version, bio, defaultMarkPublic, askbox, pens } = settings;
+  const { profile, version, bio, defaultMarkPublic, pens } = settings;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const file = useRef<HTMLInputElement>(null);
@@ -71,7 +73,6 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
             signature: profile.signature,
             bio,
             defaultMarkPublic,
-            askbox,
             hiddenPenSlugs: pens.filter((p) => !p.shown).map((p) => p.slug),
           }),
         });
@@ -248,53 +249,15 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
               ))}
             </div>
           </section>
-          {pens.length ? (
-            <section className={section}>
-              <h2 className={title}>{copy.ask}</h2>
-              <div className="flex flex-wrap gap-x-6">
-                <label className={lineClass}>
-                  <input
-                    type="checkbox"
-                    checked={askbox.enabled}
-                    onChange={(e) =>
-                      setSettings({ ...settings, askbox: { ...askbox, enabled: e.target.checked } })
-                    }
-                  />
-                  {copy.enabled}
-                </label>
-                <label className={lineClass}>
-                  <input
-                    type="checkbox"
-                    disabled={!askbox.enabled}
-                    checked={askbox.allowAnonymous}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        askbox: { ...askbox, allowAnonymous: e.target.checked },
-                      })
-                    }
-                  />
-                  {copy.anonymous}
-                </label>
-              </div>
-              <label>
-                {copy.recipient}
-                <select
-                  className={fieldClass}
-                  value={askbox.penSlug ?? ""}
-                  onChange={(e) =>
-                    setSettings({ ...settings, askbox: { ...askbox, penSlug: e.target.value } })
-                  }
-                >
-                  {pens.map((p) => (
-                    <option key={p.slug} value={p.slug}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </section>
-          ) : null}
+          <section className={section}>
+            <h2 className={title}>{copy.ask}</h2>
+            <Link
+              href={boxHref({ tab: "received", settings: true })}
+              className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--accent-vermilion-ink)] underline-offset-[0.2em] hover:underline"
+            >
+              {P4_UI_COPY.askbox.settingsAction}
+            </Link>
+          </section>
           <section className={section}>
             <h2 className={title}>{copy.wall}</h2>
             <label className={lineClass}>

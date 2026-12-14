@@ -4,6 +4,7 @@ import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
 import { useRouter } from "next/navigation";
 import type { WorkVisibility } from "@powlshaw/contracts";
 import {
@@ -16,7 +17,6 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
@@ -124,7 +124,6 @@ function mapChangePasswordError(
 export function DeskOverviewClient({ initialData, management }: Readonly<DeskOverviewClientProps>) {
   const catalog = useSiteCopy();
 
-  const router = useRouter();
   const { actor, authors, claims } = initialData;
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -133,7 +132,6 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
   const [passwordBusy, setPasswordBusy] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
-  const [askboxDrawerOpen, setAskboxDrawerOpen] = useState(false);
 
   async function handleChangePassword(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
@@ -329,16 +327,13 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               >
                 统一主页 <Icon name="arrow-up-right" size={12} />
               </Link>
-              {authors.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setAskboxDrawerOpen(true)}
-                  className="inline-flex min-h-[36px] ps-tap-44 cursor-pointer items-center gap-1.5 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              <Link
+                  href={boxHref({ tab: "received" })}
+                  className="inline-flex min-h-[36px] ps-tap-44 no-underline items-center gap-1.5 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 >
                   <Icon name="inbox" size={13} />
-                  {P4_UI_COPY.askbox.manageDrawerTrigger}
-                </button>
-              ) : null}
+                  {P4_UI_COPY.askbox.manageAction}
+                </Link>
             </div>
           </div>
 
@@ -520,18 +515,6 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
           </form>
         </section>
       </div>
-
-      {authors.length > 0 ? (
-        <AskboxManageDrawer
-          open={askboxDrawerOpen}
-          onClose={() => setAskboxDrawerOpen(false)}
-          authors={authors.map((author) => ({
-            slug: author.slug,
-            displayName: author.displayName,
-          }))}
-          onChanged={() => router.refresh()}
-        />
-      ) : null}
     </DeskAdminShell>
   );
 }

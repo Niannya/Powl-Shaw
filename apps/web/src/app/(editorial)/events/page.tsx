@@ -47,7 +47,6 @@ export default async function EventsIndexPage() {
       activeWheelId={bundle.activeWheelId}
       anthologySlugs={bundle.anthologySlugs}
       askboxItems={bundle.askboxItems}
-      workOptions={bundle.workOptions}
       isBlindImmediate={bundle.isBlindImmediate}
       siteCopy={siteCopy}
     />

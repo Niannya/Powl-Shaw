@@ -66,7 +66,6 @@ export default async function PowlshawIndexPage({
       activeWheelId={bundle.activeWheelId}
       anthologySlugs={bundle.anthologySlugs}
       askboxItems={bundle.askboxItems}
-      workOptions={bundle.workOptions}
       isBlindImmediate={bundle.isBlindImmediate}
       focusViewTransitionName={numeral ? `ps-edition-${numeral}` : undefined}
       siteCopy={siteCopy}

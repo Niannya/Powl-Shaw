@@ -195,6 +195,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
     { label: p3.modalQuickPowlshaw, href: "/powlshaw" },
     { label: p3.modalQuickEvents, href: "/events" },
     { label: p3.modalQuickWander, href: "/wander" },
+    { label: catalog.pages.reviews.askboxTitle, href: "/askbox" },
     { label: p3.modalQuickAbout, href: "/about" },
   ] as const;
 

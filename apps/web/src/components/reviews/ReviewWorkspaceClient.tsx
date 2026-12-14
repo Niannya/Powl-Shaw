@@ -386,14 +386,13 @@ export function ReviewWorkspaceClient({
         />
       )}
 
-      {/* Event Talk Washi Askbox Anchor (`#askbox`, linked directly from `/home` & `/powlshaw`) */}
+      {/* Keep the review page’s existing #askbox anchor for past inbound links. */}
       <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-8 sm:px-9">
         <WashiAskbox
           id="askbox"
           scopeType="event_talk"
           targetEventSlug={view.event.slug}
           targetEventTitle={view.event.title}
-          workOptions={workOptions.map((w) => ({ slug: w.slug, title: w.title }))}
           publicItems={initialBundle.askboxItems}
         />
       </div>

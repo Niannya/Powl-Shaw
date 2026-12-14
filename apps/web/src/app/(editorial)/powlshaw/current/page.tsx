@@ -66,7 +66,6 @@ export default async function CurrentPowlshawPage({
       activeWheelId={page.bundle.activeWheelId}
       anthologySlugs={page.bundle.anthologySlugs}
       askboxItems={page.bundle.askboxItems}
-      workOptions={page.bundle.workOptions}
       isBlindImmediate={page.bundle.isBlindImmediate}
       focusViewTransitionName={numeral === null ? undefined : `ps-edition-${numeral}`}
       periodScope="current"
