@@ -39,7 +39,7 @@ function Turn({
           name={author.name}
           publicProfile={author.profile}
           avatarSize={44}
-          className={author.profile ? styles.signed : styles.unsigned}
+          className={(author.profile ? styles.signed : styles.unsigned) ?? ""}
           nameClassName="min-w-0"
           linkClassName="no-underline"
           overline={
