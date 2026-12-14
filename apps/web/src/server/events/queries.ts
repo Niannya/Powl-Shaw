@@ -48,9 +48,40 @@ export async function loadEventRowBySlug(
   return (result.rows[0] as unknown as EventRow | undefined) ?? null;
 }
 
-export async function getEventDto(client: LibsqlClient, slug: string): Promise<EventDto | null> {
+/** Named rounds stay in the current edition, including completed ones, until the last round closes. */
+export function activeEditions(
+  rows: readonly Pick<EventRow, "category" | "status" | "edition_number">[],
+) {
+  return new Set(
+    rows.flatMap((row) =>
+      row.category === "powlshaw_main" && row.edition_number !== null && row.status !== "archived"
+        ? [row.edition_number]
+        : [],
+    ),
+  );
+}
+export async function currentNamedRound(
+  client: LibsqlClient,
+  row: Pick<EventRow, "category" | "edition_number" | "status" | "round_code">,
+) {
+  if (row.category !== "powlshaw_main" || !row.round_code || row.edition_number === null)
+    return false;
+  if (row.status !== "archived") return true;
+  const peer = await client.execute({
+    sql: "SELECT 1 FROM events WHERE category='powlshaw_main' AND edition_number=? AND status<>'archived' AND taken_down_at IS NULL LIMIT 1",
+    args: [row.edition_number],
+  });
+  return peer.rows.length > 0;
+}
+export async function getEventDto(
+  client: LibsqlClient,
+  slug: string,
+): Promise<(EventDto & { editionActive?: boolean }) | null> {
   const row = await loadEventRowBySlug(client, slug);
-  return row === null ? null : toEventDto(row);
+  if (!row) return null;
+  return (await currentNamedRound(client, row))
+    ? { ...toEventDto(row), editionActive: true, title: row.title + "·" + row.round_code }
+    : toEventDto(row);
 }
 
 export interface EventCounts {
@@ -212,11 +243,18 @@ export async function loadEditionEventIds(
   if (isFriendshipEvent(event)) return [event.id];
   if (!isEditionCompanionEvent(event)) return [event.id];
   const result = await client.execute({
-    sql: `SELECT id, slug, category, status, edition_number
+    sql: `SELECT id, slug, category, status, edition_number,round_code
             FROM events WHERE edition_number = ? AND taken_down_at IS NULL
            ORDER BY id ASC`,
     args: [event.edition_number],
   });
+  if (
+    result.rows.some(
+      (row) =>
+        row["category"] === "powlshaw_main" && row["status"] !== "archived" && row["round_code"],
+    )
+  )
+    return [event.id];
   const ids: string[] = [];
   for (const row of result.rows) {
     const candidate = {
@@ -287,7 +325,8 @@ export async function getEventVolumeView(
 
   const audience = options.audience ?? "guest";
   const nowIso = new Date().toISOString();
-  const eventIds = await loadEditionEventIds(client, eventRow);
+  const currentRound = await currentNamedRound(client, eventRow);
+  const eventIds = currentRound ? [eventRow.id] : await loadEditionEventIds(client, eventRow);
   const eventIdSql = eventIds.map(() => "?").join(", ");
 
   const sourceEventResult = await client.execute({
@@ -307,7 +346,7 @@ export async function getEventVolumeView(
   const submissions = await client.execute({
     sql: `WITH dedup AS (
             SELECT w.*, es.advancement_status, es.selected_keywords_json, es.event_id AS source_event_id,
-                   et.sort_order AS track_order,
+                   src.sort_order AS round_order, et.sort_order AS track_order,
                    et.slug AS track_slug, et.name AS track_name,
                    et.track_variant AS track_variant,
                    ROW_NUMBER() OVER (
@@ -316,6 +355,7 @@ export async function getEventVolumeView(
                    ) AS dedup_rank
               FROM event_submissions es
               JOIN works w ON w.id = es.work_id
+              JOIN events src ON src.id=es.event_id
               JOIN event_tracks et ON et.id = es.track_id
              WHERE es.event_id IN (${eventIdSql})
                AND w.visibility IN ('published', 'members_only')
@@ -323,7 +363,7 @@ export async function getEventVolumeView(
           )
           SELECT * FROM dedup
            WHERE dedup_rank = 1
-           ORDER BY track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
+           ORDER BY round_order ASC,track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
     args: [...eventIds, options.trackSlug ?? null, options.trackSlug ?? null],
   });
   const workIds = submissions.rows.map((row) => String(row["id"]));
@@ -371,14 +411,18 @@ export async function getEventVolumeView(
             credits.get(work.id) ?? [],
           );
     if (bylines === null) continue;
-    const key = trackSlug;
+    const round =
+      eventIds.length > 1 && sourceEvent.category === "powlshaw_main"
+        ? sourceEvent.round_code
+        : null;
+    const key = round ? trackSlug + ":" + round : trackSlug;
     let bucket = sectionsByKey.get(key);
     if (bucket === undefined) {
       bucket = {
         header: {
           sectionKey: key,
-          roundCode: null,
-          title: String(row["track_name"]),
+          roundCode: round,
+          title: (round ? round + "·" : "") + String(row["track_name"]),
           trackVariant: row["track_variant"] as TrackVariant,
           entries: [],
         },
@@ -397,10 +441,10 @@ export async function getEventVolumeView(
           ? null
           : work.initial_published_at.slice(0, 7),
       eventBadge: {
-        slug: eventRow.slug,
-        title: eventRow.title,
+        slug: sourceEvent.slug,
+        title: sourceEvent.title,
         editionNumber: eventRow.edition_number,
-        roundCode: null,
+        roundCode: sourceEvent.round_code,
       },
       reviewsHref: null,
       audience,
@@ -445,12 +489,15 @@ export async function getEventVolumeView(
     0,
   );
   return {
-    event: toEventDto(eventRow),
+    event: currentRound
+      ? { ...toEventDto(eventRow), title: eventRow.title + "·" + eventRow.round_code }
+      : toEventDto(eventRow),
     wheelItems: await getCycleWheelItems(client),
     keywords: [...keywords],
     sections,
     reviewsHref:
       eventRow.status !== "archived" ||
+      eventRow.review_open === 1 ||
       reviewCount > 0 ||
       eventIds.some((id) => eventCounts.get(id)?.hasHistory)
         ? `/reviews/${eventRow.slug}`

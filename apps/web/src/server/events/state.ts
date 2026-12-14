@@ -33,6 +33,10 @@ export type EventWriteErrorCode =
   | "reserved_slug"
   | "deferred_dimension"
   | "slug_taken"
+  | "active_edition"
+  | "duplicate_round"
+  | "edition_exists"
+  | "invalid_round"
   | "parent_not_found";
 
 export interface EventWriteFailure {
@@ -59,6 +63,8 @@ type EventStateRow = {
   readonly status: EventStatus;
   readonly version: number;
   readonly parent_event_id: string | null;
+  readonly title: string;
+  readonly round_code: string | null;
   readonly category: "powlshaw_main" | "special_event";
   readonly edition_number: number | null;
   readonly blind_release_mode: "immediate" | "at_deadline";
@@ -90,7 +96,7 @@ async function loadEventBySlug(
   eventId?: string,
 ): Promise<EventStateRow | null> {
   const result = await tx.execute({
-    sql: `SELECT id, slug, status, version, parent_event_id, category, edition_number,
+    sql: `SELECT id, slug, title, round_code, status, version, parent_event_id, category, edition_number,
                  blind_release_mode, capabilities_config_json, intake_open, review_open,
                  taken_down_at, taken_down_reason, writing_deadline_at,
                  review_deadline_at, errata_log_json
@@ -392,6 +398,29 @@ export async function updateEvent(
   return saveEvent(client, actorId, input, "edit", now);
 }
 
+// Always run under the same write lock as publication, rollback or restoration.
+async function conflictingEdition(tx: Executor, edition: number) {
+  const result = await tx.execute({
+    sql: "SELECT 1 FROM events WHERE category='powlshaw_main' AND edition_number IS NOT ? AND taken_down_at IS NULL AND status<>'archived' LIMIT 1",
+    args: [edition],
+  });
+  return result.rows.length !== 0;
+}
+
+// Give each round independent submission, review and roster keys. Copy the initial
+// track layout only. No manuscripts, votes, assignments or deadlines move with it.
+async function appendRounds(tx: Executor, id: string, names: string[], now: Date) {
+  if (!names.length) return;
+  await tx.execute({
+    sql: "INSERT INTO events(id,slug,title,category,edition_number,round_code,status,intake_open,review_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,sort_order,created_at) SELECT lower(hex(randomblob(16))), 'round-' || lower(hex(randomblob(12))), e.title,e.category,e.edition_number,j.value,'prep',0,0,e.require_submission_audit,e.enable_pass_ticket,e.capabilities_config_json,(SELECT MAX(sort_order) FROM events WHERE category=e.category AND edition_number=e.edition_number)+1+j.key,? FROM events e CROSS JOIN json_each(?) j WHERE e.id=?",
+    args: [now.toISOString(), JSON.stringify(names), id],
+  });
+  await tx.execute({
+    sql: "INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order) SELECT lower(hex(randomblob(16))),r.id,t.slug,t.name,t.track_variant,t.is_out_of_comp_bucket,t.is_tea_room,t.sort_order FROM event_tracks t JOIN events src ON src.id=t.event_id JOIN events r ON r.category=src.category AND r.edition_number=src.edition_number WHERE src.id=? AND r.round_code IN(SELECT value FROM json_each(?))",
+    args: [id, JSON.stringify(names)],
+  });
+}
+
 async function saveEvent(
   client: LibsqlClient,
   actorId: string,
@@ -416,6 +445,37 @@ async function saveEvent(
       return eventWriteFailure("not_found", 404);
     if (event && event.version !== input.expectedVersion)
       return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
+    const additional = input.additionalRounds ?? [];
+    const round = input.roundCode?.trim() || null;
+    const main = input.category === "powlshaw_main";
+    const status = input.status ?? event?.status ?? "prep";
+    if (
+      event &&
+      event.edition_number !== null &&
+      (event.category !== input.category || (main && event.edition_number !== input.editionNumber))
+    )
+      return eventWriteFailure("invalid_round", 400);
+    if (additional.length && (!main || !round || input.editionNumber === null))
+      return eventWriteFailure("invalid_round", 400);
+    if (main && input.editionNumber !== null) {
+      if (!round && (!event || event.round_code)) return eventWriteFailure("invalid_round", 400);
+      const peers = (
+        await tx.execute({
+          sql: "SELECT round_code FROM events WHERE category='powlshaw_main' AND edition_number=? AND id<>?",
+          args: [input.editionNumber, event?.id ?? ""],
+        })
+      ).rows;
+      if (!event && peers.length) return eventWriteFailure("edition_exists", 409);
+      const names = [...peers.map((row) => row["round_code"]), round, ...additional].filter(
+        Boolean,
+      );
+      if (new Set(names).size !== names.length) return eventWriteFailure("duplicate_round", 409);
+      if (
+        (status !== "archived" || additional.length) &&
+        (await conflictingEdition(tx, input.editionNumber))
+      )
+        return eventWriteFailure("active_edition", 409);
+    }
     const id = event?.id ?? randomUUID();
     const existing = await tx.execute({
       sql: "SELECT 1 FROM events WHERE slug = ? AND id <> ?",
@@ -438,7 +498,6 @@ async function saveEvent(
     }
     const roster = await planRoster(tx, id, input, now);
     if (!roster.ok) return roster;
-    const status = input.status ?? event?.status ?? "prep";
     const intake = input.acceptingSubmissions ?? (event ? eventAllowsIntake(event) : false);
     // Never turn a legacy blind event into a public source through a metadata edit.
     const capabilities = JSON.stringify(
@@ -452,8 +511,9 @@ async function saveEvent(
       input.title.trim(),
       input.category,
       input.editionNumber,
-      input.roundCode,
+      round,
       status,
+      Number(input.reviewOpen ?? (event ? eventAllowsReview(event) : false)),
       Number(intake),
       Number(input.requireSubmissionAudit),
       Number(input.enablePassTicket),
@@ -467,10 +527,10 @@ async function saveEvent(
     const version = (event?.version ?? 0) + 1;
     if (!event) {
       await tx.execute({
-        sql: `INSERT INTO events (parent_event_id,slug,title,category,edition_number,round_code,status,
+        sql: `INSERT INTO events (parent_event_id,slug,title,category,edition_number,round_code,status,review_open,
           intake_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,manifesto_markdown,
           writing_deadline_at,review_deadline_at,emblem_asset_key,cover_numeral,id,created_at)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
         args: [...fields, id, now.toISOString()],
       });
     } else {
@@ -478,7 +538,7 @@ async function saveEvent(
         (event.writing_deadline_at !== input.writingDeadlineAt ? 1 : 0) |
         (event.review_deadline_at !== input.reviewDeadlineAt ? 2 : 0);
       const updated = await tx.execute({
-        sql: `UPDATE events SET parent_event_id=?,slug=?,title=?,category=?,edition_number=?,round_code=?,status=?,
+        sql: `UPDATE events SET parent_event_id=?,slug=?,title=?,category=?,edition_number=?,round_code=?,status=?,review_open=?,
           intake_open=?,require_submission_audit=?,enable_pass_ticket=?,capabilities_config_json=?,manifesto_markdown=?,
           writing_deadline_at=?,review_deadline_at=?,emblem_asset_key=?,cover_numeral=?,version=?,
           cron_notified_flags=cron_notified_flags & ~?
@@ -488,6 +548,13 @@ async function saveEvent(
       if (!updated.rowsAffected) return eventWriteFailure("version_conflict", 409);
     }
     await roster.apply();
+    if (main && event && event.title !== input.title.trim() && input.editionNumber !== null) {
+      await tx.execute({
+        sql: "UPDATE events SET title=?, version=version+1 WHERE category='powlshaw_main' AND edition_number=? AND id<>?",
+        args: [input.title.trim(), input.editionNumber, id],
+      });
+    }
+    await appendRounds(tx, id, additional, now);
     const merge = await mergeEventTags(tx, input.slug, id, now, event?.slug);
     return {
       ok: true as const,
@@ -568,7 +635,11 @@ interface LifecycleInput {
 }
 
 type Change =
-  { status: EventStatus } | { enabled: boolean } | { reason: string } | { restore: true };
+  | { status: EventStatus }
+  | { review: boolean }
+  | { enabled: boolean }
+  | { reason: string }
+  | { restore: true };
 
 async function changeLifecycle(
   client: LibsqlClient,
@@ -590,11 +661,27 @@ async function changeLifecycle(
     const intake =
       "enabled" in change ? change.enabled : eventAllowsIntake({ ...event, taken_down_at: null });
     const takenDownAt = "reason" in change ? now.toISOString() : null;
+    if (
+      !takenDownAt &&
+      status !== "archived" &&
+      event.category === "powlshaw_main" &&
+      event.edition_number !== null &&
+      ("restore" in change || "status" in change) &&
+      (await conflictingEdition(tx, event.edition_number))
+    )
+      return eventWriteFailure("active_edition", 409);
+    const review =
+      "review" in change
+        ? Number(change.review)
+        : "status" in change
+          ? Number(eventAllowsReview(event))
+          : event.review_open;
     const updated = await tx.execute({
-      sql: `UPDATE events SET status=?, intake_open=?, taken_down_at=?, taken_down_reason=?, version=?
+      sql: `UPDATE events SET status=?, review_open=?, intake_open=?, taken_down_at=?, taken_down_reason=?, version=?
            WHERE id=? AND version=?`,
       args: [
         status,
+        review,
         Number(intake),
         takenDownAt,
         "reason" in change ? change.reason : null,
@@ -613,10 +700,19 @@ async function changeLifecycle(
       version,
       cacheTags: merge.requested,
       intakeOpen: !takenDownAt && intake,
-      reviewOpen: eventAllowsReview({ status, taken_down_at: takenDownAt }),
+      reviewOpen: eventAllowsReview({ status, review_open: review, taken_down_at: takenDownAt }),
       takenDownAt,
     };
   });
+}
+
+export async function setEventReview(
+  client: LibsqlClient,
+  input: LifecycleInput & { enabled: boolean },
+  now?: Date,
+) {
+  if (typeof input.enabled !== "boolean") return eventWriteFailure("invalid_input", 400);
+  return changeLifecycle(client, input, { review: input.enabled }, now);
 }
 
 export async function setEventIntake(

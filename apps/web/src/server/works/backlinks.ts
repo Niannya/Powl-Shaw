@@ -47,6 +47,7 @@ export interface ComputeBacklinksOptions {
 }
 
 interface VolumeRow {
+  readonly currentRound: boolean;
   readonly eventId: string;
   readonly slug: string;
   readonly title: string;
@@ -72,7 +73,7 @@ function volumeHref(category: EventCategory, slug: string, editionNumber: number
 
 async function loadVolume(client: LibsqlClient, workId: string): Promise<VolumeRow | null> {
   const result = await client.execute({
-    sql: `SELECT e.*
+    sql: `SELECT e.*, (e.category='powlshaw_main' AND e.round_code IS NOT NULL AND EXISTS(SELECT 1 FROM events peer WHERE peer.category='powlshaw_main' AND peer.edition_number=e.edition_number AND peer.status<>'archived' AND peer.taken_down_at IS NULL)) AS current_round
             FROM event_submissions es
             JOIN events e ON e.id = es.event_id
            WHERE es.work_id = ? AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
@@ -86,7 +87,8 @@ async function loadVolume(client: LibsqlClient, workId: string): Promise<VolumeR
   return {
     eventId: event.id,
     slug: event.slug,
-    title: event.title,
+    title: row["current_round"] ? event.title + "·" + event.round_code : event.title,
+    currentRound: !!row["current_round"],
     category: event.category,
     editionNumber: event.edition_number,
   };
@@ -211,7 +213,9 @@ export async function computeBacklinks(
             category: volume.category,
             slug: volume.slug,
             title: volume.title,
-            href: volumeHref(volume.category, volume.slug, volume.editionNumber),
+            href: volume.currentRound
+              ? "/powlshaw/current?e=" + encodeURIComponent(volume.slug)
+              : volumeHref(volume.category, volume.slug, volume.editionNumber),
           },
     eventReviews:
       volume === null

@@ -346,6 +346,7 @@ async function loadChronicleEditions(
     sql: `SELECT edition_number, title, created_at
             FROM events
            WHERE taken_down_at IS NULL AND status='archived' AND category = 'powlshaw_main' AND edition_number IS NOT NULL
+             AND NOT EXISTS(SELECT 1 FROM events peer WHERE peer.category='powlshaw_main' AND peer.edition_number=events.edition_number AND peer.status<>'archived' AND peer.taken_down_at IS NULL)
            ORDER BY edition_number ASC, created_at ASC, id ASC`,
     args: [],
   });

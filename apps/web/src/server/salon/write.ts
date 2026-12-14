@@ -379,7 +379,10 @@ async function loadEditablePost(
   if (row["deleted_at"] !== null) return fail(404, "post_not_found");
 
   const createdAtMs = Date.parse(str(row["created_at"]));
-  if (!Number.isFinite(createdAtMs) || now.getTime() - createdAtMs > SALON_EDIT_WINDOW_MS) {
+  if (
+    !isCollection(row["prefix_tag"]) &&
+    (!Number.isFinite(createdAtMs) || now.getTime() - createdAtMs > SALON_EDIT_WINDOW_MS)
+  ) {
     return fail(403, "edit_window_expired");
   }
   return { ok: true, row };
@@ -387,7 +390,10 @@ async function loadEditablePost(
 
 /** Recognize older D22 posts that predate the per-post restriction marker. */
 async function hasLegacyD22Citation(client: SalonReader, row: Row): Promise<boolean> {
-  const workIds = parseSalonReferenceIds(str(row["referenced_work_ids_json"]));
+  const workIds = parseSalonReferenceIds(
+    str(row["referenced_work_ids_json"]),
+    isCollection(row["prefix_tag"]),
+  );
   if (typeof row["source_work_id"] === "string") workIds.push(row["source_work_id"]);
   if (workIds.length === 0) return false;
   const result = await client.execute({

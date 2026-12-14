@@ -1,5 +1,5 @@
 /** A null legacy intake is resolved once against the previous stage on edit.
- * Review availability follows D76. The old review_open column is ignored.
+ * Legacy null switches inherit their previous stage until explicitly set.
  */
 export interface EventLifecycleRow {
   readonly status: string;
@@ -38,5 +38,6 @@ export function eventAllowsIntake(row: EventLifecycleRow): boolean {
 
 export function eventAllowsReview(row: EventLifecycleRow): boolean {
   if (isEventTakenDown(row)) return false;
+  if (row.review_open != null) return row.review_open === 1;
   return row.status === "writing" || row.status === "review" || row.status === "talk";
 }

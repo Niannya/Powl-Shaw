@@ -2,7 +2,7 @@ import { z } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db/index.ts";
 import { ALL_WORK_CREDITS_REVEALED_SQL } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
-import { SALON_REFERENCE_MAX, parseSalonReferenceIds } from "./references.ts";
+import { parseSalonReferenceIds } from "./references.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 const categories = ["个人合集", "书单", "文章单"] as const;
@@ -11,7 +11,6 @@ export const collectionSchema = z.object({
   slugs: z
     .array(z.string().min(1).max(200))
     .min(1)
-    .max(SALON_REFERENCE_MAX)
     .refine((items) => new Set(items).size === items.length),
 });
 export type Selection = z.infer<typeof collectionSchema>;
@@ -108,7 +107,7 @@ export async function collectionDraft(
   ).rows[0];
   if (!row || !isCollection(row["prefix_tag"]) || personal !== (row["prefix_tag"] === "个人合集"))
     return null;
-  const refs = parseSalonReferenceIds(String(row["referenced_work_ids_json"]));
+  const refs = parseSalonReferenceIds(String(row["referenced_work_ids_json"]), true);
   const items = await client.execute({
     sql:
       `SELECT w.slug FROM json_each(?) j JOIN works w ON w.id=j.value WHERE ` +

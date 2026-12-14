@@ -70,3 +70,65 @@ it("publishes ordered collections with ownership, membership and visibility chec
     client.close();
   }
 });
+
+it.each(["个人合集", "书单", "文章单"] as const)(
+  "preserves long %s beyond the ordinary editing window",
+  async (kind) => {
+    const { client } = await createP2Database();
+    try {
+      const actor = {
+        id: await seedUser(client),
+        username: "writer",
+        role: "member",
+        status: "active",
+      } as const;
+      const authorId = await seedAuthor(client, { claimedByUserId: actor.id });
+      const slugs = Array.from({ length: 42 }, (_, i) => "story-" + i);
+      for (const slug of slugs)
+        await seedWorkAuthor(client, {
+          workId: await seedWork(client, { slug, visibility: "published" }),
+          authorId,
+          isRevealed: 1,
+        });
+      const rawInput = {
+        channel: "threads",
+        title: "合集",
+        bodyMarkdown: "前言",
+        authorSlug: null,
+        visibility: "public",
+      };
+      const created = await createSalonPost(client, {
+        actor,
+        rawInput,
+        selection: { kind, slugs },
+      });
+      if (!created.ok) throw Error(created.code);
+      const postId = created.postId;
+      const now = new Date(Date.now() + 86400000);
+      const reordered = slugs.slice(1).reverse();
+      expect(
+        await updateSalonPost(client, {
+          actor,
+          rawInput,
+          postId,
+          now,
+          selection: { kind, slugs: reordered },
+        }),
+      ).toMatchObject({ ok: true });
+      expect((await collectionDraft(client, postId, actor.id, kind === "个人合集"))?.slugs).toEqual(
+        reordered,
+      );
+      expect(
+        await updateSalonPost(client, {
+          actor: { ...actor, id: "foreign" },
+          rawInput,
+          postId,
+          now,
+          selection: { kind, slugs },
+        }),
+      ).toMatchObject({ ok: false, code: "forbidden" });
+    } finally {
+      client.close();
+    }
+  },
+);

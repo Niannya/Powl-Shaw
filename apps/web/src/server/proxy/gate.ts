@@ -287,13 +287,13 @@ async function gateContentRoutes(
   if (root === "events" && segments.length === 2) {
     const slug = decodePathSegment(segments[1]!);
     const result = await client.execute({
-      sql: "SELECT category, slug, status, edition_number FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
+      sql: "SELECT category, slug, status, edition_number,(round_code IS NOT NULL AND EXISTS(SELECT 1 FROM events peer WHERE peer.category='powlshaw_main' AND peer.edition_number=events.edition_number AND peer.taken_down_at IS NULL AND peer.status<>'archived')) AS live_round FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
       args: [slug],
     });
     const event = result.rows[0];
     if (!event) return deny(404, "event_not_found", { noindex: true });
     if (event["category"] === "powlshaw_main") {
-      if (event["status"] !== "archived") {
+      if (event["status"] !== "archived" || event["live_round"]) {
         const params = new URLSearchParams(search);
         params.set("e", slug);
         return publicRedirect(`/powlshaw/current?${params}`, "main_event_redirect");

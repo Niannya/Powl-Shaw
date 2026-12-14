@@ -43,6 +43,7 @@ import { readingGateSql } from "../reading/permissions.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
 import { loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
+import { isCollection } from "../salon/collections.ts";
 import { parseSalonReferenceIds } from "../salon/references.ts";
 import { readNullableString, readNumber, readString, toSalonPostRow } from "../works/adjacent.ts";
 
@@ -314,7 +315,10 @@ function buildReplyItems(
 function canEditPost(row: SalonPostRow, viewer: SessionActor | null, nowMs: number): boolean {
   if (viewer === null || row.deleted_at !== null || viewer.id !== row.user_id) return false;
   const createdAt = Date.parse(row.created_at);
-  return Number.isFinite(createdAt) && nowMs - createdAt <= EDIT_WINDOW_MS;
+  return (
+    isCollection(row.prefix_tag) ||
+    (Number.isFinite(createdAt) && nowMs - createdAt <= EDIT_WINDOW_MS)
+  );
 }
 
 function buildListItem(
@@ -403,7 +407,7 @@ async function loadCardsByPost(
   const perPostIds = new Map<string, string[]>();
   const allIds: string[] = [];
   for (const row of rows) {
-    const ids = parseSalonReferenceIds(row.referenced_work_ids_json);
+    const ids = parseSalonReferenceIds(row.referenced_work_ids_json, isCollection(row.prefix_tag));
     if (ids.length === 0) {
       perPostIds.set(row.id, []);
       continue;

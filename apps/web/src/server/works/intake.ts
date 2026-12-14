@@ -109,10 +109,11 @@ interface EventIntakeRow {
   readonly title: string;
   readonly status: string;
   readonly intake_open: number | null;
+  readonly review_open: number | null;
   readonly taken_down_at: string | null;
 }
 
-const EVENT_SELECT = `SELECT id, slug, title, status, intake_open, taken_down_at
+const EVENT_SELECT = `SELECT id, slug, CASE WHEN category='powlshaw_main' AND round_code IS NOT NULL THEN title || '·' || round_code ELSE title END AS title, status, intake_open, review_open, taken_down_at
   FROM events WHERE slug = ? LIMIT 1`;
 
 export async function loadIntakeEvent(
@@ -127,6 +128,7 @@ export async function loadIntakeEvent(
     slug: readString(row["slug"]),
     title: readString(row["title"]),
     status: readString(row["status"]),
+    review_open: row["review_open"] === null ? null : readNumber(row["review_open"]),
     intake_open: row["intake_open"] === null ? null : readNumber(row["intake_open"]),
     taken_down_at: row["taken_down_at"] === null ? null : readString(row["taken_down_at"]),
   };

@@ -41,6 +41,8 @@ import {
   isFriendshipEvent,
   loadEditionWorkCounts,
   loadEditionEventIds,
+  activeEditions,
+  currentNamedRound,
   loadEventCountsById,
   selectEditionEntry,
 } from "../events/queries.ts";
@@ -90,6 +92,7 @@ async function loadEvent(client: LibsqlClient, slug: string): Promise<EventRowLi
 export interface ReviewsIndexItem {
   readonly eventSlug: string;
   readonly eventTitle: string;
+  readonly editionActive?: boolean;
   readonly category: EventCategory;
   readonly editionNumber: number | null;
   readonly displayCode: string;
@@ -140,9 +143,15 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
   const specialEvents: ReviewsIndexItem[] = [];
   const countsById = await loadEventCountsById(client);
 
+  const active = activeEditions(rows);
+  const inProgress = (r: EventRowLite) =>
+    r.category === "powlshaw_main" &&
+    !!r.round_code &&
+    r.edition_number !== null &&
+    active.has(r.edition_number);
   const archivedCompanionsByEdition = new Map<number, EventRowLite[]>();
   for (const row of rows) {
-    if (row.status !== "archived" || row.edition_number === null) continue;
+    if (inProgress(row) || row.status !== "archived" || row.edition_number === null) continue;
     if (!isEditionCompanionEvent(row)) continue;
     const bucket = archivedCompanionsByEdition.get(row.edition_number) ?? [];
     bucket.push(row);
@@ -160,6 +169,7 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
 
     if (
       row.category === "powlshaw_main" &&
+      !inProgress(row) &&
       row.status === "archived" &&
       row.edition_number !== null
     ) {
@@ -206,10 +216,17 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
       if (!counts) continue;
       // Archived sources stay out of the catalogue until they have a visible
       // review; current rounds stay linkable while the stage is still empty.
-      if (row.status === "archived" && counts.reviewCount === 0 && !counts.hasHistory) continue;
+      if (
+        !inProgress(row) &&
+        row.status === "archived" &&
+        counts.reviewCount === 0 &&
+        !counts.hasHistory
+      )
+        continue;
       item = {
         eventSlug: row.slug,
-        eventTitle: row.title,
+        eventTitle: inProgress(row) ? row.title + "·" + row.round_code : row.title,
+        ...(inProgress(row) ? { editionActive: true } : {}),
         category: row.category,
         editionNumber: row.edition_number,
         displayCode: editionCode(row),
@@ -516,6 +533,8 @@ export async function getReviewEventView(
   if (eventRow === null) return null;
   if ((eventRow as { taken_down_at?: string | null }).taken_down_at != null) return null;
   const event = toEventDto(eventRow as never);
+  if (await currentNamedRound(client, eventRow))
+    event.title = eventRow.title + "·" + eventRow.round_code;
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const isBeforeReviewDeadline =

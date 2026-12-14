@@ -21,7 +21,7 @@ import type { SalonReferenceResolveOptions } from "./microcards.ts";
 
 export type { SalonReferenceResolveOptions };
 
-/** `referenced_work_ids_json` 硬上限（08 §3.1，`referenced_work_ids_json` 列约定）。 */
+/** `referenced_work_ids_json` 硬上限（08 §3.1，`referenced_work_ids_json` 自动引用）。 */
 export const SALON_REFERENCE_MAX = 30;
 
 const WIKI_TITLE_MAX = 160;
@@ -295,8 +295,8 @@ export function serializeSalonReferenceIds(refs: readonly ResolvedSalonReference
   return JSON.stringify(ids);
 }
 
-/** 读取 `referenced_work_ids_json`：只接受非空字符串数组，去重保序，上限 30。 */
-export function parseSalonReferenceIds(raw: string | null): string[] {
+/** 读取 `referenced_work_ids_json`：只接受非空字符串数组，去重保序。仅普通帖的自动引用限制 30 篇。 */
+export function parseSalonReferenceIds(raw: string | null, curated = false): string[] {
   if (typeof raw !== "string" || raw.length === 0) return [];
   let parsed: unknown;
   try {
@@ -313,7 +313,7 @@ export function parseSalonReferenceIds(raw: string | null): string[] {
     if (workId.length === 0 || seen.has(workId)) continue;
     seen.add(workId);
     ids.push(workId);
-    if (ids.length >= SALON_REFERENCE_MAX) break;
+    if (!curated && ids.length >= SALON_REFERENCE_MAX) break;
   }
   return ids;
 }

@@ -15,7 +15,8 @@ import type {
 
 import type { LibsqlClient } from "../db/index.ts";
 import { loadAnthologyBundle } from "../queries/anthology.ts";
-import { parseSalonReferenceIds, SALON_REFERENCE_MAX } from "./references.ts";
+import { isCollection } from "./collections.ts";
+import { parseSalonReferenceIds } from "./references.ts";
 
 /** 合订本入口的最小篇数（08 §4 R3：1/2 篇不触发）。 */
 export const SALON_ANTHOLOGY_MIN_WORKS = 3;
@@ -89,9 +90,9 @@ export async function loadSalonThreadAnthologyBundle(
     works: [],
     skippedSlugs: [],
   };
-  const workIds = parseSalonReferenceIds(post.referenced_work_ids_json).slice(
-    0,
-    SALON_REFERENCE_MAX,
+  const workIds = parseSalonReferenceIds(
+    post.referenced_work_ids_json,
+    isCollection(post.prefix_tag),
   );
   if (workIds.length === 0) return empty;
 

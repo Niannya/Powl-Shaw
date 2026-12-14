@@ -11,6 +11,7 @@ import {
   createEvent,
   restoreEvent,
   setEventIntake,
+  setEventReview,
   takeDownEvent,
   updateEvent,
 } from "../apps/web/src/server/events/state.ts";
@@ -129,8 +130,8 @@ describe("event lifecycle compatibility reads", () => {
     expect(eventAllowsIntake({ status: "writing" })).toBe(true);
     expect(eventAllowsIntake({ status: "prep" })).toBe(false);
     expect(eventAllowsReview({ status: "review" })).toBe(true);
-    expect(eventAllowsReview({ status: "writing", review_open: 0 })).toBe(true);
-    expect(eventAllowsReview({ status: "archived", review_open: 1 })).toBe(false);
+    expect(eventAllowsReview({ status: "writing", review_open: 0 })).toBe(false);
+    expect(eventAllowsReview({ status: "archived", review_open: 1 })).toBe(true);
   });
 });
 
@@ -264,7 +265,7 @@ describe("explicit lifecycle writes", () => {
     const stored = await readRow(database, eventId);
     expect(stored["status"]).toBe("review");
     expect(readEventLifecycle(stored as never).intakeOpen).toBe(true);
-    expect(stored["review_open"]).toBeNull();
+    expect(stored["review_open"]).toBe(1);
   });
 
   it("archives explicitly without revealing or unsealing", async () => {
@@ -281,7 +282,7 @@ describe("explicit lifecycle writes", () => {
     const stored = await readRow(database, eventId);
     expect(stored["status"]).toBe("archived");
     expect(stored["intake_open"]).toBe(1);
-    expect(stored["review_open"]).toBeNull();
+    expect(stored["review_open"]).toBe(1);
   });
 
   it("rejects a stale version", async () => {
@@ -539,6 +540,89 @@ it("keeps mailed works and review matrix in sync across archive, removal and res
     const restored = await restoreEvent(client, { ...options, expectedVersion: 3 });
     expect(restored).toMatchObject({ ok: true, cacheTags: expect.arrayContaining(required) });
     await check(false);
+  } finally {
+    client.close();
+  }
+});
+
+it("keeps a whole edition together through overlapping rounds, closure and reopening", async () => {
+  const { client } = await fixture();
+  try {
+    const actorId = await seedUser(client, { role: "admin" });
+    const plan = {
+      editionNumber: 10,
+      roundCode: "一轮",
+      title: "第10届破晓",
+      additionalRounds: ["二轮", "决赛"],
+      status: "archived",
+      reviewOpen: true,
+      tracks: [{ slug: "a", name: "新月" }],
+    };
+    const created = await createEvent(client, actorId, inputFor("legacy-10", plan));
+    if (!created.ok) throw Error(created.code);
+    const rounds = (await client.execute("SELECT * FROM events ORDER BY sort_order")).rows;
+    expect(rounds.map((r) => r["round_code"])).toEqual(["一轮", "二轮", "决赛"]);
+    expect(rounds.map((r) => r["review_open"])).toEqual([1, 0, 0]);
+    expect((await client.execute("SELECT * FROM event_tracks")).rows).toHaveLength(3);
+    expect((await getEventVolumeView(client, { eventSlug: "legacy-10" }))?.event.title).toBe(
+      "第10届破晓·一轮",
+    );
+    expect((await loadHomePageData(client)).chronicleEditions).toHaveLength(0);
+    expect(
+      await createEvent(client, actorId, inputFor("next-main", { ...plan, editionNumber: 11 })),
+    ).toMatchObject({ ok: false, code: "active_edition" });
+    expect(
+      await updateEvent(
+        client,
+        actorId,
+        inputFor("legacy-10", { ...plan, eventId: created.eventId, additionalRounds: ["二轮"] }),
+      ),
+    ).toMatchObject({ ok: false, code: "duplicate_round" });
+    for (const r of rounds.slice(1))
+      expect(
+        await advanceEvent(client, {
+          actorId,
+          eventSlug: String(r["slug"]),
+          targetStatus: "writing",
+          expectedVersion: 1,
+        }),
+      ).toMatchObject({ ok: true });
+    expect(
+      await setEventReview(client, {
+        actorId,
+        eventSlug: "legacy-10",
+        enabled: false,
+        expectedVersion: 1,
+      }),
+    ).toMatchObject({ ok: true, status: "archived", reviewOpen: false });
+    for (const r of rounds.slice(1))
+      expect(
+        await archiveEvent(client, { actorId, eventSlug: String(r["slug"]), expectedVersion: 2 }),
+      ).toMatchObject({ ok: true });
+    expect((await loadHomePageData(client)).chronicleEditions).toHaveLength(1);
+    expect((await getEventVolumeView(client, { eventSlug: "legacy-10" }))?.event.title).toBe(
+      "第10届破晓",
+    );
+    expect(
+      await updateEvent(
+        client,
+        actorId,
+        inputFor("legacy-10", {
+          ...plan,
+          eventId: created.eventId,
+          expectedVersion: 2,
+          tracks: undefined,
+          roundCode: "初赛",
+          additionalRounds: ["加赛"],
+        }),
+      ),
+    ).toMatchObject({ ok: true });
+    expect((await loadHomePageData(client)).chronicleEditions).toHaveLength(0);
+    expect(
+      (await client.execute("SELECT round_code FROM events ORDER BY sort_order")).rows.map(
+        (row) => row["round_code"],
+      ),
+    ).toEqual(["初赛", "二轮", "决赛", "加赛"]);
   } finally {
     client.close();
   }
