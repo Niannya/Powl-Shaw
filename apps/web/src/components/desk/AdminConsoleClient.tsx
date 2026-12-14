@@ -803,7 +803,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                         核准后，所选历史作品将归入申请人的账号与笔名之下。
                                       </p>
                                       <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                                        {claim.applicantUsername} → {claim.authorDisplayName} (
+                                        {claim.applicantUsername} →{" "}
+                                        {claim.preferredPenName?.trim() || claim.authorDisplayName}{" "}
+                                        (
                                         <span className="font-[family-name:var(--font-mono)]">
                                           {claim.authorSlug}
                                         </span>
@@ -823,7 +825,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                         驳回后会通知申请人，作品保持未认领状态。
                                       </p>
                                       <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                                        {claim.applicantUsername} → {claim.authorDisplayName}
+                                        {claim.applicantUsername} →{" "}
+                                        {claim.preferredPenName?.trim() || claim.authorDisplayName}
                                       </p>
                                     </>
                                   }

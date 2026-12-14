@@ -72,6 +72,7 @@ export interface OwnPenNameClaim {
   claimId: string;
   authorSlug: string;
   authorDisplayName: string;
+  preferredPenName: string | null;
   requestedLinkVisibility: AuthorRow["link_visibility"];
   proofNote: string;
   targetWorkIds: readonly string[];
@@ -716,7 +717,6 @@ export async function approvePenNameClaim(
       const { creditsByWork, chosenByWork, workSlugs: targetSlugs } = revalidated.value;
       workSlugs.push(...targetSlugs);
 
-      let createdFreshPen = false;
       if (existing !== undefined) {
         targetAuthorId = readString(existing, "id");
         targetAuthorSlug = readString(existing, "slug");
@@ -745,7 +745,6 @@ export async function approvePenNameClaim(
         targetAuthorId = pen.id;
         targetAuthorSlug = pen.slug;
         targetAuthorDisplayName = pen.displayName;
-        createdFreshPen = true;
       }
 
       for (const workId of claim.targetWorkIds) {
@@ -779,8 +778,9 @@ export async function approvePenNameClaim(
         });
       }
 
-      // Empty source pen names are closed to further claiming. A first-time
-      // work-first claimant must not inherit the historical pen itself.
+      // Empty source pen names are closed to further claiming. A work-first
+      // claim transfers only the selected work credits and never attaches
+      // historical or unsigned ("佚名") source pens to the claimant's account.
       for (const authorId of touchedSourceAuthorIds) {
         if (authorId === targetAuthorId) continue;
         const remaining = await tx.execute({
@@ -788,20 +788,11 @@ export async function approvePenNameClaim(
           args: [authorId],
         });
         if (Number(remaining.rows[0]?.["n"] ?? 0) === 0) {
-          if (createdFreshPen) {
-            await tx.execute({
-              sql: `UPDATE authors SET is_claimable = 0
-                     WHERE id = ? AND claimed_by_user_id IS NULL`,
-              args: [authorId],
-            });
-          } else {
-            await tx.execute({
-              sql: `UPDATE authors
-                       SET claimed_by_user_id = ?, link_visibility = 'public_grouped', is_claimable = 0
-                     WHERE id = ? AND claimed_by_user_id IS NULL`,
-              args: [claim.userId, authorId],
-            });
-          }
+          await tx.execute({
+            sql: `UPDATE authors SET is_claimable = 0
+                   WHERE id = ? AND claimed_by_user_id IS NULL`,
+            args: [authorId],
+          });
         }
       }
     }
@@ -836,16 +827,24 @@ export async function approvePenNameClaim(
     });
 
     const otherPending = await tx.execute({
-      sql: `SELECT id, user_id FROM pen_name_claims
-             WHERE author_id = ? AND status = 'pending' AND id <> ?
-               AND (?='legacy' OR EXISTS(SELECT 1 FROM json_each(target_work_ids_json) WHERE value IN (SELECT value FROM json_each(?))))`,
-      args: [claim.authorId, claim.claimId, claimMode, JSON.stringify(claim.targetWorkIds)],
+      sql: `SELECT id, user_id, proof_note FROM pen_name_claims
+             WHERE status = 'pending' AND id <> ?
+               AND ((? = 'legacy' AND author_id = ?)
+                 OR (? <> 'legacy' AND EXISTS(SELECT 1 FROM json_each(target_work_ids_json) WHERE value IN (SELECT value FROM json_each(?)))))`,
+      args: [
+        claim.claimId,
+        claimMode,
+        claim.authorId,
+        claimMode,
+        JSON.stringify(claim.targetWorkIds),
+      ],
     });
     const affectedUserIds: string[] = [claim.userId];
     for (const row of otherPending.rows) {
       const record: RowRecord = row;
       const otherClaimId = readString(record, "id");
       const otherUserId = readString(record, "user_id");
+      const otherMeta = parseClaimProofMeta(readString(record, "proof_note"));
       await tx.execute({
         sql: `UPDATE pen_name_claims
                  SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
@@ -855,7 +854,7 @@ export async function approvePenNameClaim(
       await insertClaimNotification(tx, {
         recipientUserId: otherUserId,
         authorId: claim.authorId,
-        authorDisplayName: claim.authorDisplayName,
+        authorDisplayName: otherMeta.penName ?? claim.authorDisplayName,
         claimId: otherClaimId,
         approved: false,
         now: input.now,
@@ -870,6 +869,7 @@ export async function approvePenNameClaim(
     });
     const cacheTags = new Set<CacheTag>([
       cacheTag.publicProfiles(),
+      cacheTag.user(claim.userId),
       cacheTag.author(targetAuthorSlug),
       cacheTag.author(claim.authorSlug),
       cacheTag.home(),
@@ -878,6 +878,16 @@ export async function approvePenNameClaim(
       cacheTag.eventsIndex(),
       cacheTag.reviewsIndex(),
     ]);
+    if (touchedSourceAuthorIds.size > 0) {
+      const touchedSlugs = await tx.execute({
+        sql: `SELECT slug FROM authors WHERE id IN (${placeholders(touchedSourceAuthorIds.size)})`,
+        args: [...touchedSourceAuthorIds],
+      });
+      for (const row of touchedSlugs.rows) {
+        const slug = readString(row as RowRecord, "slug");
+        if (slug.length > 0) cacheTags.add(cacheTag.author(slug));
+      }
+    }
     for (const row of related.rows) {
       const slug = readString(row as RowRecord, "slug");
       if (slug.length > 0) cacheTags.add(cacheTag.author(slug));
@@ -917,10 +927,11 @@ export async function rejectPenNameClaim(
              WHERE id = ? AND status = 'pending'`,
       args: [input.reviewerId, input.now.toISOString(), claim.claimId],
     });
+    const proofMeta = parseClaimProofMeta(claim.proofNote);
     await insertClaimNotification(tx, {
       recipientUserId: claim.userId,
       authorId: claim.authorId,
-      authorDisplayName: claim.authorDisplayName,
+      authorDisplayName: proofMeta.penName ?? claim.authorDisplayName,
       claimId: claim.claimId,
       approved: false,
       now: input.now,
@@ -960,12 +971,14 @@ export async function listOwnClaims(
   return result.rows.map((row) => {
     const record: RowRecord = row;
     const status = readString(record, "status");
+    const proof = parseClaimProofMeta(readString(record, "proof_note"));
     return {
       claimId: readString(record, "claim_id"),
       authorSlug: readString(record, "author_slug"),
       authorDisplayName: readString(record, "author_display_name"),
+      preferredPenName: proof.penName,
       requestedLinkVisibility: toLinkVisibility(readString(record, "requested_link_visibility")),
-      proofNote: readString(record, "proof_note"),
+      proofNote: proof.note,
       targetWorkIds: parseTargetWorkIds(readString(record, "target_work_ids_json")),
       status: status === "approved" ? "approved" : status === "rejected" ? "rejected" : "pending",
       reviewedAt: readNullableString(record, "reviewed_at"),

@@ -208,4 +208,101 @@ describe("D80 account and owned bylines", () => {
     expect(anonymous?.senderDisplayName).toBe("匿名读者");
     expect(anonymous?.publicProfile).toBeUndefined();
   });
+
+  it("deletes unused pen names without polluting merged slugs and blocks deleting pens in use", async () => {
+    const { client } = db;
+    const owner = await seedUser(client);
+    const other = await seedUser(client);
+    await client.execute({
+      sql: "UPDATE users SET public_profile_slug='owner-home' WHERE id=?",
+      args: [owner],
+    });
+    const mainPen = await seedAuthor(client, {
+      slug: "main-pen",
+      displayName: "主笔名",
+      claimedByUserId: owner,
+      isClaimable: 0,
+    });
+    const unusedPen = await seedAuthor(client, {
+      slug: "unused-pen",
+      displayName: "误建笔名",
+      claimedByUserId: owner,
+      isClaimable: 0,
+    });
+    const workId = await seedWork(client, { slug: "owned-piece" });
+    await seedWorkAuthor(client, { workId, authorId: mainPen });
+    await client.execute({
+      sql: "UPDATE users SET askbox_author_id=?, profile_hidden_author_ids_json=? WHERE id=?",
+      args: [unusedPen, JSON.stringify([unusedPen]), owner],
+    });
+    await client.execute({
+      sql: "INSERT INTO askbox_mutes(owner_user_id, author_id, muted_user_id, created_at) VALUES (?, ?, ?, ?)",
+      args: [owner, unusedPen, other, "2026-12-14T00:00:00.000Z"],
+    });
+
+    const before = await listPenNames(client, owner);
+    expect(before?.pens.find((p) => p.slug === "main-pen")?.canDelete).toBe(false);
+    expect(before?.pens.find((p) => p.slug === "unused-pen")?.canDelete).toBe(true);
+
+    expect(
+      await editPenNames(client, owner, {
+        action: "delete",
+        pen: "main-pen",
+        version: before!.version,
+      }),
+    ).toMatchObject({ ok: false, error: "in_use", status: 409 });
+
+    const deleted = await editPenNames(client, owner, {
+      action: "delete",
+      pen: "unused-pen",
+      version: before!.version,
+    });
+    expect(deleted).toMatchObject({ ok: true });
+    if (!deleted.ok) return;
+    expect(deleted.list?.pens.map((p) => p.slug)).toEqual(["main-pen"]);
+
+    const userRow = (
+      await client.execute({
+        sql: "SELECT askbox_author_id, profile_hidden_author_ids_json, profile_merged_slugs_json FROM users WHERE id=?",
+        args: [owner],
+      })
+    ).rows[0];
+    expect(userRow?.["askbox_author_id"]).toBe(mainPen);
+    expect(JSON.parse(String(userRow?.["profile_hidden_author_ids_json"]))).toEqual([]);
+    expect(JSON.parse(String(userRow?.["profile_merged_slugs_json"]))).toEqual([]);
+
+    const preservedMute = await client.execute({
+      sql: "SELECT author_id, owner_user_id, muted_user_id FROM askbox_mutes WHERE owner_user_id=? AND muted_user_id=?",
+      args: [owner, other],
+    });
+    expect(preservedMute.rows).toHaveLength(1);
+    expect(preservedMute.rows[0]?.["author_id"]).toBeNull();
+
+    // Deleting a user's only unused pen clears askbox_author_id to null cleanly.
+    const solo = await seedUser(client);
+    const soloPen = await seedAuthor(client, {
+      slug: "solo-pen",
+      displayName: "唯一空笔名",
+      claimedByUserId: solo,
+      isClaimable: 0,
+    });
+    await client.execute({
+      sql: "UPDATE users SET public_profile_slug='solo-home', askbox_author_id=? WHERE id=?",
+      args: [soloPen, solo],
+    });
+    const soloDeleted = await editPenNames(client, solo, {
+      action: "delete",
+      pen: "solo-pen",
+      version: 0,
+    });
+    expect(soloDeleted).toMatchObject({ ok: true });
+    if (soloDeleted.ok) expect(soloDeleted.list?.pens).toEqual([]);
+    const soloRow = (
+      await client.execute({
+        sql: "SELECT askbox_author_id FROM users WHERE id=?",
+        args: [solo],
+      })
+    ).rows[0];
+    expect(soloRow?.["askbox_author_id"]).toBeNull();
+  });
 });

@@ -6,11 +6,13 @@ import {
   approvePenNameClaim,
   formatClaimProofNote,
   listClaimableWorks,
+  listOwnClaims,
   listOwnPenNames,
   parseClaimMode,
   parseClaimProofMeta,
   submitPenNameClaim,
 } from "../apps/web/src/server/auth/claims";
+import { listPenNames } from "../apps/web/src/server/works/pen-names";
 import {
   createP2Database,
   isoAt,
@@ -183,10 +185,13 @@ describe("work-first claims · submission and approval", () => {
     expect(credits.rows.map((row) => row["author_id"])).toEqual([targetAuthorId, targetAuthorId]);
 
     const oldRows = await db.client.execute({
-      sql: "SELECT slug, claimed_by_user_id FROM authors WHERE slug IN ('old-a', 'old-b')",
+      sql: "SELECT slug, claimed_by_user_id, is_claimable FROM authors WHERE slug IN ('old-a', 'old-b')",
       args: [],
     });
-    for (const row of oldRows.rows) expect(row["claimed_by_user_id"]).toBe(claimant);
+    for (const row of oldRows.rows) {
+      expect(row["claimed_by_user_id"]).toBeNull();
+      expect(Number(row["is_claimable"])).toBe(0);
+    }
 
     const reindex = await db.client.execute({
       sql: "SELECT needs_search_reindex FROM works WHERE id IN (?, ?) ORDER BY id",
@@ -477,6 +482,85 @@ describe("work-first claims · submission and approval", () => {
         now: new Date(P2_NOW),
       }),
     ).resolves.toMatchObject({ ok: false, code: "invalid_target", status: 400 });
+  });
+
+  it("never attaches emptied 佚名 source authors on work-first claims and exposes clean claim history", async () => {
+    const claimant = await seedUser(db.client, { username: "teresa" });
+    const reviewer = await seedUser(db.client, { username: "admin-reviewer", role: "admin" });
+    const existingPen = await seedAuthor(db.client, {
+      slug: "pen-yeye",
+      displayName: "夜叶",
+      claimedByUserId: claimant,
+      isClaimable: 0,
+      createdAt: isoAt(-2000),
+    });
+    const anon1 = await seedAuthor(db.client, { slug: "legacy-a-001", displayName: "佚名" });
+    const anon2 = await seedAuthor(db.client, { slug: "legacy-a-002", displayName: "佚名" });
+    const anon3 = await seedAuthor(db.client, { slug: "legacy-a-003", displayName: "佚名" });
+    await credited("work-1", "石油", anon1);
+    await credited("work-2", "电车梦的幻想", anon2);
+    await credited("work-3", "摆动", anon3);
+
+    const c1 = await submitPenNameClaim(db.client, {
+      userId: claimant,
+      rawInput: { targetWorkSlugs: ["work-1"], preferredPenName: "夜叶", proofNote: "" },
+      now: new Date(P2_NOW),
+    });
+    const c2 = await submitPenNameClaim(db.client, {
+      userId: claimant,
+      rawInput: { targetWorkSlugs: ["work-2"], preferredPenName: "夜叶", proofNote: "" },
+      now: new Date(P2_NOW),
+    });
+    const c3 = await submitPenNameClaim(db.client, {
+      userId: claimant,
+      rawInput: { targetWorkSlugs: ["work-3"], preferredPenName: "夜叶", proofNote: "我爱摆动" },
+      now: new Date(P2_NOW),
+    });
+    expect(c1.ok && c2.ok && c3.ok).toBe(true);
+    if (!c1.ok || !c2.ok || !c3.ok) return;
+
+    for (const claimId of [c1.claimId, c2.claimId, c3.claimId]) {
+      const approved = await approvePenNameClaim(db.client, {
+        claimId,
+        reviewerId: reviewer,
+        now: new Date(P2_NOW),
+      });
+      expect(approved.ok).toBe(true);
+    }
+
+    const ownPens = await listOwnPenNames(db.client, claimant);
+    expect(ownPens).toEqual([{ slug: "pen-yeye", displayName: "夜叶" }]);
+    const managed = await listPenNames(db.client, claimant);
+    expect(managed?.pens.map((p) => p.name)).toEqual(["夜叶"]);
+    expect(managed?.pens[0]?.works.map((w) => w.slug).sort()).toEqual([
+      "work-1",
+      "work-2",
+      "work-3",
+    ]);
+
+    const anonRows = await db.client.execute({
+      sql: "SELECT slug, claimed_by_user_id, is_claimable FROM authors WHERE slug IN ('legacy-a-001', 'legacy-a-002', 'legacy-a-003')",
+      args: [],
+    });
+    expect(anonRows.rows).toHaveLength(3);
+    for (const row of anonRows.rows) {
+      expect(row["claimed_by_user_id"]).toBeNull();
+      expect(Number(row["is_claimable"])).toBe(0);
+    }
+
+    const credits = await db.client.execute({
+      sql: "SELECT author_id FROM work_authors ORDER BY id",
+      args: [],
+    });
+    expect(credits.rows.every((r) => r["author_id"] === existingPen)).toBe(true);
+
+    const history = await listOwnClaims(db.client, claimant);
+    expect(history).toHaveLength(3);
+    for (const item of history) {
+      expect(item.preferredPenName).toBe("夜叶");
+      expect(item.proofNote).not.toContain("PS_CLAIM_V1");
+    }
+    expect(history.map((item) => item.proofNote).sort()).toEqual(["", "", "我爱摆动"]);
   });
 });
 

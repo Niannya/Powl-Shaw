@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { cacheTag, z, type CacheTag } from "@powlshaw/contracts";
+import { cacheTag, isCacheTag, z, type CacheTag } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db";
 import { withWriteTransaction } from "../auth/identity";
 import { hiddenIds } from "../auth/profile-shared";
@@ -35,9 +35,24 @@ export const penAction = z.discriminatedUnion("action", [
     shown: z.boolean(),
   }),
   z.strictObject({ action: z.literal("merge"), version, pen: slug, target: slug }),
+  z.strictObject({ action: z.literal("delete"), version, pen: slug }),
   z.strictObject({ action: z.literal("replace"), version, pen: slug, work: slug, target: slug }),
   z.strictObject({ action: z.literal("replaceNew"), version, pen: slug, work: slug, name }),
 ]);
+
+const PEN_IN_USE_EXPR = `(
+  EXISTS(SELECT 1 FROM work_authors WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM reading_essays WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM pen_name_claims WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM comments WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM salon_posts WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM salon_replies WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM margin_bubbles WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM margin_bubble_replies WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM event_judges WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM review_postscripts WHERE author_id = a.id)
+  OR EXISTS(SELECT 1 FROM askbox_items WHERE target_author_id = a.id OR sender_author_id = a.id)
+)`;
 
 async function ownerState(client: Executor, userId: string) {
   const row = (
@@ -53,14 +68,15 @@ async function ownerState(client: Executor, userId: string) {
   if (!hiddenWorks || !hiddenPens) return null;
   const pens = (
     await client.execute({
-      sql: `SELECT id,slug,display_name FROM authors
- WHERE claimed_by_user_id=? ORDER BY created_at,id`,
+      sql: `SELECT a.id,a.slug,a.display_name, ${PEN_IN_USE_EXPR} AS in_use FROM authors a
+ WHERE a.claimed_by_user_id=? ORDER BY a.created_at,a.id`,
       args: [userId],
     })
   ).rows.map((p) => ({
     id: String(p["id"]),
     slug: String(p["slug"]),
     name: String(p["display_name"]),
+    inUse: Number(p["in_use"] ?? 0) === 1,
   }));
   return { version: Number(row["profile_version"]), hiddenPens, hiddenWorks, pens };
 }
@@ -80,6 +96,7 @@ export async function listPenNames(client: Executor, userId: string) {
       slug: p.slug,
       name: p.name,
       shown: !data.hiddenPens.has(p.id),
+      canDelete: !p.inUse,
       works: credits.rows
         .filter((w) => w["pen_id"] === p.id)
         .map((w) => ({
@@ -205,6 +222,7 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
       });
       if (dup.rows.length) return fail("duplicate", 409);
     }
+    if (op.action === "delete" && source!.inUse) return fail("in_use", 409);
     const historical = "name" in op && (await historicalPenMatches(tx, [op.name])).length > 0;
     switch (op.action) {
       case "create":
@@ -224,6 +242,24 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
         await mergePens(tx, source!.id, target!.id);
         hiddenPens.delete(source!.id);
         break;
+      case "delete": {
+        const fallbackPen = pens.find((p) => p.id !== source!.id)?.id ?? null;
+        await tx.execute({
+          sql: `INSERT OR IGNORE INTO askbox_mutes(owner_user_id,author_id,muted_user_id,created_at)
+ SELECT COALESCE(owner_user_id,?),NULL,muted_user_id,created_at FROM askbox_mutes WHERE author_id=?`,
+          args: [userId, source!.id],
+        });
+        await tx.execute({
+          sql: "UPDATE users SET askbox_author_id=? WHERE id=? AND askbox_author_id=?",
+          args: [fallbackPen, userId, source!.id],
+        });
+        await tx.execute({
+          sql: "DELETE FROM authors WHERE id=? AND claimed_by_user_id=?",
+          args: [source!.id, userId],
+        });
+        hiddenPens.delete(source!.id);
+        break;
+      }
       case "replace":
       case "replaceNew": {
         const id = op.action === "replace" ? target!.id : await createPen(tx, userId, op.name);
@@ -274,6 +310,8 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
         }))
           tags.add(tag);
     }
+    if (source && isCacheTag(`author:${source.slug}`)) tags.add(cacheTag.author(source.slug));
+    if (target && isCacheTag(`author:${target.slug}`)) tags.add(cacheTag.author(target.slug));
     await tx.execute({
       sql: `UPDATE users SET profile_version=profile_version+1,profile_hidden_author_ids_json=?,profile_hidden_work_ids_json=? WHERE id=?`,
       args: [JSON.stringify([...hiddenPens]), JSON.stringify([...hiddenWorks]), userId],

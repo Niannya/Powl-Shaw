@@ -585,7 +585,7 @@ export function ClaimsFormClient({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)]">
-                          归属笔名：{claim.authorDisplayName}
+                          归属笔名：{claim.preferredPenName || claim.authorDisplayName}
                         </p>
                         <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                           认领 {claim.targetWorkIds.length} 篇作品

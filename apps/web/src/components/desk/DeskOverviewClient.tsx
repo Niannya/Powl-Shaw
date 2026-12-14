@@ -433,7 +433,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                   <div className="flex flex-wrap items-center justify-between gap-2.5">
                     <div className="min-w-0">
                       <p className="m-0 font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
-                        {claim.authorDisplayName}
+                        {claim.preferredPenName || claim.authorDisplayName}
                       </p>
                       <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                         {claim.targetWorkIds.length} 篇作品 · 笔名将归入统一主页

@@ -15,6 +15,7 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [choice, setChoice] = useState<Target | null>(null);
+  const [deletingPen, setDeletingPen] = useState<string | null>(null);
   const router = useRouter();
   async function apply(op: Operation, form?: HTMLFormElement) {
     if (busy) return;
@@ -36,13 +37,16 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
               ? copy.conflict
               : result.error === "locked"
                 ? copy.locked
-                : copy.error,
+                : result.error === "in_use"
+                  ? copy.inUse
+                  : copy.error,
         );
         return;
       }
       form?.reset();
       setList(result.list);
       setChoice(null);
+      setDeletingPen(null);
       setNotice(result.historical ? copy.nameHelp : copy.saved);
       router.refresh();
     } catch {
@@ -89,13 +93,14 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
           aria-label={label}
           className={`${fieldClass} max-w-44 text-sm`}
           value={here?.target ?? ""}
-          onChange={(e) =>
+          onChange={(e) => {
+            setDeletingPen(null);
             setChoice(
               work
                 ? { action: "replace", work, pen: pen.slug, target: e.target.value }
                 : { action: "merge", pen: pen.slug, target: e.target.value },
-            )
-          }
+            );
+          }}
         >
           <option value="">{label}</option>
           {available.map((p) => (
@@ -192,6 +197,40 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
                 {copy.show}
               </label>
               {choose(pen)}
+              {pen.canDelete ? (
+                deletingPen === pen.slug ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <p className="basis-full text-sm text-[var(--ink-secondary)]">
+                      {copy.deleteWarn}
+                    </p>
+                    <button
+                      type="button"
+                      className="ps-spine-action"
+                      onClick={() => void apply({ action: "delete", pen: pen.slug })}
+                    >
+                      {copy.confirmDelete}
+                    </button>
+                    <button
+                      type="button"
+                      className="ps-spine-action"
+                      onClick={() => setDeletingPen(null)}
+                    >
+                      {copy.cancel}
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="ps-spine-action"
+                    onClick={() => {
+                      setChoice(null);
+                      setDeletingPen(pen.slug);
+                    }}
+                  >
+                    {copy.deletePen}
+                  </button>
+                )
+              ) : null}
             </div>
             <div className="mt-4 divide-y divide-[var(--border-hair)]">
               {!pen.works.length ? (
