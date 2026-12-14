@@ -161,6 +161,9 @@ const CONTRACT_KEY_UNIVERSE = new Set<string>([
   "replies",
   "floorNumber",
   "replyRef",
+  "parentReplyRef",
+  "parentFloorNumber",
+  "replyToDisplayName",
   "reply",
   "isOriginalPoster",
   // composite views
@@ -590,7 +593,15 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
     type SourceKeys = QuoteKeys | "workId" | "visibility" | "isRevealed";
     type ReplyKeys = "displayName" | "contentHtml" | "publicProfile";
     type FloorKeys =
-      "floorNumber" | "replyRef" | "reply" | "isOriginalPoster" | "postedOn" | "canDelete";
+      | "floorNumber"
+      | "replyRef"
+      | "parentReplyRef"
+      | "parentFloorNumber"
+      | "replyToDisplayName"
+      | "reply"
+      | "isOriginalPoster"
+      | "postedOn"
+      | "canDelete";
     type ListItemKeys =
       | "postRef"
       | "visibility"
@@ -924,9 +935,12 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
       "canDelete",
       "floorNumber",
       "isOriginalPoster",
+      "parentFloorNumber",
+      "parentReplyRef",
       "postedOn",
       "reply",
       "replyRef",
+      "replyToDisplayName",
     ]);
     expect(sortedKeys(first.reply)).toEqual(["contentHtml", "displayName", "publicProfile"]);
     expect(first.floorNumber).toBe(1);
@@ -1363,8 +1377,9 @@ describe("E · CreateSalonReplyInput 归属与本地 schema 一致性", () => {
     const parsed = salonReplyInputSchema.safeParse({ contentMarkdown: "回应" });
     expect(parsed.success).toBe(true);
     if (parsed.success) {
-      expect(sortedKeys(parsed.data)).toEqual(["contentMarkdown"]);
+      expect(sortedKeys(parsed.data)).toEqual(["contentMarkdown", "parentReplyId"]);
       expect(parsed.data.contentMarkdown).toBe("回应");
+      expect(parsed.data.parentReplyId).toBeNull();
     }
     expect(salonReplyInputSchema.safeParse({ contentMarkdown: "x".repeat(4000) }).success).toBe(
       true,
@@ -1387,7 +1402,7 @@ describe("E · CreateSalonReplyInput 归属与本地 schema 一致性", () => {
     expect(SALON_EDIT_WINDOW_MS).toBe(30 * 60 * 1000);
   });
 
-  it("本地 schema 不夹带未知键：data 恰为 { contentMarkdown }（写入路径不会外扩列）", () => {
+  it("本地 schema 不夹带未知键：data 恰为 { contentMarkdown, parentReplyId }（写入路径不会外扩列）", () => {
     const parsed = salonReplyInputSchema.safeParse({
       contentMarkdown: "回应",
       user_id: "attacker",
@@ -1395,7 +1410,7 @@ describe("E · CreateSalonReplyInput 归属与本地 schema 一致性", () => {
     });
     expect(parsed.success).toBe(true);
     if (!parsed.success) return;
-    expect(sortedKeys(parsed.data)).toEqual(["contentMarkdown"]);
+    expect(sortedKeys(parsed.data)).toEqual(["contentMarkdown", "parentReplyId"]);
     expect("user_id" in parsed.data).toBe(false);
   });
 });

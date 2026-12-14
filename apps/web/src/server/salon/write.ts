@@ -36,8 +36,9 @@ export const SALON_EDIT_WINDOW_MS = 30 * 60 * 1000;
 /** Reply bodies are capped at 4000 characters (the comment editor ceiling). */
 export const SALON_REPLY_MAX_LENGTH = 4000;
 
-const NESTED_REPLY_FIELDS = [
+const PARENT_REPLY_FIELDS = [
   "parentReplyId",
+  "parentReplyRef",
   "parent_reply_id",
   "replyToReplyId",
   "reply_to_reply_id",
@@ -85,6 +86,7 @@ export type DeleteSalonReplyResult = { readonly ok: true } | SalonWriteFailure;
  */
 export interface SalonReplyInput {
   readonly contentMarkdown: string;
+  readonly parentReplyId: string | null;
 }
 
 export type SalonReplyParseResult =
@@ -97,14 +99,22 @@ export const salonReplyInputSchema: {
     if (typeof value !== "object" || value === null || Array.isArray(value)) {
       return { success: false };
     }
-    // A reply targets the enclosing post only. Do not silently flatten a nested request.
-    if (NESTED_REPLY_FIELDS.some((field) => Object.hasOwn(value, field))) {
-      return { success: false };
+    const record = value as Record<string, unknown>;
+    let parentReplyId: string | null = null;
+    for (const field of PARENT_REPLY_FIELDS) {
+      if (!Object.hasOwn(record, field)) continue;
+      const rawParent = record[field];
+      if (rawParent === undefined || rawParent === null) continue;
+      if (typeof rawParent !== "string") return { success: false };
+      const trimmed = rawParent.trim();
+      if (trimmed.length === 0 || trimmed.length > 128) return { success: false };
+      parentReplyId = trimmed;
+      break;
     }
-    const content = (value as { contentMarkdown?: unknown }).contentMarkdown;
+    const content = record["contentMarkdown"];
     if (typeof content !== "string") return { success: false };
     if (content.length < 1 || content.length > SALON_REPLY_MAX_LENGTH) return { success: false };
-    return { success: true, data: { contentMarkdown: content } };
+    return { success: true, data: { contentMarkdown: content, parentReplyId } };
   },
 };
 
@@ -702,11 +712,27 @@ export async function createSalonReply(
       return fail(403, "forbidden");
     }
 
+    if (input.parentReplyId !== null) {
+      const parentCheck = await tx.execute({
+        sql: "SELECT id FROM salon_replies WHERE id = ? AND post_id = ? LIMIT 1",
+        args: [input.parentReplyId, params.postId],
+      });
+      if (parentCheck.rows.length === 0) return fail(400, "invalid_input");
+    }
+
     await tx.execute({
       sql: `INSERT INTO salon_replies
-              (id, post_id, user_id, author_id, display_name, content_html, created_at)
-            VALUES (?, ?, ?, NULL, ?, ?, ?)`,
-      args: [id, params.postId, params.actor.id, params.actor.username, body.html, createdAt],
+              (id, post_id, parent_reply_id, user_id, author_id, display_name, content_html, created_at)
+            VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
+      args: [
+        id,
+        params.postId,
+        input.parentReplyId,
+        params.actor.id,
+        params.actor.username,
+        body.html,
+        createdAt,
+      ],
     });
     await tx.execute({
       sql: `UPDATE salon_posts
@@ -716,6 +742,7 @@ export async function createSalonReply(
     });
     await insertSalonReplyNotification(tx as unknown as LibsqlClient, {
       postId: params.postId,
+      parentReplyId: input.parentReplyId,
       replyUserId: params.actor.id,
       replyDisplayName: params.actor.username,
       replyHtml: body.html,
@@ -748,7 +775,7 @@ export async function deleteSalonReply(
   if (!post) return fail(404, "post_not_found");
 
   const replyResult = await client.execute({
-    sql: `SELECT id, user_id, display_name, created_at
+    sql: `SELECT id, user_id, display_name, created_at, parent_reply_id
             FROM salon_replies WHERE id = ? AND post_id = ? LIMIT 1`,
     args: [params.replyId, params.postId],
   });
@@ -785,23 +812,36 @@ export async function deleteSalonReply(
     // F2: the notification is written with the reply's own `now`, so the exact
     // (recipient, actor_display, created_at) key identifies it. Delete only when
     // the key resolves to a single row; an ambiguous or empty key is left alone.
-    const recipientUserId = str(post["user_id"]);
+    const recipientIds = new Set<string>();
+    const postOwnerId = str(post["user_id"]);
+    if (postOwnerId.length > 0) recipientIds.add(postOwnerId);
+    const parentReplyId = reply["parent_reply_id"];
+    if (typeof parentReplyId === "string" && parentReplyId.length > 0) {
+      const parentRow = await tx.execute({
+        sql: "SELECT user_id FROM salon_replies WHERE id = ? AND post_id = ? LIMIT 1",
+        args: [parentReplyId, params.postId],
+      });
+      const parentOwnerId = str(parentRow.rows[0]?.["user_id"]);
+      if (parentOwnerId.length > 0) recipientIds.add(parentOwnerId);
+    }
     const actorDisplay = str(reply["display_name"]);
     const repliedAt = str(reply["created_at"]);
-    if (recipientUserId.length > 0 && actorDisplay.length > 0 && repliedAt.length > 0) {
-      const matches = await tx.execute({
-        sql: `SELECT id FROM notifications
-               WHERE type = 'salon_replied' AND target_type = 'salon_post'
-                 AND target_id = ? AND recipient_user_id = ?
-                 AND actor_display = ? AND created_at = ?
-               LIMIT 2`,
-        args: [params.postId, recipientUserId, actorDisplay, repliedAt],
-      });
-      if (matches.rows.length === 1) {
-        await tx.execute({
-          sql: "DELETE FROM notifications WHERE id = ?",
-          args: [str(matches.rows[0]?.["id"])],
+    if (actorDisplay.length > 0 && repliedAt.length > 0) {
+      for (const recipientUserId of recipientIds) {
+        const matches = await tx.execute({
+          sql: `SELECT id FROM notifications
+                 WHERE type = 'salon_replied' AND target_type = 'salon_post'
+                   AND target_id = ? AND recipient_user_id = ?
+                   AND actor_display = ? AND created_at = ?
+                 LIMIT 2`,
+          args: [params.postId, recipientUserId, actorDisplay, repliedAt],
         });
+        if (matches.rows.length === 1) {
+          await tx.execute({
+            sql: "DELETE FROM notifications WHERE id = ?",
+            args: [str(matches.rows[0]?.["id"])],
+          });
+        }
       }
     }
     return true;

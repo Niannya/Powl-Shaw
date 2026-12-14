@@ -29,6 +29,7 @@ import { rebuildReviewSearchDocument } from "../search/documents.ts";
 
 export type ReviewWriteErrorCode =
   | "invalid_input"
+  | "invalid_parent"
   | "forbidden"
   | "not_found"
   | "version_conflict"
@@ -232,6 +233,7 @@ interface ExistingReviewRow {
   readonly version: number;
   readonly submission_id: string | null;
   readonly judge_id: string | null;
+  readonly judge_display_name: string;
   readonly reviewer_user_id: string | null;
   readonly pass_vote: string | null;
   readonly deleted_at: string | null;
@@ -243,8 +245,8 @@ async function loadReviewById(
   reviewId: string,
 ): Promise<ExistingReviewRow | null> {
   const result = await tx.execute({
-    sql: `SELECT id, event_id, version, submission_id, judge_id, reviewer_user_id, pass_vote,
-                 deleted_at, track_id
+    sql: `SELECT id, event_id, version, submission_id, judge_id, judge_display_name, reviewer_user_id,
+                 pass_vote, deleted_at, track_id
             FROM reviews WHERE id = ?
               AND EXISTS (SELECT 1 FROM events WHERE id=reviews.event_id AND taken_down_at IS NULL)
               AND (submission_id IS NULL OR EXISTS (
@@ -261,6 +263,7 @@ async function loadReviewById(
     version: n(row["version"]),
     submission_id: typeof row["submission_id"] === "string" ? row["submission_id"] : null,
     judge_id: typeof row["judge_id"] === "string" ? row["judge_id"] : null,
+    judge_display_name: s(row["judge_display_name"]),
     reviewer_user_id: typeof row["reviewer_user_id"] === "string" ? row["reviewer_user_id"] : null,
     pass_vote: typeof row["pass_vote"] === "string" ? row["pass_vote"] : null,
     deleted_at: typeof row["deleted_at"] === "string" ? row["deleted_at"] : null,
@@ -628,9 +631,10 @@ export interface ReviewPostscriptSuccess {
 export type ReviewPostscriptOutcome = ReviewPostscriptSuccess | ReviewWriteFailure;
 
 /**
- * Single-layer postscript (`06 §4 R4`): a work author (optionally anonymous) or
- * a non-participating staff member may append one note. Nothing may reply to a
- * postscript, and a soft-deleted review keeps the placeholder.
+ * Multi-level postscripts (`06 §4 R4`): a work author (optionally anonymous),
+ * the original reviewer (speaking under their existing `judge_display_name`
+ * without exposing `reviewer_user_id`), or an event planner may append notes
+ * and reply to existing postscripts under the same review.
  */
 export async function createReviewPostscript(
   client: LibsqlClient,
@@ -646,7 +650,20 @@ export async function createReviewPostscript(
     const review = await loadReviewById(tx, input.reviewRef);
     if (!review || review.deleted_at !== null) return reviewWriteFailure("not_found", 404);
 
-    let displayAlias = "匿名作者";
+    let parentPostscriptId: string | null = null;
+    if (input.parentPostscriptRef !== undefined && input.parentPostscriptRef !== null) {
+      const parentCheck = await tx.execute({
+        sql: `SELECT id FROM review_postscripts
+               WHERE id = ? AND review_id = ? LIMIT 1`,
+        args: [input.parentPostscriptRef, review.id],
+      });
+      if (parentCheck.rows.length === 0) {
+        return reviewWriteFailure("invalid_parent", 400);
+      }
+      parentPostscriptId = input.parentPostscriptRef;
+    }
+
+    let displayAlias = "编务";
     let isWorkAuthor = 0;
     let authorId: string | null = null;
     if (input.authorSlug !== null && input.authorSlug !== undefined) {
@@ -671,26 +688,22 @@ export async function createReviewPostscript(
       authorId = s(row["id"]);
       isWorkAuthor = 1;
       displayAlias = input.asAnonymousWorkAuthor ? "匿名作者" : s(row["display_name"]);
+    } else if (review.reviewer_user_id === actorId) {
+      displayAlias = review.judge_display_name;
     } else if (!(await canPlanEvents(tx, actorId))) {
       return reviewWriteFailure("forbidden", 403);
     }
 
-    const duplicate = await tx.execute({
-      sql: `SELECT 1 FROM review_postscripts
-             WHERE review_id = ? AND user_id = ? LIMIT 1`,
-      args: [review.id, actorId],
-    });
-    if (duplicate.rows.length > 0) return reviewWriteFailure("postscript_exists", 409);
-
     const postscriptId = cryptoRandomId();
     await tx.execute({
       sql: `INSERT INTO review_postscripts
-              (id, review_id, user_id, author_id, display_alias, is_work_author,
-               content_text, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+              (id, review_id, parent_postscript_id, user_id, author_id, display_alias,
+               is_work_author, content_text, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         postscriptId,
         review.id,
+        parentPostscriptId,
         actorId,
         authorId,
         displayAlias,

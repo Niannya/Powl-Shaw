@@ -824,7 +824,7 @@ describe("work comments", () => {
     expect(stored.rows[0]?.["parent_comment_id"]).toBe(parentId);
   });
 
-  it("rejects reply-to-reply, unknown, deleted, and cross-work parents", async () => {
+  it("allows reply-to-reply while rejecting unknown, deleted, and cross-work parents", async () => {
     const userId = await seedUser(db.client, { username: "deep-replier" });
     const workId = await seedWork(db.client, { slug: "comment-parent", visibility: "published" });
     const otherWorkId = await seedWork(db.client, {
@@ -850,7 +850,17 @@ describe("work comments", () => {
       displayName: "别处",
     });
 
-    const cases = [replyId, randomUUID(), deletedId, foreignParentId];
+    const nested = await createWorkComment(db.client, {
+      actor: actorFor(userId, "deep-replier"),
+      rawInput: commentBody("comment-parent", {
+        parentCommentRef: replyId,
+        contentMarkdown: "二级嵌套回复",
+      }),
+      now: new Date(P2_NOW),
+    });
+    expect(nested.ok).toBe(true);
+
+    const cases = [randomUUID(), deletedId, foreignParentId];
     for (const parentCommentRef of cases) {
       const failure = expectCommentFailure(
         await createWorkComment(db.client, {
@@ -862,7 +872,7 @@ describe("work comments", () => {
       expect(failure.status).toBe(400);
       expect(failure.code).toBe("invalid_parent");
     }
-    expect(await countRows(db.client, "comments", "work_id = ?", [workId])).toBe(3);
+    expect(await countRows(db.client, "comments", "work_id = ?", [workId])).toBe(4);
   });
 
   it("derives the heimu flag and stores the spoiler span", async () => {
@@ -1128,7 +1138,7 @@ describe("comment routes", () => {
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
     expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
 
-    // An opaque ref that is not a live top-level floor of this work must not write.
+    // An opaque ref to a live child reply is accepted; a deleted comment ref must not write.
     cacheMocks.revalidateTag.mockClear();
     const replyId = await seedComment(db.client, {
       workId,
@@ -1136,19 +1146,40 @@ describe("comment routes", () => {
       displayName: "子层",
       parentCommentId: parentId,
     });
-    const refused = await commentsPOST(
+    const nested = await commentsPOST(
       jsonRequest(
         "https://example.test/api/works/route-reply/comments",
         commentBody("stale-slug", {
           parentCommentRef: publicRef(replyId),
-          contentMarkdown: "越级回复",
+          contentMarkdown: "二级回复",
+        }),
+        { headers: { cookie } },
+      ),
+      { params: Promise.resolve({ slug: "route-reply" }) },
+    );
+    expect(nested.status).toBe(200);
+    expect(await countRows(db.client, "comments", "parent_comment_id = ?", [replyId])).toBe(1);
+
+    cacheMocks.revalidateTag.mockClear();
+    const deletedId = await seedComment(db.client, {
+      workId,
+      userId,
+      displayName: "已删层",
+      deletedAt: isoAt(1_000),
+    });
+    const refused = await commentsPOST(
+      jsonRequest(
+        "https://example.test/api/works/route-reply/comments",
+        commentBody("stale-slug", {
+          parentCommentRef: publicRef(deletedId),
+          contentMarkdown: "已删回复",
         }),
         { headers: { cookie } },
       ),
       { params: Promise.resolve({ slug: "route-reply" }) },
     );
     expect(refused.status).toBe(400);
-    expect(await countRows(db.client, "comments", "content_html = ?", ["越级回复"])).toBe(0);
+    expect(await countRows(db.client, "comments", "content_html = ?", ["已删回复"])).toBe(0);
     expect(cacheMocks.revalidateTag).not.toHaveBeenCalled();
   });
 

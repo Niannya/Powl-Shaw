@@ -73,6 +73,7 @@ function interactionArgs(actorId: string): [string, string, string] {
 export type BubbleWriteErrorCode =
   | "unauthorized"
   | "invalid_input"
+  | "invalid_parent"
   | "not_found"
   | "taken_down"
   | "not_enrolled"
@@ -482,7 +483,8 @@ async function loadWorkReplyUrl(client: Reader, bubble: BubbleRow): Promise<stri
 }
 
 /**
- * `07 §4 R4` — one-layer reply to a shared bubble (or one's own private bubble).
+ * `07 §4 R4` — reply to a shared bubble (or one's own private bubble), optionally
+ * nested under an existing reply in the same bubble.
  *
  * Rechecks visibility in the atomic reply/counter/notification batch.
  */
@@ -492,10 +494,18 @@ export async function addMarginBubbleReply(
   bubbleRef: string,
   contentText: string,
   now = new Date(),
+  parentReplyRef: string | null = null,
 ): Promise<AddMarginBubbleReplySuccess | BubbleWriteFailure> {
   const text = typeof contentText === "string" ? contentText : "";
   if (text.trim().length === 0 || text.length > BUBBLE_REPLY_MAX_LENGTH) {
     return failure("invalid_input", 400);
+  }
+  let normalizedParentReplyId: string | null = null;
+  if (parentReplyRef !== null && parentReplyRef !== undefined) {
+    if (typeof parentReplyRef !== "string" || parentReplyRef.trim().length === 0) {
+      return failure("invalid_parent", 400);
+    }
+    normalizedParentReplyId = parentReplyRef.trim();
   }
 
   const actor = await loadActiveActor(client, actorId);
@@ -506,6 +516,25 @@ export async function addMarginBubbleReply(
 
   const context = await resolveBubbleReadContext(client, actorId, bubble);
   if (!context.ok) return context;
+
+  let parentReply: { id: string; userId: string; authorId: string | null } | null = null;
+  if (normalizedParentReplyId !== null) {
+    const parentRow = (
+      await client.execute({
+        sql: `SELECT id, user_id, author_id
+                FROM margin_bubble_replies
+               WHERE id = ? AND bubble_id = ?
+               LIMIT 1`,
+        args: [normalizedParentReplyId, bubble.id],
+      })
+    ).rows[0];
+    if (!parentRow) return failure("invalid_parent", 400);
+    parentReply = {
+      id: s(parentRow["id"]),
+      userId: s(parentRow["user_id"]),
+      authorId: parentRow["author_id"] === null ? null : s(parentRow["author_id"]),
+    };
+  }
 
   const pen = await resolvePenName(
     client,
@@ -526,8 +555,11 @@ export async function addMarginBubbleReply(
 
   const replyRef = randomUUID();
   const stamp = now.toISOString();
+  const shouldNotifyBubbleOwner = bubble.user_id !== actorId;
+  const shouldNotifyParentAuthor =
+    parentReply !== null && parentReply.userId !== actorId && parentReply.userId !== bubble.user_id;
   let targetUrl: string | null = null;
-  if (bubble.user_id !== actorId) {
+  if (shouldNotifyBubbleOwner || shouldNotifyParentAuthor) {
     const chapter = context.chapter;
     targetUrl = chapter
       ? `/reading/${chapter.bookSlug}/${chapter.chapterIndex}`
@@ -537,11 +569,12 @@ export async function addMarginBubbleReply(
   const statements = [
     {
       sql: `INSERT INTO margin_bubble_replies
-              (id, bubble_id, user_id, author_id, display_name, content_text, created_at)
-            SELECT ?, mb.id, ?, ?, ?, ?, ? FROM margin_bubbles mb
+              (id, bubble_id, parent_reply_id, user_id, author_id, display_name, content_text, created_at)
+            SELECT ?, mb.id, ?, ?, ?, ?, ?, ? FROM margin_bubbles mb
              WHERE mb.id = ? AND ${BUBBLE_INTERACTION_SQL}`,
       args: [
         replyRef,
+        parentReply?.id ?? null,
         actorId,
         pen.authorId,
         pen.displayName,
@@ -558,7 +591,7 @@ export async function addMarginBubbleReply(
       args: [stamp, bubble.id, replyRef],
     },
   ];
-  if (targetUrl !== null) {
+  if (targetUrl !== null && shouldNotifyBubbleOwner) {
     statements.push({
       sql: `INSERT INTO notifications
               (id, recipient_user_id, recipient_author_id, type, actor_display, target_type,
@@ -567,6 +600,20 @@ export async function addMarginBubbleReply(
                    mb.id, ?, ?, r.created_at, NULL
               FROM margin_bubble_replies r JOIN margin_bubbles mb ON mb.id = r.bubble_id
              WHERE r.id = ? AND mb.user_id <> r.user_id`,
+      args: [randomUUID(), targetUrl, text.slice(0, BUBBLE_EXCERPT_MAX_LENGTH), replyRef],
+    });
+  }
+  if (targetUrl !== null && shouldNotifyParentAuthor && parentReply !== null) {
+    statements.push({
+      sql: `INSERT INTO notifications
+              (id, recipient_user_id, recipient_author_id, type, actor_display, target_type,
+               target_id, target_url, excerpt, created_at, read_at)
+            SELECT ?, pr.user_id, pr.author_id, 'bubble_replied', r.display_name, 'bubble',
+                   mb.id, ?, ?, r.created_at, NULL
+              FROM margin_bubble_replies r
+              JOIN margin_bubble_replies pr ON pr.id = r.parent_reply_id
+              JOIN margin_bubbles mb ON mb.id = r.bubble_id
+             WHERE r.id = ? AND pr.user_id <> r.user_id AND pr.user_id <> mb.user_id`,
       args: [randomUUID(), targetUrl, text.slice(0, BUBBLE_EXCERPT_MAX_LENGTH), replyRef],
     });
   }

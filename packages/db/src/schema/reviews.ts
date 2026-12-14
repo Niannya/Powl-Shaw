@@ -1,3 +1,4 @@
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   index,
   integer,
@@ -88,6 +89,10 @@ export const reviewPostscripts = sqliteTable(
     reviewId: text("review_id")
       .notNull()
       .references(() => reviews.id, { onDelete: "cascade" }),
+    parentPostscriptId: text("parent_postscript_id").references(
+      (): AnySQLiteColumn => reviewPostscripts.id,
+      { onDelete: "set null" },
+    ),
     userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
     authorId: text("author_id").references(() => authors.id, { onDelete: "set null" }),
     displayAlias: text("display_alias").notNull(),
@@ -95,7 +100,10 @@ export const reviewPostscripts = sqliteTable(
     contentText: text("content_text").notNull(),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_postscripts_review").on(t.reviewId, t.createdAt)],
+  (t) => [
+    index("idx_postscripts_review").on(t.reviewId, t.createdAt),
+    index("idx_postscripts_parent").on(t.parentPostscriptId),
+  ],
 );
 
 /** 06 §5.4 askbox_items — no muted_for_author_ids_json (I-06) */

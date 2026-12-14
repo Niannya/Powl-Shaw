@@ -33,6 +33,7 @@ export interface SalonPostRow {
 export interface SalonReplyRow {
   id: string;
   post_id: string;
+  parent_reply_id?: string | null;
   user_id: string;
   author_id: string | null;
   display_name: string;

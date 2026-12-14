@@ -15,6 +15,7 @@ import { useRouter } from "next/navigation";
 import type {
   PrivateWorkViewerStateDto,
   PublicCommentDto,
+  WorkCommentReplyDto,
   WorkCommentThreadDto,
 } from "@powlshaw/contracts";
 import {
@@ -105,6 +106,76 @@ function CommentBodyHtml({ html }: Readonly<CommentBodyHtmlProps>) {
   );
 }
 
+function insertReplyRecursive(
+  replies: readonly WorkCommentReplyDto[],
+  parentRef: string,
+  created: WorkCommentReplyDto,
+): { readonly updated: readonly WorkCommentReplyDto[]; readonly inserted: boolean } {
+  let inserted = false;
+  const updated = replies.map((reply) => {
+    if (reply.commentRef === parentRef) {
+      inserted = true;
+      return {
+        ...reply,
+        replies: [...(reply.replies ?? []), created],
+      };
+    }
+    if (reply.replies && reply.replies.length > 0) {
+      const childRes = insertReplyRecursive(reply.replies, parentRef, created);
+      if (childRes.inserted) {
+        inserted = true;
+        return { ...reply, replies: childRes.updated };
+      }
+    }
+    return reply;
+  });
+  return { updated, inserted };
+}
+
+function removeCommentRecursive(
+  replies: readonly WorkCommentReplyDto[],
+  targetRef: string,
+  mode: "soft" | "hard",
+): readonly WorkCommentReplyDto[] {
+  const next: WorkCommentReplyDto[] = [];
+  for (const reply of replies) {
+    if (reply.commentRef === targetRef) {
+      if (mode === "soft") {
+        next.push({ ...reply, entry: { kind: "removed" } });
+      }
+      continue;
+    }
+    if (reply.replies && reply.replies.length > 0) {
+      next.push({
+        ...reply,
+        replies: removeCommentRecursive(reply.replies, targetRef, mode),
+      });
+    } else {
+      next.push(reply);
+    }
+  }
+  return next;
+}
+
+function commentIndentClass(depth: number): string {
+  if (depth <= 1) {
+    return "mt-4 mb-0 ml-4 list-none space-y-4 border-l border-[var(--border-hair)] pl-4 sm:ml-6 sm:pl-5";
+  }
+  if (depth === 2) {
+    return "mt-3 mb-0 ml-3 list-none space-y-3 border-l border-[var(--border-hair)] pl-3 sm:ml-4 sm:pl-4";
+  }
+  if (depth === 3) {
+    return "mt-3 mb-0 ml-0 list-none space-y-3 border-l border-[var(--border-hair)] pl-3 sm:ml-4 sm:pl-4";
+  }
+  return "mt-3 mb-0 ml-0 list-none space-y-3 border-l border-[var(--border-hair)] pl-3";
+}
+
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
+
 export function WorkCommentsSection({
   workSlug,
   initialComments,
@@ -141,18 +212,23 @@ export function WorkCommentsSection({
   const canUseBlindAlias = Boolean(viewerState?.isWorkAuthor && viewerState.blindStageAliasCode);
   const ownAuthors = viewerState?.ownAuthors ?? [];
 
-  const handleStartReply = (thread: WorkCommentThreadDto, entry: LiveCommentEntry) => {
+  const handleStartReply = (commentRef: string, floorNumber: number, displayName: string) => {
     setReplyTarget({
-      commentRef: thread.commentRef,
-      floorNumber: thread.floorNumber,
-      displayName: entry.displayName,
+      commentRef,
+      floorNumber,
+      displayName,
     });
     setStatusError(null);
     setStatusSuccess(null);
-    formRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    formRef.current?.scrollIntoView({
+      behavior: prefersReducedMotion() ? "instant" : "smooth",
+      block: "nearest",
+    });
+    const textarea = formRef.current?.querySelector<HTMLTextAreaElement>("textarea");
+    textarea?.focus();
   };
 
-  const handleDeleteComment = async (targetCommentRef: string, parentCommentRef: string | null) => {
+  const handleDeleteComment = async (targetCommentRef: string, isTopLevel: boolean) => {
     setStatusError(null);
     setStatusSuccess(null);
 
@@ -169,7 +245,7 @@ export function WorkCommentsSection({
 
       if (response.ok && payload?.ok) {
         const mode = payload.mode ?? "hard";
-        if (parentCommentRef === null) {
+        if (isTopLevel) {
           if (mode === "soft") {
             setComments((prev) =>
               prev.map((thread) =>
@@ -181,20 +257,16 @@ export function WorkCommentsSection({
           } else {
             setComments((prev) => prev.filter((thread) => thread.commentRef !== targetCommentRef));
           }
-          if (replyTarget?.commentRef === targetCommentRef) {
-            setReplyTarget(null);
-          }
         } else {
           setComments((prev) =>
-            prev.map((thread) =>
-              thread.commentRef === parentCommentRef
-                ? {
-                    ...thread,
-                    replies: thread.replies.filter((r) => r.commentRef !== targetCommentRef),
-                  }
-                : thread,
-            ),
+            prev.map((thread) => ({
+              ...thread,
+              replies: removeCommentRecursive(thread.replies, targetCommentRef, mode),
+            })),
           );
+        }
+        if (replyTarget?.commentRef === targetCommentRef) {
+          setReplyTarget(null);
         }
         setStatusSuccess(p2WorkCopy.commentDeleteSuccess);
         router.refresh();
@@ -244,6 +316,7 @@ export function WorkCommentsSection({
       });
       const payload = (await response.json().catch(() => null)) as {
         ok?: boolean;
+        commentRef?: string;
         comment?: LiveCommentEntry;
         error?: string;
         retryAfterSeconds?: number;
@@ -251,7 +324,7 @@ export function WorkCommentsSection({
 
       if (response.ok && payload?.ok && payload.comment) {
         const createdComment = payload.comment;
-        const tempRef = `pending-${Date.now()}`;
+        const createdRef = payload.commentRef ?? `pending-${Date.now()}`;
         const todayLabel = new Date().toISOString().slice(0, 10);
 
         if (parentRef === null) {
@@ -259,29 +332,32 @@ export function WorkCommentsSection({
             ...prev,
             {
               floorNumber: (prev[prev.length - 1]?.floorNumber ?? 0) + 1,
-              commentRef: tempRef,
+              commentRef: createdRef,
               entry: createdComment,
               dateLabel: todayLabel,
               replies: [],
             },
           ]);
         } else {
+          const createdNode: WorkCommentReplyDto = {
+            commentRef: createdRef,
+            parentCommentRef: parentRef,
+            replyToDisplayName: replyTarget?.displayName ?? null,
+            entry: createdComment,
+            dateLabel: todayLabel,
+            replies: [],
+          };
           setComments((prev) =>
-            prev.map((thread) =>
-              thread.commentRef === parentRef
-                ? {
-                    ...thread,
-                    replies: [
-                      ...thread.replies,
-                      {
-                        commentRef: tempRef,
-                        entry: createdComment,
-                        dateLabel: todayLabel,
-                      },
-                    ],
-                  }
-                : thread,
-            ),
+            prev.map((thread) => {
+              if (thread.commentRef === parentRef) {
+                return {
+                  ...thread,
+                  replies: [...thread.replies, createdNode],
+                };
+              }
+              const nested = insertReplyRecursive(thread.replies, parentRef, createdNode);
+              return nested.inserted ? { ...thread, replies: nested.updated } : thread;
+            }),
           );
         }
 
@@ -311,6 +387,103 @@ export function WorkCommentsSection({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const renderReplyBranch = (
+    replies: readonly WorkCommentReplyDto[],
+    floorNumber: number,
+    depth: number,
+  ) => {
+    if (replies.length === 0) return null;
+    return (
+      <ol role="list" className={commentIndentClass(depth)}>
+        {replies.map((reply) => {
+          const isPendingReply = reply.commentRef.startsWith("pending-");
+          const childReplies = reply.replies ?? [];
+          return (
+            <li key={reply.commentRef} className="pt-1">
+              {reply.entry.kind === "removed" ? (
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-muted)]">
+                    {workCopy.removedCommentPlaceholder}
+                  </p>
+                  {reply.dateLabel ? (
+                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                      {reply.dateLabel}
+                    </span>
+                  ) : null}
+                </div>
+              ) : (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <PublicSignature
+                        name={reply.entry.displayName}
+                        publicProfile={reply.entry.publicProfile}
+                        nameClassName="font-[family-name:var(--font-ui)] text-[0.86rem] font-medium text-[var(--ink-primary)]"
+                      />
+                      {reply.entry.isWorkAuthor ? (
+                        <span className="inline-flex items-center border border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-primary)]">
+                          {workCopy.authorBadge}
+                        </span>
+                      ) : null}
+                      {depth >= 2 && reply.replyToDisplayName ? (
+                        <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                          <span aria-hidden="true">↩ </span>
+                          {formatSiteCopy(p2WorkCopy.commentReplyToNameTemplate, {
+                            name: reply.replyToDisplayName,
+                          })}
+                        </span>
+                      ) : null}
+                    </div>
+                    {reply.dateLabel ? (
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        {reply.dateLabel}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  <CommentBodyHtml html={reply.entry.contentHtml} />
+
+                  {isLoggedIn && !isPendingReply ? (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                      <PaperButton
+                        variant="secondary"
+                        aria-label={`${workCopy.replyAction} ${reply.entry.displayName}`}
+                        onClick={() => {
+                          if (reply.entry.kind === "comment") {
+                            handleStartReply(
+                              reply.commentRef,
+                              floorNumber,
+                              reply.entry.displayName,
+                            );
+                          }
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Icon name="message-square" size={13} />
+                          <span>{workCopy.replyAction}</span>
+                        </span>
+                      </PaperButton>
+
+                      <DangerConfirmAction
+                        label={workCopy.deleteCommentDanger}
+                        confirmTitle={p2WorkCopy.commentDeleteConfirmTitle}
+                        confirmDescription={p2WorkCopy.commentDeleteConfirmDesc}
+                        confirmActionLabel={workCopy.deleteCommentDanger}
+                        onConfirm={() => handleDeleteComment(reply.commentRef, false)}
+                      />
+                    </div>
+                  ) : null}
+                </>
+              )}
+
+              {renderReplyBranch(childReplies, floorNumber, depth + 1)}
+            </li>
+          );
+        })}
+      </ol>
+    );
   };
 
   return (
@@ -398,9 +571,14 @@ export function WorkCommentsSection({
                         <div className="mt-2 flex flex-wrap items-center gap-2">
                           <PaperButton
                             variant="secondary"
+                            aria-label={`${workCopy.replyAction} ${thread.entry.displayName}`}
                             onClick={() => {
                               if (thread.entry.kind === "comment") {
-                                handleStartReply(thread, thread.entry);
+                                handleStartReply(
+                                  thread.commentRef,
+                                  thread.floorNumber,
+                                  thread.entry.displayName,
+                                );
                               }
                             }}
                           >
@@ -415,59 +593,14 @@ export function WorkCommentsSection({
                             confirmTitle={p2WorkCopy.commentDeleteConfirmTitle}
                             confirmDescription={p2WorkCopy.commentDeleteConfirmDesc}
                             confirmActionLabel={workCopy.deleteCommentDanger}
-                            onConfirm={() => handleDeleteComment(thread.commentRef, null)}
+                            onConfirm={() => handleDeleteComment(thread.commentRef, true)}
                           />
                         </div>
                       ) : null}
                     </div>
                   )}
 
-                  {thread.replies.length > 0 ? (
-                    <ol className="mt-4 mb-0 ml-4 list-none space-y-4 border-l border-[var(--border-hair)] pl-4 sm:ml-6 sm:pl-5">
-                      {thread.replies.map((reply) => {
-                        const isPendingReply = reply.commentRef.startsWith("pending-");
-                        return (
-                          <li key={reply.commentRef} className="pt-1">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <PublicSignature
-                                  name={reply.entry.displayName}
-                                  publicProfile={reply.entry.publicProfile}
-                                  nameClassName="font-[family-name:var(--font-ui)] text-[0.86rem] font-medium text-[var(--ink-primary)]"
-                                />
-                                {reply.entry.isWorkAuthor ? (
-                                  <span className="inline-flex items-center border border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-primary)]">
-                                    {workCopy.authorBadge}
-                                  </span>
-                                ) : null}
-                              </div>
-                              {reply.dateLabel ? (
-                                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                                  {reply.dateLabel}
-                                </span>
-                              ) : null}
-                            </div>
-
-                            <CommentBodyHtml html={reply.entry.contentHtml} />
-
-                            {isLoggedIn && !isPendingReply ? (
-                              <div className="mt-1.5 flex items-center gap-2">
-                                <DangerConfirmAction
-                                  label={workCopy.deleteCommentDanger}
-                                  confirmTitle={p2WorkCopy.commentDeleteConfirmTitle}
-                                  confirmDescription={p2WorkCopy.commentDeleteConfirmDesc}
-                                  confirmActionLabel={workCopy.deleteCommentDanger}
-                                  onConfirm={() =>
-                                    handleDeleteComment(reply.commentRef, thread.commentRef)
-                                  }
-                                />
-                              </div>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  ) : null}
+                  {renderReplyBranch(thread.replies, thread.floorNumber, 1)}
                 </li>
               );
             })}

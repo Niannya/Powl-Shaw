@@ -1,10 +1,10 @@
 "use client";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { SalonThreadDetailViewDto } from "@powlshaw/contracts";
+import type { SalonPostListItemDto, SalonThreadDetailViewDto } from "@powlshaw/contracts";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 import {
   createSalonReplyAction,
@@ -19,6 +19,7 @@ import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonThreadBibliography, SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
 export interface SalonThreadDetailClientProps {
   readonly detail: SalonThreadDetailViewDto;
@@ -29,6 +30,187 @@ export interface SalonThreadDetailClientProps {
 
 function padFloor(n: number): string {
   return String(n).padStart(2, "0");
+}
+
+type ThreadFloor = SalonPostListItemDto["replies"][number];
+
+function threadBranchListClass(depth: number): string {
+  if (depth === 0) return "m-0 flex list-none flex-col gap-5 p-0";
+  if (depth === 1) {
+    return "m-0 mt-3.5 ml-4 flex list-none flex-col gap-4 border-l border-[var(--border-salon-cite)] pl-3.5 sm:ml-8 sm:pl-4";
+  }
+  if (depth === 2) {
+    return "m-0 mt-3 ml-3 flex list-none flex-col gap-3.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-5 sm:pl-4";
+  }
+  if (depth === 3) {
+    return "m-0 mt-3 ml-0 flex list-none flex-col gap-3 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4 sm:pl-3.5";
+  }
+  return "m-0 mt-3 ml-0 flex list-none flex-col gap-3 border-l border-[var(--border-salon-cite)] pl-3";
+}
+
+function SalonThreadFloorTree({
+  nodes,
+  depth,
+  isLoggedIn,
+  isPostDeleted,
+  replyFloorTemplate,
+  onStartReply,
+  onQuoteSelection,
+  onDeleteReply,
+}: Readonly<{
+  nodes: readonly ReplyTreeNode<ThreadFloor>[];
+  depth: number;
+  isLoggedIn: boolean;
+  isPostDeleted: boolean;
+  replyFloorTemplate: string;
+  onStartReply: (replyRef: string, floorNumber: number, displayName: string) => void;
+  onQuoteSelection: (replyRef: string, floorNumber: number, displayName: string) => void;
+  onDeleteReply: (replyRef: string) => void;
+}>) {
+  const p6 = P6_UI_COPY.salon;
+  if (nodes.length === 0) return null;
+  return (
+    <ol role="list" className={threadBranchListClass(depth)}>
+      {nodes.map(({ item: floor, children }) => {
+        const floorTag = padFloor(floor.floorNumber);
+        const hasStructuralParent =
+          Boolean(floor.parentReplyRef) ||
+          floor.parentFloorNumber != null ||
+          Boolean(floor.replyToDisplayName);
+        const isLegacyQuoted =
+          depth === 0 && !hasStructuralParent && /<blockquote\b/i.test(floor.reply.contentHtml);
+        const isReplyStyle = depth > 0 || hasStructuralParent || isLegacyQuoted;
+        const replyBadgeText =
+          floor.parentFloorNumber != null && floor.replyToDisplayName
+            ? formatSiteCopy(replyFloorTemplate, {
+                floor: padFloor(floor.parentFloorNumber),
+                name: floor.replyToDisplayName,
+              })
+            : floor.replyToDisplayName
+              ? formatSiteCopy(p6.replyToNameTemplate, {
+                  name: floor.replyToDisplayName,
+                })
+              : null;
+
+        return (
+          <li
+            key={floor.replyRef}
+            id={`floor-${floorTag}`}
+            data-salon-quote-source="floor"
+            data-reply-ref={floor.replyRef}
+            data-floor-number={String(floor.floorNumber)}
+            data-floor-name={floor.reply.displayName}
+            className="scroll-mt-[calc(var(--shell-total-h)+1.5rem)]"
+          >
+            <div
+              className={
+                isLegacyQuoted
+                  ? "ml-6 border-l border-[var(--border-salon-cite)] pl-3.5 sm:ml-10"
+                  : undefined
+              }
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                <div className="flex flex-wrap items-baseline gap-2">
+                  <a
+                    href={`#floor-${floorTag}`}
+                    className="inline-flex items-center justify-center rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 font-[family-name:var(--font-mono)] text-[var(--zone-accent-ink)] no-underline tabular-nums hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                  >
+                    #{floorTag}
+                  </a>
+                  {replyBadgeText ? (
+                    <span className="rounded-full bg-[var(--surface-salon-reply)] px-2 py-0.5 text-[var(--ink-muted)]">
+                      <span aria-hidden="true">↩ </span>
+                      {replyBadgeText}
+                    </span>
+                  ) : isLegacyQuoted ? (
+                    <span className="rounded-full bg-[var(--surface-salon-reply)] px-2 py-0.5 text-[var(--ink-muted)]">
+                      <span aria-hidden="true">↩</span> 回复他人
+                    </span>
+                  ) : null}
+                  <PublicSignature
+                    avatarSize={32}
+                    name={floor.reply.displayName}
+                    publicProfile={floor.reply.publicProfile}
+                    nameClassName="text-[var(--ink-primary)] font-medium"
+                  />
+                  {floor.isOriginalPoster ? (
+                    <span className="rounded-full border border-[var(--border-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                      {p6.opBadge}
+                    </span>
+                  ) : null}
+                  <span className="font-[family-name:var(--font-mono)] text-[var(--ink-muted)] tabular-nums">
+                    {floor.postedOn}
+                  </span>
+                </div>
+
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+                  {isLoggedIn && !isPostDeleted ? (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`${p6.replyButtonLabel} #${floorTag} ${floor.reply.displayName}`}
+                        onClick={() =>
+                          onStartReply(floor.replyRef, floor.floorNumber, floor.reply.displayName)
+                        }
+                        className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent px-0 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                      >
+                        {p6.replyButtonLabel}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onQuoteSelection(
+                            floor.replyRef,
+                            floor.floorNumber,
+                            floor.reply.displayName,
+                          )
+                        }
+                        className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent px-0 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                      >
+                        {formatSiteCopy(p6.quoteFloorTemplate, { floor: floorTag })}
+                      </button>
+                    </>
+                  ) : null}
+                  {floor.canDelete ? (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteReply(floor.replyRef)}
+                      className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent px-0 py-0.5 text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                    >
+                      {p6.deleteReplyAction}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              <div
+                className={
+                  isReplyStyle
+                    ? "mt-1.5 inline-block w-fit max-w-[88%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-salon-cite)] bg-[var(--surface-salon-reply)] px-3.5 py-2 align-top"
+                    : "mt-1.5 inline-block w-fit max-w-[92%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-2.5 align-top"
+                }
+              >
+                <SalonHtmlProse
+                  html={floor.reply.contentHtml}
+                  className="ps-prose font-[family-name:var(--font-body-serif)] text-[0.95rem] leading-[1.7] wrap-anywhere text-[var(--ink-primary)] [&_blockquote]:mx-0 [&_blockquote]:mt-0 [&_blockquote]:mb-1.5 [&_blockquote]:w-fit [&_blockquote]:max-w-full [&_blockquote]:rounded-[10px] [&_blockquote]:border [&_blockquote]:border-[var(--border-hair)] [&_blockquote]:bg-[var(--bg-sheet)] [&_blockquote]:px-2.5 [&_blockquote]:py-1 [&_blockquote]:text-[0.82rem] [&_blockquote]:text-[var(--ink-muted)] [&_p]:my-0 [&_p+p]:mt-1.5"
+                />
+              </div>
+            </div>
+            <SalonThreadFloorTree
+              nodes={children}
+              depth={depth + 1}
+              isLoggedIn={isLoggedIn}
+              isPostDeleted={isPostDeleted}
+              replyFloorTemplate={replyFloorTemplate}
+              onStartReply={onStartReply}
+              onQuoteSelection={onQuoteSelection}
+              onDeleteReply={onDeleteReply}
+            />
+          </li>
+        );
+      })}
+    </ol>
+  );
 }
 
 /**
@@ -48,6 +230,7 @@ export function SalonThreadDetailClient({
   const salonCopy = catalog.pages.salon;
   const p6 = P6_UI_COPY.salon;
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const replyTextareaId = useId();
   const threadScopeRef = useRef<HTMLElement | null>(null);
 
   const { item, singleWorkCard, anthologyWorks } = detail;
@@ -55,9 +238,15 @@ export function SalonThreadDetailClient({
   const curated = personal || item.post.prefixTag === "书单" || item.post.prefixTag === "文章单";
   const [editing, setEditing] = useState(false);
   const [replyBody, setReplyBody] = useState("");
+  const [replyTarget, setReplyTarget] = useState<{
+    readonly replyRef: string;
+    readonly floorNumber: number;
+    readonly displayName: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [floatingQuote, setFloatingQuote] = useState<{
+    readonly replyRef: string | null;
     readonly floorNumber: number | null;
     readonly displayName: string;
     readonly excerpt: string;
@@ -95,8 +284,10 @@ export function SalonThreadDetailClient({
         }
         const rawFloor = quoteRegion.getAttribute("data-floor-number");
         const floorNumber = rawFloor ? Number.parseInt(rawFloor, 10) : null;
+        const replyRef = quoteRegion.getAttribute("data-reply-ref");
         const displayName = quoteRegion.getAttribute("data-floor-name") || item.post.displayName;
         setFloatingQuote({
+          replyRef: replyRef && replyRef.length > 0 ? replyRef : null,
           floorNumber: floorNumber !== null && Number.isFinite(floorNumber) ? floorNumber : null,
           displayName,
           excerpt: text.slice(0, 180),
@@ -111,10 +302,27 @@ export function SalonThreadDetailClient({
     };
   }, [isLoggedIn, item.post.displayName, item.post.isDeleted]);
 
+  const focusReplyInput = () => {
+    const reduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    replyInputRef.current?.focus();
+    replyInputRef.current?.scrollIntoView({
+      behavior: reduced ? "instant" : "smooth",
+      block: "center",
+    });
+  };
+
+  const handleStartReplyToFloor = (replyRef: string, floorNumber: number, displayName: string) => {
+    setReplyTarget({ replyRef, floorNumber, displayName });
+    focusReplyInput();
+  };
+
   const insertQuoteReply = (
     floorNumber: number | null,
     displayName: string,
     selectedExcerpt?: string,
+    replyRef?: string,
   ) => {
     const header =
       floorNumber !== null
@@ -126,18 +334,20 @@ export function SalonThreadDetailClient({
     const quoteLine = selectedExcerpt?.trim()
       ? `> ${header}：${selectedExcerpt.trim().slice(0, 180)}\n\n`
       : `> ${header}\n\n`;
+    if (replyRef && floorNumber !== null) {
+      setReplyTarget({ replyRef, floorNumber, displayName });
+    }
     setReplyBody((prev) =>
       prev.trim().length > 0 ? `${prev.trimEnd()}\n\n${quoteLine}` : quoteLine,
     );
     setFloatingQuote(null);
     window.getSelection()?.removeAllRanges();
-    replyInputRef.current?.focus();
-    replyInputRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    focusReplyInput();
   };
 
-  const handleQuoteSelection = (floorNumber: number, displayName: string) => {
+  const handleQuoteSelection = (replyRef: string, floorNumber: number, displayName: string) => {
     const sel = typeof window !== "undefined" ? (window.getSelection()?.toString() ?? "") : "";
-    insertQuoteReply(floorNumber, displayName, sel);
+    insertQuoteReply(floorNumber, displayName, sel, replyRef);
   };
 
   const handleReplySubmit = async (event: FormEvent) => {
@@ -149,6 +359,7 @@ export function SalonThreadDetailClient({
       const normalized = replyBody.trim().replace(/\/heimu\{([^}]+)\}/g, "%%$1%%");
       const res = await createSalonReplyAction({
         postId: item.postRef,
+        parentReplyId: replyTarget?.replyRef ?? null,
         channel: item.post.channel,
         contentMarkdown: normalized,
       });
@@ -157,6 +368,7 @@ export function SalonThreadDetailClient({
         return;
       }
       setReplyBody("");
+      setReplyTarget(null);
       router.refresh();
     } finally {
       setSubmitting(false);
@@ -381,98 +593,27 @@ export function SalonThreadDetailClient({
 
               <div>
                 {item.replies.length > 0 ? (
-                  <ol className="m-0 flex list-none flex-col gap-5 p-0">
-                    {item.replies.map((floor) => {
-                      const floorTag = padFloor(floor.floorNumber);
-                      const isReplyToOther = /<blockquote\b/i.test(floor.reply.contentHtml);
-                      return (
-                        <li
-                          key={floor.replyRef}
-                          id={`floor-${floorTag}`}
-                          data-salon-quote-source="floor"
-                          data-floor-number={String(floor.floorNumber)}
-                          data-floor-name={floor.reply.displayName}
-                        >
-                          <div
-                            className={
-                              isReplyToOther
-                                ? "ml-6 border-l border-[var(--border-salon-cite)] pl-3.5 sm:ml-10"
-                                : undefined
-                            }
-                          >
-                            <div className="flex flex-wrap items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                              <div className="flex flex-wrap items-baseline gap-2">
-                                <a
-                                  href={`#floor-${floorTag}`}
-                                  className="inline-flex items-center justify-center rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 font-[family-name:var(--font-mono)] text-[var(--zone-accent-ink)] no-underline tabular-nums hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
-                                >
-                                  #{floorTag}
-                                </a>
-                                {isReplyToOther ? (
-                                  <span className="rounded-full bg-[var(--surface-salon-reply)] px-2 py-0.5 text-[var(--ink-muted)]">
-                                    <span aria-hidden="true">↩</span> 回复他人
-                                  </span>
-                                ) : null}
-                                <PublicSignature
-                                  avatarSize={32}
-                                  name={floor.reply.displayName}
-                                  publicProfile={floor.reply.publicProfile}
-                                  nameClassName="text-[var(--ink-primary)] font-medium"
-                                />
-                                {floor.isOriginalPoster ? (
-                                  <span className="rounded-full border border-[var(--border-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
-                                    {p6.opBadge}
-                                  </span>
-                                ) : null}
-                                <span className="font-[family-name:var(--font-mono)] text-[var(--ink-muted)] tabular-nums">
-                                  {floor.postedOn}
-                                </span>
-                              </div>
-
-                              <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
-                                {isLoggedIn ? (
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleQuoteSelection(
-                                        floor.floorNumber,
-                                        floor.reply.displayName,
-                                      )
-                                    }
-                                    className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent px-0 py-0.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
-                                  >
-                                    {formatSiteCopy(p6.quoteFloorTemplate, { floor: floorTag })}
-                                  </button>
-                                ) : null}
-                                {floor.canDelete ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => void handleDeleteReply(floor.replyRef)}
-                                    className="inline-flex cursor-pointer items-center justify-center border-0 bg-transparent px-0 py-0.5 text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
-                                  >
-                                    {p6.deleteReplyAction}
-                                  </button>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div
-                              className={
-                                isReplyToOther
-                                  ? "mt-1.5 inline-block w-fit max-w-[88%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-salon-cite)] bg-[var(--surface-salon-reply)] px-3.5 py-2 align-top"
-                                  : "mt-1.5 inline-block w-fit max-w-[92%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-2.5 align-top"
-                              }
-                            >
-                              <SalonHtmlProse
-                                html={floor.reply.contentHtml}
-                                className="ps-prose font-[family-name:var(--font-body-serif)] text-[0.95rem] leading-[1.7] wrap-anywhere text-[var(--ink-primary)] [&_blockquote]:mx-0 [&_blockquote]:mt-0 [&_blockquote]:mb-1.5 [&_blockquote]:w-fit [&_blockquote]:max-w-full [&_blockquote]:rounded-[10px] [&_blockquote]:border [&_blockquote]:border-[var(--border-hair)] [&_blockquote]:bg-[var(--bg-sheet)] [&_blockquote]:px-2.5 [&_blockquote]:py-1 [&_blockquote]:text-[0.82rem] [&_blockquote]:text-[var(--ink-muted)] [&_p]:my-0 [&_p+p]:mt-1.5"
-                              />
-                            </div>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
+                  <SalonThreadFloorTree
+                    nodes={
+                      onlyOp
+                        ? item.replies.map((floor) => ({
+                            item: floor,
+                            children: [] as readonly ReplyTreeNode<ThreadFloor>[],
+                          }))
+                        : buildReplyTree(
+                            item.replies,
+                            (floor) => floor.replyRef,
+                            (floor) => floor.parentReplyRef ?? null,
+                          )
+                    }
+                    depth={0}
+                    isLoggedIn={isLoggedIn}
+                    isPostDeleted={item.post.isDeleted}
+                    replyFloorTemplate={salonCopy.replyFloorTemplate}
+                    onStartReply={handleStartReplyToFloor}
+                    onQuoteSelection={handleQuoteSelection}
+                    onDeleteReply={(replyRef) => void handleDeleteReply(replyRef)}
+                  />
                 ) : null}
 
                 {error ? (
@@ -486,7 +627,33 @@ export function SalonThreadDetailClient({
                     onSubmit={(e) => void handleReplySubmit(e)}
                     className="mt-6 rounded-[14px] border border-[var(--border-hair)] bg-[var(--bg-page)] p-3.5"
                   >
+                    {replyTarget ? (
+                      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                        <span>
+                          {formatSiteCopy(p6.replyToFloorBannerTemplate, {
+                            floor: padFloor(replyTarget.floorNumber),
+                            name: replyTarget.displayName,
+                          })}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setReplyTarget(null)}
+                          className="cursor-pointer border-0 bg-transparent px-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                        >
+                          {p6.replyCancelAction}
+                        </button>
+                      </div>
+                    ) : null}
+                    <label htmlFor={replyTextareaId} className="sr-only">
+                      {replyTarget
+                        ? formatSiteCopy(p6.replyToFloorBannerTemplate, {
+                            floor: padFloor(replyTarget.floorNumber),
+                            name: replyTarget.displayName,
+                          })
+                        : p6.replyPlaceholder}
+                    </label>
                     <textarea
+                      id={replyTextareaId}
                       ref={replyInputRef}
                       value={replyBody}
                       onChange={(e) => setReplyBody(e.target.value)}
@@ -541,6 +708,7 @@ export function SalonThreadDetailClient({
                   floatingQuote.floorNumber,
                   floatingQuote.displayName,
                   floatingQuote.excerpt,
+                  floatingQuote.replyRef ?? undefined,
                 )
               }
               className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-salon-cite)] bg-[var(--bg-sheet)] px-3 text-[var(--zone-accent-ink)] hover:bg-[var(--bg-panel-hover)]"

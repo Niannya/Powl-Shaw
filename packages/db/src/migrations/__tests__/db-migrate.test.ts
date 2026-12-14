@@ -48,6 +48,7 @@ describe("db-migrate CLI", () => {
       "0006_track_history.sql",
       "0007_remove_review_classification.sql",
       "0008_askbox.sql",
+      "0009_nested_replies.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -118,6 +119,7 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0006_track_history.sql",
       "0007_remove_review_classification.sql",
       "0008_askbox.sql",
+      "0009_nested_replies.sql",
     ]);
     expect(
       (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],

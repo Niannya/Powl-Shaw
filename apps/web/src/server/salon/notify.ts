@@ -17,6 +17,7 @@ export const SALON_NOTIFICATION_EXCERPT_MAX = 100;
 
 export interface InsertSalonReplyNotificationInput {
   readonly postId: string;
+  readonly parentReplyId?: string | null;
   readonly replyUserId: string;
   readonly replyDisplayName: string;
   readonly replyHtml: string;
@@ -57,5 +58,35 @@ export async function insertSalonReplyNotification(
              AND u.is_active = 1`,
     args: [randomUUID(), input.replyDisplayName, excerpt, nowIso, input.postId, input.replyUserId],
   });
-  return result.rowsAffected === 1;
+  let notified = result.rowsAffected === 1;
+  if (input.parentReplyId) {
+    const parentResult = await client.execute({
+      sql: `INSERT INTO notifications
+              (id, recipient_user_id, recipient_author_id, type, actor_display, target_type,
+               target_id, target_url, excerpt, created_at, read_at)
+            SELECT ?, pr.user_id, pr.author_id, 'salon_replied', ?, 'salon_post',
+                   p.id, '/salon/threads/' || p.id, ?, ?, NULL
+              FROM salon_replies pr
+              JOIN salon_posts p ON p.id = pr.post_id
+              JOIN users u ON u.id = pr.user_id
+             WHERE pr.id = ?
+               AND pr.post_id = ?
+               AND p.deleted_at IS NULL
+               AND pr.user_id <> ?
+               AND pr.user_id <> p.user_id
+               AND u.status = 'active'
+               AND u.is_active = 1`,
+      args: [
+        randomUUID(),
+        input.replyDisplayName,
+        excerpt,
+        nowIso,
+        input.parentReplyId,
+        input.postId,
+        input.replyUserId,
+      ],
+    });
+    notified = notified || parentResult.rowsAffected === 1;
+  }
+  return notified;
 }

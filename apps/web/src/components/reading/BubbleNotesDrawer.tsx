@@ -20,6 +20,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 import type { CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
@@ -91,6 +92,9 @@ export function BubbleNotesDrawer({
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [openReplyRef, setOpenReplyRef] = useState<string | null>(null);
+  const [replyTargetByBubble, setReplyTargetByBubble] = useState<
+    Record<string, { readonly replyRef: string; readonly displayName: string } | null>
+  >({});
   const [busyReactionKey, setBusyReactionKey] = useState<string | null>(null);
   const [busyReplyRef, setBusyReplyRef] = useState<string | null>(null);
   const [notice, setNotice] = useState<{
@@ -162,13 +166,17 @@ export function BubbleNotesDrawer({
     if (!text || busyReplyRef === bubbleRef) return;
     setBusyReplyRef(bubbleRef);
     setNotice(null);
+    const replyTarget = replyTargetByBubble[bubbleRef] ?? null;
     try {
       const res = await fetch(
         `/api/reading/${encodeURIComponent(apiSlug)}/bubbles/${encodeURIComponent(bubbleRef)}/replies`,
         {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ contentText: text }),
+          body: JSON.stringify({
+            contentText: text,
+            ...(replyTarget ? { parentReplyRef: replyTarget.replyRef } : {}),
+          }),
         },
       );
       if (!res.ok) {
@@ -182,6 +190,7 @@ export function BubbleNotesDrawer({
         return;
       }
       setReplyDrafts((prev) => ({ ...prev, [bubbleRef]: "" }));
+      setReplyTargetByBubble((prev) => ({ ...prev, [bubbleRef]: null }));
       setOpenReplyRef(null);
       await onMutated();
     } catch {
@@ -371,9 +380,11 @@ export function BubbleNotesDrawer({
             {canWrite ? (
               <button
                 type="button"
-                onClick={() =>
-                  setOpenReplyRef((prev) => (prev === bubble.bubbleRef ? null : bubble.bubbleRef))
-                }
+                aria-label={`${catalog.pages.work.replyAction} ${bubble.displayName}`}
+                onClick={() => {
+                  setReplyTargetByBubble((prev) => ({ ...prev, [bubble.bubbleRef]: null }));
+                  setOpenReplyRef((prev) => (prev === bubble.bubbleRef ? null : bubble.bubbleRef));
+                }}
                 className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline max-sm:min-h-[44px]"
               >
                 {catalog.pages.work.replyAction}
@@ -392,60 +403,145 @@ export function BubbleNotesDrawer({
           </div>
         ) : null}
 
-        {/* Single-layer Replies */}
-        {bubble.replies.length > 0 ? (
-          <ul className="m-0 mt-3 list-none space-y-2 border-t border-[var(--border-hair)] pt-2.5 pl-3">
-            {bubble.replies.map((reply) => (
-              <li
-                key={reply.replyRef}
-                className="border-l border-[var(--border-hair)] pl-2.5 text-[0.86rem]"
-              >
-                <div className="flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                  <PublicSignature
-                    name={reply.displayName}
-                    publicProfile={reply.publicProfile}
-                    nameClassName="text-[var(--ink-primary)]"
-                  />
-                  <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
-                    {reply.createdDateLabel}
-                  </span>
-                </div>
-                <p className="m-0 mt-1 font-[family-name:var(--font-body-serif)] leading-[1.65] text-[var(--ink-secondary)]">
-                  {reply.contentText}
-                </p>
-              </li>
-            ))}
-          </ul>
-        ) : null}
+        {/* Multi-level Replies */}
+        {bubble.replies.length > 0
+          ? (() => {
+              const replyForest = buildReplyTree(
+                bubble.replies,
+                (reply) => reply.replyRef,
+                (reply) => reply.parentReplyRef ?? null,
+              );
+              const renderBubbleReplies = (
+                nodes: readonly ReplyTreeNode<MarginBubbleViewDto["replies"][number]>[],
+                depth: number,
+              ) => {
+                if (nodes.length === 0) return null;
+                const listClass =
+                  depth === 0
+                    ? "m-0 mt-3 list-none space-y-2 border-t border-[var(--border-hair)] pt-2.5 pl-2.5"
+                    : depth === 1
+                      ? "m-0 mt-2 ml-2 list-none space-y-2 border-l border-[var(--border-hair)] pl-2.5"
+                      : "m-0 mt-2 ml-0 list-none space-y-2 border-l border-[var(--border-hair)] pl-2.5";
+                return (
+                  <ul role="list" className={listClass}>
+                    {nodes.map(({ item: reply, children }) => (
+                      <li
+                        key={reply.replyRef}
+                        className={
+                          depth === 0
+                            ? "border-l border-[var(--border-hair)] pl-2.5 text-[0.86rem]"
+                            : "text-[0.86rem]"
+                        }
+                      >
+                        <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                          <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                            <PublicSignature
+                              name={reply.displayName}
+                              publicProfile={reply.publicProfile}
+                              nameClassName="text-[var(--ink-primary)]"
+                            />
+                            {reply.replyToDisplayName ? (
+                              <span className="text-[12px] text-[var(--ink-muted)]">
+                                <span aria-hidden="true">↩ </span>
+                                {formatSiteCopy(p5.replyToTemplate, {
+                                  name: reply.replyToDisplayName,
+                                })}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                            {reply.createdDateLabel}
+                          </span>
+                        </div>
+                        <p className="m-0 mt-1 font-[family-name:var(--font-body-serif)] leading-[1.65] text-[var(--ink-secondary)]">
+                          {reply.contentText}
+                        </p>
+                        {canWrite && !bubble.isWithdrawnPlaceholder ? (
+                          <div className="mt-1 flex items-center">
+                            <button
+                              type="button"
+                              aria-label={`${catalog.pages.work.replyAction} ${reply.displayName}`}
+                              onClick={() => {
+                                setReplyTargetByBubble((prev) => ({
+                                  ...prev,
+                                  [bubble.bubbleRef]: {
+                                    replyRef: reply.replyRef,
+                                    displayName: reply.displayName,
+                                  },
+                                }));
+                                setOpenReplyRef(bubble.bubbleRef);
+                              }}
+                              className="inline-flex min-h-[32px] cursor-pointer items-center border-0 bg-transparent px-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                            >
+                              {catalog.pages.work.replyAction}
+                            </button>
+                          </div>
+                        ) : null}
+                        {renderBubbleReplies(children, depth + 1)}
+                      </li>
+                    ))}
+                  </ul>
+                );
+              };
+              return renderBubbleReplies(replyForest, 0);
+            })()
+          : null}
 
-        {openReplyRef === bubble.bubbleRef && canWrite && !bubble.isWithdrawnPlaceholder ? (
-          <form
-            className="mt-3 flex items-start gap-2 border-t border-[var(--border-hair)] pt-2.5"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void handleSubmitReply(bubble.bubbleRef);
-            }}
-          >
-            <HairlineInput
-              required
-              maxLength={1000}
-              containerClassName="min-w-0 flex-1 [&>label]:sr-only"
-              label={p5.replyPlaceholder}
-              placeholder={p5.replyPlaceholder}
-              value={replyDrafts[bubble.bubbleRef] ?? ""}
-              onChange={(e) =>
-                setReplyDrafts((prev) => ({ ...prev, [bubble.bubbleRef]: e.target.value }))
-              }
-            />
-            <PaperButton
-              variant="secondary"
-              disabled={busyReplyRef === bubble.bubbleRef}
-              type="submit"
-            >
-              {p5.replySubmitAction}
-            </PaperButton>
-          </form>
-        ) : null}
+        {openReplyRef === bubble.bubbleRef && canWrite && !bubble.isWithdrawnPlaceholder
+          ? (() => {
+              const activeTarget = replyTargetByBubble[bubble.bubbleRef] ?? null;
+              return (
+                <form
+                  className="mt-3 flex flex-col gap-2 border-t border-[var(--border-hair)] pt-2.5"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSubmitReply(bubble.bubbleRef);
+                  }}
+                >
+                  {activeTarget ? (
+                    <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      <span>
+                        {formatSiteCopy(p5.replyToTemplate, { name: activeTarget.displayName })}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setReplyTargetByBubble((prev) => ({ ...prev, [bubble.bubbleRef]: null }))
+                        }
+                        className="inline-flex min-h-[28px] cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                      >
+                        {p5.replyCancelAction}
+                      </button>
+                    </div>
+                  ) : null}
+                  <div className="flex items-start gap-2">
+                    <HairlineInput
+                      required
+                      maxLength={1000}
+                      containerClassName="min-w-0 flex-1 [&>label]:sr-only"
+                      label={
+                        activeTarget
+                          ? formatSiteCopy(p5.replyToTemplate, { name: activeTarget.displayName })
+                          : p5.replyPlaceholder
+                      }
+                      placeholder={p5.replyPlaceholder}
+                      value={replyDrafts[bubble.bubbleRef] ?? ""}
+                      onChange={(e) =>
+                        setReplyDrafts((prev) => ({ ...prev, [bubble.bubbleRef]: e.target.value }))
+                      }
+                    />
+                    <PaperButton
+                      variant="secondary"
+                      disabled={busyReplyRef === bubble.bubbleRef}
+                      type="submit"
+                    >
+                      {p5.replySubmitAction}
+                    </PaperButton>
+                  </div>
+                </form>
+              );
+            })()
+          : null}
       </article>
     );
   };

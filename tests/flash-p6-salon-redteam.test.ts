@@ -978,13 +978,14 @@ describe("R5 D73 休眠表零写入与 salon_replies 结构约束", () => {
     await expectDormantTablesEmpty();
   });
 
-  it("salon_replies 不存在第二层回复列（parent_id / reply_to / floor / parent_reply_id）", async () => {
+  it("salon_replies 包含 parent_reply_id 列以支持多级嵌套回复", async () => {
     const info = await db.client.execute("PRAGMA table_info(salon_replies)");
     const columnNames = info.rows.map((row) => String(row["name"]));
     expect(columnNames).toEqual(
       expect.arrayContaining([
         "id",
         "post_id",
+        "parent_reply_id",
         "user_id",
         "author_id",
         "display_name",
@@ -992,14 +993,7 @@ describe("R5 D73 休眠表零写入与 salon_replies 结构约束", () => {
         "created_at",
       ]),
     );
-    for (const forbidden of [
-      "parent_id",
-      "reply_to",
-      "reply_to_id",
-      "floor",
-      "parent_reply_id",
-      "depth",
-    ]) {
+    for (const forbidden of ["parent_id", "reply_to", "reply_to_id", "floor", "depth"]) {
       expect(columnNames).not.toContain(forbidden);
     }
   });

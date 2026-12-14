@@ -22,6 +22,7 @@ export interface MarginBubbleRow {
 export interface MarginBubbleReplyRow {
   id: string;
   bubble_id: string;
+  parent_reply_id?: string | null;
   user_id: string;
   author_id: string | null;
   display_name: string;

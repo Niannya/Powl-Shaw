@@ -36,6 +36,7 @@ import {
 } from "@/components/primitives";
 import { ReviewCrossMatrix } from "@/components/reviews/ReviewCrossMatrix";
 import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 import {
@@ -68,6 +69,7 @@ export interface ReviewBookReaderProps {
     readonly canWriteReview: boolean;
     readonly mySecondedReviewRefs: readonly string[];
     readonly myEditableReviewRefs: readonly string[];
+    readonly myAuthoredReviewRefs?: readonly string[];
     readonly mySelfWorkSlugs: readonly string[];
   } | null;
   readonly canPlanEvents: boolean;
@@ -148,6 +150,11 @@ export function ReviewBookReader({
   const [secondDeltaMap, setSecondDeltaMap] = useState<Record<string, number>>({});
   const [expandedPostscripts, setExpandedPostscripts] = useState<Record<string, boolean>>({});
   const [openPostscriptComposerRef, setOpenPostscriptComposerRef] = useState<string | null>(null);
+  const [postscriptReplyTarget, setPostscriptReplyTarget] = useState<{
+    readonly reviewRef: string;
+    readonly postscriptRef: string;
+    readonly displayAlias: string;
+  } | null>(null);
   const [postscriptText, setPostscriptText] = useState("");
   const [postscriptAuthorSlug, setPostscriptAuthorSlug] = useState<string>(
     viewerOwnAuthors[0]?.slug ?? "",
@@ -373,9 +380,12 @@ export function ReviewBookReader({
     }
     setPostscriptBusy(true);
     setActionNotice(null);
+    const activeParentRef =
+      postscriptReplyTarget?.reviewRef === reviewRef ? postscriptReplyTarget.postscriptRef : null;
     try {
       const res = await createReviewPostscriptAction({
         reviewRef,
+        parentPostscriptRef: activeParentRef,
         authorSlug: isSelfWork && postscriptAuthorSlug ? postscriptAuthorSlug : null,
         asAnonymousWorkAuthor: isSelfWork && postscriptAnon,
         contentText: postscriptText.trim(),
@@ -393,6 +403,7 @@ export function ReviewBookReader({
         return;
       }
       setPostscriptText("");
+      setPostscriptReplyTarget(null);
       setOpenPostscriptComposerRef(null);
       setActionNotice({ variant: "success", text: p4.readerPostscriptSuccess });
       onRefreshAfterWrite();
@@ -450,7 +461,6 @@ export function ReviewBookReader({
   const isSelfActiveWork =
     activeWorkSlug !== null && Boolean(viewerState?.mySelfWorkSlugs.includes(activeWorkSlug));
   const withdrawn = activeGroup?.work.kind === "work" && activeGroup.work.withdrawn;
-  const canPostscript = !withdrawn && viewerState !== null && (isSelfActiveWork || canPlanEvents);
 
   return (
     <div className="flex flex-col gap-6">
@@ -762,6 +772,17 @@ export function ReviewBookReader({
                     const hiddenPsCount = Math.max(0, review.postscripts.length - 3);
                     const isEditingPostscript = openPostscriptComposerRef === review.reviewRef;
                     const isFocused = focusedReviewRef === review.reviewRef;
+                    const isMyAuthoredReview = Boolean(
+                      viewerState?.myAuthoredReviewRefs?.includes(review.reviewRef),
+                    );
+                    const canPostscriptReview =
+                      !withdrawn &&
+                      viewerState !== null &&
+                      (isSelfActiveWork || isMyAuthoredReview || canPlanEvents);
+                    const activePostscriptReplyTarget =
+                      postscriptReplyTarget?.reviewRef === review.reviewRef
+                        ? postscriptReplyTarget
+                        : null;
 
                     const reviewProse = (
                       <div className="min-w-0">
@@ -873,14 +894,15 @@ export function ReviewBookReader({
                             </span>
                           ) : null}
 
-                          {canPostscript ? (
+                          {canPostscriptReview ? (
                             <button
                               type="button"
-                              onClick={() =>
+                              onClick={() => {
+                                setPostscriptReplyTarget(null);
                                 setOpenPostscriptComposerRef(
                                   isEditingPostscript ? null : review.reviewRef,
-                                )
-                              }
+                                );
+                              }}
                               className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline lg:min-h-[38px]"
                             >
                               <Icon name="message-square" size={12} />
@@ -891,48 +913,134 @@ export function ReviewBookReader({
                           {revisionActions(review, activeWorkSlug)}
                         </div>
 
-                        {/* Single-Layer Postscripts (`> 3` auto-collapsed, `06 §3.1`) */}
-                        {review.postscripts.length > 0 ? (
-                          <div className="mt-4 flex flex-col gap-2 border-l-2 border-[var(--border-hair)] pl-4">
-                            {visiblePostscripts.map((ps) => (
-                              <div key={ps.postscriptRef} className="text-[0.88rem] leading-[1.78]">
-                                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                                  {ps.postscript.displayAlias}
-                                  {ps.postscript.isWorkAuthor
-                                    ? ` (${siteCopy.pages.work.authorBadge})`
-                                    : ""}
-                                </span>
-                                <span className="mx-1.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
-                                  {ps.createdDateLabel}
-                                </span>
-                                <p className="m-0 mt-0.5 font-[family-name:var(--font-body-serif)] text-[var(--ink-secondary)]">
-                                  {ps.postscript.contentText}
-                                </p>
-                              </div>
-                            ))}
+                        {/* Multi-Level Postscripts (`> 3` auto-collapsed, `06 §3.1`) */}
+                        {review.postscripts.length > 0
+                          ? (() => {
+                              type PostscriptEntry = ReviewEntryViewDto["postscripts"][number];
+                              const forest = buildReplyTree(
+                                visiblePostscripts,
+                                (ps) => ps.postscriptRef,
+                                (ps) => ps.parentPostscriptRef ?? null,
+                              );
+                              const renderPostscriptBranch = (
+                                nodes: readonly ReplyTreeNode<PostscriptEntry>[],
+                                depth: number,
+                              ) => {
+                                if (nodes.length === 0) return null;
+                                const listClass =
+                                  depth === 0
+                                    ? "m-0 flex list-none flex-col gap-2.5 p-0"
+                                    : depth === 1
+                                      ? "m-0 mt-2 ml-3 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3 sm:ml-4"
+                                      : depth === 2
+                                        ? "m-0 mt-2 ml-0 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3 sm:ml-3"
+                                        : "m-0 mt-2 ml-0 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3";
+                                return (
+                                  <ol role="list" className={listClass}>
+                                    {nodes.map(({ item: ps, children }) => (
+                                      <li
+                                        key={ps.postscriptRef}
+                                        className="text-[0.88rem] leading-[1.78]"
+                                      >
+                                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                          <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
+                                            {ps.postscript.displayAlias}
+                                            {ps.postscript.isWorkAuthor
+                                              ? ` (${siteCopy.pages.work.authorBadge})`
+                                              : ""}
+                                          </span>
+                                          {ps.replyToDisplayAlias ? (
+                                            <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                                              <span aria-hidden="true">↩ </span>
+                                              {formatSiteCopy(p4.readerPostscriptReplyToTemplate, {
+                                                name: ps.replyToDisplayAlias,
+                                              })}
+                                            </span>
+                                          ) : null}
+                                          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                                            {ps.createdDateLabel}
+                                          </span>
+                                          {canPostscriptReview ? (
+                                            <button
+                                              type="button"
+                                              aria-label={`${p4.readerPostscriptReplyAction} ${ps.postscript.displayAlias}`}
+                                              onClick={() => {
+                                                setPostscriptReplyTarget({
+                                                  reviewRef: review.reviewRef,
+                                                  postscriptRef: ps.postscriptRef,
+                                                  displayAlias: ps.postscript.displayAlias,
+                                                });
+                                                setOpenPostscriptComposerRef(review.reviewRef);
+                                                setExpandedPostscripts((prev) => ({
+                                                  ...prev,
+                                                  [review.reviewRef]: true,
+                                                }));
+                                              }}
+                                              className="inline-flex cursor-pointer items-center border-0 bg-transparent px-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                                            >
+                                              {p4.readerPostscriptReplyAction}
+                                            </button>
+                                          ) : null}
+                                        </div>
+                                        <p className="m-0 mt-0.5 font-[family-name:var(--font-body-serif)] text-[var(--ink-secondary)]">
+                                          {ps.postscript.contentText}
+                                        </p>
+                                        {renderPostscriptBranch(children, depth + 1)}
+                                      </li>
+                                    ))}
+                                  </ol>
+                                );
+                              };
+                              return (
+                                <div className="mt-4 flex flex-col gap-2 border-l-2 border-[var(--border-hair)] pl-4">
+                                  {renderPostscriptBranch(forest, 0)}
 
-                            {hiddenPsCount > 0 && !psExpanded ? (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedPostscripts((prev) => ({
-                                    ...prev,
-                                    [review.reviewRef]: true,
-                                  }))
-                                }
-                                className="inline-flex min-h-[44px] w-fit cursor-pointer items-center border-0 bg-transparent px-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] hover:underline lg:min-h-[36px]"
-                              >
-                                {formatSiteCopy(revCopy.expandMorePostscriptsTemplate, {
-                                  count: hiddenPsCount,
-                                })}
-                              </button>
-                            ) : null}
-                          </div>
-                        ) : null}
+                                  {hiddenPsCount > 0 && !psExpanded ? (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setExpandedPostscripts((prev) => ({
+                                          ...prev,
+                                          [review.reviewRef]: true,
+                                        }))
+                                      }
+                                      className="inline-flex min-h-[44px] w-fit cursor-pointer items-center border-0 bg-transparent px-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] hover:underline lg:min-h-[36px]"
+                                    >
+                                      {formatSiteCopy(revCopy.expandMorePostscriptsTemplate, {
+                                        count: hiddenPsCount,
+                                      })}
+                                    </button>
+                                  ) : null}
+                                </div>
+                              );
+                            })()
+                          : null}
 
-                        {/* Inline Single-Layer Postscript Form */}
+                        {/* Inline Multi-Level Postscript Form */}
                         {isEditingPostscript ? (
-                          <div className="mt-4 flex flex-col gap-3 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-4">
+                          <form
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleSubmitPostscript(review.reviewRef, isSelfActiveWork);
+                            }}
+                            className="mt-4 flex flex-col gap-3 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-4"
+                          >
+                            {activePostscriptReplyTarget ? (
+                              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                                <span>
+                                  {formatSiteCopy(p4.readerPostscriptReplyToTemplate, {
+                                    name: activePostscriptReplyTarget.displayAlias,
+                                  })}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setPostscriptReplyTarget(null)}
+                                  className="cursor-pointer border-0 bg-transparent px-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                                >
+                                  {p4.readerPostscriptCancelReply}
+                                </button>
+                              </div>
+                            ) : null}
                             {isSelfActiveWork && viewerOwnAuthors.length > 0 ? (
                               <div className="flex flex-wrap items-center gap-4">
                                 <HairlineSelect
@@ -958,13 +1066,16 @@ export function ReviewBookReader({
                               </div>
                             ) : (
                               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                                {p4.readerPostscriptStaffLabel}
+                                {isMyAuthoredReview
+                                  ? p4.readerPostscriptReviewerLabel
+                                  : p4.readerPostscriptStaffLabel}
                               </span>
                             )}
                             <HairlineTextarea
                               label={revCopy.addPostscriptAction}
                               rows={3}
                               maxLength={1500}
+                              required
                               value={postscriptText}
                               onChange={(e) => setPostscriptText(e.target.value)}
                               placeholder={p4.readerPostscriptPlaceholder}
@@ -973,20 +1084,20 @@ export function ReviewBookReader({
                               <PaperButton
                                 variant="secondary"
                                 type="button"
-                                onClick={() => setOpenPostscriptComposerRef(null)}
+                                onClick={() => {
+                                  setPostscriptReplyTarget(null);
+                                  setOpenPostscriptComposerRef(null);
+                                }}
                               >
                                 {p4.composerCloseAction}
                               </PaperButton>
                               <PaperButton
                                 variant="primary"
-                                type="button"
+                                type="submit"
                                 busy={postscriptBusy}
                                 disabled={
                                   postscriptCooldownSeconds > 0 ||
                                   postscriptText.trim().length === 0
-                                }
-                                onClick={() =>
-                                  void handleSubmitPostscript(review.reviewRef, isSelfActiveWork)
                                 }
                               >
                                 {postscriptCooldownSeconds > 0
@@ -994,7 +1105,7 @@ export function ReviewBookReader({
                                   : p4.readerPostscriptSubmit}
                               </PaperButton>
                             </div>
-                          </div>
+                          </form>
                         ) : null}
                       </div>
                     );

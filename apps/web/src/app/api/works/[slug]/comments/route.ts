@@ -27,7 +27,7 @@ function respond(
 }
 
 /**
- * POST /api/works/[slug]/comments — authenticated comment or one-layer reply.
+ * POST /api/works/[slug]/comments — authenticated comment or nested reply.
  * The path slug supplies `workSlug`; an identity is chosen by the server, never
  * by a client-sent display name.
  */
@@ -71,5 +71,10 @@ export async function POST(
   // (no failed or rejected identity path reaches this line).
   await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
 
-  return respond({ ok: true, comment: outcome.comment }, 200, token, sessionExpiresAt);
+  return respond(
+    { ok: true, commentRef: outcome.commentRef, comment: outcome.comment },
+    200,
+    token,
+    sessionExpiresAt,
+  );
 }

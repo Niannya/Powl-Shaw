@@ -44,7 +44,7 @@ export type WorkCommentErrorCode =
   | "pending_tags_unavailable";
 
 export type CreateWorkCommentResult =
-  | { readonly ok: true; readonly comment: CreatedCommentDto }
+  | { readonly ok: true; readonly commentRef: string; readonly comment: CreatedCommentDto }
   | {
       readonly ok: false;
       readonly status: 400 | 403 | 404 | 429 | 503;
@@ -116,20 +116,19 @@ function publicCommentRef(commentId: string): string {
 
 /**
  * Maps the opaque `c-<hash>` ref back to the raw `comments.id`, but only inside
- * one work: an unknown, foreign-work or reply ref can never select a row.
+ * one work: an unknown or foreign-work ref can never select a row.
  *
- * `scope` mirrors what the browser can actually act on: a reply may only hang
- * off a live top-level floor, while a delete may target any floor the reader can
- * see (including an already soft-deleted one, so retries stay idempotent).
+ * `scope` mirrors what the browser can actually act on: a reply may hang off
+ * any live comment in the same work, while a delete may target any comment the
+ * reader can see (including an already soft-deleted one, so retries stay idempotent).
  */
 async function findCommentIdByPublicRef(
   client: LibsqlClient,
   workId: string,
   publicRef: string,
-  scope: "live_top_level" | "any",
+  scope: "live" | "any",
 ): Promise<string | null> {
-  const filters =
-    scope === "live_top_level" ? "AND parent_comment_id IS NULL AND deleted_at IS NULL" : "";
+  const filters = scope === "live" ? "AND deleted_at IS NULL" : "";
   const result = await client.execute({
     sql: `SELECT id FROM comments WHERE work_id = ? ${filters}`,
     args: [workId],
@@ -147,16 +146,16 @@ async function findParentId(
   parentCommentRef: string,
 ): Promise<string | null> {
   // The browser only receives the opaque c- ref. Resolve it by scanning this
-  // work's live top-level floors, never by trusting a caller-supplied raw id.
+  // work's live comments, never by trusting a caller-supplied raw id.
   if (PUBLIC_COMMENT_REF_PATTERN.test(parentCommentRef)) {
-    return findCommentIdByPublicRef(client, workId, parentCommentRef, "live_top_level");
+    return findCommentIdByPublicRef(client, workId, parentCommentRef, "live");
   }
 
   // Internal callers (tests and future server-side flows) may still pass the
-  // raw id; it is validated against the same live, top-level, same-work rules.
+  // raw id; it is validated against the same live, same-work rules.
   const result = await client.execute({
     sql: `
-      SELECT id, work_id, parent_comment_id, deleted_at
+      SELECT id, work_id, deleted_at
       FROM comments
       WHERE id = ?
       LIMIT 1
@@ -166,12 +165,7 @@ async function findParentId(
   const row = result.rows[0];
   if (!row) return null;
   const id = row["id"];
-  if (
-    typeof id !== "string" ||
-    row["work_id"] !== workId ||
-    row["parent_comment_id"] !== null ||
-    row["deleted_at"] !== null
-  ) {
+  if (typeof id !== "string" || row["work_id"] !== workId || row["deleted_at"] !== null) {
     return null;
   }
   return id;
@@ -329,6 +323,7 @@ export async function createWorkComment(
   const badge = badges.get(row.id);
   return {
     ok: true,
+    commentRef: publicCommentRef(row.id),
     comment:
       badge === undefined
         ? visible

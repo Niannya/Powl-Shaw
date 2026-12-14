@@ -197,6 +197,7 @@ export async function deleteSalonPostAction(input: {
 
 export async function createSalonReplyAction(input: {
   readonly postId: string;
+  readonly parentReplyId?: string | null;
   readonly channel?: SalonChannel;
   readonly contentMarkdown: string;
 }): Promise<SalonActionResult<{ readonly replyId: string }>> {
@@ -208,6 +209,7 @@ export async function createSalonReplyAction(input: {
     postId: input.postId,
     rawInput: {
       contentMarkdown: input.contentMarkdown,
+      ...(input.parentReplyId !== undefined ? { parentReplyId: input.parentReplyId } : {}),
     },
   });
   if (!result.ok) {

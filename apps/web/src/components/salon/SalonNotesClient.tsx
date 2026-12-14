@@ -1,7 +1,7 @@
 "use client";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { SalonNotesViewDto, SalonPostListItemDto } from "@powlshaw/contracts";
@@ -18,6 +18,7 @@ import { EmptyState, RouteHeadingFocus, StatusNotice } from "@/components/primit
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
 export interface SalonNotesClientProps {
   readonly view: SalonNotesViewDto;
@@ -43,8 +44,14 @@ function NoteStreamCard({
   const [editing, setEditing] = useState(false);
   const [repliesOpen, setRepliesOpen] = useState(false);
   const [replyBody, setReplyBody] = useState("");
+  const [replyTarget, setReplyTarget] = useState<{
+    readonly replyRef: string;
+    readonly displayName: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const replyInputRef = useRef<HTMLInputElement | null>(null);
+  const replyInputId = useId();
 
   const handleReply = async (e: FormEvent) => {
     e.preventDefault();
@@ -55,6 +62,7 @@ function NoteStreamCard({
       const normalized = replyBody.trim().replace(/\/heimu\{([^}]+)\}/g, "%%$1%%");
       const res = await createSalonReplyAction({
         postId: item.postRef,
+        parentReplyId: replyTarget?.replyRef ?? null,
         channel: "notes",
         contentMarkdown: normalized,
       });
@@ -63,6 +71,7 @@ function NoteStreamCard({
         return;
       }
       setReplyBody("");
+      setReplyTarget(null);
       setRepliesOpen(true);
       router.refresh();
     } finally {
@@ -225,62 +234,134 @@ function NoteStreamCard({
 
         {repliesOpen ? (
           <div className="mt-3 ml-2 space-y-3 border-l border-[var(--border-salon-cite)] pl-3.5 sm:ml-4">
-            {item.replies.length > 0 ? (
-              <ol className="m-0 list-none space-y-3 p-0">
-                {item.replies.map((r) => (
-                  <li key={r.replyRef}>
-                    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      <span className="flex flex-wrap items-baseline gap-x-1.5">
-                        <PublicSignature
-                          avatarSize={32}
-                          name={r.reply.displayName}
-                          publicProfile={r.reply.publicProfile}
-                          nameClassName="text-[var(--ink-primary)]"
-                        />
-                        <span aria-hidden="true">·</span>
-                        <span className="font-[family-name:var(--font-mono)] tabular-nums">
-                          {r.postedOn}
-                        </span>
-                      </span>
-                      {r.canDelete ? (
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteReply(r.replyRef)}
-                          className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
-                        >
-                          {p6.deleteReplyAction}
-                        </button>
-                      ) : null}
-                    </div>
-                    <SalonHtmlProse
-                      html={r.reply.contentHtml}
-                      className="ps-prose mt-1 inline-block w-fit max-w-[92%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--surface-salon-reply)] px-3.5 py-2 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.78] text-[var(--ink-primary)] [overflow-wrap:anywhere] [&_p]:my-0 [&_p+p]:mt-1"
-                    />
-                  </li>
-                ))}
-              </ol>
-            ) : null}
+            {item.replies.length > 0
+              ? (() => {
+                  const forest = buildReplyTree(
+                    item.replies,
+                    (r) => r.replyRef,
+                    (r) => r.parentReplyRef ?? null,
+                  );
+                  const renderNoteReplies = (
+                    nodes: readonly ReplyTreeNode<SalonPostListItemDto["replies"][number]>[],
+                    depth: number,
+                  ) => {
+                    if (nodes.length === 0) return null;
+                    const listClass =
+                      depth === 0
+                        ? "m-0 list-none space-y-3 p-0"
+                        : depth === 1
+                          ? "m-0 mt-2.5 ml-3 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4"
+                          : depth === 2
+                            ? "m-0 mt-2.5 ml-0 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4"
+                            : "m-0 mt-2.5 ml-0 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3";
+                    return (
+                      <ol role="list" className={listClass}>
+                        {nodes.map(({ item: r, children }) => (
+                          <li key={r.replyRef}>
+                            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                              <span className="flex flex-wrap items-baseline gap-x-1.5">
+                                <PublicSignature
+                                  avatarSize={32}
+                                  name={r.reply.displayName}
+                                  publicProfile={r.reply.publicProfile}
+                                  nameClassName="text-[var(--ink-primary)]"
+                                />
+                                {r.replyToDisplayName ? (
+                                  <span className="text-[var(--ink-muted)]">
+                                    <span aria-hidden="true">↩ </span>
+                                    {formatSiteCopy(p6.replyToNameTemplate, {
+                                      name: r.replyToDisplayName,
+                                    })}
+                                  </span>
+                                ) : null}
+                                <span aria-hidden="true">·</span>
+                                <span className="font-[family-name:var(--font-mono)] tabular-nums">
+                                  {r.postedOn}
+                                </span>
+                              </span>
+                              {isLoggedIn ? (
+                                <button
+                                  type="button"
+                                  aria-label={`${p6.replyButtonLabel} ${r.reply.displayName}`}
+                                  onClick={() => {
+                                    setReplyTarget({
+                                      replyRef: r.replyRef,
+                                      displayName: r.reply.displayName,
+                                    });
+                                    replyInputRef.current?.focus();
+                                  }}
+                                  className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                                >
+                                  {p6.replyButtonLabel}
+                                </button>
+                              ) : null}
+                              {r.canDelete ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteReply(r.replyRef)}
+                                  className="cursor-pointer border-0 bg-transparent p-0 text-[12px] text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                                >
+                                  {p6.deleteReplyAction}
+                                </button>
+                              ) : null}
+                            </div>
+                            <SalonHtmlProse
+                              html={r.reply.contentHtml}
+                              className="ps-prose mt-1 inline-block w-fit max-w-[92%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--surface-salon-reply)] px-3.5 py-2 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.78] text-[var(--ink-primary)] [overflow-wrap:anywhere] [&_p]:my-0 [&_p+p]:mt-1"
+                            />
+                            {renderNoteReplies(children, depth + 1)}
+                          </li>
+                        ))}
+                      </ol>
+                    );
+                  };
+                  return renderNoteReplies(forest, 0);
+                })()
+              : null}
 
             {error ? <StatusNotice variant="error">{error}</StatusNotice> : null}
 
             {isLoggedIn ? (
-              <form onSubmit={(e) => void handleReply(e)} className="flex gap-2">
-                <input
-                  type="text"
-                  value={replyBody}
-                  onChange={(e) => setReplyBody(e.target.value)}
-                  maxLength={4000}
-                  placeholder={p6.replyPlaceholder}
-                  className="min-w-0 flex-1 rounded-full border border-[var(--border-control)] bg-[var(--surface-salon-msg)] px-3.5 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={submitting}
-                  data-tone="salon"
-                  className="ps-btn-editorial-rule min-h-[34px] shrink-0 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
-                >
-                  {p6.replySubmitAction}
-                </button>
+              <form onSubmit={(e) => void handleReply(e)} className="flex flex-col gap-2">
+                {replyTarget ? (
+                  <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    <span>
+                      {formatSiteCopy(p6.replyToNameTemplate, { name: replyTarget.displayName })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setReplyTarget(null)}
+                      className="cursor-pointer border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    >
+                      {p6.replyCancelAction}
+                    </button>
+                  </div>
+                ) : null}
+                <div className="flex gap-2">
+                  <label htmlFor={replyInputId} className="sr-only">
+                    {replyTarget
+                      ? formatSiteCopy(p6.replyToNameTemplate, { name: replyTarget.displayName })
+                      : p6.replyPlaceholder}
+                  </label>
+                  <input
+                    id={replyInputId}
+                    ref={replyInputRef}
+                    type="text"
+                    value={replyBody}
+                    onChange={(e) => setReplyBody(e.target.value)}
+                    maxLength={4000}
+                    placeholder={p6.replyPlaceholder}
+                    className="min-w-0 flex-1 rounded-full border border-[var(--border-control)] bg-[var(--surface-salon-msg)] px-3.5 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus-visible:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)]"
+                  />
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    data-tone="salon"
+                    className="ps-btn-editorial-rule min-h-[34px] shrink-0 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                  >
+                    {p6.replySubmitAction}
+                  </button>
+                </div>
               </form>
             ) : null}
           </div>

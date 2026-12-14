@@ -28,6 +28,7 @@ import {
   type PublicWorkMarkDto,
   type PublicWorkReadingDto,
   type WorkChapterRow,
+  type WorkCommentReplyDto,
   type WorkCommentThreadDto,
   type WorkReadingViewDto,
   type WorkRow,
@@ -373,18 +374,17 @@ async function loadCommentThreads(
   const topRows = topResult.rows.map((row) => toCommentRow(row));
   if (topRows.length === 0) return [];
 
-  const placeholders = topRows.map(() => "?").join(",");
   const replyResult = await client.execute({
     sql: `SELECT *
             FROM comments
            WHERE work_id = ?
-             AND parent_comment_id IN (${placeholders})
+             AND parent_comment_id IS NOT NULL
            ORDER BY created_at ASC, id ASC`,
-    args: [work.id, ...topRows.map((row) => row.id)],
+    args: [work.id],
   });
+  const allReplyRows = replyResult.rows.map((row) => toCommentRow(row));
   const repliesByParent = new Map<string, ReturnType<typeof toCommentRow>[]>();
-  for (const raw of replyResult.rows) {
-    const reply = toCommentRow(raw);
+  for (const reply of allReplyRows) {
     const parent = reply.parent_comment_id;
     if (parent === null) continue;
     const bucket = repliesByParent.get(parent);
@@ -393,9 +393,7 @@ async function loadCommentThreads(
   }
 
   const creditRows = credits.map((entry) => entry.credit);
-  const visibleCommentRows = [...topRows, ...[...repliesByParent.values()].flat()].filter(
-    (row) => row.deleted_at === null,
-  );
+  const visibleCommentRows = [...topRows, ...allReplyRows].filter((row) => row.deleted_at === null);
   const badges = await loadPublicBadgesForRows(
     client,
     visibleCommentRows.map((row) => ({
@@ -423,29 +421,57 @@ async function loadCommentThreads(
         };
   };
 
-  return topRows.map((row, index) => {
-    const replies: {
-      commentRef: string;
-      entry: Extract<NonNullable<ReturnType<typeof toPublicCommentDto>>, { kind: "comment" }>;
-      dateLabel: string | null;
-    }[] = [];
-    for (const reply of repliesByParent.get(row.id) ?? []) {
-      // The DTO's reply slot has no "removed" variant: a deleted reply is dropped
-      // while the floor itself (and every live reply) stays anchored.
-      const projected = toPublicCommentDto(reply, publicWork, creditRows);
-      if (projected === null || projected.kind !== "comment") continue;
-      replies.push({
-        commentRef: commentRef(reply.id),
-        entry: withBadge(projected, reply.id),
-        dateLabel: isoDay(reply.created_at),
+  const buildReplies = (
+    parentId: string,
+    parentDisplayName: string | null,
+    budget: { remaining: number },
+    visited: Set<string>,
+  ): WorkCommentReplyDto[] => {
+    const result: WorkCommentReplyDto[] = [];
+    for (const child of repliesByParent.get(parentId) ?? []) {
+      if (budget.remaining <= 0) break;
+      if (visited.has(child.id)) continue;
+      visited.add(child.id);
+      const projected = toPublicCommentDto(child, publicWork, creditRows);
+      if (projected === null) continue;
+      const entry = projected.kind === "comment" ? withBadge(projected, child.id) : projected;
+      const childDisplayName = entry.kind === "comment" ? entry.displayName : null;
+      if (entry.kind === "comment") {
+        budget.remaining -= 1;
+      }
+      const nested = buildReplies(child.id, childDisplayName, budget, visited);
+      // Drop soft-deleted leaf replies that no longer anchor surviving descendants.
+      if (entry.kind === "removed" && nested.length === 0) continue;
+      if (entry.kind === "removed") {
+        budget.remaining -= 1;
+      }
+      result.push({
+        commentRef: commentRef(child.id),
+        parentCommentRef: commentRef(parentId),
+        ...(parentDisplayName !== null ? { replyToDisplayName: parentDisplayName } : {}),
+        entry,
+        dateLabel: isoDay(child.created_at),
+        replies: nested,
       });
-      if (replies.length >= REPLY_CAP_PER_FLOOR) break;
     }
+    return result;
+  };
+
+  return topRows.map((row, index) => {
     const projected = toPublicCommentDto(row, publicWork, creditRows);
+    const entry =
+      projected === null ? ({ kind: "removed" as const } as const) : withBadge(projected, row.id);
+    const topDisplayName = entry.kind === "comment" ? entry.displayName : null;
+    const replies = buildReplies(
+      row.id,
+      topDisplayName,
+      { remaining: REPLY_CAP_PER_FLOOR },
+      new Set([row.id]),
+    );
     return {
       floorNumber: index + 1,
       commentRef: commentRef(row.id),
-      entry: projected === null ? { kind: "removed" as const } : withBadge(projected, row.id),
+      entry,
       dateLabel: isoDay(row.created_at),
       replies,
     };

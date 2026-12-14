@@ -374,6 +374,7 @@ async function loadCitationRows(
 interface PostscriptRow {
   readonly id: string;
   readonly review_id: string;
+  readonly parent_postscript_id: string | null;
   readonly user_id: string | null;
   readonly author_id: string | null;
   readonly display_alias: string;
@@ -387,8 +388,8 @@ async function loadPostscriptRows(
   eventIds: readonly string[],
 ): Promise<PostscriptRow[]> {
   const result = await client.execute({
-    sql: `SELECT p.id, p.review_id, p.user_id, p.author_id, p.display_alias,
-                 p.is_work_author, p.content_text, p.created_at
+    sql: `SELECT p.id, p.review_id, p.parent_postscript_id, p.user_id, p.author_id,
+                 p.display_alias, p.is_work_author, p.content_text, p.created_at
             FROM review_postscripts p
             JOIN reviews r ON r.id = p.review_id
             LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.is_active=1 AND u.status='active'
@@ -397,7 +398,7 @@ async function loadPostscriptRows(
             LEFT JOIN works w ON w.id = es.work_id
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND r.deleted_at IS NULL
              AND ${ELIGIBLE_REVIEW_PREDICATE_SQL}
-           ORDER BY p.created_at ASC`,
+           ORDER BY p.created_at ASC, p.id ASC`,
     args: [...eventIds],
   });
   return result.rows as unknown as PostscriptRow[];
@@ -458,6 +459,7 @@ interface ViewerContext {
   readonly mySelfWorkSlugs: readonly string[];
   readonly mySecondedReviewRefs: readonly string[];
   readonly myEditableReviewRefs: readonly string[];
+  readonly myAuthoredReviewRefs: readonly string[];
 }
 
 async function loadViewerContext(
@@ -488,13 +490,22 @@ async function loadViewerContext(
     args: [...eventIds, actorId],
   });
   const staff = await canPlanEvents(client, actorId);
-  const editable = await client.execute({
-    sql: `SELECT id FROM reviews
-           WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
-             AND (submission_id IS NULL OR EXISTS (SELECT 1 FROM event_submissions es WHERE es.id=reviews.submission_id AND es.advancement_status <> 'withdrawn'))
-             AND (?=1 OR (reviewer_user_id = ? AND ?=1)) AND deleted_at IS NULL`,
-    args: [...eventIds, staff ? 1 : 0, actorId, reviewOpen ? 1 : 0],
-  });
+  const [editable, authored] = await Promise.all([
+    client.execute({
+      sql: `SELECT id FROM reviews
+             WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
+               AND (submission_id IS NULL OR EXISTS (SELECT 1 FROM event_submissions es WHERE es.id=reviews.submission_id AND es.advancement_status <> 'withdrawn'))
+               AND (?=1 OR (reviewer_user_id = ? AND ?=1)) AND deleted_at IS NULL`,
+      args: [...eventIds, staff ? 1 : 0, actorId, reviewOpen ? 1 : 0],
+    }),
+    client.execute({
+      sql: `SELECT id FROM reviews
+             WHERE event_id IN (${sqlPlaceholders(eventIds.length)})
+               AND reviewer_user_id = ?
+               AND deleted_at IS NULL`,
+      args: [...eventIds, actorId],
+    }),
+  ]);
   const slugs = submitted.rows.map((row) => s(row["slug"]));
   return {
     canWriteReview: reviewOpen || staff,
@@ -502,6 +513,7 @@ async function loadViewerContext(
     mySelfWorkSlugs: slugs,
     mySecondedReviewRefs: seconded.rows.map((row) => s(row["review_id"])),
     myEditableReviewRefs: editable.rows.map((row) => s(row["id"])),
+    myAuthoredReviewRefs: authored.rows.map((row) => s(row["id"])),
   };
 }
 
@@ -841,6 +853,7 @@ export async function getReviewEventView(
           mySelfWorkSlugs: viewer.mySelfWorkSlugs,
           mySecondedReviewRefs: viewer.mySecondedReviewRefs,
           myEditableReviewRefs: viewer.myEditableReviewRefs,
+          myAuthoredReviewRefs: viewer.myAuthoredReviewRefs,
         };
 
   return {
@@ -916,19 +929,27 @@ function buildEntry(
     quoteSuffix: citation.quote_suffix,
     targetParagraphIndex: citation.target_paragraph_index,
   }));
+  const postscriptAliasById = new Map(postscripts.map((p) => [p.id, p.display_alias]));
   const postscriptDtos: {
     postscriptRef: string;
+    parentPostscriptRef: string | null;
+    replyToDisplayAlias: string | null;
     postscript: ReviewPostscriptDto;
     createdDateLabel: string;
-  }[] = postscripts.map((postscript) => ({
-    postscriptRef: postscript.id,
-    postscript: {
-      displayAlias: postscript.display_alias,
-      isWorkAuthor: postscript.is_work_author === 1,
-      contentText: postscript.content_text,
-    },
-    createdDateLabel: postscript.created_at.slice(0, 10),
-  }));
+  }[] = postscripts.map((postscript) => {
+    const parentRef = postscript.parent_postscript_id ?? null;
+    return {
+      postscriptRef: postscript.id,
+      parentPostscriptRef: parentRef,
+      replyToDisplayAlias: parentRef ? (postscriptAliasById.get(parentRef) ?? null) : null,
+      postscript: {
+        displayAlias: postscript.display_alias,
+        isWorkAuthor: postscript.is_work_author === 1,
+        contentText: postscript.content_text,
+      },
+      createdDateLabel: postscript.created_at.slice(0, 10),
+    };
+  });
   const secondDtos: ReviewSecondDto[] = seconds.map((second) => ({
     judgeDisplayName: second.alias === null || second.alias === "" ? "匿名附议者" : second.alias,
   }));

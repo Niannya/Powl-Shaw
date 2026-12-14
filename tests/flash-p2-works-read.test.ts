@@ -728,7 +728,11 @@ describe("P2 works read — loadWorkReadingView", () => {
     expect(view.comments.map((thread) => thread.floorNumber)).toEqual([1, 2, 3]);
     expect(view.comments[0]?.entry.kind).toBe("comment");
     expect(view.comments[0]?.replies).toHaveLength(1);
-    expect(view.comments[0]?.replies[0]?.entry.displayName).toBe("回复者");
+    const firstReplyEntry = view.comments[0]?.replies[0]?.entry;
+    expect(firstReplyEntry?.kind).toBe("comment");
+    if (firstReplyEntry?.kind === "comment") {
+      expect(firstReplyEntry.displayName).toBe("回复者");
+    }
     expect(view.comments[1]?.entry.kind).toBe("removed");
     expect(view.comments[1]?.replies).toHaveLength(1);
     expect(view.comments[2]?.entry.kind).toBe("comment");

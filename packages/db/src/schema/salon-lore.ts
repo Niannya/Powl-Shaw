@@ -56,6 +56,9 @@ export const salonReplies = sqliteTable(
     postId: text("post_id")
       .notNull()
       .references(() => salonPosts.id, { onDelete: "cascade" }),
+    parentReplyId: text("parent_reply_id").references((): AnySQLiteColumn => salonReplies.id, {
+      onDelete: "set null",
+    }),
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -64,7 +67,10 @@ export const salonReplies = sqliteTable(
     contentHtml: text("content_html").notNull(),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_salon_replies_post").on(t.postId, t.createdAt)],
+  (t) => [
+    index("idx_salon_replies_post").on(t.postId, t.createdAt),
+    index("idx_salon_replies_parent").on(t.parentReplyId),
+  ],
 );
 
 /** 08 §5.3 lore_universes */

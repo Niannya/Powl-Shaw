@@ -216,10 +216,10 @@ export async function createReviewPostscriptAction(
       const message =
         outcome.code === "rate_limited"
           ? formatRetryAfterMessage(outcome.retryAfterSeconds)
-          : outcome.code === "postscript_exists"
-            ? "每条评议仅允许同一位成员追加一条单层附言。"
+          : outcome.code === "invalid_parent"
+            ? "回复的目标附言不存在或不属于本条评议。"
             : outcome.code === "forbidden"
-              ? "仅作品作者本人或编务人员可追加单层附言。"
+              ? "仅作品作者本人、原评议人或编务人员可追加附言。"
               : siteCopy.errors.unexpectedErrorDescription;
       return {
         ok: false,

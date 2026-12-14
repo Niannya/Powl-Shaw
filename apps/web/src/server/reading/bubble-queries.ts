@@ -108,6 +108,7 @@ interface ReactionRow {
 interface ReplyRow {
   readonly id: string;
   readonly bubble_id: string;
+  readonly parent_reply_id: string | null;
   readonly user_id: string;
   readonly display_name: string;
   readonly author_slug: string | null;
@@ -193,7 +194,7 @@ async function loadTargetBubbles(
         args: gateArgs,
       },
       {
-        sql: `SELECT r.id, r.bubble_id, r.user_id, r.display_name, r.content_text, r.created_at,
+        sql: `SELECT r.id, r.bubble_id, r.parent_reply_id, r.user_id, r.display_name, r.content_text, r.created_at,
                    a.slug AS author_slug, a.id AS author_id
               FROM margin_bubbles m ${readableBubbles}
               JOIN margin_bubble_replies r ON r.bubble_id = m.id
@@ -234,6 +235,10 @@ async function loadTargetBubbles(
   const replyRows: ReplyRow[] = (replyResult?.rows ?? []).map((row) => ({
     id: s(row["id"]),
     bubble_id: s(row["bubble_id"]),
+    parent_reply_id:
+      row["parent_reply_id"] === null || row["parent_reply_id"] === undefined
+        ? null
+        : s(row["parent_reply_id"]),
     user_id: s(row["user_id"]),
     display_name: s(row["display_name"]),
     author_slug: row["author_slug"] === null ? null : s(row["author_slug"]),
@@ -296,6 +301,14 @@ async function loadTargetBubbles(
       .filter((reaction) => reaction.kind === "agree")
       .map((reaction) => reaction.display_name);
     const replies = repliesByBubble.get(bubble.id) ?? [];
+    const replyDisplayById = new Map<string, string>();
+    for (const reply of replies) {
+      const resolvedName =
+        reply.author_id === null
+          ? (badges.get(reply.id)?.nickname ?? reply.display_name)
+          : reply.display_name;
+      replyDisplayById.set(reply.id, resolvedName);
+    }
     const bubbleBadge = shareableBubbleIds.has(bubble.id) ? badges.get(bubble.id) : undefined;
     return {
       bubbleRef: bubble.id,
@@ -329,10 +342,11 @@ async function loadTargetBubbles(
       replies: replies.map((reply) =>
         withBadge(reply.id, {
           replyRef: reply.id,
-          displayName:
-            reply.author_id === null
-              ? (badges.get(reply.id)?.nickname ?? reply.display_name)
-              : reply.display_name,
+          parentReplyRef: reply.parent_reply_id,
+          replyToDisplayName: reply.parent_reply_id
+            ? (replyDisplayById.get(reply.parent_reply_id) ?? null)
+            : null,
+          displayName: replyDisplayById.get(reply.id) ?? reply.display_name,
           authorSlug: reply.author_slug,
           isMine: actorId !== null && reply.user_id === actorId,
           contentText: reply.content_text,

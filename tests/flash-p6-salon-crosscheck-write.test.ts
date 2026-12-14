@@ -818,13 +818,12 @@ describe("D 命名动作限流（01 §4 / MT-P6-05 规则 6）", () => {
     expect(row?.["replies_count"]).toBe(30);
   });
 
-  it("salon_replies 表无 parent 列：回复物理单层（SQLite 结构事实）", async () => {
+  it("salon_replies 表包含 parent_reply_id 列：支持多级回复（SQLite 结构事实）", async () => {
     const f = await setup();
     const info = await f.db.execute("PRAGMA table_info(salon_replies)");
     const columns = info.rows.map((row) => String(row["name"]));
     expect(columns).toContain("post_id");
-    expect(columns).not.toContain("parent_id");
-    expect(columns).not.toContain("parent_reply_id");
+    expect(columns).toContain("parent_reply_id");
     expect(columns).not.toContain("quote_reply_id");
   });
 

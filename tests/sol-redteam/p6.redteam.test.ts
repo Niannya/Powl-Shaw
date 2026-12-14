@@ -181,8 +181,9 @@ describe("P6 salon defensive acceptance", () => {
     expect(await storedPost(postId)).toEqual(before);
   });
 
-  it("rejects a second-level reply (400) without adding a floor or notification", async () => {
+  it("allows a second-level reply under the same post and rejects cross-post parentReplyId (400)", async () => {
     const postId = await post(input());
+    const otherPostId = await post(input({ title: "另一帖" }));
     const actor = await member("p6-replier");
     const first = await createSalonReply(db.client, {
       actor,
@@ -191,19 +192,34 @@ describe("P6 salon defensive acceptance", () => {
       now,
     });
     if (!first.ok) throw new Error(first.code);
-    const notifications = await countRows(db.client, "notifications");
-    expect(notifications).toBe(1);
+    const otherFirst = await createSalonReply(db.client, {
+      actor,
+      postId: otherPostId,
+      rawInput: { contentMarkdown: "他帖一楼" },
+      now,
+    });
+    if (!otherFirst.ok) throw new Error(otherFirst.code);
 
-    const result = await createSalonReply(db.client, {
+    const nested = await createSalonReply(db.client, {
       actor,
       postId,
       rawInput: { contentMarkdown: "二级楼层", parentReplyId: first.replyId },
       now,
     });
-    expect(result).toMatchObject({ ok: false, status: 400 });
-    expect(await countRows(db.client, "salon_replies")).toBe(1);
-    expect((await storedPost(postId))["replies_count"]).toBe(1);
-    expect(await countRows(db.client, "notifications")).toBe(notifications);
+    expect(nested).toMatchObject({ ok: true });
+    expect(await countRows(db.client, "salon_replies", "post_id = ?", [postId])).toBe(2);
+    expect((await storedPost(postId))["replies_count"]).toBe(2);
+
+    const notificationsBeforeCross = await countRows(db.client, "notifications");
+    const crossPost = await createSalonReply(db.client, {
+      actor,
+      postId,
+      rawInput: { contentMarkdown: "跨帖非法回复", parentReplyId: otherFirst.replyId },
+      now,
+    });
+    expect(crossPost).toMatchObject({ ok: false, status: 400 });
+    expect(await countRows(db.client, "salon_replies", "post_id = ?", [postId])).toBe(2);
+    expect(await countRows(db.client, "notifications")).toBe(notificationsBeforeCross);
   });
 
   it("blocks a readable co-reading chapter from the public stream at both service boundaries", async () => {

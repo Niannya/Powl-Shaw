@@ -1,3 +1,4 @@
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { authors, users } from "./identity";
 
@@ -41,6 +42,12 @@ export const marginBubbleReplies = sqliteTable(
     bubbleId: text("bubble_id")
       .notNull()
       .references(() => marginBubbles.id, { onDelete: "cascade" }),
+    parentReplyId: text("parent_reply_id").references(
+      (): AnySQLiteColumn => marginBubbleReplies.id,
+      {
+        onDelete: "set null",
+      },
+    ),
     userId: text("user_id")
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
@@ -49,7 +56,10 @@ export const marginBubbleReplies = sqliteTable(
     contentText: text("content_text").notNull(),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_bubble_replies_bubble").on(t.bubbleId, t.createdAt)],
+  (t) => [
+    index("idx_bubble_replies_bubble").on(t.bubbleId, t.createdAt),
+    index("idx_bubble_replies_parent").on(t.parentReplyId),
+  ],
 );
 
 /** 07 §5.1b margin_bubble_reactions */

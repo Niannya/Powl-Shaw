@@ -71,7 +71,7 @@ const POST_COLUMNS = `p.id, p.user_id, p.author_id, p.display_name, p.channel, p
   p.source_ref_json, p.visibility, p.is_pinned, p.is_collapsed, p.collapsed_reason,
   p.replies_count, p.deleted_at, p.updated_at, p.last_activity_at, p.created_at`;
 
-const REPLY_COLUMNS = `r.id, r.post_id, r.user_id, r.author_id, r.display_name,
+const REPLY_COLUMNS = `r.id, r.post_id, r.parent_reply_id, r.user_id, r.author_id, r.display_name,
   r.content_html, r.created_at`;
 
 const placeholders = (count: number): string => Array.from({ length: count }, () => "?").join(",");
@@ -97,6 +97,7 @@ function toSalonReplyRow(row: RowRecord): SalonReplyRow {
   return {
     id: readString(row, "id"),
     post_id: readString(row, "post_id"),
+    parent_reply_id: readNullableString(row, "parent_reply_id"),
     user_id: readString(row, "user_id"),
     author_id: readNullableString(row, "author_id"),
     display_name: readString(row, "display_name"),
@@ -108,6 +109,8 @@ function toSalonReplyRow(row: RowRecord): SalonReplyRow {
 interface ReplyWithFloor {
   readonly reply: SalonReplyRow;
   readonly floorNumber: number;
+  readonly parentFloorNumber: number | null;
+  readonly parentDisplayName: string | null;
 }
 
 interface PreparedProjection {
@@ -285,14 +288,32 @@ function buildReplyItems(
   viewer: SessionActor | null,
   badges?: ReadonlyMap<string, PublicAccountBadge>,
 ): SalonPostListItemDto["replies"] {
+  const resolvedNameById = new Map<string, string>();
+  for (const entry of replies) {
+    const badge = badges?.get(entry.reply.id);
+    resolvedNameById.set(
+      entry.reply.id,
+      entry.reply.author_id === null && badge !== undefined
+        ? badge.nickname
+        : entry.reply.display_name,
+    );
+  }
   const items: SalonPostListItemDto["replies"][number][] = [];
   for (const entry of replies) {
     const reply = toPublicSalonReplyDto(entry.reply, projection.row, projection.source);
     if (reply === null) continue;
     const badge = badges?.get(entry.reply.id);
+    const parentReplyRef = entry.reply.parent_reply_id ?? null;
+    const replyToDisplayName =
+      parentReplyRef !== null
+        ? (resolvedNameById.get(parentReplyRef) ?? entry.parentDisplayName)
+        : null;
     items.push({
       floorNumber: entry.floorNumber,
       replyRef: entry.reply.id,
+      parentReplyRef,
+      parentFloorNumber: parentReplyRef !== null ? entry.parentFloorNumber : null,
+      replyToDisplayName,
       reply:
         badge === undefined
           ? reply
@@ -354,37 +375,50 @@ async function loadRepliesForPosts(
 ): Promise<Map<string, ReplyWithFloor[]>> {
   const grouped = new Map<string, ReplyWithFloor[]>();
   if (postIds.length === 0) return grouped;
+  const numberedCte = `WITH numbered AS (
+    SELECT ${REPLY_COLUMNS},
+           ROW_NUMBER() OVER (
+             PARTITION BY r.post_id ORDER BY r.created_at ASC, r.id ASC
+           ) AS floor_number
+      FROM salon_replies r
+     WHERE r.post_id IN (${placeholders(postIds.length)})
+  )`;
   const sql =
     onlyOpUserId !== undefined
-      ? `SELECT * FROM (
-           SELECT ${REPLY_COLUMNS},
-                  ROW_NUMBER() OVER (
-                    PARTITION BY r.post_id ORDER BY r.created_at ASC, r.id ASC
-                  ) AS floor_number
-             FROM salon_replies r
-            WHERE r.post_id IN (${placeholders(postIds.length)})
-         )
-         WHERE user_id = ?
-         ORDER BY post_id ASC, floor_number ASC
-         LIMIT ?`
-      : `SELECT * FROM (
-           SELECT ${REPLY_COLUMNS},
-                  ROW_NUMBER() OVER (
-                    PARTITION BY r.post_id ORDER BY r.created_at ASC, r.id ASC
-                  ) AS floor_number
-             FROM salon_replies r
-            WHERE r.post_id IN (${placeholders(postIds.length)})
-         )
-         WHERE floor_number <= ?
-         ORDER BY post_id ASC, floor_number ASC`;
+      ? `${numberedCte}
+         SELECT cur.*,
+                parent.floor_number AS parent_floor_number,
+                COALESCE(pu.profile_nickname, parent.display_name) AS parent_display_name
+           FROM numbered cur
+           LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
+           LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
+          WHERE cur.user_id = ?
+          ORDER BY cur.post_id ASC, cur.floor_number ASC
+          LIMIT ?`
+      : `${numberedCte}
+         SELECT cur.*,
+                parent.floor_number AS parent_floor_number,
+                COALESCE(pu.profile_nickname, parent.display_name) AS parent_display_name
+           FROM numbered cur
+           LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
+           LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
+          WHERE cur.floor_number <= ?
+          ORDER BY cur.post_id ASC, cur.floor_number ASC`;
   const args =
     onlyOpUserId !== undefined ? [...postIds, onlyOpUserId, floorLimit] : [...postIds, floorLimit];
   const result = await client.execute({ sql, args });
   for (const row of result.rows) {
     const postId = readString(row, "post_id");
+    const rawParentFloor = row["parent_floor_number"];
+    const parentFloorNumber =
+      rawParentFloor === null || rawParentFloor === undefined
+        ? null
+        : readNumber(row, "parent_floor_number");
     const entry: ReplyWithFloor = {
       reply: toSalonReplyRow(row),
       floorNumber: readNumber(row, "floor_number"),
+      parentFloorNumber,
+      parentDisplayName: readNullableString(row, "parent_display_name"),
     };
     const list = grouped.get(postId);
     if (list === undefined) grouped.set(postId, [entry]);

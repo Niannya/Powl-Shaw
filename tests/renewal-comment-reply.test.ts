@@ -118,7 +118,7 @@ describe("public commentRef replies", () => {
     expect(JSON.stringify(result)).not.toContain(parentId);
   });
 
-  it("rejects public refs for replies, deleted, foreign or unknown comments", async () => {
+  it("allows public refs for nested replies and rejects deleted, foreign or unknown comments", async () => {
     const userId = await seedUser(db.client, { username: "public-ref-reject" });
     const workId = await seedWork(db.client, {
       slug: "public-ref-reject",
@@ -147,8 +147,14 @@ describe("public commentRef replies", () => {
       displayName: "别处",
     });
 
+    const nested = await createWorkComment(db.client, {
+      actor: actorFor(userId, "public-ref-reject"),
+      rawInput: commentBody("public-ref-reject", publicRef(replyId), "嵌套公开引用回复"),
+      now: NOW,
+    });
+    expect(nested.ok).toBe(true);
+
     for (const ref of [
-      publicRef(replyId),
       publicRef(deletedId),
       publicRef(foreignId),
       "c-0000000000000000",
@@ -164,7 +170,7 @@ describe("public commentRef replies", () => {
       expect(result.status).toBe(400);
       expect(result.code).toBe("invalid_parent");
     }
-    expect(await countRows(db.client, "comments", "work_id = ?", [workId])).toBe(3);
+    expect(await countRows(db.client, "comments", "work_id = ?", [workId])).toBe(4);
   });
 });
 

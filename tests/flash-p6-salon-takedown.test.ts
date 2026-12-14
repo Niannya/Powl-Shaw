@@ -398,6 +398,7 @@ describe("D73 dormant tables and the frozen salon shape", () => {
       [
         "id",
         "post_id",
+        "parent_reply_id",
         "user_id",
         "author_id",
         "display_name",
@@ -407,7 +408,6 @@ describe("D73 dormant tables and the frozen salon shape", () => {
     );
     for (const forbidden of [
       "parent_id",
-      "parent_reply_id",
       "reply_to",
       "reply_to_id",
       "floor",

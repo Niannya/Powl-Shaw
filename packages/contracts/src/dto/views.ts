@@ -500,16 +500,22 @@ export interface CssSandboxWarningDto {
 }
 export type CssSandboxWarningDTO = CssSandboxWarningDto;
 
+export interface WorkCommentReplyDto {
+  readonly commentRef: string;
+  readonly parentCommentRef?: string | null;
+  readonly replyToDisplayName?: string | null;
+  readonly entry: PublicCommentDto;
+  readonly dateLabel: string | null;
+  readonly replies?: readonly WorkCommentReplyDto[];
+}
+export type WorkCommentReplyDTO = WorkCommentReplyDto;
+
 export interface WorkCommentThreadDto {
   readonly floorNumber: number;
   readonly commentRef: string;
   readonly entry: PublicCommentDto;
   readonly dateLabel: string | null;
-  readonly replies: readonly {
-    readonly commentRef: string;
-    readonly entry: Extract<PublicCommentDto, { readonly kind: "comment" }>;
-    readonly dateLabel: string | null;
-  }[];
+  readonly replies: readonly WorkCommentReplyDto[];
 }
 export type WorkCommentThreadDTO = WorkCommentThreadDto;
 
@@ -824,6 +830,8 @@ export interface ReviewEntryViewDto {
   readonly seconds: readonly ReviewSecondDto[];
   readonly postscripts: readonly {
     readonly postscriptRef: string;
+    readonly parentPostscriptRef?: string | null;
+    readonly replyToDisplayAlias?: string | null;
     readonly postscript: ReviewPostscriptDto;
     readonly createdDateLabel: string;
   }[];
@@ -898,6 +906,7 @@ export interface ReviewEventViewDto {
     readonly mySelfWorkSlugs: readonly string[];
     readonly mySecondedReviewRefs: readonly string[];
     readonly myEditableReviewRefs: readonly string[];
+    readonly myAuthoredReviewRefs?: readonly string[];
   } | null;
 }
 export type ReviewEventViewDTO = ReviewEventViewDto;
@@ -937,6 +946,8 @@ export interface MarginBubbleViewDto {
   };
   readonly replies: readonly {
     readonly replyRef: string;
+    readonly parentReplyRef?: string | null;
+    readonly replyToDisplayName?: string | null;
     readonly displayName: string;
     readonly authorSlug: string | null;
     readonly publicProfile?: PublicAccountBadgeDto;
@@ -1089,6 +1100,9 @@ export interface SalonPostListItemDto {
   readonly replies: readonly {
     readonly floorNumber: number;
     readonly replyRef: string;
+    readonly parentReplyRef?: string | null;
+    readonly parentFloorNumber?: number | null;
+    readonly replyToDisplayName?: string | null;
     readonly reply: PublicSalonReplyDto;
     readonly isOriginalPoster: boolean;
     readonly postedOn: string;

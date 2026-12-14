@@ -218,7 +218,10 @@ export const comments = sqliteTable(
     deletedAt: text("deleted_at"),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [index("idx_comments_work").on(t.workId, t.createdAt)],
+  (t) => [
+    index("idx_comments_work").on(t.workId, t.createdAt),
+    index("idx_comments_parent").on(t.parentCommentId),
+  ],
 );
 
 /** 04 §5.8 work_drafts */

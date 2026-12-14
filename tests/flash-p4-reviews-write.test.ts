@@ -506,7 +506,7 @@ describe("toggleReviewSecond", () => {
 });
 
 describe("createReviewPostscript", () => {
-  it("allows one postscript by a work author and rejects a second", async () => {
+  it("allows multiple and nested postscripts by a work author and original reviewer", async () => {
     const f = await setup();
     const review = await upsertReview(f.db, f.actor, input(), NOW);
     expect(review.ok).toBe(true);
@@ -524,19 +524,36 @@ describe("createReviewPostscript", () => {
       NOW,
     );
     expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const replyByReviewer = await createReviewPostscript(
+      f.db,
+      f.actor,
+      {
+        reviewRef: review.reviewId,
+        parentPostscriptRef: first.postscriptId,
+        authorSlug: null,
+        asAnonymousWorkAuthor: false,
+        contentText: "不客气，第三段很精彩。",
+      },
+      NOW,
+    );
+    expect(replyByReviewer.ok).toBe(true);
+    if (!replyByReviewer.ok) return;
+
     const again = await createReviewPostscript(
       f.db,
       f.other,
       {
         reviewRef: review.reviewId,
+        parentPostscriptRef: replyByReviewer.postscriptId,
         authorSlug: "author-p4",
         asAnonymousWorkAuthor: false,
         contentText: "再补一句。",
       },
       NOW,
     );
-    expect(again.ok).toBe(false);
-    if (!again.ok) expect(again.code).toBe("postscript_exists");
+    expect(again.ok).toBe(true);
   });
 
   it("hides the author name when the anonymous option is chosen", async () => {

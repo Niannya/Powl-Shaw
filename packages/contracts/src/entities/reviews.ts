@@ -55,6 +55,7 @@ export interface ReviewCitationRow {
 export interface ReviewPostscriptRow {
   id: string;
   review_id: string;
+  parent_postscript_id?: string | null;
   user_id: string | null;
   author_id: string | null;
   display_alias: string;

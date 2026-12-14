@@ -376,6 +376,7 @@ export type ToggleReviewSecondInput = z.input<typeof toggleReviewSecondInputSche
 
 export const createReviewPostscriptInputSchema = z.object({
   reviewRef: z.string().min(1),
+  parentPostscriptRef: z.string().min(1).nullable().optional(),
   authorSlug: z.string().min(1).nullable(),
   asAnonymousWorkAuthor: z.boolean().default(false),
   contentText: z.string().min(1).max(1500),

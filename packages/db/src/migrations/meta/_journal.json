@@ -64,6 +64,13 @@
       "when": 1797127200000,
       "tag": "0008_askbox",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1797225000000,
+      "tag": "0009_nested_replies",
+      "breakpoints": true
     }
   ]
 }
