@@ -131,7 +131,7 @@
 .attribution {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
+  position: relative;
   gap: 0.375rem 0.75rem;
   font: 500 0.96rem/1.55 var(--font-display-serif);
   color: var(--ink-primary);
@@ -146,8 +146,15 @@
   max-width: 100%;
 }
 
+/* Align a portrait with the role and the first line, even when a name wraps. */
+.signed :global(.ps-avatar) {
+  align-self: flex-start;
+  margin-top: 0.19rem;
+}
+
 .role {
   display: block;
+  width: fit-content;
   color: var(--accent-vermilion-ink);
   font: 400 1.02rem/1.6 var(--font-display-serif);
 }
@@ -160,7 +167,6 @@
   flex-shrink: 0;
   max-width: 100%;
   padding-top: 0.2rem;
-
   font: 500 12px/1.65 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
@@ -206,6 +212,10 @@
     padding-top: 0;
   }
 
+  .signed :global(.ps-avatar) {
+    margin-top: 0.5rem;
+  }
+
   .role {
     line-height: 1.82;
     margin-bottom: 0.25rem;
@@ -229,8 +239,12 @@
 }
 
 @media (max-width: 639px) {
+  /* Only the one-character role shares this line with the date. The signature
+     below it can use the full width beside the avatar. */
   .date {
-    max-width: 5.5rem;
+    position: absolute;
+    inset: 0 0 auto auto;
+    max-width: calc(100% - 56px - 2rem);
     text-align: right;
   }
 
