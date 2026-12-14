@@ -328,12 +328,12 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 统一主页 <Icon name="arrow-up-right" size={12} />
               </Link>
               <Link
-                  href={boxHref({ tab: "received" })}
-                  className="inline-flex min-h-[36px] ps-tap-44 no-underline items-center gap-1.5 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-                >
-                  <Icon name="inbox" size={13} />
-                  {P4_UI_COPY.askbox.manageAction}
-                </Link>
+                href={boxHref({ tab: "received" })}
+                className="inline-flex min-h-[36px] ps-tap-44 no-underline items-center gap-1.5 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              >
+                <Icon name="inbox" size={13} />
+                {P4_UI_COPY.askbox.manageAction}
+              </Link>
             </div>
           </div>
 

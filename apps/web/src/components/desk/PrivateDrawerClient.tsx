@@ -404,27 +404,27 @@ export function PrivateDrawerClient({
 
         {activeTab === "askbox" ? (
           <section role="tabpanel" aria-label={drawerCopy.tabAskboxQueue} className="mt-6">
-              <div className="space-y-4">
-                <div className="flex flex-col justify-between gap-4 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-5 sm:flex-row sm:items-center">
-                  <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.75] text-[var(--ink-primary)]">
-                    {drawer.pendingAskboxCount
-                      ? formatSiteCopy(p5Copy.askboxPendingSummaryTemplate, {
-                          count: drawer.pendingAskboxCount,
-                        })
-                      : emptyCopy.drawerAskboxQueue}
-                  </p>
-                  <Link
-                    href={boxHref({ tab: "received" })}
-                    data-tone="core"
-                    className="ps-action-btn min-h-[44px] shrink-0 gap-1.5 px-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium tracking-[0.02em] no-underline"
-                  >
-                    <Icon name="inbox" size={14} />
-                    <span>{p5Copy.openAskboxManagerAction}</span>
-                  </Link>
-                </div>
-
-                <StatusNotice variant="info">{drawerCopy.coauthorMuteNotice}</StatusNotice>
+            <div className="space-y-4">
+              <div className="flex flex-col justify-between gap-4 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-5 sm:flex-row sm:items-center">
+                <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.75] text-[var(--ink-primary)]">
+                  {drawer.pendingAskboxCount
+                    ? formatSiteCopy(p5Copy.askboxPendingSummaryTemplate, {
+                        count: drawer.pendingAskboxCount,
+                      })
+                    : emptyCopy.drawerAskboxQueue}
+                </p>
+                <Link
+                  href={boxHref({ tab: "received" })}
+                  data-tone="core"
+                  className="ps-action-btn min-h-[44px] shrink-0 gap-1.5 px-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium tracking-[0.02em] no-underline"
+                >
+                  <Icon name="inbox" size={14} />
+                  <span>{p5Copy.openAskboxManagerAction}</span>
+                </Link>
               </div>
+
+              <StatusNotice variant="info">{drawerCopy.coauthorMuteNotice}</StatusNotice>
+            </div>
           </section>
         ) : null}
       </div>

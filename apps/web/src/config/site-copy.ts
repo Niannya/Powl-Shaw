@@ -1622,8 +1622,7 @@ export const P4_UI_COPY = Object.freeze({
     reopenWritingAction: "改期重开征稿",
     newWritingDeadlineLabel: "延长后的新截稿时间",
     advanceToTalkReveal: "执行活动揭面并进入创作谈",
-    advanceToTalkConfirmDesc:
-      "揭面后将公开全部隐名署名并更新全站检索，此操作不可撤销。",
+    advanceToTalkConfirmDesc: "揭面后将公开全部隐名署名并更新全站检索，此操作不可撤销。",
     advanceToArchived: "归档结项",
     errataHeading: "结项勘误追加（仅归档后非参赛管理员可用）",
     errataReasonPlaceholder: "勘误原因（如：补录漏登笔名 / 修正字数统计）",

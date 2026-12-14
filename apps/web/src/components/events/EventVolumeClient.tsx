@@ -486,35 +486,35 @@ export function EventVolumeClient({
 
             {/* Primary & Secondary Volume Actions (1 primary ArictiaButton + quiet spine-underline actions) */}
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-                {!emptyPreparation && (
+              {!emptyPreparation && (
                 <ArictiaButton
                   href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
                   leadingGlyph="✥"
                 >
                   {powlshawCopy.enterReviewsLink}
                 </ArictiaButton>
-                )}
+              )}
 
-                {anthologySlugs.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={handleAddWholeVolume}
-                    className="ps-spine-action cursor-pointer border-0 bg-transparent"
-                  >
-                    <Icon name="bookmark" size={14} />
-                    <span>
-                      {isMain ? powlshawCopy.addEditionToBasket : eventsCopy.addVolumeToBasket}
-                    </span>
-                  </button>
-                ) : null}
-
-                <Link href={boxHref({ event: event.slug })} className="ps-spine-action">
-                  <span>{powlshawCopy.enterAskboxLink}</span>
-                  <span aria-hidden="true" className="ps-spine-action__arrow">
-                    →
+              {anthologySlugs.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={handleAddWholeVolume}
+                  className="ps-spine-action cursor-pointer border-0 bg-transparent"
+                >
+                  <Icon name="bookmark" size={14} />
+                  <span>
+                    {isMain ? powlshawCopy.addEditionToBasket : eventsCopy.addVolumeToBasket}
                   </span>
-                </Link>
-              </div>
+                </button>
+              ) : null}
+
+              <Link href={boxHref({ event: event.slug })} className="ps-spine-action">
+                <span>{powlshawCopy.enterAskboxLink}</span>
+                <span aria-hidden="true" className="ps-spine-action__arrow">
+                  →
+                </span>
+              </Link>
+            </div>
 
             {basketNotice ? (
               <div className="mt-3">

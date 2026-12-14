@@ -40,7 +40,9 @@ export function WashiAskbox(props: WashiAskboxProps) {
   const title = isEvent ? props.targetEventTitle : props.targetAuthorDisplayName;
   const heading = title
     ? `${title} · ${reviewCopy.askboxTitle}`
-    : isEvent ? askCopy.eventTalkHeading : askCopy.authorRoomHeading;
+    : isEvent
+      ? askCopy.eventTalkHeading
+      : askCopy.authorRoomHeading;
   const href = isEvent
     ? boxHref({ event: props.targetEventSlug })
     : boxHref({ profile: props.targetAuthorSlug });
@@ -58,7 +60,9 @@ export function WashiAskbox(props: WashiAskboxProps) {
             {askCopy.sectionEyebrow}
           </span>
           <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] font-normal text-[var(--ink-primary)]">
-            {isEvent ? heading : (
+            {isEvent ? (
+              heading
+            ) : (
               <Link
                 href={href}
                 className="ps-tap-44 inline-flex items-center text-inherit no-underline underline-offset-[0.2em] hover:underline"

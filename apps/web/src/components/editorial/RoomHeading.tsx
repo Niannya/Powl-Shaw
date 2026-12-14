@@ -10,7 +10,9 @@ export function RoomHeading({
   return (
     <>
       <RouteHeadingFocus targetId={id} />
-      <BreadcrumbBar items={[{ label: P3_UI_COPY.search.modalQuickHome, href: "/home" }, { label: title }]} />
+      <BreadcrumbBar
+        items={[{ label: P3_UI_COPY.search.modalQuickHome, href: "/home" }, { label: title }]}
+      />
       <header className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-4">
         <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.9rem] tracking-[0.08em] text-[var(--zone-wander-ink)]">
           {eyebrow}
