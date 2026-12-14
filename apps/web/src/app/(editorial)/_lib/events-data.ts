@@ -5,15 +5,13 @@ import { connection } from "next/server";
 import {
   CACHE_TAGS,
   EVENT_ACTIVITY_META,
-  toAskboxItemDto,
-  type AskboxItemDto,
-  type AskboxItemRow,
   type EventCategory,
   type EventRow,
   type EventVolumeViewDto,
 } from "@powlshaw/contracts";
 import type { CycleWheelItem } from "@/components/primitives/CycleWheel";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
+import { listEventAskboxPublicItems, type AskboxPublicItem } from "@/server/askbox/queries";
 import { getDatabase } from "@/server/db";
 import { getEventVolumeView, selectEditionEntry } from "@/server/events/queries";
 
@@ -31,9 +29,7 @@ export interface EventCatalogEntry {
   readonly workCount: number;
 }
 
-export interface EventPublicAskboxEntry extends AskboxItemDto {
-  readonly answeredAt: string | null;
-}
+export type EventPublicAskboxEntry = AskboxPublicItem;
 
 export interface EventVolumePageBundle {
   readonly volume: EventVolumeViewDto;
@@ -42,7 +38,6 @@ export interface EventVolumePageBundle {
   readonly activeWheelId: string;
   readonly anthologySlugs: readonly string[];
   readonly askboxItems: readonly EventPublicAskboxEntry[];
-  readonly workOptions: readonly { readonly slug: string; readonly title: string }[];
   readonly isBlindImmediate: boolean;
 }
 
@@ -322,7 +317,6 @@ export async function loadMainEditionEntry(
 
 async function loadPublicEventVolumeCached(eventSlug: string): Promise<{
   readonly volume: EventVolumeViewDto | null;
-  readonly askboxItems: readonly EventPublicAskboxEntry[];
   readonly isBlindImmediate: boolean;
 }> {
   "use cache";
@@ -332,19 +326,20 @@ async function loadPublicEventVolumeCached(eventSlug: string): Promise<{
   } catch {
     cacheTag(CACHE_TAGS.eventsIndex());
   }
-  const handle = await getDatabase();
-  const volume = await getEventVolumeView(handle.client, {
-    eventSlug,
-    audience: "guest",
-  });
-  if (!volume) {
-    return { volume: null, askboxItems: [], isBlindImmediate: false };
-  }
-  const [askboxItems, isBlindImmediate] = await Promise.all([
-    loadEventPublicAskbox(handle.client, eventSlug, "guest"),
-    checkBlindImmediate(handle.client, eventSlug),
+  const { client } = await getDatabase();
+  return loadEventVolume(client, eventSlug, "guest");
+}
+
+async function loadEventVolume(
+  client: Awaited<ReturnType<typeof getDatabase>>["client"],
+  eventSlug: string,
+  audience: "guest" | "member",
+) {
+  const [volume, isBlindImmediate] = await Promise.all([
+    getEventVolumeView(client, { eventSlug, audience }),
+    checkBlindImmediate(client, eventSlug),
   ]);
-  return { volume, askboxItems, isBlindImmediate };
+  return { volume, isBlindImmediate };
 }
 
 async function checkBlindImmediate(
@@ -375,45 +370,7 @@ export async function loadEventPublicAskbox(
   eventSlug: string,
   audience: "guest" | "member",
 ): Promise<readonly EventPublicAskboxEntry[]> {
-  const res = await client.execute({
-    sql: `SELECT i.*, w.visibility AS work_visibility
-            FROM askbox_items i
-            JOIN events e ON e.id = i.target_event_id
-            LEFT JOIN works w ON w.id = i.target_work_id
-           WHERE e.slug = ? AND e.taken_down_at IS NULL
-             AND i.scope_type = 'event_talk'
-             AND i.status = 'answered_public'
-             AND i.answer_html IS NOT NULL
-             AND (i.target_work_id IS NULL OR (
-               w.visibility IN ('published', ?)
-               AND NOT EXISTS (
-                 SELECT 1 FROM work_authors wa
-                  WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-               )
-             ))
-           ORDER BY COALESCE(i.answered_at, i.created_at) DESC, i.id DESC
-           LIMIT 50`,
-    args: [eventSlug, audience === "member" ? "members_only" : "published"],
-  });
-
-  const result: EventPublicAskboxEntry[] = [];
-  for (const row of res.rows) {
-    const record = row as unknown as AskboxItemRow;
-    let work: { visibility: "published" | "members_only"; isRevealed: boolean } | null = null;
-    if (record.target_work_id !== null) {
-      const vis = String(row["work_visibility"] ?? "");
-      if (vis !== "published" && vis !== "members_only") continue;
-      if (audience === "guest" && vis !== "published") continue;
-      work = { visibility: vis, isRevealed: true };
-    }
-    const dto = toAskboxItemDto(record, work, audience);
-    if (!dto) continue;
-    result.push({
-      ...dto,
-      answeredAt: record.answered_at,
-    });
-  }
-  return result;
+  return listEventAskboxPublicItems(client, eventSlug, audience);
 }
 
 /** Archived friendship runs are folded into the main edition wheel. */
@@ -465,32 +422,18 @@ async function assembleVolumePageBundle(options: {
   readonly wheelItems: readonly CycleWheelItem[];
   readonly activeWheelId: string;
 }): Promise<EventVolumePageBundle | null> {
-  const actor = await getOptionalServerActor();
-  let volume: EventVolumeViewDto | null;
-  let askboxItems: readonly EventPublicAskboxEntry[];
-  let isBlindImmediate: boolean;
-
-  if (actor) {
-    const handle = await getDatabase();
-    volume = await getEventVolumeView(handle.client, {
-      eventSlug: options.targetEntry.slug,
-      audience: "member",
-    });
-    if (!volume) return null;
-    [askboxItems, isBlindImmediate] = await Promise.all([
-      loadEventPublicAskbox(handle.client, options.targetEntry.slug, "member"),
-      checkBlindImmediate(handle.client, options.targetEntry.slug),
-    ]);
-  } else {
-    const cached = await loadPublicEventVolumeCached(options.targetEntry.slug);
-    if (!cached.volume) return null;
-    volume = cached.volume;
-    askboxItems = cached.askboxItems;
-    isBlindImmediate = cached.isBlindImmediate;
-  }
+  const [actor, handle] = await Promise.all([getOptionalServerActor(), getDatabase()]);
+  const eventSlug = options.targetEntry.slug;
+  // Either party can withdraw an answer. Do not include it in the cached event volume.
+  const [{ volume, isBlindImmediate }, askboxItems] = await Promise.all([
+    actor
+      ? loadEventVolume(handle.client, eventSlug, "member")
+      : loadPublicEventVolumeCached(eventSlug),
+    loadEventPublicAskbox(handle.client, eventSlug, actor ? "member" : "guest"),
+  ]);
+  if (!volume) return null;
 
   const anthologySlugs: string[] = [];
-  const workOptions: { slug: string; title: string }[] = [];
   const enrichedSections = volume.sections.map((section) => {
     // The public single-event projection keys a section as `trackSlug:roundCode`.
     // Remove only that documented suffix to keep the original track slug.
@@ -504,7 +447,6 @@ async function assembleVolumePageBundle(options: {
         if ("kind" in entry) return entry;
         if (!entry.withdrawn && !anthologySlugs.includes(entry.slug)) {
           anthologySlugs.push(entry.slug);
-          workOptions.push({ slug: entry.slug, title: entry.title });
         }
         return {
           ...entry,
@@ -527,7 +469,6 @@ async function assembleVolumePageBundle(options: {
     activeWheelId: options.activeWheelId,
     anthologySlugs,
     askboxItems,
-    workOptions,
     isBlindImmediate,
   };
 }

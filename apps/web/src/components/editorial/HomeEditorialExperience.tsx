@@ -1,5 +1,6 @@
 import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
 import type { HomePageViewDto, LiteraryClockQuoteDto, SiteCopyCatalog } from "@powlshaw/contracts";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 import { EmptyState } from "@/components/primitives/EmptyState";
@@ -107,9 +108,7 @@ export function HomeEditorialExperience({
   const reviewsHref = cover.eventSlug
     ? `/reviews/${encodeURIComponent(cover.eventSlug)}`
     : "/reviews";
-  const askboxHref = cover.eventSlug
-    ? `/reviews/${encodeURIComponent(cover.eventSlug)}#askbox`
-    : "/reviews";
+  const askboxHref = boxHref({ event: cover.eventSlug ?? undefined });
 
   return (
     <div className="ps-home-spire-scope relative -mt-[var(--spacing-1)] flex flex-col">

@@ -3,11 +3,7 @@
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import {
-  AskboxManageDrawer,
-  type AskboxManageAuthorOption,
-} from "@/components/askbox/AskboxManageDrawer";
+import { boxHref } from "@/components/askbox/box-route";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
@@ -42,7 +38,6 @@ export interface PrivateDrawerSourceMeta {
 export interface PrivateDrawerClientProps {
   readonly workDrafts: readonly PrivateDrawerWorkDraft[];
   readonly drawer: PrivateDrawerView;
-  readonly authors: readonly AskboxManageAuthorOption[];
   readonly bubbleSources: Readonly<Record<string, PrivateDrawerSourceMeta>>;
   readonly actor: {
     readonly role: "member" | "curator" | "admin";
@@ -67,13 +62,11 @@ function sourceBadgeLabel(targetType: PrivateDrawerBubble["targetType"]): string
 export function PrivateDrawerClient({
   workDrafts,
   drawer,
-  authors,
   bubbleSources,
   actor,
 }: Readonly<PrivateDrawerClientProps>) {
   const catalog = useSiteCopy();
 
-  const router = useRouter();
   const drawerCopy = catalog.desk.drawer;
   const p5Copy = P5_UI_COPY.drawer;
   const emptyCopy = catalog.empty;
@@ -81,7 +74,6 @@ export function PrivateDrawerClient({
   const [activeTab, setActiveTab] = useState<DrawerTabKey>("drafts");
   const [highlightQuery, setHighlightQuery] = useState("");
   const [sourceFilter, setSourceFilter] = useState<HighlightSourceFilter>("all");
-  const [askboxOpen, setAskboxOpen] = useState(false);
 
   const totalDraftsCount = workDrafts.length + drawer.drafts.length;
 
@@ -412,41 +404,30 @@ export function PrivateDrawerClient({
 
         {activeTab === "askbox" ? (
           <section role="tabpanel" aria-label={drawerCopy.tabAskboxQueue} className="mt-6">
-            {authors.length === 0 ? (
-              <EmptyState message={emptyCopy.drawerAskboxQueue} />
-            ) : (
               <div className="space-y-4">
                 <div className="flex flex-col justify-between gap-4 border border-[var(--border-hair)] bg-[var(--bg-panel)] p-5 sm:flex-row sm:items-center">
                   <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.75] text-[var(--ink-primary)]">
-                    {formatSiteCopy(p5Copy.askboxPendingSummaryTemplate, {
-                      count: drawer.pendingAskboxCount,
-                    })}
+                    {drawer.pendingAskboxCount
+                      ? formatSiteCopy(p5Copy.askboxPendingSummaryTemplate, {
+                          count: drawer.pendingAskboxCount,
+                        })
+                      : emptyCopy.drawerAskboxQueue}
                   </p>
-                  <PaperButton
-                    variant="primary"
-                    onClick={() => setAskboxOpen(true)}
-                    className="shrink-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
+                  <Link
+                    href={boxHref({ tab: "received" })}
+                    data-tone="core"
+                    className="ps-action-btn min-h-[44px] shrink-0 gap-1.5 px-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium tracking-[0.02em] no-underline"
                   >
                     <Icon name="inbox" size={14} />
                     <span>{p5Copy.openAskboxManagerAction}</span>
-                  </PaperButton>
+                  </Link>
                 </div>
 
                 <StatusNotice variant="info">{drawerCopy.coauthorMuteNotice}</StatusNotice>
               </div>
-            )}
           </section>
         ) : null}
       </div>
-
-      {authors.length > 0 ? (
-        <AskboxManageDrawer
-          open={askboxOpen}
-          onClose={() => setAskboxOpen(false)}
-          authors={authors}
-          onChanged={() => router.refresh()}
-        />
-      ) : null}
     </DeskAdminShell>
   );
 }

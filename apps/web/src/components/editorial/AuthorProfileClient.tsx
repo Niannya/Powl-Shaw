@@ -11,13 +11,10 @@ import { useSiteCopy } from "@/lib/ui/site-copy-context";
 
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Avatar } from "@/components/primitives/Avatar";
 import { PROFILE_COPY as labels } from "@/config/profile-copy";
-import { loadViewerAskboxContextAction } from "@/app/(editorial)/_actions/askbox";
 import type { AccountHome } from "@/server/auth/author-profile";
 import type { AuthorOwnershipDto } from "@powlshaw/contracts";
-import { AskboxManageDrawer } from "@/components/askbox/AskboxManageDrawer";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
@@ -99,7 +96,6 @@ export interface AuthorProfileClientProps {
 export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientProps>) {
   const catalog = useSiteCopy();
 
-  const router = useRouter();
   const copy = catalog.pages.authorProfile;
   const p2Copy = P2_UI_COPY.authorProfile;
   const emptyCopy = catalog.empty;
@@ -119,10 +115,8 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
     variant: "success" | "error";
     text: string;
   } | null>(null);
-  const [askboxManageOpen, setAskboxManageOpen] = useState<boolean>(false);
   const [ownership, setOwnership] = useState<AuthorOwnershipDto | null>(null);
 
-  const [inboxPens, setInboxPens] = useState<readonly { slug: string; displayName: string }[]>([]);
   const tabRefs = useRef<Partial<Record<ProfileTabKey, HTMLButtonElement | null>>>({});
 
   const isLoggedIn = useSyncExternalStore(
@@ -145,12 +139,6 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
       .then((data) => {
         if (data && !controller.signal.aborted) {
           setOwnership(data);
-          if (data.isOwner)
-            void loadViewerAskboxContextAction()
-              .then((result) => {
-                if (result.ok && !controller.signal.aborted) setInboxPens(result.data.ownAuthors);
-              })
-              .catch(() => {});
         }
       })
       .catch(() => {
@@ -755,13 +743,8 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
           targetAuthorSlug={profile.author.slug}
           targetAuthorDisplayName={profile.author.displayName}
           askboxEnabled={profile.author.askboxEnabled}
-          askboxAllowAnonymous={profile.author.askboxAllowAnonymous}
           publicItems={items}
-          onOpenManageDrawer={
-            effectiveOwnership?.isOwner && inboxPens.length
-              ? () => setAskboxManageOpen(true)
-              : undefined
-          }
+          isOwner={effectiveOwnership?.isOwner ?? false}
         />
 
         {limit && profile.askboxItems.length > limit ? (
@@ -995,16 +978,6 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
             {activeTab === "folios" ? renderWorksSection(undefined, true) : null}
             {activeTab === "askbox" ? renderAskboxSection() : null}
           </div>
-
-          {/* Owner-Only Askbox Management Drawer (strictly gated on verified owner state) */}
-          {effectiveOwnership?.isOwner ? (
-            <AskboxManageDrawer
-              open={askboxManageOpen}
-              onClose={() => setAskboxManageOpen(false)}
-              authors={inboxPens}
-              onChanged={() => router.refresh()}
-            />
-          ) : null}
         </>
       )}
     </div>

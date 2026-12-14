@@ -24,6 +24,8 @@ export const ZONE_TOKENS: Readonly<Record<ZoneId, ZoneTokenSpec>> = Object.freez
       "/events/*",
       "/reviews",
       "/reviews/*",
+      "/askbox",
+      "/askbox/*",
       "/reading",
       "/reading/*",
       "/lab",

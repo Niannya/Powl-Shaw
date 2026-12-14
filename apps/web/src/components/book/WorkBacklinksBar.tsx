@@ -3,6 +3,7 @@
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, useEffect } from "react";
 import Link from "next/link";
+import { boxHref } from "@/components/askbox/box-route";
 import type {
   PrivateWorkViewerStateDto,
   WorkBacklinksDto,
@@ -192,8 +193,7 @@ export function WorkBacklinksBar({
         </div>
       ) : null}
 
-      {/* Backlinks 1 & 2: Volume + Event Reviews (auto-hidden when null) */}
-      {backlinks.volume || backlinks.eventReviews ? (
+      {/* Work links stay available even for standalone publications. */}
         <div className="mb-4 flex flex-wrap items-center gap-x-6 gap-y-2 border-b border-[var(--border-hair)] pb-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium">
           {backlinks.volume ? (
             <div className="flex items-center gap-2">
@@ -219,8 +219,13 @@ export function WorkBacklinksBar({
               </span>
             </Link>
           ) : null}
+          <Link
+            href={boxHref({ work: workSlug })}
+            className="ps-tap-44 inline-flex min-h-[36px] items-center text-[var(--accent-vermilion-ink)] no-underline underline-offset-[0.2em] hover:underline"
+          >
+            {p2Work.askAuthor}
+          </Link>
         </div>
-      ) : null}
 
       {/* Backlink 3: Salon Echoes (`NOTES` / `THREADS`, strictly audience-filtered by server) */}
       {backlinks.salonEchoes.length > 0 ? (

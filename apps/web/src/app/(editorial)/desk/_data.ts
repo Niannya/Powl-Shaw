@@ -76,7 +76,6 @@ export interface DeskAuthorSummary {
   readonly slug: string;
   readonly displayName: string;
   readonly linkVisibility: "public_grouped" | "strictly_isolated";
-  readonly askboxEnabled: boolean;
   readonly profileSlug?: string;
 }
 
@@ -115,7 +114,7 @@ export async function loadDeskOverviewData(
 
   const [authorsRes, worksRes, claims] = await Promise.all([
     client.execute({
-      sql: `SELECT a.id, a.slug, a.display_name, a.link_visibility, a.askbox_enabled,
+      sql: `SELECT a.id, a.slug, a.display_name, a.link_visibility,
                    u.public_profile_slug AS profile_slug
               FROM authors a
               LEFT JOIN users u ON u.id = a.claimed_by_user_id
@@ -147,7 +146,6 @@ export async function loadDeskOverviewData(
     displayName: str(row, "display_name"),
     linkVisibility:
       str(row, "link_visibility") === "strictly_isolated" ? "strictly_isolated" : "public_grouped",
-    askboxEnabled: num(row, "askbox_enabled") === 1,
     ...projectProfileSlug(row),
   }));
 
@@ -356,7 +354,7 @@ export async function loadStudioInitialData(
   const planner = await canPlanEvents(client, actor.id);
   const [authorsRes, eventsRes, tracksRes] = await Promise.all([
     client.execute({
-      sql: `SELECT a.id, a.slug, a.display_name, a.link_visibility, a.askbox_enabled,
+      sql: `SELECT a.id, a.slug, a.display_name, a.link_visibility,
                    u.public_profile_slug AS profile_slug
               FROM authors a
               LEFT JOIN users u ON u.id = a.claimed_by_user_id
@@ -383,7 +381,6 @@ export async function loadStudioInitialData(
     displayName: str(row, "display_name"),
     linkVisibility:
       str(row, "link_visibility") === "strictly_isolated" ? "strictly_isolated" : "public_grouped",
-    askboxEnabled: num(row, "askbox_enabled") === 1,
     ...projectProfileSlug(row),
   }));
 

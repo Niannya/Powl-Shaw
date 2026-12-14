@@ -86,17 +86,11 @@ export default async function DeskDrawerPage() {
       updatedAt: work.updatedAt,
     }));
 
-  const authors = overview.authors.map((author) => ({
-    slug: author.slug,
-    displayName: author.displayName,
-  }));
-
   return (
     <DeskNavigation actor={actor}>
       <PrivateDrawerClient
         workDrafts={workDrafts}
         drawer={drawer}
-        authors={authors}
         bubbleSources={bubbleSources}
         actor={{ role: actor.role, username: actor.username }}
       />
