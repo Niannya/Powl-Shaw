@@ -8,6 +8,7 @@ import {
   SEARCH_PUBLIC_GROUPS,
   SEARCH_SORT_KEYS,
   TRACK_VARIANTS,
+  customTrackName,
   type EventCategory,
   type SearchFilterQueryDto,
   type SearchPageViewDto,
@@ -99,6 +100,14 @@ export function SearchDirectoryClient({
     readonly text: string;
   } | null>(null);
 
+  const categories = [
+    ...new Set<TrackVariant>([
+      ...TRACK_VARIANTS,
+      ...(directory.facets.tracks ?? []),
+      ...draft.includeTracks,
+      ...draft.excludeTracks,
+    ]),
+  ];
   const trackLabels: Readonly<Record<TrackVariant, string>> = {
     literary: glyphCopy.trackLiterary,
     fantasy: glyphCopy.trackFantasy,
@@ -369,7 +378,7 @@ export function SearchDirectoryClient({
                 {p3.tracksHeading}
               </span>
               <div className="flex flex-wrap gap-1.5">
-                {TRACK_VARIANTS.map((track) => {
+                {categories.map((track) => {
                   const active = draft.includeTracks.includes(track);
                   return (
                     <button
@@ -388,7 +397,7 @@ export function SearchDirectoryClient({
                           : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
                       }`}
                     >
-                      {trackLabels[track]}
+                      {customTrackName(track) ?? trackLabels[track]}
                     </button>
                   );
                 })}
@@ -457,7 +466,7 @@ export function SearchDirectoryClient({
                 {p3.tracksHeading}
               </span>
               <div className="flex flex-wrap gap-1.5">
-                {TRACK_VARIANTS.map((track) => {
+                {categories.map((track) => {
                   const active = draft.excludeTracks.includes(track);
                   return (
                     <button
@@ -476,7 +485,7 @@ export function SearchDirectoryClient({
                           : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)]"
                       }`}
                     >
-                      {trackLabels[track]}
+                      {customTrackName(track) ?? trackLabels[track]}
                     </button>
                   );
                 })}

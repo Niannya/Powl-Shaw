@@ -16,7 +16,12 @@ import {
   type ActionResult,
   type EventStatus,
   type UpsertEventInput,
+  TRACK_VARIANTS,
+  TRACK_CATEGORY_LIMIT,
+  customTrackVariant,
+  customTrackName,
   type TrackVariant,
+  type BuiltinTrackVariant,
   type EventCategory,
   type EventEmblemAssetKey,
 } from "@powlshaw/contracts";
@@ -55,7 +60,14 @@ const copy = P4_UI_COPY.curator;
 const grid = "grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2";
 type Filter = keyof typeof c.filters;
 type Tab = "form" | "submit" | "workbook";
-type Track = NonNullable<UpsertEventInput["tracks"]>[number];
+type Track = NonNullable<UpsertEventInput["tracks"]>[number] & { categoryName: string };
+function categoryLabel(key: TrackVariant) {
+  return customTrackName(key) ?? c.variants[key as BuiltinTrackVariant] ?? "";
+}
+function categoryKey(name: string) {
+  const label = name.trim();
+  return TRACK_VARIANTS.find((key) => c.variants[key] === label) ?? customTrackVariant(label);
+}
 type Judge = NonNullable<UpsertEventInput["judges"]>[number];
 type Feedback = { variant: "success" | "error"; message: string };
 
@@ -137,8 +149,12 @@ function draft(row?: CuratorEventRecord, clone = false) {
     audit: row?.requireSubmissionAudit ?? false,
     pass: row?.enablePassTicket ?? true,
     tracks: (row
-      ? row.tracks.map((t) => (clone ? { ...t, id: undefined } : t))
-      : [{ slug: "main", name: c.mainTrack, trackVariant: "literary" }]) as Track[],
+      ? row.tracks.map((t) => ({
+          ...t,
+          ...(clone ? { id: undefined } : {}),
+          categoryName: categoryLabel(t.trackVariant),
+        }))
+      : [{ slug: "main", name: c.mainTrack, categoryName: c.variants.literary }]) as Track[],
     judges: (clone ? [] : [...(row?.judges ?? [])]) as Judge[],
   };
 }
@@ -360,6 +376,10 @@ function EventEditor({
       : [];
   const otherActive = siblings.some((row) => row.id !== event?.id && row.status !== "archived");
   const hasAdditional = main && form.additionalRounds.length > 0;
+  const categories = new Set<string>(Object.values(c.variants));
+  for (const row of dashboard.events)
+    for (const track of row.tracks) categories.add(categoryLabel(track.trackVariant));
+  for (const t of form.tracks) if (t.categoryName.trim()) categories.add(t.categoryName.trim());
   const rounds = [form.round, ...form.additionalRounds].map((value) => value.trim());
   const usedNames = new Set(
     siblings.filter((row) => row.id !== event?.id).map((row) => row.roundCode),
@@ -507,7 +527,10 @@ function EventEditor({
           requireSubmissionAudit: form.audit,
           enablePassTicket: form.pass,
           manifestoMarkdown: form.manifesto,
-          tracks: form.tracks,
+          tracks: form.tracks.map(({ categoryName, ...track }) => ({
+            ...track,
+            trackVariant: categoryKey(categoryName),
+          })),
           judges: form.judges,
         }),
       (data) => {
@@ -879,6 +902,11 @@ function EventEditor({
                 />
               </FormCard>
               <FormCard title={c.tracks}>
+                <datalist id="track-categories">
+                  {[...categories].map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
                 {form.tracks.map((track, i) => (
                   <div
                     key={track.id ?? i}
@@ -899,19 +927,18 @@ function EventEditor({
                         value={track.slug}
                         onChange={(e) => updateTrack(i, { slug: e.target.value })}
                       />
-                      <HairlineSelect
+                      <HairlineInput
                         label={c.variant}
-                        value={track.trackVariant ?? "special"}
-                        onChange={(e) =>
-                          updateTrack(i, { trackVariant: e.target.value as TrackVariant })
-                        }
-                      >
-                        {(Object.keys(c.variants) as TrackVariant[]).map((v) => (
-                          <option key={v} value={v}>
-                            {c.variants[v]}
-                          </option>
-                        ))}
-                      </HairlineSelect>
+                        hint={c.variantHint}
+                        list="track-categories"
+                        name={"category-" + i}
+                        required
+                        pattern=".*\S.*"
+                        maxLength={TRACK_CATEGORY_LIMIT}
+                        error={!track.categoryName.trim() && track.categoryName ? c.required : null}
+                        value={track.categoryName}
+                        onChange={(e) => updateTrack(i, { categoryName: e.target.value })}
+                      />
                       <div className="flex flex-wrap gap-4">
                         <label className="inline-flex min-h-[44px] items-center gap-2">
                           <input
@@ -945,7 +972,7 @@ function EventEditor({
                   variant="secondary"
                   onClick={() =>
                     fields({
-                      tracks: [...form.tracks, { name: "", slug: "", trackVariant: "special" }],
+                      tracks: [...form.tracks, { name: "", slug: "", categoryName: "" }],
                     })
                   }
                 >

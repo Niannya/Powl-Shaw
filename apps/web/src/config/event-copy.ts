@@ -88,6 +88,7 @@ export const EVENT_COPY = {
   trackName: "赛道名称",
   trackSlug: "赛道标识",
   variant: "赛道类别",
+  variantHint: "直接输入新类别，或选择已有类别。",
   outside: "外场",
   tea: "茶水间",
   addTrack: "添加赛道",

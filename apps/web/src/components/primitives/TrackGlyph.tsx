@@ -1,7 +1,7 @@
 "use client";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import type { TrackVariant } from "@powlshaw/contracts";
+import { customTrackName, type TrackVariant } from "@powlshaw/contracts";
 import { formatSiteCopy } from "@/config/site-copy";
 
 export interface TrackGlyphProps {
@@ -42,7 +42,8 @@ export function TrackGlyph({
 
   const { glyphs } = catalog.chrome;
   const trackName =
-    track === "literary"
+    customTrackName(track) ??
+    (track === "literary"
       ? glyphs.trackLiterary
       : track === "fantasy"
         ? glyphs.trackFantasy
@@ -52,10 +53,10 @@ export function TrackGlyph({
             ? glyphs.trackSpecial
             : isTeaRoom
               ? glyphs.trackTeaRoom
-              : glyphs.trackOutOfComp;
+              : glyphs.trackOutOfComp);
 
   const ariaLabel = formatSiteCopy(glyphs.trackAriaTemplate, { name: trackName });
-  const color = TRACK_COLOR_VAR[track];
+  const color = TRACK_COLOR_VAR[track] ?? TRACK_COLOR_VAR.special;
 
   return (
     <span
