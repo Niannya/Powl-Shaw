@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { CHAPTER_NOTE_PARAGRAPH_INDEX, rebindTextAnchor } from "@powlshaw/contracts";
+import { cacheTag, CHAPTER_NOTE_PARAGRAPH_INDEX, rebindTextAnchor } from "@powlshaw/contracts";
 import { extractVisibleText } from "../../../../../packages/contracts/src/algorithms/word-count";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import {
@@ -8,6 +8,7 @@ import {
   splitEpub,
   type EpubChapter,
 } from "../../lib/server/epub-splitter";
+import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { rebuildBookChapterSearchDocument } from "../search/documents";
 import type { StorageProvider } from "../storage/types";
 import { randomMediaFileName } from "../storage/types";
@@ -297,12 +298,39 @@ async function storeChapterImages(
   return images;
 }
 
+interface ReadingUploadGuard {
+  expectedBookSlug?: string;
+  allowOverwrite?: boolean;
+}
+
+function parseReadingUploadGuard(progressJson: string | null): ReadingUploadGuard {
+  if (!progressJson) return {};
+  try {
+    const parsed = JSON.parse(progressJson) as { readingGuard?: unknown } | null;
+    const raw = parsed?.readingGuard;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const record = raw as Record<string, unknown>;
+    return {
+      ...(typeof record["expectedBookSlug"] === "string" && record["expectedBookSlug"].length > 0
+        ? { expectedBookSlug: record["expectedBookSlug"] }
+        : {}),
+      ...(typeof record["allowOverwrite"] === "boolean"
+        ? { allowOverwrite: record["allowOverwrite"] }
+        : {}),
+    };
+  } catch {
+    return {};
+  }
+}
+
 async function loadImportableReadingBook(
   client: Pick<ProcessDeps["client"], "execute">,
   bookId: string,
-): Promise<{ unopened: boolean }> {
+  guard: ReadingUploadGuard = {},
+): Promise<{ unopened: boolean; bookSlug: string }> {
   const book = await client.execute({
-    sql: `SELECT b.status, b.access_mode, b.copyright_basis,
+    sql: `SELECT b.slug, b.status, b.deleted_at, b.access_mode, b.copyright_basis, b.total_chapters,
+                 EXISTS (SELECT 1 FROM reading_chapters c WHERE c.book_id = b.id) AS has_chapters,
                  EXISTS (SELECT 1 FROM reading_enrollments e WHERE e.book_id = b.id) AS has_enrollment
             FROM reading_books b WHERE b.id = ?`,
     args: [bookId],
@@ -311,12 +339,27 @@ async function loadImportableReadingBook(
   if (!bookRow) {
     throw new UploadValidationError("target_missing", "reading book not found");
   }
-  // D07/D75 — a taken-down book keeps its chapters and media untouched: the
+  // D07/D75 — a taken-down or soft-deleted book keeps its chapters and media untouched: the
   // rejection must happen before any write or storage deletion below.
-  if (String(bookRow["status"]) === "taken_down") {
+  if (String(bookRow["status"]) === "taken_down" || bookRow["deleted_at"] !== null) {
     // `UploadValidationError` carries (code, message); its code is a free-form
     // string and the presign route maps `target_not_found` to 404.
     throw new UploadValidationError("target_not_found", "Reading book is taken down");
+  }
+  const bookSlug = String(bookRow["slug"]);
+  if (guard.expectedBookSlug && bookSlug !== guard.expectedBookSlug) {
+    throw new UploadValidationError(
+      "target_mismatch",
+      `target_mismatch: expected ${guard.expectedBookSlug}, found ${bookSlug}`,
+    );
+  }
+  const hasChapters =
+    Number(bookRow["total_chapters"] ?? 0) > 0 || Number(bookRow["has_chapters"] ?? 0) === 1;
+  if (guard.allowOverwrite === false && hasChapters) {
+    throw new UploadValidationError(
+      "book_already_has_chapters",
+      "book_already_has_chapters: book already has chapters and overwrite was not confirmed",
+    );
   }
   const copyrightBasis = String(bookRow["copyright_basis"] ?? "");
   if (
@@ -330,6 +373,7 @@ async function loadImportableReadingBook(
     );
   }
   return {
+    bookSlug,
     unopened:
       bookRow.status === "recruiting" &&
       bookRow.access_mode === "enrolled_only" &&
@@ -398,7 +442,8 @@ async function commitReadingBook(input: {
   if (!bookId) {
     throw new UploadValidationError("missing_target", "reading_book upload requires a book id");
   }
-  await loadImportableReadingBook(deps.client, bookId);
+  const guard = parseReadingUploadGuard(job.progressJson);
+  await loadImportableReadingBook(deps.client, bookId, guard);
   const chapters = await splitEpub(staged);
   const written: string[] = [];
   const assets: ReadingBookAsset[] = [];
@@ -436,7 +481,7 @@ async function commitReadingBook(input: {
         return { status: "fenced_out", jobId: job.id };
       }
       // Storage writes may take time; use the status and inventory under the write lock.
-      const { unopened } = await loadImportableReadingBook(tx, bookId);
+      const { unopened, bookSlug } = await loadImportableReadingBook(tx, bookId, guard);
       const previousAssets = await tx.execute({
         sql: "SELECT storage_key FROM media_assets WHERE owner_type = 'reading_book' AND owner_id = ?",
         args: [bookId],
@@ -536,6 +581,17 @@ async function commitReadingBook(input: {
         sql: "UPDATE reading_books SET total_chapters = ? WHERE id = ?",
         args: [chapters.length, bookId],
       });
+      if (chapters.length > 0) {
+        // Re-uploading a shorter edition must never strand enrolled readers past total_chapters,
+        // which would otherwise make every subsequent progress sync fail with 400 invalid_input.
+        await tx.execute({
+          sql: `UPDATE reading_enrollments
+                   SET last_chapter_index = ?
+                 WHERE book_id = ? AND last_chapter_index > ?`,
+          args: [chapters.length, bookId, chapters.length],
+        });
+      }
+      await mergePendingTagsInTransaction(tx, [cacheTag.reading(bookSlug)], new Date(timestamp));
       await tx.commit();
     } catch (error) {
       await tx.rollback().catch(() => undefined);

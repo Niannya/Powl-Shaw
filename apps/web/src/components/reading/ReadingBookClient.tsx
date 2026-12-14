@@ -73,7 +73,11 @@ export function ReadingBookClient({
 
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
-  const currentChapterIndex = myEnrollment?.lastChapterIndex ?? 1;
+  const hasChapters = overview.totalChapters > 0;
+  const rawChapterIndex = myEnrollment?.lastChapterIndex ?? 1;
+  const currentChapterIndex = hasChapters
+    ? Math.min(Math.max(1, rawChapterIndex), overview.totalChapters)
+    : 1;
   const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
 
   const handleExpandEssay = async (essayRef: string, inlineHtml: string | null) => {
@@ -90,7 +94,11 @@ export function ReadingBookClient({
         { cache: "no-store" },
       );
       if (!res.ok) {
-        setEssayError(catalog.errors.unexpectedErrorDescription);
+        setEssayError(
+          res.status === 401
+            ? catalog.errors.unauthorized
+            : catalog.errors.unexpectedErrorDescription,
+        );
         return;
       }
       const data = (await res.json()) as { contentHtml?: string };
@@ -149,21 +157,33 @@ export function ReadingBookClient({
 
           <div className="flex flex-col items-start gap-4 lg:col-span-4 lg:items-end">
             {isEnrolled ? (
-              <ArictiaButton
-                href={`/reading/${encodeURIComponent(overview.book.slug)}/${currentChapterIndex}`}
-                tone="zone"
-              >
-                {formatSiteCopy(p5.continueChapterTemplate, { chapter: currentChapterIndex })}
-              </ArictiaButton>
+              hasChapters ? (
+                <ArictiaButton
+                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${currentChapterIndex}`}
+                  tone="zone"
+                >
+                  {formatSiteCopy(p5.continueChapterTemplate, { chapter: currentChapterIndex })}
+                </ArictiaButton>
+              ) : (
+                <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                  {p5.bookPendingUploadNotice}
+                </span>
+              )
             ) : overview.book.status === "concluded" &&
               accessMode === "concluded_members_readonly" &&
               privateContext.isLoggedIn ? (
-              <ArictiaButton
-                href={`/reading/${encodeURIComponent(overview.book.slug)}/1`}
-                tone="zone"
-              >
-                {p5.enterReadonlyRoomAction}
-              </ArictiaButton>
+              hasChapters ? (
+                <ArictiaButton
+                  href={`/reading/${encodeURIComponent(overview.book.slug)}/1`}
+                  tone="zone"
+                >
+                  {p5.enterReadonlyRoomAction}
+                </ArictiaButton>
+              ) : (
+                <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                  {p5.bookPendingUploadNotice}
+                </span>
+              )
             ) : privateContext.isLoggedIn ? (
               <ArictiaButton tone="zone" onClick={() => setEnrollOpen(true)}>
                 {readingCopy.enrollAction}
@@ -382,6 +402,7 @@ export function ReadingBookClient({
         bookSlug={overview.book.slug}
         bookTitle={overview.book.title}
         bookAuthor={overview.book.bookAuthor}
+        totalChapters={overview.totalChapters}
         ownAuthors={privateContext.ownAuthors}
         onEnrolled={async ({ spoilerLockEnabled, authorSlug }) => {
           setMyAuthorSlug(authorSlug);

@@ -155,14 +155,34 @@ function isSafeUrl(value: string, kind: "link" | "image"): boolean {
   if (compact.length === 0) return false;
   if (compact.startsWith("//")) return false;
   const scheme = URL_SCHEME.exec(compact)?.[1]?.toLowerCase();
-  if (!scheme) return true;
+  if (!scheme) return kind === "image";
   if (kind === "image") return false;
   return scheme === "http" || scheme === "https" || scheme === "mailto";
+}
+
+/**
+ * Calibre and common EPUB producers wrap raster cover images in an `<svg><image xlink:href="..."/></svg>`.
+ * Unwrap pure local raster image references into `<img>` before `<svg>` is stripped so cover pages
+ * retain their illustration without ever permitting inline SVG markup or `.svg` assets.
+ */
+function unwrapSvgRasterImages(html: string): string {
+  return html.replace(/<svg\b[^>]*>([\s\S]*?)<\/svg\s*>/giu, (_match, inner: string) => {
+    if (/<script\b/iu.test(inner)) return "";
+    const images: string[] = [];
+    for (const imageTag of inner.matchAll(/<image\b[^>]*>/giu)) {
+      const href = attrValue(imageTag[0], "xlink:href") ?? attrValue(imageTag[0], "href");
+      if (!href || !isSafeUrl(href, "image")) continue;
+      if (/\.svgz?(?:[?#].*)?$/iu.test(href.trim())) continue;
+      images.push(`<img src="${escapeAttribute(href)}" alt="封面" />`);
+    }
+    return images.join("");
+  });
 }
 
 /** Removes scripts, styles, embedded frames and inline CSS/event handlers. */
 export function sanitizeEpubHtml(input: string): string {
   let html = input.replace(/<!--[\s\S]*?-->/gu, "");
+  html = unwrapSvgRasterImages(html);
   html = html.replace(DROP_WITH_CONTENT, "").replace(DROP_VOID, "");
   return html.replace(
     /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^<>"'])*?)(\/?)>/gu,
@@ -275,7 +295,7 @@ interface ManifestItem {
 
 interface TocEntry {
   path: string;
-  fragment: string;
+  fragment: string | null;
   title: string;
 }
 
@@ -288,7 +308,7 @@ function parseNavToc(xml: string, baseDir: string): TocEntry[] {
     const href = attrValue(match[0], "href");
     if (!href) continue;
     const { path, fragment } = splitHref(href);
-    if (!fragment) continue;
+    if (!path) continue;
     entries.push({ path: resolveHref(baseDir, path), fragment, title: textOf(match[1] ?? "") });
   }
   return entries;
@@ -303,7 +323,7 @@ function parseNcxToc(xml: string, baseDir: string): TocEntry[] {
     const src = attrValue(/<(?:[a-zA-Z_][\w.-]*:)?content\b[^>]*>/iu.exec(block)?.[0] ?? "", "src");
     if (!src) continue;
     const { path, fragment } = splitHref(src);
-    if (!fragment) continue;
+    if (!path) continue;
     const title = textOf(
       /<(?:[a-zA-Z_][\w.-]*:)?text\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?text\s*>/iu.exec(
         block,
@@ -359,21 +379,33 @@ interface SplitSegment {
 
 function splitAtFragments(html: string, toc: TocEntry[]): SplitSegment[] {
   if (toc.length < 2) return [{ title: toc[0]?.title ?? "", html }];
-  const fragments = new Map(toc.map(({ fragment, title }) => [fragment, title]));
-  const anchors: Array<{ index: number; title: string }> = [];
-  for (const match of html.matchAll(
-    /<!--[\s\S]*?-->|<[a-zA-Z][\w:-]*(?=[\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*>/gu,
-  )) {
-    if (match[0].startsWith("<!--")) continue;
-    const id = attrValue(match[0], "id");
-    if (id === null) continue;
-    const title = fragments.get(id);
-    if (title === undefined) continue;
-    anchors.push({ index: match.index, title });
-    fragments.delete(id);
-    if (fragments.size === 0) break;
+  const topEntry = toc.find((entry) => entry.fragment === null) ?? null;
+  const fragments = new Map<string, string>();
+  for (const entry of toc) {
+    if (entry.fragment !== null) fragments.set(entry.fragment, entry.title);
   }
-  if (anchors.length < 2) return [{ title: toc[0]?.title ?? "", html }];
+  const anchors: Array<{ index: number; title: string }> = [];
+  if (fragments.size > 0) {
+    for (const match of html.matchAll(
+      /<!--[\s\S]*?-->|<[a-zA-Z][\w:-]*(?=[\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*>/gu,
+    )) {
+      if (match[0].startsWith("<!--")) continue;
+      const id = attrValue(match[0], "id");
+      if (id === null) continue;
+      const title = fragments.get(id);
+      if (title === undefined) continue;
+      anchors.push({ index: match.index, title });
+      fragments.delete(id);
+      if (fragments.size === 0) break;
+    }
+  }
+  if (topEntry && anchors.length > 0) {
+    const firstAnchor = anchors[0];
+    if (firstAnchor && firstAnchor.index > 0) {
+      anchors.unshift({ index: 0, title: topEntry.title });
+    }
+  }
+  if (anchors.length < 2) return [{ title: topEntry?.title ?? toc[0]?.title ?? "", html }];
   const segments: SplitSegment[] = [];
   for (let index = 0; index < anchors.length; index += 1) {
     const start = index === 0 ? 0 : (anchors[index]?.index ?? 0);

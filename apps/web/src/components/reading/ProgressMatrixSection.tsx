@@ -257,6 +257,7 @@ export function ProgressMatrixSection({
                     const isSelf =
                       (myEnrolledAuthorSlug !== null && row.authorSlug === myEnrolledAuthorSlug) ||
                       (myEnrolledAuthorSlug === null &&
+                        row.authorSlug === null &&
                         actorUsername !== null &&
                         row.displayName === actorUsername);
                     const doneSet = new Set(

@@ -3,7 +3,10 @@ import { resolveActor } from "../../../../../server/auth/session";
 import { getDatabase } from "../../../../../server/db";
 import { privateJson } from "../../../../../server/http/private-response";
 import { getStorageProvider } from "../../../../../server/storage";
-import { authorizeUploadTarget } from "../../../../../server/uploads/authorize";
+import {
+  authorizeUploadTarget,
+  verifyReadingBookUploadGuard,
+} from "../../../../../server/uploads/authorize";
 import {
   createUploadJob,
   isUploadPurpose,
@@ -61,6 +64,30 @@ export async function POST(request: Request): Promise<Response> {
     return privateJson({ error: authorization.reason }, status);
   }
 
+  let progressJson: string | null = null;
+  if (purpose === "reading_book" && targetEntityId !== null) {
+    const expectedBookSlug =
+      typeof body["expectedBookSlug"] === "string" ? body["expectedBookSlug"].trim() : undefined;
+    const allowOverwrite =
+      typeof body["allowOverwrite"] === "boolean" ? body["allowOverwrite"] : undefined;
+    const guard = await verifyReadingBookUploadGuard(handle.client, {
+      bookId: targetEntityId,
+      expectedBookSlug: expectedBookSlug ?? null,
+      allowOverwrite,
+    });
+    if (!guard.ok) {
+      return privateJson({ error: guard.code }, guard.status);
+    }
+    if (expectedBookSlug !== undefined || allowOverwrite !== undefined) {
+      progressJson = JSON.stringify({
+        readingGuard: {
+          ...(expectedBookSlug !== undefined ? { expectedBookSlug } : {}),
+          ...(allowOverwrite !== undefined ? { allowOverwrite } : {}),
+        },
+      });
+    }
+  }
+
   try {
     const job = await createUploadJob(handle.client, {
       uploaderUserId: actor.id,
@@ -68,6 +95,7 @@ export async function POST(request: Request): Promise<Response> {
       targetEntityId,
       expectedMime,
       declaredBytes,
+      progressJson,
     });
     const uploadUrl = await getStorageProvider().signPutUrl("staging", job.stagingKey, {
       expiresInSeconds: PRESIGN_TTL_SECONDS,

@@ -39,6 +39,8 @@ export interface BubbleNotesDrawerProps {
   readonly bubbles: readonly MarginBubbleViewDto[];
   readonly coReaderOptions: readonly { readonly displayName: string; readonly count: number }[];
   readonly ownAuthors: readonly PublicAuthorLinkDto[];
+  /** Explicit default pen name (e.g., the book's enrolled alias, or `null` for account default). */
+  readonly defaultAuthorSlug?: string | null;
   readonly canWrite: boolean;
   readonly focusedParagraphIndex: number | null;
   readonly onClearFocusedParagraph: () => void;
@@ -66,6 +68,7 @@ export function BubbleNotesDrawer({
   bubbles,
   coReaderOptions,
   ownAuthors,
+  defaultAuthorSlug,
   canWrite,
   focusedParagraphIndex,
   onClearFocusedParagraph,
@@ -81,10 +84,13 @@ export function BubbleNotesDrawer({
 
   const [scopeFilter, setScopeFilter] = useState<"all" | "mine">("all");
   const [partnerFilter, setPartnerFilter] = useState<string>("");
-  const [composeModeOverride, setComposeModeOverride] = useState<"quote" | "chapter_note" | null>(
-    null,
+  const [composeModeOverride, setComposeModeOverride] = useState<{
+    readonly mode: "quote" | "chapter_note";
+    readonly anchor: CapturedSelectionAnchor | null;
+  } | null>(null);
+  const [authorSlug, setAuthorSlug] = useState<string>(
+    defaultAuthorSlug !== undefined ? (defaultAuthorSlug ?? "") : (ownAuthors[0]?.slug ?? ""),
   );
-  const [authorSlug, setAuthorSlug] = useState<string>(ownAuthors[0]?.slug ?? "");
   const [visibility, setVisibility] = useState<"co_reading_shared" | "private_self">(
     "co_reading_shared",
   );
@@ -103,8 +109,19 @@ export function BubbleNotesDrawer({
   } | null>(null);
   const { cooldownSeconds, startCooldown } = useRetryCooldown();
 
+  const handleDrawerClose = () => {
+    setComposeModeOverride(null);
+    onClose();
+  };
+
+  // Ignore any prior manual mode override when a fresh text selection arrives from SelectionFloatBar.
+  const activeComposeOverride =
+    composeModeOverride && composeModeOverride.anchor === pendingAnchor
+      ? composeModeOverride.mode
+      : null;
+
   const effectiveComposeMode: "quote" | "chapter_note" =
-    composeModeOverride ?? (pendingAnchor ? "quote" : initialComposeMode);
+    activeComposeOverride ?? (pendingAnchor ? "quote" : initialComposeMode);
 
   const filteredBubbles = useMemo(() => {
     return bubbles.filter((bubble) => {
@@ -551,7 +568,7 @@ export function BubbleNotesDrawer({
   return (
     <PaperDrawer
       open={open}
-      onClose={onClose}
+      onClose={handleDrawerClose}
       title={title ?? p5.notesDrawerHeading}
       mobileBottom={true}
       widthClass="w-[min(27rem,92dvw)]"
@@ -616,7 +633,9 @@ export function BubbleNotesDrawer({
             {canWrite ? (
               <button
                 type="button"
-                onClick={() => setComposeModeOverride("chapter_note")}
+                onClick={() =>
+                  setComposeModeOverride({ mode: "chapter_note", anchor: pendingAnchor })
+                }
                 className="inline-flex min-h-[34px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline max-sm:min-h-[44px]"
               >
                 [ + {chapterNotesTitle} ]
@@ -678,7 +697,7 @@ export function BubbleNotesDrawer({
                 <button
                   type="button"
                   aria-pressed={effectiveComposeMode === "quote"}
-                  onClick={() => setComposeModeOverride("quote")}
+                  onClick={() => setComposeModeOverride({ mode: "quote", anchor: pendingAnchor })}
                   className={`inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center border max-sm:min-h-[44px] ${
                     effectiveComposeMode === "quote"
                       ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
@@ -690,7 +709,9 @@ export function BubbleNotesDrawer({
                 <button
                   type="button"
                   aria-pressed={effectiveComposeMode === "chapter_note"}
-                  onClick={() => setComposeModeOverride("chapter_note")}
+                  onClick={() =>
+                    setComposeModeOverride({ mode: "chapter_note", anchor: pendingAnchor })
+                  }
                   className={`inline-flex min-h-[38px] flex-1 cursor-pointer items-center justify-center border max-sm:min-h-[44px] ${
                     effectiveComposeMode === "chapter_note"
                       ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"

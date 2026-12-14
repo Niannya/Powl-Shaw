@@ -19,6 +19,7 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
+import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts";
 import { enforceActionRateLimit } from "../auth/rate-limit.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
@@ -210,6 +211,90 @@ export async function loadExpandedReadingEssay(
     maxSpoilerChapterIndex:
       row["max_spoiler_chapter_index"] === null ? null : Number(row["max_spoiler_chapter_index"]),
     publishedDateLabel: String(row["created_at"]).slice(0, 10),
+  };
+}
+
+export type ReadingEssayDetailResult =
+  | { readonly kind: "not_found" }
+  | { readonly kind: "login_required"; readonly bookSlug: string; readonly bookTitle: string }
+  | {
+      readonly kind: "ok";
+      readonly bookSlug: string;
+      readonly bookTitle: string;
+      readonly bookAuthor: string;
+      readonly essay: {
+        readonly essayRef: string;
+        readonly title: string;
+        readonly contentHtml: string;
+        readonly author: {
+          readonly slug: string;
+          readonly displayName: string;
+          readonly profileSlug?: string;
+        };
+        readonly visibility: ReadingEssayRow["visibility"];
+        readonly hasSpoilerWarning: boolean;
+        readonly maxSpoilerChapterIndex: number | null;
+        readonly publishedDateLabel: string;
+      };
+    };
+
+/**
+ * Loads one reading essay for `/reading/[slug]/essays/[essayId]` (linked from `/search`).
+ * Enforces `taken_down` block and gates `members_only` essays behind login.
+ */
+export async function loadReadingEssayDetail(
+  client: LibsqlClient,
+  actorId: string | null,
+  bookSlug: string,
+  essayRef: string,
+): Promise<ReadingEssayDetailResult> {
+  const result = await client.execute({
+    sql: `SELECT e.id, e.title, e.content_html, e.visibility, e.has_spoiler_warning,
+                 e.max_spoiler_chapter_index, e.created_at,
+                 b.slug AS book_slug, b.title AS book_title, b.book_author AS book_author,
+                 a.slug AS author_slug, a.display_name AS author_display_name
+            FROM reading_essays e
+            JOIN reading_books b ON b.id = e.book_id AND b.status <> 'taken_down'
+            JOIN authors a ON a.id = e.author_id
+           WHERE b.slug = ? AND e.id = ?
+           LIMIT 1`,
+    args: [bookSlug, essayRef],
+  });
+  const row = result.rows[0];
+  if (!row) return { kind: "not_found" };
+
+  const visibility = String(row["visibility"]) as ReadingEssayRow["visibility"];
+  const resolvedBookSlug = String(row["book_slug"]);
+  const bookTitle = String(row["book_title"]);
+  if (visibility !== "public" && actorId === null) {
+    return { kind: "login_required", bookSlug: resolvedBookSlug, bookTitle };
+  }
+
+  const baseAuthor = {
+    slug: String(row["author_slug"]),
+    displayName: String(row["author_display_name"]),
+  };
+  const links = await loadPenProfileSlugs(client, [baseAuthor.slug]);
+  const author = withProfileLinks([baseAuthor], links)[0] ?? baseAuthor;
+
+  return {
+    kind: "ok",
+    bookSlug: resolvedBookSlug,
+    bookTitle,
+    bookAuthor: String(row["book_author"]),
+    essay: {
+      essayRef: String(row["id"]),
+      title: String(row["title"]),
+      contentHtml: sanitizeReadingEssayHtml(String(row["content_html"] ?? "")),
+      author,
+      visibility,
+      hasSpoilerWarning: Number(row["has_spoiler_warning"]) === 1,
+      maxSpoilerChapterIndex:
+        row["max_spoiler_chapter_index"] === null
+          ? null
+          : Number(row["max_spoiler_chapter_index"]),
+      publishedDateLabel: String(row["created_at"]).slice(0, 10),
+    },
   };
 }
 

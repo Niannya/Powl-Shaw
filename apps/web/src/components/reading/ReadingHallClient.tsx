@@ -90,9 +90,11 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
   const [enrolledMap, setEnrolledMap] = useState(privateContext.enrolledBySlug);
   const [enrollBook, setEnrollBook] = useState<PublicReadingBookListItemDto | null>(null);
 
-  const chronologicalOrder = [...books].sort((a, b) =>
-    a.createdDateLabel.localeCompare(b.createdDateLabel),
-  );
+  // `books` arrives ordered newest-first (`created_at DESC, id DESC`); reversing first
+  // keeps same-day books in ascending chronological order for NO. 01, NO. 02, ...
+  const chronologicalOrder = [...books]
+    .reverse()
+    .sort((a, b) => a.createdDateLabel.localeCompare(b.createdDateLabel));
   const issueNumberBySlug = new Map(
     chronologicalOrder.map((book, index) => [book.slug, index + 1]),
   );
@@ -182,23 +184,38 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
 
               <div className="flex flex-col items-start gap-4 lg:col-span-4 lg:items-end">
                 {featuredEnrollment ? (
-                  <ArictiaButton
-                    href={`/reading/${encodeURIComponent(featured.slug)}/${featuredEnrollment.lastChapterIndex}`}
-                    tone="zone"
-                  >
-                    {formatSiteCopy(p5.continueChapterTemplate, {
-                      chapter: featuredEnrollment.lastChapterIndex,
-                    })}
-                  </ArictiaButton>
+                  featured.totalChapters > 0 ? (
+                    <ArictiaButton
+                      href={`/reading/${encodeURIComponent(featured.slug)}/${Math.min(featuredEnrollment.lastChapterIndex, featured.totalChapters)}`}
+                      tone="zone"
+                    >
+                      {formatSiteCopy(p5.continueChapterTemplate, {
+                        chapter: Math.min(
+                          featuredEnrollment.lastChapterIndex,
+                          featured.totalChapters,
+                        ),
+                      })}
+                    </ArictiaButton>
+                  ) : (
+                    <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {p5.bookPendingUploadNotice}
+                    </span>
+                  )
                 ) : featured.status === "concluded" &&
                   featured.accessMode === "concluded_members_readonly" &&
                   privateContext.isLoggedIn ? (
-                  <ArictiaButton
-                    href={`/reading/${encodeURIComponent(featured.slug)}/1`}
-                    tone="zone"
-                  >
-                    {p5.enterReadonlyRoomAction}
-                  </ArictiaButton>
+                  featured.totalChapters > 0 ? (
+                    <ArictiaButton
+                      href={`/reading/${encodeURIComponent(featured.slug)}/1`}
+                      tone="zone"
+                    >
+                      {p5.enterReadonlyRoomAction}
+                    </ArictiaButton>
+                  ) : (
+                    <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {p5.bookPendingUploadNotice}
+                    </span>
+                  )
                 ) : privateContext.isLoggedIn ? (
                   <ArictiaButton tone="zone" onClick={() => setEnrollBook(featured)}>
                     {readingCopy.enrollAction}
@@ -294,13 +311,13 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                         </div>
 
                         <div className="flex shrink-0 items-center gap-3">
-                          {enrollment ? (
+                          {enrollment && book.totalChapters > 0 ? (
                             <Link
-                              href={`/reading/${encodeURIComponent(book.slug)}/${enrollment.lastChapterIndex}`}
+                              href={`/reading/${encodeURIComponent(book.slug)}/${Math.min(enrollment.lastChapterIndex, book.totalChapters)}`}
                               className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:underline"
                             >
                               {formatSiteCopy(p5.continueChapterTemplate, {
-                                chapter: enrollment.lastChapterIndex,
+                                chapter: Math.min(enrollment.lastChapterIndex, book.totalChapters),
                               })}
                             </Link>
                           ) : (
@@ -329,6 +346,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
           bookSlug={enrollBook.slug}
           bookTitle={enrollBook.title}
           bookAuthor={enrollBook.bookAuthor}
+          totalChapters={enrollBook.totalChapters}
           ownAuthors={privateContext.ownAuthors}
           onEnrolled={({ spoilerLockEnabled }) => {
             setEnrolledMap((prev) => ({

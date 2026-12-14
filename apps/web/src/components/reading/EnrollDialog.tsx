@@ -20,6 +20,7 @@ export interface EnrollDialogProps {
   readonly bookSlug: string;
   readonly bookTitle: string;
   readonly bookAuthor: string;
+  readonly totalChapters?: number;
   readonly ownAuthors: readonly ViewerAuthorOption[];
   readonly onEnrolled: (result: {
     readonly spoilerLockEnabled: boolean;
@@ -37,6 +38,7 @@ export function EnrollDialog({
   bookSlug,
   bookTitle,
   bookAuthor,
+  totalChapters,
   ownAuthors,
   onEnrolled,
 }: Readonly<EnrollDialogProps>) {
@@ -113,17 +115,22 @@ export function EnrollDialog({
       {enrolledDone ? (
         <div className="flex flex-col gap-4">
           <StatusNotice variant="success">{p5.enrollSuccessNotice}</StatusNotice>
+          {totalChapters === 0 ? (
+            <StatusNotice variant="info">{p5.bookPendingUploadNotice}</StatusNotice>
+          ) : null}
           <div className="flex flex-wrap items-center justify-end gap-3 pt-2">
             <PaperButton variant="secondary" onClick={handleDialogClose}>
               {catalog.chrome.nav.mobileDrawerClose}
             </PaperButton>
-            <Link
-              href={`/reading/${encodeURIComponent(bookSlug)}/1`}
-              onClick={handleDialogClose}
-              className="inline-flex min-h-[44px] items-center border border-[var(--accent-vermilion)] px-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:bg-[var(--halo-accent)]"
-            >
-              {p5.enrollEnterNowAction}
-            </Link>
+            {totalChapters === undefined || totalChapters > 0 ? (
+              <Link
+                href={`/reading/${encodeURIComponent(bookSlug)}/1`}
+                onClick={handleDialogClose}
+                className="inline-flex min-h-[44px] items-center border border-[var(--accent-vermilion)] px-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:bg-[var(--halo-accent)]"
+              >
+                {p5.enrollEnterNowAction}
+              </Link>
+            ) : null}
           </div>
         </div>
       ) : (

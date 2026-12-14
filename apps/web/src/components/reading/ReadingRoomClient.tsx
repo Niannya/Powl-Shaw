@@ -44,6 +44,8 @@ import { TocOverlayDrawer } from "./TocOverlayDrawer";
 export interface ReadingRoomClientProps {
   readonly initialWorkbench: ReadingWorkbenchDto;
   readonly ownAuthors: readonly PublicAuthorLinkDto[];
+  /** Pen name chosen when enrolling in this book (or `null` for account default). */
+  readonly defaultAuthorSlug?: string | null;
 }
 
 interface DropHostEntry {
@@ -63,6 +65,7 @@ interface DropHostEntry {
 export function ReadingRoomClient({
   initialWorkbench,
   ownAuthors,
+  defaultAuthorSlug = null,
 }: Readonly<ReadingRoomClientProps>) {
   const catalog = useSiteCopy();
 
@@ -142,26 +145,31 @@ export function ReadingRoomClient({
       readonly lastChapterIndex?: number;
       readonly completedChapterIndices?: readonly number[];
       readonly spoilerLockEnabled?: boolean;
-    }): ReadingProgressPayload => ({
-      bookSlug: book.slug,
-      lastChapterIndex: Math.max(
-        viewerEnrollment.lastChapterIndex,
-        currentChapter.chapterIndex,
-        overrides?.lastChapterIndex ?? currentChapter.chapterIndex,
-      ),
-      lastScrollParagraph: scrollParagraphRef.current,
-      completedChapterIndices:
-        overrides?.completedChapterIndices ?? viewerEnrollment.completedChapterIndices,
-      ...(overrides?.spoilerLockEnabled !== undefined
-        ? { spoilerLockEnabled: overrides.spoilerLockEnabled }
-        : {}),
-      clientRecordedAt: new Date().toISOString(),
-    }),
+    }): ReadingProgressPayload => {
+      // Send the chapter currently being read (or the explicit override) clamped to
+      // `book.totalChapters`. The server enforces `MAX(last_chapter_index, incoming.chapter)`
+      // so earlier-chapter scrolling neither rewinds the frontier nor clobbers the frontier's
+      // scroll offset, and stale frontiers from a re-split never trigger HTTP 400.
+      const targetChapter = overrides?.lastChapterIndex ?? currentChapter.chapterIndex;
+      const safeChapter =
+        book.totalChapters > 0 ? Math.min(Math.max(1, targetChapter), book.totalChapters) : targetChapter;
+      return {
+        bookSlug: book.slug,
+        lastChapterIndex: safeChapter,
+        lastScrollParagraph: scrollParagraphRef.current,
+        completedChapterIndices:
+          overrides?.completedChapterIndices ?? viewerEnrollment.completedChapterIndices,
+        ...(overrides?.spoilerLockEnabled !== undefined
+          ? { spoilerLockEnabled: overrides.spoilerLockEnabled }
+          : {}),
+        clientRecordedAt: new Date().toISOString(),
+      };
+    },
     [
       book.slug,
+      book.totalChapters,
       currentChapter.chapterIndex,
       viewerEnrollment.completedChapterIndices,
-      viewerEnrollment.lastChapterIndex,
     ],
   );
 
@@ -312,16 +320,22 @@ export function ReadingRoomClient({
   const handleAdvanceNextChapter = async (nextChapterIndex: number) => {
     if (advancingChapter) return;
     setAdvancingChapter(true);
+    setBannerNotice(null);
     if (viewerEnrollment.isEnrolled) {
       const mergedCompleted = Array.from(
         new Set([...viewerEnrollment.completedChapterIndices, currentChapter.chapterIndex]),
       ).sort((a, b) => a - b);
-      await postReadingProgress(
+      const outcome = await postReadingProgress(
         buildProgressPayload({
-          lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
+          lastChapterIndex: nextChapterIndex,
           completedChapterIndices: mergedCompleted,
         }),
       );
+      if (!outcome.ok && viewerEnrollment.spoilerLockEnabled && nextChapterIndex > viewerEnrollment.lastChapterIndex) {
+        setBannerNotice({ variant: "error", text: p5.advanceChapterErrorNotice });
+        setAdvancingChapter(false);
+        return;
+      }
     }
     router.push(`/reading/${encodeURIComponent(book.slug)}/${nextChapterIndex}`);
     setAdvancingChapter(false);
@@ -339,7 +353,7 @@ export function ReadingRoomClient({
           targetType: "book_chapter",
           targetRef: book.slug,
           chapterIndex: currentChapter.chapterIndex,
-          authorSlug: ownAuthors[0]?.slug ?? null,
+          authorSlug: defaultAuthorSlug,
           quoteExact: anchor.quoteExact,
           quotePrefix: anchor.quotePrefix,
           quoteSuffix: anchor.quoteSuffix,
@@ -777,6 +791,7 @@ export function ReadingRoomClient({
         bubbles={bubbles}
         coReaderOptions={coReaderOptions}
         ownAuthors={ownAuthors}
+        defaultAuthorSlug={defaultAuthorSlug}
         canWrite={viewerEnrollment.canWriteBubbles}
         focusedParagraphIndex={focusedParagraphIndex}
         onClearFocusedParagraph={() => setFocusedParagraphIndex(null)}

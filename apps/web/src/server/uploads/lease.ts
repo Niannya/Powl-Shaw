@@ -131,6 +131,7 @@ export interface UploadJobRow {
   maxBytes: number;
   status: string;
   attemptCount: number;
+  progressJson: string | null;
 }
 
 export async function getUploadJob(
@@ -154,5 +155,6 @@ export async function getUploadJob(
     maxBytes: Number(row["max_bytes"]),
     status: String(row["status"]),
     attemptCount: Number(row["attempt_count"]),
+    progressJson: typeof row["progress_json"] === "string" ? row["progress_json"] : null,
   };
 }

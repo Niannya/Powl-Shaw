@@ -8,7 +8,7 @@ import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { ReadingRoomClient } from "@/components/reading/ReadingRoomClient";
 import { P5_UI_COPY } from "@/config/site-copy";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
-import { loadViewerAuthors } from "@/app/(editorial)/reading/_data";
+import { loadMyEnrolledAuthorSlug, loadViewerAuthors } from "@/app/(editorial)/reading/_data";
 import { getDatabase } from "@/server/db";
 import { loadReadingWorkbench } from "@/server/reading/workbench";
 
@@ -34,9 +34,10 @@ export default async function ReadingChapterRoomPage(props: {
 
   const actor = await requireDeskActor(`/reading/${encodeURIComponent(slug)}/${chapterNumber}`);
   const handle = await getDatabase();
-  const [result, ownAuthors] = await Promise.all([
+  const [result, ownAuthors, myEnrolledAuthorSlug] = await Promise.all([
     loadReadingWorkbench(handle.client, actor.id, slug, chapterNumber),
     loadViewerAuthors(actor.id),
+    loadMyEnrolledAuthorSlug(actor.id, slug),
   ]);
 
   if (!result.ok) {
@@ -90,6 +91,7 @@ export default async function ReadingChapterRoomPage(props: {
       key={`${slug}:${result.workbench.currentChapter.chapterIndex}`}
       initialWorkbench={result.workbench}
       ownAuthors={ownAuthors.map((a) => ({ slug: a.slug, displayName: a.displayName }))}
+      defaultAuthorSlug={myEnrolledAuthorSlug}
     />
   );
 }

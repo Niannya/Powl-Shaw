@@ -1,4 +1,5 @@
 import { after } from "next/server";
+import { drainPendingTagQueue } from "../../../../../server/cache/drain";
 import { getDatabase } from "../../../../../server/db";
 import { privateJson } from "../../../../../server/http/private-response";
 import { resolveActor } from "../../../../../server/auth/session";
@@ -49,7 +50,10 @@ export async function POST(request: Request): Promise<Response> {
 
   const storage = getStorageProvider();
   const run = async (): Promise<void> => {
-    await processUploadJob(jobId, { client: handle.client, storage });
+    const outcome = await processUploadJob(jobId, { client: handle.client, storage });
+    if (outcome.status === "committed" && job.purpose === "reading_book") {
+      await drainPendingTagQueue();
+    }
   };
   try {
     after(run);

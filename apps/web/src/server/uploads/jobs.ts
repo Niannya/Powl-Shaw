@@ -33,6 +33,7 @@ export interface CreateUploadJobInput {
   targetEntityId?: string | null;
   expectedMime: string;
   declaredBytes: number;
+  progressJson?: string | null;
   pro?: boolean;
   now?: Date;
 }
@@ -76,8 +77,8 @@ export async function createUploadJob(
   await client.execute({
     sql: `INSERT INTO upload_jobs
             (id, uploader_user_id, purpose, target_entity_id, staging_key, expected_mime,
-             declared_bytes, max_bytes, status, attempt_count, expires_at, updated_at, created_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_upload', 0, ?, ?, ?)`,
+             declared_bytes, max_bytes, status, attempt_count, progress_json, expires_at, updated_at, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending_upload', 0, ?, ?, ?, ?)`,
     args: [
       jobId,
       input.uploaderUserId,
@@ -87,6 +88,7 @@ export async function createUploadJob(
       input.expectedMime,
       input.declaredBytes,
       policy.maxBytes,
+      input.progressJson ?? null,
       expiresAt,
       now.toISOString(),
       now.toISOString(),

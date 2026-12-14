@@ -123,7 +123,7 @@ export async function loadReadingHallPrivateContext(
   const [ownAuthors, enrollRows] = await Promise.all([
     loadViewerAuthors(actor.id),
     handle.client.execute({
-      sql: `SELECT b.slug, enr.last_chapter_index, enr.spoiler_lock_enabled
+      sql: `SELECT b.slug, b.total_chapters, enr.last_chapter_index, enr.spoiler_lock_enabled
               FROM reading_enrollments enr
               JOIN reading_books b ON b.id = enr.book_id
              WHERE enr.user_id = ? AND b.status <> 'taken_down'`,
@@ -137,8 +137,10 @@ export async function loadReadingHallPrivateContext(
   for (const row of enrollRows.rows) {
     const slug = String(row["slug"] ?? "");
     if (!slug) continue;
+    const totalChapters = Number(row["total_chapters"] ?? 0);
+    const rawChapter = Math.max(1, Number(row["last_chapter_index"] ?? 1));
     enrolledBySlug[slug] = {
-      lastChapterIndex: Math.max(1, Number(row["last_chapter_index"] ?? 1)),
+      lastChapterIndex: totalChapters > 0 ? Math.min(rawChapter, totalChapters) : rawChapter,
       spoilerLockEnabled: Number(row["spoiler_lock_enabled"] ?? 1) === 1,
     };
   }
@@ -148,6 +150,24 @@ export async function loadReadingHallPrivateContext(
     ownAuthors,
     enrolledBySlug,
   };
+}
+
+export async function loadMyEnrolledAuthorSlug(
+  actorId: string,
+  bookSlug: string,
+): Promise<string | null> {
+  const handle = await getDatabase();
+  const res = await handle.client.execute({
+    sql: `SELECT a.slug AS author_slug
+            FROM reading_enrollments enr
+            JOIN reading_books b ON b.id = enr.book_id
+            LEFT JOIN authors a ON a.id = enr.author_id
+           WHERE b.slug = ? AND enr.user_id = ?
+           LIMIT 1`,
+    args: [bookSlug, actorId],
+  });
+  const rawSlug = res.rows[0]?.["author_slug"];
+  return typeof rawSlug === "string" && rawSlug.length > 0 ? rawSlug : null;
 }
 
 export async function loadReadingBookPrivateContext(
