@@ -2,7 +2,13 @@
 export type ReviewPassVote = "pass" | "fail" | "abstain";
 export type AskboxScopeType = "event_talk" | "author_room";
 export type AskboxStatus =
-  "pending_private" | "answered_held" | "answered_public" | "archived_hidden" | "reported";
+  | "pending_private"
+  | "answered_private"
+  | "withdrawn"
+  | "answered_held"
+  | "answered_public"
+  | "archived_hidden"
+  | "reported";
 
 /**
  * `reviews` (`06 §5.1`, `D71`, `D72`):
@@ -59,6 +65,15 @@ export interface ReviewPostscriptRow {
 
 /** askbox_items */
 export interface AskboxItemRow {
+  group_ref?: string | null;
+  recipient_user_id?: string | null;
+  allow_public?: 0 | 1;
+  is_listed?: 0 | 1;
+  archived_at?: string | null;
+  request_version?: number | null;
+  answer_byline?: string | null;
+  edited_at?: string | null;
+  send_key?: string | null;
   sender_author_id?: string | null;
   id: string;
   scope_type: AskboxScopeType;
@@ -87,6 +102,7 @@ export interface ReviewSecondRow {
 
 /** askbox_mutes — strictly internal, composite key (author_id, muted_user_id). */
 export interface AskboxMuteRow {
+  owner_user_id?: string | null;
   author_id: string;
   muted_user_id: string;
   created_at: string;

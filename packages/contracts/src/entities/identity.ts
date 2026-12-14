@@ -10,6 +10,9 @@ export interface UserRow {
   profile_work_ids_json?: string | null;
   profile_hidden_author_ids_json?: string;
   profile_hidden_work_ids_json?: string;
+  askbox_enabled?: 0 | 1;
+  askbox_anonymous?: 0 | 1;
+  askbox_intro?: string;
   askbox_author_id?: string | null;
   default_mark_public?: 0 | 1;
   id: string;
@@ -81,6 +84,10 @@ export interface NotificationRow {
     | "review_cited"
     | "postscript_added"
     | "askbox_question"
+    | "askbox_answer"
+    | "askbox_request"
+    | "askbox_decision"
+    | "askbox_unpublish"
     | "bubble_replied"
     | "comment_replied"
     | "salon_replied"
