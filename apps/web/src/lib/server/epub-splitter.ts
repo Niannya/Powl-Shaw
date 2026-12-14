@@ -238,6 +238,22 @@ function dirOf(path: string): string {
   return index < 0 ? "" : path.slice(0, index);
 }
 
+function findEntry(
+  entries: ReadonlyMap<string, Uint8Array>,
+  rawPath: string,
+): { key: string; bytes: Uint8Array } | null {
+  const candidates = [normalizePath(rawPath), normalizePath(decodePercent(rawPath))];
+  for (const key of candidates) {
+    const exact = entries.get(key);
+    if (exact) return { key, bytes: exact };
+  }
+  const lowered = new Set(candidates.map((candidate) => candidate.toLowerCase()));
+  for (const [key, bytes] of entries) {
+    if (lowered.has(key.toLowerCase())) return { key, bytes };
+  }
+  return null;
+}
+
 function textOf(html: string): string {
   return decodeHtmlEntities(html.replace(/<[^>]*>/gu, " "))
     .replace(/\s+/gu, " ")
@@ -280,13 +296,19 @@ function parseNavToc(xml: string, baseDir: string): TocEntry[] {
 
 function parseNcxToc(xml: string, baseDir: string): TocEntry[] {
   const entries: TocEntry[] = [];
-  for (const match of xml.matchAll(/<navPoint\b[\s\S]*?<\/navPoint>/giu)) {
+  for (const match of xml.matchAll(
+    /<(?:[a-zA-Z_][\w.-]*:)?navPoint\b[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?navPoint\s*>/giu,
+  )) {
     const block = match[0];
-    const src = attrValue(/<content\b[^>]*>/iu.exec(block)?.[0] ?? "", "src");
+    const src = attrValue(/<(?:[a-zA-Z_][\w.-]*:)?content\b[^>]*>/iu.exec(block)?.[0] ?? "", "src");
     if (!src) continue;
     const { path, fragment } = splitHref(src);
     if (!fragment) continue;
-    const title = textOf(/<text\b[^>]*>([\s\S]*?)<\/text>/iu.exec(block)?.[1] ?? "");
+    const title = textOf(
+      /<(?:[a-zA-Z_][\w.-]*:)?text\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?text\s*>/iu.exec(
+        block,
+      )?.[1] ?? "",
+    );
     entries.push({ path: resolveHref(baseDir, path), fragment, title });
   }
   return entries;
@@ -311,19 +333,19 @@ function tocByPath(input: {
     item.properties.split(/\s+/u).includes("nav"),
   );
   if (navItem) {
-    const bytes = input.entries.get(navItem.href);
-    if (bytes) {
-      const entries = parseNavToc(new TextDecoder("utf-8").decode(bytes), dirOf(navItem.href));
+    const found = findEntry(input.entries, navItem.href);
+    if (found) {
+      const entries = parseNavToc(new TextDecoder("utf-8").decode(found.bytes), dirOf(found.key));
       if (entries.length > 0) return groupToc(entries);
     }
   }
-  const spineTag = /<spine\b[^>]*>/iu.exec(input.opf)?.[0] ?? "";
+  const spineTag = /<(?:[a-zA-Z_][\w.-]*:)?spine\b[^>]*>/iu.exec(input.opf)?.[0] ?? "";
   const ncxId = attrValue(spineTag, "toc");
   const ncxItem = ncxId ? input.manifest.get(ncxId) : undefined;
   if (ncxItem) {
-    const bytes = input.entries.get(ncxItem.href);
-    if (bytes) {
-      const entries = parseNcxToc(new TextDecoder("utf-8").decode(bytes), dirOf(ncxItem.href));
+    const found = findEntry(input.entries, ncxItem.href);
+    if (found) {
+      const entries = parseNcxToc(new TextDecoder("utf-8").decode(found.bytes), dirOf(found.key));
       if (entries.length > 0) return groupToc(entries);
     }
   }
@@ -376,13 +398,25 @@ function collectImages(input: {
     const src = attrValue(img[0], "src");
     if (!src || seen.has(src)) continue;
     const resolved = resolveHref(dirOf(input.itemHref), src);
-    const imageItem = [...input.manifest.values()].find(
-      (candidate) => candidate.href === resolved && candidate.mediaType.startsWith("image/"),
-    );
-    const imageBytes = input.entries.get(resolved);
-    if (!imageItem || !imageBytes) continue;
+    const resolvedLower = resolved.toLowerCase();
+    const imageItem =
+      [...input.manifest.values()].find(
+        (candidate) => candidate.href === resolved && candidate.mediaType.startsWith("image/"),
+      ) ??
+      [...input.manifest.values()].find(
+        (candidate) =>
+          candidate.href.toLowerCase() === resolvedLower &&
+          candidate.mediaType.startsWith("image/"),
+      );
+    const imageEntry = findEntry(input.entries, resolved);
+    if (!imageItem || !imageEntry) continue;
     seen.add(src);
-    images.push({ href: resolved, src, bytes: imageBytes, mimeType: imageItem.mediaType });
+    images.push({
+      href: imageEntry.key,
+      src,
+      bytes: imageEntry.bytes,
+      mimeType: imageItem.mediaType,
+    });
   }
   return images;
 }
@@ -466,7 +500,7 @@ async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8A
         chunks.push(chunk);
         byteLength += chunk.byteLength;
       }
-      if (final) entries.set(file.name, concatChunks(chunks, byteLength));
+      if (final) entries.set(normalizePath(file.name), concatChunks(chunks, byteLength));
     };
     file.start();
   };
@@ -492,20 +526,20 @@ async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8A
 
 export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
   const entries = await readArchiveEntries(bytes);
-  const container = entries.get("META-INF/container.xml");
+  const container = findEntry(entries, "META-INF/container.xml")?.bytes;
   if (!container) throw new Error("EPUB is missing META-INF/container.xml");
   const containerXml = new TextDecoder("utf-8").decode(container);
-  const rootfile = /<rootfile\b[^>]*>/iu.exec(containerXml)?.[0] ?? "";
+  const rootfile = /<(?:[a-zA-Z_][\w.-]*:)?rootfile\b[^>]*>/iu.exec(containerXml)?.[0] ?? "";
   const opfPath = attrValue(rootfile, "full-path");
   if (!opfPath) throw new Error("EPUB container has no rootfile");
 
-  const opfBytes = entries.get(opfPath);
-  if (!opfBytes) throw new Error(`EPUB rootfile not found: ${opfPath}`);
-  const opf = new TextDecoder("utf-8").decode(opfBytes);
-  const opfDir = dirOf(opfPath);
+  const opfEntry = findEntry(entries, opfPath);
+  if (!opfEntry) throw new Error(`EPUB rootfile not found: ${opfPath}`);
+  const opf = new TextDecoder("utf-8").decode(opfEntry.bytes);
+  const opfDir = dirOf(opfEntry.key);
 
   const manifest = new Map<string, ManifestItem>();
-  for (const item of opf.matchAll(/<item\b[^>]*>/giu)) {
+  for (const item of opf.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?item\b[^>]*>/giu)) {
     const id = attrValue(item[0], "id");
     const href = attrValue(item[0], "href");
     if (!id || !href) continue;
@@ -516,8 +550,11 @@ export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
     });
   }
 
-  const spine = /<spine\b[^>]*>([\s\S]*?)<\/spine>/iu.exec(opf)?.[1] ?? "";
-  const order = [...spine.matchAll(/<itemref\b[^>]*>/giu)]
+  const spine =
+    /<(?:[a-zA-Z_][\w.-]*:)?spine\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?spine\s*>/iu.exec(
+      opf,
+    )?.[1] ?? "";
+  const order = [...spine.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?itemref\b[^>]*>/giu)]
     .map((match) => attrValue(match[0], "idref"))
     .filter((id): id is string => typeof id === "string" && id.length > 0);
   if (order.length === 0) throw new Error("EPUB spine is empty");
@@ -530,11 +567,11 @@ export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
   for (const idref of order) {
     const item = manifest.get(idref);
     if (!item || !/xhtml|html/iu.test(item.mediaType)) continue;
-    const chapterBytes = entries.get(item.href);
-    if (!chapterBytes) continue;
-    const raw = new TextDecoder("utf-8").decode(chapterBytes);
+    const chapterEntry = findEntry(entries, item.href);
+    if (!chapterEntry) continue;
+    const raw = new TextDecoder("utf-8").decode(chapterEntry.bytes);
     const body = /<body\b[^>]*>([\s\S]*?)<\/body>/iu.exec(raw)?.[1] ?? raw;
-    const tocEntries = toc.get(item.href) ?? [];
+    const tocEntries = toc.get(chapterEntry.key) ?? toc.get(item.href) ?? [];
     const segments = splitAtFragments(body, tocEntries);
     for (const segment of segments) {
       const titleMatch =
@@ -546,7 +583,7 @@ export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
         index: chapters.length + 1,
         title,
         html,
-        images: collectImages({ html, itemHref: item.href, manifest, entries }),
+        images: collectImages({ html, itemHref: chapterEntry.key, manifest, entries }),
       });
     }
   }

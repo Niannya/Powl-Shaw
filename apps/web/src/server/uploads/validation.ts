@@ -34,6 +34,13 @@ export function detectMime(bytes: Uint8Array): DetectedMime | null {
   if (ascii(bytes, 0, 4) === "RIFF" && ascii(bytes, 8, 4) === "WEBP") return "image/webp";
   if (ascii(bytes, 0, 5) === "%PDF-") return "application/pdf";
   if (startsWith(bytes, [0x50, 0x4b, 0x03, 0x04])) {
+    const names = listZipEntryNames(bytes);
+    if (names !== null) {
+      if (names.has("word/document.xml")) return DOCX_MIME;
+      if (names.has("xl/workbook.xml")) return XLSX_MIME;
+      if (names.has("meta-inf/container.xml")) return "application/epub+zip";
+      return "application/zip";
+    }
     const head = new TextDecoder("latin1").decode(bytes.slice(0, 4096));
     if (head.includes("word/document.xml")) return DOCX_MIME;
     if (head.includes("xl/workbook.xml")) return XLSX_MIME;
@@ -130,20 +137,58 @@ export interface ZipInspection {
 const ZIP_EOCD = 0x06054b50;
 const ZIP_CENTRAL = 0x02014b50;
 
+function findZipEocd(bytes: Uint8Array, view: DataView): number {
+  if (bytes.byteLength < 22) return -1;
+  const minOffset = Math.max(0, bytes.byteLength - 65_557);
+  for (let offset = bytes.byteLength - 22; offset >= minOffset; offset -= 1) {
+    if (
+      view.getUint32(offset, true) === ZIP_EOCD &&
+      offset + 22 + view.getUint16(offset + 20, true) === bytes.byteLength
+    ) {
+      return offset;
+    }
+  }
+  return -1;
+}
+
+function normalizeZipEntryName(raw: string): string {
+  return raw
+    .replace(/\\/gu, "/")
+    .replace(/^(?:\.\/|\/)+/u, "")
+    .toLowerCase();
+}
+
+/** Reads ZIP central directory entry names without decompressing (bomb-safe). */
+function listZipEntryNames(bytes: Uint8Array): Set<string> | null {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const eocd = findZipEocd(bytes, view);
+  if (eocd < 0) return null;
+  const entries = view.getUint16(eocd + 10, true);
+  if (entries > ZIP_MAX_ENTRIES) return null;
+  let cursor = view.getUint32(eocd + 16, true);
+  const decoder = new TextDecoder("utf-8");
+  const names = new Set<string>();
+  for (let index = 0; index < entries; index += 1) {
+    if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== ZIP_CENTRAL) {
+      return null;
+    }
+    const nameLength = view.getUint16(cursor + 28, true);
+    const extraLength = view.getUint16(cursor + 30, true);
+    const commentLength = view.getUint16(cursor + 32, true);
+    const nextCursor = cursor + 46 + nameLength + extraLength + commentLength;
+    if (nextCursor > bytes.byteLength) return null;
+    names.add(
+      normalizeZipEntryName(decoder.decode(bytes.subarray(cursor + 46, cursor + 46 + nameLength))),
+    );
+    cursor = nextCursor;
+  }
+  return names;
+}
+
 /** Reads the ZIP central directory without decompressing (bomb-safe). */
 export function inspectZip(bytes: Uint8Array): ZipInspection {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let eocd = -1;
-  for (
-    let offset = bytes.byteLength - 22;
-    offset >= Math.max(0, bytes.byteLength - 65_557);
-    offset -= 1
-  ) {
-    if (view.getUint32(offset, true) === ZIP_EOCD) {
-      eocd = offset;
-      break;
-    }
-  }
+  const eocd = findZipEocd(bytes, view);
   if (eocd < 0)
     throw new UploadValidationError("zip_corrupt", "ZIP end-of-central-directory not found");
   const entries = view.getUint16(eocd + 10, true);

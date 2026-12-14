@@ -14,6 +14,7 @@ import { LocalStorageProvider } from "../apps/web/src/server/storage/local-stora
 import { authorizeUploadTarget } from "../apps/web/src/server/uploads/authorize";
 import { createUploadJob } from "../apps/web/src/server/uploads/jobs";
 import { processUploadJob } from "../apps/web/src/server/uploads/pipeline";
+import { detectMime } from "../apps/web/src/server/uploads/validation";
 import { createP2Database, P2_NOW, seedReadingBook, seedUser } from "./helpers/p2-db";
 
 const ADMIN_ID = "u-admin";
@@ -499,5 +500,71 @@ describe("P5.1 reading book re-upload identity", () => {
       ok: false,
       reason: "target_not_found",
     });
+  });
+
+  it("commits EPUBs whose mimetype is deflated, placed past 4 KiB, or omitted and handles backslash/namespaced OPF", async () => {
+    const enc = (value: string) => new TextEncoder().encode(value);
+    const pad = pseudoRandomBytes(8192);
+    const repackedEpub = buildZip(
+      [
+        { name: "OEBPS\\cover.bin", data: pad, compression: "stored" },
+        { name: "mimetype", data: enc("application/epub+zip"), compression: "deflate" },
+        {
+          name: "META-INF\\container.xml",
+          data: enc(
+            '<?xml version="1.0"?><ocf:container><ocf:rootfiles><ocf:rootfile full-path="/OEBPS/content.opf"/></ocf:rootfiles></ocf:container>',
+          ),
+        },
+        {
+          name: "OEBPS\\content.opf",
+          data: enc(
+            '<?xml version="1.0"?><opf:package><opf:manifest>' +
+              '<opf:item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>' +
+              '</opf:manifest><opf:spine><opf:itemref idref="ch1"/></opf:spine></opf:package>',
+          ),
+        },
+        {
+          name: "OEBPS\\ch1.xhtml",
+          data: enc("<html><body><h1>第一回</h1><p>佛兰德镜子正文</p></body></html>"),
+        },
+      ],
+      "deflate",
+    );
+
+    expect(detectMime(repackedEpub)).toBe("application/epub+zip");
+
+    const bookId = await seedReadingBook(handle.client, {
+      id: "rb-p5-repacked",
+      slug: "p5-repacked",
+      uploadedById: ADMIN_ID,
+      status: "recruiting",
+    });
+    const outcome = await upload(bookId, repackedEpub);
+    expect(outcome.status).toBe("committed");
+
+    const chapters = await handle.client.execute({
+      sql: "SELECT chapter_index, title FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index",
+      args: [bookId],
+    });
+    expect(chapters.rows).toEqual([{ chapter_index: 1, title: "第一回" }]);
+
+    // DOCX/XLSX past 4 KiB are also identified via the central directory, while bare ZIPs stay rejected.
+    const lateDocx = buildZip([
+      { name: "word/media/large.bin", data: pad, compression: "stored" },
+      { name: "word/document.xml", data: enc("<w:document/>"), compression: "deflate" },
+    ]);
+    const lateXlsx = buildZip([
+      { name: "xl/sharedStrings.xml", data: pad, compression: "stored" },
+      { name: "xl/workbook.xml", data: enc("<workbook/>"), compression: "deflate" },
+    ]);
+    const plainZip = buildZip([{ name: "notes.txt", data: enc("plain zip") }]);
+
+    expect(detectMime(lateDocx)).toBe(
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    expect(detectMime(lateXlsx)).toBe(
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    expect(detectMime(plainZip)).toBe("application/zip");
   });
 });
