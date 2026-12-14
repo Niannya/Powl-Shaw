@@ -158,6 +158,7 @@
 
 .date {
   flex-shrink: 0;
+  max-width: 100%;
   padding-top: 0.2rem;
 
   font: 500 12px/1.65 var(--font-ui);
@@ -216,26 +217,29 @@
 
   /* The portrait and its 12px gap may occupy only the spare sheet margin.
      325px is half the reading measure. Leave at least 1rem clear at the edge. */
-  @container letters (min-width: 0px) {
-    .signed {
-      --outset: clamp(0px, 50cqi - 325px + 1.25rem, 56px);
-      margin-inline-start: calc(-1 * var(--outset));
-      max-width: calc(100% + var(--outset));
-    }
+  .reader:has(.signed) .attribution {
+    --outset: clamp(1.25rem, 50cqi - 325px + 1.25rem, 56px);
+    padding-inline-start: calc(56px - var(--outset));
+  }
 
-    .attribution:has(.signed) .date {
-      margin-inline-start: clamp(0px, 325px + 56px - 50cqi - 1.25rem, 56px);
-    }
+  .signed {
+    margin-inline-start: -56px;
+    max-width: calc(100% + 56px);
   }
 }
 
 @media (max-width: 639px) {
+  .date {
+    max-width: 5.5rem;
+    text-align: right;
+  }
+
   .event > h2 {
     flex-basis: 100%;
   }
 
   .box input[type="search"]::placeholder {
-    font-size: 0.86rem;
+    font-size: clamp(0.78rem, 3.8vw, 0.94rem);
   }
 
   .box :is(select, textarea, input[type="text"], input[type="search"]) {
