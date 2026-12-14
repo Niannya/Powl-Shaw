@@ -74,19 +74,19 @@
   transform: translateY(calc(0.167em - 14px));
 }
 
-/* Two characters occupy the same optical width as two archive figures.
+/* Two characters stay close to the face’s natural square proportions.
    Scale the glyphs only, preserving the row, link and focus outline. */
 .text[data-pair] {
   --ceiling: 32px;
   letter-spacing: -0.02em;
   transform-origin: left center;
-  transform: scaleX(0.9);
+  transform: scaleX(0.975);
 }
 
 [aria-current="page"] .text[data-pair] {
   --ceiling: 72px;
   font-weight: 600;
-  transform: translate(1.5px, -1.5px) scale(0.9, 1.18);
+  transform: translate(1px, -3px) scale(0.975, 1.04);
 }
 
 .text[data-pair="决赛"] {

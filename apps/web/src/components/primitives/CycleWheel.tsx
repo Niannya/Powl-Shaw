@@ -233,10 +233,11 @@ export function CycleWheel({
       <ol ref={listRef} onKeyDown={handleKeyDown} className={styles.slots}>
         {slots.map((slot, slotIdx) => {
           const prevSlot = slotIdx > 0 ? (slots[slotIdx - 1] ?? null) : null;
-          const showSeam =
-            !isCurrent &&
-            prevSlot !== null &&
-            isWrapSeam(prevSlot.itemIndex, slot.itemIndex, items.length);
+          // On a short wheel the first name can occupy the top slot.
+          // Its preceding item is then just outside the visible window.
+          const showSeam = isCurrent
+            ? items.length > 1 && slot.itemIndex === 0
+            : prevSlot !== null && isWrapSeam(prevSlot.itemIndex, slot.itemIndex, items.length);
           const isFocus = slot.item.id === activeId;
           const typoClass = slotTypographyClass(slot.offset === 0 && !isFocus ? 1 : slot.offset);
 
