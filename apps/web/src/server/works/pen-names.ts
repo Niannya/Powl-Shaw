@@ -121,8 +121,8 @@ async function mergePens(tx: Executor, from: string, to: string) {
     args: [from, to],
   });
   await tx.execute({
-    sql: `INSERT OR IGNORE INTO askbox_mutes(author_id,muted_user_id,created_at)
- SELECT ?,muted_user_id,created_at FROM askbox_mutes WHERE author_id=?`,
+    sql: `INSERT OR IGNORE INTO askbox_mutes(author_id,muted_user_id,created_at,owner_user_id)
+ SELECT ?,muted_user_id,created_at,owner_user_id FROM askbox_mutes WHERE author_id=?`,
     args: [to, from],
   });
   const references = [

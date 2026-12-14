@@ -184,7 +184,7 @@ export async function getProfileSettings(client: LibsqlClient, userId: string) {
   const user = (
     await client.execute({
       sql: `SELECT ${OWNER_COLUMNS},profile_bio_markdown,profile_hidden_author_ids_json,
- default_mark_public,askbox_author_id FROM users WHERE id=? AND ${ACTIVE_ACCOUNT}`,
+ default_mark_public,askbox_author_id,askbox_enabled,askbox_anonymous FROM users WHERE id=? AND ${ACTIVE_ACCOUNT}`,
       args: [userId],
     })
   ).rows[0];
@@ -212,8 +212,8 @@ export async function getProfileSettings(client: LibsqlClient, userId: string) {
     })),
     askbox: {
       penSlug: selected ? text(selected, "slug") : null,
-      enabled: selected?.["askbox_enabled"] === 1,
-      allowAnonymous: selected?.["askbox_allow_anonymous"] === 1,
+      enabled: user["askbox_enabled"] === 1,
+      allowAnonymous: user["askbox_anonymous"] === 1,
     },
   };
 }
@@ -253,7 +253,7 @@ export async function updateOwnerAccountProfile(
       await tx.execute({
         sql: `UPDATE users SET profile_nickname=?,profile_signature=?,
  profile_bio_markdown=coalesce(?,profile_bio_markdown),profile_hidden_author_ids_json=coalesce(?,profile_hidden_author_ids_json),
- default_mark_public=coalesce(?,default_mark_public),askbox_author_id=coalesce(?,askbox_author_id),
+ default_mark_public=coalesce(?,default_mark_public),askbox_author_id=coalesce(?,askbox_author_id),askbox_enabled=coalesce(?,askbox_enabled),askbox_anonymous=coalesce(?,askbox_anonymous),
  profile_version=profile_version+1 WHERE id=? AND profile_version=? AND ${ACTIVE_ACCOUNT}
  RETURNING ${OWNER_COLUMNS}`,
         args: [
@@ -263,6 +263,8 @@ export async function updateOwnerAccountProfile(
           hidden ? JSON.stringify(hidden) : null,
           parsed.defaultMarkPublic === undefined ? null : Number(parsed.defaultMarkPublic),
           target ?? null,
+          box ? Number(box.enabled) : null,
+          box ? Number(box.allowAnonymous) : null,
           userId,
           parsed.expectedVersion,
         ],

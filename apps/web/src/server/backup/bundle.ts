@@ -283,6 +283,9 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
   for (const table of dump.tables) {
     if (strippedTables.has(table.name)) continue;
     let rows = table.rows;
+    if (table.name === "askbox_mutes" || table.name === "askbox_items") rows = [];
+    if (table.name === "notifications")
+      rows = rows.filter((row) => row["target_type"] !== "askbox");
     if (table.name === "media_assets") {
       rows = rows.filter((row) => row["owner_type"] !== "private_drawer");
     }

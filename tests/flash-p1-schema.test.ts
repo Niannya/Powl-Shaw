@@ -40,6 +40,7 @@ describe("T-1.1 schema + migrations", () => {
       "0005_admin_rewrite.sql",
       "0006_track_history.sql",
       "0007_remove_review_classification.sql",
+      "0008_askbox.sql",
     ]);
   });
 
@@ -74,6 +75,7 @@ describe("T-1.1 schema + migrations", () => {
         "0005_admin_rewrite.sql",
         "0006_track_history.sql",
         "0007_remove_review_classification.sql",
+        "0008_askbox.sql",
       ]);
       const preserved = await legacy.client.execute(
         "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",

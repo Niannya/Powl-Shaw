@@ -57,6 +57,13 @@
       "when": 1797123600000,
       "tag": "0007_remove_review_classification",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1797127200000,
+      "tag": "0008_askbox",
+      "breakpoints": true
     }
   ]
 }

@@ -113,7 +113,7 @@ export async function narrowWorkDependentsInTransaction(
   const askboxItems = await tx.execute({
     sql: `${AFFECTED_WORKS}
           UPDATE askbox_items SET status = 'answered_held'
-           WHERE status = 'answered_public' AND target_work_id IN (${WORK_IDS})`,
+           WHERE group_ref IS NULL AND status = 'answered_public' AND target_work_id IN (${WORK_IDS})`,
     args: [workIdsJson],
   });
   await appendClockExclusions(tx, actorId, workIds, nowIso);

@@ -8,6 +8,7 @@
 import { toAskboxItemDto, type AskboxItemDto, type AskboxItemRow } from "@powlshaw/contracts";
 
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges";
+import { published, UNMUTED, readable } from "./policy";
 import type { LibsqlClient } from "../db/index.ts";
 
 /** Bind the recipient's author ID three times; use `i` for the askbox_items alias. */
@@ -103,11 +104,11 @@ export async function getAskboxInbox(
             FROM askbox_items i
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
-           WHERE ${VISIBLE_TO_ASKBOX_RECIPIENT}
+           WHERE ${VISIBLE_TO_ASKBOX_RECIPIENT} AND i.group_ref IS NULL AND (i.recipient_user_id IS NULL OR i.recipient_user_id=?) AND ${UNMUTED} AND ${readable(true)}
              AND i.status IN ('pending_private', 'answered_held', 'answered_public')
            ORDER BY i.created_at DESC, i.id DESC
            LIMIT 200`,
-    args: [author.id, author.id, author.id],
+    args: [author.id, author.id, author.id, options.actorId],
   });
   const badges = await loadAskboxBadges(client, result.rows);
   const items: AskboxInboxItem[] = result.rows.map((row) => {
@@ -157,26 +158,43 @@ export async function listAskboxPublicItems(
   },
 ): Promise<readonly AskboxPublicItem[]> {
   const author = await loadAuthor(client, options.authorSlug);
-  if (author === null || author.askbox_enabled !== 1) return [];
+  if (author === null) return [];
+  return publicItems(
+    client,
+    options.audience,
+    "(i.recipient_user_id=? OR (i.group_ref IS NULL AND i.recipient_user_id IS NULL AND (" +
+      VISIBLE_TO_ASKBOX_RECIPIENT +
+      ")))",
+    [author.claimed_by_user_id, author.id, author.id, author.id],
+    options.limit ?? 50,
+  );
+}
+export async function listEventAskboxPublicItems(
+  client: LibsqlClient,
+  eventSlug: string,
+  audience: "guest" | "member",
+): Promise<readonly AskboxPublicItem[]> {
+  return publicItems(
+    client,
+    audience,
+    "i.target_event_id=(SELECT id FROM events WHERE slug=?)",
+    [eventSlug],
+    50,
+  );
+}
+
+async function publicItems(
+  client: LibsqlClient,
+  audience: "guest" | "member",
+  filter: string,
+  args: (string | null)[],
+  limit: number,
+) {
   const result = await client.execute({
-    sql: `SELECT i.*, w.visibility AS work_visibility
-             FROM askbox_items i LEFT JOIN works w ON w.id = i.target_work_id
-            WHERE ${VISIBLE_TO_ASKBOX_RECIPIENT}
-              AND i.status = 'answered_public' AND i.answer_html IS NOT NULL
-              AND (i.target_work_id IS NULL OR (
-                w.visibility IN ('published', ?)
-                AND NOT EXISTS (SELECT 1 FROM work_authors wa
-                                 WHERE wa.work_id = w.id AND wa.is_revealed <> 1)
-              ))
-            ORDER BY COALESCE(i.answered_at, i.created_at) DESC, i.id DESC
-            LIMIT ?`,
-    args: [
-      author.id,
-      author.id,
-      author.id,
-      options.audience === "member" ? "members_only" : "published",
-      options.limit ?? 50,
-    ],
+    sql: `SELECT i.*, w.visibility AS work_visibility FROM askbox_items i LEFT JOIN works w ON w.id = i.target_work_id
+   WHERE ${filter} AND ${published(audience === "member")}
+   ORDER BY COALESCE(i.answered_at,i.created_at) DESC,i.id DESC LIMIT ?`,
+    args: [...args, limit],
   });
   const badges = await loadAskboxBadges(client, result.rows);
   const items: AskboxPublicItem[] = [];
@@ -186,10 +204,10 @@ export async function listAskboxPublicItems(
     if (record.target_work_id !== null) {
       const visibility = s(row["work_visibility"]);
       if (visibility !== "published" && visibility !== "members_only") continue;
-      if (options.audience === "guest" && visibility !== "published") continue;
+      if (audience === "guest" && visibility !== "published") continue;
       work = { visibility: visibility as "published" | "members_only", isRevealed: true };
     }
-    const dto = toAskboxItemDto(record, work, options.audience);
+    const dto = toAskboxItemDto(record, work, audience);
     if (dto === null) continue;
     const badge = badges.get(record.id);
     items.push({

@@ -1,3 +1,4 @@
+import { pendingCount } from "../askbox/policy";
 /**
  * P5.4 — 03 §3.3 private drawer. Every caller must use private, no-store HTTP
  * headers; this projection intentionally never includes user IDs or ownership
@@ -75,20 +76,7 @@ export async function loadPrivateDrawer(
            LIMIT 50`,
       args: [actorId],
     }),
-    client.execute({
-      // askbox/queries.ts has no exported pending counter; count directly with
-      // the same author-ownership and mute guarantees as its owner inbox.
-      sql: `SELECT COUNT(*) AS total
-            FROM askbox_items i
-            JOIN authors a ON a.id = i.target_author_id
-           WHERE a.claimed_by_user_id = ? AND i.status = 'pending_private'
-             AND NOT EXISTS (
-               SELECT 1 FROM askbox_mutes mute
-                WHERE mute.author_id = i.target_author_id
-                  AND mute.muted_user_id = i.sender_user_id
-             )`,
-      args: [actorId],
-    }),
+    pendingCount(client, actorId),
   ]);
 
   return {
@@ -119,6 +107,6 @@ export async function loadPrivateDrawer(
           typeof row["book_slug"] === "string" ? numberValue(row["chapter_index"]) : null,
       };
     }),
-    pendingAskboxCount: numberValue(askboxCount.rows[0]?.["total"]),
+    pendingAskboxCount: askboxCount,
   };
 }

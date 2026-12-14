@@ -1,3 +1,4 @@
+import { published, notificationAccess } from "../askbox/policy";
 /**
  * P5.4 — private, bearer-authenticated inbox RSS. The XML itself contains no
  * account IDs, and withdrawn/member-only/held targets are filtered in SQL before
@@ -115,17 +116,7 @@ export async function renderInboxRss(client: Reader, token: string): Promise<str
                     ))
                   )
               ))
-              OR (n.target_type = 'askbox' AND EXISTS (
-                SELECT 1 FROM askbox_items i
-               WHERE i.id = n.target_id AND i.status = 'answered_public'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM askbox_mutes mute
-                    WHERE mute.author_id = i.target_author_id AND mute.muted_user_id = i.sender_user_id
-                 )
-                 AND (i.target_work_id IS NULL OR EXISTS (
-                   SELECT 1 FROM works w WHERE w.id = i.target_work_id AND w.visibility = 'published'
-                 ))
-             ))
+              OR (n.target_type='askbox' AND ${notificationAccess()} AND EXISTS (SELECT 1 FROM askbox_items i WHERE i.id=n.target_id AND ${published(false)}))
              OR (n.target_type = 'comment' AND EXISTS (
                 SELECT 1 FROM comments c JOIN works w ON w.id = c.work_id
                  WHERE c.id = n.target_id AND c.deleted_at IS NULL AND w.visibility = 'published'

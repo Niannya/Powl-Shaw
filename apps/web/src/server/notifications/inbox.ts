@@ -1,3 +1,4 @@
+import { notificationAccess } from "../askbox/policy";
 /**
  * P5.4 — 03 §3.3/§4 R4 private inbox and per-author RSS token management.
  *
@@ -31,8 +32,8 @@ function numberValue(value: unknown): number {
 
 export async function loadInboxSummary(client: Reader, actorId: string): Promise<InboxSummaryDto> {
   const result = await client.execute({
-    sql: `SELECT COUNT(*) AS total FROM notifications
-           WHERE recipient_user_id = ? AND read_at IS NULL`,
+    sql: `SELECT COUNT(*) AS total FROM notifications n
+           WHERE ${notificationAccess()} AND recipient_user_id = ? AND read_at IS NULL`,
     args: [actorId],
   });
   return { unreadCount: numberValue(result.rows[0]?.["total"]) };
@@ -71,7 +72,7 @@ export async function loadInboxPage(
                    n.created_at, n.read_at, a.slug AS author_slug, a.display_name AS author_display_name
             FROM notifications n
             LEFT JOIN authors a ON a.id = n.recipient_author_id
-           WHERE n.recipient_user_id = ?
+           WHERE n.recipient_user_id = ? AND ${notificationAccess()}
              AND (? = 'all' OR n.read_at IS NULL)
              AND (? IS NULL OR n.recipient_author_id = ?)
            ORDER BY n.created_at DESC, n.id DESC

@@ -103,6 +103,15 @@ export const askboxItems = sqliteTable(
   "askbox_items",
   {
     id: text("id").primaryKey(),
+    recipientUserId: text("recipient_user_id").references(() => users.id, { onDelete: "restrict" }),
+    groupRef: text("group_ref"),
+    sendKey: text("send_key"),
+    answerByline: text("answer_byline"),
+    allowPublic: integer("allow_public").notNull().default(1),
+    isListed: integer("is_listed").notNull().default(0),
+    archivedAt: text("archived_at"),
+    requestVersion: integer("request_version"),
+    editedAt: text("edited_at"),
     scopeType: text("scope_type", { enum: ["event_talk", "author_room"] }).notNull(),
     targetEventId: text("target_event_id").references(() => events.id, { onDelete: "set null" }),
     targetAuthorId: text("target_author_id").references(() => authors.id, { onDelete: "set null" }),
@@ -119,7 +128,15 @@ export const askboxItems = sqliteTable(
     answeredById: text("answered_by_id").references(() => users.id, { onDelete: "set null" }),
     version: integer("version").notNull().default(1),
     status: text("status", {
-      enum: ["pending_private", "answered_held", "answered_public", "archived_hidden", "reported"],
+      enum: [
+        "pending_private",
+        "answered_private",
+        "withdrawn",
+        "answered_held",
+        "answered_public",
+        "archived_hidden",
+        "reported",
+      ],
     })
       .notNull()
       .default("pending_private"),
@@ -127,6 +144,11 @@ export const askboxItems = sqliteTable(
     createdAt: text("created_at").notNull(),
   },
   (t) => [
+    uniqueIndex("uniq_askbox_send").on(t.senderUserId, t.sendKey),
+    uniqueIndex("uniq_askbox_delivery").on(t.groupRef, t.recipientUserId),
+    index("idx_askbox_inbox").on(t.recipientUserId, t.status, t.createdAt),
+    index("idx_askbox_sent").on(t.senderUserId, t.createdAt),
+    index("idx_askbox_public").on(t.isListed, t.status, t.answeredAt),
     index("idx_askbox_author_status").on(t.targetAuthorId, t.status),
     index("idx_askbox_event_status").on(t.targetEventId, t.status),
     index("idx_askbox_work_status").on(t.targetWorkId, t.status),
@@ -155,13 +177,18 @@ export const reviewSeconds = sqliteTable(
 export const askboxMutes = sqliteTable(
   "askbox_mutes",
   {
-    authorId: text("author_id")
-      .notNull()
-      .references(() => authors.id, { onDelete: "cascade" }),
+    ownerUserId: text("owner_user_id").references(() => users.id, { onDelete: "cascade" }),
+    authorId: text("author_id").references(() => authors.id, { onDelete: "cascade" }),
     mutedUserId: text("muted_user_id")
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     createdAt: text("created_at").notNull(),
   },
-  (t) => [primaryKey({ columns: [t.authorId, t.mutedUserId] })],
+  (t) => [
+    primaryKey({ columns: [t.authorId, t.mutedUserId] }),
+    uniqueIndex("uniq_askbox_account_mute")
+      .on(t.ownerUserId, t.mutedUserId)
+      .where(sql`${t.authorId} IS NULL`),
+    index("idx_askbox_mute_owner").on(t.ownerUserId, t.mutedUserId),
+  ],
 );

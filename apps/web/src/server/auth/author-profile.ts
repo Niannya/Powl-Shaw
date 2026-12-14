@@ -1,3 +1,4 @@
+import { published } from "../askbox/policy";
 /**
  * 03 §3.2 / §6 — pure stateless author-profile query and private ownership check.
  *
@@ -432,7 +433,7 @@ export async function loadAuthorProfile(
 ): Promise<AccountHome | null> {
   const result = await client.execute({
     sql: `SELECT id,public_profile_slug,profile_nickname,profile_signature,profile_avatar_key,
- profile_bio_markdown,profile_hidden_author_ids_json,profile_hidden_work_ids_json,askbox_author_id
+ profile_bio_markdown,profile_hidden_author_ids_json,profile_hidden_work_ids_json,askbox_author_id,askbox_enabled,askbox_anonymous
  FROM users WHERE (public_profile_slug=? OR id=(SELECT claimed_by_user_id FROM authors WHERE slug=?) OR EXISTS(SELECT 1 FROM json_each(profile_merged_slugs_json) WHERE value=?))
  AND status='active' AND is_active=1 AND public_profile_slug IS NOT NULL ORDER BY public_profile_slug=? DESC LIMIT 1`,
     args: [slug, slug, slug, slug],
@@ -481,7 +482,6 @@ export async function loadAuthorProfile(
     args: [ownerId],
   });
   const pens = penRows.rows.map(toAuthorRow);
-  const selected = pens.find((a) => a.id === user["askbox_author_id"]) ?? pens[0];
   const visible = pens.filter((a) => hiddenPens && !hiddenPens.has(a.id));
   const relatedAuthors = visible.map((p) => ({ slug: p.slug, displayName: p.display_name }));
   const scopeAuthorIds = pens.map((a) => a.id);
@@ -663,7 +663,7 @@ export async function loadAuthorProfile(
     };
   });
 
-  const askboxRecipientSql = `(
+  const askboxRecipientSql = `(i.recipient_user_id=? OR (i.group_ref IS NULL AND i.recipient_user_id IS NULL AND (
     i.target_author_id IN (${authorIdSql}) OR (
       i.scope_type = 'event_talk' AND i.target_author_id IS NULL AND EXISTS (
         SELECT 1 FROM work_authors wa
@@ -673,8 +673,8 @@ export async function loadAuthorProfile(
   ) AND NOT EXISTS (
     SELECT 1 FROM askbox_mutes m
      WHERE m.author_id IN (${authorIdSql}) AND m.muted_user_id = i.sender_user_id
-  )`;
-  const askboxArgs = [...scopeAuthorIds, ...scopeAuthorIds, ...scopeAuthorIds];
+  )))`;
+  const askboxArgs = [ownerId, ...scopeAuthorIds, ...scopeAuthorIds, ...scopeAuthorIds];
   const askboxRows = await client.execute({
     sql: `SELECT i.*,
                  w.id AS work_id,
@@ -683,8 +683,7 @@ export async function loadAuthorProfile(
             FROM askbox_items i
             LEFT JOIN works w ON w.id = i.target_work_id
            WHERE ${askboxRecipientSql}
-             AND (i.scope_type<>'event_talk' OR EXISTS(SELECT 1 FROM events e WHERE e.id=i.target_event_id AND e.taken_down_at IS NULL))
-             AND i.status = 'answered_public'
+             AND ${published(false)}
            ORDER BY COALESCE(i.answered_at, i.created_at) DESC, i.id DESC`,
     args: askboxArgs,
   });
@@ -753,8 +752,8 @@ export async function loadAuthorProfile(
       avatarUrl: publicAvatarUrl(accountSlug, readString(user, "profile_avatar_key")),
       bioMarkdown: readString(user, "profile_bio_markdown"),
       allowRobotsIndex: false,
-      askboxEnabled: selected?.askbox_enabled === 1,
-      askboxAllowAnonymous: selected?.askbox_enabled === 1 && selected.askbox_allow_anonymous === 1,
+      askboxEnabled: user["askbox_enabled"] === 1,
+      askboxAllowAnonymous: user["askbox_enabled"] === 1 && user["askbox_anonymous"] === 1,
     },
     signature: readString(user, "profile_signature"),
     folios,

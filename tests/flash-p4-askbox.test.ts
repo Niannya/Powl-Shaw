@@ -199,7 +199,7 @@ describe("submitAskboxQuestion", () => {
     if (!empty.ok) expect(empty.code).toBe("invalid_input");
   });
 
-  it("enforces the global hourly limit", async () => {
+  it("accepts additional questions after ten in an hour", async () => {
     const f = await setup();
     for (let i = 0; i < 10; i += 1) {
       await seedAskboxRow(f.db, {
@@ -210,14 +210,10 @@ describe("submitAskboxQuestion", () => {
       });
     }
     const result = await submitAskboxQuestion(f.db, f.asker, input(), NOW);
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe("rate_limited");
-      expect(result.status).toBe(429);
-    }
+    expect(result.ok).toBe(true);
   });
 
-  it("enforces the per-target daily limit", async () => {
+  it("accepts additional letters to the same target", async () => {
     const f = await setup();
     const otherAsker = await seedUser(f.db, { username: "asker2-p4" });
     for (let i = 0; i < 3; i += 1) {
@@ -229,8 +225,7 @@ describe("submitAskboxQuestion", () => {
       });
     }
     const result = await submitAskboxQuestion(f.db, otherAsker, input(), NOW);
-    expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.code).toBe("rate_limited");
+    expect(result.ok).toBe(true);
   });
 
   it("shadowbans silently: same success response, absent from every read path", async () => {

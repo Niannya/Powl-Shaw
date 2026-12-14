@@ -21,14 +21,10 @@ import type { LibsqlClient } from "../db/index.ts";
 import { realJudgeExistsSql } from "../events/judge-visibility.ts";
 import { renderReviewBodyHtml } from "../reviews/write.ts";
 
-export const ASKBOX_GLOBAL_HOURLY_LIMIT = 10;
-export const ASKBOX_TARGET_DAILY_LIMIT = 3;
-
 export type AskboxWriteErrorCode =
   | "invalid_input"
   | "forbidden"
   | "not_found"
-  | "rate_limited"
   | "version_conflict"
   | "anonymous_not_allowed"
   | "askbox_disabled";
@@ -214,33 +210,6 @@ export async function submitAskboxQuestion(
     const target = await resolveTarget(tx, input);
     if (!target.ok) return target;
 
-    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
-    const global = await tx.execute({
-      sql: "SELECT COUNT(*) AS n FROM askbox_items WHERE sender_user_id = ? AND created_at >= ?",
-      args: [actorId, hourAgo],
-    });
-    if (n(global.rows[0]?.["n"]) >= ASKBOX_GLOBAL_HOURLY_LIMIT) {
-      return failure("rate_limited", 429, { retryAfterSeconds: 3600 });
-    }
-    const dayAgo = new Date(now.getTime() - 86_400_000).toISOString();
-    const targetColumn =
-      target.targetAuthorId !== null
-        ? "target_author_id"
-        : target.targetWorkId !== null
-          ? "target_work_id"
-          : "target_event_id";
-    const targetValue = target.targetAuthorId ?? target.targetWorkId ?? target.targetEventId ?? "";
-    const perTarget = await tx.execute({
-      sql: `SELECT COUNT(*) AS n FROM askbox_items
-             WHERE sender_user_id = ? AND ${targetColumn} = ? AND created_at >= ?`,
-      args: [actorId, targetValue, dayAgo],
-    });
-    if (n(perTarget.rows[0]?.["n"]) >= ASKBOX_TARGET_DAILY_LIMIT) {
-      return failure("rate_limited", 429, { retryAfterSeconds: 86_400 });
-    }
-
-    // Persist the same status and rate-limit history regardless of recipient mutes.
-    // Each recipient's read path applies current mutes, so unmuting restores rows.
     const itemRef = randomUUID();
     await tx.execute({
       sql: `INSERT INTO askbox_items
@@ -302,7 +271,7 @@ async function loadAnswerTarget(
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
             LEFT JOIN authors a ON a.id = i.target_author_id
-           WHERE i.id = ? AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
+           WHERE i.id = ? AND i.group_ref IS NULL AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
     args: [itemRef],
   });
   const row = result.rows[0];
