@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import Form from "next/form";
+import { ADMIN_DESK_COPY as admin } from "@/config/site-copy";
 import { FORM_COPY } from "@/config/form-copy";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
@@ -23,10 +26,9 @@ import { DeskAdminShell } from "./DeskAdminShell";
 import { GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
 import { formatSiteCopy, P2_UI_COPY, DESK_RENEWAL_COPY as copy } from "@/config/site-copy";
 import type {
-  AdminClaimRecord,
+  AdminPageInfo,
   AdminConsoleData,
   AdminUserRecord,
-  AdminWorkRecord,
 } from "@/app/(editorial)/desk/_data";
 
 type AdminTabKey = "invites" | "claims" | "users" | "takedown";
@@ -122,6 +124,41 @@ async function readErrorDetails(
   }
 }
 
+// §2.1, §3.6. Show the result count before paging and keep navigation secondary to search.
+// Use the desk's UI type, ink tokens and 44px touch targets.
+function PageLinks({ tab, info }: { tab: "claims" | "takedown"; info: AdminPageInfo }) {
+  if (info.pages < 2) return null;
+  function href(page: number) {
+    const params = new URLSearchParams({ tab, page: String(page) });
+    if (info.query) params.set("q", info.query);
+    return "/desk/admin?" + params.toString();
+  }
+  const navClass =
+    "inline-flex min-h-11 items-center justify-center px-2 text-[var(--ink-primary)] underline underline-offset-4";
+  return (
+    <nav
+      aria-label={admin.paging}
+      className="flex flex-wrap items-center justify-between gap-2 border-y border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[0.82rem] font-medium text-[var(--ink-secondary)]"
+    >
+      {info.page > 1 ? (
+        <Link prefetch={false} className={navClass} href={href(info.page - 1)}>
+          {admin.previous}
+        </Link>
+      ) : (
+        <span aria-hidden="true" />
+      )}
+      <span className="tabular-nums">{admin.page(info.page, info.pages)}</span>
+      {info.page < info.pages ? (
+        <Link prefetch={false} className={navClass} href={href(info.page + 1)}>
+          {admin.next}
+        </Link>
+      ) : (
+        <span aria-hidden="true" />
+      )}
+    </nav>
+  );
+}
+
 export interface AdminConsoleClientProps {
   readonly initialData: AdminConsoleData;
 }
@@ -130,9 +167,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
   const catalog = useSiteCopy();
 
   const router = useRouter();
-  const [activeTab, setActiveTab] = useState<AdminTabKey>(
-    initialData.members ? "invites" : "takedown",
-  );
+  const [activeTab, setActiveTab] = useState<AdminTabKey>(initialData.tab);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -149,7 +184,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
   } | null>(null);
 
   // Tab 2: Claims
-  const [claims, setClaims] = useState<readonly AdminClaimRecord[]>(initialData.claims);
+  const {
+    claims: sortedClaims,
+    pendingClaims: pendingClaimsCount,
+    claimPage,
+    workPage,
+    works: filteredWorks,
+  } = initialData;
   const [busyClaimId, setBusyClaimId] = useState<string | null>(null);
 
   // Tab 3: Users & Reset Codes
@@ -174,43 +215,15 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
   } | null>(null);
 
   // Tab 4: Work Takedown
-  const [works, setWorks] = useState<readonly AdminWorkRecord[]>(initialData.works);
   const [userQuery, setUserQuery] = useState("");
-  const [workQuery, setWorkQuery] = useState("");
   const [takedownSlug, setTakedownSlug] = useState("");
   const [takedownSubmitting, setTakedownSubmitting] = useState(false);
-
-  const sortedClaims = useMemo(() => {
-    const pending: AdminClaimRecord[] = [];
-    const processed: AdminClaimRecord[] = [];
-    for (const claim of claims) {
-      if (claim.status === "pending") {
-        pending.push(claim);
-      } else {
-        processed.push(claim);
-      }
-    }
-    return [...pending, ...processed];
-  }, [claims]);
-
-  const pendingClaimsCount = useMemo(
-    () => claims.filter((item) => item.status === "pending").length,
-    [claims],
-  );
 
   const filteredUsers = useMemo(() => {
     const query = userQuery.trim().toLowerCase();
     if (!query) return users;
     return users.filter((user) => user.username.toLowerCase().includes(query));
   }, [users, userQuery]);
-
-  const filteredWorks = useMemo(() => {
-    const query = workQuery.trim().toLowerCase();
-    if (!query) return works;
-    return works.filter(
-      (work) => work.title.toLowerCase().includes(query) || work.slug.toLowerCase().includes(query),
-    );
-  }, [works, workQuery]);
 
   const handleCopyText = async (text: string, key: string) => {
     try {
@@ -322,15 +335,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         affectedUserIds: string[];
         cacheTags: string[];
       };
-
-      setClaims((prev) =>
-        prev.map((item) => {
-          if (item.id === claimId) {
-            return { ...item, status: action === "approve" ? "approved" : "rejected" };
-          }
-          return item;
-        }),
-      );
 
       setFeedback({
         variant: "success",
@@ -508,12 +512,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         workSlug: string;
       };
 
-      setWorks((prev) =>
-        prev.map((item) =>
-          item.slug === data.workSlug ? { ...item, visibility: "members_only" } : item,
-        ),
-      );
-      setTakedownSlug(data.workSlug);
+      setTakedownSlug("");
       setFeedback({
         variant: "success",
         message: `作品已下架（${data.workSlug}）。`,
@@ -537,11 +536,11 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
-      <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-6 sm:p-8">
+      <section className="min-w-0 space-y-5">
         <div
           role="tablist"
           aria-label={catalog.desk.admin.title}
-          className="mb-6 flex flex-wrap gap-1 border-b border-[var(--border-hair)]"
+          className="grid grid-cols-2 border-b border-[var(--border-hair)] sm:flex sm:flex-wrap sm:gap-x-3 [&>button]:justify-center [&>button]:whitespace-nowrap [&>button]:px-1 sm:[&>button]:px-2.5"
         >
           {initialData.members && (
             <>
@@ -571,7 +570,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
           {initialData.moderation && (
             <IndexTab
               active={activeTab === "takedown"}
-              count={works.length}
+              count={workPage.total}
               onClick={() => handleSwitchTab("takedown")}
             >
               {"作品下架管理"}
@@ -729,6 +728,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             <SectionRule eyebrow={catalog.desk.admin.claimsApprovalHeading} spacingTop="none" />
 
             <div className="mt-5">
+              <PageLinks tab="claims" info={claimPage} />
               {sortedClaims.length === 0 ? (
                 <EmptyState message="当前没有待处理的作品认领申请。" />
               ) : (
@@ -846,6 +846,11 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         {activeTab === "users" ? (
           <div role="tabpanel" aria-label={copy.title}>
             <SectionRule eyebrow={catalog.desk.admin.usersHeading} spacingTop="none" />
+            {initialData.actor.role === "admin" && (
+              <p className="mt-3 font-[family-name:var(--font-ui)] text-sm text-[var(--ink-secondary)]">
+                {admin.grantHint}
+              </p>
+            )}
 
             {issuedResetCode ? (
               <div className="mt-5 border border-[var(--border-control)] bg-[var(--bg-whisper)] p-4">
@@ -922,10 +927,10 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                           </span>
                         </div>
 
-                        <div className="mt-3 grid grid-cols-1 gap-4 sm:grid-cols-[minmax(8rem,1fr)_minmax(9rem,1fr)_auto] sm:items-end">
+                        <div className="mt-3 grid grid-cols-1 gap-x-5 gap-y-2 sm:grid-cols-2 sm:items-end">
                           {initialData.actor.role === "admin" && user.role !== "admin" && (
                             <fieldset
-                              className="flex flex-wrap gap-x-4 sm:col-span-full"
+                              className="flex min-w-0 flex-wrap gap-x-4 border-y border-[var(--border-hair)] sm:col-span-full"
                               disabled={busyUserId !== null}
                             >
                               <legend className="sr-only">
@@ -1031,20 +1036,35 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
         {activeTab === "takedown" ? (
           <div role="tabpanel" aria-label={"作品下架管理"}>
-            <SectionRule eyebrow="作品下架管理" spacingTop="none" />
-
             <StatusNotice variant="info" className="mt-5">
               {catalog.desk.admin.workTakedownConfirmNotice}
             </StatusNotice>
 
-            <div className="mt-5 max-w-[320px]">
+            <Form
+              role="search"
+              action="/desk/admin"
+              className="mt-5 flex flex-wrap items-end gap-3"
+            >
+              <input type="hidden" name="tab" value="takedown" />
               <HairlineInput
-                label="搜索作品"
-                placeholder="按作品标题或 slug 筛选"
-                value={workQuery}
-                onChange={(e) => setWorkQuery(e.target.value)}
+                type="search"
+                name="q"
+                maxLength={200}
+                label={admin.searchWorks}
+                placeholder={admin.workHint}
+                defaultValue={workPage.query}
+                containerClassName="min-w-0 basis-full sm:basis-0 sm:flex-1"
               />
-            </div>
+              <PaperButton type="submit">{admin.search}</PaperButton>
+              {workPage.query && (
+                <Link
+                  href="/desk/admin?tab=takedown"
+                  className="inline-flex min-h-11 items-center px-2 font-[family-name:var(--font-ui)] text-sm text-[var(--ink-primary)] underline underline-offset-4"
+                >
+                  {admin.allWorks}
+                </Link>
+              )}
+            </Form>
 
             <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end">
               <HairlineInput
@@ -1077,11 +1097,17 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
               />
             </div>
 
-            <SectionRule eyebrow="可下架作品" />
+            <p
+              role="status"
+              className="mt-6 mb-2 break-words font-[family-name:var(--font-ui)] text-sm font-medium text-[var(--ink-secondary)]"
+            >
+              {admin.resultSummary(workPage.matched, workPage.query)}
+            </p>
+            <PageLinks tab="takedown" info={workPage} />
 
             <div className="mt-4">
               {filteredWorks.length === 0 ? (
-                <EmptyState message={catalog.empty.worksEmpty} />
+                <EmptyState message={workPage.query ? admin.noResults : catalog.empty.worksEmpty} />
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {filteredWorks.map((work) => {
@@ -1095,6 +1121,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                       <li key={work.slug}>
                         <button
                           type="button"
+                          aria-pressed={isSelected}
                           onClick={() => {
                             setTakedownSlug(work.slug);
                             setFeedback(null);
@@ -1105,7 +1132,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                               : "bg-transparent hover:bg-[var(--bg-whisper)]"
                           }`}
                         >
-                          <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 [overflow-wrap:anywhere]">
                             <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
                               {work.title}
                             </span>
@@ -1128,6 +1155,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 </ul>
               )}
             </div>
+            <PageLinks tab="takedown" info={workPage} />
           </div>
         ) : null}
       </section>

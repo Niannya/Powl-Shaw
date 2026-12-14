@@ -23,8 +23,6 @@ export const collectionCopy = {
   missing: "没有匹配的作品，请换个关键词。",
   needTitle: "请填写标题，不能全为空格。",
   needWorks: "请先收录至少一篇作品。",
-  limit: "已达到每单收录上限。",
-  editExpired: "已超过 30 分钟的编辑时限。",
   fail: "保存失败，请检查作品是否仍可收录后重试。",
   retry: "发布过于频繁，请稍后再试。",
   network: "网络连接异常，已保留当前内容，请重试。",

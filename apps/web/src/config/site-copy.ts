@@ -113,7 +113,7 @@ export const SITE_COPY = {
       accountMenuProfile: "个人主页",
       accountMenuUpload: "上传作品",
       accountMenuDrawer: "私密抽屉",
-      accountMenuManage: "账号与笔名管理",
+      accountMenuManage: "账号管理",
     },
     nav: {
       brandHomeAriaLabel: "返回破晓首页",
@@ -1660,6 +1660,13 @@ export const P4_UI_COPY = Object.freeze({
     advancementColStatus: "人工确认结果",
     advancementColLabel: "公开结果注记（可选）",
     advancementColAction: "保存确认",
+    advancementHelp: "入围结果由编务逐篇确认，系统不根据票数自动判定。",
+    actions: "稿件操作",
+    shortCommentary: "编辑评议",
+    shortWithdraw: "撤回投稿",
+    shortEditor: "编辑正文",
+    votes: "评委票",
+    votesHint: "通过 / 未通过 / 弃权",
     advancementStatusNone: "未标记",
     advancementStatusPassed: "通过晋级",
     advancementStatusFinalist: "决赛入围",
@@ -2303,3 +2310,23 @@ export const INACTIVE_COPY_KEYS: ReadonlySet<CopyOverrideKey> = new Set<CopyOver
   "errors.blindWorkPublicQuoteBlocked",
   "errors.readingBookPublicQuoteBlocked",
 ]);
+
+export const ADMIN_DESK_COPY = {
+  epigraphs: "门廊短句",
+  audio: "背景音轨",
+  search: "搜索",
+  allWorks: "全部作品",
+  searchWorks: "搜索作品",
+  workHint: "输入完整或部分标题、作品路径",
+  noResults: "没有匹配的作品，请换个关键词或查看全部作品。",
+  resultSummary: (matches: number, query: string) =>
+    query ? "“" + query + "”匹配 " + matches + " 篇" : "共 " + matches + " 篇可管理作品",
+  page: (page: number, pages: number) => "第 " + page + " / " + pages + " 页",
+  previous: "上一页",
+  next: "下一页",
+  paging: "翻页",
+  copied: "已自定义",
+  editing: "未保存",
+  filterByGroup: "按栏目筛选",
+  grantHint: "勾选或取消权限后立即生效。账号状态与预审设置需单独保存。",
+} as const;

@@ -1,7 +1,6 @@
 import { notFound } from "next/navigation";
 import { getDatabase } from "@/server/db";
 import { collectionDraft, collectionOptions } from "@/server/salon/collections";
-import { SALON_REFERENCE_MAX } from "@/server/salon";
 import { requireDeskActor } from "../desk/_data";
 import { CollectionEditor } from "@/components/salon/CollectionEditor";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
@@ -44,7 +43,6 @@ export async function CollectionPage({
         personal={personal}
         options={options}
         draft={draft}
-        limit={SALON_REFERENCE_MAX}
       />
     </div>
   );

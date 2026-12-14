@@ -53,11 +53,11 @@ interface NavEntry {
   readonly group: "personal" | "editorial" | "club";
 }
 
-function deskNavItems(desk: SiteCopyCatalog["desk"]): readonly NavEntry[] {
+function deskNavItems(desk: SiteCopyCatalog["desk"], accountLabel: string): readonly NavEntry[] {
   return [
     {
       id: "overview",
-      label: "账号与笔名",
+      label: accountLabel,
       href: "/desk",
       icon: "user-check",
       group: "personal",
@@ -159,8 +159,11 @@ const ROLE_LABEL: Record<"member" | "curator" | "admin", string> = {
  * Unified Operate-Mode Management Shell (Hybrid A + B):
  * - Persistent desktop left sidebar (204px) so sibling management modules NEVER disappear
  * - Restrained breathing hairlines (`--border-hair`) + subtle surface differentiation (`--surface-admin-sidebar` vs `--bg-sheet`)
- * - Collapses cleanly to a horizontal scrollable pill strip on `< 1024px`
+ * - Related management links come first on smaller screens.
  */
+export const managementTabs =
+  "mb-5 flex flex-wrap gap-x-3 border-b border-[var(--border-hair)] [&>button]:px-1 [&>button]:whitespace-nowrap sm:[&>button]:px-2.5";
+
 export function DeskAdminShell({
   activeSection,
   role,
@@ -171,16 +174,22 @@ export function DeskAdminShell({
   headerActions,
   children,
 }: Readonly<DeskAdminShellProps>) {
+  const catalog = useSiteCopy();
   const grants = useContext(GrantsContext);
-  const visibleItems = deskNavItems(useSiteCopy().desk).filter(({ id, group }) => {
-    if (group === "personal" || role === "admin") return true;
-    if (id === "admin") return grants.includes("members") || grants.includes("moderation");
-    return grants.includes(id === "curator" ? "events" : id === "reading" ? "reading" : "content");
-  });
+  const visibleItems = deskNavItems(catalog.desk, catalog.chrome.topbar.accountMenuManage).filter(
+    ({ id, group }) => {
+      if (group === "personal" || role === "admin") return true;
+      if (id === "admin") return grants.includes("members") || grants.includes("moderation");
+      return grants.includes(
+        id === "curator" ? "events" : id === "reading" ? "reading" : "content",
+      );
+    },
+  );
 
   const personalItems = visibleItems.filter((item) => item.group === "personal");
   const manageItems = visibleItems.filter((item) => item.group !== "personal");
 
+  const inManagement = manageItems.some((item) => item.id === activeSection);
   const defaultBreadcrumbs: readonly BreadcrumbItem[] = breadcrumbs ?? [
     { label: "首页", href: "/home" },
     { label: "工作台", href: "/desk" },
@@ -204,12 +213,12 @@ export function DeskAdminShell({
         }
       />
 
-      {/* Mobile / Tablet Compact Horizontal Navigation (`< 1024px`) */}
+      {/* Put related destinations first; keep all links reachable without horizontal scrolling. */}
       <nav
         aria-label="后台导航"
         className="mb-4 flex flex-wrap gap-x-3 border-b border-[var(--border-hair)] lg:hidden"
       >
-        {visibleItems.map((item) => {
+        {(inManagement ? [...manageItems, ...personalItems] : visibleItems).map((item) => {
           const active = item.id === activeSection;
           return (
             <Link
@@ -233,7 +242,7 @@ export function DeskAdminShell({
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[204px_minmax(0,1fr)]">
         <aside
           aria-label="后台导航栏"
-          className="sticky top-[calc(var(--header-main-h)+1.25rem)] hidden border border-[var(--border-hair)] bg-[var(--surface-admin-sidebar)] p-3 lg:block"
+          className="sticky top-[calc(var(--header-main-h)+1.25rem)] hidden max-h-[calc(100dvh-var(--header-main-h)-2.5rem)] overflow-y-auto border border-[var(--border-hair)] bg-[var(--surface-admin-sidebar)] p-3 lg:block"
         >
           <div className="mb-2 px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
             个人工作台

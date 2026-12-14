@@ -40,6 +40,8 @@ export interface CuratorEventRecord {
   readonly category: EventCategory;
   readonly editionNumber: number | null;
   readonly roundCode: string | null;
+  readonly editionActive: boolean;
+  readonly sortOrder: number;
   readonly status: EventStatus;
   readonly version: number;
   readonly parentEventSlug: string | null;
@@ -192,6 +194,8 @@ async function hydrateCuratorEventRow(
       row["edition_number"] === null || row["edition_number"] === undefined
         ? null
         : Number(row["edition_number"]),
+    sortOrder: Number(row["sort_order"] ?? 0),
+    editionActive: Number(row["edition_active"]) === 1,
     roundCode: typeof row["round_code"] === "string" ? row["round_code"] : null,
     status: String(row["status"] ?? "prep") as EventStatus,
     version: Number(row["version"] ?? 1),
@@ -259,7 +263,7 @@ export async function loadCuratorDashboardData(actor: SessionActor): Promise<Cur
 
     const [eventsRes, tracksRes] = await Promise.all([
       client.execute({
-        sql: `SELECT e.*,
+        sql: `SELECT e.*, EXISTS(SELECT 1 FROM events other WHERE other.category='powlshaw_main' AND other.edition_number=e.edition_number AND other.taken_down_at IS NULL AND other.status<>'archived') AS edition_active,
                      (SELECT COUNT(*) FROM event_submissions es
                        WHERE es.event_id = e.id AND es.advancement_status <> 'withdrawn') AS submission_count,
                      (SELECT COUNT(*) FROM reviews r

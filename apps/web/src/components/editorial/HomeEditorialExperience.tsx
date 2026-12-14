@@ -1,4 +1,3 @@
-import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import Link from "next/link";
 import type { HomePageViewDto, LiteraryClockQuoteDto, SiteCopyCatalog } from "@powlshaw/contracts";
@@ -115,12 +114,6 @@ export function HomeEditorialExperience({
   return (
     <div className="ps-home-spire-scope relative -mt-[var(--spacing-1)] flex flex-col">
       <RouteHeadingFocus targetId="home-issue-title" />
-      <BreadcrumbBar
-        compact
-        className="absolute top-0 left-0 z-20 bg-[var(--bg-page)]"
-        backHref="/"
-        items={[{ label: "首页", href: "/home" }]}
-      />
 
       {/* ══════════════════════════════════════════════════════════════════════
           UPPER STAGE: Hero Cover (H-02 / Locked 3D Inverted Tokyo Tower) +

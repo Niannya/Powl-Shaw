@@ -3,7 +3,8 @@
 /**
  * Refactoring UI Workflow B Constraint Brief (`05 §3.1`, `D69`, `D71`, `D73`, `D74`, `D75`, Phase B pure-typography lock):
  * - Primary content: Continuous single-event anthology, with stage headings and archival genre subheadings.
- * - Secondary content: Desktop `>= 1024px` sticky vertical 7-slot `CycleWheel` (zero header above wheel, `1px dashed` seam, `↑/↓` keyboard); `< 1024px` independent horizontal `EditionStrip` (`>= 44×44px` hit targets); volume quick actions (`当届评议 ↗` / `整卷加入订书机` / `当届创作谈提问箱`).
+ * - Secondary content: The active round and its two neighbours, or the archive's seven-slot wheel.
+ *   Narrow screens use the 44px EditionStrip. Unpublished rounds show the empty state (§8.4).
  * - Tertiary content: Generation evolution note, offline keywords, optional `talkSummaryThreadId` Creator Talk summary link, archived errata footer, inline `#askbox` `WashiAskbox`.
  * - Tokens: `--bg-page`, `--bg-sheet`, `--bg-whisper`, `--accent-vermilion`, `--accent-vermilion-ink`, `--border-hair`, `--border-control`.
  */
@@ -45,30 +46,19 @@ export interface EventVolumeClientProps {
   readonly isBlindImmediate: boolean;
   readonly focusViewTransitionName?: string | undefined;
   readonly siteCopy?: SiteCopyCatalog;
-  /**
-   * `"current"` renders `/events/current` and `/powlshaw/current`:
-   * a single live event drops the archive switcher entirely, while multiple live
-   * events keep the existing two responsive controls.
-   */
+  /** A completed round stays current until the entire edition has ended. */
   readonly periodScope?: "archive" | "current";
 }
 
 function statusBadgeLabel(
   status: EventStatus,
   eventsCopy: SiteCopyCatalog["pages"]["events"],
+  current: boolean,
 ): string {
-  switch (status) {
-    case "prep":
-      return eventsCopy.statusPrep;
-    case "writing":
-      return eventsCopy.statusWriting;
-    case "review":
-      return eventsCopy.statusReview;
-    case "talk":
-      return eventsCopy.statusTalk;
-    case "archived":
-      return eventsCopy.statusArchived;
-  }
+  if (!current) return eventsCopy.statusArchived;
+  if (status === "prep") return eventsCopy.statusPrep;
+  if (status === "archived") return EVENT_COPY.ended;
+  return EVENT_COPY.live;
 }
 
 function mainEditionRuleNote(
@@ -273,14 +263,22 @@ export function EventVolumeClient({
   } | null>(null);
 
   const isMain = category === "powlshaw_main";
-  const wheelMode = isMain ? "edition" : "season";
-  const wheelAriaLabel = isMain ? powlshawCopy.wheelAriaLabel : eventsCopy.wheelAriaLabel;
   const isCurrentPeriod = periodScope === "current";
-  // A single live event has nothing to switch between; multiple live events keep
-  // the same desktop wheel + mobile strip pair as the archive.
-  const showPeriodSwitcher = !isCurrentPeriod || wheelItems.length > 1;
+  const wheelMode = isCurrentPeriod
+    ? isMain
+      ? "round"
+      : "activity"
+    : isMain
+      ? "edition"
+      : "season";
+  const wheelAriaLabel = isCurrentPeriod
+    ? isMain
+      ? EVENT_COPY.roundWheel
+      : EVENT_COPY.currentActivityWheel
+    : isMain
+      ? powlshawCopy.wheelAriaLabel
+      : eventsCopy.wheelAriaLabel;
   const switcherClass = "[&_a]:min-h-[44px] [&_a]:min-w-[44px] motion-reduce:[&_a]:transition-none";
-  const activeWheelItem = wheelItems.find((item) => item.id === activeWheelId);
   const { event, sections, keywords, reviewsHref, reviewCount } = volume;
 
   const totalVisibleWorks = sections.reduce(
@@ -289,6 +287,13 @@ export function EventVolumeClient({
     0,
   );
   const hasAnyEntries = sections.some((sec) => sec.entries.length > 0);
+  const emptyPreparation =
+    isCurrentPeriod &&
+    event.status === "prep" &&
+    !hasAnyEntries &&
+    !reviewCount &&
+    !askboxItems.length;
+  const titleSplit = isCurrentPeriod && isMain ? event.title.indexOf("·") : -1;
   const ruleNote = isMain ? mainEditionRuleNote(event.editionNumber, powlshawCopy) : null;
   const manifestoParagraphs = renderManifestoParagraphs(event.manifestoMarkdown);
 
@@ -337,42 +342,26 @@ export function EventVolumeClient({
       />
 
       {/* `< 1024px` Independent Horizontal Scrollable EditionStrip (unmounts cleanly on desktop) */}
-      {showPeriodSwitcher ? (
-        <EditionStrip
-          items={wheelItems}
-          activeId={activeWheelId}
-          mode={wheelMode}
-          ariaLabel={wheelAriaLabel}
-          className={switcherClass}
-        />
-      ) : null}
+      <EditionStrip
+        items={wheelItems}
+        activeId={activeWheelId}
+        mode={wheelMode}
+        ariaLabel={wheelAriaLabel}
+        className={switcherClass}
+      />
 
       <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-12">
-        {/* `>= 1024px` Left 3 Cols Sticky Vertical 7-Slot CycleWheel (zero header above wheel) */}
-        {showPeriodSwitcher ? (
-          <div className="hidden lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:block lg:self-start">
-            <CycleWheel
-              items={wheelItems}
-              activeId={activeWheelId}
-              mode={wheelMode}
-              ariaLabel={wheelAriaLabel}
-              className={switcherClass}
-              focusViewTransitionName={focusViewTransitionName}
-            />
-          </div>
-        ) : activeWheelItem ? (
-          <div
-            aria-label={activeWheelItem.ariaLabel}
-            className={`flex min-h-[44px] min-w-[44px] items-start text-[44px] font-semibold leading-[0.88] text-[var(--accent-vermilion)] lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:pt-8 lg:text-[108px] ${isMain ? "font-[family-name:var(--font-en)] tabular-nums" : "font-[family-name:var(--font-display-serif)]"}`}
-          >
-            {activeWheelItem.label}
-            {activeWheelItem.sup ? (
-              <sup className="relative top-0 ml-1 font-[family-name:var(--font-edition-numeral)] text-[14px] font-medium leading-none lg:text-[24px]">
-                {activeWheelItem.sup}
-              </sup>
-            ) : null}
-          </div>
-        ) : null}
+        {/* Keep the same axis and red focus mark even for a single activity. */}
+        <div className="hidden lg:sticky lg:top-[calc(var(--shell-total-h)+2rem)] lg:col-span-3 lg:block lg:self-start">
+          <CycleWheel
+            items={wheelItems}
+            activeId={activeWheelId}
+            mode={wheelMode}
+            ariaLabel={wheelAriaLabel}
+            className={switcherClass}
+            focusViewTransitionName={focusViewTransitionName}
+          />
+        </div>
 
         {/* Right 9 Cols Elevated Pure-White Continuous Anthology Sheet (`2px` vermilion or special-event palette top rule) */}
         <article className="relative min-w-0 overflow-x-clip border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-10 lg:col-span-9">
@@ -400,21 +389,23 @@ export function EventVolumeClient({
                 ·
               </span>
               <Stamp variant={isCurrentPeriod ? "vermilion-ink" : "ink"}>
-                {isCurrentPeriod ? EVENT_COPY.live : statusBadgeLabel(event.status, eventsCopy)}
+                {statusBadgeLabel(event.status, eventsCopy, isCurrentPeriod)}
               </Stamp>
-              {event.roundCode ? (
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-                  {event.roundCode}
-                </span>
-              ) : null}
             </div>
 
             <h1
               id="event-volume-heading"
               tabIndex={-1}
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.6rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.03em] text-[var(--ink-primary)] outline-none"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.6rem,3vw,2.25rem)] leading-[1.28] font-normal tracking-[0.03em] text-[var(--ink-primary)] [overflow-wrap:anywhere] outline-none"
             >
-              {event.title}
+              {titleSplit > 0 ? (
+                <>
+                  {event.title.slice(0, titleSplit)}
+                  <span className="inline-block max-w-full">{event.title.slice(titleSplit)}</span>
+                </>
+              ) : (
+                event.title
+              )}
             </h1>
 
             {/* Always rendered so the vertical rhythm matches the main edition, whose
@@ -426,12 +417,14 @@ export function EventVolumeClient({
               {ruleNote ?? "\u200B"}
             </p>
 
-            <p className="mt-2 mb-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-              {formatSiteCopy(p4Copy.volumeMetaTemplate, {
-                works: totalVisibleWorks,
-                reviews: reviewCount,
-              })}
-            </p>
+            {!emptyPreparation && (
+              <p className="mt-2 mb-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                {formatSiteCopy(p4Copy.volumeMetaTemplate, {
+                  works: totalVisibleWorks,
+                  reviews: reviewCount,
+                })}
+              </p>
+            )}
 
             {event.writingDeadlineAt || event.reviewDeadlineAt ? (
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
@@ -493,34 +486,36 @@ export function EventVolumeClient({
             ) : null}
 
             {/* Primary & Secondary Volume Actions (1 primary ArictiaButton + quiet spine-underline actions) */}
-            <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-              <ArictiaButton
-                href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
-                leadingGlyph="✥"
-              >
-                {powlshawCopy.enterReviewsLink}
-              </ArictiaButton>
-
-              {anthologySlugs.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleAddWholeVolume}
-                  className="ps-spine-action cursor-pointer border-0 bg-transparent"
+            {!emptyPreparation && (
+              <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
+                <ArictiaButton
+                  href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
+                  leadingGlyph="✥"
                 >
-                  <Icon name="bookmark" size={14} />
-                  <span>
-                    {isMain ? powlshawCopy.addEditionToBasket : eventsCopy.addVolumeToBasket}
-                  </span>
-                </button>
-              ) : null}
+                  {powlshawCopy.enterReviewsLink}
+                </ArictiaButton>
 
-              <a href="#askbox" className="ps-spine-action">
-                <span>{powlshawCopy.enterAskboxLink}</span>
-                <span aria-hidden="true" className="ps-spine-action__arrow">
-                  →
-                </span>
-              </a>
-            </div>
+                {anthologySlugs.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleAddWholeVolume}
+                    className="ps-spine-action cursor-pointer border-0 bg-transparent"
+                  >
+                    <Icon name="bookmark" size={14} />
+                    <span>
+                      {isMain ? powlshawCopy.addEditionToBasket : eventsCopy.addVolumeToBasket}
+                    </span>
+                  </button>
+                ) : null}
+
+                <a href="#askbox" className="ps-spine-action">
+                  <span>{powlshawCopy.enterAskboxLink}</span>
+                  <span aria-hidden="true" className="ps-spine-action__arrow">
+                    →
+                  </span>
+                </a>
+              </div>
+            )}
 
             {basketNotice ? (
               <div className="mt-3">
@@ -529,7 +524,7 @@ export function EventVolumeClient({
             ) : null}
           </header>
 
-          {showPeriodSwitcher ? (
+          {!isCurrentPeriod ? (
             <ActivityDirectory
               label={eventsCopy.activitiesByEdition}
               items={wheelItems}
@@ -540,7 +535,15 @@ export function EventVolumeClient({
           {/* Continuous anthology; no tabs or repeated stage headings. */}
           <div className="mt-3 flex flex-col gap-10">
             {!hasAnyEntries ? (
-              <EmptyState message={siteCopy.empty.eventTrackSubmissions} />
+              <EmptyState
+                message={
+                  isCurrentPeriod && event.status !== "writing"
+                    ? isMain
+                      ? EVENT_COPY.emptyRound
+                      : EVENT_COPY.emptyActivity
+                    : siteCopy.empty.eventTrackSubmissions
+                }
+              />
             ) : (
               stages.map((stage) => {
                 return (
@@ -722,16 +725,18 @@ export function EventVolumeClient({
           ) : null}
 
           {/* Inline Event Talk Washi Askbox (`#askbox`) */}
-          <div className="mt-12 border-t border-[var(--border-hair)] pt-8">
-            <WashiAskbox
-              id="askbox"
-              scopeType="event_talk"
-              targetEventSlug={event.slug}
-              targetEventTitle={event.title}
-              workOptions={workOptions}
-              publicItems={askboxItems}
-            />
-          </div>
+          {!emptyPreparation && (
+            <div className="mt-12 border-t border-[var(--border-hair)] pt-8">
+              <WashiAskbox
+                id="askbox"
+                scopeType="event_talk"
+                targetEventSlug={event.slug}
+                targetEventTitle={event.title}
+                workOptions={workOptions}
+                publicItems={askboxItems}
+              />
+            </div>
+          )}
         </article>
       </div>
     </div>

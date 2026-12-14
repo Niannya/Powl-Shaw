@@ -455,7 +455,7 @@ export async function loadStudioInitialData(
         args: [workId, owned ? 1 : 0, actor.id],
       }),
       client.execute({
-        sql: `SELECT e.status,e.intake_open,e.slug AS event_slug, e.title AS event_title, t.slug AS track_slug, t.name AS track_name
+        sql: `SELECT e.status,e.intake_open,e.slug AS event_slug, CASE WHEN e.category='powlshaw_main' AND e.round_code IS NOT NULL THEN e.title || '·' || e.round_code ELSE e.title END AS event_title, t.slug AS track_slug, t.name AS track_name
                 FROM event_submissions es
                 JOIN events e ON e.id = es.event_id
                 LEFT JOIN event_tracks t ON t.id = es.track_id
@@ -590,7 +590,31 @@ export interface AdminWorkRecord {
   readonly updatedAt: string;
 }
 
+export interface AdminPageInfo {
+  readonly page: number;
+  readonly pages: number;
+  readonly matched: number;
+  readonly total: number;
+  readonly query: string;
+}
+
+const ADMIN_PAGE_SIZE = 30;
+function adminPage(page: number, total: number, matched = total, query = ""): AdminPageInfo {
+  const pages = Math.max(1, Math.ceil(matched / ADMIN_PAGE_SIZE));
+  return {
+    page: Number.isSafeInteger(page) && page > 0 ? Math.min(page, pages) : 1,
+    pages,
+    matched,
+    total,
+    query,
+  };
+}
+
 export interface AdminConsoleData {
+  readonly tab: "invites" | "takedown" | "claims" | "users";
+  readonly claimPage: AdminPageInfo;
+  readonly pendingClaims: number;
+  readonly workPage: AdminPageInfo;
   readonly members: boolean;
   readonly moderation: boolean;
   readonly actor: SessionActor;
@@ -600,7 +624,14 @@ export interface AdminConsoleData {
   readonly works: readonly AdminWorkRecord[];
 }
 
-export async function loadAdminConsoleData(actor: SessionActor): Promise<AdminConsoleData | null> {
+export async function loadAdminConsoleData(
+  actor: SessionActor,
+  params: {
+    tab?: string | string[];
+    q?: string | string[];
+    page?: string | string[];
+  } = {},
+): Promise<AdminConsoleData | null> {
   const { hasGrant } = await import("@/server/auth/management");
   const handle = await getDatabase();
   const client = handle.client;
@@ -610,6 +641,42 @@ export async function loadAdminConsoleData(actor: SessionActor): Promise<AdminCo
     hasGrant(client, actor.id, "moderation"),
   ]);
   if (!members && !moderation) return null;
+  const tab =
+    !members || (moderation && params.tab === "takedown")
+      ? "takedown"
+      : params.tab === "claims" || params.tab === "users"
+        ? params.tab
+        : "invites";
+  const page = typeof params.page === "string" ? Number(params.page) : 1;
+  const query =
+    tab === "takedown" && typeof params.q === "string" ? params.q.trim().slice(0, 200) : "";
+  // Literal substring search keeps "%" and "_" in work paths meaningful.
+  const workScope = "visibility IN ('published', 'members_only')";
+  const matches = "instr(lower(title),lower(?)) > 0 OR instr(lower(slug),lower(?)) > 0";
+  const [claimCount, workCount] = await Promise.all([
+    members
+      ? client.execute(
+          "SELECT COUNT(*) AS total,COUNT(*) FILTER (WHERE status='pending') AS pending FROM pen_name_claims",
+        )
+      : null,
+    moderation
+      ? client.execute({
+          sql:
+            "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE " +
+            matches +
+            ") AS matched FROM works WHERE " +
+            workScope,
+          args: [query, query],
+        })
+      : null,
+  ]);
+  const claimPage = adminPage(tab === "claims" ? page : 1, num(claimCount?.rows[0] ?? {}, "total"));
+  const workPage = adminPage(
+    tab === "takedown" ? page : 1,
+    num(workCount?.rows[0] ?? {}, "total"),
+    num(workCount?.rows[0] ?? {}, "matched"),
+    query,
+  );
   const [invites, claimsRes, usersRes, worksRes] = await Promise.all([
     members ? listInviteCodes(client, 40) : [],
     !members
@@ -622,9 +689,9 @@ export async function loadAdminConsoleData(actor: SessionActor): Promise<AdminCo
               JOIN users u ON u.id = c.user_id
               JOIN authors a ON a.id = c.author_id
              ORDER BY CASE WHEN c.status = 'pending' THEN 0 ELSE 1 END ASC,
-                      c.created_at DESC
-             LIMIT 60`,
-          args: [],
+                      c.created_at DESC,c.id DESC
+             LIMIT ? OFFSET ?`,
+          args: [ADMIN_PAGE_SIZE, (claimPage.page - 1) * ADMIN_PAGE_SIZE],
         }),
     !members
       ? { rows: [] }
@@ -640,10 +707,10 @@ export async function loadAdminConsoleData(actor: SessionActor): Promise<AdminCo
       : client.execute({
           sql: `SELECT slug, title, visibility, COALESCE(content_updated_at, created_at) AS updated_at
               FROM works
-             WHERE visibility IN ('published', 'members_only')
+             WHERE ${workScope} AND (${matches})
              ORDER BY COALESCE(content_updated_at, created_at) DESC, id DESC
-             LIMIT 60`,
-          args: [],
+             LIMIT ? OFFSET ?`,
+          args: [query, query, ADMIN_PAGE_SIZE, (workPage.page - 1) * ADMIN_PAGE_SIZE],
         }),
   ]);
 
@@ -651,6 +718,10 @@ export async function loadAdminConsoleData(actor: SessionActor): Promise<AdminCo
     actor,
     members,
     moderation,
+    tab,
+    claimPage,
+    pendingClaims: num(claimCount?.rows[0] ?? {}, "pending"),
+    workPage,
     invites,
     claims: claimsRes.rows.map((row) => {
       const status = str(row, "status");

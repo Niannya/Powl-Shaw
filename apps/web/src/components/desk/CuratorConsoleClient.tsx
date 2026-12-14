@@ -1,5 +1,10 @@
 "use client";
 
+// V6 §2, Refactoring UI §2.1 / §3.6. Prioritize the selected round, then
+// publishing controls, then configuration. Save is the primary form action.
+// Use --bg-sheet, --border-hair, --font-ui, ink tiers, 44px control targets
+// and the existing gap-2 / gap-4 / gap-6 scale. Reserve vermilion for focus.
+
 import { FORM_COPY } from "@/config/form-copy";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
@@ -26,6 +31,7 @@ import {
   restoreCuratorEventAction,
   saveCuratorEventAction,
   setCuratorEventIntakeAction,
+  setCuratorEventReviewAction,
   takeDownCuratorEventAction,
 } from "@/app/(editorial)/desk/curator/actions";
 import {
@@ -53,10 +59,54 @@ type Track = NonNullable<UpsertEventInput["tracks"]>[number];
 type Judge = NonNullable<UpsertEventInput["judges"]>[number];
 type Feedback = { variant: "success" | "error"; message: string };
 
-function eventHref(row: CuratorEventRecord, status: EventStatus) {
+type Stage = keyof typeof c.stageLabels;
+const stages: readonly Stage[] = ["prep", "writing", "archived"];
+
+function visibleStage(status: EventStatus): Stage {
+  return status === "review" || status === "talk" ? "writing" : status;
+}
+
+function eventTitle(row: CuratorEventRecord) {
+  return row.category === "powlshaw_main" && row.roundCode
+    ? row.title + "·" + row.roundCode
+    : row.title;
+}
+
+function inCurrentPeriod(row: CuratorEventRecord) {
+  return row.category === "powlshaw_main" ? row.editionActive : row.status !== "archived";
+}
+
+function eventHref(row: CuratorEventRecord, current: boolean) {
   const base = row.category === "powlshaw_main" ? "/powlshaw" : "/events";
-  if (status !== "archived") return `${base}/current?e=${encodeURIComponent(row.slug)}`;
-  return `${base}/${row.category === "powlshaw_main" && row.editionNumber !== null ? row.editionNumber : encodeURIComponent(row.slug)}`;
+  if (current) return base + "/current?e=" + encodeURIComponent(row.slug);
+  return (
+    base +
+    "/" +
+    (row.category === "powlshaw_main" && row.editionNumber !== null
+      ? row.editionNumber
+      : encodeURIComponent(row.slug))
+  );
+}
+
+function curatorHref(row: CuratorEventRecord) {
+  return "/desk/curator/" + encodeURIComponent(row.slug);
+}
+
+// Keep rounds in their public order, even when the newest row is an appended round.
+function groupEvents(events: readonly CuratorEventRecord[]) {
+  const groups = new Map<string, CuratorEventRecord[]>();
+  for (const row of events) {
+    const key =
+      row.category === "powlshaw_main" && row.editionNumber !== null
+        ? "edition-" + row.editionNumber
+        : "event-" + row.id;
+    const group = groups.get(key) ?? [];
+    group.push(row);
+    groups.set(key, group);
+  }
+  return Array.from(groups.values()).flatMap((group) =>
+    group.sort((a, b) => a.sortOrder - b.sortOrder),
+  );
 }
 
 function localTime(value: string | null) {
@@ -73,9 +123,10 @@ function draft(row?: CuratorEventRecord, clone = false) {
     title: clone ? "" : (row?.title ?? ""),
     slug: clone ? "" : (row?.slug ?? ""),
     category: row?.category ?? ("powlshaw_main" as EventCategory),
-    edition: row?.editionNumber?.toString() ?? "",
-    round: row?.roundCode ?? "",
-    cover: row?.coverNumeral ?? "",
+    edition: clone ? "" : (row?.editionNumber?.toString() ?? ""),
+    round: !row || clone ? (c.initialRound as string) : (row.roundCode ?? ""),
+    additionalRounds: [] as string[],
+    cover: clone ? "" : (row?.coverNumeral ?? ""),
     parent: clone ? "" : (row?.parentEventSlug ?? ""),
     emblem: row?.emblemAssetKey ?? ("vermilion" as EventEmblemAssetKey),
     writing: localTime(clone ? null : (row?.writingDeadlineAt ?? null)),
@@ -135,8 +186,8 @@ function Order({
 
 function FormCard({ title, children }: Readonly<{ title: string; children: ReactNode }>) {
   return (
-    <div className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)]">
-      <h3 className="m-0 mb-4 border-b border-[var(--border-hair)] pb-2.5 font-[family-name:var(--font-ui)] text-[13px] font-medium tracking-[0.04em] text-[var(--ink-primary)]">
+    <div className="min-w-0 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4 sm:p-5">
+      <h3 className="m-0 mb-4 border-b border-[var(--border-hair)] pb-3 font-[family-name:var(--font-display-serif)] text-lg font-normal text-[var(--ink-primary)]">
         {title}
       </h3>
       {children}
@@ -196,15 +247,16 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
   const catalog = useSiteCopy();
   const [filter, setFilter] = useState<Filter>(detail?.event.takenDownAt ? "deleted" : "all");
   const [search, setSearch] = useState("");
-  const events = dashboard.events.filter((event) => {
+  const events = groupEvents(dashboard.events).filter((event) => {
     if (
-      ![event.title, event.slug].some((x) => x.toLowerCase().includes(search.trim().toLowerCase()))
+      ![eventTitle(event), event.slug, event.coverNumeral ?? ""].some((x) =>
+        x.toLowerCase().includes(search.trim().toLowerCase()),
+      )
     )
       return false;
     if (filter === "deleted") return !!event.takenDownAt;
     return (
-      !event.takenDownAt &&
-      (filter === "all" || (filter === "archived") === (event.status === "archived"))
+      !event.takenDownAt && (filter === "all" || (filter === "live") === inCurrentPeriod(event))
     );
   });
   return (
@@ -213,24 +265,21 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
       role={dashboard.actor.role}
       username={dashboard.actor.username}
       title={c.manage}
+      headerActions={
+        <Link href="/desk/curator#curator-settings" className="ps-spine-action ps-tap-44">
+          {c.create}
+        </Link>
+      }
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
-      <div className="grid min-w-0 items-start gap-5 lg:grid-cols-[minmax(11rem,1fr)_minmax(0,3fr)]">
-        <aside className="min-w-0 border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-3">
-          <div className="mb-3 flex items-center justify-between gap-2">
-            <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-lg font-normal">
-              {c.list}
-            </h2>
-            <Link href="/desk/curator" className="ps-spine-action ps-tap-44">
-              {c.create}
-            </Link>
-          </div>
-          <HairlineInput
-            label={c.search}
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
+      <details
+        open={!detail}
+        className="min-w-0 border-y border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 font-[family-name:var(--font-ui)] text-sm text-[var(--ink-primary)]"
+      >
+        <summary className="min-h-[44px] cursor-pointer py-3 font-medium">
+          {detail ? c.choose : c.list}
+        </summary>
+        <div className="grid items-end gap-3 border-y border-[var(--border-hair)] py-3 sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-6">
           <div role="tablist" aria-label={c.list} className="flex flex-wrap">
             {(Object.keys(c.filters) as Filter[]).map((key) => (
               <IndexTab key={key} active={filter === key} onClick={() => setFilter(key)}>
@@ -238,28 +287,42 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
               </IndexTab>
             ))}
           </div>
-          <div className="max-h-[36vh] overflow-y-auto lg:max-h-[70vh]">
-            {events.map((row) => (
-              <Link
-                key={row.id}
-                aria-current={row.id === detail?.event.id ? "page" : undefined}
-                href={`/desk/curator/${encodeURIComponent(row.slug)}`}
-                className="flex min-h-[44px] flex-col gap-1 border-t border-[var(--border-hair)] px-2 py-3 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)] aria-[current=page]:text-[var(--accent-vermilion-ink)]"
-              >
-                <span className="font-[family-name:var(--font-display-serif)] text-[15px] [overflow-wrap:anywhere]">
-                  {row.title}
-                </span>
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                  {c.stageLabels[row.status]} ·{" "}
-                  {row.takenDownAt ? c.filters.deleted : row.intakeOpen ? c.open : c.closed}
-                </span>
-              </Link>
-            ))}
-            {!events.length ? <p>{catalog.empty.curatorEvents}</p> : null}
-          </div>
-        </aside>
-        <EventEditor key={detail?.event.id ?? "new"} dashboard={dashboard} detail={detail} />
-      </div>
+          <HairlineInput
+            label={c.search}
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+          />
+        </div>
+        <nav
+          aria-label={c.list}
+          className="my-2 grid max-h-[36vh] grid-cols-1 gap-x-4 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3"
+        >
+          {events.map((row) => (
+            <Link
+              key={row.id}
+              aria-current={row.id === detail?.event.id ? "page" : undefined}
+              href={curatorHref(row)}
+              className="flex min-h-[44px] min-w-0 flex-col gap-1 border-b border-[var(--border-hair)] px-2 py-3 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)] aria-[current=page]:text-[var(--accent-vermilion-ink)]"
+            >
+              <span className="font-[family-name:var(--font-display-serif)] text-base [overflow-wrap:anywhere]">
+                {eventTitle(row)}
+              </span>
+              <span className="text-xs font-medium leading-relaxed text-[var(--ink-secondary)]">
+                {row.takenDownAt
+                  ? c.filters.deleted
+                  : [
+                      c.stageLabels[visibleStage(row.status)],
+                      row.intakeOpen ? c.open : c.closed,
+                      row.reviewOpen ? c.requestReview : c.pauseReview,
+                    ].join(" · ")}
+              </span>
+            </Link>
+          ))}
+          {!events.length ? <p role="status">{catalog.empty.curatorEvents}</p> : null}
+        </nav>
+      </details>
+      <EventEditor key={detail?.event.id ?? "new"} dashboard={dashboard} detail={detail} />
     </DeskAdminShell>
   );
 }
@@ -275,9 +338,48 @@ function EventEditor({
 
   const event = detail?.event;
   const router = useRouter();
-  const [form, setForm] = useState(() => draft(event));
+  const activeEdition = dashboard.events.find(
+    (row) => !row.takenDownAt && row.category === "powlshaw_main" && row.editionActive,
+  );
+  const [form, setForm] = useState(() => {
+    const initial = draft(event);
+    if (!event && activeEdition) initial.category = "special_event";
+    return initial;
+  });
+  const main = form.category === "powlshaw_main";
+  const siblings =
+    event && main && event.editionNumber !== null
+      ? dashboard.events
+          .filter(
+            (row) =>
+              row.category === "powlshaw_main" &&
+              row.editionNumber === event.editionNumber &&
+              !row.takenDownAt,
+          )
+          .sort((a, b) => a.sortOrder - b.sortOrder)
+      : [];
+  const otherActive = siblings.some((row) => row.id !== event?.id && row.status !== "archived");
+  const hasAdditional = main && form.additionalRounds.length > 0;
+  const rounds = [form.round, ...form.additionalRounds].map((value) => value.trim());
+  const usedNames = new Set(
+    siblings.filter((row) => row.id !== event?.id).map((row) => row.roundCode),
+  );
+  const nameErrors = rounds.map((name) => {
+    if (!name) return null;
+    if (usedNames.has(name)) return c.duplicate;
+    usedNames.add(name);
+    return null;
+  });
+  const existingEdition =
+    !event &&
+    main &&
+    form.edition &&
+    dashboard.events.find(
+      (row) => row.category === "powlshaw_main" && row.editionNumber === Number(form.edition),
+    );
   const [version, setVersion] = useState(event?.version ?? 1);
-  const [stage, setStage] = useState<EventStatus>(event?.status ?? "prep");
+  const [stage, setStage] = useState<Stage>(() => visibleStage(event?.status ?? "prep"));
+  const [reviewOpen, setReviewOpen] = useState(event?.reviewOpen ?? false);
   const [intake, setIntake] = useState(event?.intakeOpen ?? false);
   const [busy, setBusy] = useState(false);
   const [tab, setTab] = useState<Tab>("form");
@@ -289,6 +391,9 @@ function EventEditor({
   const [savedVersion, setSavedVersion] = useState<number | null>(null);
   if (event && savedVersion !== null && event.version >= savedVersion) {
     setForm(draft(event));
+    setStage(visibleStage(event.status));
+    setIntake(event.intakeOpen);
+    setReviewOpen(event.reviewOpen);
     setSavedVersion(null);
   }
   const fields = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
@@ -323,9 +428,9 @@ function EventEditor({
       setDialog(null);
     }
   }
-  function chooseStage(next: EventStatus, confirmed = false) {
+  function chooseStage(next: Stage, confirmed = false) {
     if (next === stage) return;
-    if (next === "archived" && !confirmed) {
+    if (event && next === "archived" && !confirmed) {
       setDialog("archive");
       return;
     }
@@ -336,7 +441,7 @@ function EventEditor({
     }
     void run(
       () => advanceCuratorEventAction({ ...options, targetStatus: next }),
-      (data) => setStage(data.status),
+      (data) => setStage(visibleStage(data.status)),
     );
   }
   function toggleIntake(enabled: boolean) {
@@ -349,8 +454,32 @@ function EventEditor({
       () => setIntake(enabled),
     );
   }
+  function toggleReview(enabled: boolean) {
+    if (!event) {
+      setReviewOpen(enabled);
+      return;
+    }
+    void run(
+      () => setCuratorEventReviewAction({ ...options, enabled }),
+      () => setReviewOpen(enabled),
+    );
+  }
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if (main) {
+      const duplicate = nameErrors.findIndex(Boolean);
+      if (existingEdition || duplicate >= 0) {
+        const target = e.currentTarget.elements.namedItem(
+          existingEdition ? "edition" : "round-" + duplicate,
+        );
+        if (target instanceof HTMLInputElement) target.focus();
+        return;
+      }
+      if (!event && activeEdition && (stage !== "archived" || hasAdditional)) {
+        setFeedback({ variant: "error", message: c.newMainConflict });
+        return;
+      }
+    }
     void run(
       () =>
         saveCuratorEventAction({
@@ -361,9 +490,11 @@ function EventEditor({
           category: form.category,
           status: stage,
           acceptingSubmissions: intake,
-          editionNumber: form.edition ? Number(form.edition) : null,
-          roundCode: form.round.trim() || null,
-          coverNumeral: form.cover.trim() || null,
+          reviewOpen,
+          editionNumber: main ? Number(form.edition) : (event?.editionNumber ?? null),
+          roundCode: main ? form.round.trim() || null : (event?.roundCode ?? null),
+          ...(hasAdditional ? { additionalRounds: rounds.slice(1) } : {}),
+          coverNumeral: main ? (event?.coverNumeral ?? null) : form.cover.trim(),
           parentEventSlug: form.parent || null,
           emblemAssetKey: form.emblem,
           writingDeadlineAt: utc(form.writing),
@@ -380,7 +511,7 @@ function EventEditor({
           judges: form.judges,
         }),
       (data) => {
-        setStage(data.status);
+        setStage(visibleStage(data.status));
         if (event?.slug !== data.eventSlug)
           router.replace(`/desk/curator/${encodeURIComponent(data.eventSlug)}`);
         else setSavedVersion(data.version);
@@ -388,6 +519,7 @@ function EventEditor({
     );
   }
   const locked = busy || savedVersion !== null;
+  const current = stage !== "archived" || otherActive;
   const notice = feedback ? (
     <StatusNotice variant={feedback.variant}>
       {feedback.message}
@@ -404,7 +536,7 @@ function EventEditor({
   ) : null;
   if (event?.takenDownAt)
     return (
-      <FormCard title={event.title}>
+      <FormCard title={eventTitle(event)}>
         <p>{c.deletionHint}</p>
         {notice}
         <ArictiaButton
@@ -412,7 +544,7 @@ function EventEditor({
           onClick={() =>
             void run(
               () => restoreCuratorEventAction(options),
-              () => setIntake(event.intakeOpen),
+              (data) => setSavedVersion(data.version),
               c.restored,
             )
           }
@@ -422,51 +554,151 @@ function EventEditor({
       </FormCard>
     );
   return (
-    <section className="min-w-0 space-y-5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
-      <div className="space-y-3 border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5">
-        <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[22px] leading-snug font-normal text-[var(--ink-primary)] [overflow-wrap:anywhere]">
-          {event?.title ?? c.create}
-        </h2>
-        <div role="tablist" aria-label={c.status} className="flex flex-wrap">
-          {(Object.keys(c.stageLabels) as EventStatus[]).map((key) => (
-            <IndexTab
-              key={key}
-              disabled={locked}
-              active={stage === key}
-              onClick={() => chooseStage(key)}
-            >
-              {c.stageLabels[key]}
-            </IndexTab>
-          ))}
-        </div>
-        <div className="flex flex-wrap items-center gap-x-4">
-          <label className="inline-flex min-h-[44px] items-center gap-2">
-            <input
-              type="checkbox"
-              checked={intake}
-              disabled={locked}
-              onChange={(e) => toggleIntake(e.target.checked)}
-            />
-            {c.intake}
-          </label>
+    <section
+      id="curator-settings"
+      className="min-w-0 space-y-5 font-[family-name:var(--font-ui)] text-sm leading-relaxed text-[var(--ink-secondary)]"
+    >
+      <div className="space-y-4 border-t-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <h2 className="m-0 min-w-0 font-[family-name:var(--font-display-serif)] text-[22px] leading-snug font-normal text-[var(--ink-primary)] [overflow-wrap:anywhere]">
+            {event ? eventTitle(event) : c.create}
+          </h2>
           {event ? (
-            <>
-              <Link className="ps-spine-action ps-tap-44" href={eventHref(event, stage)}>
+            <nav
+              aria-label={c.links}
+              className="flex flex-wrap items-center gap-x-4 text-[13px] font-medium"
+            >
+              <Link className="ps-spine-action ps-tap-44" href={eventHref(event, current)}>
                 {c.view}
               </Link>
               <Link
                 className="ps-spine-action ps-tap-44"
-                href={`/reviews/${encodeURIComponent(event.slug)}`}
+                href={"/reviews/" + encodeURIComponent(event.slug)}
               >
                 {c.reviews}
               </Link>
-              <Link
-                className="ps-spine-action ps-tap-44"
-                href={`/desk/curator/${encodeURIComponent(event.slug)}/intake`}
-              >
+              <Link className="ps-spine-action ps-tap-44" href={curatorHref(event) + "/intake"}>
                 {c.intakePage}
               </Link>
-            </>
+            </nav>
+          ) : null}
+        </div>
+        {!event ? (
+          <div className={grid}>
+            <HairlineSelect
+              label={copy.categoryLabel}
+              disabled={locked}
+              value={form.category}
+              onChange={(e) => {
+                fields({ category: e.target.value as EventCategory });
+                setFeedback(null);
+              }}
+            >
+              <option value="powlshaw_main">{copy.categoryMain}</option>
+              <option value="special_event">{copy.categorySpecial}</option>
+            </HairlineSelect>
+            <HairlineSelect
+              label={c.template}
+              disabled={locked}
+              defaultValue=""
+              key={form.category}
+              onChange={(e) => {
+                setForm({
+                  ...draft(
+                    dashboard.events.find((row) => row.id === e.target.value),
+                    true,
+                  ),
+                  category: form.category,
+                });
+                setFeedback(null);
+              }}
+            >
+              <option value="">{c.reset}</option>
+              {dashboard.events
+                .filter((row) => !row.takenDownAt && row.category === form.category)
+                .map((row) => (
+                  <option key={row.id} value={row.id}>
+                    {eventTitle(row)}
+                  </option>
+                ))}
+            </HairlineSelect>
+          </div>
+        ) : null}
+        {!event && main && activeEdition ? (
+          <StatusNotice variant="info">
+            {c.newMainConflict}{" "}
+            <Link className="ps-spine-action ps-tap-44" href={curatorHref(activeEdition)}>
+              {activeEdition.title}
+            </Link>
+          </StatusNotice>
+        ) : null}
+        {siblings.length > 1 ? (
+          <nav
+            aria-label={c.roundOrder}
+            className="flex flex-wrap items-center gap-2 border-t border-[var(--border-hair)] pt-3"
+          >
+            {siblings.map((row) => (
+              <Link
+                key={row.id}
+                href={curatorHref(row)}
+                aria-current={row.id === event?.id ? "page" : undefined}
+                className="inline-flex min-h-[44px] min-w-0 flex-wrap items-center gap-x-2 border-l-2 border-transparent px-3 py-1 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)] aria-[current=page]:border-[var(--accent-vermilion)] aria-[current=page]:bg-[var(--bg-whisper)] aria-[current=page]:text-[var(--accent-vermilion-ink)]"
+              >
+                <span className="font-medium [overflow-wrap:anywhere]">
+                  {row.roundCode ?? row.title}
+                </span>
+                <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                  {c.stageLabels[row.id === event?.id ? stage : visibleStage(row.status)]}
+                </span>
+              </Link>
+            ))}
+          </nav>
+        ) : null}
+        <div className="border-y border-[var(--border-hair)] py-3">
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <div
+              role="group"
+              aria-label={main ? c.period : c.status}
+              className="flex flex-wrap items-center gap-x-1"
+            >
+              {stages.map((key) => (
+                <button
+                  key={key}
+                  type="button"
+                  disabled={locked}
+                  aria-pressed={stage === key}
+                  onClick={() => chooseStage(key)}
+                  className="min-h-[44px] cursor-pointer border-b-2 border-transparent bg-transparent px-3 text-sm font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] aria-pressed:border-[var(--accent-vermilion)] aria-pressed:text-[var(--accent-vermilion-ink)] disabled:cursor-wait"
+                >
+                  {c.stageLabels[key]}
+                </button>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-x-5 font-medium text-[var(--ink-primary)]">
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={intake}
+                  disabled={locked}
+                  onChange={(e) => toggleIntake(e.target.checked)}
+                />
+                {c.intake}
+              </label>
+              <label className="inline-flex min-h-[44px] cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={reviewOpen}
+                  disabled={locked}
+                  onChange={(e) => toggleReview(e.target.checked)}
+                />
+                {c.review}
+              </label>
+            </div>
+          </div>
+          {event || main ? (
+            <p className="m-0 mt-2 text-[13px] font-medium">
+              {event ? c.currentHint : c.initialHint}
+            </p>
           ) : null}
         </div>
         {event ? (
@@ -486,33 +718,10 @@ function EventEditor({
             <fieldset disabled={locked} className="m-0 min-w-0 space-y-4 border-none p-0">
               <FormCard title={c.form}>
                 <div className={grid}>
-                  {!event ? (
-                    <HairlineSelect
-                      label={c.template}
-                      defaultValue=""
-                      onChange={(e) =>
-                        setForm(
-                          draft(
-                            dashboard.events.find((row) => row.id === e.target.value),
-                            true,
-                          ),
-                        )
-                      }
-                    >
-                      <option value="">{c.reset}</option>
-                      {dashboard.events
-                        .filter((row) => !row.takenDownAt)
-                        .map((row) => (
-                          <option key={row.id} value={row.id}>
-                            {row.title}
-                          </option>
-                        ))}
-                    </HairlineSelect>
-                  ) : null}
                   <HairlineInput
                     required
                     maxLength={160}
-                    label={c.name}
+                    label={main ? c.editionTitle : c.name}
                     value={form.title}
                     onChange={(e) => fields({ title: e.target.value })}
                   />
@@ -526,51 +735,29 @@ function EventEditor({
                     value={form.slug}
                     onChange={(e) => fields({ slug: e.target.value })}
                   />
-                  <HairlineSelect
-                    label={copy.categoryLabel}
-                    value={form.category}
-                    onChange={(e) => fields({ category: e.target.value as EventCategory })}
-                  >
-                    <option value="powlshaw_main">{copy.categoryMain}</option>
-                    <option value="special_event">{copy.categorySpecial}</option>
-                  </HairlineSelect>
-                  <HairlineInput
-                    type="number"
-                    min={1}
-                    max={999}
-                    label={c.edition}
-                    value={form.edition}
-                    onChange={(e) => fields({ edition: e.target.value })}
-                  />
-                  <HairlineInput
-                    maxLength={32}
-                    label={copy.roundCodeLabel}
-                    value={form.round}
-                    onChange={(e) => fields({ round: e.target.value })}
-                  />
-                  <HairlineInput
-                    maxLength={8}
-                    label={copy.coverNumeralLabel}
-                    value={form.cover}
-                    onChange={(e) => fields({ cover: e.target.value })}
-                  />
-                  <HairlineSelect
-                    label={copy.parentSlugLabel}
-                    value={form.parent}
-                    onChange={(e) => fields({ parent: e.target.value })}
-                  >
-                    <option value="">—</option>
-                    {dashboard.events
-                      .filter(
-                        (row) =>
-                          row.id !== event?.id && (!row.takenDownAt || row.slug === form.parent),
-                      )
-                      .map((row) => (
-                        <option key={row.id} value={row.slug}>
-                          {row.title}
-                        </option>
-                      ))}
-                  </HairlineSelect>
+                  {main ? (
+                    <HairlineInput
+                      type="number"
+                      name="edition"
+                      required
+                      readOnly={!!event && event.editionNumber !== null}
+                      min={1}
+                      max={999}
+                      label={c.edition}
+                      error={existingEdition ? c.errors.edition_exists : null}
+                      value={form.edition}
+                      onChange={(e) => fields({ edition: e.target.value })}
+                    />
+                  ) : (
+                    <HairlineInput
+                      required
+                      maxLength={8}
+                      label={c.cover}
+                      placeholder={c.season}
+                      value={form.cover}
+                      onChange={(e) => fields({ cover: e.target.value })}
+                    />
+                  )}
                   <HairlineSelect
                     label={copy.emblemLabel}
                     value={form.emblem}
@@ -583,6 +770,62 @@ function EventEditor({
                     ))}
                   </HairlineSelect>
                 </div>
+                {event && main && form.title !== event.title ? (
+                  <StatusNotice variant="info">{c.editionHint}</StatusNotice>
+                ) : null}
+                {main ? (
+                  <div className="mt-6 space-y-3 border-y border-[var(--border-hair)] py-4">
+                    <HairlineInput
+                      label={event ? c.round : c.firstRound}
+                      required={!event || !!event.roundCode || hasAdditional}
+                      name="round-0"
+                      maxLength={32}
+                      value={form.round}
+                      error={nameErrors[0] ?? null}
+                      onChange={(e) => fields({ round: e.target.value })}
+                    />
+                    <p className="m-0 text-[13px] font-medium">
+                      {event ? c.appendHint : c.roundHint}
+                    </p>
+                    {form.additionalRounds.map((name, i) => (
+                      <div
+                        key={i}
+                        className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+                      >
+                        <HairlineInput
+                          label={c.additionalRound + " " + (i + 1)}
+                          name={"round-" + (i + 1)}
+                          maxLength={32}
+                          required
+                          autoComplete="off"
+                          value={name}
+                          error={nameErrors[i + 1] ?? null}
+                          onChange={(e) =>
+                            fields({
+                              additionalRounds: form.additionalRounds.map((value, index) =>
+                                index === i ? e.target.value : value,
+                              ),
+                            })
+                          }
+                        />
+                        <Order
+                          index={i}
+                          count={form.additionalRounds.length}
+                          onChange={(dir) =>
+                            fields({ additionalRounds: move(form.additionalRounds, i, dir) })
+                          }
+                        />
+                      </div>
+                    ))}
+                    <PaperButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => fields({ additionalRounds: [...form.additionalRounds, ""] })}
+                    >
+                      {c.addRound}
+                    </PaperButton>
+                  </div>
+                ) : null}
                 {event && form.slug !== event.slug ? (
                   <StatusNotice variant="info">{c.slugWarning}</StatusNotice>
                 ) : null}
@@ -757,7 +1000,13 @@ function EventEditor({
               </FormCard>
               <div className="flex flex-wrap items-center gap-4">
                 <ArictiaButton type="submit" disabled={locked}>
-                  {event ? c.save : c.create}
+                  {event
+                    ? main
+                      ? c.saveRound
+                      : c.saveChanges
+                    : main
+                      ? c.createEdition
+                      : c.createActivity}
                 </ArictiaButton>
                 {notice}
               </div>
@@ -836,7 +1085,7 @@ function EventEditor({
       ) : null}
       <PaperDialog
         open={dialog !== null}
-        title={dialog === "delete" ? c.delete : c.archive}
+        title={dialog === "delete" ? c.delete : main ? c.archiveRound : c.archive}
         onClose={() => {
           if (!busy) setDialog(null);
         }}
@@ -878,7 +1127,13 @@ function EventEditor({
             />
           </>
         ) : (
-          <p>{c.archiveHint}</p>
+          <>
+            <p>{event ? eventTitle(event) : null}</p>
+            <p>
+              {main ? (otherActive ? c.archiveRoundHint : c.archiveEditionHint) : c.archiveHint}
+            </p>
+            <p>{c.editionUndo}</p>
+          </>
         )}
       </PaperDialog>
     </section>

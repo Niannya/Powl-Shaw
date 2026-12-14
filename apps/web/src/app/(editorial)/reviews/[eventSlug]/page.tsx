@@ -21,7 +21,9 @@ import { getEventDto } from "@/server/events/queries";
 
 export const instant = false;
 
-async function getEventHeaderCached(eventSlug: string): Promise<EventDto | null> {
+async function getEventHeaderCached(
+  eventSlug: string,
+): Promise<(EventDto & { editionActive?: boolean }) | null> {
   "use cache";
   cacheLife("hours");
   try {
@@ -33,7 +35,9 @@ async function getEventHeaderCached(eventSlug: string): Promise<EventDto | null>
   return getEventDto(handle.client, eventSlug);
 }
 
-async function resolveEventHeaderSafe(eventSlug: string): Promise<EventDto | null> {
+async function resolveEventHeaderSafe(
+  eventSlug: string,
+): Promise<(EventDto & { editionActive?: boolean }) | null> {
   if (!isCacheTag(`event:${eventSlug}`)) {
     return null;
   }
@@ -161,7 +165,7 @@ export default async function ReviewEventPage({
   }
 
   const volumeHref =
-    eventHeader.status !== "archived"
+    eventHeader.editionActive || eventHeader.status !== "archived"
       ? (eventHeader.category === "powlshaw_main" ? "/powlshaw/current?e=" : "/events/current?e=") +
         encodeURIComponent(eventHeader.slug)
       : eventHeader.category === "powlshaw_main" && eventHeader.editionNumber !== null
@@ -193,7 +197,7 @@ export default async function ReviewEventPage({
           href={volumeHref}
           className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
         >
-          {eventHeader.status === "archived"
+          {!eventHeader.editionActive && eventHeader.status === "archived"
             ? P4_UI_COPY.reviews.backToArchivedVolumeLink
             : P4_UI_COPY.reviews.backToVolumeLink}
         </Link>

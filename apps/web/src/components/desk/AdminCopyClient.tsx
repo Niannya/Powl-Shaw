@@ -13,11 +13,12 @@ import {
   type CopyOverrideKey,
   type CopyOverridesMap,
 } from "@powlshaw/contracts";
-import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
+import { DeskAdminShell, managementTabs } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
   EmptyState,
   HairlineInput,
+  HairlineSelect,
   HairlineTextarea,
   Icon,
   IndexTab,
@@ -27,6 +28,7 @@ import {
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import {
+  ADMIN_DESK_COPY as admin,
   getSiteCopyByKey,
   INACTIVE_COPY_KEYS,
   P2_UI_COPY,
@@ -345,11 +347,7 @@ export function AdminCopyClient({
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
-      <div
-        role="tablist"
-        aria-label={P3_UI_COPY.adminP3.copyPageTitle}
-        className="mb-5 flex flex-wrap gap-1 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-4 shadow-[var(--shadow-sheet-subtle)]"
-      >
+      <div role="tablist" aria-label={P3_UI_COPY.adminP3.copyPageTitle} className={managementTabs}>
         <IndexTab
           active={activeTab === "overrides"}
           count={dirtyCount}
@@ -362,10 +360,10 @@ export function AdminCopyClient({
           count={epigraphRows.length}
           onClick={() => handleSwitchTab("epigraphs")}
         >
-          门廊 12 句短句
+          {admin.epigraphs}
         </IndexTab>
         <IndexTab active={activeTab === "audio"} onClick={() => handleSwitchTab("audio")}>
-          门廊背景音轨
+          {admin.audio}
         </IndexTab>
       </div>
 
@@ -378,10 +376,32 @@ export function AdminCopyClient({
       {activeTab === "overrides" ? (
         <div role="tabpanel" aria-label="全站文案">
           <form onSubmit={(e) => void handleSaveOverrides(e)} noValidate className="space-y-4">
-            <div className="sticky top-[58px] z-10 border border-[var(--border-hair)] bg-[var(--surface-admin-sticky)] p-3 shadow-[var(--shadow-sheet-subtle)]">
+            <div className="z-10 space-y-3 border-y border-[var(--border-hair)] bg-[var(--surface-admin-sticky)] py-3 lg:sticky lg:top-[var(--header-main-h)]">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-                <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-[1fr_auto]">
+                <div className="grid min-w-0 flex-1 grid-cols-1 items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.6fr)_auto]">
+                  <HairlineSelect
+                    label={admin.filterByGroup}
+                    containerClassName="min-w-0"
+                    value={isSearching ? "" : activeGroup}
+                    onChange={(e) => {
+                      setActiveGroup(e.target.value);
+                      handleResetFilters();
+                    }}
+                  >
+                    {isSearching && (
+                      <option value="" disabled>
+                        {admin.filterByGroup}
+                      </option>
+                    )}
+                    {COPY_GROUPS.map((group) => (
+                      <option key={group.id} value={group.id}>
+                        {group.label}
+                      </option>
+                    ))}
+                  </HairlineSelect>
                   <HairlineInput
+                    type="search"
+                    containerClassName="min-w-0"
                     label={catalog.chrome.nav.search}
                     placeholder={P3_UI_COPY.adminP3.copySearchPlaceholder}
                     value={searchQuery}
@@ -400,7 +420,7 @@ export function AdminCopyClient({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium tabular-nums text-[var(--ink-secondary)]">
                     已修改 {dirtyCount} 项
                   </span>
                   <ArictiaButton type="submit" tone="zone" disabled={savingOverrides}>
@@ -408,30 +428,7 @@ export function AdminCopyClient({
                   </ArictiaButton>
                 </div>
               </div>
-
-              <div className="mt-3 flex flex-wrap gap-1 border-t border-[var(--border-hair)] pt-2.5">
-                {COPY_GROUPS.map((group) => (
-                  <button
-                    key={group.id}
-                    type="button"
-                    aria-pressed={!isSearching && activeGroup === group.id}
-                    onClick={() => {
-                      setActiveGroup(group.id);
-                      setOnlyModified(false);
-                      setSearchQuery("");
-                    }}
-                    className={`inline-flex min-h-[44px] items-center border-b-2 px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] ${
-                      !isSearching && activeGroup === group.id
-                        ? "border-[var(--ink-primary)] text-[var(--ink-primary)]"
-                        : "border-transparent text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    {group.label}
-                  </button>
-                ))}
-              </div>
             </div>
-
             <p
               role="status"
               className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums"
@@ -457,13 +454,14 @@ export function AdminCopyClient({
                   const currentDraft = draftOverrides[key] ?? "";
                   const trimmedLen = currentDraft.trim().length;
                   const isOverridden = trimmedLen > 0;
+                  const dirty = currentDraft.trim() !== (baselineOverrides[key] ?? "").trim();
                   const isTooLong = trimmedLen > MAX_COPY_OVERRIDE_LENGTH;
                   const useTextarea = defaultCopy.length > 28;
 
                   return (
                     <li
                       key={key}
-                      className="border border-[var(--border-hair)] bg-[var(--bg-panel)] p-3.5"
+                      className="min-w-0 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4 [overflow-wrap:anywhere]"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
@@ -472,12 +470,18 @@ export function AdminCopyClient({
                               {fieldLabels[key]}
                             </div>
                           )}
-                          <code className="font-[family-name:var(--font-mono)] text-[11px] leading-[1.5] break-all text-[var(--ink-muted)]">
+                          {(dirty || isOverridden) && (
+                            <span className="mr-2 inline-block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] underline underline-offset-4">
+                              {dirty ? admin.editing : admin.copied}
+                            </span>
+                          )}
+                          <code className="font-[family-name:var(--font-mono)] text-[12px] leading-[1.5] break-all text-[var(--ink-muted)]">
                             {key}
                           </code>
                         </div>
                         <PaperButton
                           variant="secondary"
+                          className="shrink-0 whitespace-nowrap"
                           disabled={savingOverrides || !isOverridden}
                           onClick={() =>
                             setDraftOverrides((prev) => ({
@@ -491,13 +495,13 @@ export function AdminCopyClient({
                         </PaperButton>
                       </div>
 
-                      <p className="m-0 mt-1.5 font-[family-name:var(--font-body-serif)] text-[12.5px] leading-[1.6] text-[var(--ink-secondary)]">
+                      <p className="m-0 mt-1.5 font-[family-name:var(--font-ui)] text-sm leading-[1.6] text-[var(--ink-secondary)]">
                         {defaultCopy}
                       </p>
 
                       <div className="mt-2">
                         {INACTIVE_COPY_KEYS.has(key) ? (
-                          <p className="text-[13px] text-[var(--ink-secondary)]">
+                          <p className="font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">
                             {P3_UI_COPY.adminP3.copyInactive}
                             {currentDraft && (
                               <span className="block break-words">{currentDraft}</span>
@@ -560,7 +564,7 @@ export function AdminCopyClient({
       ) : null}
 
       {activeTab === "epigraphs" ? (
-        <div role="tabpanel" aria-label="门廊 12 句短句">
+        <div role="tabpanel" aria-label={admin.epigraphs}>
           <SectionRule
             eyebrow={catalog.desk.admin.epigraphPoolHeading}
             spacingTop="none"
@@ -682,7 +686,7 @@ export function AdminCopyClient({
       ) : null}
 
       {activeTab === "audio" ? (
-        <div role="tabpanel" aria-label="门廊背景音轨">
+        <div role="tabpanel" aria-label={admin.audio}>
           <SectionRule eyebrow={catalog.desk.admin.prologueAudioHeading} spacingTop="none" />
 
           <form onSubmit={(e) => void handleSavePrologueSettings(e)} noValidate className="mt-5">

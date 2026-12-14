@@ -181,7 +181,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
       activeSection="overview"
       role={actor.role}
       username={actor.username}
-      title="账号与笔名"
+      title={catalog.chrome.topbar.accountMenuManage}
     >
       <div className="space-y-5">
         <section className={CARD_CLASS}>

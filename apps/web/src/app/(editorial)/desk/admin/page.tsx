@@ -15,15 +15,31 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-export default async function DeskAdminPage() {
+export default async function DeskAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    tab?: string | string[];
+    q?: string | string[];
+    page?: string | string[];
+  }>;
+}) {
   const actor = await requireDeskActor("/desk/admin");
-  const data = await loadAdminConsoleData(actor);
+  const data = await loadAdminConsoleData(actor, await searchParams);
   if (!data) {
     redirect("/home");
   }
   return (
     <DeskNavigation actor={actor}>
-      <AdminConsoleClient initialData={data} />
+      <AdminConsoleClient
+        key={JSON.stringify([
+          data.tab,
+          data.claimPage.page,
+          data.workPage.page,
+          data.workPage.query,
+        ])}
+        initialData={data}
+      />
     </DeskNavigation>
   );
 }

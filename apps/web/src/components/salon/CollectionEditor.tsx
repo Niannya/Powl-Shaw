@@ -9,11 +9,10 @@ type Props = {
   personal: boolean;
   options: Awaited<ReturnType<typeof collectionOptions>>;
   draft: Awaited<ReturnType<typeof collectionDraft>>;
-  limit: number;
 };
 const action =
   "ps-tap-44 min-h-[44px] cursor-pointer px-2 text-sm text-[var(--zone-accent-ink)] underline underline-offset-4 disabled:opacity-50 disabled:no-underline";
-export function CollectionEditor({ personal, options, draft, limit }: Props) {
+export function CollectionEditor({ personal, options, draft }: Props) {
   const [title, setTitle] = useState(draft?.title ?? "");
   const [intro, setIntro] = useState(draft?.intro === draft?.kind ? "" : (draft?.intro ?? ""));
   const [kind, setKind] = useState<Selection["kind"]>(
@@ -68,9 +67,7 @@ export function CollectionEditor({ personal, options, draft, limit }: Props) {
           ? c.retry
           : result.code === "unauthorized"
             ? c.loggedOut
-            : result.code === "edit_window_expired"
-              ? c.editExpired
-              : c.fail,
+            : c.fail,
       );
     } catch {
       setError(c.network);
@@ -143,10 +140,6 @@ export function CollectionEditor({ personal, options, draft, limit }: Props) {
                     aria-label={(slugs.includes(w.slug) ? c.remove : c.add) + w.title}
                     onClick={() => {
                       if (slugs.includes(w.slug)) return move(slugs.indexOf(w.slug), 0);
-                      if (slugs.length >= limit) {
-                        setError(c.limit);
-                        return;
-                      }
                       setError("");
                       setSlugs([...slugs, w.slug]);
                     }}
@@ -166,7 +159,7 @@ export function CollectionEditor({ personal, options, draft, limit }: Props) {
           </section>
           <section className="min-w-0 border-t border-[var(--border-control)] bg-[var(--bg-sheet)] p-4">
             <h2 className="mb-3 text-lg" aria-live="polite">
-              {c.selected} · {selected.length}/{limit}
+              {c.selected} · {selected.length}
             </h2>
             <ol className="list-decimal divide-y divide-[var(--border-hair)] pl-5">
               {selected.map((w, i) => (

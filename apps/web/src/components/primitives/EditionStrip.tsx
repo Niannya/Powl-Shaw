@@ -1,13 +1,13 @@
 "use client";
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore, type KeyboardEvent } from "react";
 import Link from "next/link";
-import type { CycleWheelItem } from "./CycleWheel";
+import type { CycleWheelItem, CycleWheelProps } from "./CycleWheel";
 
 export interface EditionStripProps {
   items: readonly CycleWheelItem[];
   activeId: string;
-  mode?: "edition" | "season";
+  mode?: CycleWheelProps["mode"];
   ariaLabel: string;
   onSelect?: ((id: string) => void) | undefined;
   className?: string;
@@ -44,6 +44,21 @@ export function EditionStrip({
 }: Readonly<EditionStripProps>) {
   const isDesktop = useSyncExternalStore(subscribeDesktopQuery, getDesktopSnapshot, () => null);
   const activeLinkRef = useRef<HTMLAnchorElement | null>(null);
+  const isCurrent = mode === "round" || mode === "activity";
+
+  function handleKeyDown(event: KeyboardEvent<HTMLOListElement>) {
+    if (items.length < 2 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    const step = event.key === "ArrowLeft" ? -1 : 1;
+    const links = event.currentTarget.querySelectorAll("a");
+    const position = Array.from(links).findIndex((link) => link === event.target);
+    if (position < 0) return;
+    const target = links[(position + step + links.length) % links.length];
+    target?.focus({ preventScroll: true });
+    target?.click();
+  }
 
   useEffect(() => {
     if (isDesktop !== false) return;
@@ -66,13 +81,13 @@ export function EditionStrip({
       aria-label={ariaLabel}
       data-component="edition-strip"
       data-mode={mode}
-      className={`ps-hide-scrollbar w-full min-w-0 max-w-full overflow-x-auto border-b border-[var(--border-hair)] bg-[var(--bg-page)] lg:hidden ${className}`.trim()}
+      className={`ps-hide-scrollbar w-full min-w-0 max-w-full overflow-x-auto overscroll-x-contain border-b border-[var(--border-hair)] bg-[var(--bg-page)] lg:hidden ${className}`.trim()}
     >
-      <ol className="m-0 flex list-none items-center gap-1 px-1 py-1.5">
+      <ol onKeyDown={handleKeyDown} className="m-0 flex list-none items-center gap-1 px-1 py-1.5">
         {items.map((item) => {
           const isActive = item.id === activeId;
           return (
-            <li key={item.id} className="shrink-0">
+            <li key={item.id} className="max-w-full shrink-0">
               <Link
                 {...(isActive ? { ref: activeLinkRef } : {})}
                 href={item.href}
@@ -88,15 +103,15 @@ export function EditionStrip({
                   : {})}
                 className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center border-b-2 px-3 no-underline transition-colors duration-[140ms] ${
                   isActive
-                    ? "border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] font-semibold text-[var(--accent-vermilion-ink)]"
+                    ? `border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] font-semibold text-[var(--accent-vermilion-ink)] ${isCurrent ? "border-l-[2.5px]" : ""}`
                     : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                 }`}
               >
                 <span
                   lang={mode === "edition" ? "en" : "zh-CN"}
                   className={
-                    mode === "season"
-                      ? "font-[family-name:var(--font-display-serif)] text-[15px]"
+                    mode !== "edition"
+                      ? "font-[family-name:var(--font-display-serif)] text-[15px] [overflow-wrap:anywhere]"
                       : "font-[family-name:var(--font-en)] text-[16px] tabular-nums"
                   }
                 >

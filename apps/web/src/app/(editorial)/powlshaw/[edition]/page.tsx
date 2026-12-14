@@ -39,7 +39,7 @@ export default async function PowlshawEditionPage({
     notFound();
   }
 
-  if (bundle.volume.event.status !== "archived") {
+  if (bundle.editionActive || bundle.volume.event.status !== "archived") {
     redirect(`/powlshaw/current?${new URLSearchParams({ e: bundle.volume.event.slug })}`);
   }
 

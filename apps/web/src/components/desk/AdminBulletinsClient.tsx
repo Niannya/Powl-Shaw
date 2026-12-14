@@ -4,7 +4,7 @@ import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
+import { DeskAdminShell, managementTabs } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
   DangerConfirmAction,
@@ -246,7 +246,7 @@ export function AdminBulletinsClient({
       <div
         role="tablist"
         aria-label={P3_UI_COPY.adminP3.bulletinsPageTitle}
-        className="mb-5 flex flex-wrap gap-1 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-4 shadow-[var(--shadow-sheet-subtle)]"
+        className={managementTabs}
       >
         <IndexTab
           active={activeTab === "bulletins"}

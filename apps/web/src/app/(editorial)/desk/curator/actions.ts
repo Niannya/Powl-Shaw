@@ -36,6 +36,7 @@ import {
   createEvent,
   restoreEvent,
   setEventIntake,
+  setEventReview,
   decideSubmission,
   takeDownEvent,
   updateEvent,
@@ -226,6 +227,18 @@ export async function saveCuratorEventAction(
         error: {
           code: "invalid_input",
           message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "invalid_input"),
+        },
+      };
+    if (
+      parsed.data.category === "powlshaw_main" &&
+      payload.mode === "create" &&
+      (!parsed.data.editionNumber || !parsed.data.roundCode?.trim())
+    )
+      return {
+        ok: false,
+        error: {
+          code: "invalid_round",
+          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "invalid_round"),
         },
       };
     const result =
@@ -507,6 +520,33 @@ export async function setCuratorEventIntakeAction(
       return { ok: false, code: "forbidden" };
     }
     return setEventIntake(client, {
+      actorId,
+      eventSlug: parsed.data.eventSlug,
+      expectedVersion: parsed.data.expectedVersion,
+      enabled: options.enabled,
+    });
+  });
+}
+
+export async function setCuratorEventReviewAction(
+  options: CuratorLifecycleWriteOptions & { readonly enabled: boolean },
+): Promise<ActionResult<{ readonly version: number }>> {
+  const siteCopy = await getResolvedSiteCopyCached();
+  const parsed = parseLifecycleWriteOptions(siteCopy.errors.unexpectedErrorDescription, options);
+  if (!parsed.ok) {
+    return { ok: false, error: { code: "invalid_input", message: parsed.message } };
+  }
+  if (typeof options.enabled !== "boolean") {
+    return {
+      ok: false,
+      error: { code: "invalid_input", message: siteCopy.errors.unexpectedErrorDescription },
+    };
+  }
+  return runLifecycleWrite(async (client, actorId) => {
+    if (!(await canManageEventBySlug(client, actorId, parsed.data.eventSlug))) {
+      return { ok: false, code: "forbidden" };
+    }
+    return setEventReview(client, {
       actorId,
       eventSlug: parsed.data.eventSlug,
       expectedVersion: parsed.data.expectedVersion,

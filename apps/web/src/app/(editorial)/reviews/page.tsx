@@ -97,12 +97,18 @@ export default async function ReviewsOverviewPage() {
   // Live windows are the current period; archived runs are the past. The two
   // groups are decided by `status`, never by "first row", because a quiet current
   // period must not borrow an archived edition just to fill the featured slot.
-  const currentMain = overview.mainEvents.filter((item) => item.status !== "archived").reverse();
-  const currentSpecial = overview.specialEvents
-    .filter((item) => item.status !== "archived")
+  const currentMain = overview.mainEvents
+    .filter((item) => item.editionActive || item.status !== "archived")
     .reverse();
-  const pastMain = overview.mainEvents.filter((item) => item.status === "archived").reverse();
-  const pastSpecial = overview.specialEvents.filter((item) => item.status === "archived").reverse();
+  const currentSpecial = overview.specialEvents
+    .filter((item) => item.editionActive || item.status !== "archived")
+    .reverse();
+  const pastMain = overview.mainEvents
+    .filter((item) => !item.editionActive && item.status === "archived")
+    .reverse();
+  const pastSpecial = overview.specialEvents
+    .filter((item) => !item.editionActive && item.status === "archived")
+    .reverse();
 
   const current = [...currentMain, ...currentSpecial];
   const groups = [

@@ -37,6 +37,7 @@ export interface EventPublicAskboxEntry extends AskboxItemDto {
 
 export interface EventVolumePageBundle {
   readonly volume: EventVolumeViewDto;
+  readonly editionActive?: boolean;
   readonly wheelItems: readonly CycleWheelItem[];
   readonly activeWheelId: string;
   readonly anthologySlugs: readonly string[];
@@ -65,6 +66,7 @@ function activityYear(row: EventCatalogEntry): number {
 }
 
 function extractSeasonGlyph(row: EventCatalogEntry): string {
+  if (row.coverNumeral?.trim()) return row.coverNumeral.trim();
   const meta = EVENT_ACTIVITY_META[row.slug];
   if (meta !== undefined) return meta.season;
 
@@ -85,7 +87,7 @@ function extractSeasonGlyph(row: EventCatalogEntry): string {
  */
 function currentSeasonGlyph(row: EventCatalogEntry): string {
   const glyph = row.coverNumeral?.trim();
-  if (glyph && Array.from(glyph).length === 1) return glyph;
+  if (glyph) return glyph;
   const meta = EVENT_ACTIVITY_META[row.slug];
   if (meta !== undefined) return meta.season;
 
@@ -171,8 +173,8 @@ function buildCategoryWheelItems(
         .sort(
           (a, b) =>
             b.editionNumber! - a.editionNumber! ||
-            b.createdAt.localeCompare(a.createdAt) ||
-            b.sortOrder - a.sortOrder ||
+            a.sortOrder - b.sortOrder ||
+            a.createdAt.localeCompare(b.createdAt) ||
             a.slug.localeCompare(b.slug),
         );
       const singles = eligible
@@ -190,7 +192,7 @@ function buildCategoryWheelItems(
           label:
             row.editionNumber === null
               ? currentSeasonGlyph(row)
-              : String(row.editionNumber).padStart(2, "0"),
+              : row.roundCode?.trim() || String(row.editionNumber).padStart(2, "0"),
           ...(sup === undefined ? {} : { sup }),
           ...(row.editionNumber === null ? {} : { editionNumber: row.editionNumber }),
           title: row.title,
@@ -425,8 +427,26 @@ function isFoldableArchivedFriendship(row: EventCatalogEntry): boolean {
   );
 }
 
+function currentEntries(catalog: readonly EventCatalogEntry[]) {
+  const active = new Set(
+    catalog.flatMap((row) =>
+      row.category === "powlshaw_main" && row.status !== "archived" && row.editionNumber !== null
+        ? [row.editionNumber]
+        : [],
+    ),
+  );
+  return catalog.filter(
+    (row) =>
+      row.status !== "archived" ||
+      (row.category === "powlshaw_main" &&
+        row.editionNumber !== null &&
+        active.has(row.editionNumber)),
+  );
+}
+
 function archivedIndexRows(catalog: readonly EventCatalogEntry[]): readonly EventCatalogEntry[] {
-  return catalog.filter((row) => row.status === "archived" && !isFoldableArchivedFriendship(row));
+  const active = new Set(currentEntries(catalog));
+  return catalog.filter((row) => !active.has(row) && !isFoldableArchivedFriendship(row));
 }
 
 function archiveRootHref(category: EventCategory): string {
@@ -490,7 +510,7 @@ async function assembleVolumePageBundle(options: {
           ...entry,
           reviewsHref:
             volume.reviewsHref !== null || entry.withdrawn
-              ? `/reviews/${encodeURIComponent(volume.event.slug)}?${new URLSearchParams({ track, work: entry.slug })}`
+              ? `/reviews/${encodeURIComponent(entry.eventBadge?.slug ?? volume.event.slug)}?${new URLSearchParams({ track, work: entry.slug })}`
               : null,
         };
       }),
@@ -534,12 +554,12 @@ export async function loadEventVolumePageBundle(options: {
   if (rawParam.length === 0) {
     targetEntry = listed.find((row) => row.slug === wheelItems[0]?.id);
   } else if (options.category === "powlshaw_main" && /^\d+$/.test(rawParam)) {
-    // Numeric permalinks are archive URLs: an already archived edition answers
-    // even when a newer live round shares the number. Only an edition with no
-    // archived row falls through to the live one so the page can redirect.
+    const edition = Number.parseInt(rawParam, 10);
     targetEntry =
-      selectEditionEntry(listed, Number.parseInt(rawParam, 10)) ??
-      selectEditionEntry(catalog, Number.parseInt(rawParam, 10));
+      selectEditionEntry(listed, edition) ??
+      currentEntries(catalog)
+        .filter((row) => row.editionNumber === edition)
+        .sort((a, b) => a.sortOrder - b.sortOrder)[0];
   } else {
     targetEntry = catalog.find((row) => row.slug === rawParam);
   }
@@ -554,12 +574,15 @@ export async function loadEventVolumePageBundle(options: {
       targetEntry.slug;
   }
 
-  return assembleVolumePageBundle({
+  const bundle = await assembleVolumePageBundle({
     category: options.category,
     targetEntry,
     wheelItems,
     activeWheelId,
   });
+  return bundle
+    ? { ...bundle, editionActive: currentEntries(catalog).includes(targetEntry) }
+    : null;
 }
 
 export type CurrentPeriodSelection =
@@ -578,8 +601,8 @@ export function selectCurrentPeriodTarget(options: {
   readonly catalog: readonly EventCatalogEntry[];
   readonly targetParam?: string | null | undefined;
 }): CurrentPeriodSelection {
-  const currentRows = options.catalog.filter(
-    (row) => row.category === options.category && row.status !== "archived",
+  const currentRows = currentEntries(options.catalog).filter(
+    (row) => row.category === options.category,
   );
   const items = labelCurrentSlots(
     buildCategoryWheelItems(currentRows, options.category, { scope: "current" }),
@@ -589,7 +612,8 @@ export function selectCurrentPeriodTarget(options: {
   if (!target) return { kind: "empty", items };
   const entry = options.catalog.find((row) => row.slug === target);
   if (!entry) return { kind: "missing" };
-  if (entry.status === "archived") return { kind: "redirect", href: eventDetailHref(entry) };
+  if (!currentEntries(options.catalog).includes(entry))
+    return { kind: "redirect", href: eventDetailHref(entry) };
   if (entry.category !== options.category)
     return { kind: "redirect", href: currentPeriodHref(entry.category, entry.slug) };
   return { kind: "resolved", items, entry, activeItemId: entry.slug };

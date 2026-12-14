@@ -1,0 +1,46 @@
+/* V6 05 §3.1 and Refactoring UI §4.1. Keep the 92px CJK focus and 36px
+   neighbour ceilings. Reserve the year separately and fit the horizontal
+   name to the remaining width in full-em cells across both desktop sizes. */
+.name {
+  display: flex;
+  align-items: flex-start;
+  inline-size: 100%;
+  min-inline-size: 0;
+  container-type: inline-size;
+  writing-mode: horizontal-tb;
+  font-family: var(--font-display-serif);
+  color: var(--ink-secondary);
+  line-height: 1.14;
+  --ceiling: 2.25rem;
+  --year: 0rem;
+}
+
+[aria-current="page"] .name {
+  --ceiling: 5.75rem;
+  font-weight: 600;
+  color: var(--accent-vermilion);
+}
+
+.name:has(.year) {
+  --year: 3rem;
+}
+
+.text {
+  min-inline-size: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: min(2.25rem, var(--ceiling));
+  font-size: clamp(1rem, calc((100cqi - var(--year)) / var(--units)), var(--ceiling));
+}
+
+.year {
+  position: static;
+  margin-inline-start: 0.25rem;
+  font: 500 13px/1 var(--font-edition-numeral);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted);
+}
+
+[aria-current="page"] .year {
+  color: var(--accent-vermilion-ink);
+}
