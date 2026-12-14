@@ -35,10 +35,17 @@ function Turn({
   return (
     <div className={styles.turn}>
       <div className={styles.attribution}>
-        <span className="text-[var(--accent-vermilion-ink)]">
-          {answer ? copy.answerLabel : copy.askLabel}
-        </span>
-        <PublicSignature name={author.name} publicProfile={author.profile} className="max-w-full" />
+        <PublicSignature
+          name={author.name}
+          publicProfile={author.profile}
+          avatarSize={44}
+          className={author.profile ? styles.signed : styles.unsigned}
+          nameClassName="min-w-0"
+          linkClassName="no-underline"
+          overline={
+            <span className={styles.role}>{answer ? copy.answerLabel : copy.askLabel}</span>
+          }
+        />
         <span className={styles.date}>
           <time dateTime={at}>{Number.isNaN(date.getTime()) ? at : dateFormat.format(date)}</time>
           {edited ? " · " + copy.edited : null}
@@ -54,10 +61,7 @@ function LetterTitle({ group }: { group: BoxGroup }) {
   if (work) return <WorkTitle work={work} />;
   if (event)
     return (
-      <Link
-        href={boxHref({ event: event.slug, talk: true })}
-        className="underline-offset-4 hover:underline"
-      >
+      <Link href={boxHref({ event: event.slug, talk: true })} className="ps-sweep-link ps-tap-44">
         {copy.teamName(event.title)}
       </Link>
     );
@@ -87,7 +91,7 @@ function LetterLinks({ group, route }: { group: BoxGroup; route: BoxRoute }) {
   const visible = deliveries.some((d) => d.status === "public");
   const permalink = boxHref({ ref: group.ref });
   return (
-    <div className={styles.line}>
+    <div className={`${styles.line} ${styles.foot}`}>
       {ask && route.tab !== "received" ? (
         <Link className={styles.action} href={boxHref(ask) + "#box-write"}>
           {copy.askAgain}
@@ -139,11 +143,11 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
     >
       {received && !item ? (
         <div className="flex flex-wrap items-center justify-between gap-x-6">
-          <nav className={styles.line} aria-label={copy.tabs.received}>
+          <nav className={styles.options} aria-label={copy.tabs.received}>
             {(["pending", "answered", "archived", "all"] as const).map((key) => (
               <Link
                 key={key}
-                className={styles.action}
+                className={`ps-sweep-link ${styles.option}`}
                 aria-current={key === filter ? "page" : undefined}
                 href={boxHref({ tab, filter: key })}
               >
@@ -180,7 +184,7 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
         </p>
       ) : null}
       {groups.length ? (
-        <div className={styles.sheet}>
+        <div className={`${styles.sheet} ${styles.reader}`}>
           <div className={`${styles.measure} divide-y divide-[var(--border-hair)]`}>
             {groups.map((group) => (
               <article key={group.ref} className="py-7 first:pt-0 last:pb-0">

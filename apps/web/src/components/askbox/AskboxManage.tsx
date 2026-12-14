@@ -216,7 +216,11 @@ export function ManageLetter({
             <button
               key={op}
               type="button"
-              className={styles.action}
+              className={
+                op === "reply" || op === "approve"
+                  ? `ps-sweep-link ${styles.primary}`
+                  : styles.action
+              }
               disabled={pending}
               aria-haspopup={Object.hasOwn(copy.confirm, op) ? "dialog" : undefined}
               aria-expanded={op === "reply" ? reply : undefined}

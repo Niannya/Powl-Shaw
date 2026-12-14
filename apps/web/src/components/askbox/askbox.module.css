@@ -1,6 +1,6 @@
 .box {
   overflow-wrap: anywhere;
-  accent-color: var(--ink-primary);
+  accent-color: var(--accent-vermilion-ink);
 }
 
 .box :is(select, textarea, input) {
@@ -15,16 +15,20 @@
   gap: 0 1.1rem;
 }
 
+.option,
+.primary,
 .action,
 .choice,
 .note {
   font-family: var(--font-ui);
-  font-size: 0.81rem;
+  font-size: 0.82rem;
   line-height: 1.65;
-  letter-spacing: 0.015em;
+  letter-spacing: 0.02em;
   color: var(--ink-secondary);
 }
 
+.option,
+.primary,
 .action,
 .choice {
   display: inline-flex;
@@ -45,7 +49,38 @@
   color: var(--ink-muted);
 }
 
-.action:is([aria-current="page"], [aria-pressed="true"], [aria-expanded="true"]),
+.options {
+  display: flex;
+  align-items: center;
+  gap: 1.25rem;
+}
+
+.option,
+.primary {
+  white-space: nowrap;
+  justify-content: center;
+}
+
+.option::after,
+.primary::after {
+  bottom: 0.4rem;
+}
+
+.option:is([aria-current="page"], [aria-expanded="true"]),
+.primary:not(:disabled) {
+  color: var(--accent-vermilion-ink);
+  font-weight: 500;
+}
+
+.option:is([aria-current="page"], [aria-expanded="true"])::after {
+  transform: scaleX(1);
+}
+
+.primary:disabled {
+  cursor: not-allowed;
+  color: var(--ink-muted);
+}
+
 .action:not(:disabled):is(:hover, :focus-visible) {
   color: var(--ink-primary);
   text-decoration: underline;
@@ -54,19 +89,19 @@
 .note {
   margin: 0;
   color: var(--ink-muted);
-  font-size: 0.77rem;
+  font-size: 0.76rem;
 }
 
 .heading {
   margin: 0;
   color: var(--ink-primary);
-  font: 400 1.04rem/1.65 var(--font-display-serif);
+  font: 500 1.05rem/1.65 var(--font-display-serif);
   letter-spacing: 0.04em;
 }
 
 .sheet {
   background: var(--bg-sheet);
-  padding: 1.75rem 1.25rem;
+  padding: 1.5rem clamp(1rem, 5vw, 1.5rem);
 }
 
 .measure {
@@ -81,23 +116,50 @@
   gap: 0.85rem;
 }
 
+.reader {
+  container: letters / inline-size;
+}
+
 .turn {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-items: start;
-  gap: 0.75rem;
-  padding-block: 1.5rem;
+  gap: 0.875rem;
+  padding-block: 1.25rem;
 }
 
 .attribution {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
+  justify-content: space-between;
   gap: 0.375rem 0.75rem;
-  font: 500 0.96rem/1.7 var(--font-display-serif);
+  font: 500 0.96rem/1.55 var(--font-display-serif);
+  color: var(--ink-primary);
+}
+
+.signed,
+.unsigned {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: 12px;
+  max-width: 100%;
+}
+
+.role {
+  display: block;
+  color: var(--accent-vermilion-ink);
+  font: 400 1.02rem/1.6 var(--font-display-serif);
+}
+
+.signed:is(:hover, :focus-visible) {
+  color: var(--accent-vermilion-ink);
 }
 
 .date {
+  flex-shrink: 0;
+  padding-top: 0.2rem;
+
   font: 500 12px/1.65 var(--font-ui);
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
@@ -128,20 +190,67 @@
   }
 
   .turn {
+    padding-block: 1.5rem;
     grid-template-columns: 148px minmax(0, 1fr);
     gap: 1.5rem;
   }
 
   .attribution {
     flex-direction: column;
-    align-items: start;
     padding-right: 1rem;
     border-right: 1px solid var(--border-hair);
+  }
+
+  .date {
+    padding-top: 0;
+  }
+
+  .role {
+    line-height: 1.82;
+    margin-bottom: 0.25rem;
+  }
+
+  .foot {
+    padding-inline-start: calc(148px + 1.5rem);
+  }
+
+  /* The portrait and its 12px gap may occupy only the spare sheet margin.
+     325px is half the reading measure. Leave at least 1rem clear at the edge. */
+  @container letters (min-width: 0px) {
+    .signed {
+      --outset: clamp(0px, 50cqi - 325px + 1.25rem, 56px);
+      margin-inline-start: calc(-1 * var(--outset));
+      max-width: calc(100% + var(--outset));
+    }
+
+    .attribution:has(.signed) .date {
+      margin-inline-start: clamp(0px, 325px + 56px - 50cqi - 1.25rem, 56px);
+    }
   }
 }
 
 @media (max-width: 639px) {
+  .event > h2 {
+    flex-basis: 100%;
+  }
+
+  .box input[type="search"]::placeholder {
+    font-size: 0.86rem;
+  }
+
   .box :is(select, textarea, input[type="text"], input[type="search"]) {
     font-size: 1rem;
+  }
+}
+
+@media (pointer: coarse) {
+  .option,
+  .action,
+  .primary {
+    min-width: 44px;
+    justify-content: center;
+  }
+  .options {
+    gap: 0.75rem;
   }
 }

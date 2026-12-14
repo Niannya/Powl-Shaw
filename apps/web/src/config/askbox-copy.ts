@@ -43,7 +43,7 @@ export const askboxCopy = {
   find: "检索",
   byWork: "找文章",
   byPerson: "找人",
-  workQuery: "作品名、公开署名或站内文章链接",
+  workQuery: "作品名、署名或作品链接",
   personQuery: "昵称、主页名或公开笔名",
   results: "检索结果",
   reselect: "重新选择",

@@ -1,7 +1,8 @@
+import type { ReactNode } from "react";
 import Link from "next/link";
 import type { PublicAccountBadgeDto } from "@powlshaw/contracts";
 
-import { Avatar } from "@/components/primitives/Avatar";
+import { Avatar, type AvatarProps } from "@/components/primitives/Avatar";
 export interface PublicSignatureProps {
   /** The signature text already chosen by the author. Never replaced. */
   readonly name: string;
@@ -18,7 +19,8 @@ export interface PublicSignatureProps {
   readonly linkClassName?: string;
   readonly nicknameClassName?: string;
   /** Framed portrait edge in px; defaults to the inline 24px rhythm. */
-  readonly avatarSize?: 24 | 32 | 96;
+  readonly avatarSize?: AvatarProps["size"];
+  readonly overline?: ReactNode;
   readonly avatarUrl?: string | null | undefined;
 }
 
@@ -56,10 +58,16 @@ export function PublicSignature({
   nameClassName = "",
   linkClassName = DEFAULT_LINK_CLASS,
   avatarSize = 24,
+  overline,
   avatarUrl,
 }: Readonly<PublicSignatureProps>) {
   const slug = publicProfile?.slug ?? profileSlug;
-  const label = <span className={nameClassName}>{name}</span>;
+  const label = (
+    <span className={nameClassName}>
+      {overline}
+      {name}
+    </span>
+  );
   if (!slug || !PUBLIC_PROFILE_SLUG_PATTERN.test(slug))
     return <span className={className}>{label}</span>;
   return (

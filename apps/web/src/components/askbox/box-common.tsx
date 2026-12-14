@@ -215,10 +215,10 @@ export function Paging({
 export function WorkTitle({ work }: { work: { slug: string; title: string } }) {
   return (
     <Link
-      className="underline-offset-4 hover:underline"
+      className="ps-work-row ps-folio-title ps-tap-44 inline-flex max-w-full items-center"
       href={`/works/${encodeURIComponent(work.slug)}`}
     >
-      {copy.work(work.title)}
+      <span className="ps-work-row-title">{copy.work(work.title)}</span>
     </Link>
   );
 }

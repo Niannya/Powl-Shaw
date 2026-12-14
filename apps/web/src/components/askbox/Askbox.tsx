@@ -85,7 +85,7 @@ export function Askbox({ page, route }: { page: BoxPage; route: BoxRoute }) {
   const gated = tab !== "public" && !viewer;
 
   return (
-    <div className={`${styles.box} flex min-w-0 flex-col gap-5`}>
+    <div className={`${styles.box} flex min-w-0 flex-col gap-4 sm:gap-6`}>
       <div className="flex flex-wrap items-center justify-between gap-x-4 sm:border-b sm:border-[var(--border-hair)]">
         <nav
           aria-label={copy.title}
@@ -96,7 +96,7 @@ export function Askbox({ page, route }: { page: BoxPage; route: BoxRoute }) {
               key={key}
               href={boxHref({ tab: key })}
               active={key === tab}
-              className="whitespace-nowrap max-sm:px-1.5"
+              className="whitespace-nowrap max-sm:px-1.5 max-sm:gap-1"
               {...(key === "received" && viewer?.pending ? { count: viewer.pending } : {})}
             >
               {copy.tabs[key]}
@@ -106,7 +106,11 @@ export function Askbox({ page, route }: { page: BoxPage; route: BoxRoute }) {
         {viewer ? (
           <div className={`${received ? "flex" : "hidden"} flex-wrap items-center gap-x-5 sm:flex`}>
             <CopyLink href={boxHref({ profile: viewer.person.slug })} label={copy.personal} />
-            <Link className={styles.action} href={settings} aria-expanded={!!route.settings}>
+            <Link
+              className={`ps-sweep-link ${styles.option}`}
+              href={settings}
+              aria-expanded={!!route.settings}
+            >
               {copy.settings}
             </Link>
           </div>

@@ -17,9 +17,9 @@ function Person({ person }: { person: BoxPerson }) {
       <PublicSignature
         name={person.nickname}
         publicProfile={person}
-        avatarSize={32}
+        avatarSize={44}
         className="max-w-full"
-        nameClassName="font-[family-name:var(--font-display-serif)]"
+        nameClassName="min-w-0 font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.6]"
       />
       <p className={styles.note}>
         {[person.bylines.join("、"), receiving(person)].filter(Boolean).join(" · ")}
@@ -39,21 +39,21 @@ function FindForm({ route }: { route: BoxRoute }) {
       action="/askbox"
       role="search"
       aria-label={copy.find}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 pr-1 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-8"
+      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 pr-1.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-8"
     >
       {route.event ? (
         <input type="hidden" name="event" value={route.event} />
       ) : (
-        <div className={`${styles.line} col-span-2 sm:col-auto`}>
+        <div className={`${styles.options} col-span-2 sm:col-auto`}>
           <Link
-            className={styles.action}
+            className={`ps-sweep-link ${styles.option}`}
             href={boxHref()}
             aria-current={!people ? "page" : undefined}
           >
             {copy.byWork}
           </Link>
           <Link
-            className={styles.action}
+            className={`ps-sweep-link ${styles.option}`}
             href={boxHref({ mode: "person" })}
             aria-current={people ? "page" : undefined}
           >
@@ -73,9 +73,9 @@ function FindForm({ route }: { route: BoxRoute }) {
         maxLength={1024}
         required={people}
         pattern={people ? ".*\\S.*" : undefined}
-        className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.98rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] ${route.event ? "sm:col-span-2" : ""}`}
+        className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] ${route.event ? "sm:col-span-2" : ""}`}
       />
-      <ArictiaButton type="submit" tone="ink">
+      <ArictiaButton type="submit" tone="zone">
         {copy.find}
       </ArictiaButton>
     </Form>
@@ -140,17 +140,17 @@ export function AskboxFind({ page, route }: { page: BoxPage; route: BoxRoute }) 
   return (
     <>
       {event ? (
-        <div className={styles.line}>
+        <div className={`${styles.line} ${styles.event}`}>
           <h2 className={styles.heading}>{event.title}</h2>
           <Link
-            className={styles.action}
+            className={`ps-sweep-link ${styles.option}`}
             href={boxHref({ event: event.slug })}
             aria-current={!route.talk ? "page" : undefined}
           >
             {copy.author}
           </Link>
           <Link
-            className={styles.action}
+            className={`ps-sweep-link ${styles.option}`}
             href={boxHref({ event: event.slug, talk: true })}
             aria-current={route.talk ? "page" : undefined}
           >

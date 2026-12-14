@@ -1,7 +1,7 @@
 export interface AvatarProps {
   readonly nickname: string;
   readonly avatarUrl?: string | null | undefined;
-  readonly size?: 24 | 32 | 96;
+  readonly size?: 24 | 32 | 44 | 96;
 }
 
 /** A decorative portrait adjacent to its accessible name. Keep the same box before paint. */
@@ -15,7 +15,7 @@ export function Avatar({ nickname, avatarUrl, size = 24 }: AvatarProps) {
   return (
     <span
       aria-hidden="true"
-      style={{ width: size, height: size, padding: size === 96 ? 3 : size === 32 ? 2 : 0 }}
+      style={{ width: size, height: size, padding: size === 96 ? 3 : size >= 32 ? 2 : 0 }}
       className={`ps-avatar inline-flex shrink-0 self-center rounded-full bg-[var(--bg-sheet)] ${size >= 32 ? "border border-[var(--border-subtle-strong)]" : ""}`}
     >
       <span
