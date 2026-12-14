@@ -1,3 +1,4 @@
+import { dumpDatabase, sanitizeSovereignDump } from "../apps/web/src/server/backup/bundle";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BoxAction, BoxQuery } from "@powlshaw/contracts";
@@ -238,4 +239,54 @@ describe("account-addressed letters", () => {
     expect((await act(owner, { op: "list", ...(await current()) })).ok).toBe(true);
     expect((await page(null)).groups).toHaveLength(1);
   });
+});
+
+it("archives only currently public answers, without private identifiers or anonymous links", async () => {
+  await act(reader, mail({ work, all: true, recipients: [owner, second] }));
+  await reply(owner, true);
+  await reply(second, false, "保密");
+  const archive = async () =>
+    sanitizeSovereignDump(await dumpDatabase(db), "20261214").tables.find(
+      (t) => t.name === "askbox_items",
+    )!.rows;
+  const rows = await archive();
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ sender_display_name: null, answer_html: "<p>答复</p>" });
+  for (const column of [
+    "sender_user_id",
+    "recipient_user_id",
+    "sender_author_id",
+    "send_key",
+    "answer_markdown",
+  ])
+    expect(rows[0]).not.toHaveProperty(column);
+  await db.execute("UPDATE works SET visibility='members_only'");
+  expect(await archive()).toHaveLength(0);
+});
+it("enforces active personal settings, text limits, own bylines and independent mute scope", async () => {
+  expect((await act(owner, mail())).ok).toBe(false);
+  expect((await act(reader, mail({ question: "字".repeat(1001) }))).ok).toBe(false);
+  expect((await act(reader, mail({ question: "字".repeat(1000) }))).ok).toBe(true);
+  expect((await reply(owner, false, "字".repeat(20001))).ok).toBe(false);
+  expect((await reply(owner, false, "字".repeat(20000))).ok).toBe(true);
+  expect(
+    (
+      await act(owner, {
+        op: "settings",
+        enabled: false,
+        allowAnonymous: false,
+        intro: "闲时来信",
+        version: 0,
+      })
+    ).ok,
+  ).toBe(true);
+  expect((await act(reader, mail())).ok).toBe(false);
+  expect((await act(reader, mail({ work }))).ok).toBe(false);
+  expect((await act(second, mail({ recipients: [reader], identity: "pen", pen: "pen2" }))).ok).toBe(
+    true,
+  );
+  expect((await received(reader))[0]?.sender.name).toBe("笔名2");
+  await db.execute("UPDATE users SET is_active=0 WHERE id='second'");
+  expect((await act(second, mail({ recipients: [reader] }))).ok).toBe(false);
+  expect((await act(reader, mail({ recipients: [second] }))).ok).toBe(false);
 });

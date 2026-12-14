@@ -35,6 +35,32 @@ ALTER TABLE askbox_items ADD COLUMN edited_at TEXT;
 --> statement-breakpoint
 UPDATE askbox_items SET recipient_user_id=COALESCE(answered_by_id,(SELECT claimed_by_user_id FROM authors WHERE id=target_author_id)) WHERE scope_type='author_room';
 --> statement-breakpoint
+-- Old event-work answers belong to the actual respondent. They are never team mail.
+UPDATE askbox_items SET recipient_user_id=answered_by_id
+ WHERE scope_type='event_talk' AND target_work_id IS NOT NULL AND answered_by_id IS NOT NULL;
+--> statement-breakpoint
+-- Freeze each distinct original work recipient before any later pen transfer.
+CREATE TEMP TABLE legacy_receivers AS
+ SELECT i.id, a.claimed_by_user_id AS owner, MIN(a.id) AS author,
+        ROW_NUMBER() OVER(PARTITION BY i.id ORDER BY a.claimed_by_user_id) AS position
+ FROM askbox_items i JOIN work_authors wa ON wa.work_id=i.target_work_id
+ JOIN authors a ON a.id=wa.author_id
+ WHERE i.scope_type='event_talk' AND i.status='pending_private'
+ AND i.recipient_user_id IS NULL AND a.claimed_by_user_id<>i.sender_user_id
+ GROUP BY i.id,a.claimed_by_user_id;
+--> statement-breakpoint
+INSERT INTO askbox_items(id,scope_type,target_event_id,target_work_id,target_author_id,recipient_user_id,
+ sender_user_id,sender_author_id,sender_display_name,is_anonymous,question_text,created_at)
+ SELECT lower(hex(randomblob(16))),i.scope_type,i.target_event_id,i.target_work_id,r.author,r.owner,
+ i.sender_user_id,i.sender_author_id,i.sender_display_name,i.is_anonymous,i.question_text,i.created_at
+ FROM askbox_items i JOIN legacy_receivers r ON i.id=r.id WHERE r.position>1;
+--> statement-breakpoint
+UPDATE askbox_items SET (recipient_user_id,target_author_id)=(
+ SELECT owner,author FROM legacy_receivers r WHERE r.id=askbox_items.id AND position=1
+) WHERE id IN (SELECT id FROM legacy_receivers);
+--> statement-breakpoint
+DROP TABLE legacy_receivers;
+--> statement-breakpoint
 CREATE UNIQUE INDEX uniq_askbox_send ON askbox_items(sender_user_id,send_key);
 --> statement-breakpoint
 CREATE UNIQUE INDEX uniq_askbox_delivery ON askbox_items(group_ref,recipient_user_id);
@@ -54,7 +80,10 @@ CREATE TABLE account_mutes (
  CHECK(author_id IS NOT NULL OR owner_user_id IS NOT NULL)
 );
 --> statement-breakpoint
-INSERT INTO account_mutes SELECT m.author_id,m.muted_user_id,a.claimed_by_user_id,m.created_at FROM askbox_mutes m JOIN authors a ON m.author_id=a.id;
+INSERT INTO account_mutes
+ SELECT CASE WHEN a.claimed_by_user_id IS NULL THEN m.author_id END,m.muted_user_id,a.claimed_by_user_id,MIN(m.created_at)
+ FROM askbox_mutes m JOIN authors a ON m.author_id=a.id
+ GROUP BY 1,2,3;
 --> statement-breakpoint
 DROP TABLE askbox_mutes;
 --> statement-breakpoint

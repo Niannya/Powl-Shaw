@@ -1,6 +1,6 @@
 import { hasGrant } from "../auth/management";
 /**
- * P4 — 06 §5 askbox writes (D55 / I-06).
+ * Legacy fixtures only. Current server actions use actions.ts and account-bound delivery.
  *
  * A muted member can still submit: the row is written and the response is the
  * same as any other pending question, so a shadowban is never observable. The
@@ -91,6 +91,7 @@ async function loadActor(
 }
 
 async function resolveTarget(
+  actorId: string,
   tx: Pick<LibsqlClient, "execute">,
   input: SubmitAskboxQuestionInput,
 ): Promise<
@@ -110,14 +111,15 @@ async function resolveTarget(
   if (input.scopeType === "author_room") {
     if (!input.targetAuthorSlug) return failure("invalid_input", 400);
     const result = await tx.execute({
-      sql: `SELECT a.id,a.slug,a.askbox_enabled,a.askbox_allow_anonymous
- FROM authors a LEFT JOIN users u ON u.id=a.claimed_by_user_id
- WHERE (a.slug=? OR u.public_profile_slug=?) AND (u.id IS NULL OR (u.status='active' AND u.is_active=1))
+      sql: `SELECT a.id,a.slug,a.askbox_enabled,a.askbox_allow_anonymous,u.id AS owner
+ FROM authors a JOIN users u ON u.id=a.claimed_by_user_id
+ WHERE (a.slug=? OR u.public_profile_slug=?) AND u.status='active' AND u.is_active=1
  ORDER BY (a.id=u.askbox_author_id) DESC,a.created_at,a.id LIMIT 1`,
       args: [input.targetAuthorSlug, input.targetAuthorSlug],
     });
     const row = result.rows[0];
     if (!row) return failure("not_found", 404);
+    if (row["owner"] === actorId) return failure("forbidden", 403);
     if (n(row["askbox_enabled"]) !== 1) return failure("askbox_disabled", 403);
     if (isAnonymous && n(row["askbox_allow_anonymous"]) !== 1) {
       return failure("anonymous_not_allowed", 403);
@@ -207,7 +209,7 @@ export async function submitAskboxQuestion(
       senderName = s(author.rows[0]?.["display_name"]);
     }
 
-    const target = await resolveTarget(tx, input);
+    const target = await resolveTarget(actorId, tx, input);
     if (!target.ok) return target;
 
     const itemRef = randomUUID();
@@ -265,13 +267,13 @@ async function loadAnswerTarget(
   const result = await tx.execute({
     sql: `SELECT i.*, e.slug AS event_slug, e.status AS event_status,
                  w.slug AS work_slug, a.slug AS author_slug,
-                 a.claimed_by_user_id AS author_claimed_by,
+                 COALESCE(i.recipient_user_id,a.claimed_by_user_id) AS author_claimed_by,
                  a.askbox_enabled AS author_askbox_enabled
             FROM askbox_items i
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
             LEFT JOIN authors a ON a.id = i.target_author_id
-           WHERE i.id = ? AND i.group_ref IS NULL AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
+           WHERE i.id = ? AND i.group_ref IS NULL AND i.status IN ('pending_private','answered_public','answered_held') AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
     args: [itemRef],
   });
   const row = result.rows[0];

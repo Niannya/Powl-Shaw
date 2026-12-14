@@ -72,12 +72,18 @@ async function letters(db: Reader, actor: string | null, input: BoxQuery, owner?
     args: [...args, PER_PAGE + 1, offset(input.page)],
   });
   const rows = result.rows as unknown as DeliveryRow[];
+  // Large coauthor groups must not exhaust SQLite's variable limit when resolving badges.
   const ids = rows.flatMap((r) => [
     r.is_anonymous ? null : r.sender_user_id,
     r.recipient_user_id ?? null,
     r.answered_by_id,
   ]);
-  const badges = await loadPublicAccountBadges(db, ids);
+  const distinct = [...new Set(ids)];
+  const badges = await loadPublicAccountBadges(db, distinct.slice(0, 400));
+  for (let start = 400; start < distinct.length; start += 400) {
+    for (const [id, badge] of await loadPublicAccountBadges(db, distinct.slice(start, start + 400)))
+      badges.set(id, badge);
+  }
   const signature = (id: string | null | undefined, name?: string | null): BoxSignature => {
     const profile = id ? badges.get(id) : undefined;
     return { name: name || profile?.nickname || "站内成员", profile };

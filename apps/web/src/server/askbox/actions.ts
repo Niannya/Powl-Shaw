@@ -19,6 +19,7 @@ import {
   operations,
   readable,
   teamMember,
+  TEAM,
   UNMUTED,
   VIEWER_CTE,
   type DeliveryRow,
@@ -55,7 +56,7 @@ async function notify(
       sent
         ? "u.id=i.sender_user_id"
         : `u.id<>i.sender_user_id AND ${UNMUTED} AND
- (u.id=i.recipient_user_id OR (i.scope_type='event_talk' AND i.target_work_id IS NULL AND i.target_author_id IS NULL AND ${teamMember("i.target_event_id")}))`
+ (u.id=i.recipient_user_id OR (${TEAM} AND ${teamMember("i.target_event_id")}))`
     } WHERE i.id=?`,
     args: [id],
   });

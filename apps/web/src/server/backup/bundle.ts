@@ -13,6 +13,7 @@ import { TABLE_NAMES, type TableName } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { createDatabase, migrate } from "../../../../../packages/db/src/index";
 import { assertSafeKey, type StorageProvider } from "../storage/types";
+import { published } from "../askbox/policy";
 import { ageDecrypt, ageEncrypt } from "./crypto";
 
 export const BACKUP_FORMAT = "powlshaw-disaster-manifest";
@@ -89,6 +90,7 @@ export interface TableDump {
 }
 
 export interface DatabaseDump {
+  readonly publicAskboxIds?: readonly string[];
   formatVersion: number;
   capturedAt: string;
   tables: TableDump[];
@@ -219,6 +221,7 @@ export async function dumpDatabase(
   // between two table reads while uploads are landing.
   const tx = await client.transaction("read");
   const tables: TableDump[] = [];
+  const publicAskboxIds: string[] = [];
   try {
     for (const name of TABLE_NAMES) {
       const result = await tx.execute(`SELECT rowid AS __rowid, * FROM ${quoteIdentifier(name)}`);
@@ -227,6 +230,13 @@ export async function dumpDatabase(
         for (const [key, value] of Object.entries(row)) encoded[key] = encodeValue(value);
         return encoded;
       });
+      if (name === "askbox_items" && rows.length) {
+        // Evaluate public eligibility in the same read snapshot as the content.
+        const eligible = await tx.execute(
+          `SELECT i.id FROM askbox_items i WHERE ${published(false)}`,
+        );
+        for (const row of eligible.rows) publicAskboxIds.push(String(row["id"]));
+      }
       tables.push({ name, rows });
     }
     await tx.commit();
@@ -234,7 +244,12 @@ export async function dumpDatabase(
     await tx.rollback().catch(() => undefined);
     throw error;
   }
-  return { formatVersion: BACKUP_FORMAT_VERSION, capturedAt: now.toISOString(), tables };
+  return {
+    formatVersion: BACKUP_FORMAT_VERSION,
+    capturedAt: now.toISOString(),
+    tables,
+    ...(publicAskboxIds.length ? { publicAskboxIds } : {}),
+  };
 }
 
 export const SOVEREIGN_FORMAT = "powlshaw-sovereign-archive";
@@ -283,7 +298,26 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
   for (const table of dump.tables) {
     if (strippedTables.has(table.name)) continue;
     let rows = table.rows;
-    if (table.name === "askbox_mutes" || table.name === "askbox_items") rows = [];
+    if (table.name === "askbox_mutes") rows = [];
+    if (table.name === "askbox_items") {
+      const allowed = new Set(dump.publicAskboxIds);
+      // Project a public record explicitly. Future private columns never enter this archive.
+      rows = rows
+        .filter((row) => allowed.has(String(row["id"])) && row["status"] === "answered_public")
+        .map((row) => ({
+          id: row["id"],
+          scope_type: row["scope_type"],
+          target_event_id: row["target_event_id"],
+          target_work_id: row["target_work_id"],
+          question_text: row["question_text"],
+          sender_display_name: row["is_anonymous"] === 0 ? row["sender_display_name"] : null,
+          is_anonymous: row["is_anonymous"],
+          answer_html: row["answer_html"],
+          answer_byline: row["answer_byline"],
+          created_at: row["created_at"],
+          answered_at: row["answered_at"],
+        }));
+    }
     if (table.name === "notifications")
       rows = rows.filter((row) => row["target_type"] !== "askbox");
     if (table.name === "media_assets") {

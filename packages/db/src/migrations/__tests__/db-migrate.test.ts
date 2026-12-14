@@ -106,6 +106,13 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
     await client.execute(
       "INSERT INTO events(id,slug,title,status,category,created_at) VALUES ('e1','old-festival','春','writing','special_event','2025-01-02')",
     );
+    await client.execute("UPDATE authors SET askbox_allow_anonymous=0 WHERE id='a1'");
+    await client.execute(
+      "INSERT INTO askbox_mutes(author_id,muted_user_id,created_at) VALUES('a1','u1','2025-01-03')",
+    );
+    await client.execute(
+      "INSERT INTO askbox_items(id,scope_type,target_author_id,sender_user_id,question_text,created_at) VALUES('prior','author_room','a1','u1','你好','2025-01-03')",
+    );
     expect(await migrate(client)).toEqual([
       "0005_admin_rewrite.sql",
       "0006_track_history.sql",
@@ -122,6 +129,21 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       profile_nickname: "青江",
       public_profile_slug: expect.stringMatching(/^[a-f0-9]{8}$/),
     });
+    expect(
+      (
+        await client.execute(
+          "SELECT recipient_user_id,group_ref,is_listed FROM askbox_items WHERE id='prior'",
+        )
+      ).rows[0],
+    ).toMatchObject({ recipient_user_id: "u2", group_ref: null, is_listed: 0 });
+    expect(
+      (await client.execute("SELECT askbox_anonymous FROM users WHERE id='u2'")).rows[0]?.[
+        "askbox_anonymous"
+      ],
+    ).toBe(0);
+    expect(
+      (await client.execute("SELECT owner_user_id FROM askbox_mutes")).rows[0]?.["owner_user_id"],
+    ).toBe("u2");
     expect((await client.execute("SELECT intake_open FROM events")).rows[0]?.["intake_open"]).toBe(
       1,
     );
