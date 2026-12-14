@@ -340,6 +340,28 @@ describe("loadHomePageData", () => {
     expect(home.cover.links.map((link) => link.href)).toContain("/powlshaw");
   });
 
+  it("keeps the home links on the first round while its siblings are in preparation", async () => {
+    await seedEventExtra(client, {
+      id: "first",
+      slug: "first",
+      title: "第10届破晓",
+      editionNumber: 10,
+      status: "archived",
+    });
+    await client.execute("UPDATE events SET round_code='一轮',sort_order=0 WHERE id='first'");
+    await seedEventExtra(client, {
+      id: "next",
+      slug: "next",
+      title: "第10届破晓",
+      editionNumber: 10,
+      status: "prep",
+    });
+    await client.execute("UPDATE events SET round_code='二轮',sort_order=1 WHERE id='next'");
+    const home = await loadHomePageData(client);
+    expect(home.cover.eventSlug).toBe("first");
+    expect(home.cover.links.map((link) => link.href)).toContain("/reviews/first");
+  });
+
   it("renders the deterministic off-season cover when no event exists", async () => {
     const home = await loadHomePageData(client, Date.UTC(2026, 5, 1));
     expect(home.cover.kind).toBe("offseason_archive");

@@ -445,6 +445,26 @@ async function saveEvent(
       return eventWriteFailure("not_found", 404);
     if (event && event.version !== input.expectedVersion)
       return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
+    const id = event?.id ?? randomUUID();
+    const existing = await tx.execute({
+      sql: "SELECT 1 FROM events WHERE slug = ? AND id <> ?",
+      args: [input.slug, id],
+    });
+    if (existing.rows.length) return eventWriteFailure("slug_taken", 409);
+    let parentId: string | null = null;
+    if (input.parentEventSlug) {
+      const parent = await loadEventBySlug(tx, input.parentEventSlug);
+      if (!parent || (parent.taken_down_at && parent.id !== event?.parent_event_id))
+        return eventWriteFailure("parent_not_found", 400);
+      const cycle = await tx.execute({
+        sql: `WITH RECURSIVE ancestors(id) AS (SELECT ? UNION
+          SELECT e.parent_event_id FROM events e JOIN ancestors a ON e.id=a.id WHERE e.parent_event_id IS NOT NULL)
+          SELECT 1 FROM ancestors WHERE id=?`,
+        args: [parent.id, id],
+      });
+      if (cycle.rows.length) return eventWriteFailure("invalid_input", 400);
+      parentId = parent.id;
+    }
     const additional = input.additionalRounds ?? [];
     const round = input.roundCode?.trim() || null;
     const main = input.category === "powlshaw_main";
@@ -475,26 +495,6 @@ async function saveEvent(
         (await conflictingEdition(tx, input.editionNumber))
       )
         return eventWriteFailure("active_edition", 409);
-    }
-    const id = event?.id ?? randomUUID();
-    const existing = await tx.execute({
-      sql: "SELECT 1 FROM events WHERE slug = ? AND id <> ?",
-      args: [input.slug, id],
-    });
-    if (existing.rows.length) return eventWriteFailure("slug_taken", 409);
-    let parentId: string | null = null;
-    if (input.parentEventSlug) {
-      const parent = await loadEventBySlug(tx, input.parentEventSlug);
-      if (!parent || (parent.taken_down_at && parent.id !== event?.parent_event_id))
-        return eventWriteFailure("parent_not_found", 400);
-      const cycle = await tx.execute({
-        sql: `WITH RECURSIVE ancestors(id) AS (SELECT ? UNION
-          SELECT e.parent_event_id FROM events e JOIN ancestors a ON e.id=a.id WHERE e.parent_event_id IS NOT NULL)
-          SELECT 1 FROM ancestors WHERE id=?`,
-        args: [parent.id, id],
-      });
-      if (cycle.rows.length) return eventWriteFailure("invalid_input", 400);
-      parentId = parent.id;
     }
     const roster = await planRoster(tx, id, input, now);
     if (!roster.ok) return roster;

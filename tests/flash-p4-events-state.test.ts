@@ -94,7 +94,17 @@ describe("createEvent", () => {
 
   it("creates a prep event with cache tags", async () => {
     const { db, userId } = await prepEvent();
-    const result = await createEvent(db, userId, eventInput({ slug: "second" }), NOW);
+    const result = await createEvent(
+      db,
+      userId,
+      eventInput({
+        slug: "second",
+        category: "special_event",
+        editionNumber: null,
+        roundCode: null,
+      }),
+      NOW,
+    );
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.status).toBe("prep");
@@ -126,6 +136,9 @@ describe("createEvent", () => {
       userId,
       eventInput({
         slug: "talky",
+        category: "special_event",
+        editionNumber: null,
+        roundCode: null,
         capabilities: {
           visibilityMode: "public_signed",
           talkSummaryThreadId: "thread_08",

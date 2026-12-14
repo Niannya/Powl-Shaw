@@ -110,9 +110,15 @@ async function loadLatestMainEvent(client: LibsqlClient): Promise<EventRow | nul
     sql: `SELECT *
             FROM events
            WHERE taken_down_at IS NULL AND category = 'powlshaw_main'
-           ORDER BY (status = 'archived') ASC,
+           ORDER BY (status = 'archived' AND NOT EXISTS (
+                      SELECT 1 FROM events peer
+                       WHERE peer.category = 'powlshaw_main'
+                         AND peer.edition_number = events.edition_number
+                         AND peer.taken_down_at IS NULL AND peer.status <> 'archived'
+                    )) ASC,
                     (edition_number IS NULL) ASC,
                     edition_number DESC,
+                    sort_order ASC,
                     created_at DESC,
                     id DESC
            LIMIT 1`,

@@ -560,6 +560,10 @@ it("keeps a whole edition together through overlapping rounds, closure and reope
     };
     const created = await createEvent(client, actorId, inputFor("legacy-10", plan));
     if (!created.ok) throw Error(created.code);
+    expect(await createEvent(client, actorId, inputFor("repeat", plan))).toMatchObject({
+      ok: false,
+      code: "edition_exists",
+    });
     const rounds = (await client.execute("SELECT * FROM events ORDER BY sort_order")).rows;
     expect(rounds.map((r) => r["round_code"])).toEqual(["一轮", "二轮", "决赛"]);
     expect(rounds.map((r) => r["review_open"])).toEqual([1, 0, 0]);
