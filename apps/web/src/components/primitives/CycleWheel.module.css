@@ -1,6 +1,28 @@
-/* V6 05 §3.1 and Refactoring UI §4.1. Keep the 92px CJK focus and 36px
-   neighbour ceilings. Reserve the year separately and fit the horizontal
-   name to the remaining width in full-em cells across both desktop sizes. */
+/* All wheels share the archive axis. Empty leading rows reserve space
+   without inserting duplicate links. Trailing rows only exist when used. */
+.slots {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 48px 56px 136px;
+  grid-auto-rows: minmax(48px, auto);
+  row-gap: 1rem;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slots > li:has(> [aria-current="page"]) + li {
+  min-block-size: 56px;
+}
+
+/* Match the 108px archive type at 0.88 leading, plus the link padding.
+   The red rule stays fixed even when the label or its font changes. */
+.slots > li > [aria-current="page"] {
+  block-size: calc(108px * 0.88 + 0.25rem);
+}
+
+/* Reserve the year separately and fit longer names to the column. */
 .name {
   display: flex;
   align-items: flex-start;
@@ -45,19 +67,26 @@
   color: var(--accent-vermilion-ink);
 }
 
-/* Keep the label in the same column as longer names. For a pair, the
-   visible ink occupies about 1.8 em. Offset the display face's high baseline
-   independently of the link so the rule and hit area stay fixed. */
+/* The archive numeral's ink is centred 14px above the rule midpoint.
+   The display face already rises by about 1/6 em. Compensate for the
+   remaining difference when a long name has to be set smaller. */
+[aria-current="page"] .text {
+  transform: translateY(calc(0.167em - 14px));
+}
+
+/* Two characters occupy the same optical width as two archive figures.
+   Scale the glyphs only, preserving the row, link and focus outline. */
 .text[data-pair] {
-  --ceiling: 2rem;
-  font-weight: 400;
+  --ceiling: 32px;
   letter-spacing: -0.02em;
   transform-origin: left center;
-  transform: translateY(0.11em) scaleX(0.92);
+  transform: scaleX(0.9);
 }
 
 [aria-current="page"] .text[data-pair] {
-  --ceiling: 4.875rem;
+  --ceiling: 72px;
+  font-weight: 600;
+  transform: scale(0.9, 1.18);
 }
 
 .text[data-pair="决赛"] {

@@ -82,24 +82,7 @@ function isWrapSeam(prevIdx: number, currIdx: number, length: number): boolean {
   return (prevIdx === length - 1 && currIdx === 0) || (prevIdx === 0 && currIdx === length - 1);
 }
 
-function slotTypographyClass(offset: number, mode: "edition" | "season"): string {
-  if (mode === "season") {
-    switch (offset) {
-      case 0:
-        return "text-[108px] leading-[0.88] font-semibold text-[var(--accent-vermilion)]";
-      case -1:
-      case 1:
-        return "text-[36px] leading-[1.08] font-light text-[var(--ink-secondary)]";
-      case -2:
-      case 2:
-        return "text-[24px] leading-[1.14] font-light text-[var(--ink-muted)]";
-      case 3:
-        return "text-[18px] leading-[1.2] font-normal text-[var(--ink-muted)]";
-      default:
-        return "text-[14px] leading-[1.22] font-normal text-[var(--ink-muted)]";
-    }
-  }
-
+function slotTypographyClass(offset: number): string {
   /* `02 §4.1`: Newsreader weight `300` strictly `>= 24px`; `18px`/`14px` use `font-normal` (`400`); all slots >= 4.5:1 AA */
   switch (offset) {
     case 0:
@@ -231,15 +214,14 @@ export function CycleWheel({
   const canAttachViewTransition =
     !isCurrent && isDesktop === true && !reducedMotion && Boolean(focusViewTransitionName);
 
-  const fontClass =
-    mode === "season"
-      ? "font-[family-name:var(--font-display-serif)]"
-      : "font-[family-name:var(--font-en)] tabular-nums";
+  const isSeason = mode === "season" || mode === "activity";
+  const fontClass = isSeason
+    ? "font-[family-name:var(--font-display-serif)]"
+    : "font-[family-name:var(--font-en)] tabular-nums";
 
-  const glyphClass =
-    mode === "season"
-      ? "mr-[0.12em] inline-block origin-left scale-x-[1.12] scale-y-[0.9] font-[family-name:var(--font-display-serif)]"
-      : "";
+  const glyphClass = isSeason
+    ? "mr-[0.12em] inline-block origin-left scale-x-[1.12] scale-y-[0.9] font-[family-name:var(--font-display-serif)]"
+    : "";
 
   return (
     <nav
@@ -248,11 +230,7 @@ export function CycleWheel({
       data-mode={mode}
       className={`sticky top-[calc(var(--shell-total-h)+2rem)] hidden min-w-0 flex-col items-start select-none lg:flex ${className}`.trim()}
     >
-      <ol
-        ref={listRef}
-        onKeyDown={handleKeyDown}
-        className="m-0 flex w-full list-none flex-col items-start gap-4 p-0"
-      >
+      <ol ref={listRef} onKeyDown={handleKeyDown} className={styles.slots}>
         {slots.map((slot, slotIdx) => {
           const prevSlot = slotIdx > 0 ? (slots[slotIdx - 1] ?? null) : null;
           const showSeam =
@@ -260,13 +238,10 @@ export function CycleWheel({
             prevSlot !== null &&
             isWrapSeam(prevSlot.itemIndex, slot.itemIndex, items.length);
           const isFocus = slot.item.id === activeId;
-          const typoClass = slotTypographyClass(
-            slot.offset === 0 && !isFocus ? 1 : slot.offset,
-            mode === "edition" ? "edition" : "season",
-          );
+          const typoClass = slotTypographyClass(slot.offset === 0 && !isFocus ? 1 : slot.offset);
 
           const units = Array.from(slot.item.label).length;
-          const fitName = isCurrent || (mode === "season" && units > 1);
+          const fitName = mode === "round" || (isSeason && units > 1);
           const labelInner = fitName ? (
             <span lang="zh-CN" className={styles.name} data-wheel-name="">
               <span
@@ -281,6 +256,7 @@ export function CycleWheel({
           ) : (
             <span
               lang={mode === "edition" ? "en" : "zh-CN"}
+              data-wheel-name={isCurrent ? "" : undefined}
               className={`inline-flex w-fit items-start tracking-[-0.02em] ${fontClass} ${typoClass}`}
             >
               <span className={glyphClass}>{slot.item.label}</span>
@@ -315,7 +291,8 @@ export function CycleWheel({
           return (
             <li
               key={slot.offset}
-              className={`relative flex w-full shrink-0 flex-col items-start justify-center ${slot.offset === 0 ? "min-h-[136px]" : Math.abs(slot.offset) === 1 ? "min-h-[56px]" : "min-h-[48px]"}`}
+              style={{ gridRow: slot.offset + 3 }}
+              className="relative flex min-w-0 flex-col items-start justify-center"
             >
               {showSeam ? (
                 <div
