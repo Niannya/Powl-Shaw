@@ -9,8 +9,13 @@ import {
 } from "@powlshaw/contracts";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { AdminCopyClient } from "@/components/desk/AdminCopyClient";
+import { isAnyCopyAtlasKey, sanitizeExtendedCopyOverrides } from "@/config/copy-atlas";
 import { PROLOGUE_CURATED_EPIGRAPH_POOL } from "@/config/site-copy";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import {
+  COPY_PENDING_KEYS_SETTING_KEY,
+  EXTENDED_COPY_SETTING_KEY,
+  getResolvedSiteCopyCached,
+} from "@/lib/ui/site-copy-server";
 import { STATIC_PROLOGUE_AUDIO_PATH } from "@/lib/ui/prologue-audio-manifest.generated";
 import { hasGrant } from "@/server/auth/management";
 import { getDatabase } from "@/server/db";
@@ -50,6 +55,11 @@ function sanitizeCopyOverrides(raw: unknown): CopyOverridesMap {
   return clean as CopyOverridesMap;
 }
 
+function sanitizePendingKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((item): item is string => isAnyCopyAtlasKey(item)))];
+}
+
 export default async function DeskAdminCopyPage() {
   const actor = await requireDeskActor("/desk/admin/copy");
   if (!(await hasGrant((await getDatabase()).client, actor.id, "content"))) {
@@ -60,8 +70,8 @@ export default async function DeskAdminCopyPage() {
   const res = await handle.client.execute({
     sql: `SELECT key, value_json
             FROM site_settings
-           WHERE key IN ('site.copy_overrides', 'prologue.epigraph_pool', 'prologue.audio_asset_key')`,
-    args: [],
+           WHERE key IN ('site.copy_overrides', ?, ?, 'prologue.epigraph_pool', 'prologue.audio_asset_key')`,
+    args: [EXTENDED_COPY_SETTING_KEY, COPY_PENDING_KEYS_SETTING_KEY],
   });
 
   const byKey = new Map<string, unknown>();
@@ -73,6 +83,10 @@ export default async function DeskAdminCopyPage() {
   }
 
   const initialOverrides = sanitizeCopyOverrides(byKey.get("site.copy_overrides"));
+  const initialExtendedOverrides = sanitizeExtendedCopyOverrides(
+    byKey.get(EXTENDED_COPY_SETTING_KEY),
+  );
+  const initialPendingKeys = sanitizePendingKeys(byKey.get(COPY_PENDING_KEYS_SETTING_KEY));
 
   const parsedPool = siteSettingSchemas["prologue.epigraph_pool"].safeParse(
     byKey.get("prologue.epigraph_pool"),
@@ -92,6 +106,8 @@ export default async function DeskAdminCopyPage() {
       <AdminCopyClient
         actor={{ username: actor.username, role: actor.role }}
         initialOverrides={initialOverrides}
+        initialExtendedOverrides={initialExtendedOverrides}
+        initialPendingKeys={initialPendingKeys}
         initialEpigraphs={initialEpigraphs}
         initialAudioAssetKey={initialAudioAssetKey}
         builtInAudioPath={STATIC_PROLOGUE_AUDIO_PATH}

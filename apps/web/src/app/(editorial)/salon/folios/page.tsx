@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { getDatabase } from "@/server/db";
-import { folioCollections } from "@/server/salon/collections";
+import { countFolioCollections, folioCollections } from "@/server/salon/collections";
 import { connection } from "next/server";
 import { loadSalonFoliosPageData } from "@/app/(editorial)/salon/_data";
 import { SalonFoliosBoard } from "@/components/salon/SalonFoliosBoard";
@@ -8,6 +8,8 @@ import type { SalonFoliosSearchParams } from "@/server/salon/folios";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 export const instant = false;
+
+const FOLIOS_COLLECTIONS_PREVIEW_LIMIT = 4;
 
 export async function generateMetadata(): Promise<Metadata> {
   const copy = await getResolvedSiteCopyCached();
@@ -25,6 +27,7 @@ interface SalonFoliosPageProps {
     readonly mode?: string | string[];
     readonly motif?: string | string[];
     readonly sort?: string | string[];
+    readonly q?: string | string[];
     readonly cursor?: string | string[];
   }>;
 }
@@ -45,11 +48,24 @@ async function SalonFoliosStream({ searchParams }: Readonly<SalonFoliosPageProps
     mode: firstParam(sp.mode),
     motif: firstParam(sp.motif),
     sort: firstParam(sp.sort),
+    q: firstParam(sp.q),
     cursor: firstParam(sp.cursor),
   };
   const { view, query, viewer } = await loadSalonFoliosPageData(raw);
-  const collections = await folioCollections((await getDatabase()).client, !!viewer.actor);
-  return <SalonFoliosBoard collections={collections} view={view} query={query} />;
+  const { client } = await getDatabase();
+  const isMember = Boolean(viewer.actor);
+  const [collections, totalCollections] = await Promise.all([
+    folioCollections(client, isMember, { limit: FOLIOS_COLLECTIONS_PREVIEW_LIMIT }),
+    countFolioCollections(client, isMember),
+  ]);
+  return (
+    <SalonFoliosBoard
+      collections={collections}
+      totalCollections={totalCollections}
+      view={view}
+      query={query}
+    />
+  );
 }
 
 /**

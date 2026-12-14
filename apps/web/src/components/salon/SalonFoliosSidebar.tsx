@@ -15,8 +15,7 @@ function SectionHeading({ id, children }: Readonly<{ id: string; children: strin
   return (
     <h2
       id={id}
-      lang="en"
-      className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.14em] text-[var(--zone-accent-ink)]"
+      className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.08em] text-[var(--zone-accent-ink)]"
     >
       {children}
     </h2>

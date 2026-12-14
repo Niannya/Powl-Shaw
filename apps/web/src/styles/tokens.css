@@ -8,11 +8,11 @@
  * Strictly uses `@theme inline` + explicit 640/1024/1280 breakpoints (`--breakpoint-md: initial`) + `in oklab`.
  */
 
-:root,
-:root[data-paper="washi"] {
+:root {
   color-scheme: light dark;
 
-  /* 1. Scale, Grid & Inner-Book Folio Geometry (`02 §2.2`, D74) */
+  /* 1. Scale, Grid & Inner-Book Folio Geometry (`02 §2.2`, D74)
+   * Kept on plain `:root` (0,1,0) so responsive `@media` overrides below apply equally to all 4 papers, including `washi`. */
   --u: 1em;
   --lh: 1.92em;
   --lh-mobile: 1.78em;
@@ -63,7 +63,10 @@
   --dur-stamp: 320ms;
   --dur-bird-return: 370ms;
   --dur-syzygy: 520ms;
+}
 
+:root,
+:root[data-paper="washi"] {
   /* 5. Day · Paper 1 Default: Washi 宣白月晕 (`02 §3.1`) */
   --bg-page: #f9f8f5;
   --bg-sheet: #ffffff;

@@ -580,11 +580,33 @@ export interface AdminUserRecord {
   readonly createdAt: string;
 }
 
+export interface AdminWorkCreditRecord {
+  readonly creditId: string;
+  readonly authorId: string;
+  readonly authorSlug: string;
+  readonly displayName: string;
+  readonly role: "owner" | "coauthor";
+  readonly isRevealed: boolean;
+  readonly claimedByUserId: string | null;
+  readonly claimedUsername: string | null;
+  readonly isClaimable: boolean;
+}
+
 export interface AdminWorkRecord {
+  readonly id: string;
   readonly slug: string;
   readonly title: string;
   readonly visibility: WorkVisibility;
   readonly updatedAt: string;
+  readonly canEdit: boolean;
+  readonly credits: readonly AdminWorkCreditRecord[];
+}
+
+export interface AdminAssignableUser {
+  readonly id: string;
+  readonly username: string;
+  readonly nickname: string;
+  readonly penNames: readonly { readonly slug: string; readonly displayName: string }[];
 }
 
 export interface AdminPageInfo {
@@ -619,6 +641,7 @@ export interface AdminConsoleData {
   readonly claims: readonly AdminClaimRecord[];
   readonly users: readonly AdminUserRecord[];
   readonly works: readonly AdminWorkRecord[];
+  readonly assignableUsers: readonly AdminAssignableUser[];
 }
 
 export async function loadAdminConsoleData(
@@ -647,9 +670,17 @@ export async function loadAdminConsoleData(
   const page = typeof params.page === "string" ? Number(params.page) : 1;
   const query =
     tab === "takedown" && typeof params.q === "string" ? params.q.trim().slice(0, 200) : "";
-  // Literal substring search keeps "%" and "_" in work paths meaningful.
-  const workScope = "visibility IN ('published', 'members_only')";
-  const matches = "instr(lower(title),lower(?)) > 0 OR instr(lower(slug),lower(?)) > 0";
+  // Literal substring search across title, slug, credited display name, or linked username.
+  const workScope = "w.visibility IN ('published', 'members_only')";
+  const matches = `(instr(lower(w.title),lower(?)) > 0
+    OR instr(lower(w.slug),lower(?)) > 0
+    OR EXISTS (
+      SELECT 1 FROM work_authors wa
+      JOIN authors a ON a.id = wa.author_id
+      LEFT JOIN users u ON u.id = a.claimed_by_user_id
+      WHERE wa.work_id = w.id AND wa.is_revealed = 1
+        AND (instr(lower(a.display_name),lower(?)) > 0 OR instr(lower(COALESCE(u.username,'')),lower(?)) > 0)
+    ))`;
   const [claimCount, workCount] = await Promise.all([
     members
       ? client.execute(
@@ -661,9 +692,9 @@ export async function loadAdminConsoleData(
           sql:
             "SELECT COUNT(*) AS total, COUNT(*) FILTER (WHERE " +
             matches +
-            ") AS matched FROM works WHERE " +
+            ") AS matched FROM works w WHERE " +
             workScope,
-          args: [query, query],
+          args: [query, query, query, query],
         })
       : null,
   ]);
@@ -674,12 +705,13 @@ export async function loadAdminConsoleData(
     num(workCount?.rows[0] ?? {}, "matched"),
     query,
   );
-  const [invites, claimsRes, usersRes, worksRes] = await Promise.all([
-    members ? listInviteCodes(client, 40) : [],
-    !members
-      ? { rows: [] }
-      : client.execute({
-          sql: `SELECT c.id,c.user_id,(SELECT json_group_array(w.title) FROM works w JOIN json_each(c.target_work_ids_json) j ON w.id=j.value WHERE w.visibility IN ('published','members_only')) AS titles, u.username AS applicant_username, a.slug AS author_slug,
+  const [invites, claimsRes, usersRes, worksRes, assignableUsersRes, assignablePensRes] =
+    await Promise.all([
+      members ? listInviteCodes(client, 40) : [],
+      !members
+        ? { rows: [] }
+        : client.execute({
+            sql: `SELECT c.id,c.user_id,(SELECT json_group_array(w.title) FROM works w JOIN json_each(c.target_work_ids_json) j ON w.id=j.value WHERE w.visibility IN ('published','members_only')) AS titles, u.username AS applicant_username, a.slug AS author_slug,
                    a.display_name AS author_display_name, c.requested_link_visibility,
                    c.proof_note, c.status, c.created_at
               FROM pen_name_claims c
@@ -688,28 +720,108 @@ export async function loadAdminConsoleData(
              ORDER BY CASE WHEN c.status = 'pending' THEN 0 ELSE 1 END ASC,
                       c.created_at DESC,c.id DESC
              LIMIT ? OFFSET ?`,
-          args: [ADMIN_PAGE_SIZE, (claimPage.page - 1) * ADMIN_PAGE_SIZE],
-        }),
-    !members
-      ? { rows: [] }
-      : client.execute({
-          sql: `SELECT (SELECT json_group_array(grant_key) FROM user_grants WHERE user_id=users.id) AS grants,id, username, role, status, require_pre_review, created_at
+            args: [ADMIN_PAGE_SIZE, (claimPage.page - 1) * ADMIN_PAGE_SIZE],
+          }),
+      !members
+        ? { rows: [] }
+        : client.execute({
+            sql: `SELECT (SELECT json_group_array(grant_key) FROM user_grants WHERE user_id=users.id) AS grants,id, username, role, status, require_pre_review, created_at
               FROM users WHERE (?=1 OR (role='member' AND NOT EXISTS(SELECT 1 FROM user_grants g WHERE g.user_id=users.id)))
              ORDER BY created_at DESC, id ASC
              `,
-          args: [actor.role === "admin" ? 1 : 0],
-        }),
-    !moderation
-      ? { rows: [] }
-      : client.execute({
-          sql: `SELECT slug, title, visibility, COALESCE(content_updated_at, created_at) AS updated_at
-              FROM works
-             WHERE ${workScope} AND (${matches})
-             ORDER BY COALESCE(content_updated_at, created_at) DESC, id DESC
+            args: [actor.role === "admin" ? 1 : 0],
+          }),
+      !moderation
+        ? { rows: [] }
+        : client.execute({
+            sql: `SELECT w.id, w.slug, w.title, w.visibility,
+                         COALESCE(w.content_updated_at, w.created_at) AS updated_at,
+                         CASE WHEN EXISTS (
+                           SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed = 0
+                         ) THEN 0 ELSE 1 END AS all_revealed
+              FROM works w
+             WHERE ${workScope} AND ${matches}
+             ORDER BY COALESCE(w.content_updated_at, w.created_at) DESC, w.id DESC
              LIMIT ? OFFSET ?`,
-          args: [query, query, ADMIN_PAGE_SIZE, (workPage.page - 1) * ADMIN_PAGE_SIZE],
-        }),
-  ]);
+            args: [
+              query,
+              query,
+              query,
+              query,
+              ADMIN_PAGE_SIZE,
+              (workPage.page - 1) * ADMIN_PAGE_SIZE,
+            ],
+          }),
+      !moderation
+        ? { rows: [] }
+        : client.execute({
+            sql: `SELECT id, username, profile_nickname FROM users
+                   WHERE status = 'active' AND is_active = 1
+                   ORDER BY username ASC, id ASC`,
+            args: [],
+          }),
+      !moderation
+        ? { rows: [] }
+        : client.execute({
+            sql: `SELECT claimed_by_user_id, slug, display_name FROM authors
+                   WHERE claimed_by_user_id IS NOT NULL
+                   ORDER BY created_at ASC, id ASC`,
+            args: [],
+          }),
+    ]);
+
+  const workIds = worksRes.rows.map((row) => str(row, "id")).filter(Boolean);
+  const creditsByWork = new Map<string, AdminWorkCreditRecord[]>();
+  if (workIds.length > 0) {
+    const placeholders = workIds.map(() => "?").join(", ");
+    const creditsRes = await client.execute({
+      sql: `SELECT wa.id AS credit_id, wa.work_id AS work_id, wa.role AS role, wa.is_revealed AS is_revealed,
+                   a.id AS author_id, a.slug AS author_slug, a.display_name AS display_name,
+                   a.claimed_by_user_id AS claimed_by_user_id, a.is_claimable AS is_claimable,
+                   u.username AS claimed_username
+              FROM work_authors wa
+              JOIN authors a ON a.id = wa.author_id
+              LEFT JOIN users u ON u.id = a.claimed_by_user_id
+             WHERE wa.work_id IN (${placeholders})
+             ORDER BY wa.sort_order ASC, wa.id ASC`,
+      args: workIds,
+    });
+    for (const row of creditsRes.rows) {
+      const workId = str(row, "work_id");
+      const list = creditsByWork.get(workId) ?? [];
+      list.push({
+        creditId: str(row, "credit_id"),
+        authorId: str(row, "author_id"),
+        authorSlug: str(row, "author_slug"),
+        displayName: str(row, "display_name"),
+        role: str(row, "role") === "coauthor" ? "coauthor" : "owner",
+        isRevealed: num(row, "is_revealed") === 1,
+        claimedByUserId: nullableStr(row, "claimed_by_user_id"),
+        claimedUsername: nullableStr(row, "claimed_username"),
+        isClaimable: num(row, "is_claimable") === 1,
+      });
+      creditsByWork.set(workId, list);
+    }
+  }
+
+  const pensByUser = new Map<string, { slug: string; displayName: string }[]>();
+  for (const row of assignablePensRes.rows) {
+    const uid = str(row, "claimed_by_user_id");
+    if (!uid) continue;
+    const list = pensByUser.get(uid) ?? [];
+    list.push({ slug: str(row, "slug"), displayName: str(row, "display_name") });
+    pensByUser.set(uid, list);
+  }
+
+  const assignableUsers: AdminAssignableUser[] = assignableUsersRes.rows.map((row) => {
+    const id = str(row, "id");
+    return {
+      id,
+      username: str(row, "username"),
+      nickname: str(row, "profile_nickname"),
+      penNames: pensByUser.get(id) ?? [],
+    };
+  });
 
   return {
     actor,
@@ -759,11 +871,19 @@ export async function loadAdminConsoleData(
       requirePreReview: num(row, "require_pre_review") === 1,
       createdAt: str(row, "created_at"),
     })),
-    works: worksRes.rows.map((row) => ({
-      slug: str(row, "slug"),
-      title: str(row, "title"),
-      visibility: str(row, "visibility") as WorkVisibility,
-      updatedAt: str(row, "updated_at"),
-    })),
+    works: worksRes.rows.map((row) => {
+      const id = str(row, "id");
+      const allRevealed = num(row, "all_revealed") === 1;
+      return {
+        id,
+        slug: str(row, "slug"),
+        title: str(row, "title"),
+        visibility: str(row, "visibility") as WorkVisibility,
+        updatedAt: str(row, "updated_at"),
+        canEdit: allRevealed,
+        credits: creditsByWork.get(id) ?? [],
+      };
+    }),
+    assignableUsers,
   };
 }

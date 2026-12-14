@@ -1882,3 +1882,32 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
     pointer-events: none;
   }
 }
+
+/* Studio sticky formatting toolbar with progressive Scroll State Queries (`modern-web-guidance`) */
+.ps-studio-format-sticky {
+  position: sticky;
+  top: var(--studio-header-h, 58px);
+  z-index: 60;
+  container-type: scroll-state;
+  container-name: studio-format-bar;
+}
+
+.ps-studio-format-bar {
+  background: var(--bg-sheet);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-studio-format-bar {
+    transition:
+      background-color var(--dur-hover) var(--ease-editorial),
+      box-shadow var(--dur-hover) var(--ease-editorial);
+  }
+}
+
+@container studio-format-bar scroll-state(stuck: top) {
+  .ps-studio-format-bar {
+    background: var(--bg-header-frost);
+    backdrop-filter: blur(8px);
+    box-shadow: 0 2px 8px color-mix(in oklab, var(--ink-primary) 7%, transparent);
+  }
+}

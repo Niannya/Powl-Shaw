@@ -28,6 +28,7 @@ export interface WorkBacklinksBarProps {
   markSummary: WorkReadingViewDto["markSummary"];
   viewerState: PrivateWorkViewerStateDto | null;
   isLoggedIn: boolean;
+  editWorkHref?: string | null;
 }
 
 type ReadStatusValue = "wish" | "reading" | "done" | null;
@@ -43,6 +44,7 @@ export function WorkBacklinksBar({
   markSummary,
   viewerState,
   isLoggedIn,
+  editWorkHref = null,
 }: Readonly<WorkBacklinksBarProps>) {
   const catalog = useSiteCopy();
 
@@ -351,26 +353,38 @@ export function WorkBacklinksBar({
           ) : null}
         </div>
 
-        <button
-          type="button"
-          aria-pressed={inBasket}
-          onClick={handleToggleBasket}
-          className={`max-sm:ml-auto inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border px-3 transition-colors duration-[140ms] ${
-            inBasket
-              ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] hover:bg-[var(--bg-whisper)]"
-              : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
-          }`}
-        >
-          <Icon name="bookmark" size={14} />
-          <span>
-            {inBasket ? catalog.pages.search.removeFromBasket : workCopy.addToBasketAction}
-          </span>
-          {basket.count > 0 ? (
-            <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
-              ({basket.count})
-            </span>
+        <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:justify-between">
+          {editWorkHref ? (
+            <Link
+              href={editWorkHref}
+              className="inline-flex min-h-[44px] items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 text-[var(--ink-primary)] no-underline transition-colors duration-[140ms] hover:border-[var(--accent-vermilion)] hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
+            >
+              <Icon name="pen-line" size={14} />
+              <span>编辑正文</span>
+            </Link>
           ) : null}
-        </button>
+
+          <button
+            type="button"
+            aria-pressed={inBasket}
+            onClick={handleToggleBasket}
+            className={`${!editWorkHref ? "max-sm:ml-auto " : ""}inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border px-3 transition-colors duration-[140ms] ${
+              inBasket
+                ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] hover:bg-[var(--bg-whisper)]"
+                : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
+            }`}
+          >
+            <Icon name="bookmark" size={14} />
+            <span>
+              {inBasket ? catalog.pages.search.removeFromBasket : workCopy.addToBasketAction}
+            </span>
+            {basket.count > 0 ? (
+              <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
+                ({basket.count})
+              </span>
+            ) : null}
+          </button>
+        </div>
       </div>
 
       {/* Inline Reading Mark Drawer (tags + 140-char memo -> syncs to author 28px reading wall) */}

@@ -652,6 +652,26 @@ describe("literary clock — pure selection", () => {
     expect(quotes[0]?.timeLabel).toBe("09:30");
   });
 
+  it("matches entries within the 15-minute window and falls back to random site works outside it", () => {
+    const within15 = selectClockQuotes([entry("a", "09:15", "work-a")], {
+      minutes: 570,
+      requestedLabel: "09:30",
+      random: () => 0,
+    });
+    expect(within15[0]?.kind).toBe("matched");
+    expect(within15[0]?.workSlug).toBe("work-a");
+
+    const outside15 = selectClockQuotes(
+      [entry("a", "09:14", "work-a"), entry("b", "10:00", "work-b"), entry("c", "14:20", "work-c")],
+      { minutes: 570, requestedLabel: "09:30", random: () => 0.4 },
+    );
+    expect(outside15).toHaveLength(3);
+    expect(outside15.every((quote) => quote.kind === "fallback" && quote.workSlug !== null)).toBe(
+      true,
+    );
+    expect(new Set(outside15.map((quote) => quote.workSlug)).size).toBe(3);
+  });
+
   it("falls back to neighbours and then to static quotes", () => {
     const quotes = selectClockQuotes(
       [entry("a", "09:00", "work-a"), entry("b", "10:00", "work-b")],

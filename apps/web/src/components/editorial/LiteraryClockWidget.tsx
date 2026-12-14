@@ -3,7 +3,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { LiteraryClockQuoteDto } from "@powlshaw/contracts";
-import { CALVINO_CLOCK_FALLBACK_LINES } from "@/config/site-copy";
 
 /**
  * Per-minute memo shared across mounts. Caching the in-flight promise (not just
@@ -34,24 +33,36 @@ function formatCurrentHhmm(date: Date): { readonly hhmm: string; readonly displa
   return { hhmm: `${hours}${minutes}`, display: `${hours}:${minutes}` };
 }
 
-function pickCalvinoFallback(hhmm: string): string {
-  const h = Number.parseInt(hhmm.slice(0, 2), 10) || 0;
-  const m = Number.parseInt(hhmm.slice(2, 4), 10) || 0;
-  const index = (h * 60 + m) % CALVINO_CLOCK_FALLBACK_LINES.length;
-  return CALVINO_CLOCK_FALLBACK_LINES[index] ?? CALVINO_CLOCK_FALLBACK_LINES[2];
+function isSiteWorkQuote(entry: LiteraryClockQuoteDto): boolean {
+  return (
+    entry.workSlug !== null &&
+    entry.workSlug.length > 0 &&
+    (entry.quoteBefore.length > 0 ||
+      entry.matchedTimePhrase.length > 0 ||
+      entry.quoteAfter.length > 0)
+  );
+}
+
+function pickSiteWorkQuote(quotes: readonly LiteraryClockQuoteDto[]): LiteraryClockQuoteDto | null {
+  const siteQuotes = quotes.filter(isSiteWorkQuote);
+  if (siteQuotes.length === 0) return null;
+  const matched = siteQuotes.filter((entry) => entry.kind === "matched");
+  const pool = matched.length > 0 ? matched : siteQuotes;
+  const index = Math.floor(Math.random() * pool.length);
+  return pool[index] ?? pool[0] ?? null;
 }
 
 /**
- * Pure-Whitespace Literary Clock (`09 §2.2`, `09 §3 R1`, Q5c Scheme 2):
- * - Zero 4-character `"文学时钟"` label; 100% pure whitespace on wide margins (`ps-home-clock-track`).
+ * Pure-Whitespace Literary Clock (`09 §2.2`, `09 §3 R1`):
  * - Queries `GET /api/literary-clock?hhmm=HHMM` on client mount and every minute boundary.
- * - Real corpus quotes highlight `matchedTimePhrase` cleanly and link to `/works/[slug]`;
- *   fallback renders Calvino's 10 *If on a winter's night a traveler* lines with timestamp ONLY.
+ * - Strictly displays published in-site works only (exact ±15 min match first, otherwise a random in-site work).
+ * - Never displays off-site fallback lines; hides cleanly if the visible site corpus is empty.
  */
 export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidgetProps>) {
-  const [quote, setQuote] = useState<LiteraryClockQuoteDto | null>(initialQuote);
-  const [clockDisplay, setClockDisplay] = useState<string>(initialQuote?.timeLabel ?? "");
-  const [calvinoLine, setCalvinoLine] = useState<string>(CALVINO_CLOCK_FALLBACK_LINES[2]);
+  const validInitial = initialQuote && isSiteWorkQuote(initialQuote) ? initialQuote : null;
+  const [quote, setQuote] = useState<LiteraryClockQuoteDto | null>(validInitial);
+  const [loaded, setLoaded] = useState<boolean>(validInitial !== null);
+  const [clockDisplay, setClockDisplay] = useState<string>(validInitial?.timeLabel ?? "");
   const quoteRef = useRef<HTMLParagraphElement>(null);
 
   useLayoutEffect(() => {
@@ -71,7 +82,7 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     const observer = new ResizeObserver(updateAlignment);
     observer.observe(paragraph);
     return () => observer.disconnect();
-  }, [quote, calvinoLine]);
+  }, [quote]);
 
   useEffect(() => {
     let active = true;
@@ -80,17 +91,18 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
       const { hhmm, display } = formatCurrentHhmm(new Date());
       if (active) {
         setClockDisplay(display);
-        setCalvinoLine(pickCalvinoFallback(hhmm));
       }
       try {
         const quotes = await loadClockQuotes(hhmm);
-        const matched =
-          quotes.find((entry) => entry.kind === "matched" && entry.workSlug !== null) ?? null;
+        const picked = pickSiteWorkQuote(quotes);
         if (active) {
-          setQuote(matched);
+          setQuote(picked);
+          setLoaded(true);
         }
       } catch {
-        // Keep current quote or deterministic Calvino fallback on offline/abort
+        if (active) {
+          setLoaded(true);
+        }
       }
     };
 
@@ -105,14 +117,17 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     };
   }, []);
 
-  const isCorpusQuote =
-    quote !== null &&
-    quote.kind === "matched" &&
-    quote.workSlug !== null &&
-    (quote.quoteBefore.length > 0 ||
-      quote.matchedTimePhrase.length > 0 ||
-      quote.quoteAfter.length > 0);
-  const shownTime = clockDisplay || quote?.timeLabel || "00:00";
+  if (quote === null) {
+    return loaded ? null : (
+      <section aria-label="当刻引句" aria-hidden="true" className="relative z-[10]">
+        <div className="ps-home-track py-5">
+          <div className="min-h-[4.2rem]" />
+        </div>
+      </section>
+    );
+  }
+
+  const shownTime = clockDisplay || quote.timeLabel || "";
 
   return (
     <section aria-label="当刻引句" className="relative z-[10]">
@@ -129,30 +144,22 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
               ref={quoteRef}
               className="m-0 text-left font-[family-name:var(--font-marginalia)] text-[1.125rem] leading-[1.82] text-[var(--ink-primary)] data-[single-line]:text-center sm:text-[1.18rem]"
             >
-              {isCorpusQuote ? (
-                <>
-                  {quote.quoteBefore}
-                  {quote.matchedTimePhrase ? (
-                    <strong className="font-semibold text-[var(--ink-primary)]">
-                      {quote.matchedTimePhrase}
-                    </strong>
-                  ) : null}
-                  {quote.quoteAfter}
-                </>
-              ) : (
-                calvinoLine
-              )}
+              {quote.quoteBefore}
+              {quote.matchedTimePhrase ? (
+                <strong className="font-semibold text-[var(--ink-primary)]">
+                  {quote.matchedTimePhrase}
+                </strong>
+              ) : null}
+              {quote.quoteAfter}
             </p>
-            {isCorpusQuote ? (
-              <footer className="flex items-baseline justify-end text-right">
-                <Link
-                  href={`/works/${encodeURIComponent(quote.workSlug!)}`}
-                  className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-secondary)] no-underline underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
-                >
-                  ——《{quote.workTitle}》
-                </Link>
-              </footer>
-            ) : null}
+            <footer className="flex items-baseline justify-end text-right">
+              <Link
+                href={`/works/${encodeURIComponent(quote.workSlug!)}`}
+                className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-secondary)] no-underline underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+              >
+                ——《{quote.workTitle}》
+              </Link>
+            </footer>
           </div>
         </blockquote>
       </div>

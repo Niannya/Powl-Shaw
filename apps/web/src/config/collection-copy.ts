@@ -28,4 +28,6 @@ export const collectionCopy = {
   network: "网络连接异常，已保留当前内容，请重试。",
   loggedOut: "登录已过期，请重新登录。",
   folioHeading: "个人合集",
+  allHeading: "所有个人合集",
+  allLink: "所有合集",
 } as const;

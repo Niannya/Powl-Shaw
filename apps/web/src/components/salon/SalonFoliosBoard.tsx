@@ -1,48 +1,39 @@
-import { collectionCopy as c } from "@/config/collection-copy";
-import type { folioCollections } from "@/server/salon/collections";
+import { collectionCopy as defaultCollectionCopy } from "@/config/collection-copy";
+import type { FolioCollectionItem } from "@/server/salon/collections";
 import Link from "next/link";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import Form from "next/form";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
-import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
+import {
+  ArictiaButton,
+  EmptyState,
+  HairlineInput,
+  PaperButton,
+  RouteHeadingFocus,
+} from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { SALON_FOLIOS_COPY } from "@/config/site-copy";
 import { salonFoliosHref, salonFoliosIsFiltered } from "@/components/salon/salon-folios-href";
 import {
   SALON_FOLIOS_MODES,
   SALON_FOLIOS_SCOPES,
+  SALON_FOLIOS_SORTS,
   SALON_FOLIOS_VIEWS,
   type SalonFoliosQuery,
   type SalonFoliosViewDto,
 } from "@/server/salon/folios";
+import { FolioCollectionCard } from "@/components/salon/FolioCollectionCard";
 import { SalonFolioCatalogRow, SalonFolioEntry } from "@/components/salon/SalonFolioEntry";
 import { SalonFoliosSidebar } from "@/components/salon/SalonFoliosSidebar";
 
 export interface SalonFoliosBoardProps {
-  readonly collections?: Awaited<ReturnType<typeof folioCollections>>;
+  readonly collections?: readonly FolioCollectionItem[];
+  readonly totalCollections?: number;
   readonly view: SalonFoliosViewDto;
   readonly query: SalonFoliosQuery;
 }
 
-const VIEW_LABELS: Record<(typeof SALON_FOLIOS_VIEWS)[number], string> = {
-  stream: SALON_FOLIOS_COPY.viewStream,
-  catalog: SALON_FOLIOS_COPY.viewCatalog,
-};
-
-const SCOPE_LABELS: Record<(typeof SALON_FOLIOS_SCOPES)[number], string> = {
-  all: SALON_FOLIOS_COPY.scopeAll,
-  standalone: SALON_FOLIOS_COPY.scopeStandalone,
-  event: SALON_FOLIOS_COPY.scopeEvent,
-};
-
-const MODE_LABELS: Record<(typeof SALON_FOLIOS_MODES)[number], string> = {
-  all: SALON_FOLIOS_COPY.modeAll,
-  completed: SALON_FOLIOS_COPY.modeCompleted,
-  serializing: SALON_FOLIOS_COPY.modeSerializing,
-  wip: SALON_FOLIOS_COPY.modeWip,
-};
-
 const FILTER_LINK_BASE =
-  "ps-tap-44 inline-flex min-h-[24px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px]";
+  "ps-tap-44 inline-flex min-h-[28px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline underline-offset-[0.18em] transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px]";
 const FILTER_LINK_ON =
   "text-[var(--zone-accent-ink)] underline decoration-[var(--zone-salon-accent)] underline-offset-4";
 const FILTER_LINK_OFF =
@@ -53,14 +44,13 @@ interface FilterRowProps {
   readonly items: readonly { value: string; label: string; href: string; active: boolean }[];
 }
 
-/** 一组筛选是一行真实链接，不做客户端状态；键盘 Tab 即可逐枚遍历。 */
 function FilterRow({ label, items }: Readonly<FilterRowProps>) {
   return (
-    <div className="flex flex-wrap items-center gap-x-4 lg:flex-col lg:items-start lg:gap-2">
-      <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--ink-muted)]">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
         {label}
       </span>
-      <ul className="m-0 flex list-none flex-wrap gap-x-2 gap-y-1 p-0 sm:gap-x-4">
+      <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1 p-0">
         {items.map((item) => (
           <li key={item.value}>
             <Link
@@ -77,19 +67,44 @@ function FilterRow({ label, items }: Readonly<FilterRowProps>) {
   );
 }
 
-/**
- * `/salon/folios` 页面主体（设计稿 §2.1–§3.3）：
- * 门廊式页眉（GALLERY / FOLIOS）→ 三组筛选 → 9 : 3 主栏 + 编目边栏 → 游标分页 → 右下「发布作品」。
- * 首次空态隐藏筛选与边栏；筛选无结果保留筛选并提供「清除筛选」。
- */
 export async function SalonFoliosBoard({
   view,
   query,
   collections = [],
+  totalCollections,
 }: Readonly<SalonFoliosBoardProps>) {
-  const { pages, empty } = await getResolvedSiteCopyCached();
+  const [{ pages, empty }, foliosCopy, c] = await Promise.all([
+    getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("folios"),
+    getResolvedExtraCopyCached("collections"),
+  ]);
+  const VIEW_LABELS: Record<(typeof SALON_FOLIOS_VIEWS)[number], string> = {
+    stream: foliosCopy.viewStream,
+    catalog: foliosCopy.viewCatalog,
+  };
+  const SCOPE_LABELS: Record<(typeof SALON_FOLIOS_SCOPES)[number], string> = {
+    all: foliosCopy.scopeAll,
+    standalone: foliosCopy.scopeStandalone,
+    event: foliosCopy.scopeEvent,
+  };
+  const MODE_LABELS: Record<(typeof SALON_FOLIOS_MODES)[number], string> = {
+    all: foliosCopy.modeAll,
+    completed: foliosCopy.modeCompleted,
+    serializing: foliosCopy.modeSerializing,
+    wip: foliosCopy.modeWip,
+  };
+  const SORT_LABELS: Record<(typeof SALON_FOLIOS_SORTS)[number], string> = {
+    published: foliosCopy.sortPublished,
+    updated: foliosCopy.sortUpdated,
+    done: foliosCopy.sortDone,
+    wish: foliosCopy.sortWish,
+    random: foliosCopy.sortRandom,
+  };
+  void defaultCollectionCopy;
   const filtersVisible = view.hasAny;
   const filtered = salonFoliosIsFiltered(query);
+  const collectionTotal = totalCollections ?? collections.length;
+  const visibleCollections = collections.slice(0, 4);
 
   return (
     <div data-zone="salon" className="flex flex-col gap-6">
@@ -121,22 +136,39 @@ export async function SalonFoliosBoard({
           </ArictiaButton>
         </div>
       </header>
-      {collections.length ? (
-        <section className="border-y border-[var(--border-hair)] py-4">
-          <h2 className="mb-2 text-lg">{c.folioHeading}</h2>
-          <ul className="grid gap-x-6 sm:grid-cols-2">
-            {collections.map((item) => (
+
+      {visibleCollections.length > 0 ? (
+        <section
+          aria-labelledby="folio-collections-preview-heading"
+          className="border-y border-[var(--border-hair)] py-5"
+        >
+          <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-3">
+            <div className="flex items-baseline gap-2.5">
+              <h2
+                id="folio-collections-preview-heading"
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[1.08rem] leading-none font-normal tracking-[0.06em] text-[var(--ink-primary)]"
+              >
+                {c.folioHeading}
+              </h2>
+              <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
+                {collectionTotal}
+              </span>
+            </div>
+            <Link
+              href="/salon/folios/collections"
+              data-tone="salon"
+              className="ps-sweep-link inline-flex items-center gap-1 font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              <span>
+                {c.allLink}（{collectionTotal}）
+              </span>
+              <span aria-hidden="true">→</span>
+            </Link>
+          </div>
+          <ul className="m-0 grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2">
+            {visibleCollections.map((item) => (
               <li key={item.id} className="min-w-0">
-                <Link
-                  className="flex min-h-[44px] items-center justify-between gap-3 py-2 wrap-anywhere hover:underline"
-                  href={"/salon/threads/" + encodeURIComponent(item.id)}
-                >
-                  <span>{item.title}</span>
-                  <span className="text-sm text-[var(--ink-secondary)]">
-                    {item.members ? c.memberLabel + " · " : ""}
-                    {item.name}
-                  </span>
-                </Link>
+                <FolioCollectionCard item={item} />
               </li>
             ))}
           </ul>
@@ -145,56 +177,96 @@ export async function SalonFoliosBoard({
 
       {filtersVisible ? (
         <section
-          aria-label={SALON_FOLIOS_COPY.filterLegend}
-          className="grid gap-1 border-y border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 py-3 sm:px-5 sm:py-4 lg:grid-cols-[1fr_1fr_1.2fr] lg:gap-x-6"
+          aria-label={foliosCopy.filterLegend}
+          className="space-y-3 border-y border-[var(--border-hair)] bg-[var(--bg-whisper)] px-4 py-3.5 sm:px-5 sm:py-4"
         >
-          <FilterRow
-            label={SALON_FOLIOS_COPY.viewLegend}
-            items={SALON_FOLIOS_VIEWS.map((value) => ({
-              value,
-              label: VIEW_LABELS[value],
-              href: salonFoliosHref(query, { view: value }),
-              active: query.view === value,
-            }))}
-          />
-          <FilterRow
-            label={SALON_FOLIOS_COPY.scopeLegend}
-            items={SALON_FOLIOS_SCOPES.map((value) => ({
-              value,
-              label: SCOPE_LABELS[value],
-              href: salonFoliosHref(query, { scope: value }),
-              active: query.scope === value,
-            }))}
-          />
-          <FilterRow
-            label={SALON_FOLIOS_COPY.modeLegend}
-            items={SALON_FOLIOS_MODES.map((value) => ({
-              value,
-              label: MODE_LABELS[value],
-              href: salonFoliosHref(query, { mode: value }),
-              active: query.mode === value,
-            }))}
-          />
-          {filtered ? (
-            <div className="flex justify-end lg:col-span-3">
+          <div className="flex flex-col gap-3 border-b border-[var(--border-hair)] pb-3 lg:flex-row lg:items-end lg:justify-between">
+            <Form
+              role="search"
+              action="/salon/folios"
+              className="flex min-w-0 flex-1 flex-wrap items-end gap-2.5"
+            >
+              {query.view !== "stream" ? <input type="hidden" name="view" value={query.view} /> : null}
+              {query.scope !== "all" ? <input type="hidden" name="scope" value={query.scope} /> : null}
+              {query.mode !== "all" ? <input type="hidden" name="mode" value={query.mode} /> : null}
+              {query.sort !== "published" ? <input type="hidden" name="sort" value={query.sort} /> : null}
+              {query.motif ? <input type="hidden" name="motif" value={query.motif} /> : null}
+              <HairlineInput
+                type="search"
+                name="q"
+                maxLength={80}
+                label={foliosCopy.searchLabel}
+                placeholder={foliosCopy.searchPlaceholder}
+                defaultValue={query.q ?? ""}
+                containerClassName="min-w-[180px] flex-1"
+              />
+              <PaperButton type="submit" variant="secondary">
+                {foliosCopy.searchAction}
+              </PaperButton>
+            </Form>
+
+            <FilterRow
+              label={foliosCopy.sortLegend}
+              items={SALON_FOLIOS_SORTS.map((value) => ({
+                value,
+                label: SORT_LABELS[value],
+                href: salonFoliosHref(query, { sort: value }),
+                active: query.sort === value,
+              }))}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+              <FilterRow
+                label={foliosCopy.viewLegend}
+                items={SALON_FOLIOS_VIEWS.map((value) => ({
+                  value,
+                  label: VIEW_LABELS[value],
+                  href: salonFoliosHref(query, { view: value }),
+                  active: query.view === value,
+                }))}
+              />
+              <FilterRow
+                label={foliosCopy.scopeLegend}
+                items={SALON_FOLIOS_SCOPES.map((value) => ({
+                  value,
+                  label: SCOPE_LABELS[value],
+                  href: salonFoliosHref(query, { scope: value }),
+                  active: query.scope === value,
+                }))}
+              />
+              <FilterRow
+                label={foliosCopy.modeLegend}
+                items={SALON_FOLIOS_MODES.map((value) => ({
+                  value,
+                  label: MODE_LABELS[value],
+                  href: salonFoliosHref(query, { mode: value }),
+                  active: query.mode === value,
+                }))}
+              />
+            </div>
+
+            {filtered ? (
               <Link
                 href={salonFoliosHref(query, {
                   scope: "all",
                   mode: "all",
                   motif: null,
+                  q: null,
                   sort: "published",
                 })}
                 className={`${FILTER_LINK_BASE} ${FILTER_LINK_OFF}`}
               >
                 {pages.salon.clearFilters}
               </Link>
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </section>
       ) : null}
 
       {!view.hasAny ? (
-        collections.length ? null : (
+        visibleCollections.length > 0 ? null : (
           <EmptyState message={empty.salonFolios} />
         )
       ) : view.entries.length === 0 ? (
@@ -206,6 +278,7 @@ export async function SalonFoliosBoard({
                 scope: "all",
                 mode: "all",
                 motif: null,
+                q: null,
                 sort: "published",
               })}
               className="ps-btn-editorial-rule inline-flex items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
@@ -241,7 +314,7 @@ export async function SalonFoliosBoard({
 
             {view.nextCursor !== null || query.cursor !== null ? (
               <nav
-                aria-label={SALON_FOLIOS_COPY.paginationLabel}
+                aria-label={foliosCopy.paginationLabel}
                 className="mb-6 flex flex-wrap items-center justify-between gap-4 border-t border-[var(--border-hair)] pt-4"
               >
                 {query.cursor !== null ? (
@@ -249,7 +322,7 @@ export async function SalonFoliosBoard({
                     href={salonFoliosHref(query, { cursor: null })}
                     className={`${FILTER_LINK_BASE} ${FILTER_LINK_OFF}`}
                   >
-                    {SALON_FOLIOS_COPY.firstPage}
+                    {foliosCopy.firstPage}
                   </Link>
                 ) : (
                   <span aria-hidden="true" />
@@ -259,7 +332,7 @@ export async function SalonFoliosBoard({
                     href={salonFoliosHref(query, { cursor: view.nextCursor })}
                     className={`${FILTER_LINK_BASE} ${FILTER_LINK_ON}`}
                   >
-                    {SALON_FOLIOS_COPY.nextPage}
+                    {foliosCopy.nextPage}
                   </Link>
                 ) : null}
               </nav>

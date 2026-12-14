@@ -36,16 +36,19 @@ export default async function DeskClaimsPage({
 
   const workIds = [...new Set(claims.flatMap((claim) => claim.targetWorkIds))];
   const workTitleById: Record<string, string> = {};
+  const workSlugById: Record<string, string> = {};
   if (workIds.length > 0) {
     const placeholders = workIds.map(() => "?").join(", ");
     const titles = await handle.client.execute({
-      sql: `SELECT id, title FROM works WHERE visibility IN ('published','members_only') AND id IN (${placeholders})`,
+      sql: `SELECT id, slug, title FROM works WHERE visibility IN ('published','members_only') AND id IN (${placeholders})`,
       args: workIds,
     });
     for (const row of titles.rows) {
       const id = typeof row["id"] === "string" ? row["id"] : "";
+      const slug = typeof row["slug"] === "string" ? row["slug"] : "";
       const title = typeof row["title"] === "string" ? row["title"] : "";
       if (id && title) workTitleById[id] = title;
+      if (id && slug) workSlugById[id] = slug;
     }
   }
 
@@ -59,6 +62,7 @@ export default async function DeskClaimsPage({
         initialClaims={claims}
         initialOwnPenNames={ownPenNames}
         initialWorkTitlesById={workTitleById}
+        initialWorkSlugsById={workSlugById}
       />
     </DeskNavigation>
   );

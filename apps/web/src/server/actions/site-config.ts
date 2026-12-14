@@ -28,11 +28,19 @@ import type {
 import {
   COPY_OVERRIDE_KEYS,
   copyOverridesSchema,
+  MAX_COPY_OVERRIDE_LENGTH,
   prologueAudioAssetKeySchema,
   siteSettingSchemas,
   upsertBulletinInputSchema,
 } from "@powlshaw/contracts";
 import sanitizeHtml from "sanitize-html";
+
+import {
+  EXTENDED_COPY_KEYS,
+  isAnyCopyAtlasKey,
+  isExtendedCopyKey,
+  sanitizeExtendedCopyOverrides,
+} from "../../config/copy-atlas.ts";
 
 import { withWriteTransaction } from "../auth/identity.ts";
 import { getSessionActor, SESSION_COOKIE, type SessionActor } from "../auth/session.ts";
@@ -252,6 +260,127 @@ export async function saveSiteCopyOverridesAction(
   });
 }
 
+function validateExtendedOverridesMap(value: unknown): Record<string, string> | null {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const out: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
+    if (!isExtendedCopyKey(key)) return null;
+    if (typeof entry !== "string" || entry.length === 0 || entry.length > MAX_COPY_OVERRIDE_LENGTH) {
+      return null;
+    }
+    out[key] = entry;
+  }
+  return out;
+}
+
+/**
+ * 统一保存核心文案（`site.copy_overrides`）与全站扩展词典覆写（`site.extended_copy_overrides`），
+ * 同事务版本协调并即时刷新 `site-copy` 缓存。
+ */
+export async function saveUnifiedSiteCopyAction(input: {
+  readonly coreOverrides: CopyOverridesMap;
+  readonly extendedOverrides: Readonly<Record<string, string>>;
+  readonly coreBaseline?: CopyOverridesMap;
+  readonly extendedBaseline?: Readonly<Record<string, string>>;
+}): Promise<
+  ActionResult<{
+    readonly coreOverrides: CopyOverridesMap;
+    readonly extendedOverrides: Readonly<Record<string, string>>;
+  }>
+> {
+  return runStaffAction(async (client, actor) => {
+    const parsedCore = copyOverridesSchema.safeParse(input?.coreOverrides);
+    if (!parsedCore.success) {
+      return fail("invalid_input", "核心文案覆写校验失败", {
+        overrides: parsedCore.error.issues.map((issue) => issue.message),
+      });
+    }
+    const parsedExtended = validateExtendedOverridesMap(input?.extendedOverrides);
+    if (parsedExtended === null) {
+      return fail("invalid_input", "扩展文案覆写校验失败，请检查字数与键名");
+    }
+    if (input.coreBaseline !== undefined && !copyOverridesSchema.safeParse(input.coreBaseline).success) {
+      return fail("invalid_input", "文案版本无效，请刷新后重试");
+    }
+    const parsedExtBaseline =
+      input.extendedBaseline === undefined
+        ? undefined
+        : validateExtendedOverridesMap(input.extendedBaseline);
+    if (input.extendedBaseline !== undefined && parsedExtBaseline === null) {
+      return fail("invalid_input", "扩展文案版本无效，请刷新后重试");
+    }
+
+    const now = new Date().toISOString();
+    const saved = await withWriteTransaction(client, async (tx) => {
+      let nextCore = parsedCore.data;
+      if (input.coreBaseline !== undefined) {
+        const row = await tx.execute(
+          "SELECT value_json FROM site_settings WHERE key='site.copy_overrides'",
+        );
+        const current = copyOverridesSchema.parse(
+          JSON.parse(String(row.rows[0]?.["value_json"] ?? "{}")),
+        );
+        const merged = { ...current };
+        for (const key of COPY_OVERRIDE_KEYS) {
+          if (input.coreBaseline[key] === parsedCore.data[key]) continue;
+          if (input.coreBaseline[key] !== current[key] && current[key] !== parsedCore.data[key]) {
+            return null;
+          }
+          if (parsedCore.data[key] === undefined) delete merged[key];
+          else merged[key] = parsedCore.data[key];
+        }
+        nextCore = merged;
+      }
+
+      let nextExtended = parsedExtended;
+      if (parsedExtBaseline !== undefined && parsedExtBaseline !== null) {
+        const row = await tx.execute(
+          "SELECT value_json FROM site_settings WHERE key='site.extended_copy_overrides'",
+        );
+        const current = sanitizeExtendedCopyOverrides(
+          JSON.parse(String(row.rows[0]?.["value_json"] ?? "{}")),
+        );
+        const merged = { ...current };
+        for (const key of EXTENDED_COPY_KEYS) {
+          if (parsedExtBaseline[key] === parsedExtended[key]) continue;
+          if (parsedExtBaseline[key] !== current[key] && current[key] !== parsedExtended[key]) {
+            return null;
+          }
+          if (parsedExtended[key] === undefined) delete merged[key];
+          else merged[key] = parsedExtended[key];
+        }
+        nextExtended = merged;
+      }
+
+      await upsertSiteSetting(tx, "site.copy_overrides", nextCore, actor.id, now);
+      await upsertRawSiteSetting(tx, "site.extended_copy_overrides", nextExtended, actor.id, now);
+      return { coreOverrides: nextCore, extendedOverrides: nextExtended };
+    });
+
+    if (!saved) return fail("version_conflict", "同一项文案已被他人修改，请保留草稿并刷新后重试");
+    await revalidateSiteConfigTags(["site-copy"]);
+    return ok(saved);
+  });
+}
+
+/**
+ * 持久化全站文案「待修改」协作清单（`site_settings['site.copy_pending_keys']`）。
+ */
+export async function saveCopyPendingKeysAction(
+  pendingKeys: readonly string[],
+): Promise<ActionResult<{ readonly pendingKeys: readonly string[] }>> {
+  return runStaffAction(async (client, actor) => {
+    if (!Array.isArray(pendingKeys) || pendingKeys.length > 2000) {
+      return fail("invalid_input", "待修改清单格式无效或数量超限");
+    }
+    const clean = [...new Set(pendingKeys.filter((key) => isAnyCopyAtlasKey(key)))];
+    const now = new Date().toISOString();
+    await upsertRawSiteSetting(client, "site.copy_pending_keys", clean, actor.id, now);
+    await revalidateSiteConfigTags(["site-copy"]);
+    return ok({ pendingKeys: clean });
+  });
+}
+
 /**
  * 公告新增/更新。`bodyMarkdown` 1–500 字，`detailMarkdown` 可空（≤ 20000 字）；
  * 空详情归一化为 `detail_html = NULL`。更新不存在的 id 返回 `not_found`。
@@ -388,6 +517,16 @@ async function upsertSiteSetting<K extends SiteSettingKey>(
   executor: SqlExecutor,
   key: K,
   value: SiteSettingValue<K>,
+  actorId: string,
+  updatedAt: string,
+): Promise<void> {
+  await upsertRawSiteSetting(executor, key, value, actorId, updatedAt);
+}
+
+async function upsertRawSiteSetting(
+  executor: SqlExecutor,
+  key: string,
+  value: unknown,
   actorId: string,
   updatedAt: string,
 ): Promise<void> {

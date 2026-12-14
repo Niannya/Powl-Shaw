@@ -224,6 +224,23 @@ export function WorkStudioEditor({
   const [metaExpanded, setMetaExpanded] = useState<boolean>(
     initialBylineFocus || !existing || existing.visibility === "draft",
   );
+  const [formatBarCollapsed, setFormatBarCollapsed] = useState<boolean>(false);
+  const [studioHeaderHeight, setStudioHeaderHeight] = useState<number>(58);
+  const studioHeaderRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    const header = studioHeaderRef.current;
+    if (!header) return;
+    const syncHeight = () => {
+      const next = Math.ceil(header.getBoundingClientRect().height);
+      if (next > 0) setStudioHeaderHeight(next);
+    };
+    syncHeight();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(syncHeight);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, []);
 
   // Entry from pen-name management lands directly on the byline controls even
   // when the metadata drawer is collapsed by default. The server page reads
@@ -1094,9 +1111,15 @@ export function WorkStudioEditor({
   };
 
   return (
-    <div className="flex min-h-dvh flex-col bg-[var(--bg-page)]">
+    <div
+      className="flex min-h-dvh flex-col bg-[var(--bg-page)]"
+      style={{ "--studio-header-h": `${studioHeaderHeight}px` } as CSSProperties}
+    >
       {/* Dedicated Single Studio Top Toolbar (`04 §3.1`, `D74` — replaces outer 58px masthead) */}
-      <header className="sticky top-0 z-[90] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]">
+      <header
+        ref={studioHeaderRef}
+        className="sticky top-0 z-[90] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]"
+      >
         <div className="mx-auto flex min-h-[58px] max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <Link
@@ -1345,7 +1368,7 @@ export function WorkStudioEditor({
             }}
             onDragLeave={() => setDraggingFile(false)}
             onDrop={handleDrop}
-            className={`relative flex flex-col border bg-[var(--bg-sheet)] p-5 sm:p-8 ${
+            className={`relative flex flex-col border bg-[var(--bg-sheet)] p-5 [overflow-anchor:none] sm:p-8 ${
               draggingFile
                 ? "border-2 border-dashed border-[var(--accent-vermilion)]"
                 : "border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)]"
@@ -1559,172 +1582,220 @@ export function WorkStudioEditor({
               ) : null}
             </div>
 
-            {/* Monochrome Tiptap Formatting Toolbar (Zero Color Emoji, `<Icon />` only) */}
-            <div
-              role="toolbar"
-              aria-label="正文排印工具栏"
-              className="mb-4 flex flex-wrap items-center gap-1 border-b border-[var(--border-hair)] pb-2.5"
-            >
-              <button
-                type="button"
-                title={studioCopy.toolbarUndo}
-                aria-label={studioCopy.toolbarUndo}
-                onClick={() => editor?.chain().focus().undo().run()}
-                className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-              >
-                <Icon name="undo-2" size={15} />
-              </button>
-              <button
-                type="button"
-                title={studioCopy.toolbarRedo}
-                aria-label={studioCopy.toolbarRedo}
-                onClick={() => editor?.chain().focus().redo().run()}
-                className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-              >
-                <Icon name="redo-2" size={15} />
-              </button>
-
-              <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hair)]" />
-
-              <button
-                type="button"
-                title={studioCopy.toolbarHeading}
-                aria-label={studioCopy.toolbarHeading}
-                aria-pressed={editor?.isActive("heading", { level: 2 }) ?? false}
-                onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
-                className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 ${
-                  editor?.isActive("heading", { level: 2 })
-                    ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="heading-2" size={15} />
-              </button>
-              <button
-                type="button"
-                title={studioCopy.toolbarBold}
-                aria-label={studioCopy.toolbarBold}
-                aria-pressed={editor?.isActive("bold") ?? false}
-                onClick={() => editor?.chain().focus().toggleBold().run()}
-                className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 ${
-                  editor?.isActive("bold")
-                    ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="bold" size={15} />
-              </button>
-              <button
-                type="button"
-                title={studioCopy.toolbarItalic}
-                aria-label={studioCopy.toolbarItalic}
-                aria-pressed={editor?.isActive("italic") ?? false}
-                onClick={() => editor?.chain().focus().toggleItalic().run()}
-                className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 ${
-                  editor?.isActive("italic")
-                    ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="italic" size={15} />
-              </button>
-              <button
-                type="button"
-                title={studioCopy.toolbarQuote}
-                aria-label={studioCopy.toolbarQuote}
-                aria-pressed={editor?.isActive("blockquote") ?? false}
-                onClick={() => editor?.chain().focus().toggleBlockquote().run()}
-                className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 ${
-                  editor?.isActive("blockquote")
-                    ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="quote" size={15} />
-              </button>
-
-              <span aria-hidden="true" className="mx-1 h-4 w-px bg-[var(--border-hair)]" />
-
-              {/* `[En]` Foreign-Language Mark Toggle */}
-              <button
-                type="button"
-                title={editorCopy.markEnglishAction}
-                aria-pressed={editor?.isActive("foreignLang") ?? false}
-                onClick={() =>
-                  editor?.chain().focus().toggleMark("foreignLang", { lang: "en" }).run()
-                }
-                className={`inline-flex min-h-[38px] cursor-pointer items-center border px-2 font-[family-name:var(--font-mono)] text-[12px] ${
-                  editor?.isActive("foreignLang")
-                    ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
-                    : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                [{studioCopy.toolbarEn}]
-              </button>
-
-              {/* 6 Slash Experimental Blocks Menu Trigger */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-expanded={slashMenuOpen}
-                  onClick={() => setSlashMenuOpen((prev) => !prev)}
-                  className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-control)]"
-                >
-                  <Icon name="layers" size={13} />
-                  <span>{studioCopy.toolbarSlash}</span>
-                </button>
-
-                {slashMenuOpen ? (
-                  <div
-                    role="menu"
-                    aria-label={studioCopy.slashMenuTitle}
-                    className="absolute top-full left-0 z-[50] mt-1.5 w-[280px] border border-[var(--border-control)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--shadow-popover)]"
+            {/* Sticky Collapsible Monochrome Tiptap Formatting Toolbar (Zero Color Emoji, `<Icon />` only) */}
+            <div className="ps-studio-format-sticky -mx-5 mb-4 sm:-mx-8">
+              {formatBarCollapsed ? (
+                <div className="pointer-events-none flex justify-end px-5 py-1.5 sm:px-8">
+                  <button
+                    type="button"
+                    aria-expanded={false}
+                    aria-controls="studio-format-toolbar"
+                    onClick={() => setFormatBarCollapsed(false)}
+                    className="pointer-events-auto inline-flex min-h-[34px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-header-frost)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] backdrop-blur-[8px] transition-colors duration-[120ms] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-h-[44px]"
                   >
-                    <p className="m-0 px-2 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      {studioCopy.slashMenuTitle}
-                    </p>
-                    {EXPERIMENTAL_BLOCK_TYPES.map((bType, idx) => {
-                      const info = studioCopy.slashBlocks[bType];
-                      const highlighted = idx === slashIndex;
-                      return (
-                        <button
-                          key={bType}
-                          type="button"
-                          role="menuitem"
-                          onClick={() => insertExperimentalBlock(bType)}
-                          className={`flex min-h-[44px] w-full cursor-pointer flex-col items-start border-0 px-2.5 py-1.5 text-left ${
-                            highlighted
-                              ? "bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
-                              : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                          }`}
-                        >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
-                              {info.label}
-                            </span>
-                            <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
-                              {info.code}
-                            </span>
-                          </div>
-                          <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {info.desc}
-                          </span>
-                        </button>
-                      );
-                    })}
+                    <Icon name="chevron-down" size={13} />
+                    <span>展开编辑栏</span>
+                  </button>
+                </div>
+              ) : (
+                <div
+                  id="studio-format-toolbar"
+                  role="toolbar"
+                  aria-label="正文排印工具栏"
+                  className="ps-studio-format-bar flex flex-wrap items-center gap-1 border-y border-[var(--border-hair)] px-5 py-2 sm:px-8"
+                >
+                  <div role="group" aria-label="撤销与重做" className="inline-flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarUndo}
+                      aria-label={studioCopy.toolbarUndo}
+                      onClick={() => editor?.chain().focus().undo().run()}
+                      className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                    >
+                      <Icon name="undo-2" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarRedo}
+                      aria-label={studioCopy.toolbarRedo}
+                      onClick={() => editor?.chain().focus().redo().run()}
+                      className="inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                    >
+                      <Icon name="redo-2" size={15} />
+                    </button>
                   </div>
-                ) : null}
-              </div>
 
-              {/* `.docx` / `.md` Import Button */}
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border-0 bg-transparent px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-              >
-                <Icon name="upload" size={13} />
-                <span>{studioCopy.toolbarImport}</span>
-              </button>
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    className="mx-1 h-4 w-px border-l border-[var(--border-hair)]"
+                  />
+
+                  <div role="group" aria-label="标题与字体样式" className="inline-flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarHeading}
+                      aria-label={studioCopy.toolbarHeading}
+                      aria-pressed={editor?.isActive("heading", { level: 2 }) ?? false}
+                      onClick={() => editor?.chain().focus().toggleHeading({ level: 2 }).run()}
+                      className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${
+                        editor?.isActive("heading", { level: 2 })
+                          ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                          : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon name="heading-2" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarBold}
+                      aria-label={studioCopy.toolbarBold}
+                      aria-pressed={editor?.isActive("bold") ?? false}
+                      onClick={() => editor?.chain().focus().toggleBold().run()}
+                      className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${
+                        editor?.isActive("bold")
+                          ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                          : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon name="bold" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarItalic}
+                      aria-label={studioCopy.toolbarItalic}
+                      aria-pressed={editor?.isActive("italic") ?? false}
+                      onClick={() => editor?.chain().focus().toggleItalic().run()}
+                      className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${
+                        editor?.isActive("italic")
+                          ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                          : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon name="italic" size={15} />
+                    </button>
+                    <button
+                      type="button"
+                      title={studioCopy.toolbarQuote}
+                      aria-label={studioCopy.toolbarQuote}
+                      aria-pressed={editor?.isActive("blockquote") ?? false}
+                      onClick={() => editor?.chain().focus().toggleBlockquote().run()}
+                      className={`inline-flex min-h-[38px] min-w-[38px] cursor-pointer items-center justify-center border-0 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] ${
+                        editor?.isActive("blockquote")
+                          ? "bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                          : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon name="quote" size={15} />
+                    </button>
+                  </div>
+
+                  <span
+                    role="separator"
+                    aria-orientation="vertical"
+                    className="mx-1 h-4 w-px border-l border-[var(--border-hair)]"
+                  />
+
+                  <div role="group" aria-label="外文、实验块与导入" className="inline-flex flex-wrap items-center gap-1">
+                    {/* `[En]` Foreign-Language Mark Toggle */}
+                    <button
+                      type="button"
+                      title={editorCopy.markEnglishAction}
+                      aria-pressed={editor?.isActive("foreignLang") ?? false}
+                      onClick={() =>
+                        editor?.chain().focus().toggleMark("foreignLang", { lang: "en" }).run()
+                      }
+                      className={`inline-flex min-h-[38px] cursor-pointer items-center border px-2 font-[family-name:var(--font-mono)] text-[12px] [@media(pointer:coarse)]:min-h-[44px] ${
+                        editor?.isActive("foreignLang")
+                          ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] text-[var(--accent-vermilion-ink)]"
+                          : "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      [{studioCopy.toolbarEn}]
+                    </button>
+
+                    {/* 6 Slash Experimental Blocks Menu Trigger */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        aria-expanded={slashMenuOpen}
+                        onClick={() => setSlashMenuOpen((prev) => !prev)}
+                        className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-control)] [@media(pointer:coarse)]:min-h-[44px]"
+                      >
+                        <Icon name="layers" size={13} />
+                        <span>{studioCopy.toolbarSlash}</span>
+                      </button>
+
+                      {slashMenuOpen ? (
+                        <div
+                          role="menu"
+                          aria-label={studioCopy.slashMenuTitle}
+                          className="absolute top-full left-0 z-[70] mt-1.5 w-[280px] border border-[var(--border-control)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--shadow-popover)]"
+                        >
+                          <p className="m-0 px-2 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                            {studioCopy.slashMenuTitle}
+                          </p>
+                          {EXPERIMENTAL_BLOCK_TYPES.map((bType, idx) => {
+                            const info = studioCopy.slashBlocks[bType];
+                            const highlighted = idx === slashIndex;
+                            return (
+                              <button
+                                key={bType}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => insertExperimentalBlock(bType)}
+                                className={`flex min-h-[44px] w-full cursor-pointer flex-col items-start border-0 px-2.5 py-1.5 text-left ${
+                                  highlighted
+                                    ? "bg-[var(--bg-whisper)] text-[var(--ink-primary)]"
+                                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                                }`}
+                              >
+                                <div className="flex w-full items-center justify-between gap-2">
+                                  <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
+                                    {info.label}
+                                  </span>
+                                  <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
+                                    {info.code}
+                                  </span>
+                                </div>
+                                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                                  {info.desc}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {/* `.docx` / `.md` Import Button */}
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border-0 bg-transparent px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                    >
+                      <Icon name="upload" size={13} />
+                      <span>{studioCopy.toolbarImport}</span>
+                    </button>
+                  </div>
+
+                  {/* One-click collapse toggle */}
+                  <button
+                    type="button"
+                    aria-expanded={true}
+                    aria-controls="studio-format-toolbar"
+                    title="收起编辑栏"
+                    onClick={() => {
+                      setSlashMenuOpen(false);
+                      setFormatBarCollapsed(true);
+                    }}
+                    className="ml-auto inline-flex min-h-[36px] cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                  >
+                    <Icon name="chevron-up" size={13} />
+                    <span>收起</span>
+                  </button>
+                </div>
+              )}
               <input
                 ref={fileInputRef}
                 type="file"

@@ -1,5 +1,9 @@
 import { SiteCopyProvider } from "@/lib/ui/site-copy-context";
-import { getResolvedSiteCopyCached, getSiteCopyOverridesCached } from "@/lib/ui/site-copy-server";
+import {
+  getExtendedCopyOverridesCached,
+  getResolvedSiteCopyCached,
+  getSiteCopyOverridesCached,
+} from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { NavigationHistoryTracker } from "@/lib/ui/nav-history";
@@ -27,6 +31,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RootLayout({ children }: Readonly<{ children: ReactNode }>) {
+  const [overrides, extraOverrides] = await Promise.all([
+    getSiteCopyOverridesCached(),
+    getExtendedCopyOverridesCached(),
+  ]);
   return (
     <html lang="zh-CN" suppressHydrationWarning>
       <head>
@@ -45,7 +53,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
       </head>
       <body>
         <NavigationHistoryTracker />
-        <SiteCopyProvider overrides={await getSiteCopyOverridesCached()}>
+        <SiteCopyProvider overrides={overrides} extraOverrides={extraOverrides}>
           {children}
         </SiteCopyProvider>
       </body>

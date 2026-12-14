@@ -25,7 +25,7 @@ export const SHANGHAI_OFFSET_MINUTES = 480;
 
 const CLOCK_HHMM_PATTERN = /^(?:[01]\d|2[0-3])[0-5]\d$/;
 const QUOTE_COUNT = 3;
-const MATCH_WINDOW_MINUTES = 9;
+export const MATCH_WINDOW_MINUTES = 15;
 const SHICHEN_NAMES = [
   "子时",
   "丑时",
@@ -150,6 +150,33 @@ export interface SelectClockOptions {
   readonly minutes: number;
   /** `HH:MM` label the visitor asked for (and the fallback `timeLabel`). */
   readonly requestedLabel: string;
+  /** Optional RNG injection for deterministic tests (defaults to `Math.random`). */
+  readonly random?: () => number;
+}
+
+function pickRandomDistinctEntries(
+  entries: readonly LiteraryClockCorpusEntry[],
+  limit: number,
+  random: () => number,
+): LiteraryClockCorpusEntry[] {
+  const byWork = new Map<string, LiteraryClockCorpusEntry[]>();
+  for (const entry of entries) {
+    const key = entry.workSlug ?? `${entry.workTitle}\u0000${entry.matchedTimePhrase}`;
+    const list = byWork.get(key);
+    if (list) list.push(entry);
+    else byWork.set(key, [entry]);
+  }
+  const pool = [...byWork.values()].map((list) => {
+    const idx = Math.floor(random() * list.length);
+    return list[Math.min(Math.max(idx, 0), list.length - 1)]!;
+  });
+  for (let i = pool.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(random() * (i + 1));
+    const tmp = pool[i]!;
+    pool[i] = pool[j]!;
+    pool[j] = tmp;
+  }
+  return pool.slice(0, limit);
 }
 
 /** Pure selection over curated entries. Exported for unit tests. */
@@ -157,70 +184,40 @@ export function selectClockQuotes(
   entries: readonly LiteraryClockCorpusEntry[],
   options: SelectClockOptions,
 ): LiteraryClockQuoteDto[] {
-  const { minutes, requestedLabel } = options;
+  const { minutes, requestedLabel, random = Math.random } = options;
   if (entries.length === 0) {
     return staticFallbackQuotes(requestedLabel);
   }
 
-  const labels = uniqueEntryLabels(entries);
-  const matchedLabel = labels.find(
-    (label) =>
-      isLiteralClockLabel(label) &&
-      clockDistance(literalLabelMinutes(label) ?? minutes, minutes) <= MATCH_WINDOW_MINUTES,
-  );
-  const matched = matchedLabel === undefined ? [] : entriesForLabel(entries, matchedLabel);
-  if (matched.length > 0) {
+  const matchedEntries = entries
+    .map((entry) => {
+      const entryMinutes = isLiteralClockLabel(entry.timeLabel)
+        ? literalLabelMinutes(entry.timeLabel)
+        : null;
+      const distance = entryMinutes === null ? Number.POSITIVE_INFINITY : clockDistance(entryMinutes, minutes);
+      return { entry, distance };
+    })
+    .filter((item) => item.distance <= MATCH_WINDOW_MINUTES);
+
+  if (matchedEntries.length > 0) {
+    const minDistance = matchedEntries.reduce((best, item) => Math.min(best, item.distance), Number.POSITIVE_INFINITY);
+    const closest = matchedEntries.filter((item) => item.distance === minDistance).map((item) => item.entry);
+    const wider = matchedEntries.filter((item) => item.distance > minDistance).map((item) => item.entry);
+    const picked = [
+      ...pickRandomDistinctEntries(closest, QUOTE_COUNT, random),
+      ...pickRandomDistinctEntries(wider, QUOTE_COUNT, random),
+    ];
     return padQuotes(
-      matched.map((entry) => entryToQuote(entry, "matched", requestedLabel)),
+      picked.map((entry) => entryToQuote(entry, "matched", requestedLabel)),
       requestedLabel,
     );
   }
 
-  const previous = labels
-    .filter((label) => {
-      const value = literalLabelMinutes(label);
-      return value !== null && value < minutes;
-    })
-    .sort((left, right) => (literalLabelMinutes(right) ?? 0) - (literalLabelMinutes(left) ?? 0))[0];
-  const next = labels
-    .filter((label) => {
-      const value = literalLabelMinutes(label);
-      return value !== null && value > minutes;
-    })
-    .sort((left, right) => (literalLabelMinutes(left) ?? 0) - (literalLabelMinutes(right) ?? 0))[0];
-
-  const fallbackEntries = [
-    ...(previous === undefined ? [] : entriesForLabel(entries, previous).slice(0, 1)),
-    ...(next === undefined ? [] : entriesForLabel(entries, next).slice(0, 1)),
-  ];
+  const randomSiteEntries = pickRandomDistinctEntries(entries, QUOTE_COUNT, random);
   return padQuotes(
-    fallbackEntries.map((entry) => entryToQuote(entry, "fallback", requestedLabel)),
+    randomSiteEntries.map((entry) => entryToQuote(entry, "fallback", requestedLabel)),
     requestedLabel,
   );
-}
-
-function uniqueEntryLabels(entries: readonly LiteraryClockCorpusEntry[]): string[] {
-  const labels: string[] = [];
-  for (const entry of entries) {
-    if (!labels.includes(entry.timeLabel)) labels.push(entry.timeLabel);
-  }
-  return labels;
-}
-
-function entriesForLabel(
-  entries: readonly LiteraryClockCorpusEntry[],
-  label: string,
-): LiteraryClockCorpusEntry[] {
-  const seen = new Set<string>();
-  const result: LiteraryClockCorpusEntry[] = [];
-  for (const entry of entries) {
-    if (entry.timeLabel !== label) continue;
-    const key = entry.workSlug ?? `${entry.workTitle}\u0000${entry.matchedTimePhrase}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    result.push(entry);
-  }
-  return result;
 }
 
 function entryToQuote(

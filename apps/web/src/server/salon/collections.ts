@@ -75,21 +75,109 @@ export async function resolveSelection(
     : null;
 }
 
-export async function folioCollections(client: Reader, member: boolean) {
+export interface FolioCollectionItem {
+  readonly id: string;
+  readonly title: string;
+  readonly name: string;
+  readonly members: boolean;
+  readonly workCount: number;
+  readonly excerpt: string;
+  readonly createdAt: string;
+}
+
+function escapeLikePattern(term: string): string {
+  return term.replace(/[\\%_]/gu, (m) => `\\${m}`);
+}
+
+function summarizeIntro(markdown: string, limit = 72): string {
+  const plain = markdown
+    .replace(/```[\s\S]*?```/gu, " ")
+    .replace(/\[([^\]]+)\]\([^)]+\)/gu, "$1")
+    .replace(/[#>*_`~]/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  if (plain.length <= limit) return plain;
+  return `${plain.slice(0, limit).trimEnd()}…`;
+}
+
+export async function countFolioCollections(
+  client: Reader,
+  member: boolean,
+  query = "",
+): Promise<number> {
+  const trimmed = query.trim().slice(0, 80);
+  const hasQuery = trimmed.length > 0;
+  const pattern = `%${escapeLikePattern(trimmed)}%`;
   const { rows } = await client.execute({
-    sql: `SELECT p.id,p.title, coalesce(u.profile_nickname,p.display_name) AS name,p.visibility
- FROM salon_posts p LEFT JOIN users u ON p.user_id=u.id AND u.status='active' AND u.is_active=1
- WHERE p.prefix_tag='个人合集' AND p.channel='threads' AND p.deleted_at IS NULL AND p.is_collapsed=0
- AND (p.visibility='public' OR (?=1 AND p.visibility='members_only'))
- ORDER BY p.created_at DESC,p.id`,
-    args: [Number(member)],
+    sql: `SELECT COUNT(*) AS total
+            FROM salon_posts p
+            LEFT JOIN users u ON p.user_id = u.id AND u.status = 'active' AND u.is_active = 1
+           WHERE p.prefix_tag = '个人合集'
+             AND p.channel = 'threads'
+             AND p.deleted_at IS NULL
+             AND p.is_collapsed = 0
+             AND (p.visibility = 'public' OR (? = 1 AND p.visibility = 'members_only'))
+             ${
+               hasQuery
+                 ? "AND (p.title LIKE ? ESCAPE '\\' OR p.body_markdown LIKE ? ESCAPE '\\' OR coalesce(u.profile_nickname, p.display_name) LIKE ? ESCAPE '\\')"
+                 : ""
+             }`,
+    args: hasQuery ? [Number(member), pattern, pattern, pattern] : [Number(member)],
   });
-  return rows.map((row) => ({
-    id: String(row["id"]),
-    title: String(row["title"]),
-    name: String(row["name"]),
-    members: row["visibility"] === "members_only",
-  }));
+  const total = Number(rows[0]?.["total"] ?? 0);
+  return Number.isFinite(total) && total > 0 ? Math.trunc(total) : 0;
+}
+
+export async function folioCollections(
+  client: Reader,
+  member: boolean,
+  options?: { readonly limit?: number; readonly offset?: number; readonly query?: string },
+): Promise<FolioCollectionItem[]> {
+  const trimmed = options?.query?.trim().slice(0, 80) ?? "";
+  const hasQuery = trimmed.length > 0;
+  const pattern = `%${escapeLikePattern(trimmed)}%`;
+  const hasLimit = typeof options?.limit === "number" && options.limit > 0;
+  const limit = hasLimit ? Math.min(100, Math.trunc(options.limit!)) : null;
+  const offset =
+    hasLimit && typeof options?.offset === "number" && options.offset > 0
+      ? Math.trunc(options.offset)
+      : 0;
+
+  const args: (string | number)[] = [Number(member)];
+  if (hasQuery) args.push(pattern, pattern, pattern);
+  if (limit !== null) args.push(limit, offset);
+
+  const { rows } = await client.execute({
+    sql: `SELECT p.id, p.title, p.body_markdown, p.referenced_work_ids_json, p.created_at,
+                 coalesce(u.profile_nickname, p.display_name) AS name, p.visibility
+            FROM salon_posts p
+            LEFT JOIN users u ON p.user_id = u.id AND u.status = 'active' AND u.is_active = 1
+           WHERE p.prefix_tag = '个人合集'
+             AND p.channel = 'threads'
+             AND p.deleted_at IS NULL
+             AND p.is_collapsed = 0
+             AND (p.visibility = 'public' OR (? = 1 AND p.visibility = 'members_only'))
+             ${
+               hasQuery
+                 ? "AND (p.title LIKE ? ESCAPE '\\' OR p.body_markdown LIKE ? ESCAPE '\\' OR coalesce(u.profile_nickname, p.display_name) LIKE ? ESCAPE '\\')"
+                 : ""
+             }
+           ORDER BY p.created_at DESC, p.id
+           ${limit !== null ? "LIMIT ? OFFSET ?" : ""}`,
+    args,
+  });
+  return rows.map((row) => {
+    const refs = parseSalonReferenceIds(String(row["referenced_work_ids_json"] ?? "[]"), true);
+    return {
+      id: String(row["id"]),
+      title: String(row["title"]),
+      name: String(row["name"]),
+      members: row["visibility"] === "members_only",
+      workCount: refs.length,
+      excerpt: summarizeIntro(String(row["body_markdown"] ?? "")),
+      createdAt: String(row["created_at"] ?? ""),
+    };
+  });
 }
 
 export async function collectionDraft(

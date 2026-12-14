@@ -189,7 +189,6 @@ export function DeskAdminShell({
   const personalItems = visibleItems.filter((item) => item.group === "personal");
   const manageItems = visibleItems.filter((item) => item.group !== "personal");
 
-  const inManagement = manageItems.some((item) => item.id === activeSection);
   const defaultBreadcrumbs: readonly BreadcrumbItem[] = breadcrumbs ?? [
     { label: "首页", href: "/home" },
     { label: "工作台", href: "/desk" },
@@ -213,29 +212,66 @@ export function DeskAdminShell({
         }
       />
 
-      {/* Put related destinations first; keep all links reachable without horizontal scrolling. */}
+      {/* Stable two-group mobile navigation: fixed order matches the desktop sidebar and never swaps on tab switch. */}
       <nav
         aria-label="后台导航"
-        className="mb-4 flex flex-wrap gap-x-3 border-b border-[var(--border-hair)] lg:hidden"
+        className="mb-4 space-y-2 border-y border-[var(--border-hair)] bg-[var(--surface-admin-sidebar)] px-3 py-2.5 lg:hidden"
       >
-        {(inManagement ? [...manageItems, ...personalItems] : visibleItems).map((item) => {
-          const active = item.id === activeSection;
-          return (
-            <Link
-              key={item.id}
-              href={item.href}
-              aria-current={active ? "page" : undefined}
-              className={`inline-flex min-h-[42px] ps-tap-44 shrink-0 items-center gap-1.5 border-b-2 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] ${
-                active
-                  ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
-                  : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
-              }`}
-            >
-              <Icon name={item.icon} size={13} />
-              <span>{item.label}</span>
-            </Link>
-          );
-        })}
+        <div>
+          <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
+            个人工作台
+          </p>
+          <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-0.5 p-0">
+            {personalItems.map((item) => {
+              const active = item.id === activeSection;
+              return (
+                <li key={item.id}>
+                  <Link
+                    href={item.href}
+                    aria-current={active ? "page" : undefined}
+                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 border-b-2 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                      active
+                        ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
+                        : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    <Icon name={item.icon} size={13} />
+                    <span>{item.label}</span>
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+
+        {manageItems.length > 0 ? (
+          <div className="border-t border-[var(--border-hair)] pt-2">
+            <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
+              编务与社团管理
+            </p>
+            <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-0.5 p-0">
+              {manageItems.map((item) => {
+                const active = item.id === activeSection;
+                return (
+                  <li key={item.id}>
+                    <Link
+                      href={item.href}
+                      aria-current={active ? "page" : undefined}
+                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 border-b-2 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                        active
+                          ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
+                          : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <Icon name={item.icon} size={13} />
+                      <span>{item.label}</span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ) : null}
       </nav>
 
       {/* Desktop Two-Column Hybrid Shell: Persistent 204px Sidebar + Breathing Workspace */}

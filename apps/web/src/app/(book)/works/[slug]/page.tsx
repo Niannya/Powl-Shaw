@@ -29,6 +29,10 @@ export default async function WorkPage({
     notFound();
   }
   return (
-    <WorkReadingClient view={bundle.view} canQuoteToPublicNotes={bundle.canQuoteToPublicNotes} />
+    <WorkReadingClient
+      view={bundle.view}
+      canQuoteToPublicNotes={bundle.canQuoteToPublicNotes}
+      editWorkHref={bundle.editWorkHref}
+    />
   );
 }

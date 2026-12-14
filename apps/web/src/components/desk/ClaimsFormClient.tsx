@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArictiaButton,
+  DangerConfirmAction,
   EmptyState,
   HairlineInput,
   HairlineTextarea,
@@ -35,6 +36,7 @@ export interface ClaimsFormClientProps {
   readonly initialClaims: readonly OwnPenNameClaim[];
   readonly initialOwnPenNames: readonly OwnPenName[];
   readonly initialWorkTitlesById: Readonly<Record<string, string>>;
+  readonly initialWorkSlugsById?: Readonly<Record<string, string>>;
 }
 
 function claimStatusLabel(status: OwnPenNameClaim["status"]): string {
@@ -93,6 +95,7 @@ export function ClaimsFormClient({
   initialClaims,
   initialOwnPenNames,
   initialWorkTitlesById,
+  initialWorkSlugsById = {},
 }: Readonly<ClaimsFormClientProps>) {
   const catalog = useSiteCopy();
 
@@ -102,6 +105,14 @@ export function ClaimsFormClient({
   const [workTitles, setWorkTitles] = useState<Record<string, string>>({
     ...initialWorkTitlesById,
   });
+  const [workSlugs, setWorkSlugs] = useState<Record<string, string>>({
+    ...initialWorkSlugsById,
+  });
+  const [busyRollbackKey, setBusyRollbackKey] = useState<string | null>(null);
+  const [historyNotice, setHistoryNotice] = useState<{
+    readonly variant: "success" | "error";
+    readonly message: string;
+  } | null>(null);
 
   const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [searchResults, setSearchResults] = useState<readonly ClaimableWork[]>(
@@ -241,10 +252,13 @@ export function ClaimsFormClient({
       }
 
       const titlePatch: Record<string, string> = {};
+      const slugPatch: Record<string, string> = {};
       for (const work of selectedWorks) {
         titlePatch[work.workId] = work.workTitle;
+        slugPatch[work.workId] = work.workSlug;
       }
       setWorkTitles((prev) => ({ ...prev, ...titlePatch }));
+      setWorkSlugs((prev) => ({ ...prev, ...slugPatch }));
       setSubmitSuccess(`已提交 ${selectedWorks.length} 篇作品的认领申请，请等待编务审核。`);
       setSelectedWorks([]);
       setProofNote("");
@@ -254,6 +268,79 @@ export function ClaimsFormClient({
       setSubmitError(P2_UI_COPY.auth.errorNetwork);
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleCancelPendingClaim = async (claimId: string) => {
+    setBusyRollbackKey(`cancel:${claimId}`);
+    setHistoryNotice(null);
+    try {
+      const res = await fetch("/api/desk/claims/rollback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "cancel", claimId }),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setHistoryNotice({
+          variant: "error",
+          message:
+            err.error === "claim_not_pending"
+              ? "该申请已被处理，无法撤销。"
+              : catalog.errors.unexpectedErrorDescription,
+        });
+        return;
+      }
+      setHistoryNotice({ variant: "success", message: "已撤销该待审核认领申请。" });
+      await refreshOwnClaims();
+      router.refresh();
+    } catch {
+      setHistoryNotice({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setBusyRollbackKey(null);
+    }
+  };
+
+  const handleRollbackClaimedWork = async (claimId: string, workId: string | null) => {
+    const key = workId === null ? `legacy:${claimId}` : `work:${claimId}:${workId}`;
+    setBusyRollbackKey(key);
+    setHistoryNotice(null);
+    try {
+      const res = await fetch("/api/desk/claims/rollback", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(
+          workId === null
+            ? { action: "rollback_legacy", claimId }
+            : { action: "rollback_work", claimId, workId },
+        ),
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string };
+        setHistoryNotice({
+          variant: "error",
+          message:
+            err.error === "already_reverted"
+              ? "该作品已回退或已解除关联。"
+              : err.error === "forbidden"
+                ? "当前作品暂不允许自助回退，请联系管理员处理。"
+                : catalog.errors.unexpectedErrorDescription,
+        });
+        return;
+      }
+      const workName = workId ? workTitles[workId] : null;
+      setHistoryNotice({
+        variant: "success",
+        message: workName
+          ? `已回退《${workName}》的认领，该作品现已恢复为未认领状态。`
+          : "已回退该认领关联，原作品现已恢复为未认领状态。",
+      });
+      await refreshOwnClaims();
+      router.refresh();
+    } catch {
+      setHistoryNotice({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setBusyRollbackKey(null);
     }
   };
 
@@ -569,14 +656,18 @@ export function ClaimsFormClient({
             </Link>
           </div>
 
+          {historyNotice ? (
+            <StatusNotice variant={historyNotice.variant} className="mb-4">
+              {historyNotice.message}
+            </StatusNotice>
+          ) : null}
+
           {claims.length === 0 ? (
             <EmptyState message={catalog.empty.claimsHistoryEmpty} showWatermark={false} />
           ) : (
             <ul className="m-0 grid list-none grid-cols-1 gap-3 p-0">
               {claims.map((claim) => {
-                const titles = claim.targetWorkIds
-                  .map((id) => workTitles[id])
-                  .filter((title): title is string => Boolean(title));
+                const activeSet = new Set(claim.activeWorkIds);
                 return (
                   <li
                     key={claim.claimId}
@@ -588,10 +679,9 @@ export function ClaimsFormClient({
                           归属笔名：{claim.preferredPenName || claim.authorDisplayName}
                         </p>
                         <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                          认领 {claim.targetWorkIds.length} 篇作品
-                          {titles.length > 0
-                            ? `：${titles.map((title) => `《${title}》`).join("、")}`
-                            : ""}
+                          {claim.targetWorkIds.length > 0
+                            ? `涉及 ${claim.targetWorkIds.length} 篇作品`
+                            : `整笔名认领（${claim.authorDisplayName}）`}
                         </p>
                       </div>
                       <div className="flex flex-wrap items-center gap-2.5">
@@ -601,8 +691,76 @@ export function ClaimsFormClient({
                         <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {claim.createdAt.slice(0, 10)}
                         </span>
+                        {claim.status === "pending" ? (
+                          <DangerConfirmAction
+                            label="撤销申请"
+                            confirmTitle="确认撤销此认领申请？"
+                            confirmDescription="撤销后申请将被删除，如需认领可重新发起。"
+                            disabled={busyRollbackKey === `cancel:${claim.claimId}`}
+                            onConfirm={() => handleCancelPendingClaim(claim.claimId)}
+                          />
+                        ) : null}
+                        {claim.canRollbackLegacyPen ? (
+                          <DangerConfirmAction
+                            label="回退认领"
+                            confirmTitle="确认回退该笔名认领？"
+                            confirmDescription={`回退后，笔名「${claim.authorDisplayName}」及其名下历史作品将恢复为未认领状态，其他成员可重新认领。`}
+                            disabled={busyRollbackKey === `legacy:${claim.claimId}`}
+                            onConfirm={() => handleRollbackClaimedWork(claim.claimId, null)}
+                          />
+                        ) : null}
                       </div>
                     </div>
+
+                    {claim.targetWorkIds.length > 0 ? (
+                      <ul className="m-0 mt-3 divide-y divide-[var(--border-hair)] border-t border-[var(--border-hair)] p-0 list-none">
+                        {claim.targetWorkIds.map((workId) => {
+                          const workTitle = workTitles[workId] ?? workId;
+                          const workSlug = workSlugs[workId];
+                          const isStillActive = activeSet.has(workId);
+                          const rollbackKey = `work:${claim.claimId}:${workId}`;
+                          return (
+                            <li
+                              key={workId}
+                              className="flex flex-wrap items-center justify-between gap-2 py-2.5 last:pb-0"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                {workSlug ? (
+                                  <Link
+                                    href={`/works/${encodeURIComponent(workSlug)}`}
+                                    className="font-[family-name:var(--font-display-serif)] text-[0.95rem] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
+                                  >
+                                    《{workTitle}》
+                                  </Link>
+                                ) : (
+                                  <span className="font-[family-name:var(--font-display-serif)] text-[0.95rem] text-[var(--ink-primary)]">
+                                    《{workTitle}》
+                                  </span>
+                                )}
+                                {claim.status === "approved" ? (
+                                  <span className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                                    {isStillActive ? "当前已关联" : "已回退 / 已解绑"}
+                                  </span>
+                                ) : null}
+                              </div>
+
+                              {claim.status === "approved" && isStillActive ? (
+                                <DangerConfirmAction
+                                  label="回退此篇认领"
+                                  confirmTitle={`确认回退《${workTitle}》的认领？`}
+                                  confirmDescription="回退后，该作品将从你的账号移除并恢复为可认领状态，不影响你账号下的其他作品。"
+                                  disabled={busyRollbackKey === rollbackKey}
+                                  onConfirm={() =>
+                                    handleRollbackClaimedWork(claim.claimId, workId)
+                                  }
+                                />
+                              ) : null}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : null}
+
                     {claim.proofNote ? (
                       <p className="m-0 mt-2 border-t border-[var(--border-hair)] pt-2 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.7] text-[var(--ink-secondary)]">
                         {claim.proofNote}

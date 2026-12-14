@@ -6,6 +6,7 @@ export interface SalonFoliosPatch {
   readonly mode?: SalonFoliosQuery["mode"];
   readonly motif?: string | null;
   readonly sort?: SalonFoliosQuery["sort"];
+  readonly q?: string | null;
   /** 显式给出游标才翻页；任何筛选补丁都会把游标清空回第一页。 */
   readonly cursor?: string | null;
 }
@@ -20,6 +21,7 @@ export function salonFoliosHref(current: SalonFoliosQuery, patch: SalonFoliosPat
   const mode = patch.mode ?? current.mode;
   const sort = patch.sort ?? current.sort;
   const motif = Object.hasOwn(patch, "motif") ? (patch.motif ?? null) : current.motif;
+  const q = Object.hasOwn(patch, "q") ? (patch.q?.trim() || null) : (current.q?.trim() || null);
   const cursor = Object.hasOwn(patch, "cursor") ? (patch.cursor ?? null) : null;
 
   const params = new URLSearchParams();
@@ -27,6 +29,7 @@ export function salonFoliosHref(current: SalonFoliosQuery, patch: SalonFoliosPat
   if (scope !== "all") params.set("scope", scope);
   if (mode !== "all") params.set("mode", mode);
   if (motif !== null) params.set("motif", motif);
+  if (q !== null) params.set("q", q);
   if (sort !== "published") params.set("sort", sort);
   if (cursor !== null) params.set("cursor", cursor);
 
@@ -40,6 +43,7 @@ export function salonFoliosIsFiltered(query: SalonFoliosQuery): boolean {
     query.scope !== "all" ||
     query.mode !== "all" ||
     query.motif !== null ||
+    Boolean(query.q && query.q.trim().length > 0) ||
     query.sort !== "published"
   );
 }

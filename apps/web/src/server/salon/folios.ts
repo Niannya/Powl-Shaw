@@ -34,13 +34,14 @@ export type SalonFoliosScope = (typeof SALON_FOLIOS_SCOPES)[number];
 export const SALON_FOLIOS_MODES = ["all", "completed", "serializing", "wip"] as const;
 export type SalonFoliosMode = (typeof SALON_FOLIOS_MODES)[number];
 
-export const SALON_FOLIOS_SORTS = ["published", "updated", "random"] as const;
+export const SALON_FOLIOS_SORTS = ["published", "updated", "done", "wish", "random"] as const;
 export type SalonFoliosSort = (typeof SALON_FOLIOS_SORTS)[number];
 
 export const SALON_FOLIOS_PAGE_LIMIT = 20;
 export const SALON_FOLIOS_PREVIEW_LIMIT = 4;
 export const SALON_FOLIOS_MOTIF_LIMIT = 12;
 export const SALON_FOLIOS_MOTIF_MAX_LENGTH = 32;
+export const SALON_FOLIOS_QUERY_MAX_LENGTH = 80;
 export const SALON_FOLIOS_ECHO_LIMIT = 5;
 export const SALON_FOLIOS_EXCERPT_MAX = 200;
 
@@ -54,6 +55,7 @@ export interface SalonFoliosQuery {
   readonly motif: string | null;
   readonly sort: SalonFoliosSort;
   readonly cursor: string | null;
+  readonly q?: string | null;
 }
 
 export type SalonFoliosSearchParams = Readonly<
@@ -183,7 +185,15 @@ function normalizeMotif(raw: string | null): string | null {
   return cleaned;
 }
 
+function normalizeSearchQuery(raw: string | null): string | null {
+  if (raw === null) return null;
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (cleaned.length === 0) return null;
+  return cleaned.slice(0, SALON_FOLIOS_QUERY_MAX_LENGTH);
+}
+
 export function parseSalonFoliosQuery(params: SalonFoliosSearchParams = {}): SalonFoliosQuery {
+  const q = normalizeSearchQuery(firstParam(params.q));
   return {
     view: pickEnum(firstParam(params.view), SALON_FOLIOS_VIEWS, DEFAULT_QUERY.view),
     scope: pickEnum(firstParam(params.scope), SALON_FOLIOS_SCOPES, DEFAULT_QUERY.scope),
@@ -191,6 +201,7 @@ export function parseSalonFoliosQuery(params: SalonFoliosSearchParams = {}): Sal
     motif: normalizeMotif(firstParam(params.motif)),
     sort: pickEnum(firstParam(params.sort), SALON_FOLIOS_SORTS, DEFAULT_QUERY.sort),
     cursor: firstParam(params.cursor),
+    ...(q !== null ? { q } : {}),
   };
 }
 
@@ -212,6 +223,7 @@ export function salonFoliosRandomSeed(now: number = Date.now()): number {
 
 const ISO_SORT_VALUE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const RANDOM_SORT_VALUE = /^[0-9a-fA-F-]{1,36}$/;
+const COUNT_SORT_VALUE = /^\d{1,9}$/;
 
 export function encodeSalonFoliosCursor(
   sort: SalonFoliosSort,
@@ -252,7 +264,12 @@ export function decodeSalonFoliosCursor(
   const seed = Number(seedRaw);
   if (!Number.isInteger(seed) || seed < 0 || seed >= SALON_FOLIOS_RANDOM_ROTATIONS) return null;
   if (id.length === 0 || id.length > CURSOR_ID_MAX || !/^[A-Za-z0-9_-]+$/.test(id)) return null;
-  const valuePattern = expectedSort === "random" ? RANDOM_SORT_VALUE : ISO_SORT_VALUE;
+  const valuePattern =
+    expectedSort === "random"
+      ? RANDOM_SORT_VALUE
+      : expectedSort === "done" || expectedSort === "wish"
+        ? COUNT_SORT_VALUE
+        : ISO_SORT_VALUE;
   if (!valuePattern.test(sortValue)) return null;
   return { sort: sort as SalonFoliosSort, sortValue, id, seed };
 }
@@ -315,6 +332,27 @@ function pushMotif(parts: SqlParts, alias: string, motif: string | null): void {
   parts.args.push(motif);
 }
 
+function escapeFolioLike(term: string): string {
+  return term.replace(/[\\%_]/gu, (m) => `\\${m}`);
+}
+
+function pushSearchQuery(parts: SqlParts, alias: string, q: string | null | undefined): void {
+  const trimmed = q?.trim() ?? "";
+  if (trimmed.length === 0) return;
+  const pattern = `%${escapeFolioLike(trimmed)}%`;
+  parts.clauses.push(
+    `(${alias}.title LIKE ? ESCAPE '\\'
+      OR ${alias}.motif_tag LIKE ? ESCAPE '\\'
+      OR ${alias}.subtitle_hook LIKE ? ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1 FROM work_authors wa
+        JOIN authors a ON a.id = wa.author_id
+        WHERE wa.work_id = ${alias}.id AND wa.is_revealed = 1 AND a.display_name LIKE ? ESCAPE '\\'
+      ))`,
+  );
+  parts.args.push(pattern, pattern, pattern, pattern);
+}
+
 /** `random` 用 `id` 的确定性切片做全序（同一 `seed` 内稳定、跨天轮换），不依赖数据库随机函数。 */
 export function salonFolioRandomSortValue(id: string, seed: number): string {
   const start = 1 + seed * 4;
@@ -323,9 +361,18 @@ export function salonFolioRandomSortValue(id: string, seed: number): string {
 
 const RANDOM_SLICE_LENGTH = 10;
 
+const DONE_COUNT_EXPR = `(SELECT COUNT(*) FROM work_marks wm WHERE wm.target_type = 'work' AND wm.is_public = 1 AND wm.read_status = 'done' AND wm.target_id = w.id)`;
+const WISH_COUNT_EXPR = `(SELECT COUNT(*) FROM work_marks wm WHERE wm.target_type = 'work' AND wm.is_public = 1 AND wm.read_status = 'wish' AND wm.target_id = w.id)`;
+
 function sortExpression(sort: SalonFoliosSort, seed: number): string {
   if (sort === "updated") {
     return "COALESCE(w.content_updated_at, w.initial_published_at, w.created_at)";
+  }
+  if (sort === "done") {
+    return DONE_COUNT_EXPR;
+  }
+  if (sort === "wish") {
+    return WISH_COUNT_EXPR;
   }
   if (sort === "random") {
     return `substr(w.id, ${1 + seed * 4}, ${RANDOM_SLICE_LENGTH})`;
@@ -360,6 +407,8 @@ interface FolioWorkRow {
   readonly createdAt: string;
   readonly coEventTitle: string | null;
   readonly coEventSlug: string | null;
+  readonly doneCountSort: number;
+  readonly wishCountSort: number;
 }
 
 const WORK_SELECT = `SELECT
@@ -375,7 +424,9 @@ const WORK_SELECT = `SELECT
     w.content_updated_at AS content_updated_at,
     w.created_at AS created_at,
     ${CO_EVENT_TITLE} AS co_event_title,
-    ${CO_EVENT_SLUG} AS co_event_slug
+    ${CO_EVENT_SLUG} AS co_event_slug,
+    ${DONE_COUNT_EXPR} AS done_count_sort,
+    ${WISH_COUNT_EXPR} AS wish_count_sort
   FROM works w`;
 
 interface RawRow {
@@ -429,6 +480,8 @@ function toWorkRow(raw: unknown): FolioWorkRow {
     createdAt: readString(rowValue(raw, "created_at")),
     coEventTitle: readNullableString(rowValue(raw, "co_event_title")),
     coEventSlug: readNullableString(rowValue(raw, "co_event_slug")),
+    doneCountSort: readCount(rowValue(raw, "done_count_sort")),
+    wishCountSort: readCount(rowValue(raw, "wish_count_sort")),
   };
 }
 
@@ -622,14 +675,17 @@ async function loadPage(
   pushScope(parts, "w", query.scope);
   pushMode(parts, "w", query.mode);
   pushMotif(parts, "w", query.motif);
+  pushSearchQuery(parts, "w", query.q);
 
   // `random` 的轮换片由游标带过翻页；首页按当天日序选片，绝不逐页重洗。
   const cursor = decodeSalonFoliosCursor(query.cursor, query.sort);
   const seed = query.sort === "random" ? (cursor?.seed ?? salonFoliosRandomSeed()) : 0;
   const expr = sortExpression(query.sort, seed);
   if (cursor !== null) {
+    const isNumericSort = query.sort === "done" || query.sort === "wish";
+    const cursorVal: string | number = isNumericSort ? Number(cursor.sortValue) : cursor.sortValue;
     parts.clauses.push(`(${expr} < ? OR (${expr} = ? AND w.id < ?))`);
-    parts.args.push(cursor.sortValue, cursor.sortValue, cursor.id);
+    parts.args.push(cursorVal, cursorVal, cursor.id);
   }
 
   const orderBy = `ORDER BY ${expr} DESC, w.id DESC`;
@@ -652,9 +708,13 @@ async function loadPage(
           query.sort,
           query.sort === "random"
             ? salonFolioRandomSortValue(last.id, seed)
-            : query.sort === "updated"
-              ? (last.contentUpdatedAt ?? last.initialPublishedAt ?? last.createdAt)
-              : (last.initialPublishedAt ?? last.createdAt),
+            : query.sort === "done"
+              ? String(last.doneCountSort)
+              : query.sort === "wish"
+                ? String(last.wishCountSort)
+                : query.sort === "updated"
+                  ? (last.contentUpdatedAt ?? last.initialPublishedAt ?? last.createdAt)
+                  : (last.initialPublishedAt ?? last.createdAt),
           last.id,
           seed,
         )

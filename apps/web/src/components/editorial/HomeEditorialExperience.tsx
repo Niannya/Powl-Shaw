@@ -78,7 +78,7 @@ function ChronicleRow({
  * - Editable cover eyebrow (`copy.pages.home.mainEventEyebrow`, default `Fly Me to Moon`),
  *   Georgia 400 (`<= 9rem`) giant numeral with conditional `>= 1024px` `<ViewTransition>`,
  *   enhanced primary `ArictiaButton` (`阅读当期作品`) + two spine-underline actions (`评议区` / `提问箱`).
- * - Pure-whitespace Literary Clock (`LiteraryClockWidget`: zero 4-char label, Calvino 10-line fallback).
+ * - Pure-whitespace Literary Clock (`LiteraryClockWidget`: site works only, ±15m match + random in-site fallback).
  * - Recent Works: 12 real DB published works, pure typography rows (zero track icons) + `motif_tag`, empty `暂无`.
  * - Separate main-edition and special-activity chronicles grouped by year.
  * - Native `<details>` accordion Bulletins (`暂无` empty state).
@@ -297,7 +297,7 @@ export function HomeEditorialExperience({
                             </span>
                           ) : null}
                           {bylineText ? (
-                            <span className="font-[family-name:var(--font-body-serif)] text-[0.875rem] text-[var(--ink-secondary)]">
+                            <span className="ml-auto text-right font-[family-name:var(--font-body-serif)] text-[0.875rem] text-[var(--ink-secondary)] sm:ml-0">
                               {bylineText}
                             </span>
                           ) : null}

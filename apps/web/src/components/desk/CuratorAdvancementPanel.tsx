@@ -221,16 +221,6 @@ export function CuratorAdvancementPanel({
                       <span className="@sm:hidden">{copy.shortWithdraw}</span>
                       <span className="hidden @sm:inline">{c.withdraw}</span>
                     </button>
-                    {row.canEdit && (
-                      <Link
-                        className={actionStyle}
-                        href={`/desk/editor/${encodeURIComponent(row.workId)}`}
-                        title={c.editor}
-                      >
-                        <span className="@sm:hidden">{copy.shortEditor}</span>
-                        <span className="hidden @sm:inline">{c.editor}</span>
-                      </Link>
-                    )}
                   </div>
                 </div>
                 {(row.canReleaseBody || row.canRevealBylines) && (

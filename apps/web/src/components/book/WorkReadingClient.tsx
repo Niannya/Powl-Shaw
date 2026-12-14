@@ -81,11 +81,14 @@ export interface WorkReadingClientProps {
   view: WorkReadingViewDto;
   /** Strictly true ONLY for publicly published, fully revealed original works (`08 §3.2`, `D75`). */
   canQuoteToPublicNotes?: boolean;
+  /** Staff/author direct edit link rendered beside the bindery basket button at work footer. */
+  editWorkHref?: string | null;
 }
 
 export function WorkReadingClient({
   view,
   canQuoteToPublicNotes = false,
+  editWorkHref = null,
 }: Readonly<WorkReadingClientProps>) {
   const catalog = useSiteCopy();
 
@@ -769,6 +772,7 @@ export function WorkReadingClient({
         markSummary={view.markSummary}
         viewerState={effectiveViewerState}
         isLoggedIn={isLoggedIn}
+        editWorkHref={editWorkHref}
       />
 
       {/* End-of-Work Single-Layer Comments (`Tier-B WorkCommentsSection`) */}

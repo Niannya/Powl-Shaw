@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import Form from "next/form";
 import { ADMIN_DESK_COPY as admin } from "@/config/site-copy";
-import { FORM_COPY } from "@/config/form-copy";
+import { AdminWorkManagementPanel } from "./AdminWorkManagementPanel";
 
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
@@ -214,10 +213,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     readonly expiresAt: string;
   } | null>(null);
 
-  // Tab 4: Work Takedown
+  // Tab 4: Work Management
   const [userQuery, setUserQuery] = useState("");
-  const [takedownSlug, setTakedownSlug] = useState("");
-  const [takedownSubmitting, setTakedownSubmitting] = useState(false);
 
   const filteredUsers = useMemo(() => {
     const query = userQuery.trim().toLowerCase();
@@ -487,46 +484,6 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     }
   };
 
-  const handleTakedownWork = async () => {
-    const slug = takedownSlug.trim();
-    if (!slug) return;
-
-    setFeedback(null);
-    setTakedownSubmitting(true);
-    try {
-      const response = await fetch(`/api/admin/works/${encodeURIComponent(slug)}/take-down`, {
-        method: "POST",
-      });
-
-      if (!response.ok) {
-        const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
-        setFeedback({
-          variant: "error",
-          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
-        });
-        return;
-      }
-
-      const data = (await response.json()) as {
-        ok: true;
-        workSlug: string;
-      };
-
-      setTakedownSlug("");
-      setFeedback({
-        variant: "success",
-        message: `作品已下架（${data.workSlug}）。`,
-      });
-      router.refresh();
-    } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
-    } finally {
-      setTakedownSubmitting(false);
-    }
-  };
-
-  const trimmedTakedownSlug = takedownSlug.trim();
-
   return (
     <DeskAdminShell
       activeSection="admin"
@@ -573,7 +530,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
               count={workPage.total}
               onClick={() => handleSwitchTab("takedown")}
             >
-              {"作品下架管理"}
+              {"作品管理"}
             </IndexTab>
           )}
         </div>
@@ -1038,128 +995,17 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         ) : null}
 
         {activeTab === "takedown" ? (
-          <div role="tabpanel" aria-label={"作品下架管理"}>
-            <StatusNotice variant="info" className="mt-5">
-              {catalog.desk.admin.workTakedownConfirmNotice}
-            </StatusNotice>
-
-            <Form
-              role="search"
-              action="/desk/admin"
-              className="mt-5 flex flex-wrap items-end gap-3"
-            >
-              <input type="hidden" name="tab" value="takedown" />
-              <HairlineInput
-                type="search"
-                name="q"
-                maxLength={200}
-                label={admin.searchWorks}
-                placeholder={admin.workHint}
-                defaultValue={workPage.query}
-                containerClassName="min-w-0 basis-full sm:basis-0 sm:flex-1"
-              />
-              <PaperButton type="submit">{admin.search}</PaperButton>
-              {workPage.query && (
-                <Link
-                  href="/desk/admin?tab=takedown"
-                  className="inline-flex min-h-11 items-center px-2 font-[family-name:var(--font-ui)] text-sm text-[var(--ink-primary)] underline underline-offset-4"
-                >
-                  {admin.allWorks}
-                </Link>
-              )}
-            </Form>
-
-            <div className="mt-5 flex flex-col gap-4 sm:flex-row sm:items-end">
-              <HairlineInput
-                label="作品路径"
-                hint={FORM_COPY.takedown}
-                error={takedownSlug && !trimmedTakedownSlug ? FORM_COPY.spaces : null}
-                placeholder={P2_UI_COPY.admin.takedownSlugPlaceholder}
-                value={takedownSlug}
-                onChange={(e) => setTakedownSlug(e.target.value)}
-                containerClassName="flex-1"
-                className="font-[family-name:var(--font-mono)]"
-              />
-              <DangerConfirmAction
-                label={catalog.desk.admin.workTakedownAction}
-                confirmTitle={catalog.desk.admin.workTakedownAction}
-                confirmDescription={
-                  <>
-                    <p className="m-0">
-                      下架后，访客将无法再访问该作品，相关检索与回链也会同步失效。
-                    </p>
-                    {trimmedTakedownSlug ? (
-                      <p className="m-0 mt-2 font-[family-name:var(--font-mono)] text-[0.85rem] text-[var(--ink-primary)]">
-                        {trimmedTakedownSlug}
-                      </p>
-                    ) : null}
-                  </>
-                }
-                disabled={!trimmedTakedownSlug || takedownSubmitting}
-                onConfirm={handleTakedownWork}
-              />
-            </div>
-
-            <p
-              role="status"
-              className="mt-6 mb-2 break-words font-[family-name:var(--font-ui)] text-sm font-medium text-[var(--ink-secondary)]"
-            >
-              {admin.resultSummary(workPage.matched, workPage.query)}
-            </p>
-            <PageLinks tab="takedown" info={workPage} />
-
-            <div className="mt-4">
-              {filteredWorks.length === 0 ? (
-                <EmptyState message={workPage.query ? admin.noResults : catalog.empty.worksEmpty} />
-              ) : (
-                <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
-                  {filteredWorks.map((work) => {
-                    const isSelected = trimmedTakedownSlug === work.slug;
-                    const visibilityLabel =
-                      work.visibility === "published"
-                        ? P2_UI_COPY.desk.visibilityPublished
-                        : P2_UI_COPY.desk.visibilityMembersOnly;
-
-                    return (
-                      <li key={work.slug}>
-                        <button
-                          type="button"
-                          aria-pressed={isSelected}
-                          onClick={() => {
-                            setTakedownSlug(work.slug);
-                            setFeedback(null);
-                          }}
-                          className={`flex min-h-[44px] w-full cursor-pointer flex-wrap items-center justify-between gap-3 px-3 py-3 text-left transition-colors duration-[120ms] ease-[var(--ease-editorial)] ${
-                            isSelected
-                              ? "border-l-2 border-l-[var(--ink-primary)] bg-[var(--bg-whisper)]"
-                              : "bg-transparent hover:bg-[var(--bg-whisper)]"
-                          }`}
-                        >
-                          <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1 [overflow-wrap:anywhere]">
-                            <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
-                              {work.title}
-                            </span>
-                            <span className="font-[family-name:var(--font-mono)] text-[0.78rem] text-[var(--ink-muted)]">
-                              {work.slug}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <span className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                              {visibilityLabel}
-                            </span>
-                            <span className="font-[family-name:var(--font-mono)] text-[0.78rem] text-[var(--ink-muted)]">
-                              {formatIsoTimestamp(work.updatedAt)}
-                            </span>
-                          </div>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </div>
-            <PageLinks tab="takedown" info={workPage} />
-          </div>
+          <AdminWorkManagementPanel
+            works={filteredWorks}
+            workPage={workPage}
+            assignableUsers={initialData.assignableUsers}
+            pagingTop={<PageLinks tab="takedown" info={workPage} />}
+            pagingBottom={<PageLinks tab="takedown" info={workPage} />}
+            takedownNotice={catalog.desk.admin.workTakedownConfirmNotice}
+            worksEmptyMessage={catalog.empty.worksEmpty}
+            takedownActionLabel={catalog.desk.admin.workTakedownAction}
+            onFeedback={setFeedback}
+          />
         ) : null}
       </section>
     </DeskAdminShell>
