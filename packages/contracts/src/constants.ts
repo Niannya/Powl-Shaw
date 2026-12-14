@@ -18,7 +18,36 @@ export type WorkVisibility = (typeof WORK_VISIBILITIES)[number];
  * - `'fantasy' | 'scifi' | 'out_of_comp' | 'special'`: preserved for editions 1–9 & events.
  */
 export const TRACK_VARIANTS = ["literary", "fantasy", "scifi", "out_of_comp", "special"] as const;
-export type TrackVariant = (typeof TRACK_VARIANTS)[number];
+export type BuiltinTrackVariant = (typeof TRACK_VARIANTS)[number];
+export type TrackVariant = BuiltinTrackVariant | `custom:${string}`;
+
+// Keep custom names distinct from system keys and commas in directory filters.
+export const TRACK_CATEGORY_LIMIT = 100;
+export function customTrackVariant(name: string): TrackVariant {
+  return `custom:${encodeURIComponent(name.trim())}`;
+}
+
+export function customTrackName(value: string): string | null {
+  if (!value.startsWith("custom:") || value.length > 7 + TRACK_CATEGORY_LIMIT * 9) return null;
+  try {
+    const name = decodeURIComponent(value.slice(7));
+    return name.length &&
+      name.length <= TRACK_CATEGORY_LIMIT &&
+      !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(name) &&
+      customTrackVariant(name) === value
+      ? name
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function isTrackVariant(value: unknown): value is TrackVariant {
+  return (
+    typeof value === "string" &&
+    ((TRACK_VARIANTS as readonly string[]).includes(value) || customTrackName(value) !== null)
+  );
+}
 
 /**
  * Five red-spectrum gradings of the complete inverted Tokyo Tower (`02 §6`, `05 §5`).

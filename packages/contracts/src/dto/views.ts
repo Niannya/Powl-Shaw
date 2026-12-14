@@ -261,6 +261,7 @@ export interface SearchPageViewDto {
     readonly items: readonly WorkIndexItemDto[];
   }[];
   readonly facets: {
+    readonly tracks?: readonly TrackVariant[];
     readonly editions: readonly number[];
     readonly authors: readonly PublicAuthorLinkDto[];
     readonly tags: readonly string[];
