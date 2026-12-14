@@ -128,6 +128,11 @@ export class R2StorageProvider implements StorageProvider {
     const client = new S3Client({
       region: this.config.region ?? "auto",
       endpoint: this.config.endpoint,
+      // Keep presigned URLs on the single R2_ENDPOINT origin allowed by CSP (`next.config.ts`),
+      // and avoid embedding empty-payload CRC32 query checksums into browser presigned PUTs.
+      forcePathStyle: true,
+      requestChecksumCalculation: "WHEN_REQUIRED",
+      responseChecksumValidation: "WHEN_REQUIRED",
       ...(credentials ? { credentials } : {}),
     });
     this.clients.set(cacheKey, client);

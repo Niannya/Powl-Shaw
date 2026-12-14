@@ -241,17 +241,6 @@ export function ReadingBookClient({
         <SectionRule
           eyebrow={`${readingCopy.essaysHeading} (${overview.essays.length})`}
           spacingTop="none"
-          trailing={
-            privateContext.isLoggedIn ? (
-              <Link
-                href={`/reading/${encodeURIComponent(overview.book.slug)}/essays/new`}
-                className="inline-flex min-h-[36px] items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)] max-sm:min-h-[44px]"
-              >
-                <Icon name="pen-line" size={13} />
-                <span>{readingCopy.writeEssayAction}</span>
-              </Link>
-            ) : undefined
-          }
         />
 
         {essayError ? <StatusNotice variant="error">{essayError}</StatusNotice> : null}

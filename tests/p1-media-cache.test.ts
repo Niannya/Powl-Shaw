@@ -2,7 +2,7 @@ import { mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { R2StorageProvider } from "../apps/web/src/server/storage/r2-storage";
 import { PRIVATE_MEDIA_CACHE_CONTROL } from "../apps/web/src/server/storage/types";
 
@@ -59,6 +59,60 @@ describe("R2 presigned GET pins the private byte cache policy", () => {
       }),
     );
     expect(url.searchParams.get("response-cache-control")).toBe(PRIVATE_MEDIA_CACHE_CONTROL);
+  });
+
+  it("emits path-style presigned PUT and GET URLs matching the R2_ENDPOINT CSP origin without empty CRC32 checksums", async () => {
+    const endpoint = "https://example-account.r2.cloudflarestorage.com";
+    const r2 = new R2StorageProvider({
+      endpoint,
+      accessKeyId: "AKIAIOSFODNN7EXAMPLE",
+      secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY",
+      buckets: {
+        staging: "powlshaw-staging",
+        media: "powlshaw-media",
+        backups: "powlshaw-backups",
+      },
+    });
+
+    const putUrl = new URL(
+      await r2.signPutUrl("staging", "uploads/u1/job-1", {
+        expiresInSeconds: 900,
+        contentLength: 476356,
+        contentType: "application/epub+zip",
+      }),
+    );
+    const getUrl = new URL(await r2.signGetUrl("media", MEDIA_KEY, 120));
+
+    expect(putUrl.origin).toBe(endpoint);
+    expect(putUrl.pathname).toBe("/powlshaw-staging/uploads/u1/job-1");
+    expect(putUrl.searchParams.get("x-amz-checksum-crc32")).toBeNull();
+    expect(putUrl.searchParams.get("x-amz-sdk-checksum-algorithm")).toBeNull();
+
+    expect(getUrl.origin).toBe(endpoint);
+    expect(getUrl.pathname).toBe(`/powlshaw-media/${MEDIA_KEY}`);
+
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("R2_ENDPOINT", endpoint);
+    vi.resetModules();
+    try {
+      const { default: nextConfig } = await import("../apps/web/next.config");
+      const routes = await nextConfig.headers?.();
+      const csp = routes
+        ?.find(({ source }) => source === "/:path*")
+        ?.headers.find(({ key }) => key === "Content-Security-Policy")?.value;
+      const directives = new Map(
+        (csp ?? "")
+          .split("; ")
+          .map((entry) => entry.split(" "))
+          .map(([name, ...values]) => [name, values]),
+      );
+      expect(directives.get("connect-src")).toContain(putUrl.origin);
+      expect(directives.get("img-src")).toContain(getUrl.origin);
+      expect(directives.get("media-src")).toContain(getUrl.origin);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 });
 
