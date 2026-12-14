@@ -218,7 +218,7 @@ export function WorkTitle({ work }: { work: { slug: string; title: string } }) {
       className="ps-work-row ps-folio-title ps-tap-44 inline-flex max-w-[calc(100%+0.75rem)] items-center"
       href={`/works/${encodeURIComponent(work.slug)}`}
     >
-      <span className="ps-work-row-title">{copy.work(work.title)}</span>
+      <span className="ps-work-row-title text-balance">{copy.work(work.title)}</span>
     </Link>
   );
 }

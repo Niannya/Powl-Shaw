@@ -40,7 +40,7 @@ function Turn({
           publicProfile={author.profile}
           avatarSize={44}
           className={(author.profile ? styles.signed : styles.unsigned) ?? ""}
-          nameClassName="min-w-0"
+          nameClassName="min-w-0 text-balance"
           linkClassName="no-underline"
           overline={
             <span className={styles.role}>{answer ? copy.answerLabel : copy.askLabel}</span>
