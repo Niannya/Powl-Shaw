@@ -15,7 +15,7 @@
  * entirely and always use LIKE.
  */
 import {
-  TRACK_VARIANTS,
+  isTrackVariant,
   type SearchHitDto,
   type SearchPublicGroupKey,
   type TrackVariant,
@@ -85,7 +85,7 @@ function readNumber(row: Row, key: string): number {
 
 function asTrackVariant(value: unknown): TrackVariant | null {
   if (typeof value !== "string") return null;
-  return TRACK_VARIANTS.find((candidate) => candidate === value) ?? null;
+  return isTrackVariant(value) ? value : null;
 }
 
 function normalizeSearchQuery(raw: string): string {

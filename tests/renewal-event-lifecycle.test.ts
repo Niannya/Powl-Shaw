@@ -556,7 +556,7 @@ it("keeps a whole edition together through overlapping rounds, closure and reope
       additionalRounds: ["二轮", "决赛"],
       status: "archived",
       reviewOpen: true,
-      tracks: [{ slug: "a", name: "新月" }],
+      tracks: [{ slug: "a", name: "新月", trackVariant: "custom:documentary" as const }],
     };
     const created = await createEvent(client, actorId, inputFor("legacy-10", plan));
     if (!created.ok) throw Error(created.code);
@@ -565,6 +565,11 @@ it("keeps a whole edition together through overlapping rounds, closure and reope
       code: "edition_exists",
     });
     const rounds = (await client.execute("SELECT * FROM events ORDER BY sort_order")).rows;
+    expect(
+      (await client.execute("SELECT track_variant FROM event_tracks")).rows.map(
+        (r) => r["track_variant"],
+      ),
+    ).toEqual(Array(3).fill("custom:documentary"));
     expect(rounds.map((r) => r["round_code"])).toEqual(["一轮", "二轮", "决赛"]);
     expect(rounds.map((r) => r["review_open"])).toEqual([1, 0, 0]);
     expect((await client.execute("SELECT * FROM event_tracks")).rows).toHaveLength(3);

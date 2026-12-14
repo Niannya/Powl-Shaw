@@ -11,7 +11,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import {
   SEARCH_SORT_KEYS,
   SEARCH_VIEW_MODES,
-  TRACK_VARIANTS,
+  isTrackVariant,
   toWorkIndexListEntryDto,
   type EventCategory,
   type PublicAuthorLinkDto,
@@ -103,10 +103,6 @@ function readNonNegativeInt(input: SearchParamsInput, key: string): number | nul
   if (raw === null) return null;
   const parsed = Number.parseInt(raw, 10);
   return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
-}
-
-function isTrackVariant(value: string): value is TrackVariant {
-  return (TRACK_VARIANTS as readonly string[]).includes(value);
 }
 
 function isEventCategory(value: string): value is EventCategory {
@@ -431,8 +427,21 @@ export async function loadPublicWorkTags(
   return tagsByWork;
 }
 
-async function loadFacets(client: LibsqlClient): Promise<SearchPageViewDto["facets"]> {
-  const [editions, authors, tags, motifTags] = await Promise.all([
+async function loadFacets(
+  client: LibsqlClient,
+  audience: DirectoryAudience,
+): Promise<SearchPageViewDto["facets"]> {
+  const [tracks, editions, authors, tags, motifTags] = await Promise.all([
+    client.execute({
+      sql: `SELECT DISTINCT et.track_variant FROM event_tracks et
+    JOIN events e ON e.id=et.event_id AND e.taken_down_at IS NULL
+    JOIN event_submissions es ON es.track_id=et.id AND es.event_id=e.id
+    JOIN works w ON w.id=es.work_id
+    WHERE et.track_variant GLOB 'custom:*' AND es.advancement_status <> 'withdrawn'
+      AND (w.visibility='published' OR (?=1 AND w.visibility='members_only'))
+    ORDER BY et.track_variant`,
+      args: [audience.memberView ? 1 : 0],
+    }),
     client.execute({
       sql: `SELECT DISTINCT e.edition_number AS edition_number
               FROM events e
@@ -480,6 +489,7 @@ async function loadFacets(client: LibsqlClient): Promise<SearchPageViewDto["face
   const tagValues = tags.rows.map((row) => readString(row as RowRecord, "tag"));
   const motifTagValues = motifTags.rows.map((row) => readString(row as RowRecord, "tag"));
   return {
+    tracks: tracks.rows.map((row) => row["track_variant"]).filter(isTrackVariant),
     editions: editionNumbers,
     authors: authorLinks,
     tags: tagValues,
@@ -534,7 +544,7 @@ export async function searchDirectoryWorks(
     (filter.includeAuthorSlugs.length > 0 && filter.excludeAuthorSlugs.length > 0) ||
     (filter.includeTags.length > 0 && filter.excludeTags.length > 0) ||
     (filter.includeMotifTags.length > 0 && filter.excludeMotifTags.length > 0);
-  const facets = await loadFacets(client);
+  const facets = await loadFacets(client, audience);
   return {
     filter,
     hasIncludeExcludeConflict,

@@ -1,3 +1,4 @@
+import type { TrackVariant } from "@powlshaw/contracts";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { sql } from "drizzle-orm";
@@ -64,11 +65,7 @@ export const eventTracks = sqliteTable(
       .references(() => events.id, { onDelete: "cascade" }),
     slug: text("slug").notNull(),
     name: text("name").notNull(),
-    trackVariant: text("track_variant", {
-      enum: ["fantasy", "scifi", "out_of_comp", "special", "literary"],
-    })
-      .notNull()
-      .default("special"),
+    trackVariant: text("track_variant").$type<TrackVariant>().notNull().default("special"),
     isOutOfCompBucket: integer("is_out_of_comp_bucket").notNull().default(0),
     isTeaRoom: integer("is_tea_room").notNull().default(0),
     sortOrder: integer("sort_order").notNull().default(0),

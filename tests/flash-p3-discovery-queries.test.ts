@@ -820,6 +820,30 @@ describe("searchDirectoryWorks", () => {
     await seedWorkAuthor(client, { workId: lonely, authorId: authorC, isRevealed: 1 });
   }
 
+  it("preserves custom track names through directory facets and filtering", async () => {
+    await seedSearchFixtures();
+    const { customTrackVariant, customTrackName, isTrackVariant } =
+      await import("@powlshaw/contracts");
+    const category = customTrackVariant("  非虚构,纪实 / 2026  ");
+    expect(customTrackName(category)).toBe("非虚构,纪实 / 2026");
+    expect(isTrackVariant("custom:%20")).toBe(false);
+    expect(isTrackVariant("custom:%")).toBe(false);
+    await client.execute({
+      sql: "UPDATE event_tracks SET track_variant=? WHERE id='track-literary'",
+      args: [category],
+    });
+    const page = await searchDirectoryWorks(client, parseSearchFilter({ includeTrack: category }));
+    expect(page.facets.tracks).toEqual([category]);
+    expect(itemSlugs(page)).toEqual(["work-lamp"]);
+    expect(
+      itemSlugs(await searchDirectoryWorks(client, parseSearchFilter({ excludeTrack: category }))),
+    ).not.toContain("work-lamp");
+    await client.execute(
+      "UPDATE event_submissions SET advancement_status='withdrawn' WHERE id='sub-lamp'",
+    );
+    expect((await searchDirectoryWorks(client, filterOf())).facets.tracks).toEqual([]);
+  });
+
   it("only exposes published works to the directory", async () => {
     await seedSearchFixtures();
     const page = await searchDirectoryWorks(client, filterOf());

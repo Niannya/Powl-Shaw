@@ -9,7 +9,7 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import {
   CACHE_TAGS,
-  TRACK_VARIANTS,
+  isTrackVariant,
   toAskboxItemDto,
   toPublicAuthorDto,
   type PublicAccountBadgeDto,
@@ -157,10 +157,6 @@ function toAuthorJoinRow(row: RowRecord): AuthorRow {
     slug: readString(row, "author_slug"),
     display_name: readString(row, "author_display_name"),
   };
-}
-
-function isTrackVariant(value: string): value is TrackVariant {
-  return (TRACK_VARIANTS as readonly string[]).includes(value);
 }
 
 function dateLabel(value: string | null): string | null {

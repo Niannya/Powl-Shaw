@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 
 import {
+  type TrackVariant,
   countNetWords,
   extractReviewExcerpt,
   extractVisibleText,
@@ -247,7 +248,7 @@ interface TrackRow {
   readonly id: string;
   readonly slug: string;
   readonly name: string;
-  readonly track_variant: "fantasy" | "scifi" | "out_of_comp" | "special" | "literary";
+  readonly track_variant: TrackVariant;
   readonly is_tea_room: number;
 }
 

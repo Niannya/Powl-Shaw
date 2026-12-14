@@ -11,7 +11,7 @@ import { connection } from "next/server";
 
 import {
   FOUNDED_YEAR,
-  TRACK_VARIANTS,
+  isTrackVariant,
   toPublicBulletinDto,
   toWorkIndexListEntryDto,
   type BulletinRow,
@@ -65,10 +65,6 @@ function toBulletinRow(row: RowRecord): BulletinRow {
     published_at: readString(row, "published_at"),
     created_at: readString(row, "created_at"),
   };
-}
-
-function isTrackVariant(value: string): value is TrackVariant {
-  return (TRACK_VARIANTS as readonly string[]).includes(value);
 }
 
 function readYear(value: string | null): number | null {
