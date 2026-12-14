@@ -86,7 +86,7 @@
 [aria-current="page"] .text[data-pair] {
   --ceiling: 72px;
   font-weight: 600;
-  transform: scale(0.9, 1.18);
+  transform: translate(1.5px, -1.5px) scale(0.9, 1.18);
 }
 
 .text[data-pair="决赛"] {
