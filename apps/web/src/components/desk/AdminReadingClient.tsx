@@ -161,7 +161,18 @@ function toScheduleDrafts(
 function resolveExpectedMime(fileName: string): string | null {
   const lower = fileName.trim().toLowerCase();
   if (lower.endsWith(".epub")) return "application/epub+zip";
+  if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "text/markdown";
+  if (lower.endsWith(".txt")) return "text/plain";
   return null;
+}
+
+interface AdminChapterRow {
+  readonly id: string;
+  readonly chapterIndex: number;
+  readonly title: string;
+  readonly wordCount: number;
+  readonly bubbleCount: number;
+  readonly previewText: string;
 }
 
 function resolveApiErrorMessage(
@@ -258,7 +269,12 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
   const [selectedBookId, setSelectedBookId] = useState<string | null>(null);
   const [targetSelectTouched, setTargetSelectTouched] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
-  const [subTab, setSubTab] = useState<"list" | "edit" | "upload">("list");
+  const [subTab, setSubTab] = useState<"list" | "edit" | "upload" | "chapters">("list");
+  const [chaptersList, setChaptersList] = useState<readonly AdminChapterRow[]>([]);
+  const [chaptersLoading, setChaptersLoading] = useState(false);
+  const [chapterTitleDrafts, setChapterTitleDrafts] = useState<Record<string, string>>({});
+  const [chapterBusyId, setChapterBusyId] = useState<string | null>(null);
+  const [chapterFeedback, setChapterFeedback] = useState<FeedbackState | null>(null);
 
   // Create / Edit form state
   const [editingSlug, setEditingSlug] = useState<string | null>(null);
@@ -359,7 +375,83 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     }
   }
 
-  const handleSelectBook = (book: AdminReadingBookItem, targetTab: "edit" | "upload" = "edit") => {
+  const loadBookChapters = async (slug: string) => {
+    setChaptersLoading(true);
+    setChapterFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/reading/${encodeURIComponent(slug)}/chapters`, {
+        cache: "no-store",
+      });
+      if (!res.ok) {
+        setChaptersList([]);
+        setChapterFeedback({
+          variant: "error",
+          message: resolveApiErrorMessage(catalog, res.status),
+        });
+        return;
+      }
+      const data = (await res.json()) as { chapters?: AdminChapterRow[] };
+      const rows = Array.isArray(data.chapters) ? data.chapters : [];
+      setChaptersList(rows);
+      setChapterTitleDrafts(Object.fromEntries(rows.map((r) => [r.id, r.title])));
+    } catch {
+      setChapterFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setChaptersLoading(false);
+    }
+  };
+
+  const mutateChapter = async (
+    slug: string,
+    payload:
+      | { action: "rename"; chapterId: string; title: string }
+      | { action: "delete"; chapterId: string }
+      | { action: "merge_prev"; chapterId: string }
+      | { action: "move"; chapterId: string; direction: "up" | "down" },
+  ) => {
+    setChapterBusyId(payload.chapterId);
+    setChapterFeedback(null);
+    try {
+      const res = await fetch(`/api/admin/reading/${encodeURIComponent(slug)}/chapters`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        chapters?: AdminChapterRow[];
+      };
+      if (!res.ok || !data.ok) {
+        setChapterFeedback({
+          variant: "error",
+          message:
+            data.error === "chapter_has_bubbles"
+              ? P5_UI_COPY.adminReading.chaptersHasBubblesError
+              : resolveApiErrorMessage(catalog, res.status, data.error),
+        });
+        return;
+      }
+      const rows = Array.isArray(data.chapters) ? data.chapters : [];
+      setChaptersList(rows);
+      setChapterTitleDrafts(Object.fromEntries(rows.map((r) => [r.id, r.title])));
+      await refreshBooksFromApi();
+      setChapterFeedback({
+        variant: "success",
+        message: P5_UI_COPY.adminReading.chaptersSavedNotice,
+      });
+      router.refresh();
+    } catch {
+      setChapterFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+    } finally {
+      setChapterBusyId(null);
+    }
+  };
+
+  const handleSelectBook = (
+    book: AdminReadingBookItem,
+    targetTab: "edit" | "upload" | "chapters" = "edit",
+  ) => {
     if (book.deletedAt) return;
     setEditingSlug(book.slug);
     setSlugInput(book.slug);
@@ -376,6 +468,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     setSubTab(targetTab);
     setFeedback(null);
     setUploadFeedback(null);
+    if (targetTab === "chapters") {
+      void loadBookChapters(book.slug);
+    }
   };
 
   const handleStartNewBook = () => {
@@ -855,6 +950,17 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         <IndexTab active={subTab === "upload"} onClick={() => setSubTab("upload")}>
           上传正本与拆章
         </IndexTab>
+        <IndexTab
+          active={subTab === "chapters"}
+          onClick={() => {
+            setSubTab("chapters");
+            if (uploadableSelectedBook) {
+              void loadBookChapters(uploadableSelectedBook.slug);
+            }
+          }}
+        >
+          {P5_UI_COPY.adminReading.chaptersTabLabel}
+        </IndexTab>
       </div>
 
       <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)] sm:p-6">
@@ -969,6 +1075,16 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                                   onClick={() => handleSelectBook(book, "upload")}
                                 >
                                   {P5_UI_COPY.adminReading.uploadActionShort}
+                                </button>
+                              ) : null}
+                              {!isTakenDown && book.totalChapters > 0 ? (
+                                <button
+                                  type="button"
+                                  className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+                                  data-tone="core"
+                                  onClick={() => handleSelectBook(book, "chapters")}
+                                >
+                                  {P5_UI_COPY.adminReading.chaptersActionShort}
                                 </button>
                               ) : null}
                               {!isTakenDown && (
@@ -1318,7 +1434,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           required
                           aria-invalid={uploadFeedback?.variant === "error" && !selectedFile}
                           aria-describedby={uploadFeedback ? `${fileInputId}-feedback` : undefined}
-                          accept=".epub,application/epub+zip"
+                          accept=".epub,.txt,.md,.markdown,application/epub+zip,text/plain,text/markdown"
                           disabled={uploading}
                           onChange={handleFileSelected}
                           className="min-h-[44px] w-full cursor-pointer border-b border-[var(--border-control)] py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] file:mr-3 file:min-h-[36px] file:cursor-pointer file:border file:border-[var(--ink-primary)] file:bg-transparent file:px-3 file:py-1 file:font-[family-name:var(--font-ui)] file:text-[12px] file:font-medium file:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)]"
@@ -1335,7 +1451,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         </div>
                       ) : null}
 
-                      <div className="pt-1">
+                      <div className="flex flex-wrap items-center gap-3 pt-1">
                         <ArictiaButton
                           type="button"
                           tone="zone"
@@ -1349,6 +1465,18 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               : P5_UI_COPY.adminReading.uploadStartAction}
                           </span>
                         </ArictiaButton>
+                        {uploadableSelectedBook.totalChapters > 0 ? (
+                          <PaperButton
+                            variant="secondary"
+                            disabled={uploading}
+                            onClick={() => {
+                              setSubTab("chapters");
+                              void loadBookChapters(uploadableSelectedBook.slug);
+                            }}
+                          >
+                            {P5_UI_COPY.adminReading.chaptersUploadDoneGoCheck}
+                          </PaperButton>
+                        ) : null}
                       </div>
                     </>
                   ) : null}
@@ -1356,6 +1484,186 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               </>
             )}
           </>
+        ) : null}
+
+        {subTab === "chapters" ? (
+          <div className="space-y-5">
+            <SectionRule
+              eyebrow={P5_UI_COPY.adminReading.chaptersHeading}
+              spacingTop="none"
+              trailing={
+                uploadableSelectedBook ? (
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    《{uploadableSelectedBook.title}》 ·{" "}
+                    {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                      count: chaptersList.length,
+                    })}
+                  </span>
+                ) : null
+              }
+            />
+            <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
+              {P5_UI_COPY.adminReading.chaptersHint}
+            </p>
+            <HairlineSelect
+              label={P5_UI_COPY.adminReading.uploadTargetSelectLabel}
+              value={uploadableSelectedBook?.id ?? ""}
+              onChange={(e) => {
+                const nextId = e.target.value || null;
+                setSelectedBookId(nextId);
+                const matched = uploadableBooks.find((b) => b.id === nextId);
+                if (matched) {
+                  void loadBookChapters(matched.slug);
+                } else {
+                  setChaptersList([]);
+                }
+              }}
+            >
+              <option value="">{P5_UI_COPY.adminReading.uploadTargetPlaceholder}</option>
+              {uploadableBooks.map((book) => (
+                <option key={book.id} value={book.id}>
+                  《{book.title}》（{book.slug} ·{" "}
+                  {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                    count: book.totalChapters,
+                  })}
+                  ）
+                </option>
+              ))}
+            </HairlineSelect>
+
+            {chapterFeedback ? (
+              <StatusNotice variant={chapterFeedback.variant}>
+                {chapterFeedback.message}
+              </StatusNotice>
+            ) : null}
+
+            {!uploadableSelectedBook ? null : chaptersLoading ? (
+              <p className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
+                {P5_UI_COPY.adminReading.chaptersLoading}
+              </p>
+            ) : chaptersList.length === 0 ? (
+              <EmptyState message={P5_UI_COPY.adminReading.chaptersEmpty} />
+            ) : (
+              <ol className="m-0 list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] p-0">
+                {chaptersList.map((ch, idx) => {
+                  const titleVal = chapterTitleDrafts[ch.id] ?? ch.title;
+                  const dirty = titleVal.trim() !== ch.title;
+                  const busy = chapterBusyId !== null;
+                  return (
+                    <li key={ch.id} className="space-y-2.5 py-4">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                        <span className="shrink-0 pb-2 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                          {String(ch.chapterIndex).padStart(2, "0")}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <HairlineInput
+                            label={formatSiteCopy(P5_UI_COPY.reading.matrixChapterColTemplate, {
+                              chapter: ch.chapterIndex,
+                            })}
+                            value={titleVal}
+                            maxLength={160}
+                            disabled={busy}
+                            onChange={(e) =>
+                              setChapterTitleDrafts((prev) => ({
+                                ...prev,
+                                [ch.id]: e.target.value,
+                              }))
+                            }
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <PaperButton
+                            variant={dirty ? "primary" : "secondary"}
+                            disabled={busy || !dirty || titleVal.trim().length === 0}
+                            onClick={() =>
+                              void mutateChapter(uploadableSelectedBook.slug, {
+                                action: "rename",
+                                chapterId: ch.id,
+                                title: titleVal.trim(),
+                              })
+                            }
+                          >
+                            {P5_UI_COPY.adminReading.chaptersSaveTitleAction}
+                          </PaperButton>
+                          <PaperButton
+                            variant="secondary"
+                            disabled={busy || idx === 0}
+                            onClick={() =>
+                              void mutateChapter(uploadableSelectedBook.slug, {
+                                action: "move",
+                                chapterId: ch.id,
+                                direction: "up",
+                              })
+                            }
+                          >
+                            {P5_UI_COPY.adminReading.chaptersMoveUpAction}
+                          </PaperButton>
+                          <PaperButton
+                            variant="secondary"
+                            disabled={busy || idx === chaptersList.length - 1}
+                            onClick={() =>
+                              void mutateChapter(uploadableSelectedBook.slug, {
+                                action: "move",
+                                chapterId: ch.id,
+                                direction: "down",
+                              })
+                            }
+                          >
+                            {P5_UI_COPY.adminReading.chaptersMoveDownAction}
+                          </PaperButton>
+                          {idx > 0 ? (
+                            <PaperButton
+                              variant="secondary"
+                              disabled={busy}
+                              onClick={() =>
+                                void mutateChapter(uploadableSelectedBook.slug, {
+                                  action: "merge_prev",
+                                  chapterId: ch.id,
+                                })
+                              }
+                            >
+                              {P5_UI_COPY.adminReading.chaptersMergePrevAction}
+                            </PaperButton>
+                          ) : null}
+                          <PaperButton
+                            variant="secondary"
+                            disabled={busy || ch.bubbleCount > 0}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `确认删除第 ${ch.chapterIndex} 章「${ch.title}」？`,
+                                )
+                              ) {
+                                void mutateChapter(uploadableSelectedBook.slug, {
+                                  action: "delete",
+                                  chapterId: ch.id,
+                                });
+                              }
+                            }}
+                          >
+                            {P5_UI_COPY.adminReading.chaptersDeleteAction}
+                          </PaperButton>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-3 pl-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] sm:pl-7">
+                        <span>{ch.wordCount.toLocaleString("en-US")} 字</span>
+                        <span>
+                          {formatSiteCopy(P5_UI_COPY.reading.tocBubblesCountTemplate, {
+                            count: ch.bubbleCount,
+                          })}
+                        </span>
+                        {ch.previewText ? (
+                          <span className="truncate font-[family-name:var(--font-body-serif)] text-[var(--ink-secondary)]">
+                            {ch.previewText}
+                          </span>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
         ) : null}
       </section>
 

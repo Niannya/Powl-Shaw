@@ -16,12 +16,14 @@
  */
 import { CHAPTER_NOTE_PARAGRAPH_INDEX, type MarginBubbleViewDto } from "@powlshaw/contracts";
 
-import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
+import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "./bubbles.ts";
 import {
+  findEnrollment,
   findReadingBookBySlug,
   loadChapterAccess,
+  parseCompletedIndices,
   READING_GATE_SQL,
   type ReadingDenial,
 } from "./permissions.ts";
@@ -357,4 +359,125 @@ async function loadTargetBubbles(
   });
 
   return { ok: true, bubbles: views };
+}
+
+export interface RecentReadingBubblePreviewDto {
+  readonly bubbleRef: string;
+  readonly chapterIndex: number;
+  readonly chapterTitle: string;
+  readonly displayName: string;
+  readonly publicProfile?: PublicAccountBadge;
+  readonly createdDateLabel: string;
+  readonly isChapterNote: boolean;
+  readonly isSpoilerFolded: boolean;
+  readonly quoteExact: string | null;
+  readonly noteText: string | null;
+}
+
+/**
+ * Loads the latest shared co-reading highlights & margin notes for `/reading/[slug]`.
+ * - Strictly requires an enrolled member (or concluded members-readonly member); returns `null` for guests/non-enrolled.
+ * - Honors `spoiler_lock_enabled`: bubbles from chapters past the viewer's progress frontier arrive with
+ *   `isSpoilerFolded: true` and `quoteExact: null, noteText: null` so initial HTML never leaks spoiler text.
+ */
+export async function loadRecentBookBubbles(
+  client: Reader,
+  actorId: string | null,
+  bookSlug: string,
+  limit = 8,
+): Promise<readonly RecentReadingBubblePreviewDto[] | null> {
+  if (!actorId) return null;
+  const book = await findReadingBookBySlug(client, bookSlug);
+  if (!book || book.status === "taken_down") return null;
+
+  const enrollment = await findEnrollment(client, book.id, actorId);
+  const canRead =
+    enrollment !== null ||
+    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
+  if (!canRead) return null;
+
+  const safeLimit = Math.max(1, Math.min(limit, 20));
+  const res = await client.execute({
+    sql: `SELECT m.id, m.user_id, m.author_id, m.display_name, m.paragraph_index,
+                 m.quote_exact, m.note_text, m.created_at,
+                 c.chapter_index, c.title AS chapter_title
+            FROM margin_bubbles m
+            JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+           WHERE c.book_id = ?
+             AND m.visibility = 'co_reading_shared'
+             AND m.note_text <> ?
+           ORDER BY m.created_at DESC, m.id DESC
+           LIMIT ?`,
+    args: [book.id, WITHDRAWN_BUBBLE_PLACEHOLDER, safeLimit],
+  });
+  if (res.rows.length === 0) return [];
+
+  const completed = enrollment
+    ? new Set(parseCompletedIndices(enrollment.completed_chapters_json))
+    : new Set<number>();
+  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
+  const frontier = enrollment?.last_chapter_index ?? 0;
+
+  const badges = await loadPublicBadgesForRows(
+    client,
+    res.rows.map((row) => ({
+      key: s(row["id"]),
+      userId: s(row["user_id"]),
+      authorId: row["author_id"] === null ? null : s(row["author_id"]),
+      anonymous: false,
+    })),
+  );
+
+  return res.rows.map((row) => {
+    const id = s(row["id"]);
+    const chapterIndex = n(row["chapter_index"]);
+    const folded = spoilerOn && chapterIndex > frontier && !completed.has(chapterIndex);
+    const badge = badges.get(id);
+    const authorId = row["author_id"] === null ? null : s(row["author_id"]);
+    return {
+      bubbleRef: id,
+      chapterIndex,
+      chapterTitle: s(row["chapter_title"]),
+      displayName: authorId === null && badge ? badge.nickname : s(row["display_name"]),
+      ...(badge ? { publicProfile: badge } : {}),
+      createdDateLabel: s(row["created_at"]).slice(0, 10),
+      isChapterNote: n(row["paragraph_index"]) === CHAPTER_NOTE_PARAGRAPH_INDEX,
+      isSpoilerFolded: folded,
+      quoteExact: folded ? null : s(row["quote_exact"]),
+      noteText: folded ? null : s(row["note_text"]),
+    };
+  });
+}
+
+export async function loadSingleBookBubbleReveal(
+  client: Reader,
+  actorId: string | null,
+  bookSlug: string,
+  bubbleRef: string,
+): Promise<
+  | { readonly ok: true; readonly quoteExact: string; readonly noteText: string }
+  | { readonly ok: false; readonly code: string; readonly status: 401 | 403 | 404 }
+> {
+  if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
+  const book = await findReadingBookBySlug(client, bookSlug);
+  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+  const enrollment = await findEnrollment(client, book.id, actorId);
+  const canRead =
+    enrollment !== null ||
+    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
+  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
+
+  const res = await client.execute({
+    sql: `SELECT m.quote_exact, m.note_text
+            FROM margin_bubbles m
+            JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+           WHERE m.id = ? AND c.book_id = ?
+             AND m.visibility = 'co_reading_shared'
+             AND m.note_text <> ?
+           LIMIT 1`,
+    args: [bubbleRef, book.id, WITHDRAWN_BUBBLE_PLACEHOLDER],
+  });
+  const row = res.rows[0];
+  if (!row) return { ok: false, code: "not_found", status: 404 };
+  return { ok: true, quoteExact: s(row["quote_exact"]), noteText: s(row["note_text"]) };
 }

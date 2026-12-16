@@ -99,14 +99,11 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
     chronologicalOrder.map((book, index) => [book.slug, index + 1]),
   );
 
-  const featured =
-    books.find((book) => book.status === "active") ??
-    books.find((book) => book.status === "recruiting") ??
-    books[0] ??
-    null;
-
-  const otherBooks = featured ? books.filter((book) => book.slug !== featured.slug) : [];
-  const featuredEnrollment = featured ? (enrolledMap[featured.slug] ?? null) : null;
+  const activeBooks = [
+    ...books.filter((book) => book.status === "active"),
+    ...books.filter((book) => book.status === "recruiting"),
+  ];
+  const pastBooks = books.filter((book) => book.status === "concluded");
 
   return (
     <div className="flex flex-col gap-6">
@@ -128,156 +125,157 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
         </p>
       </header>
 
-      {!featured ? (
+      {books.length === 0 ? (
         <EmptyState message={catalog.empty.readingBooks} />
       ) : (
         <>
-          {/* Current Featured Book Typographic Spread (Zero Cover Image, Elevated Pure-White Sheet) */}
-          <section
-            aria-label={p5.featuredEyebrow}
-            className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 shadow-[var(--shadow-sheet-subtle)] sm:px-9 sm:py-9"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.1em] text-[var(--accent-vermilion-ink)] tabular-nums">
-                  {formatSiteCopy(p5.issueNumberTemplate, {
-                    num: String(issueNumberBySlug.get(featured.slug) ?? 1).padStart(2, "0"),
-                  })}
-                </span>
-                <Stamp>{statusLabel(catalog, featured.status)}</Stamp>
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {formatSiteCopy(p5.chaptersCountTemplate, { count: featured.totalChapters })}
-                </span>
-              </div>
-              <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                {featured.createdDateLabel}
-              </span>
-            </div>
-
-            <div className="mt-5 grid grid-cols-1 gap-7 lg:grid-cols-12 lg:items-end">
-              <div className="lg:col-span-8">
-                <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,3vw,2.35rem)] font-normal leading-[1.3] tracking-[0.03em] text-[var(--ink-primary)]">
-                  <Link
-                    href={`/reading/${encodeURIComponent(featured.slug)}`}
-                    className="text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+          {/* All Active & Recruiting Co-Reading Books in the Main Column */}
+          {activeBooks.length > 0 ? (
+            <section aria-label={p5.featuredEyebrow} className="flex flex-col gap-5">
+              {activeBooks.length > 1 ? (
+                <SectionRule
+                  eyebrow={`${p5.featuredEyebrow} (${activeBooks.length})`}
+                  spacingTop="none"
+                />
+              ) : null}
+              {activeBooks.map((book) => {
+                const enrollment = enrolledMap[book.slug] ?? null;
+                return (
+                  <article
+                    key={book.slug}
+                    className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 shadow-[var(--shadow-sheet-subtle)] sm:px-9 sm:py-9"
                   >
-                    {featured.title}
-                  </Link>
-                </h2>
-                <p className="m-0 mt-2 font-[family-name:var(--font-marginalia)] text-[0.98rem] text-[var(--ink-secondary)]">
-                  {featured.bookAuthor}
-                </p>
-                {featured.introMarkdown.trim().length > 0 ? (
-                  <p className="m-0 mt-4 max-w-[42em] font-[family-name:var(--font-body-serif)] text-[0.96rem] leading-[1.88] whitespace-pre-wrap text-[var(--ink-secondary)]">
-                    {featured.introMarkdown}
-                  </p>
-                ) : null}
-
-                <p className="m-0 mt-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)] tabular-nums">
-                  <ReadingSummaryMeta
-                    members={featured.enrolledMemberCount}
-                    bubbles={featured.totalSharedBubblesCount}
-                    essays={featured.totalEssaysCount}
-                  />
-                </p>
-              </div>
-
-              <div className="flex flex-col items-start gap-4 lg:col-span-4 lg:items-end">
-                {featuredEnrollment ? (
-                  featured.totalChapters > 0 ? (
-                    <ArictiaButton
-                      href={`/reading/${encodeURIComponent(featured.slug)}/${Math.min(featuredEnrollment.lastChapterIndex, featured.totalChapters)}`}
-                      tone="zone"
-                    >
-                      {formatSiteCopy(p5.continueChapterTemplate, {
-                        chapter: Math.min(
-                          featuredEnrollment.lastChapterIndex,
-                          featured.totalChapters,
-                        ),
-                      })}
-                    </ArictiaButton>
-                  ) : (
-                    <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {p5.bookPendingUploadNotice}
-                    </span>
-                  )
-                ) : featured.status === "concluded" &&
-                  featured.accessMode === "concluded_members_readonly" &&
-                  privateContext.isLoggedIn ? (
-                  featured.totalChapters > 0 ? (
-                    <ArictiaButton
-                      href={`/reading/${encodeURIComponent(featured.slug)}/1`}
-                      tone="zone"
-                    >
-                      {p5.enterReadonlyRoomAction}
-                    </ArictiaButton>
-                  ) : (
-                    <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {p5.bookPendingUploadNotice}
-                    </span>
-                  )
-                ) : privateContext.isLoggedIn ? (
-                  <ArictiaButton tone="zone" onClick={() => setEnrollBook(featured)}>
-                    {readingCopy.enrollAction}
-                  </ArictiaButton>
-                ) : (
-                  <ArictiaButton href="/login?next=/reading" tone="ink">
-                    {catalog.chrome.nav.login}
-                  </ArictiaButton>
-                )}
-
-                <Link
-                  href={`/reading/${encodeURIComponent(featured.slug)}`}
-                  className="ps-spine-action"
-                >
-                  <span>
-                    {readingCopy.progressMatrixTitle} &amp; {readingCopy.essaysHeading}
-                  </span>
-                  <span aria-hidden="true" className="ps-spine-action__arrow">
-                    →
-                  </span>
-                </Link>
-              </div>
-            </div>
-
-            {/* 4-Cell Weekly Co-Reading Schedule Strip */}
-            {featured.scheduleWeeks.length > 0 ? (
-              <div className="mt-7 border-t border-[var(--border-hair)] pt-5">
-                <h3 className="m-0 mb-3 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
-                  {readingCopy.scheduleHeading}
-                </h3>
-                <ol className="m-0 grid list-none grid-cols-1 gap-px bg-[var(--border-hair)] p-0 sm:grid-cols-2 lg:grid-cols-4">
-                  {featured.scheduleWeeks.map((week) => (
-                    <li
-                      key={`${week.weekNumber}-${week.label}`}
-                      className="flex flex-col justify-between gap-1.5 bg-[var(--bg-whisper)] px-4 py-3"
-                    >
-                      <span className="font-[family-name:var(--font-mono)] text-[11.5px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
-                        WEEK {String(week.weekNumber).padStart(2, "0")}
-                      </span>
-                      <span className="font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-primary)]">
-                        {week.label}
-                      </span>
-                      {week.targetChapterIndex > 0 ? (
-                        <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                          {formatSiteCopy(p5.matrixChapterColTemplate, {
-                            chapter: week.targetChapterIndex,
+                    <div className="flex flex-wrap items-baseline justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-3">
+                        <span className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.1em] text-[var(--accent-vermilion-ink)] tabular-nums">
+                          {formatSiteCopy(p5.issueNumberTemplate, {
+                            num: String(issueNumberBySlug.get(book.slug) ?? 1).padStart(2, "0"),
                           })}
                         </span>
-                      ) : null}
-                    </li>
-                  ))}
-                </ol>
-              </div>
-            ) : null}
-          </section>
+                        <Stamp variant={book.status === "active" ? "vermilion-ink" : "ink"}>
+                          {statusLabel(catalog, book.status)}
+                        </Stamp>
+                        <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                          {formatSiteCopy(p5.chaptersCountTemplate, { count: book.totalChapters })}
+                        </span>
+                      </div>
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                        {book.createdDateLabel}
+                      </span>
+                    </div>
 
-          {/* Past & Other Books Frameless Catalog */}
-          {otherBooks.length > 0 ? (
+                    <div className="mt-5 grid grid-cols-1 gap-7 lg:grid-cols-12 lg:items-end">
+                      <div className="lg:col-span-8">
+                        <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,3vw,2.35rem)] font-normal leading-[1.3] tracking-[0.03em] text-[var(--ink-primary)]">
+                          <Link
+                            href={`/reading/${encodeURIComponent(book.slug)}`}
+                            className="text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                          >
+                            {book.title}
+                          </Link>
+                        </h2>
+                        <p className="m-0 mt-2 font-[family-name:var(--font-marginalia)] text-[0.98rem] text-[var(--ink-secondary)]">
+                          {book.bookAuthor}
+                        </p>
+                        {book.introMarkdown.trim().length > 0 ? (
+                          <p className="m-0 mt-4 max-w-[42em] font-[family-name:var(--font-body-serif)] text-[0.96rem] leading-[1.88] whitespace-pre-wrap text-[var(--ink-secondary)]">
+                            {book.introMarkdown}
+                          </p>
+                        ) : null}
+
+                        <p className="m-0 mt-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)] tabular-nums">
+                          <ReadingSummaryMeta
+                            members={book.enrolledMemberCount}
+                            bubbles={book.totalSharedBubblesCount}
+                            essays={book.totalEssaysCount}
+                          />
+                        </p>
+                      </div>
+
+                      <div className="flex flex-col items-start gap-4 lg:col-span-4 lg:items-end">
+                        {enrollment ? (
+                          book.totalChapters > 0 ? (
+                            <ArictiaButton
+                              href={`/reading/${encodeURIComponent(book.slug)}/${Math.min(enrollment.lastChapterIndex, book.totalChapters)}`}
+                              tone="zone"
+                            >
+                              {formatSiteCopy(p5.continueChapterTemplate, {
+                                chapter: Math.min(enrollment.lastChapterIndex, book.totalChapters),
+                              })}
+                            </ArictiaButton>
+                          ) : (
+                            <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                              {p5.bookPendingUploadNotice}
+                            </span>
+                          )
+                        ) : privateContext.isLoggedIn ? (
+                          <ArictiaButton tone="zone" onClick={() => setEnrollBook(book)}>
+                            {readingCopy.enrollAction}
+                          </ArictiaButton>
+                        ) : (
+                          <ArictiaButton href="/login?next=/reading" tone="ink">
+                            {catalog.chrome.nav.login}
+                          </ArictiaButton>
+                        )}
+
+                        <Link
+                          href={`/reading/${encodeURIComponent(book.slug)}`}
+                          className="ps-spine-action"
+                        >
+                          <span>
+                            {readingCopy.progressMatrixTitle} &amp; {readingCopy.essaysHeading}
+                          </span>
+                          <span aria-hidden="true" className="ps-spine-action__arrow">
+                            →
+                          </span>
+                        </Link>
+                      </div>
+                    </div>
+
+                    {/* 4-Cell Weekly Co-Reading Schedule Strip */}
+                    {book.scheduleWeeks.length > 0 ? (
+                      <div className="mt-7 border-t border-[var(--border-hair)] pt-5">
+                        <h3 className="m-0 mb-3 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
+                          {readingCopy.scheduleHeading}
+                        </h3>
+                        <ol className="m-0 grid list-none grid-cols-1 gap-px bg-[var(--border-hair)] p-0 sm:grid-cols-2 lg:grid-cols-4">
+                          {book.scheduleWeeks.map((week) => (
+                            <li
+                              key={`${week.weekNumber}-${week.label}`}
+                              className="flex flex-col justify-between gap-1.5 bg-[var(--bg-whisper)] px-4 py-3"
+                            >
+                              <span className="font-[family-name:var(--font-mono)] text-[11.5px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
+                                WEEK {String(week.weekNumber).padStart(2, "0")}
+                              </span>
+                              <span className="font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-primary)]">
+                                {week.label}
+                              </span>
+                              {week.targetChapterIndex > 0 ? (
+                                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                                  {formatSiteCopy(p5.matrixChapterColTemplate, {
+                                    chapter: week.targetChapterIndex,
+                                  })}
+                                </span>
+                              ) : null}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </section>
+          ) : (
+            <EmptyState message={p5.noActiveBooksNotice} />
+          )}
+
+          {/* Past Concluded Books Frameless Catalog */}
+          {pastBooks.length > 0 ? (
             <section aria-label={p5.catalogEyebrow} className="flex flex-col">
               <SectionRule eyebrow={p5.catalogEyebrow} spacingTop="none" />
               <ol className="m-0 list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] bg-[var(--bg-panel)] p-0">
-                {otherBooks.map((book) => {
+                {pastBooks.map((book) => {
                   const enrollment = enrolledMap[book.slug] ?? null;
                   const issueNum = issueNumberBySlug.get(book.slug) ?? 1;
                   return (
@@ -319,6 +317,15 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                               {formatSiteCopy(p5.continueChapterTemplate, {
                                 chapter: Math.min(enrollment.lastChapterIndex, book.totalChapters),
                               })}
+                            </Link>
+                          ) : book.accessMode === "concluded_members_readonly" &&
+                            privateContext.isLoggedIn &&
+                            book.totalChapters > 0 ? (
+                            <Link
+                              href={`/reading/${encodeURIComponent(book.slug)}/1`}
+                              className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                            >
+                              {p5.enterReadonlyRoomAction}
                             </Link>
                           ) : (
                             <Link

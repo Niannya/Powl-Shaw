@@ -78,6 +78,10 @@ function activeCount(entries: readonly WorkIndexListEntryDto[]) {
   return entries.filter((entry) => !("withdrawn" in entry && entry.withdrawn)).length;
 }
 function groupStages(sections: readonly Track[], main: boolean, edition: number | null) {
+  const hasRoundPrefix = sections.some(
+    (section) => section.roundCode !== null && section.roundCode.trim().length > 0,
+  );
+  const splitByDot = main || hasRoundPrefix;
   const groups = new Map<
     string,
     {
@@ -89,12 +93,12 @@ function groupStages(sections: readonly Track[], main: boolean, edition: number 
   >();
   for (const section of sections) {
     if (!section.entries.length) continue;
-    const cut = main ? section.title.indexOf("·") : -1;
+    const cut = splitByDot ? section.title.indexOf("·") : -1;
     const title = cut > 0 ? section.title.slice(0, cut).trim() : section.title;
     const friendship = main && title === P4_UI_COPY.events.friendship;
     const subtitle =
       cut > 0
-        ? (edition === 1 && P4_UI_COPY.events.firstEditionRoundNotes[section.title]) ||
+        ? (main && edition === 1 && P4_UI_COPY.events.firstEditionRoundNotes[section.title]) ||
           section.title.slice(cut + 1).trim()
         : null;
     const key = cut > 0 ? `stage:${title}` : section.sectionKey;
@@ -390,6 +394,16 @@ export function EventVolumeClient({
               <Stamp variant={isCurrentPeriod ? "vermilion-ink" : "ink"}>
                 {statusBadgeLabel(event.status, eventsCopy, isCurrentPeriod)}
               </Stamp>
+              {isCurrentPeriod && event.status !== "archived" ? (
+                <>
+                  <Stamp variant={event.intakeOpen ? "vermilion-ink" : "ink"}>
+                    {event.intakeOpen ? EVENT_COPY.open : EVENT_COPY.closed}
+                  </Stamp>
+                  <Stamp variant={event.reviewOpen ? "vermilion-ink" : "ink"}>
+                    {event.reviewOpen ? EVENT_COPY.requestReview : EVENT_COPY.pauseReview}
+                  </Stamp>
+                </>
+              ) : null}
             </div>
 
             <h1
@@ -486,14 +500,36 @@ export function EventVolumeClient({
 
             {/* Primary & Secondary Volume Actions (1 primary ArictiaButton + quiet spine-underline actions) */}
             <div className="mt-6 flex flex-wrap items-center gap-x-6 gap-y-3">
-              {!emptyPreparation && (
+              {isCurrentPeriod && event.intakeOpen === true ? (
                 <ArictiaButton
-                  href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
+                  href={`/desk/editor?event=${encodeURIComponent(event.slug)}`}
+                  tone="zone"
                   leadingGlyph="✥"
                 >
-                  {powlshawCopy.enterReviewsLink}
+                  {EVENT_COPY.submitWorkAction}
                 </ArictiaButton>
-              )}
+              ) : null}
+
+              {!emptyPreparation || event.reviewOpen === true ? (
+                isCurrentPeriod && event.intakeOpen === true ? (
+                  <Link
+                    href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
+                    className="ps-spine-action"
+                  >
+                    <span>{powlshawCopy.enterReviewsLink}</span>
+                    <span aria-hidden="true" className="ps-spine-action__arrow">
+                      →
+                    </span>
+                  </Link>
+                ) : (
+                  <ArictiaButton
+                    href={reviewsHref || `/reviews/${encodeURIComponent(event.slug)}`}
+                    leadingGlyph="✥"
+                  >
+                    {powlshawCopy.enterReviewsLink}
+                  </ArictiaButton>
+                )
+              ) : null}
 
               {anthologySlugs.length > 0 ? (
                 <button
@@ -629,6 +665,8 @@ export function EventVolumeClient({
                                     publishedDateLabel={entry.publishedDateLabel}
                                     stampBadge={entry.stampBadge}
                                     isFinalist={entry.isFinalist}
+                                    advancementStatus={entry.advancementStatus}
+                                    manualResultLabel={entry.manualResultLabel}
                                     totalRowsInBlock={group.entries.length}
                                     isLast={idx === group.entries.length - 1}
                                     actions={

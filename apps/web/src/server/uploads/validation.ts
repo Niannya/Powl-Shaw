@@ -1,3 +1,5 @@
+import { isReadableTextPayload } from "../../lib/server/text-book-splitter.ts";
+
 /** 01 §4 R4 — magic-byte verification, no SVG, strict per-purpose caps. */
 export const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
 export const MAX_DOCUMENT_BYTES = 20 * 1024 * 1024;
@@ -12,6 +14,8 @@ export type DetectedMime =
   | "application/pdf"
   | "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   | "application/epub+zip"
+  | "text/plain"
+  | "text/markdown"
   | "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
   | "application/zip";
 
@@ -65,10 +69,9 @@ export function policyForPurpose(purpose: string, options: { pro?: boolean } = {
     case "work_media":
       return { allowed: IMAGE_MIMES, maxBytes: MAX_IMAGE_BYTES };
     case "reading_book":
-      // 07 §4 R2 — the reader pipeline only splits EPUB. PDF is not silently
-      // accepted: it is rejected at validation instead of failing the job later.
+      // 07 §4 R2 — split EPUB, plain text (.txt), or Markdown (.md). PDF is strictly rejected.
       return {
-        allowed: ["application/epub+zip"],
+        allowed: ["application/epub+zip", "text/plain", "text/markdown"],
         maxBytes: options.pro ? MAX_EPUB_BYTES_PRO : MAX_EPUB_BYTES,
       };
     case "work_docx":
@@ -114,7 +117,15 @@ export function validateUpload(input: {
   }
   if (isSvg(input.bytes))
     throw new UploadValidationError("svg_forbidden", "image/svg+xml is forbidden");
-  const mime = detectMime(input.bytes);
+  let mime = detectMime(input.bytes);
+  if (
+    !mime &&
+    (input.expectedMime === "text/plain" || input.expectedMime === "text/markdown") &&
+    policy.allowed.includes(input.expectedMime) &&
+    isReadableTextPayload(input.bytes)
+  ) {
+    mime = input.expectedMime;
+  }
   if (!mime) throw new UploadValidationError("unknown_mime", "unrecognized file signature");
   if (
     !policy.allowed.includes(mime) ||

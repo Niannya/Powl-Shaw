@@ -38,6 +38,7 @@ import {
   type ReadingProgressPayload,
 } from "@/lib/ui/reading-progress-beacon";
 import { BubbleNotesDrawer } from "./BubbleNotesDrawer";
+import { ExcerptShareDialog, type ExcerptShareSeed } from "./ExcerptShareDialog";
 import { SelectionFloatBar } from "./SelectionFloatBar";
 import { TocOverlayDrawer } from "./TocOverlayDrawer";
 
@@ -85,6 +86,7 @@ export function ReadingRoomClient({
   const [advancingChapter, setAdvancingChapter] = useState<boolean>(false);
   const [savingQuickPrivate, setSavingQuickPrivate] = useState<boolean>(false);
   const [markingDone, setMarkingDone] = useState<boolean>(false);
+  const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
   const [publishChoice, setPublishToWall] = useState<boolean | null>(null);
   const [defaultPublic, setDefaultPublic] = useState(false);
   const publishToWall = publishChoice ?? defaultPublic;
@@ -757,15 +759,34 @@ export function ReadingRoomClient({
       {/* Debounced Safe-Area Floating Selection Bar (`07 §4 R3`) */}
       <SelectionFloatBar
         proseRef={proseRef}
-        enabled={viewerEnrollment.canWriteBubbles && !isRetiredChapter}
+        enabled={!isRetiredChapter}
+        showBubbleActions={viewerEnrollment.canWriteBubbles}
         savingQuickPrivate={savingQuickPrivate}
-        onDropBubble={(anchor) => {
-          setPendingAnchor(anchor);
-          setFocusedParagraphIndex(anchor.paragraphIndex);
-          setComposeMode("quote");
-          setNotesOpen(true);
-        }}
-        onQuickPrivateSave={(anchor) => void handleQuickPrivateSave(anchor)}
+        onDropBubble={
+          viewerEnrollment.canWriteBubbles
+            ? (anchor) => {
+                setPendingAnchor(anchor);
+                setFocusedParagraphIndex(anchor.paragraphIndex);
+                setComposeMode("quote");
+                setNotesOpen(true);
+              }
+            : undefined
+        }
+        onQuickPrivateSave={
+          viewerEnrollment.canWriteBubbles
+            ? (anchor) => void handleQuickPrivateSave(anchor)
+            : undefined
+        }
+        onShareExcerpt={(anchor) =>
+          setShareSeed({
+            quoteText: anchor.quoteExact,
+            sourceTitle: book.title,
+            sourceAuthor: book.bookAuthor,
+            chapterTitle: `第 ${currentChapter.chapterIndex} 章 · ${currentChapter.title}`,
+            sourceKind: "reading_book",
+            dateLabel: new Date().toISOString().slice(0, 10),
+          })
+        }
       />
 
       {/* Left Overlay TOC Drawer */}
@@ -798,8 +819,22 @@ export function ReadingRoomClient({
         pendingAnchor={pendingAnchor}
         onClearPendingAnchor={() => setPendingAnchor(null)}
         initialComposeMode={composeMode}
+        onShareBubble={(bubble) =>
+          setShareSeed({
+            quoteText: bubble.anchor.exact,
+            noteText: bubble.noteText || null,
+            noteAuthor: bubble.displayName,
+            sourceTitle: book.title,
+            sourceAuthor: book.bookAuthor,
+            chapterTitle: `第 ${currentChapter.chapterIndex} 章 · ${currentChapter.title}`,
+            sourceKind: "reading_book",
+            dateLabel: bubble.createdDateLabel,
+          })
+        }
         onMutated={refreshWorkbench}
       />
+
+      <ExcerptShareDialog seed={shareSeed} onClose={() => setShareSeed(null)} />
     </div>
   );
 }

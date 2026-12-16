@@ -519,6 +519,7 @@ async function loadAuthors(
 async function loadChapters(
   client: LibsqlClient,
   workIds: readonly string[],
+  isMember: boolean,
 ): Promise<Map<string, SalonFolioChapter>> {
   const byWork = new Map<string, SalonFolioChapter>();
   if (workIds.length === 0) return byWork;
@@ -526,7 +527,7 @@ async function loadChapters(
     sql: `SELECT work_id AS work_id, title AS title, sort_order AS sort_order
             FROM work_chapters
            WHERE work_id IN (${placeholders(workIds.length)})
-             AND visibility = 'published'
+             AND ${isMember ? "visibility IN ('published', 'members_only')" : "visibility = 'published'"}
            ORDER BY work_id ASC, sort_order ASC`,
     args: [...workIds],
   });
@@ -725,12 +726,13 @@ async function loadPage(
 async function projectEntries(
   client: LibsqlClient,
   works: readonly FolioWorkRow[],
+  isMember: boolean,
 ): Promise<SalonFolioEntry[]> {
   if (works.length === 0) return [];
   const workIds = works.map((work) => work.id);
   const [authors, chapters, marks] = await Promise.all([
     loadAuthors(client, workIds),
-    loadChapters(client, workIds),
+    loadChapters(client, workIds, isMember),
     loadMarkCounts(client, workIds),
   ]);
   // D80: the shelf resolves a pen to its account homepage through the same
@@ -783,7 +785,7 @@ export async function loadSalonFoliosView(
     loadEchoes(client, isMember),
     hasAnyVisibleFolio(client, isMember),
   ]);
-  const entries = await projectEntries(client, page.works);
+  const entries = await projectEntries(client, page.works, isMember);
   return { entries, motifs, echoes, nextCursor: page.nextCursor, hasAny };
 }
 
@@ -799,7 +801,7 @@ export async function loadSalonFoliosPreview(
     loadPage(client, query, isMember, limit),
     hasAnyVisibleFolio(client, isMember),
   ]);
-  return { entries: await projectEntries(client, page.works), hasAny };
+  return { entries: await projectEntries(client, page.works, isMember), hasAny };
 }
 
 // ---------------------------------------------------------------------------

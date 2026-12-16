@@ -1,6 +1,10 @@
-# CARBON-EXECUTION-SPEC — 破晓（PowlShaw）V6.0 视觉系统、排印工程与交互前端执行总契约
+# CARBON-EXECUTION-SPEC — 破晓（PowlShaw）V6.0+ 前端治理与执行基线
 
-> **目标执行体**：Google Antigravity × **`Gemini 4 Neon`（或当前可用的 Antigravity 高阶模型，不再锁死 Carbon；本文件名保留 `CARBON-EXECUTION-SPEC.md` 保持跨文档引用兼容）** + 内置 `flash` 子代理（Tier-B 机械表单分流）
+> **2026-12-16 现网退役与演进说明**：
+> - 原 P1–P7 分阶段初建与双工作树（`powlshaw-core` / `powlshaw-ui`）物理隔离**已全部完工退役**；现网（`https://powlshaw.vercel.app`）已进入 `main` 单主线全栈演进阶段，不再要求切 `feat/ui` 分支或禁止触碰后端/契约文件。
+> - **唯一现网基线**：以 `AGENTS.md`、`docs/superpowers/specs/v6/00-master.md`（含 `D76–D91`）及当前线上页面实态为准；以下 P1–P7 分阶段施工清单保留作历史参考，**视觉治理三层白名单、Layer 0 对比度/字体/图标/无障碍底线、四案素纸 × 5 色区及真实浏览器截屏门禁继续长期生效**。
+
+> **目标执行体**：Google Antigravity 高阶模型 + 按需 `flash` 子代理（机械表单/浏览器巡检）
 > **规格唯一真源**：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**V6.0 终审定稿**，含 `D68–D75`；冲突以 `00-master.md` 为准）及仓库根目录 `AGENTS.md`。
 > **延后禁建红线（`D73` / `D75`）**：`docs/superpowers/specs/v6/deferred/lab-deferred.md` 与 `docs/superpowers/specs/v6/deferred/v6.1-roadmap.md` **严禁在 V6.0 实施**——全站只建 `/lab` 不可点击静态总厅，绝不建 `/lab/*` 子页、世界观双链编辑器、危机合约算分器、Web Worker 探针或双阵营 BP 对决展板。
 > **核心定位**：当代东亚独立文学季刊排印总设计师 + 三层白名单策展治理执行官 + 沉浸动效与真实浏览器验收主控。

@@ -21,6 +21,7 @@ import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
+import { ExcerptShareDialog, type ExcerptShareSeed } from "./ExcerptShareDialog";
 import { ProgressMatrixSection } from "./ProgressMatrixSection";
 
 export interface ReadingBookClientProps {
@@ -70,6 +71,12 @@ export function ReadingBookClient({
   const [expandedEssays, setExpandedEssays] = useState<Record<string, string>>({});
   const [loadingEssayRef, setLoadingEssayRef] = useState<string | null>(null);
   const [essayError, setEssayError] = useState<string | null>(null);
+  const [revealedBubbles, setRevealedBubbles] = useState<
+    Record<string, { readonly quoteExact: string; readonly noteText: string }>
+  >({});
+  const [loadingBubbleRef, setLoadingBubbleRef] = useState<string | null>(null);
+  const [bubbleError, setBubbleError] = useState<string | null>(null);
+  const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
 
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
@@ -79,6 +86,38 @@ export function ReadingBookClient({
     ? Math.min(Math.max(1, rawChapterIndex), overview.totalChapters)
     : 1;
   const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
+
+  const handleExpandBubble = async (bubbleRef: string) => {
+    if (loadingBubbleRef === bubbleRef) return;
+    setLoadingBubbleRef(bubbleRef);
+    setBubbleError(null);
+    try {
+      const res = await fetch(
+        `/api/reading/${encodeURIComponent(overview.book.slug)}/recent-bubbles?bubbleRef=${encodeURIComponent(bubbleRef)}`,
+        { cache: "no-store" },
+      );
+      if (!res.ok) {
+        setBubbleError(
+          res.status === 401
+            ? catalog.errors.unauthorized
+            : catalog.errors.unexpectedErrorDescription,
+        );
+        return;
+      }
+      const data = (await res.json()) as { quoteExact?: string; noteText?: string };
+      setRevealedBubbles((prev) => ({
+        ...prev,
+        [bubbleRef]: {
+          quoteExact: data.quoteExact ?? "",
+          noteText: data.noteText ?? "",
+        },
+      }));
+    } catch {
+      setBubbleError(catalog.errors.serviceUnavailableDescription);
+    } finally {
+      setLoadingBubbleRef(null);
+    }
+  };
 
   const handleExpandEssay = async (essayRef: string, inlineHtml: string | null) => {
     if (inlineHtml !== null) {
@@ -256,6 +295,159 @@ export function ReadingBookClient({
         onOpenEnroll={() => setEnrollOpen(true)}
       />
 
+      {/* Recent Shared Co-Reading Highlights & Notes (Spoiler-Guarded Per-Card Fold) */}
+      <section aria-label={p5.recentBubblesHeading} className="flex flex-col gap-4">
+        <SectionRule
+          eyebrow={`${p5.recentBubblesHeading} (${overview.totalSharedBubblesCount})`}
+          spacingTop="none"
+        />
+
+        {bubbleError ? <StatusNotice variant="error">{bubbleError}</StatusNotice> : null}
+
+        {privateContext.recentBubbles === null ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-5 py-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
+            <p className="m-0">
+              {privateContext.isLoggedIn ? p5.recentBubblesLockedHint : p5.recentBubblesGuestHint}
+            </p>
+            {privateContext.isLoggedIn ? (
+              <PaperButton variant="secondary" onClick={() => setEnrollOpen(true)}>
+                {readingCopy.enrollAction}
+              </PaperButton>
+            ) : null}
+          </div>
+        ) : privateContext.recentBubbles.length === 0 ? (
+          <EmptyState message={p5.recentBubblesEmpty} />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {privateContext.recentBubbles.map((item) => {
+              const revealed = revealedBubbles[item.bubbleRef] ?? null;
+              const isFolded = item.isSpoilerFolded && revealed === null;
+              const quoteText = revealed ? revealed.quoteExact : (item.quoteExact ?? "");
+              const noteText = revealed ? revealed.noteText : (item.noteText ?? "");
+              const canJumpChapter = !item.isSpoilerFolded || !spoilerLockOn;
+              const chapterLabel = `第 ${item.chapterIndex} 章${item.chapterTitle ? ` · ${item.chapterTitle}` : ""}`;
+
+              return (
+                <article
+                  key={item.bubbleRef}
+                  className="flex flex-col justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-4"
+                >
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                      <PublicSignature
+                        name={item.displayName}
+                        publicProfile={item.publicProfile}
+                        nameClassName="text-[var(--ink-primary)]"
+                      />
+                      <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                        {item.createdDateLabel}
+                      </span>
+                    </div>
+
+                    <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                      {chapterLabel}
+                      {item.isChapterNote ? ` · ${readingCopy.chapterNotesHeading}` : ""}
+                    </p>
+
+                    {isFolded ? (
+                      <div className="flex flex-wrap items-center justify-between gap-3 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-3">
+                        <p className="m-0 flex items-center gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                          <Icon
+                            name="lock"
+                            size={12}
+                            className="shrink-0 text-[var(--accent-vermilion-ink)]"
+                          />
+                          <span>
+                            {formatSiteCopy(p5.recentBubblesSpoilerFoldTemplate, {
+                              chapter: item.chapterIndex,
+                              title: item.chapterTitle || `第 ${item.chapterIndex} 章`,
+                            })}
+                          </span>
+                        </p>
+                        <PaperButton
+                          variant="secondary"
+                          disabled={loadingBubbleRef === item.bubbleRef}
+                          onClick={() => void handleExpandBubble(item.bubbleRef)}
+                        >
+                          {loadingBubbleRef === item.bubbleRef
+                            ? p5.essayExpanding
+                            : p5.recentBubblesExpandAction}
+                        </PaperButton>
+                      </div>
+                    ) : (
+                      <>
+                        {!item.isChapterNote && quoteText.trim().length > 0 ? (
+                          <blockquote className="m-0 border-l-2 border-[var(--accent-vermilion)] pl-3 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.75] text-[var(--ink-secondary)]">
+                            {quoteText}
+                          </blockquote>
+                        ) : null}
+                        {noteText.trim().length > 0 ? (
+                          <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.92rem] leading-[1.75] whitespace-pre-wrap text-[var(--ink-primary)]">
+                            {noteText}
+                          </p>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
+
+                  {!isFolded ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hair)] pt-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                      <div className="flex flex-wrap items-center gap-3">
+                        {!item.isChapterNote && quoteText.trim().length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShareSeed({
+                                quoteText,
+                                noteText: noteText || null,
+                                noteAuthor: item.displayName,
+                                sourceTitle: overview.book.title,
+                                sourceAuthor: overview.book.bookAuthor,
+                                chapterTitle: chapterLabel,
+                                sourceKind: "reading_book",
+                                dateLabel: item.createdDateLabel,
+                              })
+                            }
+                            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+                          >
+                            <Icon name="image" size={12} />
+                            <span>{p5.shareCardActionShort}</span>
+                          </button>
+                        ) : null}
+                        {item.isSpoilerFolded ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevealedBubbles((prev) => {
+                                const next = { ...prev };
+                                delete next[item.bubbleRef];
+                                return next;
+                              })
+                            }
+                            className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline max-sm:min-h-[44px]"
+                          >
+                            [ {p5.recentBubblesCollapseAction} ]
+                          </button>
+                        ) : null}
+                      </div>
+
+                      {canJumpChapter ? (
+                        <Link
+                          href={`/reading/${encodeURIComponent(overview.book.slug)}/${item.chapterIndex}`}
+                          className="inline-flex min-h-[36px] items-center text-[var(--accent-vermilion-ink)] no-underline hover:underline max-sm:min-h-[44px]"
+                        >
+                          {p5.recentBubblesJumpAction}
+                        </Link>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* Spoiler-Guarded Long-Form Essays Stream */}
       <section aria-label={readingCopy.essaysHeading} className="flex flex-col gap-4">
         <SectionRule
@@ -430,6 +622,8 @@ export function ReadingBookClient({
           router.refresh();
         }}
       />
+
+      <ExcerptShareDialog seed={shareSeed} onClose={() => setShareSeed(null)} />
     </div>
   );
 }

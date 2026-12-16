@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { TrackVariant } from "@powlshaw/contracts";
+import { EVENT_COPY } from "@/config/event-copy";
 import { Hairline } from "@/components/primitives/Hairline";
 import { Stamp } from "@/components/primitives/Stamp";
 
@@ -20,6 +21,8 @@ export interface WorkIndexRowProps {
   publishedDateLabel?: string | null;
   stampBadge?: "new" | "updated" | null;
   isFinalist?: boolean;
+  advancementStatus?: "none" | "passed" | "finalist" | "loss_once" | "eliminated" | undefined;
+  manualResultLabel?: string | null | undefined;
   /**
    * Total rows in the enclosing list block.
    * Lists with `<= 8` rows automatically hide inter-row hairlines to breathe via vertical rhythm alone.
@@ -47,6 +50,8 @@ export function WorkIndexRow({
   publishedDateLabel,
   stampBadge = null,
   isFinalist = false,
+  advancementStatus,
+  manualResultLabel,
   totalRowsInBlock = 9,
   isLast = false,
   ruleStyle = "translucent",
@@ -55,6 +60,18 @@ export function WorkIndexRow({
 }: Readonly<WorkIndexRowProps>) {
   const showBottomRule = totalRowsInBlock > 8 && !isLast;
   const formattedCount = wordCount.toLocaleString("en-US");
+  const trimmedResultLabel = manualResultLabel?.trim() || "";
+  const effectiveAdvancement =
+    advancementStatus && advancementStatus !== "none"
+      ? advancementStatus
+      : isFinalist
+        ? "finalist"
+        : null;
+  const advancementStampText =
+    trimmedResultLabel ||
+    (effectiveAdvancement ? EVENT_COPY.advancementBadges[effectiveAdvancement] : "");
+  const advancementPositive =
+    effectiveAdvancement === "finalist" || effectiveAdvancement === "passed";
 
   return (
     <div className={className}>
@@ -83,7 +100,11 @@ export function WorkIndexRow({
                 {motifTag}
               </span>
             ) : null}
-            {isFinalist ? <Stamp variant="finalist" /> : null}
+            {advancementStampText ? (
+              <Stamp variant={advancementPositive ? "vermilion-ink" : "ink"}>
+                {advancementStampText}
+              </Stamp>
+            ) : null}
             {stampBadge === "new" ? <Stamp variant="new" /> : null}
             {stampBadge === "updated" ? <Stamp variant="updated" /> : null}
             {authorLabel.trim().length > 0 ? (

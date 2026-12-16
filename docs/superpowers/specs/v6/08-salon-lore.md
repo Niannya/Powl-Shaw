@@ -1,4 +1,9 @@
-# 08 公共讨论室（`NOTES / THREADS`）与实验室静态总厅（`/lab`）（V6.0）
+# 08 展厅（`FOLIOS / NOTES / THREADS`）与实验室静态总厅（`/lab`）（V6.0+）
+
+> **2026-12-16 现网对齐（`D83`、`D90`、`a801388`）**：
+> - **展厅实态（`/salon`）**：原「讨论室」已更名为「展厅」，首栏为 **`FOLIOS`**（`/salon/folios`，含个人合集展示 `/salon/folios/collections`、编排个人合集 `/salon/folios/new`、筛选/搜索/排序/摘要与目录视图、标签与近期评论侧栏，入口按钮 `发布作品` 直达 `/desk/editor?source=folios` 并完整支持长篇分章 `D90`），其下 `NOTES` 与 `THREADS`（含书单 `/salon/threads/new`）纵向堆叠。
+> - **多级回复（`a801388`）**：`NOTES` 与 `THREADS` 均已支持多级树形回复。
+> - **实验室（`/lab`）**：顶栏提供 6 项锚点下拉菜单（定位 `/lab#lab-*`），页内仍严格维持不可点击静态编目，无 `/lab/*` 子路由（`D73` 不变）。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
 

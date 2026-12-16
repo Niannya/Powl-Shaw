@@ -86,6 +86,8 @@ export interface WorkIndexItemDto {
   readonly publishedDateLabel: string | null;
   readonly stampBadge: "new" | "updated" | null;
   readonly isFinalist: boolean;
+  readonly advancementStatus?: "none" | "passed" | "finalist" | "loss_once" | "eliminated";
+  readonly manualResultLabel?: string | null;
   readonly eventBadge: {
     readonly slug: string;
     readonly title: string;
@@ -109,6 +111,14 @@ export interface WorkIndexProjectionInput {
   readonly publishedDateLabel?: string | null | undefined;
   readonly stampBadge?: "new" | "updated" | null | undefined;
   readonly isFinalist?: boolean | undefined;
+  readonly advancementStatus?:
+    | "none"
+    | "passed"
+    | "finalist"
+    | "loss_once"
+    | "eliminated"
+    | undefined;
+  readonly manualResultLabel?: string | null | undefined;
   readonly eventBadge?: WorkIndexItemDto["eventBadge"] | undefined;
   readonly reviewsHref?: string | null | undefined;
   readonly tags?: readonly string[] | undefined;
@@ -137,6 +147,11 @@ export function toWorkIndexListEntryDto(
   }
 
   const isRevealed = bylines.kind === "signed";
+  const advStatus = isRevealed ? input.advancementStatus : undefined;
+  const trimmedResult =
+    isRevealed && typeof input.manualResultLabel === "string" && input.manualResultLabel.trim().length > 0
+      ? input.manualResultLabel.trim()
+      : null;
   return {
     indexLabel: input.indexLabel,
     slug: work.slug,
@@ -149,7 +164,9 @@ export function toWorkIndexListEntryDto(
     wordCount: work.word_count,
     publishedDateLabel: isRevealed ? (input.publishedDateLabel ?? null) : null,
     stampBadge: isRevealed ? (input.stampBadge ?? null) : null,
-    isFinalist: isRevealed ? Boolean(input.isFinalist) : false,
+    isFinalist: isRevealed ? Boolean(input.isFinalist) || advStatus === "finalist" : false,
+    ...(advStatus && advStatus !== "none" ? { advancementStatus: advStatus } : {}),
+    ...(trimmedResult !== null ? { manualResultLabel: trimmedResult } : {}),
     eventBadge: input.eventBadge ?? null,
     reviewsHref: input.reviewsHref ?? null,
     tags: input.tags ? [...input.tags] : [],

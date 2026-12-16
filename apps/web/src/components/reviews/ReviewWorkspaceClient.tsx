@@ -16,6 +16,7 @@ import {
 } from "@/components/reviews/ReviewComposerPanel";
 import { ReviewSilkCanvas } from "@/components/reviews/ReviewSilkCanvas";
 import { ReviewIcon } from "./ReviewIcons";
+import { EVENT_COPY } from "@/config/event-copy";
 import { REVIEW_RENEWAL_COPY as renewal, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { ReviewDraftCitation } from "@/lib/ui/review-draft-idb";
 
@@ -292,6 +293,10 @@ export function ReviewWorkspaceClient({
               <ReviewIcon name="compose" size={16} />
               {revCopy.writeReviewAction}
             </ArictiaButton>
+          ) : view.viewerState !== null && !canMemberWrite ? (
+            <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+              {EVENT_COPY.reviewPausedBadge}
+            </span>
           ) : null}
         </div>
       )}

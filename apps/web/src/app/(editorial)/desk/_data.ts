@@ -12,7 +12,6 @@ import {
   type WorkTypographyConfigDto,
   type WorkVisibility,
 } from "@powlshaw/contracts";
-import { canPlanEvents } from "@/server/auth/management";
 import { eventAllowsIntake } from "@/server/events/lifecycle";
 import { getDatabase } from "@/server/db";
 import { getSessionActor, SESSION_COOKIE, type SessionActor } from "@/server/auth/session";
@@ -39,14 +38,11 @@ function num(row: Row, key: string): number {
   return typeof v === "number" ? v : Number(v ?? 0) || 0;
 }
 
-function acceptsSubmissions(row: Row, planner: boolean) {
-  return (
-    planner ||
-    eventAllowsIntake({
-      status: str(row, "status"),
-      intake_open: row["intake_open"] === null ? null : num(row, "intake_open"),
-    })
-  );
+function acceptsSubmissions(row: Row) {
+  return eventAllowsIntake({
+    status: str(row, "status"),
+    intake_open: row["intake_open"] === null ? null : num(row, "intake_open"),
+  });
 }
 
 export async function getOptionalServerActor(): Promise<SessionActor | null> {
@@ -351,7 +347,6 @@ export async function loadStudioInitialData(
   const handle = await getDatabase();
   const client = handle.client;
 
-  const planner = await canPlanEvents(client, actor.id);
   const [authorsRes, eventsRes, tracksRes] = await Promise.all([
     client.execute({
       sql: `SELECT a.id, a.slug, a.display_name, a.link_visibility,
@@ -364,7 +359,13 @@ export async function loadStudioInitialData(
       args: [actor.id],
     }),
     client.execute({
-      sql: `SELECT id, slug, title, status, intake_open
+      sql: `SELECT id, slug,
+                   CASE
+                     WHEN round_code IS NOT NULL AND trim(round_code) <> '' AND instr(title, round_code) = 0
+                     THEN title || '·' || round_code
+                     ELSE title
+                   END AS title,
+                   status, intake_open
               FROM events WHERE taken_down_at IS NULL ORDER BY created_at DESC`,
       args: [],
     }),
@@ -393,7 +394,7 @@ export async function loadStudioInitialData(
   }
 
   const events: StudioEventOption[] = eventsRes.rows
-    .filter((row) => acceptsSubmissions(row, planner) && rawTracksByEvent.has(str(row, "id")))
+    .filter((row) => acceptsSubmissions(row) && rawTracksByEvent.has(str(row, "id")))
     .map((row) => ({
       slug: str(row, "slug"),
       title: str(row, "title"),
@@ -516,7 +517,7 @@ export async function loadStudioInitialData(
         eventTitle: str(row, "event_title"),
         trackSlug: str(row, "track_slug"),
         trackName: str(row, "track_name"),
-        canWithdraw: !hiddenCredits && acceptsSubmissions(row, planner),
+        canWithdraw: !hiddenCredits && acceptsSubmissions(row),
       })),
       isOwner: owned,
       folioListed: num(workRow, "folio_listed") === 1,

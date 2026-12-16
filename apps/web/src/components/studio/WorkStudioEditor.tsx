@@ -129,11 +129,14 @@ export interface WorkStudioEditorProps {
   initialData: StudioInitialData;
   /** Opened from pen-name management via `?byline=1`: reveal the byline controls. */
   initialBylineFocus?: boolean;
+  /** Opened from a current event/contest page via `?event=<slug>`: pre-select that event. */
+  initialEventSlug?: string | null;
 }
 
 export function WorkStudioEditor({
   initialData,
   initialBylineFocus = false,
+  initialEventSlug = null,
 }: Readonly<WorkStudioEditorProps>) {
   const catalog = useSiteCopy();
 
@@ -191,9 +194,17 @@ export function WorkStudioEditor({
       existing?.authorSlugs.flatMap((slug) =>
         initialData.ownAuthors.filter((a) => a.slug === slug).map((a) => a.displayName),
       ) ?? [];
+    const preselectedEvent =
+      !existing && initialEventSlug
+        ? initialData.events.find((ev) => ev.slug === initialEventSlug)
+        : undefined;
+    const preselectedTrack = preselectedEvent?.tracks[0]?.slug;
     return {
       names: names.length ? names : [initialData.ownAuthors[0]?.displayName ?? ""],
-      submissions: [],
+      submissions:
+        preselectedEvent && preselectedTrack
+          ? [{ eventSlug: preselectedEvent.slug, trackSlug: preselectedTrack }]
+          : [],
       withdrawEventSlugs: [],
     };
   });
@@ -222,7 +233,7 @@ export function WorkStudioEditor({
   const [drawerOpenMobile, setDrawerOpenMobile] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<StudioDrawerTab>("skins");
   const [metaExpanded, setMetaExpanded] = useState<boolean>(
-    initialBylineFocus || !existing || existing.visibility === "draft",
+    initialBylineFocus || Boolean(initialEventSlug) || !existing || existing.visibility === "draft",
   );
   const [formatBarCollapsed, setFormatBarCollapsed] = useState<boolean>(false);
   const [studioHeaderHeight, setStudioHeaderHeight] = useState<number>(58);
@@ -850,6 +861,62 @@ export function WorkStudioEditor({
     try {
       const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
       const html = editor ? editor.getHTML() : contentHtml;
+
+      // Flush latest edits of the currently open chapter into the chapters snapshot before publishing.
+      let chaptersPayload:
+        | Array<{
+            readonly id?: string;
+            readonly slug?: string;
+            readonly title: string;
+            readonly contentHtml: string;
+            readonly contentDocJson: string | null;
+            readonly sidenotesJson: string;
+            readonly visibility: "draft" | "published" | "members_only";
+          }>
+        | undefined;
+      if (structureMode === "multi_chapter") {
+        const flushed: StudioChapterRecord[] =
+          chapters.length > 0
+            ? chapters.map((ch) =>
+                ch.id === activeChapterId
+                  ? { ...ch, contentHtml: html, contentDocJson: docJson }
+                  : ch,
+              )
+            : [
+                {
+                  id: `local-ch-${Date.now().toString(36)}`,
+                  slug: "chapter-1",
+                  title: "第 1 章",
+                  sortOrder: 0,
+                  contentHtml: html,
+                  contentDocJson: docJson,
+                  sidenotes: [],
+                  visibility: draft ? "draft" : "published",
+                },
+              ];
+        if (!draft && !flushed.some((ch) => ch.visibility !== "draft")) {
+          // Promote first chapter automatically when publishing if every chapter was still marked draft.
+          flushed[0] = {
+            ...flushed[0]!,
+            visibility: targetVisibility === "members_only" ? "members_only" : "published",
+          };
+        }
+        setChapters(flushed);
+        if (!activeChapterId && flushed[0]) setActiveChapterId(flushed[0].id);
+        chaptersPayload = flushed.map((ch, idx) => ({
+          ...(ch.id.startsWith("local-ch-") ? {} : { id: ch.id }),
+          ...(ch.slug && /^[a-z0-9-]+$/u.test(ch.slug) ? { slug: ch.slug } : {}),
+          title: ch.title.trim() || `第 ${idx + 1} 章`,
+          contentHtml: ch.contentHtml,
+          contentDocJson: ch.contentDocJson,
+          sidenotesJson: JSON.stringify(ch.sidenotes ?? []),
+          visibility:
+            ch.visibility === "members_only" || ch.visibility === "published"
+              ? ch.visibility
+              : "draft",
+        }));
+      }
+
       const targetEndpoint = `/api/desk/works/${encodeURIComponent(workId ?? "new")}/publish`;
       const payload: Record<string, unknown> = {
         ...(workId ? { workId, expectedVersion: version } : {}),
@@ -862,6 +929,7 @@ export function WorkStudioEditor({
         subtitleHook: subtitleHook.trim(),
         motifTag: motifTag.trim(),
         structureMode,
+        ...(chaptersPayload ? { chapters: chaptersPayload } : {}),
         contentDocJson: docJson,
         contentHtml: html,
         rawCustomCss,
@@ -899,6 +967,13 @@ export function WorkStudioEditor({
         version?: number;
         visibility?: WorkVisibility;
         cssWarnings?: CssSandboxWarningDto[];
+        chapters?: readonly {
+          readonly id: string;
+          readonly slug: string;
+          readonly title: string;
+          readonly sortOrder: number;
+          readonly visibility: "draft" | "published" | "members_only";
+        }[];
         error?: string;
         currentVersion?: number;
       };
@@ -943,6 +1018,25 @@ export function WorkStudioEditor({
       }
       if (body.cssWarnings) {
         setCssWarnings(body.cssWarnings);
+      }
+      if (body.chapters && body.chapters.length > 0) {
+        const activeIdx = chapters.findIndex((c) => c.id === activeChapterId);
+        const syncedChapters: StudioChapterRecord[] = body.chapters.map((savedCh, idx) => {
+          const prev = chapters[idx];
+          return {
+            id: savedCh.id,
+            slug: savedCh.slug,
+            title: savedCh.title,
+            sortOrder: savedCh.sortOrder,
+            contentHtml: prev?.id === activeChapterId ? html : (prev?.contentHtml ?? ""),
+            contentDocJson: prev?.id === activeChapterId ? docJson : (prev?.contentDocJson ?? null),
+            sidenotes: prev?.sidenotes ?? [],
+            visibility: savedCh.visibility,
+          };
+        });
+        setChapters(syncedChapters);
+        const nextActive = syncedChapters[Math.max(0, activeIdx)] ?? syncedChapters[0] ?? null;
+        if (nextActive) setActiveChapterId(nextActive.id);
       }
       setChangeNote("");
       setIsMilestone(false);
@@ -1011,12 +1105,17 @@ export function WorkStudioEditor({
   };
 
   const switchChapter = (chapterId: string) => {
-    if (!editor) return;
+    if (!editor || chapterId === activeChapterId) return;
     // Persist current chapter edits in local state before switching
     if (activeChapterId) {
       const currentHtmlNow = editor.getHTML();
+      const currentDocNow = JSON.stringify(editor.getJSON());
       setChapters((prev) =>
-        prev.map((ch) => (ch.id === activeChapterId ? { ...ch, contentHtml: currentHtmlNow } : ch)),
+        prev.map((ch) =>
+          ch.id === activeChapterId
+            ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow }
+            : ch,
+        ),
       );
     }
     const target = chapters.find((ch) => ch.id === chapterId);
@@ -1042,28 +1141,95 @@ export function WorkStudioEditor({
     const [moved] = copy.splice(index, 1);
     if (!moved) return;
     copy.splice(nextIdx, 0, moved);
-    setChapters(copy.map((ch, idx) => ({ ...ch, sortOrder: idx + 1 })));
+    setChapters(copy.map((ch, idx) => ({ ...ch, sortOrder: idx })));
+    dirtyRef.current = true;
   };
 
   const addLocalChapter = () => {
+    // Flush active chapter before appending a new one
+    const currentHtmlNow = editor ? editor.getHTML() : contentHtml;
+    const currentDocNow = editor ? JSON.stringify(editor.getJSON()) : null;
     const nextOrder = chapters.length + 1;
     const newCh: StudioChapterRecord = {
-      id: `local-ch-${Date.now().toString(36)}`,
+      id: `local-ch-${Date.now().toString(36)}-${nextOrder}`,
       slug: `chapter-${nextOrder}`,
       title: `第 ${nextOrder} 章`,
-      sortOrder: nextOrder,
+      sortOrder: chapters.length,
       contentHtml: "<p></p>",
       contentDocJson: null,
       sidenotes: [],
-      visibility: "draft",
+      visibility: "published",
     };
-    setChapters((prev) => [...prev, newCh]);
+    setChapters((prev) => [
+      ...prev.map((ch) =>
+        ch.id === activeChapterId
+          ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow }
+          : ch,
+      ),
+      newCh,
+    ]);
+    visitedChapters.current.add(newCh.id);
     setActiveChapterId(newCh.id);
     editor?.commands.setContent("<p></p>");
     setContentHtml("<p></p>");
+    dirtyRef.current = true;
   };
 
-  const wordCount = useMemo(() => countNetWords(contentHtml), [contentHtml]);
+  const deleteLocalChapter = (chapterId: string) => {
+    if (chapters.length <= 1) return;
+    const idx = chapters.findIndex((ch) => ch.id === chapterId);
+    if (idx < 0) return;
+    const remaining = chapters
+      .filter((ch) => ch.id !== chapterId)
+      .map((ch, i) => ({ ...ch, sortOrder: i }));
+    setChapters(remaining);
+    if (activeChapterId === chapterId) {
+      const next = remaining[Math.max(0, idx - 1)] ?? remaining[0] ?? null;
+      setActiveChapterId(next?.id ?? null);
+      if (next && editor) {
+        editor.commands.setContent(next.contentHtml || "<p></p>", { emitUpdate: false });
+        setContentHtml(next.contentHtml || "<p></p>");
+      }
+    }
+    dirtyRef.current = true;
+  };
+
+  const handleStructureModeChange = (nextMode: "single" | "multi_chapter") => {
+    dirtyRef.current = true;
+    setStructureMode(nextMode);
+    if (nextMode === "multi_chapter" && chapters.length === 0) {
+      const currentHtmlNow = editor ? editor.getHTML() : contentHtml;
+      const currentDocNow = editor ? JSON.stringify(editor.getJSON()) : null;
+      const firstCh: StudioChapterRecord = {
+        id: `local-ch-${Date.now().toString(36)}-1`,
+        slug: "chapter-1",
+        title: "第 1 章",
+        sortOrder: 0,
+        contentHtml: currentHtmlNow || "<p></p>",
+        contentDocJson: currentDocNow,
+        sidenotes: [],
+        visibility: "published",
+      };
+      visitedChapters.current.add(firstCh.id);
+      setChapters([firstCh]);
+      setActiveChapterId(firstCh.id);
+    }
+  };
+
+  const activeChapter =
+    structureMode === "multi_chapter"
+      ? (chapters.find((ch) => ch.id === activeChapterId) ?? chapters[0] ?? null)
+      : null;
+
+  const wordCount = useMemo(() => {
+    if (structureMode !== "multi_chapter" || chapters.length === 0) {
+      return countNetWords(contentHtml);
+    }
+    return chapters.reduce(
+      (sum, ch) => sum + countNetWords(ch.id === activeChapterId ? contentHtml : ch.contentHtml),
+      0,
+    );
+  }, [activeChapterId, chapters, contentHtml, structureMode]);
   const previewCanvasStyle = {
     "--ws-display-font": FONT_CSS_MAP[typography.displayFont],
     "--ws-body-font": FONT_CSS_MAP[typography.bodyFont],
@@ -1323,6 +1489,9 @@ export function WorkStudioEditor({
                         {String(idx + 1).padStart(2, "0")}
                       </span>
                       {ch.title}
+                      {ch.visibility === "draft" ? (
+                        <span className="ml-1 text-[11px] text-[var(--ink-muted)]">（草稿）</span>
+                      ) : null}
                     </button>
                     <div className="flex shrink-0 items-center">
                       <button
@@ -1343,13 +1512,27 @@ export function WorkStudioEditor({
                       >
                         <Icon name="arrow-down" size={12} />
                       </button>
+                      {chapters.length > 1 ? (
+                        <button
+                          type="button"
+                          aria-label="删除章节"
+                          onClick={() => {
+                            if (window.confirm(`确认删除「${ch.title}」？`)) {
+                              deleteLocalChapter(ch.id);
+                            }
+                          }}
+                          className="inline-flex h-7 w-7 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)]"
+                        >
+                          <Icon name="trash-2" size={12} />
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 );
               })}
             </div>
             <p className="m-0 mt-3 border-t border-[var(--border-hair)] pt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.55] text-[var(--ink-muted)]">
-              {studioCopy.chapterDraftOnlyNote}
+              可随时新增、排序与切换单章草稿/公开；点击顶部保存或发布时，将连同全部章节一并落库。
             </p>
           </aside>
         ) : null}
@@ -1486,7 +1669,9 @@ export function WorkStudioEditor({
                     label="作品结构模式"
                     value={structureMode}
                     disabled={!isOwner}
-                    onChange={(e) => setStructureMode(e.target.value as "single" | "multi_chapter")}
+                    onChange={(e) =>
+                      handleStructureModeChange(e.target.value as "single" | "multi_chapter")
+                    }
                   >
                     <option value="single">{editorCopy.structureSingle}</option>
                     <option value="multi_chapter">{editorCopy.structureMultiChapter}</option>
@@ -1581,6 +1766,102 @@ export function WorkStudioEditor({
                 </div>
               ) : null}
             </div>
+
+            {/* Multi-Chapter Active Chapter Controls + Mobile Chapter Drawer (`structureMode === "multi_chapter"`) */}
+            {structureMode === "multi_chapter" ? (
+              <div className="mb-4 space-y-3 border-b border-[var(--border-hair)] pb-4">
+                <details className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 py-2 lg:hidden">
+                  <summary className="flex min-h-[38px] cursor-pointer items-center justify-between font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]">
+                    <span>
+                      {studioCopy.chaptersHeading}（{chapters.length}）
+                    </span>
+                    <span className="text-[12px] text-[var(--ink-muted)]">
+                      {activeChapter?.title ?? ""}
+                    </span>
+                  </summary>
+                  <div className="mt-2 flex flex-col gap-1.5 border-t border-[var(--border-hair)] pt-2">
+                    {chapters.map((ch, idx) => (
+                      <div key={ch.id} className="flex items-center justify-between gap-1">
+                        <button
+                          type="button"
+                          onClick={() => switchChapter(ch.id)}
+                          className={`min-h-[40px] min-w-0 flex-1 cursor-pointer truncate border px-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium ${
+                            ch.id === activeChapterId
+                              ? "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                              : "border-[var(--border-hair)] bg-transparent text-[var(--ink-secondary)]"
+                          }`}
+                        >
+                          {String(idx + 1).padStart(2, "0")} · {ch.title}
+                          {ch.visibility === "draft" ? "（草稿）" : ""}
+                        </button>
+                        {chapters.length > 1 ? (
+                          <button
+                            type="button"
+                            aria-label="删除章节"
+                            onClick={() => {
+                              if (window.confirm(`确认删除「${ch.title}」？`)) {
+                                deleteLocalChapter(ch.id);
+                              }
+                            }}
+                            className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center border border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)]"
+                          >
+                            <Icon name="trash-2" size={13} />
+                          </button>
+                        ) : null}
+                      </div>
+                    ))}
+                    <PaperButton type="button" variant="secondary" onClick={addLocalChapter}>
+                      {studioCopy.addChapterAction}
+                    </PaperButton>
+                  </div>
+                </details>
+
+                {activeChapter ? (
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className="min-w-[180px] flex-1">
+                      <HairlineInput
+                        label="当前章节标题"
+                        value={activeChapter.title}
+                        maxLength={200}
+                        onChange={(e) => {
+                          const nextTitle = e.target.value;
+                          dirtyRef.current = true;
+                          setChapters((prev) =>
+                            prev.map((ch) =>
+                              ch.id === activeChapter.id ? { ...ch, title: nextTitle } : ch,
+                            ),
+                          );
+                        }}
+                        placeholder="第 1 章"
+                      />
+                    </div>
+                    <div className="min-w-[130px]">
+                      <HairlineSelect
+                        label="本章状态"
+                        value={activeChapter.visibility === "draft" ? "draft" : "published"}
+                        onChange={(e) => {
+                          const nextVis =
+                            e.target.value === "draft"
+                              ? ("draft" as const)
+                              : visibility === "members_only"
+                                ? ("members_only" as const)
+                                : ("published" as const);
+                          dirtyRef.current = true;
+                          setChapters((prev) =>
+                            prev.map((ch) =>
+                              ch.id === activeChapter.id ? { ...ch, visibility: nextVis } : ch,
+                            ),
+                          );
+                        }}
+                      >
+                        <option value="published">随作品公开</option>
+                        <option value="draft">暂存草稿</option>
+                      </HairlineSelect>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
 
             {/* Sticky Collapsible Monochrome Tiptap Formatting Toolbar (Zero Color Emoji, `<Icon />` only) */}
             <div className="ps-studio-format-sticky -mx-5 mb-4 sm:-mx-8">

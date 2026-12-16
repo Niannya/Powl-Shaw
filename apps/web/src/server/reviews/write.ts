@@ -308,7 +308,11 @@ export async function upsertReview(
     const event = await loadEvent(tx, input.eventSlug);
     if (!event) return reviewWriteFailure("not_found", 404);
     const staff = await canPlanEvents(tx, actorId);
-    if (isEventTakenDown(event) || (!staff && !eventAllowsReview(event))) {
+    const isEditingExisting = input.reviewRef !== undefined;
+    if (
+      isEventTakenDown(event) ||
+      (!eventAllowsReview(event) && (!isEditingExisting || !staff))
+    ) {
       return reviewWriteFailure("event_closed", 409, {
         reason: isEventTakenDown(event) ? "taken_down" : event.status,
       });

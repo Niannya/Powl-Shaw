@@ -1,12 +1,27 @@
-# PowlShaw（破晓）仓库工程契约与多代理协同规则（V6.0）
+# PowlShaw（破晓）仓库工程契约与现网演进基线（V6.0+）
 
-> 规格真相源：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**V6.0 终审定稿**，含 `D68–D75`）。
-> 延后禁建备忘：`docs/superpowers/specs/v6/deferred/lab-deferred.md` 与 `docs/superpowers/specs/v6/deferred/v6.1-roadmap.md`（**禁止在 V6.0 实施**）。
-> 历史基线归档：`docs/superpowers/specs/v5/`（V5.10.1，仅作只读历史对照）。任何实现不得违背 V6.0 总纲红线与模块规格。
+> 规格真相源：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**以现网 `https://powlshaw.vercel.app` 实态与 `D76–D91` 修订为最新有效基线**）。
+> 延后禁建备忘：`docs/superpowers/specs/v6/deferred/lab-deferred.md` 与 `docs/superpowers/specs/v6/deferred/v6.1-roadmap.md`（**未拍板前禁止实现**）。
+> 历史基线归档：`docs/superpowers/specs/v5/`（V5.10.1）及旧 P1–P7 三模型阶段剧本（`docs/handoff/{OPERATOR-RUNBOOK,DS41FLASH-EXECUTION-SPEC,SOL62-EXECUTION-SPEC,tasks-flash-*}`）**仅作只读历史对照**。
 
 ---
 
-## 2026-12-13 生效的优先修订
+## 2026-12-16 现网基线对齐与优先修订（`D87–D91`）
+以当前线上网站（`powlshaw.vercel.app`）呈现的界面与功能为后续所有修复、优化与新增功能的基础。本节与 `D76–D86` 覆盖后文所有历史冲突条款：
+
+- **工作流退役与主线单一演进**：P1–P7 双 worktree（`powlshaw-core` / `powlshaw-ui`）初建阶段已完结退役。后续全栈修复与功能演进**统一在主仓 `main` 分支单线协作并执行 `pnpm verify` + `pnpm build` 双门禁**，不再强制物理目录双树隔离。
+- **现网导航与交互实态**：
+  - 顶栏为 `58px` 单层轻透顶栏：左区品牌 `破晓 POWLSHAW EST. 2017` + 6 主频道（`正赛` / `活动` / `共读` / `实验室`〔含 6 项锚点下拉，页内条目不可点击〕/ `评议` / `展厅`）+ 细竖线 + 独立入口 **`空房间`**（`/wander`）与 **`提问箱`**（`/askbox`，`D86`）；右区为独立无框图标组（`返扉页` / `检索` / `素纸切换` / `昼夜切换`）+ 登录态「消息」与月窗圆头像菜单（`D80` 特许）。
+  - 展厅（`/salon`）以 `FOLIOS`（`/salon/folios`，含个人合集 `/salon/folios/collections`、编排合集 `/salon/folios/new`）为首栏，`NOTES` 与 `THREADS`（含书单 `/salon/threads/new`）纵向堆叠。
+  - 全站评论、共读气泡、展厅回复与评议附言均已解除物理单层限制，支持多级回复树（`a801388`）；工作台细分 `/desk/works`、`/desk/bookshelf`、`/desk/pen-names`、`/desk/claims`（含认领撤销）、`/desk/admin/copy`（可视化文案图谱）。
+  - 运行时动态 HTML 页面统一采用 `connection()` + 每请求 CSP nonce + 内层 `'use cache'` 数据缓存（`export const instant = false`），取代早期 D66 纯静态哈希壳假设；数据库共 **51 表**（43 活跃 + 8 休眠，含 `user_grants`）。
+- **D87（共读总厅多本并行、书目自动拆章与后台章节校对）**：`/reading` 主栏并列展示全部「共读中（`active`）」与「报名中（`recruiting`）」书目，仅「已结营（`concluded`）」归入「往期共读」；后台 `/desk/admin/reading` 支持 `.epub` / `.txt` / `.md` 流式拆章（严格拒收 PDF 与 SVG；重构 EPUB 嵌套 NCX/NAV 目录解析、HTML5 安全闭合与标签平衡切分、自动过滤 `nav`/`linear="no"` 空白与目录页；TXT/MD 自动探测 UTF-8/UTF-16/GB18030 并按章标题拆分），并内置「章节校对与管理」面板（改章名、上/下调序、并入上一章、无批注删章）。
+- **D88（书摘图片分享 + 共读书目页最新批注）**：共读阅读室（`/reading/[slug]/[chapter]`）与原创作品阅读页（`/works/[slug]*`）均在划词浮条与气泡便笺卡提供微信读书风格「生成书摘图」弹窗（4 套破晓版式：素纸刊页 / 朱砂批笺 / 墨砚夜读 / 竖排诗笺，2× DPR Canvas 导出高清 PNG 与剪贴板复制图片；共读书摘单卡上限 400 字，盲审未揭面稿严禁泄露真名与链接）；`/reading/[slug]` 书目页向已报名成员及结营只读成员展示最新 6–8 条同读共享批注/划线，超进度章节按服务端防剧透折遮（初始 HTML 零正文泄露）并支持单条按需点击展开。
+- **D89（活动收稿与评议开关全局生效 + 当期投稿入口）**：`events.intake_open` 与 `events.review_open` 在普通前台投稿与写评入口对**所有账号（含管理员/策划者）**严格生效（策划者仍可通过后台 `/desk/curator/[slug]/intake` 代收稿，并保留对既有评议的编辑/删除权限）；当期正赛/活动页（`/powlshaw/current`、`/events/current`）在 `intakeOpen === true` 时展示主操作钮「前往投稿」直达 `/desk/editor?event=<slug>` 自动预选本场活动，并清晰标示收稿/评议开关状态。
+- **D90（FOLIOS 长篇分章一体化创作与发布）**：`/desk/editor` 在 `multi_chapter` 模式下支持桌面左侧章节栏与移动端折叠章节栏、自动初始化首章（承接已写正文不丢稿）、章节改名/删章/调序与单章草稿/公开切换；保存草稿不触发 `chapters_required` 阻断；发布时在单事务内原子写入 `works` + `work_chapters` + `toc_json` + 总字数并保留既有章节永久短名。
+- **D91（多轮常规活动合并归档、轮次×组别×晋级标示与当期转轮校准）**：常规活动（`special_event`）支持后台新建/追加轮次，亦支持通过 `parent_event_id` 将已有独立活动（如两轮 `PawlkMon Go`）归并至同一系列主活动下；当期各自独立切换，全系列轮次结束后自动合并为单一往期活动页与统一评议卷；合并页按「轮次 → 组别/赛道」两级标题呈现，并以克制 `<Stamp>` 印章标明晋级状态/自定义结果签（盲审未揭面期隐藏）；当期 `CycleWheel` 紧凑顶对齐，消除少项顶部空槽下沉与多字名垂直偏低失真。
+
+## 2026-12-13 生效的优先修订（`D76–D86`）
 以下内容和总纲 D76–D85 覆盖本文件后文及各模块冲突的 V6.0 条文，旧版断言仅保留仍适用的不变量。新功能允许同一任务在各自物理树分别完成服务端与 UI 的对应文件。路由组内既有 actions.ts 与 _data.ts 的适配归 UI 树，授权和业务逻辑归 Core。主线只冻结规格、契约与协同计划。
 
 - **D76** 活动与共读。活动五态任意切换，收稿独立于阶段和截止，删除只隐藏活动、评议、活动问答和出处，恢复保留原状态。保留作品自身可见性。共读下架可恢复，软删除另记。写作与评议截止只提醒编务及对应作者或评委、写评人。
@@ -34,48 +49,14 @@
 
 ---
 
-## 2. 双 `git worktree` 物理目录写权红线
+## 2. 仓库目录职责与协作约定（`main` 单主线模式）
 
-严禁两个工作树跨界写入对方领地。主仓保持干净 `main` 分支，并行开发拆分为两棵独立 `git worktree`：
+> **注（2026-12-16 退役说明）**：原 P1–P7 双 `git worktree`（`powlshaw-core` / `powlshaw-ui`）物理写权隔离已于首期完工后退役。现网维护与功能迭代统一在主仓 `main` 分支全栈推进，修改契约、数据库、服务端逻辑或 UI 均须同提交跑通 `pnpm verify` 与 `pnpm build`。下表保留核心目录分工供快速导航：
 
-### 2.1 共享冻结契约（主控修改 · 双端只读）
-
-| 路径 | 职责 | 修改规则 |
-| --- | --- | --- |
-| `packages/contracts/**` | 50 表行类型（含 8 张休眠表标注）、V6 DTO、Zod Schema、`cacheTag`、`site_settings`、V6 纯算法、`CopyOverrideKey` 白名单、预授权内联脚本常量 | **仅在契约冻结窗口（如 Phase 0c）于 `main` 修改并提交**；业务开发期双端 worktree 只读消费；`main` 更新后双端立即 `git rebase main` |
-| `AGENTS.md`、`docs/superpowers/specs/**`、`docs/handoff/{OPERATOR-RUNBOOK,DS41FLASH-EXECUTION-SPEC,SOL62-EXECUTION-SPEC,CARBON-EXECUTION-SPEC}.md` | 架构规则、V6.0 规格、总控与三模型执行手册 | 由主控统一维护，禁止业务编码分支擅自修改规格条款 |
-| `apps/web/next.config.ts`、`apps/web/scripts/phase0-csp.mjs`、根与子包 `package.json`、`pnpm-lock.yaml` | CSP 安全头与构建期脚本哈希白名单、依赖锁文件 | 仅在主线契约窗口维护，业务分支只读 |
-
-### 2.2 Core Worktree（`../powlshaw-core` · DSH × `ds4.1flash` 第一棒 → `GPT-6.2 Sol` 第二棒独占）
-
-仅可在 `../powlshaw-core` 写入以下路径，**禁止触碰 UI 路由组、组件、样式与词典**：
-
-- `packages/db/**`（50 张表 Drizzle Schema〔42 活跃 + 8 张 D73 休眠表〕、Turso/`libSQL` 客户端、迁移与 FTS5 辅助）
-- `apps/web/src/server/**`（`db/`、`storage/`、`auth/`、`queries/`、`actions/`、`cache/`、`media/`、`proxy/`、`uploads/`、`backup/`、`seo/`）
-- `apps/web/src/lib/server/**`（`workskin-sandbox`、`html-sanitizer`、`search-segmenter`、`search-literal`、`xlsx-bridge`、`epub-splitter`、`docx-importer`、`anthology-normalizer` 等纯服务端逻辑）
-- `apps/web/src/app/api/**`（全部 Route Handlers；**D73 禁止建立 `/api/media/lore/**`**）
-- `apps/web/src/proxy.ts`
-- `apps/web/scripts/{backup-disaster,backup-sovereign,restore-verify,cleanup-expired,import-bundle,verify-migration,db-fk-check,seed-local}.ts`
-- `tools/legacy-migration/**`
-- `tests/**`（Vitest 单测、Flash 堆量测试、Sol 破防红队测试、Schema/迁移验证）
-- `deploy/**`、`.github/**`、`docs/handoff/{tasks-flash-*,relay-flash-to-sol,sol-rework-ticket,state-core}.md`
-
-### 2.3 UI Worktree（`../powlshaw-ui` · Antigravity × `Gemini 4 Neon` / 高阶前端模型 + 内置 `flash` 子代理独占）
-
-仅可在 `../powlshaw-ui` 写入以下路径，**禁止修改后端契约、Schema、`proxy.ts` 与服务端动作**：
-
-- `apps/web/src/app/(prologue)/**`（`/` 门廊扉页）
-- `apps/web/src/app/(editorial)/**`（`/home`、`/powlshaw/**`、`/events/**`、`/reviews/**`、`/reading`、`/reading/[slug]`、`/salon/**`、`/lab`、`/wander`、`/search`、`/authors/**`、`/desk/**`〔`/desk/editor*` 子布局隐藏全局顶栏〕、`/inbox`、`/about`、`/login`、`/register`、`/reset-password`）
-- `apps/web/src/app/(book)/**`（**严格仅限 `/works/[slug]*` 与 `/reading/[slug]/[chapter]`**，D74）
-- `apps/web/src/app/bindery/**`（`/bindery/print` 纯打印层）
-- `apps/web/src/app/{layout.tsx,not-found.tsx,error.tsx,global-error.tsx,forbidden.tsx,robots.ts,sitemap.ts,%5Fforbidden/**}`（**禁止创建 `/_lore-teaser` / `%5Flore-teaser` 或 `/lab/*` 子路由**）
-- `apps/web/src/components/**`
-- `apps/web/src/styles/**`（`tokens.css` 四案素纸 + `@theme inline` + `640/1024/1280` 断点、`globals.css`、`presets/*.css`、`print-a5.css`）
-- `apps/web/src/lib/ui/**`（`bookbuilder`、空房间导出与分享、`view-transition` 降级桥接、`custom-highlight` 等纯客户端逻辑）
-- `apps/web/src/config/{site-copy.ts,zone-tokens.ts}`（D67 全站集中文案词典与 D68/D74 5 色区白名单注册表）
-- `apps/web/assets/**`、`apps/web/public/**`
-- `apps/web/scripts/{build-fonts.mjs,build-tower-plates.mjs,build-paper-grain.mjs,verify-tokens-contrast.mjs}`
-- `docs/handoff/state-ui.md`
+- **共享契约与数据库**：`packages/contracts/**`（51 表行类型、V6 DTO、Zod Schema、`cacheTag`、纯算法）、`packages/db/**`（51 张表 Drizzle Schema〔43 活跃 + 8 张 D73 休眠表〕与迁移）
+- **服务端与路由接口**：`apps/web/src/server/**`、`apps/web/src/lib/server/**`、`apps/web/src/app/api/**`、`apps/web/src/proxy.ts`
+- **前端路由、组件、样式与词典**：`apps/web/src/app/(prologue|editorial|book|bindery)/**`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy,event-copy,studio-copy,zone-tokens}.ts`
+- **测试、运维脚本与规格文档**：`tests/**`、`apps/web/scripts/**`、`docs/superpowers/specs/v6/**`、`docs/handoff/**`
 
 ---
 

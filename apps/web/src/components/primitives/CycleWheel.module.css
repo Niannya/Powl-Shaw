@@ -1,10 +1,11 @@
-/* All wheels share the archive axis. Empty leading rows reserve space
-   without inserting duplicate links. Trailing rows only exist when used. */
-.slots {
+/* All wheels share the archive axis. Full 7-slot wheels keep two leading rows
+   for -2 / -1 neighbours; compact current-period wheels (1–2 items without
+   leading neighbours) anchor cleanly at row 1 so the focal glyph aligns flush
+   with the right-hand volume masthead instead of sinking 136px downward. */
+.slots,
+.slotsCompact {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 48px 56px 136px;
-  grid-auto-rows: minmax(48px, auto);
   row-gap: 1rem;
   width: 100%;
   margin: 0;
@@ -12,17 +13,28 @@
   list-style: none;
 }
 
-.slots > li:has(> [aria-current="page"]) + li {
+.slots {
+  grid-template-rows: 48px 56px 136px;
+  grid-auto-rows: minmax(48px, auto);
+}
+
+.slotsCompact {
+  grid-template-rows: minmax(96px, auto);
+  grid-auto-rows: minmax(48px, auto);
+}
+
+.slots > li:has(> [aria-current="page"]) + li,
+.slotsCompact > li:has(> [aria-current="page"]) + li {
   min-block-size: 56px;
 }
 
-/* Match the 108px archive type at 0.88 leading, plus the link padding.
-   The red rule stays fixed even when the label or its font changes. */
-.slots > li > [aria-current="page"] {
-  block-size: calc(108px * 0.88 + 0.25rem);
+/* Match the archive focal rule height cleanly so the red bar feels steady across pages. */
+.slots > li > [aria-current="page"],
+.slotsCompact > li > [aria-current="page"] {
+  min-block-size: calc(108px * 0.88 + 0.25rem);
 }
 
-/* Reserve the year separately and fit longer names to the column. */
+/* Reserve the year superscript cleanly and fit longer names harmoniously to the column. */
 .name {
   display: flex;
   align-items: flex-start;
@@ -32,32 +44,39 @@
   writing-mode: horizontal-tb;
   font-family: var(--font-display-serif);
   color: var(--ink-secondary);
-  line-height: 1.14;
+  line-height: 1.05;
   --ceiling: 2.25rem;
   --year: 0rem;
 }
 
 [aria-current="page"] .name {
-  --ceiling: 5.75rem;
+  --ceiling: 5.5rem;
   font-weight: 600;
   color: var(--accent-vermilion);
 }
 
 .name:has(.year) {
-  --year: 3rem;
+  --year: 2.25rem;
 }
 
 .text {
   min-inline-size: 0;
   text-wrap: balance;
   overflow-wrap: anywhere;
+  text-box: trim-both cap alphabetic;
   font-size: min(2.25rem, var(--ceiling));
-  font-size: clamp(1rem, calc((100cqi - var(--year)) / var(--units)), var(--ceiling));
+  font-size: clamp(1.25rem, calc((100cqi - var(--year)) / max(1.6, var(--units) * 0.68)), var(--ceiling));
+}
+
+[aria-current="page"] .text {
+  font-size: clamp(1.85rem, calc((100cqi - var(--year)) / max(1.8, var(--units) * 0.56)), var(--ceiling));
+  line-height: 0.96;
 }
 
 .year {
   position: static;
   margin-inline-start: 0.25rem;
+  margin-block-start: 0.25rem;
   font: 500 13px/1 var(--font-edition-numeral);
   font-variant-numeric: tabular-nums;
   color: var(--ink-muted);
@@ -67,26 +86,18 @@
   color: var(--accent-vermilion-ink);
 }
 
-/* The archive numeral's ink is centred 14px above the rule midpoint.
-   The display face already rises by about 1/6 em. Compensate for the
-   remaining difference when a long name has to be set smaller. */
-[aria-current="page"] .text {
-  transform: translateY(calc(0.167em - 14px));
-}
-
-/* Two characters stay close to the face’s natural square proportions.
-   Scale the glyphs only, preserving the row, link and focus outline. */
+/* Two CJK characters (e.g. 一轮 / 二轮 / 决赛) keep balanced square proportions. */
 .text[data-pair] {
-  --ceiling: 32px;
+  --ceiling: 34px;
   letter-spacing: -0.02em;
   transform-origin: left center;
   transform: scaleX(0.975);
 }
 
 [aria-current="page"] .text[data-pair] {
-  --ceiling: 72px;
+  --ceiling: 76px;
   font-weight: 600;
-  transform: translate(1px, -3px) scale(0.975, 1.04);
+  transform: scale(0.975, 1.02);
 }
 
 .text[data-pair="决赛"] {

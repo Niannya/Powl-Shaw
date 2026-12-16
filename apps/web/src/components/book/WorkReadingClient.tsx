@@ -43,6 +43,7 @@ import { createSalonPostAction } from "@/app/(editorial)/salon/actions";
 import { mapSalonError } from "@/components/salon/SalonComposer";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { BubbleNotesDrawer } from "@/components/reading/BubbleNotesDrawer";
+import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/ExcerptShareDialog";
 import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
 import { useAuthCookie } from "@/lib/ui/auth-cookie";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
@@ -128,6 +129,7 @@ export function WorkReadingClient({
     }[]
   >([]);
   const proseRef = useRef<HTMLDivElement | null>(null);
+  const [excerptShareSeed, setExcerptShareSeed] = useState<ExcerptShareSeed | null>(null);
 
   const chapterSlugParam = view.currentChapter?.slug ?? null;
 
@@ -810,14 +812,14 @@ export function WorkReadingClient({
           ),
         )}
 
-      {isLoggedIn && (workBubblesEnabled || canTransferHighlightToNotes) ? (
+      {view.reading.contentHtml.trim().length > 0 ? (
         <SelectionFloatBar
           proseRef={proseRef}
           enabled={true}
-          showBubbleActions={workBubblesEnabled}
+          showBubbleActions={isLoggedIn && workBubblesEnabled}
           savingQuickPrivate={savingQuickPrivate}
           onDropBubble={
-            workBubblesEnabled
+            isLoggedIn && workBubblesEnabled
               ? (anchor) => {
                   setPendingWorkAnchor(anchor);
                   setFocusedBubbleParagraph(anchor.paragraphIndex);
@@ -827,10 +829,32 @@ export function WorkReadingClient({
               : undefined
           }
           onQuickPrivateSave={
-            workBubblesEnabled ? (anchor) => void handleQuickPrivateWorkBubble(anchor) : undefined
+            isLoggedIn && workBubblesEnabled
+              ? (anchor) => void handleQuickPrivateWorkBubble(anchor)
+              : undefined
           }
+          onShareExcerpt={(anchor) => {
+            const authorLabel =
+              view.bylines.kind === "signed"
+                ? view.bylines.authors.map((a) => a.displayName).join(" · ")
+                : view.bylines.stageAliasCode;
+            const origin = typeof window !== "undefined" ? window.location.origin : "";
+            const publicUrl =
+              canQuoteToPublicNotes && view.bylines.kind === "signed"
+                ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
+                : null;
+            setExcerptShareSeed({
+              quoteText: anchor.quoteExact,
+              sourceTitle: view.work.title,
+              sourceAuthor: authorLabel,
+              chapterTitle: view.currentChapter?.title ?? null,
+              sourceKind: "work",
+              publicUrlLabel: publicUrl,
+              dateLabel: new Date().toISOString().slice(0, 10),
+            });
+          }}
           onTransferToNotes={
-            canTransferHighlightToNotes
+            isLoggedIn && canTransferHighlightToNotes
               ? (anchor) => {
                   setPendingNotesAnchor(anchor);
                   setNotesComment("");
@@ -860,9 +884,33 @@ export function WorkReadingClient({
           pendingAnchor={pendingWorkAnchor}
           onClearPendingAnchor={() => setPendingWorkAnchor(null)}
           initialComposeMode={workComposeMode}
+          onShareBubble={(bubble) => {
+            const authorLabel =
+              view.bylines.kind === "signed"
+                ? view.bylines.authors.map((a) => a.displayName).join(" · ")
+                : view.bylines.stageAliasCode;
+            const origin = typeof window !== "undefined" ? window.location.origin : "";
+            const publicUrl =
+              canQuoteToPublicNotes && view.bylines.kind === "signed"
+                ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
+                : null;
+            setExcerptShareSeed({
+              quoteText: bubble.anchor.exact,
+              noteText: bubble.noteText || null,
+              noteAuthor: bubble.displayName,
+              sourceTitle: view.work.title,
+              sourceAuthor: authorLabel,
+              chapterTitle: view.currentChapter?.title ?? null,
+              sourceKind: "work",
+              publicUrlLabel: publicUrl,
+              dateLabel: bubble.createdDateLabel,
+            });
+          }}
           onMutated={refreshWorkViewerState}
         />
       ) : null}
+
+      <ExcerptShareDialog seed={excerptShareSeed} onClose={() => setExcerptShareSeed(null)} />
 
       {/* One-Click Public Revealed Original Highlight -> Salon NOTES Dialog (`08 §3.2`, `D75`) */}
       <PaperDialog

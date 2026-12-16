@@ -162,6 +162,23 @@ export const saveWorkDraftInputSchema = z.object({
 });
 export type SaveWorkDraftInput = z.input<typeof saveWorkDraftInputSchema>;
 
+export const publishWorkChapterInputSchema = z.object({
+  id: z.string().min(1).max(128).optional(),
+  slug: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .regex(/^[a-z0-9-]+$/)
+    .optional(),
+  title: z.string().trim().min(1).max(200),
+  contentHtml: z.string(),
+  contentDocJson: z.string().nullable().default(null),
+  sidenotesJson: z.string().default("[]"),
+  visibility: z.enum(["draft", "published", "members_only"]).default("published"),
+});
+export type PublishWorkChapterInput = z.input<typeof publishWorkChapterInputSchema>;
+
 export const publishWorkInputSchema = z
   .object({
     workId: z.string().min(1).optional(),
@@ -178,6 +195,7 @@ export const publishWorkInputSchema = z
     /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
     motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
     structureMode: z.enum(["single", "multi_chapter"]).default("single"),
+    chapters: z.array(publishWorkChapterInputSchema).max(200).optional(),
     contentDocJson: z.string().nullable(),
     contentHtml: z.string(),
     rawCustomCss: z.string().max(WORK_CUSTOM_CSS_MAX_BYTES).default(""),
@@ -224,6 +242,13 @@ export interface PublishWorkResultDto {
   readonly isFirstEventSubmission: boolean;
   readonly assignedOutOfComp: boolean;
   readonly cssWarnings: readonly CssSandboxWarningDto[];
+  readonly chapters?: readonly {
+    readonly id: string;
+    readonly slug: string;
+    readonly title: string;
+    readonly sortOrder: number;
+    readonly visibility: "draft" | "published" | "members_only";
+  }[];
 }
 export type PublishWorkResultDTO = PublishWorkResultDto;
 

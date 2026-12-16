@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { canPlanEvents } from "../auth/management.ts";
 import { eventAllowsIntake } from "../events/lifecycle.ts";
 import {
   readNumber,
@@ -58,14 +57,12 @@ export async function planSubmissions(
   )
     return worksWriteFailure("invalid_input", 400);
   if (!requests.length && !withdraw.size) return plan;
-  const planner = await canPlanEvents(tx, actorId);
   const allowed = (row: Record<string, unknown>) =>
     row["taken_down_at"] === null &&
-    (planner ||
-      eventAllowsIntake({
-        status: readString(row["status"]),
-        intake_open: row["intake_open"] === null ? null : readNumber(row["intake_open"]),
-      }));
+    eventAllowsIntake({
+      status: readString(row["status"]),
+      intake_open: row["intake_open"] === null ? null : readNumber(row["intake_open"]),
+    });
 
   for (const slug of withdraw) {
     const prior = existing.get(slug);

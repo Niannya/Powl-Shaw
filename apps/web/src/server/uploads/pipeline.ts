@@ -8,6 +8,7 @@ import {
   splitEpub,
   type EpubChapter,
 } from "../../lib/server/epub-splitter";
+import { splitTextBook } from "../../lib/server/text-book-splitter";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { rebuildBookChapterSearchDocument } from "../search/documents";
 import type { StorageProvider } from "../storage/types";
@@ -99,12 +100,15 @@ export async function processUploadJob(jobId: string, deps: ProcessDeps): Promis
       throw new UploadValidationError("mime_mismatch", "unlabelled ZIP archives are not accepted");
     }
     if (job.purpose === "reading_book") {
-      assertZipSafe(inspectZip(staged));
+      if (validation.mime === "application/epub+zip") {
+        assertZipSafe(inspectZip(staged));
+      }
       return await commitReadingBook({
         deps,
         job,
         fence,
         staged,
+        mime: validation.mime,
         timestamp: now().toISOString(),
       });
     }
@@ -435,16 +439,20 @@ async function commitReadingBook(input: {
   job: UploadJobRow;
   fence: number;
   staged: Uint8Array;
+  mime: string;
   timestamp: string;
 }): Promise<ProcessOutcome> {
-  const { deps, job, fence, staged, timestamp } = input;
+  const { deps, job, fence, staged, mime, timestamp } = input;
   const bookId = job.targetEntityId;
   if (!bookId) {
     throw new UploadValidationError("missing_target", "reading_book upload requires a book id");
   }
   const guard = parseReadingUploadGuard(job.progressJson);
   await loadImportableReadingBook(deps.client, bookId, guard);
-  const chapters = await splitEpub(staged);
+  const chapters =
+    mime === "application/epub+zip"
+      ? await splitEpub(staged)
+      : splitTextBook(staged, { isMarkdown: mime === "text/markdown" });
   const written: string[] = [];
   const assets: ReadingBookAsset[] = [];
   let previousStorageKeys: string[] = [];
@@ -458,7 +466,7 @@ async function commitReadingBook(input: {
     const resultJson = JSON.stringify({
       mediaAssetId: first?.id ?? "",
       storageKey: first?.storageKey ?? "",
-      mime: "application/epub+zip",
+      mime,
       byteSize: 0,
       isBright: 0,
       fileName: "",

@@ -2,8 +2,8 @@ import { Unzip, UnzipInflate } from "fflate";
 
 /**
  * 07 §4 R2 — the original EPUB package must never become a reader-visible
- * media asset. The pipeline splits it into sanitized chapters plus illustrations
- * carrying a chapter index, so access can be gated per reading progress.
+ * media asset. The pipeline splits it into sanitized HTML5 chapters plus
+ * illustrations carrying a chapter index, so access can be gated per reading progress.
  */
 
 export interface EpubImage {
@@ -25,6 +25,8 @@ export interface EpubChapter {
 const ALLOWED_TAGS = new Set([
   "a",
   "abbr",
+  "article",
+  "aside",
   "b",
   "blockquote",
   "br",
@@ -41,12 +43,14 @@ const ALLOWED_TAGS = new Set([
   "em",
   "figcaption",
   "figure",
+  "footer",
   "h1",
   "h2",
   "h3",
   "h4",
   "h5",
   "h6",
+  "header",
   "hr",
   "i",
   "img",
@@ -61,6 +65,7 @@ const ALLOWED_TAGS = new Set([
   "rt",
   "ruby",
   "s",
+  "section",
   "small",
   "span",
   "strong",
@@ -76,6 +81,8 @@ const ALLOWED_TAGS = new Set([
   "u",
   "ul",
 ]);
+
+const VOID_TAGS = new Set(["br", "hr", "img", "col"]);
 
 const ALLOWED_ATTRS = new Set([
   "alt",
@@ -99,16 +106,47 @@ const DROP_VOID =
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
   apos: "'",
+  bull: "•",
   colon: ":",
+  copy: "©",
+  dagger: "†",
+  deg: "°",
+  divide: "÷",
+  emsp: "\u2003",
+  ensp: "\u2002",
+  frasl: "⁄",
   gt: ">",
+  hellip: "…",
+  infin: "∞",
+  laquo: "«",
+  ldquo: "“",
   lpar: "(",
+  lsaquo: "‹",
+  lsquo: "‘",
   lt: "<",
-  newline: "\n",
+  mdash: "—",
+  middot: "·",
+  minus: "−",
   nbsp: "\u00a0",
+  ndash: "–",
+  newline: "\n",
+  para: "¶",
+  permil: "‰",
+  plusmn: "±",
+  prime: "′",
   quot: '"',
+  raquo: "»",
+  rdquo: "”",
+  reg: "®",
   rpar: ")",
+  rsaquo: "›",
+  rsquo: "’",
+  sect: "§",
   sol: "/",
   tab: "\t",
+  thinsp: "\u2009",
+  times: "×",
+  trade: "™",
 };
 
 function codePointOrEmpty(value: number): string {
@@ -128,6 +166,8 @@ export function decodeHtmlEntities(value: string): string {
     (match, hex: string | undefined, decimal: string | undefined, name: string | undefined) => {
       if (hex) return codePointOrEmpty(Number.parseInt(hex, 16));
       if (decimal) return codePointOrEmpty(Number.parseInt(decimal, 10));
+      if (name === "Dagger") return "‡";
+      if (name === "Prime") return "″";
       const decoded = NAMED_ENTITIES[(name ?? "").toLowerCase()];
       return decoded ?? match;
     },
@@ -179,17 +219,87 @@ function unwrapSvgRasterImages(html: string): string {
   });
 }
 
-/** Removes scripts, styles, embedded frames and inline CSS/event handlers. */
+/**
+ * Balances HTML5 tags so fragments sliced out of an XHTML container never leave
+ * unclosed wrappers (`<div>`, `<section>`, `<blockquote>`) or stray closing tags.
+ */
+function balanceHtmlTags(html: string): string {
+  const stack: string[] = [];
+  const out: string[] = [];
+  const tokenPattern = /<(\/?)([a-zA-Z][a-zA-Z0-9]*)([^<>]*?)(\/?)>/gu;
+  let lastIndex = 0;
+
+  for (const match of html.matchAll(tokenPattern)) {
+    const start = match.index ?? 0;
+    if (start > lastIndex) out.push(html.slice(lastIndex, start));
+    lastIndex = start + match[0].length;
+
+    const closing = match[1] === "/";
+    const name = (match[2] ?? "").toLowerCase();
+    const attrs = match[3] ?? "";
+    const selfClosing = match[4] === "/";
+
+    if (VOID_TAGS.has(name)) {
+      if (!closing) out.push(`<${name}${attrs} />`);
+      continue;
+    }
+
+    if (closing) {
+      const found = stack.lastIndexOf(name);
+      if (found < 0) {
+        // Stray closing tag from before a split boundary: drop it cleanly.
+        continue;
+      }
+      while (stack.length - 1 >= found) {
+        const top = stack.pop()!;
+        out.push(`</${top}>`);
+      }
+      continue;
+    }
+
+    if (selfClosing) {
+      // XHTML empty non-void elements (`<a id="x"/>`, `<div/>`, `<span/>`) would break HTML5 parsing
+      // if left self-closed. Drop bare empty anchors/spans/divs so they never swallow following text.
+      if (name === "a" || name === "span" || name === "div" || name === "p") {
+        continue;
+      }
+      out.push(`<${name}${attrs}></${name}>`);
+      continue;
+    }
+
+    // HTML5 forbids nested `<p>`; close an open `<p>` before opening another block element.
+    if (
+      stack[stack.length - 1] === "p" &&
+      /^(?:p|div|section|article|aside|header|footer|blockquote|h[1-6]|ul|ol|table|pre|figure|hr)$/u.test(
+        name,
+      )
+    ) {
+      stack.pop();
+      out.push("</p>");
+    }
+
+    stack.push(name);
+    out.push(`<${name}${attrs}>`);
+  }
+
+  if (lastIndex < html.length) out.push(html.slice(lastIndex));
+  while (stack.length > 0) {
+    out.push(`</${stack.pop()!}>`);
+  }
+  return out.join("");
+}
+
+/** Removes scripts, styles, embedded frames, inline CSS/event handlers, and repairs XHTML self-closing tags. */
 export function sanitizeEpubHtml(input: string): string {
   let html = input.replace(/<!--[\s\S]*?-->/gu, "");
   html = unwrapSvgRasterImages(html);
   html = html.replace(DROP_WITH_CONTENT, "").replace(DROP_VOID, "");
-  return html.replace(
+  html = html.replace(
     /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^<>"'])*?)(\/?)>/gu,
     (_match, closing: string, rawName: string, rawAttrs: string, selfClosing: string) => {
       const name = rawName.toLowerCase();
       if (!ALLOWED_TAGS.has(name)) return "";
-      if (closing === "/") return /^(br|hr|img|col)$/u.test(name) ? "" : `</${name}>`;
+      if (closing === "/") return VOID_TAGS.has(name) ? "" : `</${name}>`;
       const attributes: string[] = [];
       let hasImageSource = false;
       for (const attr of rawAttrs.matchAll(
@@ -209,9 +319,24 @@ export function sanitizeEpubHtml(input: string): string {
       // An image without a local source adds a broken request; drop the tag.
       if (name === "img" && !hasImageSource) return "";
       const body = attributes.length > 0 ? " " + attributes.join(" ") : "";
-      return `<${name}${body}${selfClosing ? " /" : ""}>`;
+      if (VOID_TAGS.has(name)) {
+        return `<${name}${body} />`;
+      }
+      if (selfClosing === "/") {
+        // Non-void XHTML empty tags (`<a id="p1"/>`, `<div class="sp"/>`, `<p/>`):
+        // never emit `<a />` or `<div />` into HTML5!
+        return "";
+      }
+      return `<${name}${body}>`;
     },
   );
+  html = balanceHtmlTags(html);
+  // Strip empty filler paragraphs and bare anchor tags that carry no href/text.
+  html = html
+    .replace(/<a(?:\s*)><\/a>/giu, "")
+    .replace(/<p>(?:&nbsp;|\u00a0|\s|<br\s*\/?>)*<\/p>/giu, "")
+    .trim();
+  return html;
 }
 
 function attrValue(tag: string, name: string): string | null {
@@ -237,15 +362,17 @@ function decodePercent(value: string): string {
   try {
     return decodeURIComponent(value);
   } catch {
-    // Keep the raw href when it contains stray percent sequences.
     return value;
   }
 }
 
 function splitHref(href: string): { path: string; fragment: string | null } {
   const hash = href.indexOf("#");
-  if (hash < 0) return { path: href, fragment: null };
-  return { path: href.slice(0, hash), fragment: decodePercent(href.slice(hash + 1)) };
+  if (hash < 0) return { path: href.trim(), fragment: null };
+  return {
+    path: href.slice(0, hash).trim(),
+    fragment: decodePercent(href.slice(hash + 1).trim()) || null,
+  };
 }
 
 function resolveHref(baseDir: string, href: string): string {
@@ -299,37 +426,103 @@ interface TocEntry {
   title: string;
 }
 
-function parseNavToc(xml: string, baseDir: string): TocEntry[] {
-  const navMatch =
-    /<nav\b[^>]*epub:type\s*=\s*["'][^"']*\btoc\b[^"']*["'][^>]*>([\s\S]*?)<\/nav>/iu.exec(xml);
-  const scope = navMatch?.[1] ?? "";
+function parseNavToc(xml: string, navKey: string): TocEntry[] {
+  const baseDir = dirOf(navKey);
+  const tocNavMatch =
+    /<nav\b[^>]*(?:epub:type\s*=\s*["'][^"']*\btoc\b[^"']*["']|role\s*=\s*["'][^"']*\bdoc-toc\b[^"']*["'])[^>]*>([\s\S]*?)<\/nav\s*>/iu.exec(
+      xml,
+    ) ?? /<nav\b[^>]*>([\s\S]*?)<\/nav\s*>/iu.exec(xml);
+  const scope = tocNavMatch?.[1] ?? "";
   const entries: TocEntry[] = [];
-  for (const match of scope.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a>/giu)) {
+  for (const match of scope.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/giu)) {
     const href = attrValue(match[0], "href");
     if (!href) continue;
     const { path, fragment } = splitHref(href);
-    if (!path) continue;
-    entries.push({ path: resolveHref(baseDir, path), fragment, title: textOf(match[1] ?? "") });
+    const resolvedPath = path.length > 0 ? resolveHref(baseDir, path) : normalizePath(navKey);
+    const title = textOf(match[1] ?? "");
+    entries.push({ path: resolvedPath, fragment, title });
   }
   return entries;
 }
 
+/**
+ * Stack-based NCX `<navPoint>` parser: unlike a non-greedy regex, this handles
+ * arbitrarily nested parts/chapters (`<navPoint>...<navPoint>...</navPoint></navPoint>`)
+ * in exact document order without dropping child chapters or scrambling labels.
+ */
 function parseNcxToc(xml: string, baseDir: string): TocEntry[] {
   const entries: TocEntry[] = [];
-  for (const match of xml.matchAll(
-    /<(?:[a-zA-Z_][\w.-]*:)?navPoint\b[\s\S]*?<\/(?:[a-zA-Z_][\w.-]*:)?navPoint\s*>/giu,
-  )) {
-    const block = match[0];
-    const src = attrValue(/<(?:[a-zA-Z_][\w.-]*:)?content\b[^>]*>/iu.exec(block)?.[0] ?? "", "src");
-    if (!src) continue;
-    const { path, fragment } = splitHref(src);
-    if (!path) continue;
-    const title = textOf(
-      /<(?:[a-zA-Z_][\w.-]*:)?text\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?text\s*>/iu.exec(
-        block,
-      )?.[1] ?? "",
-    );
-    entries.push({ path: resolveHref(baseDir, path), fragment, title });
+  const navMap =
+    /<(?:[a-zA-Z_][\w.-]*:)?navMap\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?navMap\s*>/iu.exec(
+      xml,
+    )?.[1] ?? xml;
+
+  const tokenRe =
+    /<(\/?)(?:[a-zA-Z_][\w.-]*:)?(navPoint|text|content)\b([^>]*)(\/?)>/giu;
+  interface Frame {
+    title: string;
+    src: string | null;
+    emitted: boolean;
+  }
+  const stack: Frame[] = [];
+  let capturingText = false;
+  let textStart = 0;
+
+  const emitFrame = (frame: Frame) => {
+    if (frame.emitted || !frame.src) return;
+    frame.emitted = true;
+    const { path, fragment } = splitHref(frame.src);
+    if (!path) return;
+    entries.push({
+      path: resolveHref(baseDir, path),
+      fragment,
+      title: frame.title,
+    });
+  };
+
+  for (const match of navMap.matchAll(tokenRe)) {
+    const closing = match[1] === "/";
+    const tag = (match[2] ?? "").toLowerCase();
+    const rawAttrs = match[3] ?? "";
+    const selfClosing = match[4] === "/";
+    const index = match.index ?? 0;
+
+    if (tag === "navpoint") {
+      if (!closing) {
+        // Parent navPoint starts its nested children: flush parent entry first in document order.
+        const parent = stack[stack.length - 1];
+        if (parent) emitFrame(parent);
+        stack.push({ title: "", src: null, emitted: false });
+      } else {
+        const finished = stack.pop();
+        if (finished) emitFrame(finished);
+      }
+      continue;
+    }
+
+    const current = stack[stack.length - 1];
+    if (!current) continue;
+
+    if (tag === "text") {
+      if (!closing && !selfClosing && current.title.length === 0) {
+        capturingText = true;
+        textStart = index + match[0].length;
+      } else if (closing && capturingText) {
+        current.title = textOf(navMap.slice(textStart, index));
+        capturingText = false;
+      }
+      continue;
+    }
+
+    if (tag === "content" && !closing && current.src === null) {
+      const src = attrValue(`<content ${rawAttrs}>`, "src");
+      if (src) current.src = src;
+    }
+  }
+
+  while (stack.length > 0) {
+    const frame = stack.pop();
+    if (frame) emitFrame(frame);
   }
   return entries;
 }
@@ -337,9 +530,12 @@ function parseNcxToc(xml: string, baseDir: string): TocEntry[] {
 function groupToc(entries: TocEntry[]): Map<string, TocEntry[]> {
   const grouped = new Map<string, TocEntry[]>();
   for (const entry of entries) {
-    const list = grouped.get(entry.path) ?? [];
-    if (!list.some((candidate) => candidate.fragment === entry.fragment)) list.push(entry);
-    grouped.set(entry.path, list);
+    const key = normalizePath(entry.path).toLowerCase();
+    const list = grouped.get(key) ?? [];
+    if (!list.some((candidate) => candidate.fragment === entry.fragment)) {
+      list.push(entry);
+    }
+    grouped.set(key, list);
   }
   return grouped;
 }
@@ -348,28 +544,36 @@ function tocByPath(input: {
   opf: string;
   manifest: Map<string, ManifestItem>;
   entries: ReadonlyMap<string, Uint8Array>;
-}): Map<string, TocEntry[]> {
+}): { map: Map<string, TocEntry[]>; navKeys: Set<string> } {
+  const navKeys = new Set<string>();
   const navItem = [...input.manifest.values()].find((item) =>
     item.properties.split(/\s+/u).includes("nav"),
   );
   if (navItem) {
     const found = findEntry(input.entries, navItem.href);
     if (found) {
-      const entries = parseNavToc(new TextDecoder("utf-8").decode(found.bytes), dirOf(found.key));
-      if (entries.length > 0) return groupToc(entries);
+      navKeys.add(found.key.toLowerCase());
+      const entries = parseNavToc(new TextDecoder("utf-8").decode(found.bytes), found.key);
+      if (entries.length > 0) return { map: groupToc(entries), navKeys };
     }
   }
   const spineTag = /<(?:[a-zA-Z_][\w.-]*:)?spine\b[^>]*>/iu.exec(input.opf)?.[0] ?? "";
   const ncxId = attrValue(spineTag, "toc");
-  const ncxItem = ncxId ? input.manifest.get(ncxId) : undefined;
+  const ncxItem =
+    (ncxId ? input.manifest.get(ncxId) : undefined) ??
+    [...input.manifest.values()].find(
+      (item) =>
+        item.mediaType.toLowerCase() === "application/x-dtbncx+xml" ||
+        item.href.toLowerCase().endsWith(".ncx"),
+    );
   if (ncxItem) {
     const found = findEntry(input.entries, ncxItem.href);
     if (found) {
       const entries = parseNcxToc(new TextDecoder("utf-8").decode(found.bytes), dirOf(found.key));
-      if (entries.length > 0) return groupToc(entries);
+      if (entries.length > 0) return { map: groupToc(entries), navKeys };
     }
   }
-  return new Map();
+  return { map: new Map(), navKeys };
 }
 
 interface SplitSegment {
@@ -377,32 +581,70 @@ interface SplitSegment {
   html: string;
 }
 
+const HOISTABLE_BLOCK_TAG = /^(?:h[1-6]|p|div|section|article|header)$/iu;
+
 function splitAtFragments(html: string, toc: TocEntry[]): SplitSegment[] {
   if (toc.length < 2) return [{ title: toc[0]?.title ?? "", html }];
   const topEntry = toc.find((entry) => entry.fragment === null) ?? null;
   const fragments = new Map<string, string>();
   for (const entry of toc) {
-    if (entry.fragment !== null) fragments.set(entry.fragment, entry.title);
+    if (entry.fragment !== null && !fragments.has(entry.fragment)) {
+      fragments.set(entry.fragment, entry.title);
+    }
   }
   const anchors: Array<{ index: number; title: string }> = [];
   if (fragments.size > 0) {
+    const openBlocks: Array<{ tag: string; index: number; end: number }> = [];
     for (const match of html.matchAll(
-      /<!--[\s\S]*?-->|<[a-zA-Z][\w:-]*(?=[\s/>])(?:[^<>'"]|"[^"]*"|'[^']*')*>/gu,
+      /<!--[\s\S]*?-->|<(\/?)([a-zA-Z][\w:-]*)(?=[\s/>])((?:[^<>'"]|"[^"]*"|'[^']*')*?)(\/?)>/gu,
     )) {
       if (match[0].startsWith("<!--")) continue;
-      const id = attrValue(match[0], "id");
-      if (id === null) continue;
-      const title = fragments.get(id);
-      if (title === undefined) continue;
-      anchors.push({ index: match.index, title });
-      fragments.delete(id);
-      if (fragments.size === 0) break;
+      const start = match.index ?? 0;
+      const closing = match[1] === "/";
+      const tagName = (match[2] ?? "").toLowerCase();
+      const selfClosing = match[4] === "/";
+
+      if (closing) {
+        const idx = openBlocks.findLastIndex((b) => b.tag === tagName);
+        if (idx >= 0) openBlocks.splice(idx);
+        continue;
+      }
+
+      const id = attrValue(match[0], "id") ?? (tagName === "a" ? attrValue(match[0], "name") : null);
+      if (id !== null) {
+        const title = fragments.get(id);
+        if (title !== undefined) {
+          // If the anchor is an inline tag at the very start of an enclosing heading/block
+          // (e.g. `<h2><a id="ch2"/>第二章</h2>`), hoist the split point before `<h2>`.
+          let splitIndex = start;
+          const enclosing = openBlocks[openBlocks.length - 1];
+          if (
+            enclosing &&
+            HOISTABLE_BLOCK_TAG.test(enclosing.tag) &&
+            /^[\s\u00a0]*$/u.test(html.slice(enclosing.end, start).replace(/<[^>]*>/gu, ""))
+          ) {
+            splitIndex = enclosing.index;
+          }
+          anchors.push({ index: splitIndex, title });
+          fragments.delete(id);
+          if (fragments.size === 0) break;
+        }
+      }
+
+      if (!selfClosing && !VOID_TAGS.has(tagName) && HOISTABLE_BLOCK_TAG.test(tagName)) {
+        openBlocks.push({ tag: tagName, index: start, end: start + match[0].length });
+      }
     }
   }
+  anchors.sort((a, b) => a.index - b.index);
   if (topEntry && anchors.length > 0) {
     const firstAnchor = anchors[0];
     if (firstAnchor && firstAnchor.index > 0) {
-      anchors.unshift({ index: 0, title: topEntry.title });
+      const prefixText = textOf(html.slice(0, firstAnchor.index));
+      const prefixHasImage = /<img\b/iu.test(html.slice(0, firstAnchor.index));
+      if (prefixText.length > 0 || prefixHasImage) {
+        anchors.unshift({ index: 0, title: topEntry.title });
+      }
     }
   }
   if (anchors.length < 2) return [{ title: topEntry?.title ?? toc[0]?.title ?? "", html }];
@@ -453,6 +695,24 @@ function collectImages(input: {
   return images;
 }
 
+const GENERIC_TITLES = /^(?:unknown|untitled|index_split_\d+|part\d+|chapter\d+|text\d+|calibre.*|xhtml)$/iu;
+const TOC_ONLY_TITLE = /^(?:目\s*录|目\s*次|contents|table\s+of\s+contents|toc)$/iu;
+
+function isTocLinkPage(rawBody: string, tocTitle: string): boolean {
+  if (/<img\b/iu.test(rawBody)) return false;
+  const totalText = textOf(rawBody);
+  if (totalText.length === 0) return false;
+  const linkTexts = [...rawBody.matchAll(/<a\b[^>]*>([\s\S]*?)<\/a\s*>/giu)].map((m) =>
+    textOf(m[1] ?? ""),
+  );
+  if (linkTexts.length < 4) return false;
+  const linkChars = linkTexts.reduce((sum, item) => sum + item.length, 0);
+  const ratio = linkChars / Math.max(1, totalText.length);
+  if (ratio >= 0.72) return true;
+  if (TOC_ONLY_TITLE.test(tocTitle.trim()) && ratio >= 0.45) return true;
+  return false;
+}
+
 /** 07 §4 R2 — the archive is streamed, never inflated as one whole buffer. */
 const READ_SLICE_BYTES = 64 * 1024;
 /** Mirrors `uploads/validation.ts` ZIP_MAX_ENTRIES without importing that layer. */
@@ -486,9 +746,7 @@ function concatChunks(chunks: readonly Uint8Array[], byteLength: number): Uint8A
 
 /**
  * Streams the archive through fflate's `Unzip` decoder in 64 KiB slices and
- * resolves with every finished entry. `Unzip` has no end callback in fflate
- * 0.8.3, so the equivalent of `onend` is the final `push(..., true)` returning
- * after every entry delivered its terminal `ondata(final = true)` callback.
+ * resolves with every finished entry.
  */
 async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
   if (!hasZipSignature(bytes)) throw new Error(NOT_A_ZIP_MESSAGE);
@@ -586,36 +844,88 @@ export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
     /<(?:[a-zA-Z_][\w.-]*:)?spine\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?spine\s*>/iu.exec(
       opf,
     )?.[1] ?? "";
-  const order = [...spine.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?itemref\b[^>]*>/giu)]
-    .map((match) => attrValue(match[0], "idref"))
-    .filter((id): id is string => typeof id === "string" && id.length > 0);
-  if (order.length === 0) throw new Error("EPUB spine is empty");
+  const spineRefs = [...spine.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?itemref\b[^>]*>/giu)]
+    .map((match) => ({
+      idref: attrValue(match[0], "idref") ?? "",
+      linear: (attrValue(match[0], "linear") ?? "yes").toLowerCase(),
+    }))
+    .filter((entry) => entry.idref.length > 0);
+  if (spineRefs.length === 0) throw new Error("EPUB spine is empty");
 
-  // 07 §4 R2 — a single XHTML may contain several TOC chapters; split on the
-  // published anchors instead of collapsing the whole file into one chapter.
-  const toc = tocByPath({ opf, manifest, entries });
+  const linearRefs = spineRefs.filter((entry) => entry.linear !== "no");
+  const activeRefs = linearRefs.length > 0 ? linearRefs : spineRefs;
 
-  const chapters: EpubChapter[] = [];
-  for (const idref of order) {
+  const { map: toc, navKeys } = tocByPath({ opf, manifest, entries });
+
+  // Pre-scan `<title>` frequency across spine documents so repeated Calibre book-title
+  // `<title>` tags are not mistakenly stamped onto every untitled chapter.
+  const docTitleCounts = new Map<string, number>();
+  const rawDocs: Array<{
+    key: string;
+    href: string;
+    raw: string;
+    body: string;
+    docTitle: string;
+    tocEntries: TocEntry[];
+  }> = [];
+
+  for (const { idref } of activeRefs) {
     const item = manifest.get(idref);
     if (!item || !/xhtml|html/iu.test(item.mediaType)) continue;
     const chapterEntry = findEntry(entries, item.href);
     if (!chapterEntry) continue;
+    // Skip the EPUB 3 navigation TOC document itself when other spine documents exist.
+    if (activeRefs.length > 1 && navKeys.has(chapterEntry.key.toLowerCase())) continue;
     const raw = new TextDecoder("utf-8").decode(chapterEntry.bytes);
-    const body = /<body\b[^>]*>([\s\S]*?)<\/body>/iu.exec(raw)?.[1] ?? raw;
-    const tocEntries = toc.get(chapterEntry.key) ?? toc.get(item.href) ?? [];
-    const segments = splitAtFragments(body, tocEntries);
+    const body = /<body\b[^>]*>([\s\S]*?)<\/body\s*>/iu.exec(raw)?.[1] ?? raw;
+    const docTitle = textOf(/<title\b[^>]*>([\s\S]*?)<\/title\s*>/iu.exec(raw)?.[1] ?? "");
+    if (docTitle) docTitleCounts.set(docTitle, (docTitleCounts.get(docTitle) ?? 0) + 1);
+    const tocEntries =
+      toc.get(chapterEntry.key.toLowerCase()) ?? toc.get(item.href.toLowerCase()) ?? [];
+    if (activeRefs.length > 1 && isTocLinkPage(body, tocEntries[0]?.title ?? docTitle)) {
+      continue;
+    }
+    rawDocs.push({
+      key: chapterEntry.key,
+      href: item.href,
+      raw,
+      body,
+      docTitle,
+      tocEntries,
+    });
+  }
+
+  const chapters: EpubChapter[] = [];
+  for (const doc of rawDocs) {
+    const segments = splitAtFragments(doc.body, doc.tocEntries);
+    const usableDocTitle =
+      doc.docTitle &&
+      !GENERIC_TITLES.test(doc.docTitle) &&
+      (docTitleCounts.get(doc.docTitle) ?? 0) <= 2
+        ? doc.docTitle
+        : "";
     for (const segment of segments) {
-      const titleMatch =
-        /<h[12]\b[^>]*>([\s\S]*?)<\/h[12]>/iu.exec(segment.html) ??
-        /<title\b[^>]*>([\s\S]*?)<\/title>/iu.exec(raw);
-      const title = segment.title || textOf(titleMatch?.[1] ?? "") || `第${chapters.length + 1}章`;
       const html = sanitizeEpubHtml(segment.html);
+      const images = collectImages({ html, itemHref: doc.key, manifest, entries });
+      // Drop pure whitespace/empty chapters that carry neither text nor illustrations.
+      if (textOf(html).length === 0 && images.length === 0) continue;
+
+      const headingMatch = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/iu.exec(segment.html);
+      const headingText = textOf(headingMatch?.[1] ?? "");
+      const cleanTocTitle = segment.title && !GENERIC_TITLES.test(segment.title) ? segment.title : "";
+      const title =
+        cleanTocTitle ||
+        headingText ||
+        usableDocTitle ||
+        (images.length > 0 && textOf(html).length === 0 && chapters.length === 0
+          ? "封面"
+          : `第${chapters.length + 1}章`);
+
       chapters.push({
         index: chapters.length + 1,
-        title,
+        title: title.slice(0, 120),
         html,
-        images: collectImages({ html, itemHref: chapterEntry.key, manifest, entries }),
+        images,
       });
     }
   }

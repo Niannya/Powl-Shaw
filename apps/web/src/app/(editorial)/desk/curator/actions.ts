@@ -182,6 +182,17 @@ async function revalidateBestEffort(tags: readonly string[]): Promise<void> {
     for (const tag of tags) {
       nextCache.revalidateTag(tag, { expire: 0 });
     }
+    for (const path of [
+      "/powlshaw/current",
+      "/events/current",
+      "/powlshaw",
+      "/events",
+      "/reviews",
+      "/desk/editor",
+      "/desk/curator",
+    ]) {
+      nextCache.revalidatePath(path);
+    }
   } catch {
     // Ignore outside request cache context.
   }

@@ -62,17 +62,39 @@ export function activeEditions(
 }
 export async function currentNamedRound(
   client: LibsqlClient,
-  row: Pick<EventRow, "category" | "edition_number" | "status" | "round_code">,
+  row: Pick<EventRow, "category" | "edition_number" | "status" | "round_code"> & {
+    readonly id?: string;
+    readonly parent_event_id?: string | null;
+  },
 ) {
-  if (row.category !== "powlshaw_main" || !row.round_code || row.edition_number === null)
-    return false;
-  if (row.status !== "archived") return true;
-  const peer = await client.execute({
-    sql: "SELECT 1 FROM events WHERE category='powlshaw_main' AND edition_number=? AND status<>'archived' AND taken_down_at IS NULL LIMIT 1",
-    args: [row.edition_number],
-  });
-  return peer.rows.length > 0;
+  if (!row.round_code) return false;
+  if (row.category === "powlshaw_main" && row.edition_number !== null) {
+    if (row.status !== "archived") return true;
+    const peer = await client.execute({
+      sql: "SELECT 1 FROM events WHERE category='powlshaw_main' AND edition_number=? AND status<>'archived' AND taken_down_at IS NULL LIMIT 1",
+      args: [row.edition_number],
+    });
+    return peer.rows.length > 0;
+  }
+  if (row.category === "special_event" && row.id) {
+    const rootId = row.parent_event_id ?? row.id;
+    const series = await client.execute({
+      sql: "SELECT status FROM events WHERE (id = ? OR parent_event_id = ?) AND taken_down_at IS NULL",
+      args: [rootId, rootId],
+    });
+    if (series.rows.length <= 1) return row.status !== "archived";
+    return series.rows.some((r) => String(r["status"]) !== "archived");
+  }
+  return false;
 }
+
+function formatRoundDisplayTitle(title: string, roundCode: string | null): string {
+  if (!roundCode) return title;
+  const trimmed = roundCode.trim();
+  if (!trimmed || title.includes(trimmed)) return title;
+  return `${title}·${trimmed}`;
+}
+
 export async function getEventDto(
   client: LibsqlClient,
   slug: string,
@@ -80,7 +102,7 @@ export async function getEventDto(
   const row = await loadEventRowBySlug(client, slug);
   if (!row) return null;
   return (await currentNamedRound(client, row))
-    ? { ...toEventDto(row), editionActive: true, title: row.title + "·" + row.round_code }
+    ? { ...toEventDto(row), editionActive: true, title: formatRoundDisplayTitle(row.title, row.round_code) }
     : toEventDto(row);
 }
 
@@ -235,17 +257,38 @@ export function selectEditionEntry<T extends EditionSelectorRow>(
 
 export async function loadEditionEventIds(
   client: LibsqlClient,
-  event: Pick<EventRow, "id" | "slug" | "category" | "status" | "edition_number">,
+  event: Pick<EventRow, "id" | "slug" | "category" | "status" | "edition_number"> & {
+    readonly parent_event_id?: string | null;
+  },
 ): Promise<string[]> {
   // A friendship page is a standalone legacy surface: old bookmarks and links
   // keep their own event. A main round (or a child round) still aggregates the
   // whole closed volume, friendship included.
   if (isFriendshipEvent(event)) return [event.id];
+
+  // Multi-round special event series (e.g. PawlkMon Go rounds linked by `parent_event_id`):
+  // once every round in the series is archived, merge all rounds into one archived volume.
+  if (event.category === "special_event") {
+    if (event.status !== "archived") return [event.id];
+    const rootId = event.parent_event_id ?? event.id;
+    const series = await client.execute({
+      sql: `SELECT id, status FROM events
+             WHERE (id = ? OR parent_event_id = ?)
+               AND category = 'special_event'
+               AND taken_down_at IS NULL
+             ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, sort_order ASC, created_at ASC, id ASC`,
+      args: [rootId, rootId, rootId],
+    });
+    if (series.rows.length <= 1) return [event.id];
+    if (series.rows.some((row) => String(row["status"]) !== "archived")) return [event.id];
+    return series.rows.map((row) => String(row["id"]));
+  }
+
   if (!isEditionCompanionEvent(event)) return [event.id];
   const result = await client.execute({
     sql: `SELECT id, slug, category, status, edition_number,round_code
             FROM events WHERE edition_number = ? AND taken_down_at IS NULL
-           ORDER BY id ASC`,
+           ORDER BY sort_order ASC, id ASC`,
     args: [event.edition_number],
   });
   if (
@@ -345,12 +388,13 @@ export async function getEventVolumeView(
 
   const submissions = await client.execute({
     sql: `WITH dedup AS (
-            SELECT w.*, es.advancement_status, es.selected_keywords_json, es.event_id AS source_event_id,
-                   src.sort_order AS round_order, et.sort_order AS track_order,
+            SELECT w.*, es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
+                   src.sort_order AS round_order, src.created_at AS round_created_at,
+                   et.sort_order AS track_order,
                    et.slug AS track_slug, et.name AS track_name,
                    et.track_variant AS track_variant,
                    ROW_NUMBER() OVER (
-                     PARTITION BY w.id,et.slug
+                     PARTITION BY COALESCE(src.round_code, ''), w.id, et.slug
                      ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
                    ) AS dedup_rank
               FROM event_submissions es
@@ -363,7 +407,7 @@ export async function getEventVolumeView(
           )
           SELECT * FROM dedup
            WHERE dedup_rank = 1
-           ORDER BY round_order ASC,track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
+           ORDER BY round_order ASC, round_created_at ASC, track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
     args: [...eventIds, options.trackSlug ?? null, options.trackSlug ?? null],
   });
   const workIds = submissions.rows.map((row) => String(row["id"]));
@@ -412,8 +456,9 @@ export async function getEventVolumeView(
           );
     if (bylines === null) continue;
     const round =
-      eventIds.length > 1 && sourceEvent.category === "powlshaw_main"
-        ? sourceEvent.round_code
+      eventIds.length > 1
+        ? sourceEvent.round_code?.trim() ||
+          (eventRow.category === "special_event" ? sourceEvent.title : null)
         : null;
     const key = round ? trackSlug + ":" + round : trackSlug;
     let bucket = sectionsByKey.get(key);
@@ -430,12 +475,27 @@ export async function getEventVolumeView(
       };
       sectionsByKey.set(key, bucket);
     }
+    const rawAdvancement = String(row["advancement_status"] ?? "none");
+    const advancementStatus =
+      rawAdvancement === "passed" ||
+      rawAdvancement === "finalist" ||
+      rawAdvancement === "loss_once" ||
+      rawAdvancement === "eliminated"
+        ? rawAdvancement
+        : "none";
+    const manualResultLabel =
+      typeof row["manual_result_label"] === "string" && row["manual_result_label"].trim().length > 0
+        ? row["manual_result_label"].trim()
+        : null;
     const entry = toWorkIndexListEntryDto({
       indexLabel: String(bucket.entries.length + 1),
       work,
       bylines,
       trackVariant: row["track_variant"] as TrackVariant,
       trackName: String(row["track_name"]),
+      advancementStatus,
+      manualResultLabel,
+      isFinalist: advancementStatus === "finalist",
       publishedDateLabel:
         rowBlind || work.initial_published_at === null
           ? null
@@ -490,7 +550,7 @@ export async function getEventVolumeView(
   );
   return {
     event: currentRound
-      ? { ...toEventDto(eventRow), title: eventRow.title + "·" + eventRow.round_code }
+      ? { ...toEventDto(eventRow), title: formatRoundDisplayTitle(eventRow.title, eventRow.round_code) }
       : toEventDto(eventRow),
     wheelItems: await getCycleWheelItems(client),
     keywords: [...keywords],

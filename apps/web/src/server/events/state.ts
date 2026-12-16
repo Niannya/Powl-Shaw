@@ -409,15 +409,43 @@ async function conflictingEdition(tx: Executor, edition: number) {
 
 // Give each round independent submission, review and roster keys. Copy the initial
 // track layout only. No manuscripts, votes, assignments or deadlines move with it.
-async function appendRounds(tx: Executor, id: string, names: string[], now: Date) {
+async function appendRounds(
+  tx: Executor,
+  id: string,
+  names: string[],
+  now: Date,
+  isMain: boolean,
+  seriesRootId: string | null,
+) {
   if (!names.length) return;
+  if (isMain) {
+    await tx.execute({
+      sql: "INSERT INTO events(id,slug,title,category,edition_number,round_code,status,intake_open,review_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,sort_order,created_at) SELECT lower(hex(randomblob(16))), 'round-' || lower(hex(randomblob(12))), e.title,e.category,e.edition_number,j.value,'prep',0,0,e.require_submission_audit,e.enable_pass_ticket,e.capabilities_config_json,(SELECT COALESCE(MAX(sort_order), 0) FROM events WHERE category=e.category AND edition_number=e.edition_number)+1+j.key,? FROM events e CROSS JOIN json_each(?) j WHERE e.id=?",
+      args: [now.toISOString(), JSON.stringify(names), id],
+    });
+    await tx.execute({
+      sql: "INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order) SELECT lower(hex(randomblob(16))),r.id,t.slug,t.name,t.track_variant,t.is_out_of_comp_bucket,t.is_tea_room,t.sort_order FROM event_tracks t JOIN events src ON src.id=t.event_id JOIN events r ON r.category=src.category AND r.edition_number=src.edition_number WHERE src.id=? AND r.round_code IN(SELECT value FROM json_each(?))",
+      args: [id, JSON.stringify(names)],
+    });
+    return;
+  }
+  const rootId = seriesRootId ?? id;
   await tx.execute({
-    sql: "INSERT INTO events(id,slug,title,category,edition_number,round_code,status,intake_open,review_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,sort_order,created_at) SELECT lower(hex(randomblob(16))), 'round-' || lower(hex(randomblob(12))), e.title,e.category,e.edition_number,j.value,'prep',0,0,e.require_submission_audit,e.enable_pass_ticket,e.capabilities_config_json,(SELECT MAX(sort_order) FROM events WHERE category=e.category AND edition_number=e.edition_number)+1+j.key,? FROM events e CROSS JOIN json_each(?) j WHERE e.id=?",
-    args: [now.toISOString(), JSON.stringify(names), id],
+    sql: `INSERT INTO events(id,parent_event_id,slug,title,category,edition_number,round_code,status,intake_open,review_open,require_submission_audit,enable_pass_ticket,capabilities_config_json,emblem_asset_key,cover_numeral,sort_order,created_at)
+          SELECT lower(hex(randomblob(16))), ?, 'round-' || lower(hex(randomblob(12))), e.title, e.category, e.edition_number, j.value, 'prep', 0, 0, e.require_submission_audit, e.enable_pass_ticket, e.capabilities_config_json, e.emblem_asset_key, e.cover_numeral,
+                 (SELECT COALESCE(MAX(sort_order), 0) FROM events WHERE id = ? OR parent_event_id = ?) + 1 + j.key, ?
+            FROM events e CROSS JOIN json_each(?) j WHERE e.id = ?`,
+    args: [rootId, rootId, rootId, now.toISOString(), JSON.stringify(names), id],
   });
   await tx.execute({
-    sql: "INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order) SELECT lower(hex(randomblob(16))),r.id,t.slug,t.name,t.track_variant,t.is_out_of_comp_bucket,t.is_tea_room,t.sort_order FROM event_tracks t JOIN events src ON src.id=t.event_id JOIN events r ON r.category=src.category AND r.edition_number=src.edition_number WHERE src.id=? AND r.round_code IN(SELECT value FROM json_each(?))",
-    args: [id, JSON.stringify(names)],
+    sql: `INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order)
+          SELECT lower(hex(randomblob(16))), r.id, t.slug, t.name, t.track_variant, t.is_out_of_comp_bucket, t.is_tea_room, t.sort_order
+            FROM event_tracks t
+            JOIN events r ON r.parent_event_id = ?
+           WHERE t.event_id = ?
+             AND r.round_code IN (SELECT value FROM json_each(?))
+             AND NOT EXISTS (SELECT 1 FROM event_tracks existing WHERE existing.event_id = r.id AND existing.slug = t.slug)`,
+    args: [rootId, id, JSON.stringify(names)],
   });
 }
 
@@ -475,8 +503,22 @@ async function saveEvent(
       (event.category !== input.category || (main && event.edition_number !== input.editionNumber))
     )
       return eventWriteFailure("invalid_round", 400);
-    if (additional.length && (!main || !round || input.editionNumber === null))
+    if (additional.length && main && (!round || input.editionNumber === null))
       return eventWriteFailure("invalid_round", 400);
+    if (additional.length && !main && !round) return eventWriteFailure("invalid_round", 400);
+    if (!main && (additional.length > 0 || parentId !== null)) {
+      const seriesRootId = parentId ?? id;
+      const peers = (
+        await tx.execute({
+          sql: "SELECT round_code FROM events WHERE (id = ? OR parent_event_id = ?) AND id <> ? AND taken_down_at IS NULL",
+          args: [seriesRootId, seriesRootId, event?.id ?? ""],
+        })
+      ).rows;
+      const names = [...peers.map((row) => row["round_code"]), round, ...additional].filter(
+        Boolean,
+      );
+      if (new Set(names).size !== names.length) return eventWriteFailure("duplicate_round", 409);
+    }
     if (main && input.editionNumber !== null) {
       if (!round && (!event || event.round_code)) return eventWriteFailure("invalid_round", 400);
       const peers = (
@@ -554,8 +596,18 @@ async function saveEvent(
         args: [input.title.trim(), input.editionNumber, id],
       });
     }
-    await appendRounds(tx, id, additional, now);
+    await appendRounds(tx, id, additional, now, main, parentId);
     const merge = await mergeEventTags(tx, input.slug, id, now, event?.slug);
+    if (parentId) {
+      const parentSlugRes = await tx.execute({
+        sql: "SELECT slug FROM events WHERE id = ? LIMIT 1",
+        args: [parentId],
+      });
+      const parentSlug = parentSlugRes.rows[0]?.["slug"];
+      if (typeof parentSlug === "string" && parentSlug.length > 0) {
+        await mergePendingTagsInTransaction(tx, [cacheTag.event(parentSlug)], now);
+      }
+    }
     return {
       ok: true as const,
       eventId: id,

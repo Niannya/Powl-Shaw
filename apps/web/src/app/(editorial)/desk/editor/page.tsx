@@ -17,8 +17,19 @@ export default async function NewWorkEditorPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<Record<string, string | string[] | undefined>> }>) {
   const sp = await searchParams;
-  const actor = await requireDeskActor("/desk/editor");
+  const rawEvent = sp["event"];
+  const initialEventSlug = typeof rawEvent === "string" && rawEvent.trim() ? rawEvent.trim() : null;
+  const nextPath = initialEventSlug
+    ? `/desk/editor?event=${encodeURIComponent(initialEventSlug)}`
+    : "/desk/editor";
+  const actor = await requireDeskActor(nextPath);
   const initialData = await loadStudioInitialData(actor, null);
   if (!initialData) return null;
-  return <WorkStudioEditor initialData={initialData} initialBylineFocus={sp["byline"] === "1"} />;
+  return (
+    <WorkStudioEditor
+      initialData={initialData}
+      initialBylineFocus={sp["byline"] === "1"}
+      initialEventSlug={initialEventSlug}
+    />
+  );
 }

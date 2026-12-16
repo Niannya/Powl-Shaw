@@ -79,13 +79,22 @@ function visibleStage(status: EventStatus): Stage {
 }
 
 function eventTitle(row: CuratorEventRecord) {
-  return row.category === "powlshaw_main" && row.roundCode
-    ? row.title + "·" + row.roundCode
-    : row.title;
+  if (!row.roundCode) return row.title;
+  return row.title.includes(row.roundCode) ? row.title : row.title + "·" + row.roundCode;
 }
 
-function inCurrentPeriod(row: CuratorEventRecord) {
-  return row.category === "powlshaw_main" ? row.editionActive : row.status !== "archived";
+function inCurrentPeriod(row: CuratorEventRecord, allEvents?: readonly CuratorEventRecord[]) {
+  if (row.category === "powlshaw_main") return row.editionActive;
+  if (row.status !== "archived") return true;
+  if (!allEvents) return false;
+  const rootSlug = row.parentEventSlug ?? row.slug;
+  return allEvents.some(
+    (other) =>
+      !other.takenDownAt &&
+      other.category === "special_event" &&
+      other.status !== "archived" &&
+      (other.slug === rootSlug || other.parentEventSlug === rootSlug),
+  );
 }
 
 function eventHref(row: CuratorEventRecord, current: boolean) {
@@ -111,13 +120,19 @@ function groupEvents(events: readonly CuratorEventRecord[]) {
     const key =
       row.category === "powlshaw_main" && row.editionNumber !== null
         ? "edition-" + row.editionNumber
-        : "event-" + row.id;
+        : row.category === "special_event"
+          ? "special-" + (row.parentEventSlug ?? row.slug)
+          : "event-" + row.id;
     const group = groups.get(key) ?? [];
     group.push(row);
     groups.set(key, group);
   }
   return Array.from(groups.values()).flatMap((group) =>
-    group.sort((a, b) => a.sortOrder - b.sortOrder),
+    group.sort(
+      (a, b) =>
+        Number(a.parentEventSlug !== null) - Number(b.parentEventSlug !== null) ||
+        a.sortOrder - b.sortOrder,
+    ),
   );
 }
 
@@ -136,7 +151,12 @@ function draft(row?: CuratorEventRecord, clone = false) {
     slug: clone ? "" : (row?.slug ?? ""),
     category: row?.category ?? ("powlshaw_main" as EventCategory),
     edition: clone ? "" : (row?.editionNumber?.toString() ?? ""),
-    round: !row || clone ? (c.initialRound as string) : (row.roundCode ?? ""),
+    round:
+      !row || clone
+        ? (row?.category ?? "powlshaw_main") === "powlshaw_main"
+          ? (c.initialRound as string)
+          : ""
+        : (row.roundCode ?? ""),
     additionalRounds: [] as string[],
     cover: clone ? "" : (row?.coverNumeral ?? ""),
     parent: clone ? "" : (row?.parentEventSlug ?? ""),
@@ -272,7 +292,8 @@ export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorCons
       return false;
     if (filter === "deleted") return !!event.takenDownAt;
     return (
-      !event.takenDownAt && (filter === "all" || (filter === "live") === inCurrentPeriod(event))
+      !event.takenDownAt &&
+      (filter === "all" || (filter === "live") === inCurrentPeriod(event, dashboard.events))
     );
   });
   return (
@@ -359,7 +380,10 @@ function EventEditor({
   );
   const [form, setForm] = useState(() => {
     const initial = draft(event);
-    if (!event && activeEdition) initial.category = "special_event";
+    if (!event && activeEdition) {
+      initial.category = "special_event";
+      initial.round = "";
+    }
     return initial;
   });
   const main = form.category === "powlshaw_main";
@@ -373,9 +397,32 @@ function EventEditor({
               !row.takenDownAt,
           )
           .sort((a, b) => a.sortOrder - b.sortOrder)
-      : [];
+      : event && !main
+        ? (() => {
+            const rootSlug = event.parentEventSlug ?? event.slug;
+            return dashboard.events
+              .filter(
+                (row) =>
+                  row.category === "special_event" &&
+                  !row.takenDownAt &&
+                  (row.slug === rootSlug || row.parentEventSlug === rootSlug),
+              )
+              .sort(
+                (a, b) =>
+                  Number(a.parentEventSlug !== null) - Number(b.parentEventSlug !== null) ||
+                  a.sortOrder - b.sortOrder,
+              );
+          })()
+        : [];
   const otherActive = siblings.some((row) => row.id !== event?.id && row.status !== "archived");
-  const hasAdditional = main && form.additionalRounds.length > 0;
+  const hasAdditional = form.additionalRounds.length > 0;
+  const parentCandidates = dashboard.events.filter(
+    (row) =>
+      !row.takenDownAt &&
+      row.category === "special_event" &&
+      row.parentEventSlug === null &&
+      row.id !== event?.id,
+  );
   const categories = new Set<string>(Object.values(c.variants));
   for (const row of dashboard.events)
     for (const track of row.tracks) categories.add(categoryLabel(track.trackVariant));
@@ -486,19 +533,17 @@ function EventEditor({
   }
   function save(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (main) {
-      const duplicate = nameErrors.findIndex(Boolean);
-      if (existingEdition || duplicate >= 0) {
-        const target = e.currentTarget.elements.namedItem(
-          existingEdition ? "edition" : "round-" + duplicate,
-        );
-        if (target instanceof HTMLInputElement) target.focus();
-        return;
-      }
-      if (!event && activeEdition && (stage !== "archived" || hasAdditional)) {
-        setFeedback({ variant: "error", message: c.newMainConflict });
-        return;
-      }
+    const duplicate = nameErrors.findIndex(Boolean);
+    if ((main && existingEdition) || duplicate >= 0) {
+      const target = e.currentTarget.elements.namedItem(
+        main && existingEdition ? "edition" : "round-" + duplicate,
+      );
+      if (target instanceof HTMLInputElement) target.focus();
+      return;
+    }
+    if (main && !event && activeEdition && (stage !== "archived" || hasAdditional)) {
+      setFeedback({ variant: "error", message: c.newMainConflict });
+      return;
     }
     void run(
       () =>
@@ -512,10 +557,10 @@ function EventEditor({
           acceptingSubmissions: intake,
           reviewOpen,
           editionNumber: main ? Number(form.edition) : (event?.editionNumber ?? null),
-          roundCode: main ? form.round.trim() || null : (event?.roundCode ?? null),
+          roundCode: form.round.trim() || null,
           ...(hasAdditional ? { additionalRounds: rounds.slice(1) } : {}),
           coverNumeral: main ? (event?.coverNumeral ?? null) : form.cover.trim(),
-          parentEventSlug: form.parent || null,
+          parentEventSlug: main ? null : form.parent || null,
           emblemAssetKey: form.emblem,
           writingDeadlineAt: utc(form.writing),
           reviewDeadlineAt: utc(form.review),
@@ -613,7 +658,15 @@ function EventEditor({
               disabled={locked}
               value={form.category}
               onChange={(e) => {
-                fields({ category: e.target.value as EventCategory });
+                const nextCat = e.target.value as EventCategory;
+                fields({
+                  category: nextCat,
+                  ...(nextCat === "special_event" && form.round === c.initialRound
+                    ? { round: "" }
+                    : nextCat === "powlshaw_main" && !form.round
+                      ? { round: c.initialRound }
+                      : {}),
+                });
                 setFeedback(null);
               }}
             >
@@ -796,59 +849,76 @@ function EventEditor({
                 {event && main && form.title !== event.title ? (
                   <StatusNotice variant="info">{c.editionHint}</StatusNotice>
                 ) : null}
-                {main ? (
-                  <div className="mt-6 space-y-3 border-y border-[var(--border-hair)] py-4">
-                    <HairlineInput
-                      label={event ? c.round : c.firstRound}
-                      required={!event || !!event.roundCode || hasAdditional}
-                      name="round-0"
-                      maxLength={32}
-                      value={form.round}
-                      error={nameErrors[0] ?? null}
-                      onChange={(e) => fields({ round: e.target.value })}
-                    />
-                    <p className="m-0 text-[13px] font-medium">
-                      {event ? c.appendHint : c.roundHint}
-                    </p>
-                    {form.additionalRounds.map((name, i) => (
-                      <div
-                        key={i}
-                        className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]"
+                <div className="mt-6 space-y-3 border-y border-[var(--border-hair)] py-4">
+                  {!main ? (
+                    <div className="space-y-1.5">
+                      <HairlineSelect
+                        label={c.seriesParentLabel}
+                        value={form.parent}
+                        onChange={(e) => fields({ parent: e.target.value })}
                       >
-                        <HairlineInput
-                          label={c.additionalRound + " " + (i + 1)}
-                          name={"round-" + (i + 1)}
-                          maxLength={32}
-                          required
-                          autoComplete="off"
-                          value={name}
-                          error={nameErrors[i + 1] ?? null}
-                          onChange={(e) =>
-                            fields({
-                              additionalRounds: form.additionalRounds.map((value, index) =>
-                                index === i ? e.target.value : value,
-                              ),
-                            })
-                          }
-                        />
-                        <Order
-                          index={i}
-                          count={form.additionalRounds.length}
-                          onChange={(dir) =>
-                            fields({ additionalRounds: move(form.additionalRounds, i, dir) })
-                          }
-                        />
-                      </div>
-                    ))}
-                    <PaperButton
-                      type="button"
-                      variant="secondary"
-                      onClick={() => fields({ additionalRounds: [...form.additionalRounds, ""] })}
+                        <option value="">{c.seriesParentNone}</option>
+                        {parentCandidates.map((candidate) => (
+                          <option key={candidate.id} value={candidate.slug}>
+                            {eventTitle(candidate)} ({candidate.slug})
+                          </option>
+                        ))}
+                      </HairlineSelect>
+                      <p className="m-0 text-[12px] font-medium text-[var(--ink-muted)]">
+                        {c.seriesParentHint}
+                      </p>
+                    </div>
+                  ) : null}
+                  <HairlineInput
+                    label={main ? (event ? c.round : c.firstRound) : c.specialRoundLabel}
+                    required={main ? !event || !!event.roundCode || hasAdditional : hasAdditional}
+                    name="round-0"
+                    maxLength={32}
+                    value={form.round}
+                    error={nameErrors[0] ?? null}
+                    onChange={(e) => fields({ round: e.target.value })}
+                  />
+                  <p className="m-0 text-[13px] font-medium">
+                    {main ? (event ? c.appendHint : c.roundHint) : c.specialRoundHint}
+                  </p>
+                  {form.additionalRounds.map((name, i) => (
+                    <div
+                      key={i}
+                      className="grid items-end gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,1fr)_auto]"
                     >
-                      {c.addRound}
-                    </PaperButton>
-                  </div>
-                ) : null}
+                      <HairlineInput
+                        label={c.additionalRound + " " + (i + 1)}
+                        name={"round-" + (i + 1)}
+                        maxLength={32}
+                        required
+                        autoComplete="off"
+                        value={name}
+                        error={nameErrors[i + 1] ?? null}
+                        onChange={(e) =>
+                          fields({
+                            additionalRounds: form.additionalRounds.map((value, index) =>
+                              index === i ? e.target.value : value,
+                            ),
+                          })
+                        }
+                      />
+                      <Order
+                        index={i}
+                        count={form.additionalRounds.length}
+                        onChange={(dir) =>
+                          fields({ additionalRounds: move(form.additionalRounds, i, dir) })
+                        }
+                      />
+                    </div>
+                  ))}
+                  <PaperButton
+                    type="button"
+                    variant="secondary"
+                    onClick={() => fields({ additionalRounds: [...form.additionalRounds, ""] })}
+                  >
+                    {c.addRound}
+                  </PaperButton>
+                </div>
                 {event && form.slug !== event.slug ? (
                   <StatusNotice variant="info">{c.slugWarning}</StatusNotice>
                 ) : null}

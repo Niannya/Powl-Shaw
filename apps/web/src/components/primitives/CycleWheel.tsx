@@ -211,6 +211,7 @@ export function CycleWheel({
     return { offset, itemIndex, item: items[itemIndex]! };
   });
 
+  const hasLeadingSlots = slots.some((slot) => slot.offset < 0);
   const canAttachViewTransition =
     !isCurrent && isDesktop === true && !reducedMotion && Boolean(focusViewTransitionName);
 
@@ -228,9 +229,14 @@ export function CycleWheel({
       aria-label={ariaLabel}
       data-component="cycle-wheel"
       data-mode={mode}
+      data-compact-top={hasLeadingSlots ? undefined : "true"}
       className={`sticky top-[calc(var(--shell-total-h)+2rem)] hidden min-w-0 flex-col items-start select-none lg:flex ${className}`.trim()}
     >
-      <ol ref={listRef} onKeyDown={handleKeyDown} className={styles.slots}>
+      <ol
+        ref={listRef}
+        onKeyDown={handleKeyDown}
+        className={hasLeadingSlots ? styles.slots : styles.slotsCompact}
+      >
         {slots.map((slot, slotIdx) => {
           const prevSlot = slotIdx > 0 ? (slots[slotIdx - 1] ?? null) : null;
           // On a short wheel the first name can occupy the top slot.
@@ -292,7 +298,7 @@ export function CycleWheel({
           return (
             <li
               key={slot.offset}
-              style={{ gridRow: slot.offset + 3 }}
+              style={{ gridRow: hasLeadingSlots ? slot.offset + 3 : slotIdx + 1 }}
               className="relative flex min-w-0 flex-col items-start justify-center"
             >
               {showSeam ? (

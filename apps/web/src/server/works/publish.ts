@@ -32,6 +32,16 @@ import { deriveWorkSlug, isReservedWorkSlug, normalizeWorkSlug } from "./ids.ts"
 import { queueWorkWriteTagsInTransaction, type WorkWriteCacheEvent } from "./write-cache.ts";
 import { PendingTagsCapacityError, PendingTagsRegistrationError } from "../cache/pending-tags.ts";
 
+export interface PublishWorkChapterPayload {
+  readonly id?: string | undefined;
+  readonly slug?: string | undefined;
+  readonly title: string;
+  readonly contentHtml: string;
+  readonly contentDocJson: string | null;
+  readonly sidenotesJson?: string | undefined;
+  readonly visibility: "draft" | "published" | "members_only";
+}
+
 /** Post-`zod.parse` shape of `publishWorkInputSchema` (all defaults applied). */
 export interface PublishWorkPayload {
   readonly workId?: string | undefined;
@@ -41,6 +51,7 @@ export interface PublishWorkPayload {
   readonly subtitleHook: string;
   readonly motifTag: string;
   readonly structureMode: "single" | "multi_chapter";
+  readonly chapters?: readonly PublishWorkChapterPayload[] | undefined;
   readonly contentDocJson: string | null;
   readonly contentHtml: string;
   readonly rawCustomCss: string;
@@ -109,6 +120,18 @@ interface PublishCoreSuccess {
 
 type PublishCoreOutcome = PublishCoreSuccess | WorksWriteFailure;
 
+interface PreparedChapter {
+  readonly incomingId: string | null;
+  readonly requestedSlug: string | null;
+  readonly title: string;
+  readonly sortOrder: number;
+  readonly contentHtml: string;
+  readonly contentDocJson: string | null;
+  readonly sidenotesJson: string;
+  readonly wordCount: number;
+  readonly visibility: "draft" | "published" | "members_only";
+}
+
 interface PublishDatabaseInput {
   readonly actorId: string;
   readonly workId: string;
@@ -118,6 +141,8 @@ interface PublishDatabaseInput {
   readonly contentHtml: string;
   readonly compiledCss: string;
   readonly wordCount: number;
+  readonly tocJson: string;
+  readonly preparedChapters: readonly PreparedChapter[] | null;
   readonly cssWarnings: readonly CssSandboxWarningDto[];
   readonly now: Date | undefined;
 }
@@ -280,14 +305,27 @@ async function publishIntoDatabase(
       const effectiveSlugs = bylines.credits.map((c) => c.slug);
 
       if (input.payload.structureMode === "multi_chapter") {
-        if (current === null) return worksWriteFailure("chapters_required", 400);
-        const chapterResult = await tx.execute({
-          sql: `SELECT COUNT(*) AS count FROM work_chapters
-                 WHERE work_id = ? AND visibility = 'published'`,
-          args: [input.workId],
-        });
-        if (readNumber(chapterResult.rows[0]?.["count"]) === 0) {
-          return worksWriteFailure("chapters_required", 400);
+        if (input.preparedChapters !== null) {
+          if (input.payload.visibility !== "draft") {
+            const liveChapterCount = input.preparedChapters.filter((ch) =>
+              input.payload.visibility === "members_only"
+                ? ch.visibility === "published" || ch.visibility === "members_only"
+                : ch.visibility === "published",
+            ).length;
+            if (liveChapterCount === 0) {
+              return worksWriteFailure("chapters_required", 400);
+            }
+          }
+        } else if (input.payload.visibility !== "draft") {
+          if (current === null) return worksWriteFailure("chapters_required", 400);
+          const chapterResult = await tx.execute({
+            sql: `SELECT COUNT(*) AS count FROM work_chapters
+                   WHERE work_id = ? AND visibility IN ('published', 'members_only')`,
+            args: [input.workId],
+          });
+          if (readNumber(chapterResult.rows[0]?.["count"]) === 0) {
+            return worksWriteFailure("chapters_required", 400);
+          }
         }
       }
 
@@ -334,7 +372,7 @@ async function publishIntoDatabase(
                    visibility, allow_robots_index, needs_search_reindex, version,
                    initial_published_at, content_updated_at, created_at,
                    folio_listed, folio_status, draft_owner_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, '[]', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL,
                         ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
           args: [
             input.workId,
@@ -343,6 +381,7 @@ async function publishIntoDatabase(
             input.payload.subtitleHook,
             input.payload.motifTag,
             input.payload.structureMode,
+            input.tocJson,
             input.contentHtml,
             input.payload.contentDocJson,
             sidenotesJson,
@@ -366,7 +405,7 @@ async function publishIntoDatabase(
         const updated = await tx.execute({
           sql: `UPDATE works
                    SET slug = ?, title = ?, subtitle_hook = ?, motif_tag = ?,
-                       structure_mode = ?, content_html = ?, content_doc_json = ?,
+                       structure_mode = ?, toc_json = ?, content_html = ?, content_doc_json = ?,
                        sidenotes_json = ?, word_count = ?, layout_preset = ?,
                        typography_config_json = ?, raw_custom_css = ?, compiled_scoped_css = ?,
                        color_scheme_policy = ?, visibility = ?, allow_robots_index = ?,
@@ -379,6 +418,7 @@ async function publishIntoDatabase(
             input.payload.subtitleHook,
             input.payload.motifTag,
             input.payload.structureMode,
+            input.tocJson,
             input.contentHtml,
             input.payload.contentDocJson,
             sidenotesJson,
@@ -404,6 +444,150 @@ async function publishIntoDatabase(
           const fresh = await loadExistingWork(tx, input.workId);
           return worksWriteFailure("version_conflict", 409, fresh?.version ?? current.version);
         }
+      }
+
+      let persistedChapters:
+        | Array<{
+            readonly id: string;
+            readonly slug: string;
+            readonly title: string;
+            readonly sortOrder: number;
+            readonly visibility: "draft" | "published" | "members_only";
+          }>
+        | undefined;
+      if (input.payload.structureMode === "multi_chapter" && input.preparedChapters !== null) {
+        const existingChRows = await tx.execute({
+          sql: "SELECT id, slug FROM work_chapters WHERE work_id = ?",
+          args: [input.workId],
+        });
+        const existingById = new Map(
+          existingChRows.rows.map((r) => [readString(r["id"]), readString(r["slug"])]),
+        );
+        const usedSlugs = new Set<string>();
+        const keptIds: string[] = [];
+        persistedChapters = [];
+        const tocEntries: Array<{
+          id: string;
+          chapterSlug: string;
+          title: string;
+          level: number;
+          wordCount: number;
+        }> = [];
+
+        for (const ch of input.preparedChapters) {
+          const matchedSlug = ch.incomingId ? existingById.get(ch.incomingId) : undefined;
+          const chapterVis: "draft" | "published" | "members_only" =
+            finalVisibility === "draft"
+              ? ch.visibility
+              : finalVisibility === "members_only" && ch.visibility === "published"
+                ? "members_only"
+                : ch.visibility;
+          if (matchedSlug !== undefined && ch.incomingId) {
+            usedSlugs.add(matchedSlug);
+            keptIds.push(ch.incomingId);
+            await tx.execute({
+              sql: `UPDATE work_chapters
+                       SET title = ?, sort_order = ?, content_html = ?, content_doc_json = ?,
+                           sidenotes_json = ?, word_count = ?, version = version + 1,
+                           visibility = ?, updated_at = ?
+                     WHERE id = ? AND work_id = ?`,
+              args: [
+                ch.title,
+                ch.sortOrder,
+                ch.contentHtml,
+                ch.contentDocJson,
+                ch.sidenotesJson,
+                ch.wordCount,
+                chapterVis,
+                nowIso,
+                ch.incomingId,
+                input.workId,
+              ],
+            });
+            persistedChapters.push({
+              id: ch.incomingId,
+              slug: matchedSlug,
+              title: ch.title,
+              sortOrder: ch.sortOrder,
+              visibility: chapterVis,
+            });
+            if (chapterVis !== "draft") {
+              tocEntries.push({
+                id: `toc-${matchedSlug}`,
+                chapterSlug: matchedSlug,
+                title: ch.title,
+                level: 1,
+                wordCount: ch.wordCount,
+              });
+            }
+          } else {
+            const chapterId = randomUUID();
+            const baseSlug =
+              (ch.requestedSlug && /^[a-z0-9-]+$/u.test(ch.requestedSlug)
+                ? ch.requestedSlug
+                : `chapter-${ch.sortOrder + 1}`);
+            let finalSlug = baseSlug;
+            let suffix = 2;
+            while (
+              usedSlugs.has(finalSlug) ||
+              [...existingById.values()].includes(finalSlug)
+            ) {
+              finalSlug = `${baseSlug}-${suffix}`;
+              suffix += 1;
+            }
+            usedSlugs.add(finalSlug);
+            keptIds.push(chapterId);
+            await tx.execute({
+              sql: `INSERT INTO work_chapters
+                      (id, work_id, slug, title, sort_order, content_html, content_doc_json,
+                       sidenotes_json, word_count, version, visibility, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)`,
+              args: [
+                chapterId,
+                input.workId,
+                finalSlug,
+                ch.title,
+                ch.sortOrder,
+                ch.contentHtml,
+                ch.contentDocJson,
+                ch.sidenotesJson,
+                ch.wordCount,
+                chapterVis,
+                nowIso,
+                nowIso,
+              ],
+            });
+            persistedChapters.push({
+              id: chapterId,
+              slug: finalSlug,
+              title: ch.title,
+              sortOrder: ch.sortOrder,
+              visibility: chapterVis,
+            });
+            if (chapterVis !== "draft") {
+              tocEntries.push({
+                id: `toc-${finalSlug}`,
+                chapterSlug: finalSlug,
+                title: ch.title,
+                level: 1,
+                wordCount: ch.wordCount,
+              });
+            }
+          }
+        }
+
+        const removedIds = [...existingById.keys()].filter((id) => !keptIds.includes(id));
+        if (removedIds.length > 0 && actorIsOwner) {
+          const placeholders = removedIds.map(() => "?").join(", ");
+          await tx.execute({
+            sql: `DELETE FROM work_chapters WHERE work_id = ? AND id IN (${placeholders})`,
+            args: [input.workId, ...removedIds],
+          });
+        }
+        await tx.execute({
+          sql: "UPDATE works SET toc_json = ? WHERE id = ?",
+          args: [JSON.stringify(tocEntries), input.workId],
+        });
       }
 
       await applyBylines(tx, input.workId, existingCredits, bylines, nowIso);
@@ -481,6 +665,7 @@ async function publishIntoDatabase(
           assignedOutOfComp,
           cssWarnings: input.cssWarnings,
           historicalNameMatches: bylines.historicalNameMatches,
+          ...(persistedChapters !== undefined ? { chapters: persistedChapters } : {}),
         },
         cacheTags: pendingTags.requested,
       };
@@ -539,27 +724,62 @@ export async function publishWork(
   if (!slugDecision.ok) return slugDecision.failure;
 
   const workId = existing?.id ?? randomUUID();
-  const sanitized = sanitizeWorkDocument(
-    { html: payload.contentHtml, css: payload.rawCustomCss },
-    {
+  const buildSanitizedInput = (targetSlug: string): PublishDatabaseInput => {
+    const sanitized = sanitizeWorkDocument(
+      { html: payload.contentHtml, css: payload.rawCustomCss },
+      {
+        workId,
+        workSlug: targetSlug,
+        colorSchemePolicy: payload.colorSchemePolicy,
+      },
+    );
+    let preparedChapters: PreparedChapter[] | null = null;
+    let effectiveContentHtml = sanitized.html;
+    let effectiveWordCount = countWorkskinWords(sanitized.html);
+    if (payload.structureMode === "multi_chapter" && payload.chapters && payload.chapters.length > 0) {
+      preparedChapters = payload.chapters.map((ch, idx) => {
+        const chSanitized = sanitizeWorkDocument(
+          { html: ch.contentHtml, css: "" },
+          {
+            workId,
+            workSlug: targetSlug,
+            colorSchemePolicy: payload.colorSchemePolicy,
+          },
+        );
+        return {
+          incomingId: ch.id && !ch.id.startsWith("local-ch-") ? ch.id : null,
+          requestedSlug: ch.slug ?? null,
+          title: ch.title.trim() || `第 ${idx + 1} 章`,
+          sortOrder: idx,
+          contentHtml: chSanitized.html,
+          contentDocJson: ch.contentDocJson,
+          sidenotesJson: ch.sidenotesJson ?? "[]",
+          wordCount: countWorkskinWords(chSanitized.html),
+          visibility: ch.visibility,
+        };
+      });
+      const liveChapters = preparedChapters.filter((ch) => ch.visibility !== "draft");
+      const countedChapters = liveChapters.length > 0 ? liveChapters : preparedChapters;
+      effectiveWordCount = countedChapters.reduce((sum, ch) => sum + ch.wordCount, 0);
+      effectiveContentHtml = countedChapters[0]?.contentHtml ?? sanitized.html;
+    }
+    return {
+      actorId: params.actorId,
       workId,
-      workSlug: slugDecision.slug,
-      colorSchemePolicy: payload.colorSchemePolicy,
-    },
-  );
-  const wordCount = countWorkskinWords(sanitized.html);
-  let databaseInput: PublishDatabaseInput = {
-    actorId: params.actorId,
-    workId,
-    workSlug: slugDecision.slug,
-    existing,
-    payload,
-    contentHtml: sanitized.html,
-    compiledCss: sanitized.css,
-    wordCount,
-    cssWarnings: sanitized.warnings,
-    now: params.now,
+      workSlug: targetSlug,
+      existing,
+      payload,
+      contentHtml: effectiveContentHtml,
+      compiledCss: sanitized.css,
+      wordCount: effectiveWordCount,
+      tocJson: "[]",
+      preparedChapters,
+      cssWarnings: sanitized.warnings,
+      now: params.now,
+    };
   };
+
+  let databaseInput = buildSanitizedInput(slugDecision.slug);
 
   if (existing !== null) {
     const core = await publishIntoDatabase(client, databaseInput);
@@ -577,22 +797,7 @@ export async function publishWork(
       attempt === 0 ? slugDecision : await resolveTargetSlug(client, null, payload);
     if (!candidateDecision.ok) return candidateDecision.failure;
     if (attempt > 0) {
-      const retried = sanitizeWorkDocument(
-        { html: payload.contentHtml, css: payload.rawCustomCss },
-        {
-          workId,
-          workSlug: candidateDecision.slug,
-          colorSchemePolicy: payload.colorSchemePolicy,
-        },
-      );
-      databaseInput = {
-        ...databaseInput,
-        workSlug: candidateDecision.slug,
-        contentHtml: retried.html,
-        compiledCss: retried.css,
-        cssWarnings: retried.warnings,
-        wordCount: countWorkskinWords(retried.html),
-      };
+      databaseInput = buildSanitizedInput(candidateDecision.slug);
     }
     const core = await publishIntoDatabase(client, databaseInput);
     if (core.ok) {

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { cacheTag, type ReadingScheduleWeekDto } from "@powlshaw/contracts";
+import { epubWordCount, sanitizeEpubHtml } from "../../lib/server/epub-splitter.ts";
 
 import { canManageReading } from "../auth/management.ts";
 import {
@@ -282,5 +283,266 @@ async function changeVisibility(
       cacheTag.searchFacets(),
     ]);
     return { ok: true, bookSlug: String(book["slug"]) } as const;
+  });
+}
+
+export interface AdminReadingChapterItemDto {
+  readonly id: string;
+  readonly chapterIndex: number;
+  readonly title: string;
+  readonly wordCount: number;
+  readonly bubbleCount: number;
+  readonly previewText: string;
+}
+
+export type AdminReadingChapterOp =
+  | { readonly action: "rename"; readonly chapterId: string; readonly title: string }
+  | { readonly action: "delete"; readonly chapterId: string }
+  | { readonly action: "merge_prev"; readonly chapterId: string }
+  | { readonly action: "move"; readonly chapterId: string; readonly direction: "up" | "down" };
+
+export type ReadingChapterMutationResult =
+  | {
+      readonly ok: true;
+      readonly bookSlug: string;
+      readonly totalChapters: number;
+      readonly chapters: readonly AdminReadingChapterItemDto[];
+    }
+  | {
+      readonly ok: false;
+      readonly code: string;
+      readonly status: 400 | 401 | 403 | 404 | 409;
+    };
+
+function previewSnippet(html: string): string {
+  const plain = html
+    .replace(/<[^>]*>/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+  const chars = Array.from(plain);
+  return chars.length <= 140 ? plain : `${chars.slice(0, 138).join("")}……`;
+}
+
+export async function listAdminReadingChapters(
+  client: Reader,
+  bookSlug: string,
+): Promise<AdminReadingChapterItemDto[] | null> {
+  const bookRes = await client.execute({
+    sql: "SELECT id FROM reading_books WHERE slug = ? LIMIT 1",
+    args: [bookSlug],
+  });
+  const book = bookRes.rows[0];
+  if (!book) return null;
+  const bookId = String(book["id"]);
+  const rows = await client.execute({
+    sql: `SELECT c.id, c.chapter_index, c.title, c.word_count, c.sanitized_html,
+                 (SELECT COUNT(*) FROM margin_bubbles m
+                   WHERE m.target_type = 'book_chapter' AND m.target_id = c.id) AS bubble_count
+            FROM reading_chapters c
+           WHERE c.book_id = ?
+           ORDER BY c.chapter_index ASC`,
+    args: [bookId],
+  });
+  return rows.rows.map((row) => ({
+    id: String(row["id"]),
+    chapterIndex: Number(row["chapter_index"]),
+    title: String(row["title"]),
+    wordCount: Number(row["word_count"] ?? 0),
+    bubbleCount: Number(row["bubble_count"] ?? 0),
+    previewText: previewSnippet(String(row["sanitized_html"] ?? "")),
+  }));
+}
+
+async function compactChapterIndices(
+  tx: Reader,
+  bookId: string,
+  orderedIds: readonly string[],
+  oldIndexById: ReadonlyMap<string, number>,
+): Promise<void> {
+  // Shift all chapter_index values negative first so UNIQUE(book_id, chapter_index) never collides.
+  await tx.execute({
+    sql: "UPDATE reading_chapters SET chapter_index = -chapter_index - 100000 WHERE book_id = ?",
+    args: [bookId],
+  });
+  await tx.execute({
+    sql: `UPDATE media_assets
+             SET chapter_index = -chapter_index - 100000
+           WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index IS NOT NULL`,
+    args: [bookId],
+  });
+  for (let i = 0; i < orderedIds.length; i += 1) {
+    const id = orderedIds[i]!;
+    const nextIndex = i + 1;
+    await tx.execute({
+      sql: "UPDATE reading_chapters SET chapter_index = ? WHERE id = ?",
+      args: [nextIndex, id],
+    });
+    const oldIndex = oldIndexById.get(id);
+    if (oldIndex !== undefined) {
+      await tx.execute({
+        sql: `UPDATE media_assets
+                 SET chapter_index = ?
+               WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+        args: [nextIndex, bookId, -oldIndex - 100000],
+      });
+    }
+  }
+  await tx.execute({
+    sql: "UPDATE reading_books SET total_chapters = ? WHERE id = ?",
+    args: [orderedIds.length, bookId],
+  });
+  if (orderedIds.length > 0) {
+    await tx.execute({
+      sql: `UPDATE reading_enrollments
+               SET last_chapter_index = ?
+             WHERE book_id = ? AND last_chapter_index > ?`,
+      args: [orderedIds.length, bookId, orderedIds.length],
+    });
+  }
+}
+
+export async function mutateAdminReadingChapter(
+  client: LibsqlClient,
+  actorId: string,
+  bookSlug: string,
+  op: AdminReadingChapterOp,
+): Promise<ReadingChapterMutationResult> {
+  if (!(await canManageReading(client, actorId))) {
+    return { ok: false, code: "forbidden", status: 403 };
+  }
+  return withWriteTransaction(client, async (tx) => {
+    if (!(await canManageReading(tx, actorId))) {
+      return { ok: false, code: "forbidden", status: 403 } as const;
+    }
+    const bookRes = await tx.execute({
+      sql: "SELECT id, slug, status, deleted_at FROM reading_books WHERE slug = ? LIMIT 1",
+      args: [bookSlug],
+    });
+    const book = bookRes.rows[0];
+    if (!book || book["deleted_at"] !== null) {
+      return { ok: false, code: "not_found", status: 404 } as const;
+    }
+    const bookId = String(book["id"]);
+    const chaptersRes = await tx.execute({
+      sql: `SELECT id, chapter_index, title, sanitized_html, word_count
+              FROM reading_chapters
+             WHERE book_id = ?
+             ORDER BY chapter_index ASC`,
+      args: [bookId],
+    });
+    const rows = chaptersRes.rows.map((r) => ({
+      id: String(r["id"]),
+      chapterIndex: Number(r["chapter_index"]),
+      title: String(r["title"]),
+      sanitizedHtml: String(r["sanitized_html"] ?? ""),
+      wordCount: Number(r["word_count"] ?? 0),
+    }));
+    const targetIdx = rows.findIndex((r) => r.id === op.chapterId);
+    if (targetIdx < 0) return { ok: false, code: "not_found", status: 404 } as const;
+    const target = rows[targetIdx]!;
+    const oldIndexById = new Map(rows.map((r) => [r.id, r.chapterIndex]));
+    const nowIso = new Date().toISOString();
+
+    if (op.action === "rename") {
+      const nextTitle = op.title.trim();
+      if (nextTitle.length === 0 || nextTitle.length > 160) {
+        return { ok: false, code: "invalid_input", status: 400 } as const;
+      }
+      await tx.execute({
+        sql: "UPDATE reading_chapters SET title = ? WHERE id = ?",
+        args: [nextTitle, target.id],
+      });
+      await rebuildBookChapterSearchDocument(tx, target.id, nowIso);
+    } else if (op.action === "delete") {
+      const bubbleRes = await tx.execute({
+        sql: "SELECT COUNT(*) AS n FROM margin_bubbles WHERE target_type = 'book_chapter' AND target_id = ?",
+        args: [target.id],
+      });
+      if (Number(bubbleRes.rows[0]?.["n"] ?? 0) > 0) {
+        return { ok: false, code: "chapter_has_bubbles", status: 409 } as const;
+      }
+      await tx.execute({
+        sql: `DELETE FROM search_documents_fts WHERE rowid IN (
+                SELECT rowid FROM search_documents WHERE doc_type = 'book_chapter' AND entity_id = ?)`,
+        args: [target.id],
+      });
+      await tx.execute({
+        sql: "DELETE FROM search_documents WHERE doc_type = 'book_chapter' AND entity_id = ?",
+        args: [target.id],
+      });
+      await tx.execute({
+        sql: "DELETE FROM media_assets WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?",
+        args: [bookId, target.chapterIndex],
+      });
+      await tx.execute({
+        sql: "DELETE FROM reading_chapters WHERE id = ?",
+        args: [target.id],
+      });
+      const remaining = rows.filter((r) => r.id !== target.id).map((r) => r.id);
+      await compactChapterIndices(tx, bookId, remaining, oldIndexById);
+    } else if (op.action === "merge_prev") {
+      if (targetIdx === 0) {
+        return { ok: false, code: "invalid_input", status: 400 } as const;
+      }
+      const prev = rows[targetIdx - 1]!;
+      const mergedHtml = sanitizeEpubHtml(
+        `${prev.sanitizedHtml}\n${target.title ? `<h2>${target.title.replace(/</g, "&lt;")}</h2>\n` : ""}${target.sanitizedHtml}`,
+      );
+      const mergedWords = epubWordCount(mergedHtml);
+      await tx.execute({
+        sql: "UPDATE reading_chapters SET sanitized_html = ?, word_count = ? WHERE id = ?",
+        args: [mergedHtml, mergedWords, prev.id],
+      });
+      await tx.execute({
+        sql: `UPDATE margin_bubbles SET target_id = ?
+               WHERE target_type = 'book_chapter' AND target_id = ?`,
+        args: [prev.id, target.id],
+      });
+      await tx.execute({
+        sql: `UPDATE media_assets SET chapter_index = ?
+               WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+        args: [prev.chapterIndex, bookId, target.chapterIndex],
+      });
+      await tx.execute({
+        sql: `DELETE FROM search_documents_fts WHERE rowid IN (
+                SELECT rowid FROM search_documents WHERE doc_type = 'book_chapter' AND entity_id = ?)`,
+        args: [target.id],
+      });
+      await tx.execute({
+        sql: "DELETE FROM search_documents WHERE doc_type = 'book_chapter' AND entity_id = ?",
+        args: [target.id],
+      });
+      await tx.execute({
+        sql: "DELETE FROM reading_chapters WHERE id = ?",
+        args: [target.id],
+      });
+      const remaining = rows.filter((r) => r.id !== target.id).map((r) => r.id);
+      await compactChapterIndices(tx, bookId, remaining, oldIndexById);
+      await rebuildBookChapterSearchDocument(tx, prev.id, nowIso);
+    } else if (op.action === "move") {
+      const swapIdx = op.direction === "up" ? targetIdx - 1 : targetIdx + 1;
+      if (swapIdx < 0 || swapIdx >= rows.length) {
+        return { ok: false, code: "invalid_input", status: 400 } as const;
+      }
+      const ordered = rows.map((r) => r.id);
+      const tmp = ordered[targetIdx]!;
+      ordered[targetIdx] = ordered[swapIdx]!;
+      ordered[swapIdx] = tmp;
+      await compactChapterIndices(tx, bookId, ordered, oldIndexById);
+    } else {
+      return { ok: false, code: "invalid_input", status: 400 } as const;
+    }
+
+    await mergePendingTagsInTransaction(tx, [
+      cacheTag.reading(String(book["slug"])),
+      cacheTag.searchFacets(),
+    ]);
+    const refreshed = (await listAdminReadingChapters(tx, bookSlug)) ?? [];
+    return {
+      ok: true as const,
+      bookSlug: String(book["slug"]),
+      totalChapters: refreshed.length,
+      chapters: refreshed,
+    };
   });
 }

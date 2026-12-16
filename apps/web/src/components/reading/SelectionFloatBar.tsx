@@ -13,6 +13,7 @@ export interface SelectionFloatBarProps {
   readonly showBubbleActions?: boolean;
   readonly onDropBubble?: ((anchor: CapturedSelectionAnchor) => void) | undefined;
   readonly onQuickPrivateSave?: ((anchor: CapturedSelectionAnchor) => void) | undefined;
+  readonly onShareExcerpt?: ((anchor: CapturedSelectionAnchor) => void) | undefined;
   /** Strictly provided ONLY for revealed, publicly published original works (`08 §3.2`, `D75`). */
   readonly onTransferToNotes?: ((anchor: CapturedSelectionAnchor) => void) | undefined;
 }
@@ -32,6 +33,7 @@ export function SelectionFloatBar({
   showBubbleActions = true,
   onDropBubble,
   onQuickPrivateSave,
+  onShareExcerpt,
   onTransferToNotes,
 }: Readonly<SelectionFloatBarProps>) {
   const catalog = useSiteCopy();
@@ -120,6 +122,21 @@ export function SelectionFloatBar({
         >
           <Icon name="lock" size={12} />
           <span>{p5.selectionBarPrivateSave}</span>
+        </button>
+      ) : null}
+
+      {onShareExcerpt ? (
+        <button
+          type="button"
+          onClick={() => {
+            const snapshot = activeCapture;
+            clearSelection();
+            onShareExcerpt(snapshot);
+          }}
+          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-transparent px-3 text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
+        >
+          <Icon name="image" size={13} />
+          <span>{p5.selectionBarShareCard}</span>
         </button>
       ) : null}
 

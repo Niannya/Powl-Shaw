@@ -1,5 +1,12 @@
-# 破晓（PowlShaw）V6.0 三模型协同总控实操手册（人类指挥官专用 · Phase 0c → P7 版）
+# 破晓（PowlShaw）历史阶段协同总控手册（已完工归档 · 原 Phase 0c → P7）
 
+> **【2026-12-16 状态：已完工归档，仅供历史参考】**
+> - 原 Phase 0c → P7 双工作树（`powlshaw-core` / `powlshaw-ui`）与三模型交替剧本已随 V6.0 上线完结退役。
+> - **当前日常修复、优化与新增功能请直接在主仓 `main` 分支全栈开发**，以 `AGENTS.md`（含 `2026-12-16` 现网基线与 `D76–D91`）及 `https://powlshaw.vercel.app` 实态为准，推送 `main` 前跑通 `pnpm verify`（含 `verify-tokens-contrast.mjs`）与 `pnpm build` 即可自动触发 Vercel 线上部署。
+
+---
+
+> **以下为原 P1–P7 建站期历史剧本快照（只读归档）**
 > **本手册只给你本人看，不需要发给模型。**
 > **当前仓库真实进度**：
 > - `main`：已完成 **V6.0 全套 11 篇规格定稿**（`docs/superpowers/specs/v6/`）与本轮 **Phase 0c 契约同步**（`packages/contracts/`、`AGENTS.md`、`site-copy.ts`、`next.config.ts`/`phase0-csp.mjs`、4 份执行手册）；

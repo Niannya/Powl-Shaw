@@ -47,6 +47,7 @@ export interface BubbleNotesDrawerProps {
   readonly pendingAnchor: CapturedSelectionAnchor | null;
   readonly onClearPendingAnchor: () => void;
   readonly initialComposeMode?: "quote" | "chapter_note";
+  readonly onShareBubble?: ((bubble: MarginBubbleViewDto) => void) | undefined;
   readonly onMutated: () => Promise<void>;
 }
 
@@ -75,6 +76,7 @@ export function BubbleNotesDrawer({
   pendingAnchor,
   onClearPendingAnchor,
   initialComposeMode = "quote",
+  onShareBubble,
   onMutated,
 }: Readonly<BubbleNotesDrawerProps>) {
   const catalog = useSiteCopy();
@@ -405,6 +407,17 @@ export function BubbleNotesDrawer({
                 className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline max-sm:min-h-[44px]"
               >
                 {catalog.pages.work.replyAction}
+              </button>
+            ) : null}
+
+            {onShareBubble && !bubble.isChapterNote && bubble.anchor.exact.trim().length > 0 ? (
+              <button
+                type="button"
+                onClick={() => onShareBubble(bubble)}
+                className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+              >
+                <Icon name="image" size={12} />
+                <span>{p5.shareCardActionShort}</span>
               </button>
             ) : null}
 

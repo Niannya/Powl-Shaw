@@ -9,6 +9,10 @@ import {
 } from "@powlshaw/contracts";
 import { getDatabase } from "@/server/db";
 import {
+  loadRecentBookBubbles,
+  type RecentReadingBubblePreviewDto,
+} from "@/server/reading/bubble-queries";
+import {
   listPublicReadingBooks,
   loadReadingBookOverview,
   loadReadingProgressMatrix,
@@ -29,6 +33,7 @@ export interface ReadingBookPrivateContext {
   readonly ownAuthors: readonly ViewerAuthorOption[];
   readonly myEnrolledAuthorSlug: string | null;
   readonly matrix: ReadingProgressMatrixPrivateDto | null;
+  readonly recentBubbles: readonly RecentReadingBubblePreviewDto[] | null;
 }
 
 export interface ReadingHallPrivateContext {
@@ -181,12 +186,14 @@ export async function loadReadingBookPrivateContext(
       ownAuthors: [],
       myEnrolledAuthorSlug: null,
       matrix: null,
+      recentBubbles: null,
     };
   }
   const handle = await getDatabase();
-  const [ownAuthors, matrix, myAuthorRes] = await Promise.all([
+  const [ownAuthors, matrix, recentBubbles, myAuthorRes] = await Promise.all([
     loadViewerAuthors(actor.id),
     loadReadingProgressMatrix(handle.client, actor.id, bookSlug),
+    loadRecentBookBubbles(handle.client, actor.id, bookSlug, 8),
     handle.client.execute({
       sql: `SELECT a.slug AS author_slug
               FROM reading_enrollments enr
@@ -204,5 +211,6 @@ export async function loadReadingBookPrivateContext(
     ownAuthors,
     myEnrolledAuthorSlug: typeof rawSlug === "string" && rawSlug.length > 0 ? rawSlug : null,
     matrix,
+    recentBubbles,
   };
 }

@@ -17,6 +17,7 @@ import { getEventVolumeView, selectEditionEntry } from "@/server/events/queries"
 
 export interface EventCatalogEntry {
   readonly id: string;
+  readonly parentEventId: string | null;
   readonly slug: string;
   readonly title: string;
   readonly category: EventCategory;
@@ -276,7 +277,7 @@ async function listEventsByCategoryCached(
   cacheTag(CACHE_TAGS.eventsIndex());
   const handle = await getDatabase();
   const res = await handle.client.execute({
-    sql: `SELECT id, slug, title, category, edition_number, round_code, status,
+    sql: `SELECT id, parent_event_id, slug, title, category, edition_number, round_code, status,
                  cover_numeral, created_at, sort_order,
                  (SELECT COUNT(DISTINCT es.work_id) FROM event_submissions es
                    JOIN works w ON w.id = es.work_id
@@ -290,6 +291,7 @@ async function listEventsByCategoryCached(
   });
   return res.rows.map((row) => ({
     id: String(row["id"] ?? ""),
+    parentEventId: typeof row["parent_event_id"] === "string" ? row["parent_event_id"] : null,
     slug: String(row["slug"] ?? ""),
     title: String(row["title"] ?? ""),
     category: row["category"] === "powlshaw_main" ? "powlshaw_main" : "special_event",
@@ -385,25 +387,47 @@ function isFoldableArchivedFriendship(row: EventCatalogEntry): boolean {
 }
 
 function currentEntries(catalog: readonly EventCatalogEntry[]) {
-  const active = new Set(
+  const activeEditionsSet = new Set(
     catalog.flatMap((row) =>
       row.category === "powlshaw_main" && row.status !== "archived" && row.editionNumber !== null
         ? [row.editionNumber]
         : [],
     ),
   );
+  // Keep every round of a special-event series in current until all rounds are archived.
+  const activeSpecialRoots = new Set<string>();
+  for (const row of catalog) {
+    if (row.category === "special_event" && row.status !== "archived") {
+      activeSpecialRoots.add(row.parentEventId ?? row.id);
+    }
+  }
   return catalog.filter(
     (row) =>
       row.status !== "archived" ||
       (row.category === "powlshaw_main" &&
         row.editionNumber !== null &&
-        active.has(row.editionNumber)),
+        activeEditionsSet.has(row.editionNumber)) ||
+      (row.category === "special_event" && activeSpecialRoots.has(row.parentEventId ?? row.id)),
   );
 }
 
 function archivedIndexRows(catalog: readonly EventCatalogEntry[]): readonly EventCatalogEntry[] {
   const active = new Set(currentEntries(catalog));
-  return catalog.filter((row) => !active.has(row) && !isFoldableArchivedFriendship(row));
+  const archivedParentIds = new Set(
+    catalog
+      .filter((row) => row.category === "special_event" && !active.has(row) && row.parentEventId === null)
+      .map((row) => row.id),
+  );
+  return catalog.filter(
+    (row) =>
+      !active.has(row) &&
+      !isFoldableArchivedFriendship(row) &&
+      !(
+        row.category === "special_event" &&
+        row.parentEventId !== null &&
+        archivedParentIds.has(row.parentEventId)
+      ),
+  );
 }
 
 function archiveRootHref(category: EventCategory): string {
@@ -513,6 +537,9 @@ export async function loadEventVolumePageBundle(options: {
       wheelItems.find((item) => item.editionNumber === targetEntry.editionNumber)?.id ??
       selectEditionEntry(listed, targetEntry.editionNumber)?.slug ??
       targetEntry.slug;
+  } else if (options.category === "special_event" && targetEntry.parentEventId !== null) {
+    const parentEntry = listed.find((row) => row.id === targetEntry.parentEventId);
+    if (parentEntry) activeWheelId = parentEntry.slug;
   }
 
   const bundle = await assembleVolumePageBundle({

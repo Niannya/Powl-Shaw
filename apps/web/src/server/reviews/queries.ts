@@ -54,6 +54,7 @@ export { extractVisibleText };
 
 interface EventRowLite {
   readonly id: string;
+  readonly parent_event_id: string | null;
   readonly slug: string;
   readonly title: string;
   readonly status: EventStatus;
@@ -159,6 +160,21 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
     archivedCompanionsByEdition.set(row.edition_number, bucket);
   }
 
+  const activeSpecialRoots = new Set<string>();
+  for (const row of rows) {
+    if (row.category === "special_event" && row.status !== "archived") {
+      activeSpecialRoots.add(row.parent_event_id ?? row.id);
+    }
+  }
+  const archivedSpecialSeriesByRoot = new Map<string, EventRowLite[]>();
+  for (const row of rows) {
+    if (row.category !== "special_event" || row.status !== "archived") continue;
+    const rootId = row.parent_event_id ?? row.id;
+    if (activeSpecialRoots.has(rootId)) continue;
+    const bucket = archivedSpecialSeriesByRoot.get(rootId) ?? [];
+    bucket.push(row);
+    archivedSpecialSeriesByRoot.set(rootId, bucket);
+  }
   const mergedIds = [...archivedCompanionsByEdition.values()]
     .filter((companions) => companions.length > 1)
     .flatMap((companions) => companions.map((event) => event.id));
@@ -210,6 +226,34 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
             : (editionWorkCounts.get(row.edition_number) ?? 0),
         reviewCount,
         href: `/reviews/${editionRow.slug}`,
+      };
+    } else if (
+      row.category === "special_event" &&
+      row.status === "archived" &&
+      !activeSpecialRoots.has(row.parent_event_id ?? row.id) &&
+      (archivedSpecialSeriesByRoot.get(row.parent_event_id ?? row.id)?.length ?? 0) > 1
+    ) {
+      const rootId = row.parent_event_id ?? row.id;
+      if (consumed.has(`special:${rootId}`)) continue;
+      consumed.add(`special:${rootId}`);
+      const series = archivedSpecialSeriesByRoot.get(rootId) ?? [row];
+      for (const member of series) consumed.add(member.id);
+      const rootRow = series.find((m) => m.id === rootId) ?? series[0]!;
+      const reviewCount = series.reduce(
+        (total, event) => total + (countsById.get(event.id)?.reviewCount ?? 0),
+        0,
+      );
+      if (!reviewCount && !series.some((event) => countsById.get(event.id)?.hasHistory)) continue;
+      item = {
+        eventSlug: rootRow.slug,
+        eventTitle: rootRow.title,
+        category: rootRow.category,
+        editionNumber: rootRow.edition_number,
+        displayCode: editionCode(rootRow),
+        status: rootRow.status,
+        workCount: series.reduce((sum, event) => sum + (countsById.get(event.id)?.workCount ?? 0), 0),
+        reviewCount,
+        href: `/reviews/${rootRow.slug}`,
       };
     } else {
       if (consumed.has(row.id)) continue;
@@ -508,7 +552,7 @@ async function loadViewerContext(
   ]);
   const slugs = submitted.rows.map((row) => s(row["slug"]));
   return {
-    canWriteReview: reviewOpen || staff,
+    canWriteReview: reviewOpen,
     submittedWorkSlugs: slugs,
     mySelfWorkSlugs: slugs,
     mySecondedReviewRefs: seconded.rows.map((row) => s(row["review_id"])),
@@ -546,8 +590,13 @@ export async function getReviewEventView(
   if (eventRow === null) return null;
   if ((eventRow as { taken_down_at?: string | null }).taken_down_at != null) return null;
   const event = toEventDto(eventRow as never);
-  if (await currentNamedRound(client, eventRow))
-    event.title = eventRow.title + "·" + eventRow.round_code;
+  if (await currentNamedRound(client, eventRow)) {
+    const trimmedRound = eventRow.round_code?.trim() ?? "";
+    event.title =
+      trimmedRound && !eventRow.title.includes(trimmedRound)
+        ? `${eventRow.title}·${trimmedRound}`
+        : eventRow.title;
+  }
   const now = options.now ?? new Date();
   const nowIso = now.toISOString();
   const isBeforeReviewDeadline =

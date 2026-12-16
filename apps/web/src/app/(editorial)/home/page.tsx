@@ -191,9 +191,10 @@ async function getChronicleRowsCached(): Promise<{
       });
       mainByYear.set(year, editions);
     } else if (category === "special_event") {
-      // Archived friendship events stay reachable by direct URL but no longer
-      // appear in the home chronicle (25).
+      // Archived friendship events and child rounds merged into an archived parent series
+      // stay reachable by direct URL without creating duplicate entries in the home chronicle.
       if (/-friendship$/u.test(slug)) continue;
+      if (rec["parent_event_id"] != null) continue;
       const activities = specialByYear.get(year) ?? [];
       activities.push({
         slug,

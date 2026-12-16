@@ -1098,8 +1098,12 @@ describe("EPUB rework (07 §4 R2, D71 follow-up)", () => {
     expect(clean).toContain('href="https://ok.example/x"');
   });
 
-  it("rejects PDF packages at the reading_book policy", () => {
-    expect(policyForPurpose("reading_book").allowed).toEqual(["application/epub+zip"]);
+  it("rejects PDF packages at the reading_book policy while allowing EPUB/TXT/Markdown", () => {
+    expect(policyForPurpose("reading_book").allowed).toEqual([
+      "application/epub+zip",
+      "text/plain",
+      "text/markdown",
+    ]);
     expect(policyForPurpose("reading_book").allowed).not.toContain("application/pdf");
   });
 });
