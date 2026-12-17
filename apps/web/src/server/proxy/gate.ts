@@ -346,6 +346,20 @@ async function gateContentRoutes(
     return pass(actor, "salon_thread_public");
   }
 
+  if (root === "past") {
+    if (segments[1] === "post" && segments.length === 3) {
+      const slug = decodePathSegment(segments[2]!);
+      const result = await client.execute({
+        sql: "SELECT 1 FROM works WHERE slug = ? AND visibility = 'published' LIMIT 1",
+        args: [slug],
+      });
+      return result.rows.length > 0
+        ? pass(actor, "past_post_public", { noindex: true })
+        : deny(404, "past_post_not_found", { noindex: true });
+    }
+    return pass(actor, "past_public", { noindex: true });
+  }
+
   return null;
 }
 

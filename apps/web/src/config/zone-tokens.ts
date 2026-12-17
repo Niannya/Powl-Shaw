@@ -55,6 +55,7 @@ export const ZONE_TOKENS: Readonly<Record<ZoneId, ZoneTokenSpec>> = Object.freez
       "GateFrameButton",
       "PrologueInteractiveEpigraph",
       "PrologueAudioFeather",
+      "PrologueTimeMachineTrigger",
     ]),
   }),
   salon: Object.freeze({

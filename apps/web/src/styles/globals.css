@@ -1224,6 +1224,199 @@ dialog.ps-paper-drawer[open] {
   }
 }
 
+/* Prologue bottom-left Time Machine chronometer cross + slow reveal rail (`docs/specs/time-machine/design.md`) */
+.ps-tm-trigger {
+  border: 0;
+  background-color: transparent;
+  padding: 0;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+
+.ps-tm-trigger:hover,
+.ps-tm-trigger:focus-visible,
+.ps-tm-prologue[data-tm-armed="true"] .ps-tm-trigger,
+.ps-tm-prologue[data-tm-warping="true"] .ps-tm-trigger {
+  color: var(--zone-accent);
+}
+
+.ps-tm-reveal-rail {
+  position: absolute;
+  left: calc(100% + 4px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: max-content;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  translate: -6px 0;
+  clip-path: inset(0 100% 0 0);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.ps-tm-reveal-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding-inline-end: 0.25rem;
+}
+
+.ps-tm-reveal-rule {
+  display: inline-block;
+  width: 0;
+  height: 1px;
+  background-color: var(--zone-accent);
+  flex-shrink: 0;
+}
+
+.ps-tm-reveal-text {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  margin-inline-end: -0.14em;
+  color: var(--zone-accent-ink);
+}
+
+.ps-tm-trigger:hover .ps-tm-reveal-rail,
+.ps-tm-trigger:focus-visible .ps-tm-reveal-rail,
+.ps-tm-prologue[data-tm-armed="true"] .ps-tm-reveal-rail,
+.ps-tm-prologue[data-tm-warping="true"] .ps-tm-reveal-rail {
+  opacity: 1;
+  translate: 0 0;
+  clip-path: inset(0 0 0 0);
+  pointer-events: auto;
+}
+
+.ps-tm-trigger:hover .ps-tm-reveal-rule,
+.ps-tm-trigger:focus-visible .ps-tm-reveal-rule,
+.ps-tm-prologue[data-tm-armed="true"] .ps-tm-reveal-rule,
+.ps-tm-prologue[data-tm-warping="true"] .ps-tm-reveal-rule {
+  width: 14px;
+}
+
+@media (max-width: 639px) {
+  .ps-tm-reveal-rail {
+    left: 0;
+    top: auto;
+    bottom: calc(100% + 8px);
+    transform: none;
+    translate: 0 4px;
+    clip-path: inset(0 0 0 0);
+  }
+
+  .ps-tm-reveal-inner {
+    border: 1px solid var(--border-control);
+    background-color: var(--bg-sheet);
+    padding: 0.45rem 0.75rem;
+    box-shadow: var(--shadow-popover);
+  }
+
+  .ps-tm-reveal-rule {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-tm-trigger {
+    transition: color 240ms var(--ease-editorial);
+  }
+
+  .ps-tm-reveal-rail {
+    transition:
+      clip-path 320ms var(--ease-editorial) 150ms,
+      translate 300ms var(--ease-editorial) 150ms,
+      opacity 260ms var(--ease-editorial) 150ms;
+  }
+
+  .ps-tm-trigger:not(:hover):not(:focus-visible) .ps-tm-reveal-rail {
+    transition-delay: 0ms;
+    transition-duration: 180ms;
+  }
+
+  .ps-tm-prologue[data-tm-armed="true"] .ps-tm-reveal-rail,
+  .ps-tm-prologue[data-tm-warping="true"] .ps-tm-reveal-rail {
+    transition-delay: 120ms;
+    transition-duration: 300ms;
+  }
+
+  .ps-tm-reveal-rule {
+    transition: width 240ms var(--ease-editorial) 120ms;
+  }
+
+  .ps-tm-cross-rotor {
+    will-change: transform;
+  }
+
+  .ps-tm-trigger:hover .ps-tm-cross-rotor,
+  .ps-tm-trigger:focus-visible .ps-tm-cross-rotor,
+  .ps-tm-prologue[data-tm-armed="true"] .ps-tm-cross-rotor {
+    animation: ps-tm-spin-ccw 420ms linear infinite;
+  }
+
+  .ps-tm-prologue[data-tm-warping="true"] .ps-tm-cross-rotor {
+    animation: ps-tm-spin-ccw 160ms linear infinite;
+  }
+}
+
+@keyframes ps-tm-spin-ccw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(-360deg);
+  }
+}
+
+@keyframes ps-tm-spin-cw {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes ps-tm-veil-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ps-tm-warp-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  pointer-events: none;
+  opacity: 0;
+}
+
+.ps-tm-warp-veil--to-past {
+  background-color: #f1f1f1;
+}
+
+.ps-tm-warp-veil--to-future {
+  background-color: var(--bg-page);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-tm-warp-veil {
+    animation: ps-tm-veil-fade 360ms var(--ease-editorial) forwards;
+  }
+}
+
+@media (pointer: coarse) {
+  .ps-tm-trigger {
+    width: 44px;
+    height: 44px;
+  }
+}
+
 /* V6 Native Top-Layer Paper/Theme Popover (`02 §3.1, §5.2`, `modern-web-guidance` `viewport-aware-dropdowns`) */
 .ps-paper-popover {
   border: 1px solid var(--border-control);

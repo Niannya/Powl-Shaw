@@ -7,6 +7,7 @@ import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { GateFrameButton } from "@/components/primitives/GateFrameButton";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { PrologueAudioFeather } from "@/components/primitives/PrologueAudioFeather";
+import { PrologueTimeMachineTrigger } from "@/components/primitives/PrologueTimeMachineTrigger";
 import { PrologueInteractiveEpigraph } from "@/components/editorial/PrologueInteractiveEpigraph";
 import {
   DEFAULT_EPIGRAPH_POOL,
@@ -157,7 +158,9 @@ export default async function ProloguePage() {
       </section>
 
       <footer className="grid min-h-11 grid-cols-[minmax(44px,1fr)_auto_minmax(44px,1fr)] items-center gap-2 sm:min-h-9">
-        <span aria-hidden="true" />
+        <div className="flex justify-start">
+          <PrologueTimeMachineTrigger />
+        </div>
         <span
           lang="en"
           className="text-center font-[family-name:var(--font-mono)] text-[0.75rem] leading-none tracking-[0.08em] text-[var(--ink-muted)] tabular-nums"
