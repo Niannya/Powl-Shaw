@@ -31,10 +31,6 @@ export default async function PastPrivacyPolicyPage() {
           {copy.title}
         </h1>
 
-        <div className="wp-pdf-notice">
-          <p className="m-0">{copy.archiveBanner}</p>
-        </div>
-
         <div className="wp-entry-content">
           {copy.sections.map((section) => (
             <section key={section.heading}>

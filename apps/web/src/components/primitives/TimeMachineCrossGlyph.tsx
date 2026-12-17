@@ -1,10 +1,10 @@
 /**
- * Bespoke engraved astronomical chronometer cross (`1.35px square/miter`),
- * shared by the `/` prologue Time Machine trigger (spins counter-clockwise
- * toward the past) and the `/past` return anchor (spins clockwise toward the future).
+ * Scheme B1 — Slender calligraphic 4-blade summer fan cross (`四叠半时光机` × PowlShaw).
+ * Curved slender blades harmonize with `PrologueAudioFeather` on the opposite corner while
+ * spinning counter-clockwise into the past and clockwise back to the future.
  */
 export function TimeMachineCrossGlyph({
-  size = 18,
+  size = 19,
   className = "",
 }: Readonly<{ size?: number; className?: string }>) {
   return (
@@ -16,18 +16,27 @@ export function TimeMachineCrossGlyph({
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeLinecap="square"
-      strokeLinejoin="miter"
+      strokeLinecap="round"
+      strokeLinejoin="round"
       className={`ps-tm-cross-svg shrink-0 ${className}`.trim()}
     >
-      {/* Primary orthogonal cross arms */}
-      <path d="M12 2.75V21.25M2.75 12H21.25" strokeWidth={1.35} />
-      {/* Inner chronometer diamond reticle */}
-      <path d="M12 8.75L15.25 12L12 15.25L8.75 12Z" strokeWidth={1.15} />
-      {/* Subtle diagonal tick tips that catch motion during high-speed rotation */}
+      <circle cx="12" cy="12" r="2.1" strokeWidth={1.3} />
+      <circle cx="12" cy="12" r="0.65" fill="currentColor" stroke="none" />
       <path
-        d="M6.4 6.4L7.7 7.7M17.6 6.4L16.3 7.7M6.4 17.6L7.7 16.3M17.6 17.6L16.3 16.3"
-        strokeWidth={1.1}
+        d="M11.6 9.9 C11.1 6.6 11.4 3.4 13.0 2.6 C14.6 3.5 14.4 6.9 13.0 10.1"
+        strokeWidth={1.3}
+      />
+      <path
+        d="M14.1 11.6 C17.4 11.1 20.6 11.4 21.4 13.0 C20.5 14.6 17.1 14.4 13.9 13.0"
+        strokeWidth={1.3}
+      />
+      <path
+        d="M12.4 14.1 C12.9 17.4 12.6 20.6 11.0 21.4 C9.4 20.5 9.6 17.1 11.0 13.9"
+        strokeWidth={1.3}
+      />
+      <path
+        d="M9.9 12.4 C6.6 12.9 3.4 12.6 2.6 11.0 C3.5 9.4 6.9 9.6 10.1 11.0"
+        strokeWidth={1.3}
       />
     </svg>
   );

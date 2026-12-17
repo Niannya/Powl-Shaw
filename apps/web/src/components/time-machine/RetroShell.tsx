@@ -18,30 +18,29 @@ export function RetroShell({
   children,
 }: Readonly<RetroShellProps>) {
   return (
-    <>
-      <RetroHeaderNav
-        mainEditions={sidebar.mainEditions}
-        specialEvents={sidebar.specialEvents}
-        uncategorizedNode={sidebar.uncategorizedNode}
-      />
+    <div className="wp-page-outer">
+      <div className="wp-sheet-frame">
+        <RetroHeaderNav
+          mainEditions={sidebar.mainEditions}
+          specialEvents={sidebar.specialEvents}
+          uncategorizedNode={sidebar.uncategorizedNode}
+        />
 
-      <div className="wp-body-wrap">
-        <div className="wp-container wp-layout-grid">
-          <main className="min-w-0">{children}</main>
-          <RetroSidebar
-            sidebar={sidebar}
-            activeCategorySlug={activeCategorySlug}
-            searchQuery={searchQuery}
-          />
+        <div className="wp-body-wrap">
+          <div className="wp-layout-grid">
+            <main className="wp-main-col min-w-0">{children}</main>
+            <RetroSidebar
+              sidebar={sidebar}
+              activeCategorySlug={activeCategorySlug}
+              searchQuery={searchQuery}
+            />
+          </div>
         </div>
-      </div>
 
-      <footer className="wp-footer">
-        <div className="wp-container">
+        <footer className="wp-footer">
           <p>{TIME_MACHINE_COPY.site.colophon}</p>
-          <p>{TIME_MACHINE_COPY.site.colophonNote}</p>
-        </div>
-      </footer>
-    </>
+        </footer>
+      </div>
+    </div>
   );
 }

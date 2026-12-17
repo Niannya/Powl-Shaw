@@ -1353,11 +1353,11 @@ dialog.ps-paper-drawer[open] {
   .ps-tm-trigger:hover .ps-tm-cross-rotor,
   .ps-tm-trigger:focus-visible .ps-tm-cross-rotor,
   .ps-tm-prologue[data-tm-armed="true"] .ps-tm-cross-rotor {
-    animation: ps-tm-spin-ccw 420ms linear infinite;
+    animation: ps-tm-spin-ccw 380ms linear infinite;
   }
 
   .ps-tm-prologue[data-tm-warping="true"] .ps-tm-cross-rotor {
-    animation: ps-tm-spin-ccw 160ms linear infinite;
+    animation: ps-tm-spin-ccw 170ms linear infinite;
   }
 }
 
@@ -1379,7 +1379,7 @@ dialog.ps-paper-drawer[open] {
   }
 }
 
-@keyframes ps-tm-veil-fade {
+@keyframes ps-tm-stage-in {
   from {
     opacity: 0;
   }
@@ -1388,25 +1388,129 @@ dialog.ps-paper-drawer[open] {
   }
 }
 
-.ps-tm-warp-veil {
+/* Scheme 1: Chronicle Year Dial + Fine Progress Rail Warp Overlay (`design.md §6.2`) */
+.ps-tm-warp-stage {
   position: fixed;
   inset: 0;
   z-index: 999;
-  pointer-events: none;
-  opacity: 0;
+  display: grid;
+  place-items: center;
+  padding: 24px;
 }
 
-.ps-tm-warp-veil--to-past {
-  background-color: #f1f1f1;
+.ps-tm-warp-stage--to-past {
+  background-color: #efece5;
+  color: #1b1a18;
+  --warp-accent: #b2342c;
+  --warp-accent-ink: #9e2a22;
+  --warp-muted: #6e6961;
+  --warp-track: color-mix(in oklab, #1b1a18 16%, transparent);
 }
 
-.ps-tm-warp-veil--to-future {
+.ps-tm-warp-stage--to-future {
   background-color: var(--bg-page);
+  color: var(--ink-primary);
+  --warp-accent: var(--accent-vermilion);
+  --warp-accent-ink: var(--accent-vermilion-ink);
+  --warp-muted: var(--ink-muted);
+  --warp-track: var(--border-hair);
+}
+
+.ps-tm-warp-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  width: min(260px, 82vw);
+  text-align: center;
+}
+
+.ps-tm-warp-rotor {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--warp-accent);
+}
+
+.ps-tm-warp-year {
+  font-family: var(--font-edition-numeral);
+  font-size: 2.5rem;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: 0.14em;
+  margin-inline-end: -0.14em;
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-tm-warp-rail-wrap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ps-tm-warp-track {
+  position: relative;
+  width: 100%;
+  height: 2px;
+  background-color: var(--warp-track);
+}
+
+.ps-tm-warp-fill {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  background-color: var(--warp-accent);
+}
+
+.ps-tm-warp-ticks {
+  position: absolute;
+  inset: -3px 0;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  pointer-events: none;
+}
+
+.ps-tm-warp-tick {
+  width: 1px;
+  height: 7px;
+  background-color: var(--warp-track);
+}
+
+.ps-tm-warp-endpoints {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1;
+  letter-spacing: 0.08em;
+  color: var(--warp-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.ps-tm-warp-caption {
+  margin: 2px 0 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.18em;
+  margin-inline-end: -0.18em;
+  color: var(--warp-accent-ink);
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .ps-tm-warp-veil {
-    animation: ps-tm-veil-fade 360ms var(--ease-editorial) forwards;
+  .ps-tm-warp-stage {
+    animation: ps-tm-stage-in 200ms var(--ease-editorial) both;
+  }
+
+  .ps-tm-warp-rotor--ccw {
+    animation: ps-tm-spin-ccw 240ms linear infinite;
+  }
+
+  .ps-tm-warp-rotor--cw {
+    animation: ps-tm-spin-cw 240ms linear infinite;
   }
 }
 

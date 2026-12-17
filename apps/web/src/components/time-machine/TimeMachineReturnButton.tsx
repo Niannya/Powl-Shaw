@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useRouter } from "next/navigation";
 import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
 import { TimeMachineCrossGlyph } from "@/components/primitives/TimeMachineCrossGlyph";
+import { TimeMachineWarpOverlay } from "@/components/primitives/TimeMachineWarpOverlay";
+import { useClientPathname } from "@/lib/ui/client-pathname";
 
-const WARP_DURATION_MS = 380;
+const WARP_DURATION_MS = 920;
+const FAILSAFE_RESET_MS = 1800;
 
 function prefersReducedMotion(): boolean {
   return (
@@ -24,39 +33,50 @@ function isCoarsePointer(): boolean {
 }
 
 /**
- * Header-right "Time Machine · Travel to the Future" anchor embedded inside the
- * 2021 WordPress retro site (`/past/**`). Spins clockwise on hover/focus/arm and
- * warps back to `/` (the modern PowlShaw prologue).
+ * Scheme H1 — Frameless quiet Time Machine anchor embedded in the top-right of the
+ * R1 retro WordPress masthead (`docs/specs/time-machine/design.md §6.5`).
+ * Spins the B1 summer-fan clockwise on hover/focus/arm, unveils 「· 穿越未来 →」,
+ * and launches the Chronicle Year Dial (`2021 -> 2026`) back to `/`.
  */
 export function TimeMachineReturnButton() {
   const router = useRouter();
+  const pathname = useClientPathname();
   const rootRef = useRef<HTMLDivElement>(null);
-  const timerRef = useRef<number | null>(null);
+  const failsafeRef = useRef<number | null>(null);
   const lastPointerTypeRef = useRef<string>("mouse");
 
-  const [armed, setArmed] = useState(false);
-  const [warping, setWarping] = useState(false);
+  const [armedOnPath, setArmedOnPath] = useState<string | null>(null);
+  const [warpingFromPath, setWarpingFromPath] = useState<string | null>(null);
 
+  const armed = armedOnPath === pathname;
+  const warping = warpingFromPath === pathname;
   const copy = TIME_MACHINE_COPY.returnAnchor;
 
+  const clearFailsafe = useCallback(() => {
+    if (failsafeRef.current !== null) {
+      window.clearTimeout(failsafeRef.current);
+      failsafeRef.current = null;
+    }
+  }, []);
+
+  // Reset transient state on route change and React 19 `<Activity>` hide cycle.
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      clearFailsafe();
+      setWarpingFromPath(null);
+      setArmedOnPath(null);
     };
-  }, []);
+  }, [pathname, clearFailsafe]);
 
   useEffect(() => {
     if (!armed) return;
     const onPointerDownOutside = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setArmed(false);
+        setArmedOnPath(null);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setArmed(false);
+      if (event.key === "Escape") setArmedOnPath(null);
     };
     document.addEventListener("pointerdown", onPointerDownOutside);
     window.addEventListener("keydown", onKeyDown);
@@ -70,18 +90,25 @@ export function TimeMachineReturnButton() {
     router.prefetch("/");
   };
 
+  const handleWarpComplete = useCallback(() => {
+    clearFailsafe();
+    router.push("/");
+    failsafeRef.current = window.setTimeout(() => {
+      failsafeRef.current = null;
+      setWarpingFromPath(null);
+      setArmedOnPath(null);
+    }, FAILSAFE_RESET_MS);
+  }, [clearFailsafe, router]);
+
   const launchReturnWarp = () => {
     if (warping) return;
     prefetchPrologue();
     if (prefersReducedMotion()) {
+      setArmedOnPath(null);
       router.push("/");
       return;
     }
-    setWarping(true);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      router.push("/");
-    }, WARP_DURATION_MS);
+    setWarpingFromPath(pathname);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -92,7 +119,7 @@ export function TimeMachineReturnButton() {
     if (warping) return;
     const touchLike = lastPointerTypeRef.current === "touch" || isCoarsePointer();
     if (touchLike && !armed) {
-      setArmed(true);
+      setArmedOnPath(pathname);
       prefetchPrologue();
       return;
     }
@@ -116,13 +143,12 @@ export function TimeMachineReturnButton() {
         className="wp-future-anchor"
       >
         <span aria-hidden="true" className="wp-future-anchor__cross">
-          <TimeMachineCrossGlyph size={16} />
+          <TimeMachineCrossGlyph size={17} />
         </span>
         <span className="wp-future-anchor__labels">
           <span className="wp-future-anchor__idle">{copy.idleLabel}</span>
-          <span aria-hidden="true" className="wp-future-anchor__sep" />
           <span className="wp-future-anchor__reveal">
-            <span className="wp-future-anchor__reveal-text">{copy.activeLabel} →</span>
+            <span className="wp-future-anchor__reveal-text">· {copy.activeLabel} →</span>
           </span>
         </span>
       </button>
@@ -131,9 +157,13 @@ export function TimeMachineReturnButton() {
         {warping ? copy.warpingAnnouncement : armed ? copy.armedHint : ""}
       </span>
 
-      {warping ? (
-        <div aria-hidden="true" className="ps-tm-warp-veil ps-tm-warp-veil--to-future" />
-      ) : null}
+      <TimeMachineWarpOverlay
+        active={warping}
+        direction="to-future"
+        caption={copy.activeLabel}
+        durationMs={WARP_DURATION_MS}
+        onComplete={handleWarpComplete}
+      />
     </div>
   );
 }

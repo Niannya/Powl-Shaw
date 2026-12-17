@@ -8,21 +8,21 @@ export default function LegacyPastError({ reset }: Readonly<{ error: Error; rese
   const copy = TIME_MACHINE_COPY.states;
 
   return (
-    <>
-      <header className="wp-masthead">
-        <div className="wp-container wp-masthead-top">
-          <div className="wp-brand">
-            <p className="wp-site-title">
-              <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
-            </p>
-            <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+    <div className="wp-page-outer">
+      <div className="wp-sheet-frame">
+        <header className="wp-masthead">
+          <div className="wp-masthead-top">
+            <div className="wp-brand">
+              <p className="wp-site-title">
+                <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
+              </p>
+              <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+            </div>
+            <TimeMachineReturnButton />
           </div>
-          <TimeMachineReturnButton />
-        </div>
-      </header>
+        </header>
 
-      <main className="wp-body-wrap">
-        <div className="wp-container">
+        <main className="wp-body-wrap">
           <section className="wp-empty-card">
             <h1>{copy.errorTitle}</h1>
             <p>{copy.errorBody}</p>
@@ -35,8 +35,8 @@ export default function LegacyPastError({ reset }: Readonly<{ error: Error; rese
               </Link>
             </div>
           </section>
-        </div>
-      </main>
-    </>
+        </main>
+      </div>
+    </div>
   );
 }

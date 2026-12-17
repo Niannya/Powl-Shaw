@@ -1,11 +1,20 @@
 "use client";
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from "react";
 import { useRouter } from "next/navigation";
 import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
 import { TimeMachineCrossGlyph } from "@/components/primitives/TimeMachineCrossGlyph";
+import { TimeMachineWarpOverlay } from "@/components/primitives/TimeMachineWarpOverlay";
+import { useClientPathname } from "@/lib/ui/client-pathname";
 
-const WARP_DURATION_MS = 380;
+const WARP_DURATION_MS = 920;
+const FAILSAFE_RESET_MS = 1800;
 
 function prefersReducedMotion(): boolean {
   return (
@@ -24,46 +33,55 @@ function isCoarsePointer(): boolean {
 }
 
 /**
- * Prologue bottom-left Time Machine trigger (`docs/specs/time-machine/design.md`).
+ * Prologue bottom-left Time Machine trigger (`docs/specs/time-machine/design.md §6`).
  *
- * - Rests quietly as an engraved hairline cross mirroring `PrologueAudioFeather`.
- * - On fine-pointer hover / keyboard focus: turns vermilion/kiln-red, spins
- *   counter-clockwise at continuous high speed, and slowly glides open 「回到过去」
- *   without shifting the centered `POWLSHAW · EST. 2017` colophon (`CLS = 0`).
- * - On coarse/touch pointers: first tap arms spin + reveals 「回到过去」, second tap
- *   launches the 380ms smooth warp transition to `/past`; outside tap or Escape disarms.
- * - Under `prefers-reduced-motion: reduce`: zero rotation/veil delay, instant jump.
+ * - Uses the B1 slender 4-blade summer fan cross matching the bottom-right audio feather.
+ * - Hover / focus / coarse-first-tap spins counter-clockwise at continuous high speed and
+ *   unveils 「回到过去」 without shifting the centered colophon (`CLS = 0`).
+ * - Click launches the Scheme 1 Chronicle Year Dial (`2026 -> 2021`) warp overlay.
+ * - Derives active warp state from `pathname` and clears it on `<Activity>` cleanup so
+ *   round-trip navigation (`/` <-> `/past`) can never stick on an overlay.
  */
 export function PrologueTimeMachineTrigger({ className = "" }: Readonly<{ className?: string }>) {
   const router = useRouter();
+  const pathname = useClientPathname();
   const rootRef = useRef<HTMLDivElement>(null);
-  const timerRef = useRef<number | null>(null);
+  const failsafeRef = useRef<number | null>(null);
   const lastPointerTypeRef = useRef<string>("mouse");
 
-  const [armed, setArmed] = useState(false);
-  const [warping, setWarping] = useState(false);
+  const [armedOnPath, setArmedOnPath] = useState<string | null>(null);
+  const [warpingFromPath, setWarpingFromPath] = useState<string | null>(null);
 
+  const armed = armedOnPath === pathname;
+  const warping = warpingFromPath === pathname;
   const copy = TIME_MACHINE_COPY.prologue;
 
+  const clearFailsafe = useCallback(() => {
+    if (failsafeRef.current !== null) {
+      window.clearTimeout(failsafeRef.current);
+      failsafeRef.current = null;
+    }
+  }, []);
+
+  // Cleanup runs when leaving `/` or when React 19 `<Activity>` hides this route tree.
   useEffect(() => {
     return () => {
-      if (timerRef.current !== null) {
-        window.clearTimeout(timerRef.current);
-        timerRef.current = null;
-      }
+      clearFailsafe();
+      setWarpingFromPath(null);
+      setArmedOnPath(null);
     };
-  }, []);
+  }, [pathname, clearFailsafe]);
 
   useEffect(() => {
     if (!armed) return;
     const onPointerDownOutside = (event: PointerEvent) => {
       if (rootRef.current && !rootRef.current.contains(event.target as Node)) {
-        setArmed(false);
+        setArmedOnPath(null);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
-        setArmed(false);
+        setArmedOnPath(null);
       }
     };
     document.addEventListener("pointerdown", onPointerDownOutside);
@@ -78,18 +96,25 @@ export function PrologueTimeMachineTrigger({ className = "" }: Readonly<{ classN
     router.prefetch("/past");
   };
 
+  const handleWarpComplete = useCallback(() => {
+    clearFailsafe();
+    router.push("/past");
+    failsafeRef.current = window.setTimeout(() => {
+      failsafeRef.current = null;
+      setWarpingFromPath(null);
+      setArmedOnPath(null);
+    }, FAILSAFE_RESET_MS);
+  }, [clearFailsafe, router]);
+
   const launchWarp = () => {
     if (warping) return;
     prefetchPast();
     if (prefersReducedMotion()) {
+      setArmedOnPath(null);
       router.push("/past");
       return;
     }
-    setWarping(true);
-    timerRef.current = window.setTimeout(() => {
-      timerRef.current = null;
-      router.push("/past");
-    }, WARP_DURATION_MS);
+    setWarpingFromPath(pathname);
   };
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -100,7 +125,7 @@ export function PrologueTimeMachineTrigger({ className = "" }: Readonly<{ classN
     if (warping) return;
     const touchLike = lastPointerTypeRef.current === "touch" || isCoarsePointer();
     if (touchLike && !armed) {
-      setArmed(true);
+      setArmedOnPath(pathname);
       prefetchPast();
       return;
     }
@@ -130,10 +155,9 @@ export function PrologueTimeMachineTrigger({ className = "" }: Readonly<{ classN
           aria-hidden="true"
           className="ps-tm-cross-rotor inline-flex items-center justify-center"
         >
-          <TimeMachineCrossGlyph size={18} />
+          <TimeMachineCrossGlyph size={19} />
         </span>
 
-        {/* Smoothly revealed "回到过去" label — positioned outside the 34px flow box so centered colophon never shifts */}
         <span aria-hidden="true" className="ps-tm-reveal-rail">
           <span className="ps-tm-reveal-inner">
             <span className="ps-tm-reveal-rule" />
@@ -146,9 +170,13 @@ export function PrologueTimeMachineTrigger({ className = "" }: Readonly<{ classN
         {warping ? copy.warpingAnnouncement : armed ? copy.triggerArmedHint : ""}
       </span>
 
-      {warping ? (
-        <div aria-hidden="true" className="ps-tm-warp-veil ps-tm-warp-veil--to-past" />
-      ) : null}
+      <TimeMachineWarpOverlay
+        active={warping}
+        direction="to-past"
+        caption={copy.triggerLabel}
+        durationMs={WARP_DURATION_MS}
+        onComplete={handleWarpComplete}
+      />
     </div>
   );
 }

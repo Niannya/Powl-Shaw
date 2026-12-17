@@ -737,7 +737,7 @@ async function loadPastSnapshot(
     segments: ["uncategorized"],
     name: TIME_MACHINE_COPY.taxonomy.uncategorizedLabel,
     kind: "uncategorized",
-    description: TIME_MACHINE_COPY.taxonomy.uncategorizedDescription,
+    description: null,
   });
   for (const { work } of rawWorkRows) {
     if (!categorizedWorkIds.has(work.id)) {

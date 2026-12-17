@@ -7,21 +7,21 @@ export default function PastNotFound() {
   const copy = TIME_MACHINE_COPY.states;
 
   return (
-    <>
-      <header className="wp-masthead">
-        <div className="wp-container wp-masthead-top">
-          <div className="wp-brand">
-            <p className="wp-site-title">
-              <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
-            </p>
-            <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+    <div className="wp-page-outer">
+      <div className="wp-sheet-frame">
+        <header className="wp-masthead">
+          <div className="wp-masthead-top">
+            <div className="wp-brand">
+              <p className="wp-site-title">
+                <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
+              </p>
+              <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+            </div>
+            <TimeMachineReturnButton />
           </div>
-          <TimeMachineReturnButton />
-        </div>
-      </header>
+        </header>
 
-      <main className="wp-body-wrap">
-        <div className="wp-container">
+        <main className="wp-body-wrap">
           <RouteHeadingFocus targetId="past-page-heading" />
           <section className="wp-empty-card">
             <h1 id="past-page-heading" tabIndex={-1}>
@@ -32,8 +32,8 @@ export default function PastNotFound() {
               {TIME_MACHINE_COPY.feed.backToPastHome}
             </Link>
           </section>
-        </div>
-      </main>
-    </>
+        </main>
+      </div>
+    </div>
   );
 }

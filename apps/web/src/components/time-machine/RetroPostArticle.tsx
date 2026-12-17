@@ -163,8 +163,7 @@ export function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail }>) {
         )}
 
         <p className="wp-readonly-note">
-          {copy.readOnlyCommentNotice}{" "}
-          <Link href={post.newSiteHref}>{copy.readOnlyCommentLink}</Link>
+          <Link href={post.newSiteHref}>{copy.openOriginalLink}</Link>
         </p>
       </section>
     </div>
