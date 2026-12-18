@@ -134,7 +134,9 @@ export default async function FolioCollectionsDirectoryPage({
 
       {items.length === 0 ? (
         <EmptyState
-          message={query ? "没有找到匹配的个人合集，可以换个关键词试试。" : "暂时还没有公开的个人合集。"}
+          message={
+            query ? "没有找到匹配的个人合集，可以换个关键词试试。" : "暂时还没有公开的个人合集。"
+          }
           action={
             query ? (
               <Link

@@ -457,8 +457,7 @@ function parseNcxToc(xml: string, baseDir: string): TocEntry[] {
       xml,
     )?.[1] ?? xml;
 
-  const tokenRe =
-    /<(\/?)(?:[a-zA-Z_][\w.-]*:)?(navPoint|text|content)\b([^>]*)(\/?)>/giu;
+  const tokenRe = /<(\/?)(?:[a-zA-Z_][\w.-]*:)?(navPoint|text|content)\b([^>]*)(\/?)>/giu;
   interface Frame {
     title: string;
     src: string | null;
@@ -610,7 +609,8 @@ function splitAtFragments(html: string, toc: TocEntry[]): SplitSegment[] {
         continue;
       }
 
-      const id = attrValue(match[0], "id") ?? (tagName === "a" ? attrValue(match[0], "name") : null);
+      const id =
+        attrValue(match[0], "id") ?? (tagName === "a" ? attrValue(match[0], "name") : null);
       if (id !== null) {
         const title = fragments.get(id);
         if (title !== undefined) {
@@ -695,7 +695,8 @@ function collectImages(input: {
   return images;
 }
 
-const GENERIC_TITLES = /^(?:unknown|untitled|index_split_\d+|part\d+|chapter\d+|text\d+|calibre.*|xhtml)$/iu;
+const GENERIC_TITLES =
+  /^(?:unknown|untitled|index_split_\d+|part\d+|chapter\d+|text\d+|calibre.*|xhtml)$/iu;
 const TOC_ONLY_TITLE = /^(?:目\s*录|目\s*次|contents|table\s+of\s+contents|toc)$/iu;
 
 function isTocLinkPage(rawBody: string, tocTitle: string): boolean {
@@ -912,7 +913,8 @@ export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
 
       const headingMatch = /<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/iu.exec(segment.html);
       const headingText = textOf(headingMatch?.[1] ?? "");
-      const cleanTocTitle = segment.title && !GENERIC_TITLES.test(segment.title) ? segment.title : "";
+      const cleanTocTitle =
+        segment.title && !GENERIC_TITLES.test(segment.title) ? segment.title : "";
       const title =
         cleanTocTitle ||
         headingText ||

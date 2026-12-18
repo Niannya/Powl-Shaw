@@ -55,7 +55,9 @@ export async function POST(request: Request): Promise<Response> {
       });
     } catch (error) {
       const code =
-        error instanceof PendingTagsCapacityError ? "pending_tags_capacity" : "claim_rollback_failed";
+        error instanceof PendingTagsCapacityError
+          ? "pending_tags_capacity"
+          : "claim_rollback_failed";
       return privateJson({ error: code }, 503);
     }
     if (!result.ok) return privateJson({ error: result.code }, result.status);

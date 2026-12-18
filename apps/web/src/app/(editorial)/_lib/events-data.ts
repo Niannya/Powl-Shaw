@@ -415,7 +415,9 @@ function archivedIndexRows(catalog: readonly EventCatalogEntry[]): readonly Even
   const active = new Set(currentEntries(catalog));
   const archivedParentIds = new Set(
     catalog
-      .filter((row) => row.category === "special_event" && !active.has(row) && row.parentEventId === null)
+      .filter(
+        (row) => row.category === "special_event" && !active.has(row) && row.parentEventId === null,
+      )
       .map((row) => row.id),
   );
   return catalog.filter(

@@ -1441,7 +1441,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         />
                       </div>
 
-                      {uploadStage ? <StatusNotice variant="info">{uploadStage}</StatusNotice> : null}
+                      {uploadStage ? (
+                        <StatusNotice variant="info">{uploadStage}</StatusNotice>
+                      ) : null}
 
                       {uploadFeedback ? (
                         <div id={`${fileInputId}-feedback`}>
@@ -1630,9 +1632,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                             disabled={busy || ch.bubbleCount > 0}
                             onClick={() => {
                               if (
-                                window.confirm(
-                                  `确认删除第 ${ch.chapterIndex} 章「${ch.title}」？`,
-                                )
+                                window.confirm(`确认删除第 ${ch.chapterIndex} 章「${ch.title}」？`)
                               ) {
                                 void mutateChapter(uploadableSelectedBook.slug, {
                                   action: "delete",

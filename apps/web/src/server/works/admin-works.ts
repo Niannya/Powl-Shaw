@@ -46,7 +46,10 @@ export interface AdminWorkAuthorSuccess {
 
 export type AdminWorkAuthorResult = AdminWorkAuthorSuccess | AdminWorkAuthorFailure;
 
-function fail(code: AdminWorkAuthorErrorCode, status: AdminWorkAuthorFailure["status"]): AdminWorkAuthorFailure {
+function fail(
+  code: AdminWorkAuthorErrorCode,
+  status: AdminWorkAuthorFailure["status"],
+): AdminWorkAuthorFailure {
   return { ok: false, code, status };
 }
 

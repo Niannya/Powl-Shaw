@@ -8,13 +8,14 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { P5_UI_COPY } from "@/config/site-copy";
+import { MOBILE_APP_COPY, P5_UI_COPY } from "@/config/site-copy";
 import {
   clampExcerptText,
   exportExcerptCardPngBlob,
   renderExcerptCardCanvas,
   type ExcerptCardStyle,
 } from "@/lib/ui/excerpt-card-export";
+import { isCapacitorNative, shareOrSaveImageBlob } from "@/lib/ui/native-bridge";
 
 export interface ExcerptShareSeed {
   readonly quoteText: string;
@@ -139,11 +140,30 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     setStatusMessage(null);
     try {
       const { blob } = await exportExcerptCardPngBlob(payload);
+      const safeTitle =
+        payload.sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
+      const filename = `powlshaw-${safeTitle}-${payload.style}.png`;
+
+      const shareOutcome = await shareOrSaveImageBlob(blob, filename, payload.sourceTitle);
+      if (shareOutcome === "shared") {
+        setStatusMessage({
+          variant: "success",
+          text: MOBILE_APP_COPY.shareCardNativeSharedNotice,
+        });
+        return;
+      }
+      if (shareOutcome === "cancelled") {
+        setStatusMessage({
+          variant: "info",
+          text: MOBILE_APP_COPY.shareCardNativeCancelledNotice,
+        });
+        return;
+      }
+
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
-      const safeTitle = payload.sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
       link.href = url;
-      link.download = `powlshaw-${safeTitle}-${payload.style}.png`;
+      link.download = filename;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -285,8 +305,12 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 disabled={exporting}
                 onClick={() => void handleDownload()}
               >
-                <Icon name="download" size={14} />
-                <span>{p5.shareCardDownloadAction}</span>
+                <Icon name={isCapacitorNative() ? "share-2" : "download"} size={14} />
+                <span>
+                  {isCapacitorNative()
+                    ? MOBILE_APP_COPY.shareCardNativeAction
+                    : p5.shareCardDownloadAction}
+                </span>
               </ArictiaButton>
               <PaperButton
                 type="button"

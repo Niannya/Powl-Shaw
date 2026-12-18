@@ -153,7 +153,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
       {/* Constant 1px Top Reading Progress Line (`z-[103]`) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed top-0 right-0 left-0 z-[103] h-[1px] bg-transparent"
+        className="pointer-events-none fixed top-[var(--safe-area-top)] right-0 left-0 z-[103] h-[1px] bg-transparent"
       >
         <div
           className="h-full origin-left bg-[var(--ws-accent)] transition-transform duration-75"
@@ -172,7 +172,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
             setHeaderHasFocus(false);
           }
         }}
-        className="ps-book-sticky-shell"
+        className="ps-book-sticky-shell bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)]"
       >
         {/* Mobile < 640px Merged 48px Single-Bar Immersive Header (`< 400px` compact abbreviations) */}
         <div className="ps-system-ui flex h-[var(--reader-mobile-bar-h)] items-center justify-between gap-1.5 border-b border-[var(--ws-accent)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium sm:hidden">

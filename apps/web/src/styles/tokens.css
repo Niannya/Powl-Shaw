@@ -30,11 +30,16 @@
   --spacing-3: calc(3 * var(--lh));
   --spacing-4: calc(4 * var(--lh));
 
-  /* 2. Physical Shell Heights (`02 §2.1–2.2`, D70, D74) */
+  /* 2. Physical Shell Heights & Edge-to-Edge Safe Areas (`02 §2.1–2.2`, D70, D74, Mobile App Spec) */
+  --safe-area-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-area-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-area-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-area-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+  --app-bottom-nav-h: 0px;
   --header-main-h: 58px;
   --reader-eyebrow-h: 34px;
   --reader-mobile-bar-h: 48px;
-  --shell-total-h: var(--header-main-h);
+  --shell-total-h: calc(var(--header-main-h) + var(--safe-area-top));
   --shell-visible-h: var(--shell-total-h);
 
   /* 3. Six-Tier Typography Stacks (`02 §4.1`, `"Noto Serif SC"` first-class, zero font-weight: 800, zero Inter) */
@@ -580,8 +585,8 @@
     --page-padding-bottom: calc(2.5 * var(--lh-mobile));
   }
   [data-shell="book"] {
-    --shell-total-h: var(--reader-mobile-bar-h);
-    --shell-visible-h: var(--reader-mobile-bar-h);
+    --shell-total-h: calc(var(--reader-mobile-bar-h) + var(--safe-area-top));
+    --shell-visible-h: calc(var(--reader-mobile-bar-h) + var(--safe-area-top));
   }
   [data-shell="book"][data-header-collapsed="true"] {
     --shell-visible-h: 0px;

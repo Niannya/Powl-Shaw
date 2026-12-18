@@ -290,9 +290,7 @@ export async function loadReadingEssayDetail(
       visibility,
       hasSpoilerWarning: Number(row["has_spoiler_warning"]) === 1,
       maxSpoilerChapterIndex:
-        row["max_spoiler_chapter_index"] === null
-          ? null
-          : Number(row["max_spoiler_chapter_index"]),
+        row["max_spoiler_chapter_index"] === null ? null : Number(row["max_spoiler_chapter_index"]),
       publishedDateLabel: String(row["created_at"]).slice(0, 10),
     },
   };

@@ -1,0 +1,250 @@
+name: Mobile App Release (Android & iOS)
+
+on:
+  push:
+    tags:
+      - "app-v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 0.1.0)"
+        required: false
+        default: ""
+      server_url:
+        description: "Override online PowlShaw origin (default: https://powlshaw.vercel.app)"
+        required: false
+        default: "https://powlshaw.vercel.app"
+      publish_release:
+        description: "Create or update a GitHub Release"
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  POWLSHAW_APP_URL: ${{ github.event.inputs.server_url || 'https://powlshaw.vercel.app' }}
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      version_code: ${{ steps.meta.outputs.version_code }}
+      tag: ${{ steps.meta.outputs.tag }}
+      should_release: ${{ steps.meta.outputs.should_release }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
+            VERSION="${GITHUB_REF_NAME#app-v}"
+            TAG="${GITHUB_REF_NAME}"
+            SHOULD_RELEASE="true"
+          else
+            INPUT_VER="${{ github.event.inputs.version }}"
+            if [[ -n "${INPUT_VER}" ]]; then
+              VERSION="${INPUT_VER#v}"
+            else
+              VERSION="$(node -p 'require("./apps/mobile/package.json").version')"
+            fi
+            TAG="app-v${VERSION}"
+            SHOULD_RELEASE="${{ github.event.inputs.publish_release || 'true' }}"
+          fi
+
+          IFS='.' read -r MAJOR MINOR PATCH _ <<< "${VERSION}"
+          MAJOR="${MAJOR:-0}"
+          MINOR="${MINOR:-1}"
+          PATCH="${PATCH:-0}"
+          VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
+          if (( VERSION_CODE < 1 )); then
+            VERSION_CODE=1
+          fi
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
+
+  build-android:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      signed: ${{ steps.sign-check.outputs.signed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: pnpm install --frozen-lockfile
+      - name: Build mobile shell and sync Android project
+        run: pnpm --filter @powlshaw/mobile sync:android
+      - name: Detect Android signing secrets
+        id: sign-check
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [[ -n "${KEYSTORE_B64}" ]]; then
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+            printf '%s' "${KEYSTORE_B64}" | base64 -d > "${RUNNER_TEMP}/powlshaw-release.jks"
+          else
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build Android APK (and AAB when signed)
+        working-directory: apps/mobile/android
+        env:
+          POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+          POWLSHAW_KEYSTORE_FILE: ${{ runner.temp }}/powlshaw-release.jks
+          POWLSHAW_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          POWLSHAW_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          POWLSHAW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x ./gradlew
+          mkdir -p "${RUNNER_TEMP}/android-out"
+          if [[ "${{ steps.sign-check.outputs.signed }}" == "true" ]]; then
+            ./gradlew assembleRelease bundleRelease --no-daemon
+            cp app/build/outputs/apk/release/app-release.apk \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-release.aab"
+          else
+            ./gradlew assembleDebug --no-daemon
+            cp app/build/outputs/apk/debug/app-debug.apk \
+              "${RUNNER_TEMP}/android-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-android-debug.apk"
+          fi
+          rm -f "${RUNNER_TEMP}/powlshaw-release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-artifacts
+          path: ${{ runner.temp }}/android-out/*
+          if-no-files-found: error
+
+  build-ios:
+    needs: prepare
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build mobile shell and sync iOS project
+        run: pnpm --filter @powlshaw/mobile sync:ios
+      - name: Build unsigned iOS IPA via Xcode + SPM
+        working-directory: apps/mobile/ios/App
+        env:
+          POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+        run: |
+          xcodebuild -version
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          if [[ -d "App.xcworkspace" ]]; then
+            BUILD_TARGET=(-workspace App.xcworkspace)
+          else
+            BUILD_TARGET=(-project App.xcodeproj)
+          fi
+
+          xcodebuild "${BUILD_TARGET[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/PowlShaw.xcarchive" \
+            MARKETING_VERSION="${POWLSHAW_VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${POWLSHAW_VERSION_CODE}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+          mkdir -p "${RUNNER_TEMP}/ipa/Payload"
+          cp -R "${RUNNER_TEMP}/PowlShaw.xcarchive/Products/Applications/App.app" \
+            "${RUNNER_TEMP}/ipa/Payload/App.app"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry \
+            "${RUNNER_TEMP}/ios-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: ${{ runner.temp }}/ios-out/*
+          if-no-files-found: error
+
+  release:
+    needs: [prepare, build-android, build-ios]
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-artifacts
+          path: release-assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-artifacts
+          path: release-assets
+      - name: Generate SHA-256 checksums and release notes
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
+          SERVER_URL: ${{ env.POWLSHAW_APP_URL }}
+        run: |
+          (cd release-assets && sha256sum * > SHA256SUMS.txt)
+          cat <<EOF > release-notes.md
+          ## 破晓 PowlShaw 移动客户端 v${VERSION}
+
+          - **线上站点**：\`${SERVER_URL}\`
+          - **应用包名**：\`com.powlshaw.app\`
+          - **Android 签名状态**：$( [[ "${ANDROID_SIGNED}" == "true" ]] && echo "正式 Release Keystore 签名（支持后续版本无缝覆盖升级）" || echo "调试签名预览版（配置 ANDROID_KEYSTORE_* Secrets 后自动切换正式签名）" )
+
+          ### 下载与安装说明
+
+          #### Android（安卓）
+          1. 下载 \`PowlShaw-v${VERSION}-android-*.apk\` 直接安装（首次安装如提示未知来源，请允许浏览器/文件管理器安装）。
+          2. 支持 Android 15/16 Edge-to-Edge 安全区、四案素纸×昼夜状态栏同步、预测性返回与书摘图系统原生分享/保存。
+
+          #### iOS（苹果）
+          - **侧载安装**：下载 \`PowlShaw-v${VERSION}-ios-unsigned.ipa\`，使用 **AltStore / SideStore / Sideloadly / TrollStore / LiveContainer** 签名安装。
+          - **免侧载主屏安装（推荐普通 iOS 用户）**：使用 Safari 打开 \`${SERVER_URL}\`，点击底部分享图标 → **「添加到主屏幕」**，即可以独立全屏 PWA 形态使用同样的底部导览栏与素纸昼夜适配。
+
+          ### 文件校验（SHA-256）
+          \`\`\`
+          $(cat release-assets/SHA256SUMS.txt)
+          \`\`\`
+          EOF
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release edit "${TAG}" --title "破晓 PowlShaw App v${VERSION}" --notes-file release-notes.md
+            gh release upload "${TAG}" release-assets/* --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --title "破晓 PowlShaw App v${VERSION}" \
+              --notes-file release-notes.md
+          fi

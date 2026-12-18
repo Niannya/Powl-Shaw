@@ -266,9 +266,9 @@ describe("reading system bug regressions", () => {
     await storage.putObject("staging", job1.stagingKey, fiveChapters, {
       contentType: "application/epub+zip",
     });
-    expect(
-      (await processUploadJob(job1.jobId, { client: handle.client, storage })).status,
-    ).toBe("committed");
+    expect((await processUploadJob(job1.jobId, { client: handle.client, storage })).status).toBe(
+      "committed",
+    );
 
     // Pending cache tags should contain reading:shorten-book after commit
     const pending = await handle.client.execute({
@@ -309,9 +309,9 @@ describe("reading system bug regressions", () => {
     await storage.putObject("staging", job2.stagingKey, twoChapters, {
       contentType: "application/epub+zip",
     });
-    expect(
-      (await processUploadJob(job2.jobId, { client: handle.client, storage })).status,
-    ).toBe("committed");
+    expect((await processUploadJob(job2.jobId, { client: handle.client, storage })).status).toBe(
+      "committed",
+    );
 
     // Enrollment frontier must be clamped to 2 so progress sync never breaks with 400
     const clamped = await findEnrollment(handle.client, bookId, memberId);
@@ -415,7 +415,10 @@ describe("reading system bug regressions", () => {
       "essay-detail-book",
       membersId,
     );
-    expect(membersForGuest).toMatchObject({ kind: "login_required", bookSlug: "essay-detail-book" });
+    expect(membersForGuest).toMatchObject({
+      kind: "login_required",
+      bookSlug: "essay-detail-book",
+    });
 
     const membersForMember = await loadReadingEssayDetail(
       handle.client,

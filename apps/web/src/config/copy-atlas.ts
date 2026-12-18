@@ -46,8 +46,16 @@ export interface CopyTierMeta {
 
 export const COPY_TIERS: readonly CopyTierMeta[] = [
   { id: "chrome", label: "全局框架", description: "顶栏、页脚、快捷搜索、阅读眉栏与通用提示" },
-  { id: "public", label: "公开主站页面", description: "门廊、首页、正赛、活动、评议、共读、展厅、作品页等" },
-  { id: "desk", label: "个人与后台工作台", description: "创作台、书架、认领、消息、编务与管理后台" },
+  {
+    id: "public",
+    label: "公开主站页面",
+    description: "门廊、首页、正赛、活动、评议、共读、展厅、作品页等",
+  },
+  {
+    id: "desk",
+    label: "个人与后台工作台",
+    description: "创作台、书架、认领、消息、编务与管理后台",
+  },
   { id: "archived", label: "历史归档", description: "旧版已停用键位，仅保留用于核查与重置" },
 ] as const;
 
@@ -86,7 +94,14 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
         { id: "meta", label: "站点元标题与简介", hint: "浏览器标签与 SEO 默认描述", span: 6 },
         { id: "topbar", label: "顶栏外观与账号菜单", hint: "素纸/昼夜切换与个人下拉菜单", span: 6 },
       ],
-      [{ id: "nav", label: "主导航栏目与抽屉", hint: "正赛 / 活动 / 共读 / 评议 / 展厅 / 空房间 / 检索", span: 12 }],
+      [
+        {
+          id: "nav",
+          label: "主导航栏目与抽屉",
+          hint: "正赛 / 活动 / 共读 / 评议 / 展厅 / 空房间 / 检索",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -99,7 +114,12 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "页面底部创社印记、版权说明、邮箱与 QQ 群等联系入口。",
     wireframe: [
       [
-        { id: "colophon", label: "奥付与版权说明", hint: "EST. 2017、版权声明与 RSS/关于链接", span: 6 },
+        {
+          id: "colophon",
+          label: "奥付与版权说明",
+          hint: "EST. 2017、版权声明与 RSS/关于链接",
+          span: 6,
+        },
         { id: "contact", label: "联系方式与图标提示", hint: "邮箱、QQ 群号与无障碍提示", span: 6 },
       ],
     ],
@@ -116,7 +136,12 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
       [{ id: "modal-head", label: "弹窗标题与搜索框", hint: "输入框占位词与快捷键提示", span: 12 }],
       [
         { id: "modal-quick", label: "常用快捷入口", hint: "空查询时的常用页面跳转", span: 6 },
-        { id: "modal-groups", label: "结果分组名称", hint: "作品 / 作者 / 评议 / 书评 / 讨论 / 共读", span: 6 },
+        {
+          id: "modal-groups",
+          label: "结果分组名称",
+          hint: "作品 / 作者 / 评议 / 书评 / 讨论 / 共读",
+          span: 6,
+        },
       ],
     ],
   },
@@ -129,8 +154,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "works",
     summary: "内书阅读壳层顶部控制栏（标准纸本、字号缩放、防剧透）与赛道/印章标签。",
     wireframe: [
-      [{ id: "reader-bar", label: "内书顶部控制栏", hint: "返回、标准/原版、字号 A-/A+、移动端抽屉", span: 12 }],
-      [{ id: "glyphs", label: "赛道名与印章标签", hint: "正赛 / 奇幻 / 科幻 / 外场 / 入围印章", span: 12 }],
+      [
+        {
+          id: "reader-bar",
+          label: "内书顶部控制栏",
+          hint: "返回、标准/原版、字号 A-/A+、移动端抽屉",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "glyphs",
+          label: "赛道名与印章标签",
+          hint: "正赛 / 奇幻 / 科幻 / 外场 / 入围印章",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -147,8 +186,18 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
         { id: "forms", label: "通用表单校验提示", hint: "必填、空格、字数限制与格式提示", span: 6 },
       ],
       [
-        { id: "error-pages", label: "404 / 403 / 崩溃异常页", hint: "未找到、无权访问与重试按钮", span: 6 },
-        { id: "api-errors", label: "业务与权限拦截报错", hint: "登录过期、限流、版本冲突与违规拦截", span: 6 },
+        {
+          id: "error-pages",
+          label: "404 / 403 / 崩溃异常页",
+          hint: "未找到、无权访问与重试按钮",
+          span: 6,
+        },
+        {
+          id: "api-errors",
+          label: "业务与权限拦截报错",
+          hint: "登录过期、限流、版本冲突与违规拦截",
+          span: 6,
+        },
       ],
     ],
   },
@@ -165,7 +214,12 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     wireframe: [
       [
         { id: "brand", label: "品牌题字与落款", hint: "「破晓」、POWLSHAW 与创社印记", span: 8 },
-        { id: "appearance", label: "素纸与昼夜切换", hint: "四案素纸名称、昼夜与音轨按钮提示", span: 4 },
+        {
+          id: "appearance",
+          label: "素纸与昼夜切换",
+          hint: "四案素纸名称、昼夜与音轨按钮提示",
+          span: 4,
+        },
       ],
       [{ id: "gates", label: "双门主副入口按钮", hint: "进入质明集 / 空房间", span: 12 }],
     ],
@@ -179,10 +233,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "当期封面主视觉、近期新作列表、历年正赛与活动编年史、公告手风琴。",
     wireframe: [
-      [{ id: "hero", label: "封面主视觉区", hint: "眉题、期号、主标题、关键词与三枚入口按钮", span: 12 }],
+      [
+        {
+          id: "hero",
+          label: "封面主视觉区",
+          hint: "眉题、期号、主标题、关键词与三枚入口按钮",
+          span: 12,
+        },
+      ],
       [{ id: "recent", label: "近期新作区", hint: "栏目标题、查看全部链接与空态提示", span: 12 }],
       [
-        { id: "chronicle", label: "历年破晓与活动编年", hint: "正赛编年、特别活动与全部链接", span: 6 },
+        {
+          id: "chronicle",
+          label: "历年破晓与活动编年",
+          hint: "正赛编年、特别活动与全部链接",
+          span: 6,
+        },
         { id: "bulletins", label: "公告手风琴区", hint: "公告标题、置顶标签与空态提示", span: 6 },
       ],
     ],
@@ -196,10 +262,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "当期与历届正赛目录、轮次转轮、赛制规则注记与整卷加入订书机。",
     wireframe: [
-      [{ id: "header", label: "正赛页眉与当期切换", hint: "页面标题、简介、当期/往期标签与转轮提示", span: 12 }],
+      [
+        {
+          id: "header",
+          label: "正赛页眉与当期切换",
+          hint: "页面标题、简介、当期/往期标签与转轮提示",
+          span: 12,
+        },
+      ],
       [
         { id: "rules", label: "各届赛制说明", hint: "1–3 届、4 届、5–9 届规则注记", span: 6 },
-        { id: "actions", label: "文集操作与空态", hint: "当期评议、提问箱、创作谈、整卷装订与空态", span: 6 },
+        {
+          id: "actions",
+          label: "文集操作与空态",
+          hint: "当期评议、提问箱、创作谈、整卷装订与空态",
+          span: 6,
+        },
       ],
     ],
   },
@@ -212,8 +290,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "冬夏活与主题写作活动目录、五态标签、截稿提示与结项勘误。",
     wireframe: [
-      [{ id: "header", label: "活动页眉与状态标签", hint: "页眉简介、按届查找、筹备/写作/评议/创作谈/归档", span: 12 }],
-      [{ id: "volume", label: "活动文集、截稿与勘误", hint: "篇目统计、截稿时间、隐名提示、勘误与空态", span: 12 }],
+      [
+        {
+          id: "header",
+          label: "活动页眉与状态标签",
+          hint: "页眉简介、按届查找、筹备/写作/评议/创作谈/归档",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "volume",
+          label: "活动文集、截稿与勘误",
+          hint: "篇目统计、截稿时间、隐名提示、勘误与空态",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -225,12 +317,36 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "评议总览、风羽丝线图画布、纯白评议读本、交叉点阵与自由署名写评。",
     wireframe: [
-      [{ id: "overview", label: "评议总览与选场", hint: "当期/往期分组、快速选场与场次统计", span: 12 }],
       [
-        { id: "silk", label: "丝线图与交互控制", hint: "缩放/复位、拖拽整理、选中丝线与展读提示", span: 6 },
-        { id: "reader", label: "评议读本与点阵", hint: "读本栏、票型、附议、附言、导出与点阵图例", span: 6 },
+        {
+          id: "overview",
+          label: "评议总览与选场",
+          hint: "当期/往期分组、快速选场与场次统计",
+          span: 12,
+        },
       ],
-      [{ id: "composer", label: "写评与修订表单", hint: "自由署名、本人身份勾选、投票与原文对照", span: 12 }],
+      [
+        {
+          id: "silk",
+          label: "丝线图与交互控制",
+          hint: "缩放/复位、拖拽整理、选中丝线与展读提示",
+          span: 6,
+        },
+        {
+          id: "reader",
+          label: "评议读本与点阵",
+          hint: "读本栏、票型、附议、附言、导出与点阵图例",
+          span: 6,
+        },
+      ],
+      [
+        {
+          id: "composer",
+          label: "写评与修订表单",
+          hint: "自由署名、本人身份勾选、投票与原文对照",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -242,10 +358,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "全站公开问答、向作品作者/创作谈提问、收件与回信管理。",
     wireframe: [
-      [{ id: "browse", label: "公开问答与检索", hint: "页眉、公开/收到/问过标签、找文章/找人搜索", span: 12 }],
       [
-        { id: "compose", label: "投递提问表单", hint: "选择收件人、匿名/署名身份、字数与寄出", span: 6 },
-        { id: "manage", label: "回答、公开与收信设置", hint: "回答表单、申请/同意公开、归档、屏蔽与报错", span: 6 },
+        {
+          id: "browse",
+          label: "公开问答与检索",
+          hint: "页眉、公开/收到/问过标签、找文章/找人搜索",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "compose",
+          label: "投递提问表单",
+          hint: "选择收件人、匿名/署名身份、字数与寄出",
+          span: 6,
+        },
+        {
+          id: "manage",
+          label: "回答、公开与收信设置",
+          hint: "回答表单、申请/同意公开、归档、屏蔽与报错",
+          span: 6,
+        },
       ],
     ],
   },
@@ -258,12 +391,36 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "共读书目总厅、报名与防剧透锁、分章进度表、章节阅读气泡与长篇书评。",
     wireframe: [
-      [{ id: "hall", label: "共读总厅与报名弹窗", hint: "招募/共读/结营状态、报名笔名与防剧透锁", span: 12 }],
       [
-        { id: "matrix", label: "日程与分章进度表", hint: "周度日程、进度格、向前顺推确认", span: 6 },
-        { id: "bubbles", label: "阅读室目录与批注气泡", hint: "目录抽屉、划线批注、整章批注与回应", span: 6 },
+        {
+          id: "hall",
+          label: "共读总厅与报名弹窗",
+          hint: "招募/共读/结营状态、报名笔名与防剧透锁",
+          span: 12,
+        },
       ],
-      [{ id: "essays", label: "共读长篇书评", hint: "剧透折叠提示、撰写书评与引用字数限制", span: 12 }],
+      [
+        {
+          id: "matrix",
+          label: "日程与分章进度表",
+          hint: "周度日程、进度格、向前顺推确认",
+          span: 6,
+        },
+        {
+          id: "bubbles",
+          label: "阅读室目录与批注气泡",
+          hint: "目录抽屉、划线批注、整章批注与回应",
+          span: 6,
+        },
+      ],
+      [
+        {
+          id: "essays",
+          label: "共读长篇书评",
+          hint: "剧透折叠提示、撰写书评与引用字数限制",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -275,7 +432,14 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "salon",
     summary: "展厅入口页：总标题、导语及 FOLIOS / NOTES / THREADS 三个板块预览。",
     wireframe: [
-      [{ id: "portal", label: "展厅页眉与三栏入口", hint: "GALLERY / 展厅标题导语与查看全部链接", span: 12 }],
+      [
+        {
+          id: "portal",
+          label: "展厅页眉与三栏入口",
+          hint: "GALLERY / 展厅标题导语与查看全部链接",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -287,10 +451,29 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "salon",
     summary: "个人作品陈列、个人合集栏目与编排页、排序筛选与侧边标签/评论。",
     wireframe: [
-      [{ id: "collections", label: "个人合集栏目与编排", hint: "个人合集卡片、所有合集入口与编排表单", span: 12 }],
-      [{ id: "filters", label: "查找、排序与筛选栏", hint: "显示视图、来源、状态与五种排序文案", span: 12 }],
       [
-        { id: "entries", label: "作品流条目与分页", hint: "发布/更新日期、连载进度、已读/想读与翻页", span: 8 },
+        {
+          id: "collections",
+          label: "个人合集栏目与编排",
+          hint: "个人合集卡片、所有合集入口与编排表单",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "filters",
+          label: "查找、排序与筛选栏",
+          hint: "显示视图、来源、状态与五种排序文案",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "entries",
+          label: "作品流条目与分页",
+          hint: "发布/更新日期、连载进度、已读/想读与翻页",
+          span: 8,
+        },
         { id: "sidebar", label: "右侧标签与近期评论", hint: "标签索引与近期读者评论", span: 4 },
       ],
     ],
@@ -305,10 +488,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "短动态墙 NOTES、长讨论区 THREADS、作品微卡片、引用与回复操作。",
     wireframe: [
       [
-        { id: "notes", label: "NOTES 短动态与月度归档", hint: "发布框、字数提示、黑幕与作品联想", span: 6 },
-        { id: "threads", label: "THREADS 讨论与回帖", hint: "发起讨论、只看楼主、作品书目与提案徽标", span: 6 },
+        {
+          id: "notes",
+          label: "NOTES 短动态与月度归档",
+          hint: "发布框、字数提示、黑幕与作品联想",
+          span: 6,
+        },
+        {
+          id: "threads",
+          label: "THREADS 讨论与回帖",
+          hint: "发起讨论、只看楼主、作品书目与提案徽标",
+          span: 6,
+        },
       ],
-      [{ id: "actions", label: "编辑窗口、删除与错误提示", hint: "30 分钟修订窗、确认删除与状态反馈", span: 12 }],
+      [
+        {
+          id: "actions",
+          label: "编辑窗口、删除与错误提示",
+          hint: "30 分钟修订窗、确认删除与状态反馈",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -320,10 +520,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "wander",
     summary: "自由拼贴白布、碎纸袋抽句、便条对话框、纸片排版调节与明信片导出。",
     wireframe: [
-      [{ id: "canvas", label: "页眉、画布与空态", hint: "空房间标题导语、打乱/布置/清空与画布空态", span: 12 }],
       [
-        { id: "tray", label: "碎纸袋抽句与便条", hint: "作品/评议抽句池、拼贴、溯源与新建便条", span: 6 },
-        { id: "inspector", label: "纸片排版、导出与分享", hint: "底材/字阶/横竖排、坐标与 PNG/.canvas/短链", span: 6 },
+        {
+          id: "canvas",
+          label: "页眉、画布与空态",
+          hint: "空房间标题导语、打乱/布置/清空与画布空态",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "tray",
+          label: "碎纸袋抽句与便条",
+          hint: "作品/评议抽句池、拼贴、溯源与新建便条",
+          span: 6,
+        },
+        {
+          id: "inspector",
+          label: "纸片排版、导出与分享",
+          hint: "底材/字阶/横竖排、坐标与 PNG/.canvas/短链",
+          span: 6,
+        },
       ],
     ],
   },
@@ -336,10 +553,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "高级筛选检索页、目录/编年视图、合订本订书机与 A5/骑马钉印刷。",
     wireframe: [
-      [{ id: "filters", label: "检索栏与包含/排除筛选", hint: "排序、届次、赛道、作者、标签与字数区间", span: 12 }],
       [
-        { id: "results", label: "检索结果与分页空态", hint: "目录/编年视图、页码汇总与无结果提示", span: 6 },
-        { id: "bindery", label: "订书机与印刷装订", hint: "EPUB 3.0 导出、A5 印刷预览与 A4 骑马钉", span: 6 },
+        {
+          id: "filters",
+          label: "检索栏与包含/排除筛选",
+          hint: "排序、届次、赛道、作者、标签与字数区间",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "results",
+          label: "检索结果与分页空态",
+          hint: "目录/编年视图、页码汇总与无结果提示",
+          span: 6,
+        },
+        {
+          id: "bindery",
+          label: "订书机与印刷装订",
+          hint: "EPUB 3.0 导出、A5 印刷预览与 A4 骑马钉",
+          span: 6,
+        },
       ],
     ],
   },
@@ -352,8 +586,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "实验室编目总厅：标题导语、状态标签与各项策划项目简介。",
     wireframe: [
-      [{ id: "lab-head", label: "实验室页眉与状态标签", hint: "COLLAGE / 实验室导语、待上线/策划中", span: 12 }],
-      [{ id: "lab-items", label: "各实验项目标题与引言", hint: "世界观共创、危机合约、交换/接龙、地图、PawlkMon", span: 12 }],
+      [
+        {
+          id: "lab-head",
+          label: "实验室页眉与状态标签",
+          hint: "COLLAGE / 实验室导语、待上线/策划中",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "lab-items",
+          label: "各实验项目标题与引言",
+          hint: "世界观共创、危机合约、交换/接龙、地图、PawlkMon",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -365,7 +613,14 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "关于破晓页面标题、简介与后台编辑入口提示。",
     wireframe: [
-      [{ id: "about", label: "关于页标题与入口", hint: "页眉标题、社团简介与管理台编辑链接", span: 12 }],
+      [
+        {
+          id: "about",
+          label: "关于页标题与入口",
+          hint: "页眉标题、社团简介与管理台编辑链接",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -377,9 +632,30 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "works",
     summary: "作品正文页：标准纸本提示、多章导航、原注与装帧源码、点赞标记、邻篇与评论区。",
     wireframe: [
-      [{ id: "reading", label: "正文页眉、章节与多模态", hint: "标准纸本提示、字数、伴读曲目、PDF/图集与原注", span: 12 }],
-      [{ id: "backlinks", label: "页底互动、标记与订书机", hint: "点赞、想读/在读/已读、展厅提及、随机串门与订书机", span: 12 }],
-      [{ id: "comments", label: "文末评论区与批注", hint: "评论发布、回复、黑幕提示、盲审回应与删评确认", span: 12 }],
+      [
+        {
+          id: "reading",
+          label: "正文页眉、章节与多模态",
+          hint: "标准纸本提示、字数、伴读曲目、PDF/图集与原注",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "backlinks",
+          label: "页底互动、标记与订书机",
+          hint: "点赞、想读/在读/已读、展厅提及、随机串门与订书机",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "comments",
+          label: "文末评论区与批注",
+          hint: "评论发布、回复、黑幕提示、盲审回应与删评确认",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -391,10 +667,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "作者公开主页五签（总览/作品/评议/点格子/展台/提问箱）与资料编辑页。",
     wireframe: [
-      [{ id: "profile-head", label: "主页头栏与标签页", hint: "公开主页页眉、作品/评议/阅读墙/展台/提问箱标签", span: 12 }],
       [
-        { id: "reading-wall", label: "点格子阅读墙与短评", hint: "方格墙/文字表、短评编辑与空态提示", span: 6 },
-        { id: "profile-edit", label: "个人资料与主页展示设置", hint: "昵称、签名、头像上传与勾选展示作品/署名", span: 6 },
+        {
+          id: "profile-head",
+          label: "主页头栏与标签页",
+          hint: "公开主页页眉、作品/评议/阅读墙/展台/提问箱标签",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "reading-wall",
+          label: "点格子阅读墙与短评",
+          hint: "方格墙/文字表、短评编辑与空态提示",
+          span: 6,
+        },
+        {
+          id: "profile-edit",
+          label: "个人资料与主页展示设置",
+          hint: "昵称、签名、头像上传与勾选展示作品/署名",
+          span: 6,
+        },
       ],
     ],
   },
@@ -408,8 +701,18 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "受邀成员登录、凭邀请码注册与 15 分钟一次性口令重置密码页面。",
     wireframe: [
       [
-        { id: "login", label: "登录页与通用表单提示", hint: "账号密码字段说明、登录成功与报错提示", span: 6 },
-        { id: "register-reset", label: "邀请码注册与密码重置", hint: "邀请码、初始笔名与一次性口令表单", span: 6 },
+        {
+          id: "login",
+          label: "登录页与通用表单提示",
+          hint: "账号密码字段说明、登录成功与报错提示",
+          span: 6,
+        },
+        {
+          id: "register-reset",
+          label: "邀请码注册与密码重置",
+          hint: "邀请码、初始笔名与一次性口令表单",
+          span: 6,
+        },
       ],
     ],
   },
@@ -425,10 +728,22 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "工作台侧栏导航、我的作品状态、修改密码与个人书架筛选。",
     wireframe: [
       [
-        { id: "nav", label: "工作台导航与角色标签", hint: "侧栏栏目名、角色名称与可见性标签", span: 6 },
+        {
+          id: "nav",
+          label: "工作台导航与角色标签",
+          hint: "侧栏栏目名、角色名称与可见性标签",
+          span: 6,
+        },
         { id: "bookshelf", label: "我的书架", hint: "想读/在读/已读/喜欢筛选与空态", span: 6 },
       ],
-      [{ id: "account", label: "作品操作与修改密码", hint: "编辑/撤回确认、修改密码与管理入口说明", span: 12 }],
+      [
+        {
+          id: "account",
+          label: "作品操作与修改密码",
+          hint: "编辑/撤回确认、修改密码与管理入口说明",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -440,12 +755,36 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "works",
     summary: "写作工具栏、署名与投稿设置、版式预设与自定义 CSS、历史版本对照、批量代收稿。",
     wireframe: [
-      [{ id: "toolbar", label: "顶栏与排印工具栏", hint: "单栏/分屏、保存草稿、发布按钮与格式化工具", span: 12 }],
       [
-        { id: "meta", label: "标题、笔名与投稿设置", hint: "标签、链接短名、笔名、活动投稿与撤回", span: 6 },
-        { id: "skins", label: "装帧预设、字体与自定义 CSS", hint: "版式分组、10 套预设、字距尾花、原注与历史快照", span: 6 },
+        {
+          id: "toolbar",
+          label: "顶栏与排印工具栏",
+          hint: "单栏/分屏、保存草稿、发布按钮与格式化工具",
+          span: 12,
+        },
       ],
-      [{ id: "intake", label: "批量代收稿与发布报错", hint: "批量导入稿件向导与发布校验报错", span: 12 }],
+      [
+        {
+          id: "meta",
+          label: "标题、笔名与投稿设置",
+          hint: "标签、链接短名、笔名、活动投稿与撤回",
+          span: 6,
+        },
+        {
+          id: "skins",
+          label: "装帧预设、字体与自定义 CSS",
+          hint: "版式分组、10 套预设、字距尾花、原注与历史快照",
+          span: 6,
+        },
+      ],
+      [
+        {
+          id: "intake",
+          label: "批量代收稿与发布报错",
+          hint: "批量导入稿件向导与发布校验报错",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -459,7 +798,12 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     wireframe: [
       [
         { id: "pens", label: "笔名管理", hint: "新建/改名/合并/删除笔名与主页展示开关", span: 6 },
-        { id: "claims", label: "历史作品认领", hint: "搜索历史作品、填写核验说明、状态与报错", span: 6 },
+        {
+          id: "claims",
+          label: "历史作品认领",
+          hint: "搜索历史作品、填写核验说明、状态与报错",
+          span: 6,
+        },
       ],
     ],
   },
@@ -474,7 +818,12 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     wireframe: [
       [
         { id: "drawer", label: "私密抽屉", hint: "草稿、个人划线与待答队列筛选及空态", span: 6 },
-        { id: "inbox", label: "站内消息与通知 RSS", hint: "全部/未读筛选、通知类型名与 RSS 密钥管理", span: 6 },
+        {
+          id: "inbox",
+          label: "站内消息与通知 RSS",
+          hint: "全部/未读筛选、通知类型名与 RSS 密钥管理",
+          span: 6,
+        },
       ],
     ],
   },
@@ -487,10 +836,27 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     zone: "core",
     summary: "新建与配置正赛/活动、轮次与阶段控制、投稿晋级确认、逐篇公开与 .xlsx 互导。",
     wireframe: [
-      [{ id: "event-form", label: "新建与编辑活动表单", hint: "届次、轮次、赛道、评委、收稿与评议开关", span: 12 }],
       [
-        { id: "advancement", label: "投稿晋级与逐篇公开", hint: "人工确认结果、撤回投稿、发布正文/公开署名", span: 6 },
-        { id: "workbook", label: "编务 .xlsx 工作簿与报错", hint: "导入差异预览、归档勘误与编务报错", span: 6 },
+        {
+          id: "event-form",
+          label: "新建与编辑活动表单",
+          hint: "届次、轮次、赛道、评委、收稿与评议开关",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "advancement",
+          label: "投稿晋级与逐篇公开",
+          hint: "人工确认结果、撤回投稿、发布正文/公开署名",
+          span: 6,
+        },
+        {
+          id: "workbook",
+          label: "编务 .xlsx 工作簿与报错",
+          hint: "导入差异预览、归档勘误与编务报错",
+          span: 6,
+        },
       ],
     ],
   },
@@ -505,9 +871,21 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     wireframe: [
       [
         { id: "invites", label: "邀请码签发与列表", hint: "批次、次数、有效期与复制提示", span: 6 },
-        { id: "claims-users", label: "认领审批与成员权限", hint: "核准/驳回、权限勾选、账号状态与重置口令", span: 6 },
+        {
+          id: "claims-users",
+          label: "认领审批与成员权限",
+          hint: "核准/驳回、权限勾选、账号状态与重置口令",
+          span: 6,
+        },
       ],
-      [{ id: "works", label: "作品管理与下架", hint: "作品检索、作者关联管理、分页与下架确认", span: 12 }],
+      [
+        {
+          id: "works",
+          label: "作品管理与下架",
+          hint: "作品检索、作者关联管理、分页与下架确认",
+          span: 12,
+        },
+      ],
     ],
   },
   {
@@ -520,8 +898,18 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "登记共读书目、上传 EPUB/TXT 拆章、停办恢复与下架治理。",
     wireframe: [
       [
-        { id: "book-form", label: "书目信息与周度日程", hint: "书名、版权依据、状态与周度领读日程", span: 6 },
-        { id: "upload-ops", label: "上传拆章与停办/下架", hint: "EPUB 上传进度、停办/恢复与下架确认", span: 6 },
+        {
+          id: "book-form",
+          label: "书目信息与周度日程",
+          hint: "书名、版权依据、状态与周度领读日程",
+          span: 6,
+        },
+        {
+          id: "upload-ops",
+          label: "上传拆章与停办/下架",
+          hint: "EPUB 上传进度、停办/恢复与下架确认",
+          span: 6,
+        },
       ],
     ],
   },
@@ -535,8 +923,18 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "全站文案管理台、门廊 12 句短句与音轨配置、首页公告与《关于破晓》编辑。",
     wireframe: [
       [
-        { id: "copy-admin", label: "文案与门廊管理台", hint: "检索、状态标签、短句库与音轨设置提示", span: 6 },
-        { id: "bulletins", label: "公告与《关于破晓》编辑", hint: "公告摘要/详情/置顶与章程模板按钮", span: 6 },
+        {
+          id: "copy-admin",
+          label: "文案与门廊管理台",
+          hint: "检索、状态标签、短句库与音轨设置提示",
+          span: 6,
+        },
+        {
+          id: "bulletins",
+          label: "公告与《关于破晓》编辑",
+          hint: "公告摘要/详情/置顶与章程模板按钮",
+          span: 6,
+        },
       ],
     ],
   },
@@ -628,7 +1026,11 @@ export function sanitizeExtendedCopyOverrides(raw: unknown): Record<string, stri
   const clean: Record<string, string> = {};
   for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
     if (!extendedCopyKeySet.has(key)) continue;
-    if (typeof value !== "string" || value.length === 0 || value.length > MAX_COPY_OVERRIDE_LENGTH) {
+    if (
+      typeof value !== "string" ||
+      value.length === 0 ||
+      value.length > MAX_COPY_OVERRIDE_LENGTH
+    ) {
       continue;
     }
     clean[key] = value;
@@ -944,15 +1346,18 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
   if (key.startsWith("chrome.site")) return { pageId: "chrome-nav", sectionId: "meta" };
   if (key.startsWith("chrome.topbar.")) return { pageId: "chrome-nav", sectionId: "topbar" };
   if (key.startsWith("chrome.nav.")) return { pageId: "chrome-nav", sectionId: "nav" };
-  if (key.startsWith("chrome.colophon.")) return { pageId: "chrome-colophon", sectionId: "colophon" };
+  if (key.startsWith("chrome.colophon."))
+    return { pageId: "chrome-colophon", sectionId: "colophon" };
   if (key.startsWith("chrome.searchModal.")) {
     if (key.includes("group") || key.includes("spoiler")) {
       return { pageId: "chrome-search-modal", sectionId: "modal-groups" };
     }
-    if (key.includes("quickLinks")) return { pageId: "chrome-search-modal", sectionId: "modal-quick" };
+    if (key.includes("quickLinks"))
+      return { pageId: "chrome-search-modal", sectionId: "modal-quick" };
     return { pageId: "chrome-search-modal", sectionId: "modal-head" };
   }
-  if (key.startsWith("chrome.readerBar.")) return { pageId: "chrome-reader-bar", sectionId: "reader-bar" };
+  if (key.startsWith("chrome.readerBar."))
+    return { pageId: "chrome-reader-bar", sectionId: "reader-bar" };
   if (key.startsWith("chrome.glyphs.")) return { pageId: "chrome-reader-bar", sectionId: "glyphs" };
   if (key.startsWith("chrome.status.")) return { pageId: "chrome-errors", sectionId: "status" };
 
@@ -966,24 +1371,40 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
   }
   if (key.startsWith("pages.powlshaw.")) {
     if (key.includes("ruleGen")) return { pageId: "page-powlshaw", sectionId: "rules" };
-    if (key.includes("enter") || key.includes("Basket")) return { pageId: "page-powlshaw", sectionId: "actions" };
+    if (key.includes("enter") || key.includes("Basket"))
+      return { pageId: "page-powlshaw", sectionId: "actions" };
     return { pageId: "page-powlshaw", sectionId: "header" };
   }
   if (key.startsWith("pages.events.")) {
-    if (key.includes("errata") || key.includes("Talk") || key.includes("blind") || key.includes("Basket")) {
+    if (
+      key.includes("errata") ||
+      key.includes("Talk") ||
+      key.includes("blind") ||
+      key.includes("Basket")
+    ) {
       return { pageId: "page-events", sectionId: "volume" };
     }
     return { pageId: "page-events", sectionId: "header" };
   }
   if (key.startsWith("pages.reviews.")) {
     if (key.includes("askbox")) return { pageId: "page-askbox", sectionId: "compose" };
-    if (key.includes("overview") || key.includes("group") || key.includes("eyebrow") || key.includes("Suffix")) {
+    if (
+      key.includes("overview") ||
+      key.includes("group") ||
+      key.includes("eyebrow") ||
+      key.includes("Suffix")
+    ) {
       return { pageId: "page-reviews", sectionId: "overview" };
     }
     if (key.includes("Silk") || key.includes("Trails") || key.includes("Vertical")) {
       return { pageId: "page-reviews", sectionId: "silk" };
     }
-    if (key.includes("write") || key.includes("Alias") || key.includes("submit") || key.includes("compare")) {
+    if (
+      key.includes("write") ||
+      key.includes("Alias") ||
+      key.includes("submit") ||
+      key.includes("compare")
+    ) {
       return { pageId: "page-reviews", sectionId: "composer" };
     }
     return { pageId: "page-reviews", sectionId: "reader" };
@@ -993,16 +1414,36 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
     if (key.includes("schedule") || key.includes("Matrix") || key.includes("forwardMark")) {
       return { pageId: "page-reading", sectionId: "matrix" };
     }
-    if (key.includes("bubble") || key.includes("chapter") || key.includes("toc") || key.includes("notes") || key.includes("reaction") || key.includes("filter") || key.includes("spoilerLocked") || key.includes("finishBook")) {
+    if (
+      key.includes("bubble") ||
+      key.includes("chapter") ||
+      key.includes("toc") ||
+      key.includes("notes") ||
+      key.includes("reaction") ||
+      key.includes("filter") ||
+      key.includes("spoilerLocked") ||
+      key.includes("finishBook")
+    ) {
       return { pageId: "page-reading", sectionId: "bubbles" };
     }
     return { pageId: "page-reading", sectionId: "hall" };
   }
   if (key.startsWith("pages.salon.")) {
-    if (key.includes("folio") || key.includes("Folio") || key === "pages.salon.readAction" || key === "pages.salon.clearFilters") {
+    if (
+      key.includes("folio") ||
+      key.includes("Folio") ||
+      key === "pages.salon.readAction" ||
+      key === "pages.salon.clearFilters"
+    ) {
       return { pageId: "page-salon-folios", sectionId: "entries" };
     }
-    if (key === "pages.salon.eyebrow" || key === "pages.salon.title" || key === "pages.salon.lead" || key.startsWith("pages.salon.enter") || key.endsWith("Heading")) {
+    if (
+      key === "pages.salon.eyebrow" ||
+      key === "pages.salon.title" ||
+      key === "pages.salon.lead" ||
+      key.startsWith("pages.salon.enter") ||
+      key.endsWith("Heading")
+    ) {
       return { pageId: "page-salon", sectionId: "portal" };
     }
     if (key.includes("Note") || key.includes("note") || key.includes("Highlight")) {
@@ -1014,16 +1455,36 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
     return { pageId: "page-salon-threads", sectionId: "threads" };
   }
   if (key.startsWith("pages.wander.")) {
-    if (key.includes("draw") || key.includes("tray") || key.includes("Note") || key.includes("sendToRoom") || key.includes("Original")) {
+    if (
+      key.includes("draw") ||
+      key.includes("tray") ||
+      key.includes("Note") ||
+      key.includes("sendToRoom") ||
+      key.includes("Original")
+    ) {
       return { pageId: "page-wander", sectionId: "tray" };
     }
-    if (key.includes("axis") || key.includes("export") || key.includes("Share") || key.includes("hash") || key.includes("grid") || key.includes("maxBlocks")) {
+    if (
+      key.includes("axis") ||
+      key.includes("export") ||
+      key.includes("Share") ||
+      key.includes("hash") ||
+      key.includes("grid") ||
+      key.includes("maxBlocks")
+    ) {
       return { pageId: "page-wander", sectionId: "inspector" };
     }
     return { pageId: "page-wander", sectionId: "canvas" };
   }
   if (key.startsWith("pages.search.")) {
-    if (key.includes("Basket") || key.includes("basket") || key.includes("export") || key.includes("print") || key.includes("saddle") || key.includes("PageLimit")) {
+    if (
+      key.includes("Basket") ||
+      key.includes("basket") ||
+      key.includes("export") ||
+      key.includes("print") ||
+      key.includes("saddle") ||
+      key.includes("PageLimit")
+    ) {
       return { pageId: "page-search", sectionId: "bindery" };
     }
     if (key.includes("tab") || key.includes("loadMore")) {
@@ -1037,20 +1498,40 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
   }
   if (key.startsWith("pages.about.")) return { pageId: "page-about", sectionId: "about" };
   if (key.startsWith("pages.auth.")) {
-    if (key.includes("register") || key.includes("invite") || key.includes("reset") || key.includes("PenName") || key.includes("newPassword")) {
+    if (
+      key.includes("register") ||
+      key.includes("invite") ||
+      key.includes("reset") ||
+      key.includes("PenName") ||
+      key.includes("newPassword")
+    ) {
       return { pageId: "page-auth", sectionId: "register-reset" };
     }
     return { pageId: "page-auth", sectionId: "login" };
   }
   if (key.startsWith("pages.authorProfile.")) {
-    if (key.includes("view") || key.includes("expand")) return { pageId: "page-author", sectionId: "reading-wall" };
+    if (key.includes("view") || key.includes("expand"))
+      return { pageId: "page-author", sectionId: "reading-wall" };
     return { pageId: "page-author", sectionId: "profile-head" };
   }
   if (key.startsWith("pages.work.")) {
-    if (key.includes("comment") || key.includes("Comment") || key.includes("reply") || key.includes("authorBadge") || key.includes("blindAuthor")) {
+    if (
+      key.includes("comment") ||
+      key.includes("Comment") ||
+      key.includes("reply") ||
+      key.includes("authorBadge") ||
+      key.includes("blindAuthor")
+    ) {
       return { pageId: "page-work", sectionId: "comments" };
     }
-    if (key.includes("like") || key.includes("mark") || key.includes("backlink") || key.includes("WorkInVolume") || key.includes("randomWalk") || key.includes("Basket")) {
+    if (
+      key.includes("like") ||
+      key.includes("mark") ||
+      key.includes("backlink") ||
+      key.includes("WorkInVolume") ||
+      key.includes("randomWalk") ||
+      key.includes("Basket")
+    ) {
       return { pageId: "page-work", sectionId: "backlinks" };
     }
     return { pageId: "page-work", sectionId: "reading" };
@@ -1058,10 +1539,25 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
   if (key.startsWith("pages.inbox.")) return { pageId: "desk-drawer-inbox", sectionId: "inbox" };
 
   if (key.startsWith("desk.editor.")) {
-    if (key.includes("pane") || key.includes("color") || key.includes("indent") || key.includes("fleuron") || key.includes("css") || key.includes("Css") || key.includes("image")) {
+    if (
+      key.includes("pane") ||
+      key.includes("color") ||
+      key.includes("indent") ||
+      key.includes("fleuron") ||
+      key.includes("css") ||
+      key.includes("Css") ||
+      key.includes("image")
+    ) {
       return { pageId: "desk-editor", sectionId: "skins" };
     }
-    if (key.includes("mode") || key.includes("autosave") || key.includes("import") || key.includes("markEnglish") || key.includes("save") || key.includes("publish")) {
+    if (
+      key.includes("mode") ||
+      key.includes("autosave") ||
+      key.includes("import") ||
+      key.includes("markEnglish") ||
+      key.includes("save") ||
+      key.includes("publish")
+    ) {
       return { pageId: "desk-editor", sectionId: "toolbar" };
     }
     return { pageId: "desk-editor", sectionId: "meta" };
@@ -1074,7 +1570,12 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
   }
   if (key.startsWith("desk.admin.")) {
     if (key.includes("reading")) return { pageId: "desk-admin-reading", sectionId: "book-form" };
-    if (key.includes("copy") || key.includes("epigraph") || key.includes("prologueAudio") || key.includes("bulletins")) {
+    if (
+      key.includes("copy") ||
+      key.includes("epigraph") ||
+      key.includes("prologueAudio") ||
+      key.includes("bulletins")
+    ) {
       return { pageId: "desk-admin-content", sectionId: "copy-admin" };
     }
     if (key.includes("workTakedown")) return { pageId: "desk-admin", sectionId: "works" };
@@ -1087,28 +1588,48 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
     if (key === "empty.homeRecentWorks") return { pageId: "page-home", sectionId: "recent" };
     if (key === "empty.homeBulletins") return { pageId: "page-home", sectionId: "bulletins" };
     if (key === "empty.wanderEmptyRoom") return { pageId: "page-wander", sectionId: "canvas" };
-    if (key.startsWith("empty.search") || key === "empty.binderyNoEligible") return { pageId: "page-search", sectionId: "results" };
+    if (key.startsWith("empty.search") || key === "empty.binderyNoEligible")
+      return { pageId: "page-search", sectionId: "results" };
     if (key === "empty.workComments") return { pageId: "page-work", sectionId: "comments" };
-    if (key === "empty.mainEvents" || key === "empty.currentPeriod") return { pageId: "page-powlshaw", sectionId: "actions" };
-    if (key === "empty.specialEvents" || key === "empty.eventTrackSubmissions") return { pageId: "page-events", sectionId: "volume" };
-    if (key.startsWith("empty.reviews") || key === "empty.silkSelection") return { pageId: "page-reviews", sectionId: "overview" };
-    if (key.startsWith("empty.askbox") || key.startsWith("empty.manageEmpty")) return { pageId: "page-askbox", sectionId: "browse" };
-    if (key.startsWith("empty.reading") || key === "empty.essayHighlightsEmpty") return { pageId: "page-reading", sectionId: "hall" };
-    if (key.startsWith("empty.salonFolios")) return { pageId: "page-salon-folios", sectionId: "entries" };
-    if (key.startsWith("empty.salon") || key === "empty.notesCountEmpty") return { pageId: "page-salon-threads", sectionId: "notes" };
+    if (key === "empty.mainEvents" || key === "empty.currentPeriod")
+      return { pageId: "page-powlshaw", sectionId: "actions" };
+    if (key === "empty.specialEvents" || key === "empty.eventTrackSubmissions")
+      return { pageId: "page-events", sectionId: "volume" };
+    if (key.startsWith("empty.reviews") || key === "empty.silkSelection")
+      return { pageId: "page-reviews", sectionId: "overview" };
+    if (key.startsWith("empty.askbox") || key.startsWith("empty.manageEmpty"))
+      return { pageId: "page-askbox", sectionId: "browse" };
+    if (key.startsWith("empty.reading") || key === "empty.essayHighlightsEmpty")
+      return { pageId: "page-reading", sectionId: "hall" };
+    if (key.startsWith("empty.salonFolios"))
+      return { pageId: "page-salon-folios", sectionId: "entries" };
+    if (key.startsWith("empty.salon") || key === "empty.notesCountEmpty")
+      return { pageId: "page-salon-threads", sectionId: "notes" };
     if (key.startsWith("empty.author")) return { pageId: "page-author", sectionId: "profile-head" };
-    if (key.startsWith("empty.bookshelf")) return { pageId: "desk-overview", sectionId: "bookshelf" };
+    if (key.startsWith("empty.bookshelf"))
+      return { pageId: "desk-overview", sectionId: "bookshelf" };
     if (key.startsWith("empty.drawer")) return { pageId: "desk-drawer-inbox", sectionId: "drawer" };
-    if (key === "empty.inboxNotifications") return { pageId: "desk-drawer-inbox", sectionId: "inbox" };
-    if (key === "empty.claimsHistoryEmpty" || key === "empty.penNamesEmpty") return { pageId: "desk-claims", sectionId: "claims" };
-    if (key === "empty.sidenotesEmpty" || key === "empty.revisionsEmpty") return { pageId: "desk-editor", sectionId: "skins" };
+    if (key === "empty.inboxNotifications")
+      return { pageId: "desk-drawer-inbox", sectionId: "inbox" };
+    if (key === "empty.claimsHistoryEmpty" || key === "empty.penNamesEmpty")
+      return { pageId: "desk-claims", sectionId: "claims" };
+    if (key === "empty.sidenotesEmpty" || key === "empty.revisionsEmpty")
+      return { pageId: "desk-editor", sectionId: "skins" };
     if (key === "empty.curatorEvents") return { pageId: "desk-curator", sectionId: "event-form" };
-    if (key === "empty.inviteListEmpty" || key === "empty.usersEmpty") return { pageId: "desk-admin", sectionId: "claims-users" };
+    if (key === "empty.inviteListEmpty" || key === "empty.usersEmpty")
+      return { pageId: "desk-admin", sectionId: "claims-users" };
     return { pageId: "desk-admin", sectionId: "works" };
   }
 
   if (key.startsWith("errors.")) {
-    if (key.includes("notFound") || key.includes("forbidden") || key.includes("unexpected") || key.includes("serviceUnavailable") || key.includes("retry") || key.includes("readingTakenDown")) {
+    if (
+      key.includes("notFound") ||
+      key.includes("forbidden") ||
+      key.includes("unexpected") ||
+      key.includes("serviceUnavailable") ||
+      key.includes("retry") ||
+      key.includes("readingTakenDown")
+    ) {
       return { pageId: "chrome-errors", sectionId: "error-pages" };
     }
     return { pageId: "chrome-errors", sectionId: "api-errors" };
@@ -1120,7 +1641,14 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("appearance.")) return { pageId: "chrome-nav", sectionId: "topbar" };
   if (key.startsWith("forms.")) return { pageId: "chrome-errors", sectionId: "forms" };
   if (key.startsWith("folios.")) {
-    if (key.includes("filter") || key.includes("search") || key.includes("sort") || key.includes("view") || key.includes("scope") || key.includes("mode")) {
+    if (
+      key.includes("filter") ||
+      key.includes("search") ||
+      key.includes("sort") ||
+      key.includes("view") ||
+      key.includes("scope") ||
+      key.includes("mode")
+    ) {
       return { pageId: "page-salon-folios", sectionId: "filters" };
     }
     if (key.includes("motif") || key.includes("echo")) {
@@ -1128,12 +1656,31 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
     }
     return { pageId: "page-salon-folios", sectionId: "entries" };
   }
-  if (key.startsWith("collections.")) return { pageId: "page-salon-folios", sectionId: "collections" };
+  if (key.startsWith("collections."))
+    return { pageId: "page-salon-folios", sectionId: "collections" };
   if (key.startsWith("askbox.")) {
-    if (key.includes("tabs") || key.includes("filters") || key.includes("empty") || key.includes("search") || key.includes("byWork") || key.includes("byPerson") || key.includes("find") || key.includes("results")) {
+    if (
+      key.includes("tabs") ||
+      key.includes("filters") ||
+      key.includes("empty") ||
+      key.includes("search") ||
+      key.includes("byWork") ||
+      key.includes("byPerson") ||
+      key.includes("find") ||
+      key.includes("results")
+    ) {
       return { pageId: "page-askbox", sectionId: "browse" };
     }
-    if (key.includes("send") || key.includes("ask") || key.includes("identity") || key.includes("recipient") || key.includes("anonymous") || key.includes("unavailable") || key.includes("question") || key.includes("draft")) {
+    if (
+      key.includes("send") ||
+      key.includes("ask") ||
+      key.includes("identity") ||
+      key.includes("recipient") ||
+      key.includes("anonymous") ||
+      key.includes("unavailable") ||
+      key.includes("question") ||
+      key.includes("draft")
+    ) {
       return { pageId: "page-askbox", sectionId: "compose" };
     }
     return { pageId: "page-askbox", sectionId: "manage" };
@@ -1142,16 +1689,33 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
     if (key.startsWith("eventsExtra.errors.") || key.includes("workbook")) {
       return { pageId: "desk-curator", sectionId: "workbook" };
     }
-    if (key.includes("withdraw") || key.includes("submit") || key.includes("editor") || key.includes("commentary")) {
+    if (
+      key.includes("withdraw") ||
+      key.includes("submit") ||
+      key.includes("editor") ||
+      key.includes("commentary")
+    ) {
       return { pageId: "desk-curator", sectionId: "advancement" };
     }
-    if (key.includes("roundWheel") || key.includes("currentActivityWheel") || key.includes("empty") || key.includes("latestArchive")) {
+    if (
+      key.includes("roundWheel") ||
+      key.includes("currentActivityWheel") ||
+      key.includes("empty") ||
+      key.includes("latestArchive")
+    ) {
       return { pageId: "page-events", sectionId: "header" };
     }
     return { pageId: "desk-curator", sectionId: "event-form" };
   }
   if (key.startsWith("profile.")) {
-    if (key.includes("pen") || key.includes("Pen") || key.includes("merge") || key.includes("rename") || key.includes("claim") || key.includes("replace")) {
+    if (
+      key.includes("pen") ||
+      key.includes("Pen") ||
+      key.includes("merge") ||
+      key.includes("rename") ||
+      key.includes("claim") ||
+      key.includes("replace")
+    ) {
       return { pageId: "desk-claims", sectionId: "pens" };
     }
     return { pageId: "page-author", sectionId: "profile-edit" };
@@ -1173,10 +1737,17 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
     return { pageId: "page-reviews", sectionId: "reader" };
   }
   if (key.startsWith("reviewsRenewal.")) return { pageId: "page-reviews", sectionId: "composer" };
-  if (key.startsWith("workDisclosure.")) return { pageId: "desk-curator", sectionId: "advancement" };
+  if (key.startsWith("workDisclosure."))
+    return { pageId: "desk-curator", sectionId: "advancement" };
   if (key.startsWith("deskRenewal.")) return { pageId: "desk-overview", sectionId: "nav" };
   if (key.startsWith("adminDesk.")) {
-    if (key.includes("epigraph") || key.includes("audio") || key.includes("copied") || key.includes("editing") || key.includes("filter")) {
+    if (
+      key.includes("epigraph") ||
+      key.includes("audio") ||
+      key.includes("copied") ||
+      key.includes("editing") ||
+      key.includes("filter")
+    ) {
       return { pageId: "desk-admin-content", sectionId: "copy-admin" };
     }
     return { pageId: "desk-admin", sectionId: "works" };
@@ -1184,7 +1755,8 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
 
   // P2–P6 subtrees
   if (key.startsWith("p2.auth.")) return { pageId: "page-auth", sectionId: "login" };
-  if (key.startsWith("p2.desk.bookshelf.")) return { pageId: "desk-overview", sectionId: "bookshelf" };
+  if (key.startsWith("p2.desk.bookshelf."))
+    return { pageId: "desk-overview", sectionId: "bookshelf" };
   if (key.startsWith("p2.desk.claim") || key.startsWith("p2.desk.penNames")) {
     return { pageId: "desk-claims", sectionId: "claims" };
   }
@@ -1195,22 +1767,47 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
     return { pageId: "desk-admin", sectionId: "claims-users" };
   }
   if (key.startsWith("p2.studio.")) {
-    if (key.includes("toolbar") || key.includes("backToDesk") || key.includes("newWork") || key.includes("draft") || key.includes("publish")) {
+    if (
+      key.includes("toolbar") ||
+      key.includes("backToDesk") ||
+      key.includes("newWork") ||
+      key.includes("draft") ||
+      key.includes("publish")
+    ) {
       return { pageId: "desk-editor", sectionId: "toolbar" };
     }
-    if (key.includes("skin") || key.includes("preset") || key.includes("css") || key.includes("typography") || key.includes("font") || key.includes("measure") || key.includes("fleuron") || key.includes("sidenote") || key.includes("bgm") || key.includes("attachment") || key.includes("revision")) {
+    if (
+      key.includes("skin") ||
+      key.includes("preset") ||
+      key.includes("css") ||
+      key.includes("typography") ||
+      key.includes("font") ||
+      key.includes("measure") ||
+      key.includes("fleuron") ||
+      key.includes("sidenote") ||
+      key.includes("bgm") ||
+      key.includes("attachment") ||
+      key.includes("revision")
+    ) {
       return { pageId: "desk-editor", sectionId: "skins" };
     }
     return { pageId: "desk-editor", sectionId: "meta" };
   }
   if (key.startsWith("p2.work.")) {
     if (key.includes("comment")) return { pageId: "page-work", sectionId: "comments" };
-    if (key.includes("mark") || key.includes("basket") || key.includes("backlink") || key.includes("askAuthor") || key.includes("random")) {
+    if (
+      key.includes("mark") ||
+      key.includes("basket") ||
+      key.includes("backlink") ||
+      key.includes("askAuthor") ||
+      key.includes("random")
+    ) {
       return { pageId: "page-work", sectionId: "backlinks" };
     }
     return { pageId: "page-work", sectionId: "reading" };
   }
-  if (key.startsWith("p2.authorProfile.")) return { pageId: "page-author", sectionId: "reading-wall" };
+  if (key.startsWith("p2.authorProfile."))
+    return { pageId: "page-author", sectionId: "reading-wall" };
 
   if (key.startsWith("p3.colophon.")) return { pageId: "chrome-colophon", sectionId: "contact" };
   if (key.startsWith("p3.home.")) return { pageId: "page-home", sectionId: "chronicle" };
@@ -1235,14 +1832,26 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("p4.reviews.")) {
     if (key.includes(".silk.")) return { pageId: "page-reviews", sectionId: "silk" };
     if (key.includes("composer")) return { pageId: "page-reviews", sectionId: "composer" };
-    if (key.includes("overview") || key.includes("currentReviews") || key.includes("pastReviews") || key.includes("jump") || key.includes("enter")) {
+    if (
+      key.includes("overview") ||
+      key.includes("currentReviews") ||
+      key.includes("pastReviews") ||
+      key.includes("jump") ||
+      key.includes("enter")
+    ) {
       return { pageId: "page-reviews", sectionId: "overview" };
     }
     return { pageId: "page-reviews", sectionId: "reader" };
   }
   if (key.startsWith("p4.curator.")) {
-    if (key.includes("xlsx") || key.includes("errata")) return { pageId: "desk-curator", sectionId: "workbook" };
-    if (key.includes("advancement") || key.includes("short") || key.includes("votes") || key.includes("actions")) {
+    if (key.includes("xlsx") || key.includes("errata"))
+      return { pageId: "desk-curator", sectionId: "workbook" };
+    if (
+      key.includes("advancement") ||
+      key.includes("short") ||
+      key.includes("votes") ||
+      key.includes("actions")
+    ) {
       return { pageId: "desk-curator", sectionId: "advancement" };
     }
     return { pageId: "desk-curator", sectionId: "event-form" };
@@ -1251,7 +1860,19 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("p5.reading.")) {
     if (key.includes("essay")) return { pageId: "page-reading", sectionId: "essays" };
     if (key.includes("matrix")) return { pageId: "page-reading", sectionId: "matrix" };
-    if (key.includes("toc") || key.includes("notes") || key.includes("bubble") || key.includes("quote") || key.includes("reply") || key.includes("composer") || key.includes("selection") || key.includes("Chapter") || key.includes("spoiler") || key.includes("progress") || key.includes("finish")) {
+    if (
+      key.includes("toc") ||
+      key.includes("notes") ||
+      key.includes("bubble") ||
+      key.includes("quote") ||
+      key.includes("reply") ||
+      key.includes("composer") ||
+      key.includes("selection") ||
+      key.includes("Chapter") ||
+      key.includes("spoiler") ||
+      key.includes("progress") ||
+      key.includes("finish")
+    ) {
       return { pageId: "page-reading", sectionId: "bubbles" };
     }
     return { pageId: "page-reading", sectionId: "hall" };
@@ -1259,7 +1880,13 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("p5.inbox.")) return { pageId: "desk-drawer-inbox", sectionId: "inbox" };
   if (key.startsWith("p5.drawer.")) return { pageId: "desk-drawer-inbox", sectionId: "drawer" };
   if (key.startsWith("p5.adminReading.")) {
-    if (key.includes("upload") || key.includes("takedown") || key.includes("suspend") || key.includes("restore") || key.includes("delete")) {
+    if (
+      key.includes("upload") ||
+      key.includes("takedown") ||
+      key.includes("suspend") ||
+      key.includes("restore") ||
+      key.includes("delete")
+    ) {
       return { pageId: "desk-admin-reading", sectionId: "upload-ops" };
     }
     return { pageId: "desk-admin-reading", sectionId: "book-form" };
@@ -1267,10 +1894,22 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
 
   if (key.startsWith("p6.salon.")) {
     if (key.includes("bindery")) return { pageId: "page-search", sectionId: "bindery" };
-    if (key.includes("error") || key.includes("confirm") || key.includes("edit") || key.includes("delete") || key.includes("collapsed")) {
+    if (
+      key.includes("error") ||
+      key.includes("confirm") ||
+      key.includes("edit") ||
+      key.includes("delete") ||
+      key.includes("collapsed")
+    ) {
       return { pageId: "page-salon-threads", sectionId: "actions" };
     }
-    if (key.includes("note") || key.includes("Note") || key.includes("monthly") || key.includes("mention") || key.includes("Heimu")) {
+    if (
+      key.includes("note") ||
+      key.includes("Note") ||
+      key.includes("monthly") ||
+      key.includes("mention") ||
+      key.includes("Heimu")
+    ) {
       return { pageId: "page-salon-threads", sectionId: "notes" };
     }
     return { pageId: "page-salon-threads", sectionId: "threads" };

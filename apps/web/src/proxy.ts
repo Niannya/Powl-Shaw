@@ -240,6 +240,6 @@ export default proxy;
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|_vercel|fonts|plates|textures|brand|favicon.ico|robots.txt|sitemap.xml).*)",
+    "/((?!_next/static|_next/image|_vercel|fonts|plates|textures|brand|favicon.ico|favicon.svg|apple-touch-icon.png|manifest.webmanifest|robots.txt|sitemap.xml).*)",
   ],
 };

@@ -523,15 +523,12 @@ async function publishIntoDatabase(
           } else {
             const chapterId = randomUUID();
             const baseSlug =
-              (ch.requestedSlug && /^[a-z0-9-]+$/u.test(ch.requestedSlug)
+              ch.requestedSlug && /^[a-z0-9-]+$/u.test(ch.requestedSlug)
                 ? ch.requestedSlug
-                : `chapter-${ch.sortOrder + 1}`);
+                : `chapter-${ch.sortOrder + 1}`;
             let finalSlug = baseSlug;
             let suffix = 2;
-            while (
-              usedSlugs.has(finalSlug) ||
-              [...existingById.values()].includes(finalSlug)
-            ) {
+            while (usedSlugs.has(finalSlug) || [...existingById.values()].includes(finalSlug)) {
               finalSlug = `${baseSlug}-${suffix}`;
               suffix += 1;
             }
@@ -736,7 +733,11 @@ export async function publishWork(
     let preparedChapters: PreparedChapter[] | null = null;
     let effectiveContentHtml = sanitized.html;
     let effectiveWordCount = countWorkskinWords(sanitized.html);
-    if (payload.structureMode === "multi_chapter" && payload.chapters && payload.chapters.length > 0) {
+    if (
+      payload.structureMode === "multi_chapter" &&
+      payload.chapters &&
+      payload.chapters.length > 0
+    ) {
       preparedChapters = payload.chapters.map((ch, idx) => {
         const chSanitized = sanitizeWorkDocument(
           { html: ch.contentHtml, css: "" },

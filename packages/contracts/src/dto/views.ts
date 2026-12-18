@@ -112,12 +112,7 @@ export interface WorkIndexProjectionInput {
   readonly stampBadge?: "new" | "updated" | null | undefined;
   readonly isFinalist?: boolean | undefined;
   readonly advancementStatus?:
-    | "none"
-    | "passed"
-    | "finalist"
-    | "loss_once"
-    | "eliminated"
-    | undefined;
+    "none" | "passed" | "finalist" | "loss_once" | "eliminated" | undefined;
   readonly manualResultLabel?: string | null | undefined;
   readonly eventBadge?: WorkIndexItemDto["eventBadge"] | undefined;
   readonly reviewsHref?: string | null | undefined;
@@ -149,7 +144,9 @@ export function toWorkIndexListEntryDto(
   const isRevealed = bylines.kind === "signed";
   const advStatus = isRevealed ? input.advancementStatus : undefined;
   const trimmedResult =
-    isRevealed && typeof input.manualResultLabel === "string" && input.manualResultLabel.trim().length > 0
+    isRevealed &&
+    typeof input.manualResultLabel === "string" &&
+    input.manualResultLabel.trim().length > 0
       ? input.manualResultLabel.trim()
       : null;
   return {

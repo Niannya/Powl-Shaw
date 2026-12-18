@@ -750,9 +750,7 @@ export function ClaimsFormClient({
                                   confirmTitle={`确认回退《${workTitle}》的认领？`}
                                   confirmDescription="回退后，该作品将从你的账号移除并恢复为可认领状态，不影响你账号下的其他作品。"
                                   disabled={busyRollbackKey === rollbackKey}
-                                  onConfirm={() =>
-                                    handleRollbackClaimedWork(claim.claimId, workId)
-                                  }
+                                  onConfirm={() => handleRollbackClaimedWork(claim.claimId, workId)}
                                 />
                               ) : null}
                             </li>

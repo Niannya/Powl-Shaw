@@ -102,7 +102,11 @@ export async function getEventDto(
   const row = await loadEventRowBySlug(client, slug);
   if (!row) return null;
   return (await currentNamedRound(client, row))
-    ? { ...toEventDto(row), editionActive: true, title: formatRoundDisplayTitle(row.title, row.round_code) }
+    ? {
+        ...toEventDto(row),
+        editionActive: true,
+        title: formatRoundDisplayTitle(row.title, row.round_code),
+      }
     : toEventDto(row);
 }
 
@@ -550,7 +554,10 @@ export async function getEventVolumeView(
   );
   return {
     event: currentRound
-      ? { ...toEventDto(eventRow), title: formatRoundDisplayTitle(eventRow.title, eventRow.round_code) }
+      ? {
+          ...toEventDto(eventRow),
+          title: formatRoundDisplayTitle(eventRow.title, eventRow.round_code),
+        }
       : toEventDto(eventRow),
     wheelItems: await getCycleWheelItems(client),
     keywords: [...keywords],

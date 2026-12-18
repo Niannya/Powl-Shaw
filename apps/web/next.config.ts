@@ -68,7 +68,7 @@ const config: NextConfig = {
             : []),
         ],
       },
-      ...["fonts", "plates", "textures", "audio"].map((directory) => ({
+      ...["fonts", "plates", "textures", "audio", "brand"].map((directory) => ({
         source: "/" + directory + "/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       })),

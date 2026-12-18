@@ -28,6 +28,7 @@ import {
 } from "@/lib/ui/appearance";
 import { useAuthCookie } from "@/lib/ui/auth-cookie";
 import { useClientPathname } from "@/lib/ui/client-pathname";
+import { OPEN_MOBILE_DRAWER_EVENT } from "@/lib/ui/native-bridge";
 import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
 
 export interface EditorialHeaderProps {
@@ -143,6 +144,12 @@ export function EditorialHeader({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    const onOpenDrawer = () => setDrawerOpen(true);
+    window.addEventListener(OPEN_MOBILE_DRAWER_EVENT, onOpenDrawer);
+    return () => window.removeEventListener(OPEN_MOBILE_DRAWER_EVENT, onOpenDrawer);
   }, []);
 
   useEffect(() => {
@@ -374,8 +381,8 @@ export function EditorialHeader({
 
   return (
     <>
-      <header className="sticky top-0 z-[100] h-[var(--header-main-h)] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]">
-        <div className="mx-auto flex h-full max-w-[1200px] items-center justify-between gap-3 px-4 max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
+      <header className="sticky top-0 z-[100] min-h-[calc(var(--header-main-h)+var(--safe-area-top))] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)] backdrop-blur-[10px]">
+        <div className="mx-auto flex h-[var(--header-main-h)] max-w-[1200px] items-center justify-between gap-3 px-4 pr-[max(1rem,var(--safe-area-right))] pl-[max(1rem,var(--safe-area-left))] max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
           {/* Left: Brand + EST. 2017 + primary channels + independent pages */}
           <div className="flex min-w-0 items-center gap-4 max-sm:@container max-sm:flex-1 xl:gap-6">
             <Link

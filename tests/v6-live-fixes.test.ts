@@ -38,11 +38,13 @@ import {
 const enc = (value: string) => new TextEncoder().encode(value);
 
 /** Minimal uncompressed ZIP builder matching `reading-system-audit.test.ts` (zero external deps). */
-function buildStoredZip(files: ReadonlyArray<{ readonly name: string; readonly data: Uint8Array }>): Uint8Array {
+function buildStoredZip(
+  files: ReadonlyArray<{ readonly name: string; readonly data: Uint8Array }>,
+): Uint8Array {
   const crcTable = new Uint32Array(256);
   for (let n = 0; n < 256; n += 1) {
     let c = n;
-    for (let k = 0; k < 8; k += 1) c = (c & 1) ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
     crcTable[n] = c >>> 0;
   }
   const crc32 = (bytes: Uint8Array): number => {
@@ -93,20 +95,38 @@ function buildStoredZip(files: ReadonlyArray<{ readonly name: string; readonly d
 
   const out = new Uint8Array(offset + centralSize + 22);
   let pos = 0;
-  for (const l of locals) { out.set(l, pos); pos += l.length; }
-  for (const c of centrals) { out.set(c, pos); pos += c.length; }
+  for (const l of locals) {
+    out.set(l, pos);
+    pos += l.length;
+  }
+  for (const c of centrals) {
+    out.set(c, pos);
+    pos += c.length;
+  }
   out.set(eocd, pos);
   return out;
 }
 
 async function insertReadingChapter(
   client: DatabaseHandle["client"],
-  input: { id: string; bookId: string; chapterIndex: number; title: string; sanitizedHtml?: string },
+  input: {
+    id: string;
+    bookId: string;
+    chapterIndex: number;
+    title: string;
+    sanitizedHtml?: string;
+  },
 ): Promise<string> {
   await client.execute({
     sql: `INSERT INTO reading_chapters (id, book_id, chapter_index, title, sanitized_html, word_count)
           VALUES (?, ?, ?, ?, ?, 10)`,
-    args: [input.id, input.bookId, input.chapterIndex, input.title, input.sanitizedHtml ?? "<p>正文</p>"],
+    args: [
+      input.id,
+      input.bookId,
+      input.chapterIndex,
+      input.title,
+      input.sanitizedHtml ?? "<p>正文</p>",
+    ],
   });
   return input.id;
 }
@@ -119,7 +139,13 @@ async function insertReadingEnrollment(
     sql: `INSERT INTO reading_enrollments
             (id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph, completed_chapters_json, spoiler_lock_enabled, enrolled_at, updated_at)
           VALUES (?, ?, ?, NULL, ?, 0, '[]', ?, '2026-12-15T00:00:00.000Z', '2026-12-15T00:00:00.000Z')`,
-    args: [`enr-${input.bookId}-${input.userId}`, input.bookId, input.userId, input.lastChapterIndex, input.spoilerLockEnabled],
+    args: [
+      `enr-${input.bookId}-${input.userId}`,
+      input.bookId,
+      input.userId,
+      input.lastChapterIndex,
+      input.spoilerLockEnabled,
+    ],
   });
 }
 
@@ -146,7 +172,7 @@ describe("Issue 1: EPUB/TXT/MD splitting & admin chapter editing", () => {
             '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>' +
             '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>' +
             '<item id="c1" href="Text/Ch01.xhtml" media-type="application/xhtml+xml"/>' +
-            "</manifest><spine toc=\"ncx\">" +
+            '</manifest><spine toc="ncx">' +
             '<itemref idref="nav"/>' +
             '<itemref idref="c1"/>' +
             "</spine></package>",
@@ -188,7 +214,9 @@ describe("Issue 1: EPUB/TXT/MD splitting & admin chapter editing", () => {
   });
 
   it("splits TXT and Markdown files into chapters with clean HTML", () => {
-    const txt = enc("序言\n\n这是开篇说明。\n\n第一章 黎明\n\n天色渐亮。\n\n第二章 远行\n\n踏上归途。");
+    const txt = enc(
+      "序言\n\n这是开篇说明。\n\n第一章 黎明\n\n天色渐亮。\n\n第二章 远行\n\n踏上归途。",
+    );
     const txtChapters = splitTextBook(txt, { isMarkdown: false });
     expect(txtChapters.map((c) => c.title)).toEqual(["序言", "第一章 黎明", "第二章 远行"]);
     expect(txtChapters[1]?.html).toContain("<p>天色渐亮。</p>");
@@ -234,7 +262,11 @@ describe("Issue 1: EPUB/TXT/MD splitting & admin chapter editing", () => {
       chapterId: ch1,
     });
     expect(del.ok).toBe(true);
-    if (del.ok) expect(del.chapters.map((c) => [c.chapterIndex, c.title])).toEqual([[1, "第一章"], [2, "碎节"]]);
+    if (del.ok)
+      expect(del.chapters.map((c) => [c.chapterIndex, c.title])).toEqual([
+        [1, "第一章"],
+        [2, "碎节"],
+      ]);
 
     const merged = await mutateAdminReadingChapter(db.client, adminId, "chap-edit-book", {
       action: "merge_prev",
@@ -264,8 +296,18 @@ describe("Issue 6: Book page recent bubbles with spoiler fold & on-demand reveal
       uploadedById: adminId,
       status: "active",
     });
-    const ch1 = await insertReadingChapter(db.client, { id: "sp-ch1", bookId, chapterIndex: 1, title: "一" });
-    const ch3 = await insertReadingChapter(db.client, { id: "sp-ch3", bookId, chapterIndex: 3, title: "三" });
+    const ch1 = await insertReadingChapter(db.client, {
+      id: "sp-ch1",
+      bookId,
+      chapterIndex: 1,
+      title: "一",
+    });
+    const ch3 = await insertReadingChapter(db.client, {
+      id: "sp-ch3",
+      bookId,
+      chapterIndex: 3,
+      title: "三",
+    });
     await insertReadingEnrollment(db.client, {
       bookId,
       userId: memberId,
@@ -299,7 +341,12 @@ describe("Issue 6: Book page recent bubbles with spoiler fold & on-demand reveal
       noteText: "第一章批",
     });
 
-    const revealed = await loadSingleBookBubbleReveal(db.client, memberId, "spoiler-recent", "b-ch3");
+    const revealed = await loadSingleBookBubbleReveal(
+      db.client,
+      memberId,
+      "spoiler-recent",
+      "b-ch3",
+    );
     expect(revealed).toEqual({ ok: true, quoteExact: "第三章剧透句", noteText: "第三章剧透批" });
   });
 });
@@ -307,7 +354,11 @@ describe("Issue 6: Book page recent bubbles with spoiler fold & on-demand reveal
 describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event merging + advancement", () => {
   it("enforces intake_open and review_open even for admin accounts on ordinary entry points", async () => {
     const adminId = await seedUser(db.client, { role: "admin" });
-    await seedAuthor(db.client, { slug: "admin-pen", displayName: "管理笔名", claimedByUserId: adminId });
+    await seedAuthor(db.client, {
+      slug: "admin-pen",
+      displayName: "管理笔名",
+      claimedByUserId: adminId,
+    });
     const eventId = await seedEvent(db.client, { slug: "strict-toggle", status: "writing" });
     await seedTrack(db.client, { eventId, slug: "main", name: "主赛道" });
 
@@ -374,7 +425,11 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
 
   it("merges archived multi-round special events (like PawlkMon Go) into one volume with rounds, tracks, and advancement", async () => {
     const adminId = await seedUser(db.client, { role: "admin" });
-    const authorId = await seedAuthor(db.client, { slug: "pgo-author", displayName: "参赛作者", claimedByUserId: adminId });
+    const authorId = await seedAuthor(db.client, {
+      slug: "pgo-author",
+      displayName: "参赛作者",
+      claimedByUserId: adminId,
+    });
 
     const r1 = await createEvent(db.client, adminId, {
       slug: "pawlkmon-r1",
@@ -389,7 +444,11 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
-      capabilities: { visibilityMode: "public_signed", allowOfflineKeywordsDisplay: false, talkSummaryThreadId: null },
+      capabilities: {
+        visibilityMode: "public_signed",
+        allowOfflineKeywordsDisplay: false,
+        talkSummaryThreadId: null,
+      },
       manifestoMarkdown: "",
       writingDeadlineAt: null,
       reviewDeadlineAt: null,
@@ -413,7 +472,11 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
-      capabilities: { visibilityMode: "public_signed", allowOfflineKeywordsDisplay: false, talkSummaryThreadId: null },
+      capabilities: {
+        visibilityMode: "public_signed",
+        allowOfflineKeywordsDisplay: false,
+        talkSummaryThreadId: null,
+      },
       manifestoMarkdown: "",
       writingDeadlineAt: null,
       reviewDeadlineAt: null,
@@ -425,17 +488,39 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
     if (!r2.ok) return;
 
     const r1TrackId = String(
-      (await db.client.execute({ sql: "SELECT id FROM event_tracks WHERE event_id = ?", args: [r1.eventId] })).rows[0]?.["id"],
+      (
+        await db.client.execute({
+          sql: "SELECT id FROM event_tracks WHERE event_id = ?",
+          args: [r1.eventId],
+        })
+      ).rows[0]?.["id"],
     );
     const r2TrackId = String(
-      (await db.client.execute({ sql: "SELECT id FROM event_tracks WHERE event_id = ?", args: [r2.eventId] })).rows[0]?.["id"],
+      (
+        await db.client.execute({
+          sql: "SELECT id FROM event_tracks WHERE event_id = ?",
+          args: [r2.eventId],
+        })
+      ).rows[0]?.["id"],
     );
 
-    const w1 = await seedWork(db.client, { slug: "pgo-work-1", title: "一轮作品", visibility: "published" });
-    const w2 = await seedWork(db.client, { slug: "pgo-work-2", title: "二轮作品", visibility: "published" });
+    const w1 = await seedWork(db.client, {
+      slug: "pgo-work-1",
+      title: "一轮作品",
+      visibility: "published",
+    });
+    const w2 = await seedWork(db.client, {
+      slug: "pgo-work-2",
+      title: "二轮作品",
+      visibility: "published",
+    });
     await seedWorkAuthor(db.client, { workId: w1, authorId, isRevealed: 1 });
     await seedWorkAuthor(db.client, { workId: w2, authorId, isRevealed: 1 });
-    const sub1 = await seedSubmission(db.client, { eventId: r1.eventId, trackId: r1TrackId, workId: w1 });
+    const sub1 = await seedSubmission(db.client, {
+      eventId: r1.eventId,
+      trackId: r1TrackId,
+      workId: w1,
+    });
     await seedSubmission(db.client, { eventId: r2.eventId, trackId: r2TrackId, workId: w2 });
 
     // Confirm advancement on round 1 submission
@@ -448,8 +533,24 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
     expect(adv.ok).toBe(true);
 
     // Archive both rounds
-    expect((await archiveEvent(db.client, { actorId: adminId, eventSlug: "pawlkmon-r1", expectedVersion: 1 })).ok).toBe(true);
-    expect((await archiveEvent(db.client, { actorId: adminId, eventSlug: "pawlkmon-r2", expectedVersion: 1 })).ok).toBe(true);
+    expect(
+      (
+        await archiveEvent(db.client, {
+          actorId: adminId,
+          eventSlug: "pawlkmon-r1",
+          expectedVersion: 1,
+        })
+      ).ok,
+    ).toBe(true);
+    expect(
+      (
+        await archiveEvent(db.client, {
+          actorId: adminId,
+          eventSlug: "pawlkmon-r2",
+          expectedVersion: 1,
+        })
+      ).ok,
+    ).toBe(true);
 
     // Merged volume must contain both rounds, their tracks, and advancement metadata!
     const mergedVolume = await getEventVolumeView(db.client, { eventSlug: "pawlkmon-r1" });
@@ -476,7 +577,11 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
-      capabilities: { visibilityMode: "public_signed", allowOfflineKeywordsDisplay: false, talkSummaryThreadId: null },
+      capabilities: {
+        visibilityMode: "public_signed",
+        allowOfflineKeywordsDisplay: false,
+        talkSummaryThreadId: null,
+      },
       manifestoMarkdown: "",
       writingDeadlineAt: null,
       reviewDeadlineAt: null,
@@ -519,7 +624,12 @@ describe("Issue 7: FOLIOS multi-chapter work authoring and publishing", () => {
         visibility: "draft",
         bylines: [],
         chapters: [
-          { title: "第一章 启程", contentHtml: "<p>一二三四五</p>", contentDocJson: null, visibility: "draft" },
+          {
+            title: "第一章 启程",
+            contentHtml: "<p>一二三四五</p>",
+            contentDocJson: null,
+            visibility: "draft",
+          },
         ],
       },
     });
@@ -537,8 +647,19 @@ describe("Issue 7: FOLIOS multi-chapter work authoring and publishing", () => {
         expectedVersion: draftRes.result.version,
         visibility: "published",
         chapters: [
-          { id: ch1Id, title: "第一章 启程", contentHtml: "<p>这是第一章正文内容。</p>", contentDocJson: null, visibility: "published" },
-          { title: "第二章 远方", contentHtml: "<p>这是第二章草稿。</p>", contentDocJson: null, visibility: "draft" },
+          {
+            id: ch1Id,
+            title: "第一章 启程",
+            contentHtml: "<p>这是第一章正文内容。</p>",
+            contentDocJson: null,
+            visibility: "published",
+          },
+          {
+            title: "第二章 远方",
+            contentHtml: "<p>这是第二章草稿。</p>",
+            contentDocJson: null,
+            visibility: "draft",
+          },
         ],
       },
     });

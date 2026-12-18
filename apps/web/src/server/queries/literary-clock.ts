@@ -194,15 +194,23 @@ export function selectClockQuotes(
       const entryMinutes = isLiteralClockLabel(entry.timeLabel)
         ? literalLabelMinutes(entry.timeLabel)
         : null;
-      const distance = entryMinutes === null ? Number.POSITIVE_INFINITY : clockDistance(entryMinutes, minutes);
+      const distance =
+        entryMinutes === null ? Number.POSITIVE_INFINITY : clockDistance(entryMinutes, minutes);
       return { entry, distance };
     })
     .filter((item) => item.distance <= MATCH_WINDOW_MINUTES);
 
   if (matchedEntries.length > 0) {
-    const minDistance = matchedEntries.reduce((best, item) => Math.min(best, item.distance), Number.POSITIVE_INFINITY);
-    const closest = matchedEntries.filter((item) => item.distance === minDistance).map((item) => item.entry);
-    const wider = matchedEntries.filter((item) => item.distance > minDistance).map((item) => item.entry);
+    const minDistance = matchedEntries.reduce(
+      (best, item) => Math.min(best, item.distance),
+      Number.POSITIVE_INFINITY,
+    );
+    const closest = matchedEntries
+      .filter((item) => item.distance === minDistance)
+      .map((item) => item.entry);
+    const wider = matchedEntries
+      .filter((item) => item.distance > minDistance)
+      .map((item) => item.entry);
     const picked = [
       ...pickRandomDistinctEntries(closest, QUOTE_COUNT, random),
       ...pickRandomDistinctEntries(wider, QUOTE_COUNT, random),

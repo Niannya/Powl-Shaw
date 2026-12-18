@@ -1,0 +1,31 @@
+{
+  "name": "@powlshaw/mobile",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "shell:build": "node scripts/build-shell.mjs",
+    "assets:generate": "node scripts/generate-assets.mjs",
+    "sync": "pnpm shell:build && cap sync",
+    "sync:android": "pnpm shell:build && cap sync android",
+    "sync:ios": "pnpm shell:build && cap sync ios"
+  },
+  "dependencies": {
+    "@capacitor/app": "8.1.2",
+    "@capacitor/browser": "8.0.5",
+    "@capacitor/core": "8.7.1",
+    "@capacitor/filesystem": "8.1.6",
+    "@capacitor/haptics": "8.0.2",
+    "@capacitor/keyboard": "8.0.6",
+    "@capacitor/network": "8.0.1",
+    "@capacitor/share": "8.0.3",
+    "@capacitor/splash-screen": "8.0.2",
+    "@capacitor/status-bar": "8.0.4"
+  },
+  "devDependencies": {
+    "@capacitor/android": "8.7.1",
+    "@capacitor/cli": "8.7.1",
+    "@capacitor/ios": "8.7.1",
+    "sharp": "0.35.6"
+  }
+}

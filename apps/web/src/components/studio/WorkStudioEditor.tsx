@@ -1885,7 +1885,11 @@ export function WorkStudioEditor({
                   aria-label="正文排印工具栏"
                   className="ps-studio-format-bar flex flex-wrap items-center gap-1 border-y border-[var(--border-hair)] px-5 py-2 sm:px-8"
                 >
-                  <div role="group" aria-label="撤销与重做" className="inline-flex items-center gap-0.5">
+                  <div
+                    role="group"
+                    aria-label="撤销与重做"
+                    className="inline-flex items-center gap-0.5"
+                  >
                     <button
                       type="button"
                       title={studioCopy.toolbarUndo}
@@ -1912,7 +1916,11 @@ export function WorkStudioEditor({
                     className="mx-1 h-4 w-px border-l border-[var(--border-hair)]"
                   />
 
-                  <div role="group" aria-label="标题与字体样式" className="inline-flex items-center gap-0.5">
+                  <div
+                    role="group"
+                    aria-label="标题与字体样式"
+                    className="inline-flex items-center gap-0.5"
+                  >
                     <button
                       type="button"
                       title={studioCopy.toolbarHeading}
@@ -1977,7 +1985,11 @@ export function WorkStudioEditor({
                     className="mx-1 h-4 w-px border-l border-[var(--border-hair)]"
                   />
 
-                  <div role="group" aria-label="外文、实验块与导入" className="inline-flex flex-wrap items-center gap-1">
+                  <div
+                    role="group"
+                    aria-label="外文、实验块与导入"
+                    className="inline-flex flex-wrap items-center gap-1"
+                  >
                     {/* `[En]` Foreign-Language Mark Toggle */}
                     <button
                       type="button"

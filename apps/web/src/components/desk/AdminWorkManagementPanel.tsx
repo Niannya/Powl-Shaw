@@ -38,7 +38,9 @@ export interface AdminWorkManagementPanelProps {
   readonly takedownNotice: string;
   readonly worksEmptyMessage: string;
   readonly takedownActionLabel: string;
-  readonly onFeedback: (feedback: { variant: "success" | "error" | "info"; message: string } | null) => void;
+  readonly onFeedback: (
+    feedback: { variant: "success" | "error" | "info"; message: string } | null,
+  ) => void;
 }
 
 function formatIsoTimestamp(iso: string): string {
@@ -110,10 +112,7 @@ function CreditControlRow({
     : (filteredUsers[0]?.id ?? "");
   const chosenUser = assignableUsers.find((u) => u.id === effectiveUserId) ?? null;
 
-  const submitAuthorMutation = async (
-    payload: Record<string, unknown>,
-    successMessage: string,
-  ) => {
+  const submitAuthorMutation = async (payload: Record<string, unknown>, successMessage: string) => {
     onStartBusy();
     try {
       const res = await fetch(`/api/admin/works/${encodeURIComponent(work.slug)}/authors`, {
@@ -207,7 +206,8 @@ function CreditControlRow({
       {mode === "unbind" && credit.claimedByUserId ? (
         <div className="mt-3 space-y-3 border-t border-[var(--border-hair)] pt-3">
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-            解除后，《{work.title}》将与账号「{credit.claimedUsername}」断开关联并恢复为可认领状态；若原认领记录保留有历史笔名，留空将优先还原历史署名。
+            解除后，《{work.title}》将与账号「{credit.claimedUsername}
+            」断开关联并恢复为可认领状态；若原认领记录保留有历史笔名，留空将优先还原历史署名。
           </p>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <HairlineInput
@@ -528,7 +528,9 @@ export function AdminWorkManagementPanel({
                     <PaperButton
                       variant="secondary"
                       aria-expanded={expanded}
-                      onClick={() => setExpandedSlug((prev) => (prev === work.slug ? null : work.slug))}
+                      onClick={() =>
+                        setExpandedSlug((prev) => (prev === work.slug ? null : work.slug))
+                      }
                     >
                       <Icon name="user-check" size={13} />
                       <span>{expanded ? "收起作者关联" : "作者与认领"}</span>

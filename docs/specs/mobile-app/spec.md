@@ -1,0 +1,111 @@
+Status: approved (2026-12-18)
+
+# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1）
+
+> 本规格基于与主创逐项确认的 8 项产品与工程决策（`/grill-me`）以及 V6.0+ 现网基线（`AGENTS.md`、`docs/superpowers/specs/v6/02-design-system.md`、`D76–D91`）制定，并严格遵循 `modern-web-guidance`（`form-factor-adaptation`、`navbar`）、Android 15/16 Edge-to-Edge & Predictive Back 规范、Apple HIG / iOS 隐私清单（`PrivacyInfo.xcprivacy`）规范。
+
+---
+
+## 1. 目标与边界
+
+- **应用标识**：
+  - 应用名：`破晓`（英文 / 国际化展示：`PowlShaw`）
+  - 包名（Android `applicationId` / iOS `CFBundleIdentifier`）：`com.powlshaw.app`
+  - 线上主服务地址：默认 `https://powlshaw.vercel.app`，构建与 CI 均支持通过 `POWLSHAW_APP_URL` 环境变量覆盖为自定义生产域名。
+- **封装架构**：
+  - 采用 **Capacitor 8.7.1 + 官方 v8 插件集**（位于本仓 `apps/mobile/`）作为原生容器：
+    - 线上实时加载生产站点（100% 复用 Next.js 16.4.5 SSR、Server Actions、`proxy.ts` 同源鉴权、51 表 Turso DB、Cloudflare R2 与 D76–D91 全量能力，零后端/数据库改造、零第三方云账号）；
+    - 同源直连保持 `ps_session`（`SameSite=Lax; HttpOnly; Secure`）与 `requestOriginDecision` 天然一致，不引入跨源 Cookie 丢失；
+    - `apps/mobile/dist/` 内置纯素纸风格的**本地启动与离线/弱网重试兜底页**（作为 Capacitor `webDir` 与 Android/iOS `errorPath` / 启动兜底），断网时不再呈现系统白屏或生硬错误页。
+  - 选用 **Capacitor 8.7.1**（而非 9.x）的工程原因：
+    1. 原生自带核心 `SystemBars` 与 Android 15/16 Edge-to-Edge `--safe-area-inset-*` 注入（含 8.6.1+ 键盘安全区修正）；
+    2. iOS 默认采用 **Swift Package Manager (SPM)**（规避 CocoaPods trunk 只读退场风险），同时最低支持 **iOS 15.0+** 且兼容 Xcode 16/26/27；
+    3. Android 使用成熟的 AGP 8 / JDK 21 工具链，在 GitHub Actions `ubuntu-latest` 与 `macos-latest` 上编译稳定。
+- **分发格式与 PWA 兜底**：
+  - **Android**：GitHub Actions（`ubuntu-latest`）编译正式签名 Release `.apk`（使用写入 GitHub Secrets 的专用 Release Keystore，支持后续无缝覆盖升级；未配置 Secrets 时自动降级输出可直装 `-debug.apk`）；
+  - **iOS**：GitHub Actions（`macos-latest`）通过 SPM + `xcodebuild` 编译未签名 `.ipa`（供 AltStore / SideStore / Sideloadly / TrollStore / LiveContainer 侧载），并预留 iOS 证书/描述文件 Secrets 入口以便日后一键切换正式签名；
+  - **Web / 普通 iOS 兜底**：`apps/web` 同步补全标准 Web App Manifest（`/manifest.webmanifest`）、Apple Web App 元标签与全尺寸品牌图标，普通 iOS 用户可通过 Safari「添加到主屏幕」以独立模式使用。
+- **严格隔离与不变量**：
+  - 零数据库 Schema 变动（51 表与 `db:fk-check` 保持不变）；
+  - 零 CSP 弱化（不向 `apps/web` 添加任何 `'unsafe-inline'`，不改写冻结内联脚本哈希）；
+  - 零违背 V6 Layer 0–2（正文 `>= 4.5:1`、控件 `>= 3.0:1`、夜间 `#9E3E37` 禁作交互边框、全 `color-mix(in oklab, ...)`、零裸 `lucide-react`、零硬编码界面文案、零 `md:`/`768px` 断点、`D73` 实验室零越界）。
+
+---
+
+## 2. `apps/web` 移动端与原生适配（Web 端）
+
+### 2.1 Viewport、Manifest 与安全区基座
+
+1. `apps/web/src/app/layout.tsx` 导出 Next.js 16 静态 `viewport: Viewport`：
+   - `width: "device-width"`, `initialScale: 1`, `viewportFit: "cover"`, `interactiveWidget: "resizes-content"`；
+   - `themeColor` 双态数组：`light` → `#F9F8F5`（宣白月晕），`dark` → `#141311`（夜墨砚）；
+   - `metadata` 补全 `applicationName`、`appleWebApp: { capable: true, title: "破晓", statusBarStyle: "default" }`、`manifest: "/manifest.webmanifest"` 与 `/brand/icon-192.png`、`/brand/icon-512.png`。
+2. `apps/web/src/app/manifest.ts`：
+   - 声明 `name: "破晓 · PowlShaw"`、`short_name: "破晓"`、`start_url: "/home"`、`scope: "/"`、`display: "standalone"`、`background_color: "#F9F8F5"`、`theme_color: "#F9F8F5"`、`lang: "zh-CN"`、`icons`（192/512 any + 512 maskable）。
+3. `apps/web/src/proxy.ts` matcher 放行 `manifest.webmanifest`（静态元数据不触发门禁查询），`/brand/*` 已在放行列表。
+4. `apps/web/src/styles/tokens.css` & `globals.css` 统一定义安全区令牌：
+   - `--safe-area-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px))`
+   - `--safe-area-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px))`
+   - `--safe-area-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px))`
+   - `--safe-area-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px))`
+   - 顶栏 `EditorialHeader` 与内书眉栏 `BookShellFrame` 顶部叠加 `var(--safe-area-top)`，并同步纳入 `--shell-total-h` 与 `scroll-padding-top` / `scroll-padding-bottom`（遵循 `modern-web-guidance` WCAG 2.4.11 防焦点遮挡）。
+   - `PaperDrawer` 顶/底/左右内边距避让安全区，移动端触控热区维持 `>= 44×44px`。
+
+### 2.2 APP / 独立模式专属克制底部导览栏（`AppBottomNav`）
+
+- **可见条件**：仅在 **Capacitor 原生容器（`html[data-ps-native-app="1"]`）或 PWA 独立模式（`@media (display-mode: standalone)`）** 且视口 `< 1024px` 时渲染呈现；普通手机浏览器与桌面端完全不显示，零视觉干扰。
+- **自动隐退路由**：扉页 `/`、内书阅读页 `/works/*`、共读阅读室 `/reading/*/*`、编辑器 `/desk/editor*`、时光机 `/past*` 自动隐藏，确保沉浸阅读与写作画布不被挤占。
+- **5 项入口**（严格沿用 V6 素纸底色 `--bg-header-frost`、`1px` 顶丝线 `--border-hair`、`1.35px` `<Icon />`、`12px --font-ui 500` 中文标签与双编码激活态〔底部细线 + 主题墨色 + `aria-current="page"`〕）：
+  1. `首页`（`/home`，图标 `compass`）
+  2. `共读`（`/reading`，图标 `book-open`）
+  3. `评议`（`/reviews`，图标 `feather`）
+  4. `展厅`（`/salon`，图标 `layers`）
+  5. `目录`（触发 `ps-open-mobile-drawer` 自定义事件唤起现有 `PaperDrawer`，图标 `menu`）
+- **防遮挡**：底部导览栏激活时在 `html` 上同步暴露 `--app-bottom-nav-h: calc(56px + var(--safe-area-bottom))`，`(editorial)` 主区底部留白、悬浮回到顶部按钮 `BackToTopButton` 与 `scroll-padding-bottom` 均自动避让。
+
+### 2.3 原生运行时桥接（`apps/web/src/lib/ui/native-bridge.ts` + `<NativeAppBridge />`）
+
+- **无外部依赖侵入 `apps/web`**：不向 `apps/web/package.json` 强绑原生 SDK，通过运行时检测 Capacitor 注入到 `window.Capacitor`（`isNativePlatform()`）及 `PowlShawApp/` User-Agent 渐进增强，网页端零包体积膨胀、零 SSR 报错。
+- **五大桥接能力**：
+  1. **状态栏与系统栏主题同步**：监听 `APPEARANCE_EVENT`（四案素纸 × 昼夜）与 `prefers-color-scheme`，同步更新 `<meta name="theme-color">` 并调用 Capacitor `StatusBar` / `SystemBars` 设置明暗图标与底色；
+  2. **Android 返回键 & 预测性返回接管**：监听 `App.addListener("backButton")`，按「关闭顶层 `<dialog open>` / `:popover-open` → 关闭移动抽屉 → 路由回退（`window.history.back()`）→ 根页（`/home` 或 `/`）2 秒内再次按返回退出/最小化并弹出无障碍轻提示」顺序处理；
+  3. **书摘图原生分享与保存（D88 `ExcerptShareDialog` 增强）**：在原生容器中拦截 `blob:` 下载失效问题，将 2× DPR PNG 写入 Capacitor `Filesystem` 临时缓存并调起系统原生 `Share` 面板（支持直接存入相册、转发微信/QQ/系统备忘录）；非原生移动端浏览器优先尝试 Web Share API (`navigator.share({ files })`)，桌面端保持原下载行为；
+  4. **外链系统内嵌浏览器隔离**：捕获指向非本站 `http(s):` 源的 `<a>` 点击（排除 `download` 与站内路由），调用 Capacitor `Browser.open({ url, presentationStyle: "popover" })` 打开 Chrome Custom Tabs / SFSafariViewController；
+  5. **轻触感反馈（Haptics）与下拉刷新**：在非 `prefers-reduced-motion: reduce` 环境下，为底部导览切换与书摘导出提供 `ImpactStyle.Light` 轻触感；在 `(editorial)` 列表页顶部支持轻量下拉刷新（阅读室、编辑器与打开弹窗/抽屉时自动禁用防误触）。
+
+---
+
+## 3. `apps/mobile/` 原生容器工程与视觉资产
+
+- **目录布局**：
+  - `apps/mobile/package.json`：锁定 `@capacitor/core@8.7.1`、`@capacitor/cli@8.7.1`、`@capacitor/android@8.7.1`、`@capacitor/ios@8.7.1` 及官方 v8 插件（`app`、`browser`、`filesystem`、`haptics`、`keyboard`、`network`、`share`、`splash-screen`、`status-bar`）。
+  - `apps/mobile/capacitor.config.ts`：读取 `POWLSHAW_APP_URL`（默认 `https://powlshaw.vercel.app`），配置 `appId: "com.powlshaw.app"`、`appName: "破晓"`、`webDir: "dist"`、`appendUserAgent: "PowlShawApp/1"`、`server.errorPath: "offline.html"`、`server.allowNavigation`、以及 `SplashScreen` / `SystemBars` / `Keyboard` 参数。
+  - `apps/mobile/www/` + `apps/mobile/scripts/build-shell.mjs`：生成 `dist/index.html`（冷启动素纸过场）与 `dist/offline.html`（破晓素纸风格离线/弱网诊断与一键重连页，完整支持昼夜自动切换，零外链字体/脚本依赖）。
+  - `apps/mobile/scripts/generate-assets.mjs`：使用仓库已安装的 `sharp`，基于 `apps/web/public/brand-mark.svg` 一次性生成：
+    - Web/PWA 图标：`apps/web/public/brand/icon-192.png`、`icon-512.png`、`icon-maskable-512.png`，并刷新 `apps/web/public/apple-touch-icon.png`（180×180）；
+    - Android 图标：全密度 `mipmap-*` 图标 + Android 13+ Adaptive Icon（`108dp` 前景 66% 安全区 + `#F9F8F5` 底色 + Monochrome 单色主题层）+ Android 12+ Splash Screen 昼夜双态图标；
+    - iOS 图标与启动屏：`AppIcon.appiconset`（1024×1024 不透明宣白浅色 + iOS 18 深色 `#141311` 变体 + Tinted 变体）+ `Splash.imageset` 昼夜双态图 + `PrivacyInfo.xcprivacy` 隐私清单 + `CFBundleDisplayName` 简体中文「破晓」本地化。
+  - `apps/mobile/android/` 与 `apps/mobile/ios/`：纳入版本控制（排除构建产物与 `.gradle`/DerivedData），确保 GitHub Actions 可重复、零漂移构建。
+
+---
+
+## 4. 签名安全与 GitHub Actions 发布流水线
+
+- **Android 签名策略**：
+  - 使用本地 JDK `keytool` 生成 2048/4096-bit RSA 专用 Release Keystore（存放于 `.gitignore` 已忽略的 `.local-data/mobile-signing/powlshaw-release.jks`，**绝不提交进 Git**）；
+  - 通过 `gh secret set` 写入仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；
+  - `apps/mobile/android/app/build.gradle` 读取环境变量配置 `signingConfigs.release`；未配置 Secrets 时工作流自动降级构建可直装 `assembleDebug` 并在 Release 说明中标明。
+- **iOS 构建策略**：
+  - `macos-latest` Runner 自动检测 Xcode 并以 SPM 解析依赖，`xcodebuild archive` 编译无签名归档（`CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""`），封装标准 `Payload/App.app` → `PowlShaw-<version>-ios-unsigned.ipa`；
+  - 若未来配置了 `IOS_CERTIFICATE_P12_BASE64` 与 `IOS_PROVISIONING_PROFILE_BASE64` Secrets，工作流预留分支可直接导出正式签名 `.ipa`。
+- **工作流 `.github/workflows/mobile-release.yml`**：
+  - 触发方式：推送 `app-v*` 标签（如 `app-v0.1.0`）或手动 `workflow_dispatch`（支持自定义版本与 `server_url` 覆盖）；
+  - 产物清单：
+    - `PowlShaw-<version>-android-release.apk`（正式签名直装包）
+    - `PowlShaw-<version>-android-release.aab`（可选 Google Play Bundle）
+    - `PowlShaw-<version>-ios-unsigned.ipa`（侧载包）
+    - `SHA256SUMS.txt`（完整性校验）
+  - Release 说明自动附带 Android 安装步骤、iOS 侧载指南（AltStore / SideStore / Sideloadly / LiveContainer）及普通 iOS 用户 Safari「添加到主屏幕」指引。
+- **与现有工作流隔离**：
+  - `.github/workflows/ci.yml` 保持只验证 Web/Monorepo 核心门禁（`pnpm verify` + `pnpm build`），不拖慢日常提交；
+  - `eslint.config.mjs`、`.prettierignore`、`.gitignore` 明确忽略 `apps/mobile/{android,ios,dist}` 原生工程生成文件。

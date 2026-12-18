@@ -45,10 +45,28 @@ describe("claim self-rollback, admin work-author management, and site-wide edito
       claimedByUserId: null,
       isClaimable: 1,
     });
-    const workA = await seedWork(db.client, { slug: "work-a", title: "作品甲", visibility: "published" });
-    const workB = await seedWork(db.client, { slug: "work-b", title: "作品乙", visibility: "published" });
-    await seedWorkAuthor(db.client, { workId: workA, authorId: sourceAuthor, role: "owner", isRevealed: 1 });
-    await seedWorkAuthor(db.client, { workId: workB, authorId: sourceAuthor, role: "owner", isRevealed: 1 });
+    const workA = await seedWork(db.client, {
+      slug: "work-a",
+      title: "作品甲",
+      visibility: "published",
+    });
+    const workB = await seedWork(db.client, {
+      slug: "work-b",
+      title: "作品乙",
+      visibility: "published",
+    });
+    await seedWorkAuthor(db.client, {
+      workId: workA,
+      authorId: sourceAuthor,
+      role: "owner",
+      isRevealed: 1,
+    });
+    await seedWorkAuthor(db.client, {
+      workId: workB,
+      authorId: sourceAuthor,
+      role: "owner",
+      isRevealed: 1,
+    });
 
     // Submit & cancel a pending claim first
     const pendingClaim = await submitPenNameClaim(db.client, {
@@ -74,7 +92,11 @@ describe("claim self-rollback, admin work-author management, and site-wide edito
     // Re-submit for both works & approve
     const submitted = await submitPenNameClaim(db.client, {
       userId: memberId,
-      rawInput: { targetWorkSlugs: ["work-a", "work-b"], preferredPenName: "新笔名", proofNote: "两篇" },
+      rawInput: {
+        targetWorkSlugs: ["work-a", "work-b"],
+        preferredPenName: "新笔名",
+        proofNote: "两篇",
+      },
       now: NOW,
     });
     expect(submitted.ok).toBe(true);
@@ -138,10 +160,28 @@ describe("claim self-rollback, admin work-author management, and site-wide edito
       claimedByUserId: null,
       isClaimable: 1,
     });
-    const work1 = await seedWork(db.client, { slug: "solo-1", title: "独立甲", visibility: "published" });
-    const work2 = await seedWork(db.client, { slug: "solo-2", title: "独立乙", visibility: "published" });
-    const credit1 = await seedWorkAuthor(db.client, { workId: work1, authorId: sharedUnclaimed, role: "owner", isRevealed: 1 });
-    await seedWorkAuthor(db.client, { workId: work2, authorId: sharedUnclaimed, role: "owner", isRevealed: 1 });
+    const work1 = await seedWork(db.client, {
+      slug: "solo-1",
+      title: "独立甲",
+      visibility: "published",
+    });
+    const work2 = await seedWork(db.client, {
+      slug: "solo-2",
+      title: "独立乙",
+      visibility: "published",
+    });
+    const credit1 = await seedWorkAuthor(db.client, {
+      workId: work1,
+      authorId: sharedUnclaimed,
+      role: "owner",
+      isRevealed: 1,
+    });
+    await seedWorkAuthor(db.client, {
+      workId: work2,
+      authorId: sharedUnclaimed,
+      role: "owner",
+      isRevealed: 1,
+    });
 
     // Non-admin member cannot mutate work authors
     expect(
@@ -212,9 +252,15 @@ describe("claim self-rollback, admin work-author management, and site-wide edito
     });
 
     const authorId = await seedAuthor(db.client, { claimedByUserId: plainMember });
-    const standalone = await seedWork(db.client, { slug: "standalone-pub", visibility: "published" });
+    const standalone = await seedWork(db.client, {
+      slug: "standalone-pub",
+      visibility: "published",
+    });
     const draft = await seedWork(db.client, { slug: "private-draft", visibility: "draft" });
-    const sealed = await seedWork(db.client, { slug: "blind-sealed", visibility: "submitted_sealed" });
+    const sealed = await seedWork(db.client, {
+      slug: "blind-sealed",
+      visibility: "submitted_sealed",
+    });
     await seedWorkAuthor(db.client, { workId: standalone, authorId, isRevealed: 1 });
     await seedWorkAuthor(db.client, { workId: draft, authorId, isRevealed: 1 });
     await seedWorkAuthor(db.client, { workId: sealed, authorId, isRevealed: 0 });

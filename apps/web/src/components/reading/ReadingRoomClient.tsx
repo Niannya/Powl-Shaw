@@ -154,7 +154,9 @@ export function ReadingRoomClient({
       // scroll offset, and stale frontiers from a re-split never trigger HTTP 400.
       const targetChapter = overrides?.lastChapterIndex ?? currentChapter.chapterIndex;
       const safeChapter =
-        book.totalChapters > 0 ? Math.min(Math.max(1, targetChapter), book.totalChapters) : targetChapter;
+        book.totalChapters > 0
+          ? Math.min(Math.max(1, targetChapter), book.totalChapters)
+          : targetChapter;
       return {
         bookSlug: book.slug,
         lastChapterIndex: safeChapter,
@@ -333,7 +335,11 @@ export function ReadingRoomClient({
           completedChapterIndices: mergedCompleted,
         }),
       );
-      if (!outcome.ok && viewerEnrollment.spoilerLockEnabled && nextChapterIndex > viewerEnrollment.lastChapterIndex) {
+      if (
+        !outcome.ok &&
+        viewerEnrollment.spoilerLockEnabled &&
+        nextChapterIndex > viewerEnrollment.lastChapterIndex
+      ) {
         setBannerNotice({ variant: "error", text: p5.advanceChapterErrorNotice });
         setAdvancingChapter(false);
         return;

@@ -21,7 +21,7 @@ export function salonFoliosHref(current: SalonFoliosQuery, patch: SalonFoliosPat
   const mode = patch.mode ?? current.mode;
   const sort = patch.sort ?? current.sort;
   const motif = Object.hasOwn(patch, "motif") ? (patch.motif ?? null) : current.motif;
-  const q = Object.hasOwn(patch, "q") ? (patch.q?.trim() || null) : (current.q?.trim() || null);
+  const q = Object.hasOwn(patch, "q") ? patch.q?.trim() || null : current.q?.trim() || null;
   const cursor = Object.hasOwn(patch, "cursor") ? (patch.cursor ?? null) : null;
 
   const params = new URLSearchParams();

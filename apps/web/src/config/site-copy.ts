@@ -1676,7 +1676,8 @@ export const P5_UI_COPY = Object.freeze({
     recentBubblesLockedHint: "加入本书共读后，即可查看同伴的最新划线与批注。",
     recentBubblesGuestHint: "受邀成员登录后报名本期共读，即可查看同伴的最新划线与批注。",
     recentBubblesEmpty: "本书尚无同伴共享的批注与划线，进入阅读室留下第一条吧。",
-    recentBubblesSpoilerFoldTemplate: "第 {chapter} 章 · {title}（含后续章节剧透，按防剧透锁暂行折遮）",
+    recentBubblesSpoilerFoldTemplate:
+      "第 {chapter} 章 · {title}（含后续章节剧透，按防剧透锁暂行折遮）",
     recentBubblesExpandAction: "确认展开",
     recentBubblesCollapseAction: "重新折起",
     recentBubblesJumpAction: "跳至本章 →",
@@ -1971,7 +1972,8 @@ export const P5_UI_COPY = Object.freeze({
     chaptersMoveDownAction: "下移",
     chaptersMergePrevAction: "并入上一章",
     chaptersDeleteAction: "删除本章",
-    chaptersHasBubblesError: "本章已有读者批注，不能直接删除；如需整理请使用「并入上一章」以保留批注。",
+    chaptersHasBubblesError:
+      "本章已有读者批注，不能直接删除；如需整理请使用「并入上一章」以保留批注。",
     chaptersSavedNotice: "章节结构已更新。",
     chaptersUploadDoneGoCheck: "前往校对章节目录 →",
   },
@@ -2373,4 +2375,20 @@ export const ADMIN_DESK_COPY = {
   editing: "未保存",
   filterByGroup: "按栏目筛选",
   grantHint: "勾选或取消权限后立即生效。账号状态与预审设置需单独保存。",
+} as const;
+
+export const MOBILE_APP_COPY = {
+  bottomNavAriaLabel: "破晓移动端主导览",
+  tabHome: "首页",
+  tabReading: "共读",
+  tabReviews: "评议",
+  tabSalon: "展厅",
+  tabMenu: "目录",
+  exitConfirmHint: "再按一次返回退出破晓",
+  pullIdleHint: "下拉刷新页面",
+  pullReleaseHint: "松开立即刷新",
+  pullRefreshingHint: "正在更新…",
+  shareCardNativeAction: "分享或存图",
+  shareCardNativeSharedNotice: "已调起系统分享面板，可保存到相册或发送给好友。",
+  shareCardNativeCancelledNotice: "已取消分享。",
 } as const;

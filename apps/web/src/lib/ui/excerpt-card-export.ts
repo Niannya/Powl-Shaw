@@ -109,7 +109,13 @@ export function clampExcerptText(
     sourceKind === "reading_book" ? READING_BOOK_EXCERPT_MAX_CHARS : WORK_EXCERPT_MAX_CHARS;
   const chars = Array.from(normalized);
   if (chars.length <= limit) return { text: normalized, truncated: false };
-  return { text: `${chars.slice(0, limit - 1).join("").trimEnd()}…`, truncated: true };
+  return {
+    text: `${chars
+      .slice(0, limit - 1)
+      .join("")
+      .trimEnd()}…`,
+    truncated: true,
+  };
 }
 
 function wrapTextToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
@@ -174,10 +180,7 @@ function drawHorizontalCard(
   if (trimmedNote.length > 0) {
     measureCtx.font = `400 ${noteFontSize}px ${FONT_MARGINALIA}`;
     noteLines = wrapTextToWidth(measureCtx, trimmedNote, contentW - 32);
-    const noteTextH = noteLines.reduce(
-      (sum, line) => sum + (line === "" ? 12 : noteLineHeight),
-      0,
-    );
+    const noteTextH = noteLines.reduce((sum, line) => sum + (line === "" ? 12 : noteLineHeight), 0);
     noteBlockHeight = 24 + noteTextH + (input.noteAuthor ? 24 : 0) + 16;
   }
 
@@ -251,7 +254,11 @@ function drawHorizontalCard(
     ctx.font = `500 11px ${FONT_MONO}`;
     ctx.fillStyle = palette.accentInk;
     ctx.textAlign = "right";
-    ctx.fillText(input.sourceKind === "reading_book" ? "SHARED EXCERPT" : "EXCERPT", cardX + cardW - innerPadX, cursorY + 4);
+    ctx.fillText(
+      input.sourceKind === "reading_book" ? "SHARED EXCERPT" : "EXCERPT",
+      cardX + cardW - innerPadX,
+      cursorY + 4,
+    );
     cursorY += headerZoneH;
   } else {
     ctx.fillStyle = palette.accent;

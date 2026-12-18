@@ -252,11 +252,7 @@ export function AdminCopyClient({
   const isGlobalSearch = searchQuery.trim().length > 0;
 
   const visibleEntries = useMemo(() => {
-    const terms = searchQuery
-      .trim()
-      .toLowerCase()
-      .split(/\s+/u)
-      .filter(Boolean);
+    const terms = searchQuery.trim().toLowerCase().split(/\s+/u).filter(Boolean);
 
     return ALL_COPY_ATLAS_ENTRIES.filter((entry) => {
       const draftVal = (draftMap[entry.key] ?? "").trim();
@@ -271,9 +267,7 @@ export function AdminCopyClient({
 
       if (isGlobalSearch) {
         const page = pageMap.get(entry.pageId);
-        const regionLabel = page?.wireframe
-          .flat()
-          .find((r) => r.id === entry.sectionId)?.label;
+        const regionLabel = page?.wireframe.flat().find((r) => r.id === entry.sectionId)?.label;
         const haystack = [
           page?.title,
           page?.route,
@@ -320,8 +314,7 @@ export function AdminCopyClient({
     for (const entry of visibleEntries) {
       const page = pageMap.get(entry.pageId);
       if (!page) continue;
-      const region =
-        page.wireframe.flat().find((r) => r.id === entry.sectionId) ??
+      const region = page.wireframe.flat().find((r) => r.id === entry.sectionId) ??
         page.wireframe[0]?.[0] ?? {
           id: entry.sectionId,
           label: entry.sectionId,
@@ -362,9 +355,9 @@ export function AdminCopyClient({
 
   const togglePagePending = (page: CopyPageSpec, markAll: boolean) => {
     const next = new Set(pendingKeys);
-    const pageKeys = ALL_COPY_ATLAS_ENTRIES.filter(
-      (e) => e.pageId === page.id && !e.inactive,
-    ).map((e) => e.key);
+    const pageKeys = ALL_COPY_ATLAS_ENTRIES.filter((e) => e.pageId === page.id && !e.inactive).map(
+      (e) => e.key,
+    );
     for (const k of pageKeys) {
       if (markAll) next.add(k);
       else next.delete(k);
@@ -993,7 +986,8 @@ export function AdminCopyClient({
                             const missingPlaceholders = isOverridden
                               ? entry.placeholders.filter((ph) => !trimmed.includes(`{${ph}}`))
                               : [];
-                            const useTextarea = entry.defaultText.length > 26 || currentDraft.length > 26;
+                            const useTextarea =
+                              entry.defaultText.length > 26 || currentDraft.length > 26;
 
                             return (
                               <li

@@ -820,6 +820,7 @@ const HASH_ONLY_STATIC_ROUTES = [
   "/_forbidden",
   "/_global-error",
   "/_not-found",
+  "/manifest.webmanifest",
   "/robots.txt",
   "/sitemap.xml",
   ...PENDING_UI_HANDOFF_ROUTES,

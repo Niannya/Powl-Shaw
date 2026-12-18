@@ -265,7 +265,11 @@ function validateExtendedOverridesMap(value: unknown): Record<string, string> | 
   const out: Record<string, string> = {};
   for (const [key, entry] of Object.entries(value as Record<string, unknown>)) {
     if (!isExtendedCopyKey(key)) return null;
-    if (typeof entry !== "string" || entry.length === 0 || entry.length > MAX_COPY_OVERRIDE_LENGTH) {
+    if (
+      typeof entry !== "string" ||
+      entry.length === 0 ||
+      entry.length > MAX_COPY_OVERRIDE_LENGTH
+    ) {
       return null;
     }
     out[key] = entry;
@@ -299,7 +303,10 @@ export async function saveUnifiedSiteCopyAction(input: {
     if (parsedExtended === null) {
       return fail("invalid_input", "扩展文案覆写校验失败，请检查字数与键名");
     }
-    if (input.coreBaseline !== undefined && !copyOverridesSchema.safeParse(input.coreBaseline).success) {
+    if (
+      input.coreBaseline !== undefined &&
+      !copyOverridesSchema.safeParse(input.coreBaseline).success
+    ) {
       return fail("invalid_input", "文案版本无效，请刷新后重试");
     }
     const parsedExtBaseline =

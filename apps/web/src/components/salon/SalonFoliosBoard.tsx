@@ -186,10 +186,16 @@ export async function SalonFoliosBoard({
               action="/salon/folios"
               className="flex min-w-0 flex-1 flex-wrap items-end gap-2.5"
             >
-              {query.view !== "stream" ? <input type="hidden" name="view" value={query.view} /> : null}
-              {query.scope !== "all" ? <input type="hidden" name="scope" value={query.scope} /> : null}
+              {query.view !== "stream" ? (
+                <input type="hidden" name="view" value={query.view} />
+              ) : null}
+              {query.scope !== "all" ? (
+                <input type="hidden" name="scope" value={query.scope} />
+              ) : null}
               {query.mode !== "all" ? <input type="hidden" name="mode" value={query.mode} /> : null}
-              {query.sort !== "published" ? <input type="hidden" name="sort" value={query.sort} /> : null}
+              {query.sort !== "published" ? (
+                <input type="hidden" name="sort" value={query.sort} />
+              ) : null}
               {query.motif ? <input type="hidden" name="motif" value={query.motif} /> : null}
               <HairlineInput
                 type="search"

@@ -42,11 +42,12 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { RoomHeading } from "@/components/editorial/RoomHeading";
-import { formatSiteCopy, P3_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy, MOBILE_APP_COPY, P3_UI_COPY } from "@/config/site-copy";
 import {
   exportEmptyRoomPostcardPngDataUrl,
   type EmptyRoomExportBlock,
 } from "@/lib/ui/empty-room-export";
+import { shareOrSaveImageBlob } from "@/lib/ui/native-bridge";
 
 export interface EmptyRoomClientProps {
   readonly fragments: readonly WanderFragmentDto[];
@@ -857,8 +858,21 @@ export function EmptyRoomClient({
       const { dataUrl } = await exportEmptyRoomPostcardPngDataUrl(exportBlocks, exportLinks, {
         showGrid,
       });
-      triggerFileDownload(dataUrl, `powlshaw-empty-room-${Date.now()}.png`);
-      setNotice({ variant: "success", text: p3.exportPngSuccess });
+      const filename = `powlshaw-empty-room-${Date.now()}.png`;
+      const pngBlob = await (await fetch(dataUrl)).blob();
+      const shareOutcome = await shareOrSaveImageBlob(
+        pngBlob,
+        filename,
+        catalog.pages.wander.title,
+      );
+      if (shareOutcome === "shared") {
+        setNotice({ variant: "success", text: MOBILE_APP_COPY.shareCardNativeSharedNotice });
+      } else if (shareOutcome === "cancelled") {
+        setNotice({ variant: "info", text: MOBILE_APP_COPY.shareCardNativeCancelledNotice });
+      } else {
+        triggerFileDownload(dataUrl, filename);
+        setNotice({ variant: "success", text: p3.exportPngSuccess });
+      }
     } catch {
       setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
     } finally {
@@ -866,6 +880,7 @@ export function EmptyRoomClient({
     }
   }, [
     catalog.errors.unexpectedErrorDescription,
+    catalog.pages.wander.title,
     blocks,
     links,
     p3.exportEmptyNotice,

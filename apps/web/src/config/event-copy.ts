@@ -33,7 +33,8 @@ export const EVENT_COPY = {
   seriesParentHint:
     "将同一系列的不同轮次（例如 PawlkMon Go 一轮、二轮）归属到同一个主活动下；当期各自独立切换，全部结束后自动合并进同一往期页面并按轮次与组别区分。",
   specialRoundLabel: "本场轮次名称（多轮活动可选，如 一轮 / 二轮 / 决赛）",
-  specialRoundHint: "可为普通活动规划多轮次；填写本轮名称后可点击下方「添加轮次」一并创建后续轮次。",
+  specialRoundHint:
+    "可为普通活动规划多轮次；填写本轮名称后可点击下方「添加轮次」一并创建后续轮次。",
   advancementBadges: {
     passed: "通过",
     finalist: "入围",

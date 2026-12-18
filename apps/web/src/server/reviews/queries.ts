@@ -251,7 +251,10 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         editionNumber: rootRow.edition_number,
         displayCode: editionCode(rootRow),
         status: rootRow.status,
-        workCount: series.reduce((sum, event) => sum + (countsById.get(event.id)?.workCount ?? 0), 0),
+        workCount: series.reduce(
+          (sum, event) => sum + (countsById.get(event.id)?.workCount ?? 0),
+          0,
+        ),
         reviewCount,
         href: `/reviews/${rootRow.slug}`,
       };

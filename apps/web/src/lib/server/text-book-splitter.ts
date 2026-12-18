@@ -126,7 +126,9 @@ function linesToHtml(lines: readonly string[], isMarkdown: boolean): string {
 
   const flushList = () => {
     if (listItems.length === 0) return;
-    blocks.push(`<ul>${listItems.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`);
+    blocks.push(
+      `<ul>${listItems.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`,
+    );
     listItems = [];
   };
 
@@ -243,7 +245,8 @@ export function splitTextBook(
     if (isSplitHeading) {
       if (currentLines.some((l) => l.trim().length > 0)) {
         rawChapters.push({
-          title: currentTitle ?? (rawChapters.length === 0 ? "序" : `第${rawChapters.length + 1}章`),
+          title:
+            currentTitle ?? (rawChapters.length === 0 ? "序" : `第${rawChapters.length + 1}章`),
           lines: currentLines,
         });
       }
@@ -256,7 +259,10 @@ export function splitTextBook(
 
   if (currentLines.some((l) => l.trim().length > 0)) {
     rawChapters.push({
-      title: currentTitle ?? options.fallbackTitle ?? (rawChapters.length === 0 ? "正文" : `第${rawChapters.length + 1}章`),
+      title:
+        currentTitle ??
+        options.fallbackTitle ??
+        (rawChapters.length === 0 ? "正文" : `第${rawChapters.length + 1}章`),
       lines: currentLines,
     });
   }
