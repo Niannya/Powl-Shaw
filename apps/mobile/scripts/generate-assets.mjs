@@ -245,10 +245,10 @@ async function generateAndroidAssets(inner) {
     { dir: "drawable-land-xxhdpi", width: 1600, height: 960, night: false },
     { dir: "drawable-land-xxxhdpi", width: 1920, height: 1280, night: false },
     { dir: "drawable-night", width: 1080, height: 1920, night: true },
-    { dir: "drawable-night-port-xhdpi", width: 720, height: 1280, night: true },
-    { dir: "drawable-night-port-xxhdpi", width: 960, height: 1600, night: true },
-    { dir: "drawable-night-port-xxxhdpi", width: 1280, height: 1920, night: true },
-    { dir: "drawable-night-land-xxhdpi", width: 1600, height: 960, night: true },
+    { dir: "drawable-port-night-xhdpi", width: 720, height: 1280, night: true },
+    { dir: "drawable-port-night-xxhdpi", width: 960, height: 1600, night: true },
+    { dir: "drawable-port-night-xxxhdpi", width: 1280, height: 1920, night: true },
+    { dir: "drawable-land-night-xxhdpi", width: 1600, height: 960, night: true },
   ];
 
   await Promise.all(
