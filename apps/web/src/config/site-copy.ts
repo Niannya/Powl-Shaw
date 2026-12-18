@@ -2426,3 +2426,39 @@ export const MOBILE_APP_COPY = {
   errorReloadAction: "强制刷新",
   errorOpenOfflineAction: "离线书架",
 } as const;
+
+export const READING_PAPER_COPY = {
+  readingSectionTitle: "阅读纸色",
+  pageSectionTitle: "网页底色",
+  dayModeTag: "昼",
+  nightModeTag: "夜",
+  readerPopoverAria: "切换阅读纸色与网页底色",
+  dayLabels: {
+    default: "素白",
+    warm: "暖宣",
+    sage: "竹青",
+    mist: "雾灰",
+    sepia: "茶笺",
+  },
+  dayHints: {
+    default: "纯白书页，默认清朗",
+    warm: "微暖宣纸，柔和护眼",
+    sage: "淡青竹笺，舒缓长读",
+    mist: "柔雾微灰，仿墨水屏",
+    sepia: "古籍茶纸，弱光减眩",
+  },
+  nightLabels: {
+    default: "玄墨",
+    warm: "暖炭",
+    sage: "松烟",
+    indigo: "靛夜",
+    obsidian: "极夜",
+  },
+  nightHints: {
+    default: "暖砚深墨，默认夜读",
+    warm: "灯下暖炭，低蓝护眼",
+    sage: "暗松青烟，静谧舒目",
+    indigo: "深海靛灰，沉稳夜读",
+    obsidian: "OLED 极暗，柔字不刺眼",
+  },
+} as const;

@@ -80,6 +80,164 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
         --brand-ink: #f09f95;
         --ok-ink: #82c2b5;
       }
+      /* Dedicated Reading-Surface Paper Palettes (5 Day + 5 Night, independent per mode) */
+      :root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"],
+      :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
+        --bg-sheet: #f7f1e3;
+        --bg-whisper: #efe6d3;
+        --ink-primary: #241f18;
+        --ink-secondary: #52493d;
+        --ink-muted: #675d4f;
+        --border-hair: rgba(36, 31, 24, 0.14);
+        --border-control: #786e60;
+      }
+      :root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"],
+      :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
+        --bg-sheet: #ebf2ec;
+        --bg-whisper: #dfe9e1;
+        --ink-primary: #19241e;
+        --ink-secondary: #425248;
+        --ink-muted: #56675d;
+        --border-hair: rgba(25, 36, 30, 0.14);
+        --border-control: #67786e;
+      }
+      :root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"],
+      :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
+        --bg-sheet: #eceeed;
+        --bg-whisper: #e1e4e3;
+        --ink-primary: #1c1e1e;
+        --ink-secondary: #4b4f4f;
+        --ink-muted: #5e6363;
+        --border-hair: rgba(28, 30, 30, 0.14);
+        --border-control: #6f7474;
+      }
+      :root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"],
+      :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
+        --bg-sheet: #efe5d3;
+        --bg-whisper: #e4d7c1;
+        --ink-primary: #2a2117;
+        --ink-secondary: #524435;
+        --ink-muted: #645544;
+        --border-hair: rgba(42, 33, 23, 0.15);
+        --border-control: #736453;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) [data-reading-surface="true"] {
+          --bg-sheet: #1c1a18;
+          --bg-whisper: #22201d;
+          --ink-primary: #ebe6dd;
+          --ink-secondary: #bcb5a9;
+          --ink-muted: #989084;
+          --border-hair: rgba(235, 230, 221, 0.14);
+          --border-control: #7e786e;
+        }
+        :root:not([data-theme="light"])[data-reading-paper-night="warm"] [data-reading-surface="true"] {
+          --bg-sheet: #231e18;
+          --bg-whisper: #2c261f;
+          --ink-primary: #e8dfd1;
+          --ink-secondary: #bdb1a0;
+          --ink-muted: #9e9281;
+          --border-hair: rgba(232, 223, 209, 0.15);
+          --border-control: #887c6c;
+        }
+        :root:not([data-theme="light"])[data-reading-paper-night="sage"] [data-reading-surface="true"] {
+          --bg-sheet: #16201b;
+          --bg-whisper: #1e2a24;
+          --ink-primary: #dde8e0;
+          --ink-secondary: #aebeb3;
+          --ink-muted: #8ea195;
+          --border-hair: rgba(221, 232, 224, 0.15);
+          --border-control: #798c80;
+        }
+        :root:not([data-theme="light"])[data-reading-paper-night="indigo"] [data-reading-surface="true"] {
+          --bg-sheet: #161c24;
+          --bg-whisper: #1e2630;
+          --ink-primary: #dfe6ee;
+          --ink-secondary: #b0bcc9;
+          --ink-muted: #909faf;
+          --border-hair: rgba(223, 230, 238, 0.15);
+          --border-control: #7d8c9c;
+        }
+        :root:not([data-theme="light"])[data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
+          --bg-sheet: #0b0b0a;
+          --bg-whisper: #151513;
+          --ink-primary: #d8d4cc;
+          --ink-secondary: #aca79e;
+          --ink-muted: #8b867d;
+          --border-hair: rgba(216, 212, 204, 0.16);
+          --border-control: #757168;
+        }
+      }
+      :root[data-theme="dark"][data-reading-paper-night="warm"] [data-reading-surface="true"] {
+        --bg-sheet: #231e18;
+        --bg-whisper: #2c261f;
+        --ink-primary: #e8dfd1;
+        --ink-secondary: #bdb1a0;
+        --ink-muted: #9e9281;
+        --border-hair: rgba(232, 223, 209, 0.15);
+        --border-control: #887c6c;
+      }
+      :root[data-theme="dark"][data-reading-paper-night="sage"] [data-reading-surface="true"] {
+        --bg-sheet: #16201b;
+        --bg-whisper: #1e2a24;
+        --ink-primary: #dde8e0;
+        --ink-secondary: #aebeb3;
+        --ink-muted: #8ea195;
+        --border-hair: rgba(221, 232, 224, 0.15);
+        --border-control: #798c80;
+      }
+      :root[data-theme="dark"][data-reading-paper-night="indigo"] [data-reading-surface="true"] {
+        --bg-sheet: #161c24;
+        --bg-whisper: #1e2630;
+        --ink-primary: #dfe6ee;
+        --ink-secondary: #b0bcc9;
+        --ink-muted: #909faf;
+        --border-hair: rgba(223, 230, 238, 0.15);
+        --border-control: #7d8c9c;
+      }
+      :root[data-theme="dark"][data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
+        --bg-sheet: #0b0b0a;
+        --bg-whisper: #151513;
+        --ink-primary: #d8d4cc;
+        --ink-secondary: #aca79e;
+        --ink-muted: #8b867d;
+        --border-hair: rgba(216, 212, 204, 0.16);
+        --border-control: #757168;
+      }
+      .paper-strip {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        gap: 0.4rem;
+        margin-bottom: 0.85rem;
+      }
+      .paper-btn {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 0.25rem;
+        min-height: 48px;
+        padding: 0.3rem 0.25rem;
+        border: 1px solid var(--border-control);
+        background: var(--bg-sheet);
+        color: var(--ink-primary);
+        font-size: 12px;
+        font-weight: 500;
+        cursor: pointer;
+      }
+      .paper-btn[aria-pressed="true"] {
+        border-color: var(--brand-accent);
+        background: var(--bg-whisper);
+        color: var(--brand-ink);
+        text-decoration: underline;
+        text-underline-offset: 0.18em;
+      }
+      .paper-chip {
+        display: block;
+        width: 24px;
+        height: 14px;
+        border: 1px solid var(--border-control);
+      }
       * { box-sizing: border-box; }
       html, body {
         margin: 0;
@@ -364,10 +522,11 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
               <button id="font-inc-btn" type="button" class="btn">A+</button>
             </div>
           </div>
-          <article class="card">
+          <div id="reader-paper-strip" class="paper-strip ui-font" role="group" aria-label="阅读纸色"></div>
+          <article class="card" data-reading-surface="true">
             <div id="reader-meta" class="ui-font" style="font-size: 12px; color: var(--ink-muted); margin-bottom: 0.4rem;"></div>
-            <h1 id="reader-title" style="margin-bottom: 0.35rem;"></h1>
-            <p id="reader-subtitle" class="ui-font" style="margin-bottom: 1.25rem; padding-bottom: 0.85rem; border-bottom: 1px solid var(--border-hair);"></p>
+            <h1 id="reader-title" style="margin-bottom: 0.35rem; color: var(--ink-primary);"></h1>
+            <p id="reader-subtitle" class="ui-font" style="margin-bottom: 1.25rem; padding-bottom: 0.85rem; border-bottom: 1px solid var(--border-hair); color: var(--ink-secondary);"></p>
             <div id="reader-body" class="reader-prose"></div>
           </article>
         </div>
@@ -379,6 +538,22 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
         var STORAGE_URL_KEY = "ps-mobile-server-url";
         var STORAGE_THEME_KEY = "ps-mobile-offline-theme";
         var STORAGE_FONT_KEY = "ps-mobile-offline-font";
+        var STORAGE_READING_DAY_KEY = "ps-reading-paper-day";
+        var STORAGE_READING_NIGHT_KEY = "ps-reading-paper-night";
+        var DAY_PAPERS = [
+          { key: "default", label: "素白", hex: "#FFFFFF" },
+          { key: "warm", label: "暖宣", hex: "#F7F1E3" },
+          { key: "sage", label: "竹青", hex: "#EBF2EC" },
+          { key: "mist", label: "雾灰", hex: "#ECEEED" },
+          { key: "sepia", label: "茶笺", hex: "#EFE5D3" }
+        ];
+        var NIGHT_PAPERS = [
+          { key: "default", label: "玄墨", hex: "#1C1A18" },
+          { key: "warm", label: "暖炭", hex: "#231E18" },
+          { key: "sage", label: "松烟", hex: "#16201B" },
+          { key: "indigo", label: "靛夜", hex: "#161C24" },
+          { key: "obsidian", label: "极夜", hex: "#0B0B0A" }
+        ];
         var DEFAULT_URL = document.body.getAttribute("data-default-server") || "${DEFAULT_SERVER_URL}";
         var MODE = document.body.getAttribute("data-mode") || "offline";
 
@@ -407,6 +582,57 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
         var themeToggleBtn = document.getElementById("theme-toggle");
         var fontDecBtn = document.getElementById("font-dec-btn");
         var fontIncBtn = document.getElementById("font-inc-btn");
+        var readerPaperStrip = document.getElementById("reader-paper-strip");
+
+        function isDarkEffective() {
+          var cur = document.documentElement.getAttribute("data-theme");
+          if (cur === "dark") return true;
+          if (cur === "light") return false;
+          return Boolean(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        }
+
+        function readReadingPaper(mode) {
+          var key = mode === "dark" ? STORAGE_READING_NIGHT_KEY : STORAGE_READING_DAY_KEY;
+          var list = mode === "dark" ? NIGHT_PAPERS : DAY_PAPERS;
+          try {
+            var v = localStorage.getItem(key);
+            for (var i = 0; i < list.length; i++) {
+              if (list[i].key === v) return v;
+            }
+          } catch (e) {}
+          return "default";
+        }
+
+        function applyReadingPapers() {
+          var dayVal = readReadingPaper("light");
+          var nightVal = readReadingPaper("dark");
+          document.documentElement.setAttribute("data-reading-paper-day", dayVal);
+          document.documentElement.setAttribute("data-reading-paper-night", nightVal);
+          if (!readerPaperStrip) return;
+          var dark = isDarkEffective();
+          var list = dark ? NIGHT_PAPERS : DAY_PAPERS;
+          var activeKey = dark ? nightVal : dayVal;
+          readerPaperStrip.innerHTML = "";
+          list.forEach(function (opt) {
+            var btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "paper-btn";
+            btn.setAttribute("aria-pressed", opt.key === activeKey ? "true" : "false");
+            var chip = document.createElement("span");
+            chip.className = "paper-chip";
+            chip.style.backgroundColor = opt.hex;
+            var txt = document.createElement("span");
+            txt.textContent = opt.label;
+            btn.appendChild(chip);
+            btn.appendChild(txt);
+            btn.addEventListener("click", function () {
+              var storageKey = dark ? STORAGE_READING_NIGHT_KEY : STORAGE_READING_DAY_KEY;
+              try { localStorage.setItem(storageKey, opt.key); } catch (e) {}
+              applyReadingPapers();
+            });
+            readerPaperStrip.appendChild(btn);
+          });
+        }
 
         var fontSizePx = Number(localStorage.getItem(STORAGE_FONT_KEY) || "16") || 16;
         function applyFontSize(next) {
@@ -429,8 +655,10 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
             var next = effective === "dark" ? "light" : "dark";
             document.documentElement.setAttribute("data-theme", next);
             try { localStorage.setItem(STORAGE_THEME_KEY, next); } catch (e) {}
+            applyReadingPapers();
           });
         }
+        applyReadingPapers();
 
         function setStatus(text, tone) {
           if (!statusEl) return;

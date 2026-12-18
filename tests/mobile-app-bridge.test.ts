@@ -176,5 +176,8 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(offlineShellGenerator).toContain("probeReachability");
     expect(offlineShellGenerator).toContain("offline-library/index.json");
     expect(offlineShellGenerator).toContain("ps-mobile-server-url");
+    expect(offlineShellGenerator).toContain("ps-reading-paper-day");
+    expect(offlineShellGenerator).toContain("ps-reading-paper-night");
+    expect(offlineShellGenerator).toContain('data-reading-surface="true"');
   });
 });

@@ -211,6 +211,11 @@ export interface BundleMedia {
   readonly bundlePath: string;
 }
 
+export type LiteraryClockPrecision = "exact" | "shichen" | "period";
+
+export type LiteraryClockPeriod =
+  "late_night" | "dawn" | "morning" | "late_morning" | "noon" | "afternoon" | "dusk" | "evening";
+
 export interface LiteraryClockEntry {
   readonly workId: string;
   readonly workSlug: string;
@@ -221,6 +226,12 @@ export interface LiteraryClockEntry {
   readonly quoteAfter: string;
   /** 24 小时制 `HH:mm`。 */
   readonly time: string;
+  /** 匹配精度：精确时刻 / 十二时辰 / 自然时段意象。 */
+  readonly precision?: LiteraryClockPrecision;
+  /** 所属自然时段，供未命中精确时刻时做零错配兜底。 */
+  readonly period?: LiteraryClockPeriod;
+  /** 未带上下午/凌晨前缀的 1–11 点短语，可在 12 小时制对应时刻同时命中。 */
+  readonly twelveHour?: boolean;
 }
 
 export interface PiiReport {

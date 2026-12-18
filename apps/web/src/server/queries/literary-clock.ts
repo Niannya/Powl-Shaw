@@ -41,6 +41,11 @@ const SHICHEN_NAMES = [
   "亥时",
 ] as const;
 
+export type LiteraryClockPrecision = "exact" | "shichen" | "period";
+
+export type LiteraryClockPeriod =
+  "late_night" | "dawn" | "morning" | "late_morning" | "noon" | "afternoon" | "dusk" | "evening";
+
 export interface LiteraryClockCorpusEntry {
   readonly id: string;
   /** Alias used by the curated JSON (`workId` / `work_id`). */
@@ -54,6 +59,9 @@ export interface LiteraryClockCorpusEntry {
   readonly quoteBefore: string;
   readonly matchedTimePhrase: string;
   readonly quoteAfter: string;
+  readonly precision?: LiteraryClockPrecision;
+  readonly period?: LiteraryClockPeriod;
+  readonly twelveHour?: boolean;
 }
 
 type Row = Record<string, unknown>;
@@ -101,9 +109,50 @@ export function formatShichen(totalMinutes: number): string {
   return SHICHEN_NAMES[index] ?? SHICHEN_NAMES[0];
 }
 
+/** Maps local minutes after midnight to one of 8 natural diurnal periods covering all 24h. */
+export function resolveClockPeriod(totalMinutes: number): LiteraryClockPeriod {
+  const m = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  if (m >= 240 && m < 390) return "dawn"; // 04:00–06:29
+  if (m >= 390 && m < 540) return "morning"; // 06:30–08:59
+  if (m >= 540 && m < 690) return "late_morning"; // 09:00–11:29
+  if (m >= 690 && m < 810) return "noon"; // 11:30–13:29
+  if (m >= 810 && m < 1020) return "afternoon"; // 13:30–16:59
+  if (m >= 1020 && m < 1170) return "dusk"; // 17:00–19:29
+  if (m >= 1170 && m < 1380) return "evening"; // 19:30–22:59
+  return "late_night"; // 23:00–03:59
+}
+
+const VALID_PRECISIONS = new Set<LiteraryClockPrecision>(["exact", "shichen", "period"]);
+const VALID_PERIODS = new Set<LiteraryClockPeriod>([
+  "late_night",
+  "dawn",
+  "morning",
+  "late_morning",
+  "noon",
+  "afternoon",
+  "dusk",
+  "evening",
+]);
+
 function clockDistance(left: number, right: number): number {
   const diff = Math.abs(left - right) % 1440;
   return Math.min(diff, 1440 - diff);
+}
+
+function resolveEntryMinutes(entry: LiteraryClockCorpusEntry): number {
+  if (isLiteralClockLabel(entry.timeLabel)) {
+    const parsed = literalLabelMinutes(entry.timeLabel);
+    if (parsed !== null) return parsed;
+  }
+  return entry.minutes;
+}
+
+function entryClockDistance(entry: LiteraryClockCorpusEntry, targetMinutes: number): number {
+  const entryMinutes = resolveEntryMinutes(entry);
+  const direct = clockDistance(entryMinutes, targetMinutes);
+  if (entry.twelveHour !== true) return direct;
+  const shifted = clockDistance((entryMinutes + 720) % 1440, targetMinutes);
+  return Math.min(direct, shifted);
 }
 
 function isLiteralClockLabel(label: string): boolean {
@@ -179,7 +228,13 @@ function pickRandomDistinctEntries(
   return pool.slice(0, limit);
 }
 
-/** Pure selection over curated entries. Exported for unit tests. */
+/**
+ * Pure three-tier selection over curated entries (zero cross-time contradiction).
+ * 1. Exact / Shichen entries within ±15 min (`kind: "matched"`, 12h bare hours match both AM/PM).
+ * 2. Current Shichen (`precision: "shichen"`) and current diurnal period imagery (`precision: "period"`,
+ *    `kind: "fallback"`), strictly matching the active time of day — never pulling mismatched clock hours.
+ * 3. Built-in timeless static quotes only when both Tier 1 and Tier 2 have no eligible site works.
+ */
 export function selectClockQuotes(
   entries: readonly LiteraryClockCorpusEntry[],
   options: SelectClockOptions,
@@ -189,16 +244,28 @@ export function selectClockQuotes(
     return staticFallbackQuotes(requestedLabel);
   }
 
+  const currentShichen = formatShichen(minutes);
+  const currentPeriod = resolveClockPeriod(minutes);
+
   const matchedEntries = entries
-    .map((entry) => {
-      const entryMinutes = isLiteralClockLabel(entry.timeLabel)
-        ? literalLabelMinutes(entry.timeLabel)
-        : null;
-      const distance =
-        entryMinutes === null ? Number.POSITIVE_INFINITY : clockDistance(entryMinutes, minutes);
-      return { entry, distance };
-    })
+    .filter((entry) => entry.precision !== "period")
+    .map((entry) => ({
+      entry,
+      distance: entryClockDistance(entry, minutes),
+    }))
     .filter((item) => item.distance <= MATCH_WINDOW_MINUTES);
+
+  // Tier 2 pool: same Shichen (e.g. `镜[子时]` in 23:00–00:59) + same diurnal period imagery
+  const sameShichenEntries = entries.filter(
+    (entry) =>
+      entry.precision === "shichen" && formatShichen(resolveEntryMinutes(entry)) === currentShichen,
+  );
+  const samePeriodEntries = entries.filter(
+    (entry) =>
+      entry.precision === "period" &&
+      (entry.period ?? resolveClockPeriod(resolveEntryMinutes(entry))) === currentPeriod,
+  );
+  const tier2Pool = [...sameShichenEntries, ...samePeriodEntries];
 
   if (matchedEntries.length > 0) {
     const minDistance = matchedEntries.reduce(
@@ -211,21 +278,37 @@ export function selectClockQuotes(
     const wider = matchedEntries
       .filter((item) => item.distance > minDistance)
       .map((item) => item.entry);
-    const picked = [
+    const exactPicked = [
       ...pickRandomDistinctEntries(closest, QUOTE_COUNT, random),
       ...pickRandomDistinctEntries(wider, QUOTE_COUNT, random),
     ];
+    const quotes: LiteraryClockQuoteDto[] = exactPicked.map((entry) =>
+      entryToQuote(entry, "matched", requestedLabel),
+    );
+    if (quotes.length < QUOTE_COUNT && tier2Pool.length > 0) {
+      const periodPad = pickRandomDistinctEntries(tier2Pool, QUOTE_COUNT, random);
+      quotes.push(...periodPad.map((entry) => entryToQuote(entry, "fallback", requestedLabel)));
+    }
+    return padQuotes(quotes, requestedLabel);
+  }
+
+  if (tier2Pool.length > 0) {
+    // Mix current Shichen entries naturally with current diurnal period imagery while preserving diversity.
+    const shichenPicked =
+      sameShichenEntries.length > 0 ? pickRandomDistinctEntries(sameShichenEntries, 1, random) : [];
+    const periodPicked = pickRandomDistinctEntries(samePeriodEntries, QUOTE_COUNT, random);
+    const combined = pickRandomDistinctEntries(
+      [...shichenPicked, ...periodPicked, ...sameShichenEntries],
+      QUOTE_COUNT,
+      random,
+    );
     return padQuotes(
-      picked.map((entry) => entryToQuote(entry, "matched", requestedLabel)),
+      combined.map((entry) => entryToQuote(entry, "fallback", requestedLabel)),
       requestedLabel,
     );
   }
 
-  const randomSiteEntries = pickRandomDistinctEntries(entries, QUOTE_COUNT, random);
-  return padQuotes(
-    randomSiteEntries.map((entry) => entryToQuote(entry, "fallback", requestedLabel)),
-    requestedLabel,
-  );
+  return staticFallbackQuotes(requestedLabel);
 }
 
 function entryToQuote(
@@ -311,6 +394,15 @@ function parseCorpusEntry(raw: unknown): LiteraryClockCorpusEntry | null {
   const workTitle = readString(row, "workTitle") || readString(row, "title");
   const workSlug = readNullableString(row, "workSlug") ?? readNullableString(row, "slug");
   if (workTitle.length === 0 && workSlug === null) return null;
+  const rawPrecision = readString(row, "precision") as LiteraryClockPrecision;
+  const precision: LiteraryClockPrecision = VALID_PRECISIONS.has(rawPrecision)
+    ? rawPrecision
+    : "exact";
+  const rawPeriod = readString(row, "period") as LiteraryClockPeriod;
+  const period: LiteraryClockPeriod = VALID_PERIODS.has(rawPeriod)
+    ? rawPeriod
+    : resolveClockPeriod(minutes);
+  const twelveHour = row["twelveHour"] === true;
   return {
     id: readString(row, "id") || `${workSlug ?? workTitle}-${minutes}`,
     workId: readNullableString(row, "workId") ?? readNullableString(row, "work_id"),
@@ -323,6 +415,9 @@ function parseCorpusEntry(raw: unknown): LiteraryClockCorpusEntry | null {
     quoteBefore: readString(row, "quoteBefore") || readString(row, "preceding"),
     matchedTimePhrase: readString(row, "matchedTimePhrase") || readString(row, "matched"),
     quoteAfter: readString(row, "quoteAfter") || readString(row, "following"),
+    precision,
+    period,
+    twelveHour,
   };
 }
 

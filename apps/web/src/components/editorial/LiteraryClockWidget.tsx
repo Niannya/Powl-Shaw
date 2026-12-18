@@ -87,6 +87,9 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
   useEffect(() => {
     let active = true;
 
+    let timeoutId: number | null = null;
+    let intervalId: number | null = null;
+
     const syncClock = async () => {
       const { hhmm, display } = formatCurrentHhmm(new Date());
       if (active) {
@@ -107,13 +110,22 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     };
 
     void syncClock();
-    const timer = window.setInterval(() => {
+    const now = new Date();
+    const msToNextMinute = Math.max(
+      250,
+      (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50,
+    );
+    timeoutId = window.setTimeout(() => {
       void syncClock();
-    }, 60_000);
+      intervalId = window.setInterval(() => {
+        void syncClock();
+      }, 60_000);
+    }, msToNextMinute);
 
     return () => {
       active = false;
-      window.clearInterval(timer);
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
     };
   }, []);
 

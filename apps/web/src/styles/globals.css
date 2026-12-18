@@ -1532,6 +1532,10 @@ dialog.ps-paper-drawer[open] {
   box-shadow: var(--shadow-popover);
 }
 
+.ps-swatch-color {
+  forced-color-adjust: none;
+}
+
 @supports (position-area: block-end) {
   .ps-paper-popover[data-anchored="true"] {
     inset: auto;

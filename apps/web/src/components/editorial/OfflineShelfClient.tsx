@@ -4,6 +4,8 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { EmptyState, Icon, PaperButton, StatusNotice } from "@/components/primitives";
+import { DayNightToggle } from "@/components/primitives/DayNightToggle";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { MOBILE_APP_COPY } from "@/config/site-copy";
 import {
   clearOfflineReadingEntries,
@@ -133,6 +135,8 @@ export function OfflineShelfClient() {
             >
               A+
             </button>
+            <PaperSchemePopover variant="eyebrow" showReadingPaper />
+            <DayNightToggle variant="eyebrow" />
             <Link
               href={activeEntry.href}
               className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
@@ -145,7 +149,8 @@ export function OfflineShelfClient() {
         <StatusNotice variant="info">{MOBILE_APP_COPY.offlineReadBanner}</StatusNotice>
 
         <article
-          className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-7 sm:px-10 sm:py-10"
+          data-reading-surface="true"
+          className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-7 text-[var(--ink-primary)] sm:px-10 sm:py-10"
           style={{ fontSize: `${activeFontSizePx}px` }}
         >
           <header className="mb-6 border-b border-[var(--border-hair)] pb-5">

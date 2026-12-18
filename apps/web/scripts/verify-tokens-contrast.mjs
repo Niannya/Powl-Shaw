@@ -87,6 +87,143 @@ const V6_PAPERS = [
   },
 ];
 
+const READING_SURFACE_PAPERS = {
+  day: [
+    {
+      key: "default",
+      sheet: "#ffffff",
+      whisper: "#f4f2ec",
+      ink1: "#1b1a18",
+      ink2: "#53504a",
+      ink3: "#716d65",
+      borderControl: "#807b73",
+      redText: "#9e2a22",
+      redDisplay: "#b2342c",
+      indigoText: "#1d364d",
+      salonText: "#2b665b",
+    },
+    {
+      key: "warm",
+      sheet: "#f7f1e3",
+      whisper: "#efe6d3",
+      ink1: "#241f18",
+      ink2: "#52493d",
+      ink3: "#675d4f",
+      borderControl: "#786e60",
+      redText: "#96261f",
+      redDisplay: "#a83028",
+      indigoText: "#1c344a",
+      salonText: "#265c52",
+    },
+    {
+      key: "sage",
+      sheet: "#ebf2ec",
+      whisper: "#dfe9e1",
+      ink1: "#19241e",
+      ink2: "#425248",
+      ink3: "#56675d",
+      borderControl: "#67786e",
+      redText: "#96261f",
+      redDisplay: "#a83028",
+      indigoText: "#1b3349",
+      salonText: "#24594f",
+    },
+    {
+      key: "mist",
+      sheet: "#eceeed",
+      whisper: "#e1e4e3",
+      ink1: "#1c1e1e",
+      ink2: "#4b4f4f",
+      ink3: "#5e6363",
+      borderControl: "#6f7474",
+      redText: "#96261f",
+      redDisplay: "#a83028",
+      indigoText: "#1b3349",
+      salonText: "#24594f",
+    },
+    {
+      key: "sepia",
+      sheet: "#efe5d3",
+      whisper: "#e4d7c1",
+      ink1: "#2a2117",
+      ink2: "#524435",
+      ink3: "#645544",
+      borderControl: "#736453",
+      redText: "#8e221b",
+      redDisplay: "#9e2a22",
+      indigoText: "#193045",
+      salonText: "#22534a",
+    },
+  ],
+  night: [
+    {
+      key: "default",
+      sheet: "#1c1a18",
+      whisper: "#22201d",
+      ink1: "#ebe6dd",
+      ink2: "#bcb5a9",
+      ink3: "#989084",
+      borderControl: "#7e786e",
+      redText: "#f09f95",
+      redDisplay: "#cc6258",
+      indigoText: "#afc6d8",
+      salonText: "#82c2b5",
+    },
+    {
+      key: "warm",
+      sheet: "#231e18",
+      whisper: "#2c261f",
+      ink1: "#e8dfd1",
+      ink2: "#bdb1a0",
+      ink3: "#9e9281",
+      borderControl: "#887c6c",
+      redText: "#f2a59b",
+      redDisplay: "#d1685e",
+      indigoText: "#b3cadb",
+      salonText: "#87c6b9",
+    },
+    {
+      key: "sage",
+      sheet: "#16201b",
+      whisper: "#1e2a24",
+      ink1: "#dde8e0",
+      ink2: "#aebeb3",
+      ink3: "#8ea195",
+      borderControl: "#798c80",
+      redText: "#f0a096",
+      redDisplay: "#cc645a",
+      indigoText: "#aec6d8",
+      salonText: "#84c5b8",
+    },
+    {
+      key: "indigo",
+      sheet: "#161c24",
+      whisper: "#1e2630",
+      ink1: "#dfe6ee",
+      ink2: "#b0bcc9",
+      ink3: "#909faf",
+      borderControl: "#7d8c9c",
+      redText: "#f0a096",
+      redDisplay: "#cc645a",
+      indigoText: "#b2cade",
+      salonText: "#84c5b8",
+    },
+    {
+      key: "obsidian",
+      sheet: "#0b0b0a",
+      whisper: "#151513",
+      ink1: "#d8d4cc",
+      ink2: "#aca79e",
+      ink3: "#8b867d",
+      borderControl: "#757168",
+      redText: "#eba096",
+      redDisplay: "#c96258",
+      indigoText: "#abc3d5",
+      salonText: "#7fc0b3",
+    },
+  ],
+};
+
 const ZONE_ACCENTS = {
   day: [
     { zone: "core", display: "#b2342c", text: "#9e2a22" },
@@ -429,6 +566,77 @@ export async function verifyTokensContrast() {
       10.0,
     );
     runContrast(`[${p.key} night panel] brand-accent`, wcagContrast("#c4545a", p.night.page), 3.0);
+  }
+
+  // 3b. Dedicated reading-surface palettes (5 Day + 5 Night, scoped to `[data-reading-surface="true"]`)
+  for (const [mode, palettes] of [
+    ["day", READING_SURFACE_PAPERS.day],
+    ["night", READING_SURFACE_PAPERS.night],
+  ]) {
+    const isNight = mode === "night";
+    for (const rp of palettes) {
+      for (const [surfaceName, bg] of [
+        ["sheet", rp.sheet],
+        ["whisper", rp.whisper],
+      ]) {
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] ink-primary`,
+          wcagContrast(rp.ink1, bg),
+          11.0,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] ink-secondary`,
+          wcagContrast(rp.ink2, bg),
+          6.0,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] ink-muted`,
+          wcagContrast(rp.ink3, bg),
+          4.5,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] border-control`,
+          wcagContrast(rp.borderControl, bg),
+          3.0,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] red-text`,
+          wcagContrast(rp.redText, bg),
+          4.5,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] red-display`,
+          wcagContrast(rp.redDisplay, bg),
+          isNight ? 3.0 : 4.5,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] indigo-text`,
+          wcagContrast(rp.indigoText, bg),
+          4.5,
+        );
+        runContrast(
+          `[reading ${mode} ${rp.key} ${surfaceName}] salon-text`,
+          wcagContrast(rp.salonText, bg),
+          4.5,
+        );
+      }
+      const bubBg = mixOklabOnBackdrop(rp.redDisplay, isNight ? 18 : 12, rp.sheet);
+      const bubActBg = mixOklabOnBackdrop(rp.redDisplay, isNight ? 26 : 20, rp.sheet);
+      const hlBg = mixOklabOnBackdrop(isNight ? "#ddb052" : "#8c6200", isNight ? 20 : 18, rp.sheet);
+      const selBg = mixOklabOnBackdrop(rp.redDisplay, 14, rp.sheet);
+      runContrast(
+        `[reading ${mode} ${rp.key}] bubble-drop text`,
+        wcagContrast(rp.redText, bubBg),
+        4.5,
+      );
+      runContrast(
+        `[reading ${mode} ${rp.key}] bubble-drop-active text`,
+        wcagContrast(rp.redText, bubActBg),
+        4.5,
+      );
+      runContrast(`[reading ${mode} ${rp.key}] hl-bg text`, wcagContrast(rp.ink1, hlBg), 4.5);
+      runContrast(`[reading ${mode} ${rp.key}] sel-bg text`, wcagContrast(rp.ink1, selBg), 4.5);
+    }
   }
 
   // 4. Full-source Layer 0 static scan across `apps/web/src/**`

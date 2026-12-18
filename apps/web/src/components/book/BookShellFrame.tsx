@@ -1,6 +1,6 @@
 "use client";
 
-import { MOBILE_APP_COPY } from "@/config/site-copy";
+import { MOBILE_APP_COPY, READING_PAPER_COPY } from "@/config/site-copy";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
@@ -15,6 +15,10 @@ import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { PaperDrawer } from "@/components/primitives/overlays";
 import {
   applyPaperToDom,
+  applyReadingDayPaperToDom,
+  applyReadingNightPaperToDom,
+  READING_DAY_PAPER_OPTIONS,
+  READING_NIGHT_PAPER_OPTIONS,
   selectEffectiveTheme,
   useAppearanceState,
   V6_PAPERS,
@@ -74,7 +78,13 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const [retracted, setRetracted] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [headerHasFocus, setHeaderHasFocus] = useState(false);
-  const { paper, effectiveTheme } = useAppearanceState();
+  const { paper, readingDayPaper, readingNightPaper, effectiveTheme } = useAppearanceState();
+  const isDarkTheme = effectiveTheme === "dark";
+  const activeReadingPaperLabel = isDarkTheme
+    ? READING_PAPER_COPY.nightLabels[readingNightPaper]
+    : READING_PAPER_COPY.dayLabels[readingDayPaper];
+  const activePagePaper = V6_PAPERS.find((item) => item.key === paper);
+  const activePagePaperLabel = activePagePaper ? catalog.prologue[activePagePaper.label] : "";
 
   const lastScrollYRef = useRef(0);
   const upwardDeltaRef = useRef(0);
@@ -396,7 +406,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 </button>
 
                 <div className="flex items-center gap-1">
-                  <PaperSchemePopover variant="eyebrow" />
+                  <PaperSchemePopover variant="eyebrow" showReadingPaper />
                   <DayNightToggle variant="eyebrow" />
                 </div>
               </div>
@@ -408,8 +418,9 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
       {/* V6 Pure Single-Column Golden Folio (`--bg-sheet`, `--measure-book: min(100%, clamp(32em, 40em, 720px))`) */}
       <main className="mx-auto w-full max-w-[848px] flex-1 px-0 py-0 sm:my-[var(--spacing-1)] sm:px-4">
         <article
+          data-reading-surface="true"
           style={{ fontSize: "var(--book-font-size)" }}
-          className="min-h-[65dvh] bg-[var(--bg-sheet)] px-[var(--page-padding-inline)] pt-[var(--page-padding-top)] pb-[var(--page-padding-bottom)] lg:border lg:border-[var(--border-hair)]"
+          className="min-h-[65dvh] bg-[var(--bg-sheet)] px-[var(--page-padding-inline)] pt-[var(--page-padding-top)] pb-[var(--page-padding-bottom)] text-[var(--ink-primary)] lg:border lg:border-[var(--border-hair)]"
         >
           <div className="mx-auto w-full max-w-[var(--measure-book)]">{children}</div>
         </article>
@@ -578,78 +589,174 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 );
               })}
             </div>
-            <div className="grid grid-cols-4 gap-2">
-              {V6_PAPERS.map((p) => {
-                const active = paper === p.key;
-                const groundHex = effectiveTheme === "dark" ? p.nightHex : p.dayHex;
-                const sheetHex = effectiveTheme === "dark" ? "#1E1D1B" : "#FFFFFF";
-                const strokeHex = effectiveTheme === "dark" ? "#989084" : "#716D65";
-                return (
-                  <button
-                    key={p.key}
-                    type="button"
-                    aria-pressed={active}
-                    aria-label={catalog.prologue[p.label]}
-                    title={catalog.prologue[p.label]}
-                    onClick={() => applyPaperToDom(p.key, true)}
-                    className={`flex h-[44px] w-full cursor-pointer items-center justify-center border p-1 transition-colors duration-[140ms] ${
-                      active
-                        ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
-                        : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <svg aria-hidden="true" viewBox="0 0 32 32" className="h-full w-full">
-                      <rect
-                        x="0.5"
-                        y="0.5"
-                        width="31"
-                        height="31"
-                        fill={groundHex}
-                        stroke={strokeHex}
-                        strokeOpacity="0.35"
-                        strokeWidth="1"
-                      />
-                      <rect
-                        x="5.5"
-                        y="5.5"
-                        width="21"
-                        height="21"
-                        fill={sheetHex}
-                        stroke={strokeHex}
-                        strokeOpacity="0.28"
-                        strokeWidth="0.75"
-                      />
-                      <line
-                        x1="9"
-                        y1="12"
-                        x2="23"
-                        y2="12"
-                        stroke={strokeHex}
-                        strokeOpacity="0.55"
-                        strokeWidth="1.2"
-                      />
-                      <line
-                        x1="9"
-                        y1="16"
-                        x2="20"
-                        y2="16"
-                        stroke={strokeHex}
-                        strokeOpacity="0.4"
-                        strokeWidth="1.2"
-                      />
-                      <line
-                        x1="9"
-                        y1="20"
-                        x2="17"
-                        y2="20"
-                        stroke={strokeHex}
-                        strokeOpacity="0.35"
-                        strokeWidth="1.2"
-                      />
-                    </svg>
-                  </button>
-                );
-              })}
+            <div className="flex flex-col gap-1.5 pt-1">
+              <div className="flex items-baseline justify-between font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                <span className="text-[var(--ink-muted)]">
+                  {READING_PAPER_COPY.readingSectionTitle}
+                </span>
+                <span className="text-[var(--ink-secondary)]">
+                  {activeReadingPaperLabel} ·{" "}
+                  {isDarkTheme ? READING_PAPER_COPY.nightModeTag : READING_PAPER_COPY.dayModeTag}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {(isDarkTheme ? READING_NIGHT_PAPER_OPTIONS : READING_DAY_PAPER_OPTIONS).map(
+                  (opt) => {
+                    const active = isDarkTheme
+                      ? readingNightPaper === opt.key
+                      : readingDayPaper === opt.key;
+                    const label = isDarkTheme
+                      ? READING_PAPER_COPY.nightLabels[
+                          opt.key as keyof typeof READING_PAPER_COPY.nightLabels
+                        ]
+                      : READING_PAPER_COPY.dayLabels[
+                          opt.key as keyof typeof READING_PAPER_COPY.dayLabels
+                        ];
+                    const hint = isDarkTheme
+                      ? READING_PAPER_COPY.nightHints[
+                          opt.key as keyof typeof READING_PAPER_COPY.nightHints
+                        ]
+                      : READING_PAPER_COPY.dayHints[
+                          opt.key as keyof typeof READING_PAPER_COPY.dayHints
+                        ];
+                    return (
+                      <button
+                        key={opt.key}
+                        type="button"
+                        aria-pressed={active}
+                        aria-label={`${label}（${hint}）`}
+                        title={`${label} — ${hint}`}
+                        onClick={() => {
+                          if (isDarkTheme) {
+                            applyReadingNightPaperToDom(
+                              opt.key as keyof typeof READING_PAPER_COPY.nightLabels,
+                              true,
+                            );
+                          } else {
+                            applyReadingDayPaperToDom(
+                              opt.key as keyof typeof READING_PAPER_COPY.dayLabels,
+                              true,
+                            );
+                          }
+                        }}
+                        className={`flex min-h-[52px] w-full cursor-pointer flex-col items-center justify-center gap-1 border px-1 py-1.5 transition-colors duration-[140ms] ${
+                          active
+                            ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
+                            : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
+                        }`}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ backgroundColor: opt.sheetHex }}
+                          className="ps-swatch-color flex h-[20px] w-[28px] flex-col justify-center gap-[2.5px] border border-[var(--border-control)] px-[4px]"
+                        >
+                          <span
+                            className="block h-[1.5px] w-full"
+                            style={{ backgroundColor: opt.inkHex, opacity: 0.72 }}
+                          />
+                          <span
+                            className="block h-[1.5px] w-[68%]"
+                            style={{ backgroundColor: opt.lineHex, opacity: 0.6 }}
+                          />
+                        </span>
+                        <span
+                          className={`font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium ${
+                            active
+                              ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.18em]"
+                              : "text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          {label}
+                        </span>
+                      </button>
+                    );
+                  },
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5 pt-1">
+              <div className="flex items-baseline justify-between font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                <span className="text-[var(--ink-muted)]">
+                  {READING_PAPER_COPY.pageSectionTitle}
+                </span>
+                {activePagePaperLabel ? (
+                  <span className="text-[var(--ink-secondary)]">{activePagePaperLabel}</span>
+                ) : null}
+              </div>
+              <div className="grid grid-cols-4 gap-2">
+                {V6_PAPERS.map((p) => {
+                  const active = paper === p.key;
+                  const groundHex = isDarkTheme ? p.nightHex : p.dayHex;
+                  const sheetHex = isDarkTheme ? "#1E1D1B" : "#FFFFFF";
+                  const strokeHex = isDarkTheme ? "#989084" : "#716D65";
+                  return (
+                    <button
+                      key={p.key}
+                      type="button"
+                      aria-pressed={active}
+                      aria-label={catalog.prologue[p.label]}
+                      title={catalog.prologue[p.label]}
+                      onClick={() => applyPaperToDom(p.key, true)}
+                      className={`flex h-[44px] w-full cursor-pointer items-center justify-center border p-1 transition-colors duration-[140ms] ${
+                        active
+                          ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
+                          : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
+                      }`}
+                    >
+                      <svg aria-hidden="true" viewBox="0 0 32 32" className="h-full w-full">
+                        <rect
+                          x="0.5"
+                          y="0.5"
+                          width="31"
+                          height="31"
+                          fill={groundHex}
+                          stroke={strokeHex}
+                          strokeOpacity="0.35"
+                          strokeWidth="1"
+                        />
+                        <rect
+                          x="5.5"
+                          y="5.5"
+                          width="21"
+                          height="21"
+                          fill={sheetHex}
+                          stroke={strokeHex}
+                          strokeOpacity="0.28"
+                          strokeWidth="0.75"
+                        />
+                        <line
+                          x1="9"
+                          y1="12"
+                          x2="23"
+                          y2="12"
+                          stroke={strokeHex}
+                          strokeOpacity="0.55"
+                          strokeWidth="1.2"
+                        />
+                        <line
+                          x1="9"
+                          y1="16"
+                          x2="20"
+                          y2="16"
+                          stroke={strokeHex}
+                          strokeOpacity="0.4"
+                          strokeWidth="1.2"
+                        />
+                        <line
+                          x1="9"
+                          y1="20"
+                          x2="17"
+                          y2="20"
+                          stroke={strokeHex}
+                          strokeOpacity="0.35"
+                          strokeWidth="1.2"
+                        />
+                      </svg>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 

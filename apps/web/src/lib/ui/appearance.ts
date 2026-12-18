@@ -3,17 +3,48 @@
 import { useEffect, useState } from "react";
 import {
   DEFAULT_PAPER_THEME,
+  DEFAULT_READING_DAY_PAPER,
+  DEFAULT_READING_NIGHT_PAPER,
   PAPER_STORAGE_KEY,
+  READING_DAY_PAPER_STORAGE_KEY,
+  READING_NIGHT_PAPER_STORAGE_KEY,
   THEME_STORAGE_KEY,
   type PaperTheme,
+  type ReadingDayPaper,
+  type ReadingNightPaper,
 } from "@powlshaw/contracts";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 
 export type PaperKey = PaperTheme;
+export type ReadingDayPaperKey = ReadingDayPaper;
+export type ReadingNightPaperKey = ReadingNightPaper;
 export type ThemeSetting = "system" | "light" | "dark";
 export type EffectiveTheme = "light" | "dark";
 
 export const APPEARANCE_EVENT = "ps-appearance-change";
+
+export interface ReadingPaperOption<K extends string = string> {
+  readonly key: K;
+  readonly sheetHex: string;
+  readonly inkHex: string;
+  readonly lineHex: string;
+}
+
+export const READING_DAY_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingDayPaperKey>[] = [
+  { key: "default", sheetHex: "#FFFFFF", inkHex: "#1B1A18", lineHex: "#716D65" },
+  { key: "warm", sheetHex: "#F7F1E3", inkHex: "#241F18", lineHex: "#675D4F" },
+  { key: "sage", sheetHex: "#EBF2EC", inkHex: "#19241E", lineHex: "#56675D" },
+  { key: "mist", sheetHex: "#ECEEED", inkHex: "#1C1E1E", lineHex: "#5E6363" },
+  { key: "sepia", sheetHex: "#EFE5D3", inkHex: "#2A2117", lineHex: "#645544" },
+];
+
+export const READING_NIGHT_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingNightPaperKey>[] = [
+  { key: "default", sheetHex: "#1C1A18", inkHex: "#EBE6DD", lineHex: "#989084" },
+  { key: "warm", sheetHex: "#231E18", inkHex: "#E8DFD1", lineHex: "#9E9281" },
+  { key: "sage", sheetHex: "#16201B", inkHex: "#DDE8E0", lineHex: "#8EA195" },
+  { key: "indigo", sheetHex: "#161C24", inkHex: "#DFE6EE", lineHex: "#909FAF" },
+  { key: "obsidian", sheetHex: "#0B0B0A", inkHex: "#D8D4CC", lineHex: "#8B867D" },
+];
 
 export interface V6PaperOption {
   readonly key: PaperKey;
@@ -41,6 +72,14 @@ export const V6_PAPERS: readonly V6PaperOption[] = [
 
 export function isPaperKey(v: string | null): v is PaperKey {
   return v === "washi" || v === "porcelain" || v === "dawn" || v === "gallery";
+}
+
+export function isReadingDayPaperKey(v: string | null): v is ReadingDayPaperKey {
+  return v === "default" || v === "warm" || v === "sage" || v === "mist" || v === "sepia";
+}
+
+export function isReadingNightPaperKey(v: string | null): v is ReadingNightPaperKey {
+  return v === "default" || v === "warm" || v === "sage" || v === "indigo" || v === "obsidian";
 }
 
 export function getOsPreferredTheme(): EffectiveTheme {
@@ -88,6 +127,32 @@ export function readCurrentPaper(): PaperKey {
   return DEFAULT_PAPER_THEME;
 }
 
+export function readCurrentReadingDayPaper(): ReadingDayPaperKey {
+  if (typeof document === "undefined") return DEFAULT_READING_DAY_PAPER;
+  const domPaper = document.documentElement.getAttribute("data-reading-paper-day");
+  if (isReadingDayPaperKey(domPaper)) return domPaper;
+  try {
+    const stored = window.localStorage.getItem(READING_DAY_PAPER_STORAGE_KEY);
+    if (isReadingDayPaperKey(stored)) return stored;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return DEFAULT_READING_DAY_PAPER;
+}
+
+export function readCurrentReadingNightPaper(): ReadingNightPaperKey {
+  if (typeof document === "undefined") return DEFAULT_READING_NIGHT_PAPER;
+  const domPaper = document.documentElement.getAttribute("data-reading-paper-night");
+  if (isReadingNightPaperKey(domPaper)) return domPaper;
+  try {
+    const stored = window.localStorage.getItem(READING_NIGHT_PAPER_STORAGE_KEY);
+    if (isReadingNightPaperKey(stored)) return stored;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return DEFAULT_READING_NIGHT_PAPER;
+}
+
 export function applyPaperToDom(paper: PaperKey, persist = true) {
   const doc = document.documentElement;
   doc.setAttribute("data-paper", paper);
@@ -99,6 +164,32 @@ export function applyPaperToDom(paper: PaperKey, persist = true) {
     }
   }
   window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { paper } }));
+}
+
+export function applyReadingDayPaperToDom(paper: ReadingDayPaperKey, persist = true) {
+  const doc = document.documentElement;
+  doc.setAttribute("data-reading-paper-day", paper);
+  if (persist) {
+    try {
+      window.localStorage.setItem(READING_DAY_PAPER_STORAGE_KEY, paper);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingDayPaper: paper } }));
+}
+
+export function applyReadingNightPaperToDom(paper: ReadingNightPaperKey, persist = true) {
+  const doc = document.documentElement;
+  doc.setAttribute("data-reading-paper-night", paper);
+  if (persist) {
+    try {
+      window.localStorage.setItem(READING_NIGHT_PAPER_STORAGE_KEY, paper);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingNightPaper: paper } }));
 }
 
 export function applyThemeSettingToDom(setting: ThemeSetting, persist = true) {
@@ -156,6 +247,8 @@ export function toggleEffectiveTheme(persist = true): EffectiveTheme {
 
 export interface AppearanceState {
   readonly paper: PaperKey;
+  readonly readingDayPaper: ReadingDayPaperKey;
+  readonly readingNightPaper: ReadingNightPaperKey;
   readonly themeSetting: ThemeSetting;
   readonly effectiveTheme: EffectiveTheme;
   readonly hydrated: boolean;
@@ -164,6 +257,8 @@ export interface AppearanceState {
 export function useAppearanceState(): AppearanceState {
   const [state, setState] = useState<AppearanceState>({
     paper: DEFAULT_PAPER_THEME,
+    readingDayPaper: DEFAULT_READING_DAY_PAPER,
+    readingNightPaper: DEFAULT_READING_NIGHT_PAPER,
     themeSetting: "system",
     effectiveTheme: "light",
     hydrated: false,
@@ -175,10 +270,20 @@ export function useAppearanceState(): AppearanceState {
       if (document.documentElement.getAttribute("data-paper") !== nextPaper) {
         document.documentElement.setAttribute("data-paper", nextPaper);
       }
+      const nextReadingDay = readCurrentReadingDayPaper();
+      if (document.documentElement.getAttribute("data-reading-paper-day") !== nextReadingDay) {
+        document.documentElement.setAttribute("data-reading-paper-day", nextReadingDay);
+      }
+      const nextReadingNight = readCurrentReadingNightPaper();
+      if (document.documentElement.getAttribute("data-reading-paper-night") !== nextReadingNight) {
+        document.documentElement.setAttribute("data-reading-paper-night", nextReadingNight);
+      }
       const nextSetting = readCurrentThemeSetting();
       const nextEffective = resolveEffectiveTheme(nextSetting);
       setState({
         paper: nextPaper,
+        readingDayPaper: nextReadingDay,
+        readingNightPaper: nextReadingNight,
         themeSetting: nextSetting,
         effectiveTheme: nextEffective,
         hydrated: true,
@@ -197,6 +302,18 @@ export function useAppearanceState(): AppearanceState {
         syncState();
       } else if (e.key === PAPER_STORAGE_KEY && isPaperKey(e.newValue)) {
         applyPaperToDom(e.newValue, false);
+        syncState();
+      } else if (e.key === READING_DAY_PAPER_STORAGE_KEY) {
+        const nextVal: ReadingDayPaperKey = isReadingDayPaperKey(e.newValue)
+          ? e.newValue
+          : DEFAULT_READING_DAY_PAPER;
+        applyReadingDayPaperToDom(nextVal, false);
+        syncState();
+      } else if (e.key === READING_NIGHT_PAPER_STORAGE_KEY) {
+        const nextVal: ReadingNightPaperKey = isReadingNightPaperKey(e.newValue)
+          ? e.newValue
+          : DEFAULT_READING_NIGHT_PAPER;
+        applyReadingNightPaperToDom(nextVal, false);
         syncState();
       }
     };

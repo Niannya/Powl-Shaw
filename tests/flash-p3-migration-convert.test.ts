@@ -260,6 +260,50 @@ describe("literary clock", () => {
     // 契约要求未知时刻按 (index * 37) % 24:00 整点铺开。
     expect(first[0]?.time.endsWith(":00")).toBe(true);
   });
+
+  it("preserves playful shichen puns, mines diurnal period imagery, parses 晚间 PM times, and caps bare 一点", () => {
+    const works = [
+      {
+        id: "w-pun",
+        slug: "pun-work",
+        title: "镜中人",
+        authorDisplayText: "甲",
+        text: "正要离开镜子时，她忽然听见晚间五点十七分的钟声。破晓之前，风吹过长廊。",
+      },
+      {
+        id: "w-log",
+        slug: "log-work",
+        title: "无正文日志",
+        authorDisplayText: "乙",
+        text: "[2052年11月25日 10:44]\n2024/1/19 22:35 晴",
+      },
+      ...Array.from({ length: 12 }, (_, idx) => ({
+        id: `w-yd-${idx}`,
+        slug: `yd-${idx}`,
+        title: `一点测试${idx}`,
+        authorDisplayText: "丙",
+        text: `他沉默片刻，觉得自己还是冷静一点更好，第${idx}次抬头看窗外。`,
+      })),
+    ];
+    const entries = mineLiteraryClock(works, {
+      minEntries: 1,
+      perWorkLimit: 10,
+      maxPerBarePhrase: 3,
+    });
+    const mirror = entries.find((e) => e.workSlug === "pun-work" && e.matchedTimePhrase === "子时");
+    expect(mirror?.precision).toBe("shichen");
+    expect(mirror?.time).toBe("00:00");
+    const eveningPm = entries.find((e) => e.matchedTimePhrase === "晚间五点十七分");
+    expect(eveningPm?.time).toBe("17:17");
+    expect(eveningPm?.twelveHour).toBeUndefined();
+    const dawn = entries.find((e) => e.matchedTimePhrase === "破晓");
+    expect(dawn?.precision).toBe("period");
+    expect(dawn?.period).toBe("dawn");
+    expect(entries.some((e) => e.workSlug === "log-work")).toBe(false);
+    const yidianEntries = entries.filter((e) => e.matchedTimePhrase === "一点");
+    expect(yidianEntries).toHaveLength(3);
+    expect(yidianEntries.every((e) => e.time === "01:00" && e.twelveHour === true)).toBe(true);
+  });
 });
 
 describe("wxr normalization", () => {

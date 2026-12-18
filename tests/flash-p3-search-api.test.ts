@@ -652,7 +652,7 @@ describe("literary clock — pure selection", () => {
     expect(quotes[0]?.timeLabel).toBe("09:30");
   });
 
-  it("matches entries within the 15-minute window and falls back to random site works outside it", () => {
+  it("matches entries within the 15-minute window and falls back strictly to current shichen/period without cross-time leakage", () => {
     const within15 = selectClockQuotes([entry("a", "09:15", "work-a")], {
       minutes: 570,
       requestedLabel: "09:30",
@@ -661,26 +661,73 @@ describe("literary clock — pure selection", () => {
     expect(within15[0]?.kind).toBe("matched");
     expect(within15[0]?.workSlug).toBe("work-a");
 
-    const outside15 = selectClockQuotes(
-      [entry("a", "09:14", "work-a"), entry("b", "10:00", "work-b"), entry("c", "14:20", "work-c")],
+    const periodFallback = selectClockQuotes(
+      [
+        {
+          ...entry("wrong-yidian", "01:00", "work-yidian"),
+          matchedTimePhrase: "一点",
+          precision: "exact",
+          period: "late_night",
+          twelveHour: true,
+        },
+        {
+          ...entry("wrong-afternoon", "14:20", "work-afternoon"),
+          precision: "exact",
+          period: "afternoon",
+        },
+        {
+          ...entry("sishi", "10:00", "work-sishi"),
+          matchedTimePhrase: "巳时",
+          precision: "shichen",
+          period: "late_morning",
+        },
+        {
+          ...entry("shangwu", "10:15", "work-shangwu"),
+          matchedTimePhrase: "上午",
+          precision: "period",
+          period: "late_morning",
+        },
+      ],
       { minutes: 570, requestedLabel: "09:30", random: () => 0.4 },
     );
-    expect(outside15).toHaveLength(3);
-    expect(outside15.every((quote) => quote.kind === "fallback" && quote.workSlug !== null)).toBe(
-      true,
-    );
-    expect(new Set(outside15.map((quote) => quote.workSlug)).size).toBe(3);
+    expect(periodFallback).toHaveLength(3);
+    const siteSlugs = periodFallback
+      .filter((quote) => quote.workSlug !== null)
+      .map((quote) => quote.workSlug);
+    expect(siteSlugs).toEqual(expect.arrayContaining(["work-sishi", "work-shangwu"]));
+    expect(siteSlugs).not.toContain("work-yidian");
+    expect(siteSlugs).not.toContain("work-afternoon");
+    expect(periodFallback.every((quote) => quote.kind === "fallback")).toBe(true);
+    expect(periodFallback[2]?.workSlug).toBeNull();
   });
 
-  it("falls back to neighbours and then to static quotes", () => {
+  it("matches 12-hour bare phrases at both AM and PM windows only", () => {
+    const yidian = {
+      ...entry("yidian", "01:00", "work-yidian"),
+      matchedTimePhrase: "一点",
+      precision: "exact" as const,
+      period: "late_night" as const,
+      twelveHour: true,
+    };
+    expect(selectClockQuotes([yidian], { minutes: 65, requestedLabel: "01:05" })[0]?.workSlug).toBe(
+      "work-yidian",
+    );
+    expect(
+      selectClockQuotes([yidian], { minutes: 785, requestedLabel: "13:05" })[0]?.workSlug,
+    ).toBe("work-yidian");
+    const evening = selectClockQuotes([yidian], { minutes: 1225, requestedLabel: "20:25" });
+    expect(evening.every((quote) => quote.workSlug === null)).toBe(true);
+  });
+
+  it("falls back to static quotes when no exact or current-period match exists", () => {
     const quotes = selectClockQuotes(
       [entry("a", "09:00", "work-a"), entry("b", "10:00", "work-b")],
       { minutes: 570, requestedLabel: "09:30" },
     );
-    expect(quotes[0]?.kind).toBe("fallback");
-    expect(quotes[1]?.kind).toBe("fallback");
-    expect(quotes[2]?.kind).toBe("fallback");
-    expect(quotes[2]?.workSlug).toBeNull();
+    expect(quotes).toHaveLength(3);
+    expect(quotes.every((quote) => quote.kind === "fallback" && quote.workSlug === null)).toBe(
+      true,
+    );
   });
 
   it("returns three built-in fallbacks for an empty corpus", () => {
