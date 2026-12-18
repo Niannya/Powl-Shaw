@@ -1,5 +1,9 @@
 export const FOUNDED_YEAR = 2017 as const;
 
+export const PASSWORD_MAX_LENGTH = 200 as const;
+export const PEN_NAME_MAX_CHARS = 24 as const;
+export const PEN_NAME_MAX_PER_ACCOUNT = 48 as const;
+
 export const ROLES = ["guest", "member", "curator", "admin"] as const;
 export type Role = (typeof ROLES)[number];
 
@@ -133,6 +137,11 @@ export type ReadingNightPaper = (typeof READING_NIGHT_PAPERS)[number];
 export const DEFAULT_READING_NIGHT_PAPER: ReadingNightPaper = "default";
 export const READING_NIGHT_PAPER_STORAGE_KEY = "ps-reading-paper-night" as const;
 
+export const READING_LEADINGS = ["compact", "normal", "relaxed"] as const;
+export type ReadingLeading = (typeof READING_LEADINGS)[number];
+export const DEFAULT_READING_LEADING: ReadingLeading = "normal";
+export const READING_LEADING_STORAGE_KEY = "ps-reading-leading" as const;
+
 /**
  * Layer 2 five-zone accent whitelist (`00 §1.4`, `02 §3.2`, `D68`, `D74`).
  * Registered exclusively in `apps/web/src/config/zone-tokens.ts`.
@@ -218,7 +227,7 @@ export type EmptyRoomDrawPool = (typeof EMPTY_ROOM_DRAW_POOLS)[number];
  * Authorized by exact SHA-256 hash in `apps/web/scripts/phase0-csp.mjs`.
  */
 export const THEME_INIT_SCRIPT =
-  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var rd=localStorage.getItem("ps-reading-paper-day");var rDay=rd==="default"||rd==="warm"||rd==="sage"||rd==="mist"||rd==="sepia"?rd:"default";var rn=localStorage.getItem("ps-reading-paper-night");var rNight=rn==="default"||rn==="warm"||rn==="sage"||rn==="indigo"||rn==="obsidian"?rn:"default";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.setAttribute("data-reading-paper-day",rDay);d.setAttribute("data-reading-paper-night",rNight);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
+  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var rd=localStorage.getItem("ps-reading-paper-day");var rDay=rd==="default"||rd==="warm"||rd==="sage"||rd==="mist"||rd==="sepia"?rd:"default";var rn=localStorage.getItem("ps-reading-paper-night");var rNight=rn==="default"||rn==="warm"||rn==="sage"||rn==="indigo"||rn==="obsidian"?rn:"default";var rl=localStorage.getItem("ps-reading-leading");var rLead=rl==="compact"||rl==="normal"||rl==="relaxed"?rl:"normal";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.setAttribute("data-reading-paper-day",rDay);d.setAttribute("data-reading-paper-night",rNight);d.setAttribute("data-reading-leading",rLead);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
 
 /**
  * Deterministic pre-paint `/` prologue epigraph selector (`09 §2.1`, `D74`).

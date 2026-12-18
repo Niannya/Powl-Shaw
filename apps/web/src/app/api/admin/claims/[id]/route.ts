@@ -12,6 +12,7 @@ import { approvePenNameClaim, rejectPenNameClaim } from "../../../../../server/a
 import { privateJson } from "../../../../../server/http/private-response";
 import { PendingTagsCapacityError } from "../../../../../server/cache/pending-tags";
 import { schedulePendingTagDrain } from "../../../../../server/cache/drain";
+import { scheduleSearchReindex } from "../../../../../server/events/reveal-drain";
 import { revalidateWorkTags } from "../../../../../server/works/write-cache";
 
 type ClaimAction = "approve" | "reject";
@@ -62,6 +63,7 @@ export async function POST(
   // one synchronous expiry is not a shared-cache backend acknowledgement.
   await revalidateWorkTags(result.cacheTags);
   schedulePendingTagDrain();
+  scheduleSearchReindex(handle.client);
   return privateJson(
     {
       authorSlug: result.authorSlug,

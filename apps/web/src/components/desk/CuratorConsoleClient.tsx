@@ -553,7 +553,8 @@ function EventEditor({
           title: form.title.trim(),
           slug: form.slug.trim(),
           category: form.category,
-          status: stage,
+          // Preserve fine-grained `review` / `talk` DB stages unless the curator explicitly switched stage.
+          status: event && stage === visibleStage(event.status) ? event.status : stage,
           acceptingSubmissions: intake,
           reviewOpen,
           editionNumber: main ? Number(form.edition) : (event?.editionNumber ?? null),

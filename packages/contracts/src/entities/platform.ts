@@ -129,9 +129,24 @@ export interface ActionRateLimitRow {
     | "upload_presign"
     | "work_mark"
     | "vote_cast"
-    | "report_submit";
+    | "report_submit"
+    | "author_profile_update"
+    | "avatar_upload"
+    | "pen_name_write"
+    | "rss_token_rotate"
+    | "bookmark_write";
   hit_count: number;
   window_started_at: string;
   expires_at: string;
   updated_at: string;
+}
+
+export interface AdminAuditLogRow {
+  id: string;
+  actor_user_id: string | null;
+  action: string;
+  target_type: string;
+  target_id: string;
+  metadata_json: string;
+  created_at: string;
 }

@@ -7,6 +7,8 @@ import {
   isTrackVariant,
   type TrackVariant,
   MULTIMODAL_LAYOUTS,
+  PASSWORD_MAX_LENGTH,
+  PEN_NAME_MAX_CHARS,
   ROLES,
   WORK_VISIBILITIES,
 } from "../constants.ts";
@@ -64,9 +66,19 @@ export function normalizeSafeNextPath(next: string | null | undefined, fallback 
 // 03 · Auth, Pen Names, Claims & Admin User Governance Schemas
 // ---------------------------------------------------------------------------
 
+export const penNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(
+    (value) =>
+      Array.from(value).length <= PEN_NAME_MAX_CHARS && !/[\u0000-\u001f\u007f]/u.test(value),
+    `Pen name must be 1-${PEN_NAME_MAX_CHARS} characters without control characters`,
+  );
+
 export const loginInputSchema = z.object({
   username: z.string().min(2).max(64),
-  password: z.string().min(8).max(256),
+  password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
   nextPath: z.string().optional(),
 });
 export type LoginInput = z.input<typeof loginInputSchema>;
@@ -78,8 +90,8 @@ export const registerWithInviteInputSchema = z.object({
     .min(2)
     .max(32)
     .regex(/^[a-z0-9_-]+$/, "Username must be lowercase alphanumeric, underscore, or hyphen"),
-  password: z.string().min(8).max(256),
-  initialDisplayName: z.string().min(1).max(48),
+  password: z.string().min(8).max(PASSWORD_MAX_LENGTH),
+  initialDisplayName: penNameSchema,
   initialAuthorSlug: z
     .string()
     .min(2)
@@ -91,19 +103,19 @@ export type RegisterWithInviteInput = z.input<typeof registerWithInviteInputSche
 export const resetPasswordInputSchema = z.object({
   username: z.string().min(2).max(64),
   resetToken: z.string().min(8).max(64),
-  newPassword: z.string().min(8).max(256),
+  newPassword: z.string().min(8).max(PASSWORD_MAX_LENGTH),
 });
 export type ResetPasswordInput = z.input<typeof resetPasswordInputSchema>;
 
 export const changePasswordInputSchema = z.object({
-  currentPassword: z.string().min(1).max(256),
-  newPassword: z.string().min(8).max(256),
+  currentPassword: z.string().min(1).max(PASSWORD_MAX_LENGTH),
+  newPassword: z.string().min(8).max(PASSWORD_MAX_LENGTH),
 });
 export type ChangePasswordInput = z.input<typeof changePasswordInputSchema>;
 
 export const upsertAuthorProfileInputSchema = z.object({
   authorSlug: z.string().min(2).max(64),
-  displayName: z.string().min(1).max(48),
+  displayName: penNameSchema,
   bioMarkdown: z.string().max(4000),
   linkVisibility: z.enum(["public_grouped", "strictly_isolated"]),
   allowRobotsIndex: z.boolean(),
@@ -119,8 +131,14 @@ export const submitPenNameClaimInputSchema = z
     requestedLinkVisibility: z
       .enum(["public_grouped", "strictly_isolated"])
       .default("public_grouped"),
-    preferredPenName: z.string().trim().min(1).max(64).optional(),
-    targetAuthorSlug: z.string().trim().min(1).max(64).optional(),
+    preferredPenName: penNameSchema.optional(),
+    targetAuthorSlug: z
+      .string()
+      .trim()
+      .min(1)
+      .max(64)
+      .refine((v) => !/[\u0000-\u001f\u007f]/u.test(v), "Invalid target author slug")
+      .optional(),
     proofNote: z.string().max(2000).optional().default(""),
   })
   .refine((value) => value.authorSlug !== undefined || value.targetWorkSlugs.length > 0, {
@@ -206,7 +224,7 @@ export const publishWorkInputSchema = z
     allowRobotsIndex: z.boolean().default(false),
     authorSlugs: z.array(z.string().min(1)).max(12).default([]),
     bylines: z
-      .array(z.object({ penName: z.string().trim().min(1).max(24) }))
+      .array(z.object({ penName: penNameSchema }))
       .max(12)
       .optional(),
     submissions: z
@@ -214,7 +232,7 @@ export const publishWorkInputSchema = z
       .optional(),
     withdrawEventSlugs: z.array(z.string().min(1)).optional(),
     /** A display name, not a lookup key for somebody else's author profile. */
-    newPenName: z.string().trim().min(1).max(24).optional(),
+    newPenName: penNameSchema.optional(),
     folioListed: z.boolean().optional(),
     folioStatus: z.enum(["completed", "serializing", "wip"]).optional(),
     eventSlug: z.string().min(1).nullable().optional(),

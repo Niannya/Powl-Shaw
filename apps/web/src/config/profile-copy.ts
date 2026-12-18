@@ -27,6 +27,7 @@ export const PROFILE_COPY = {
   busy: "保存中…",
   saved: "已保存",
   error: "未能保存，请检查输入后重试。",
+  invalidInput: "输入格式不符（请检查昵称、签名或简介长度），请核对后重试。",
   conflict: "资料已在其他页面修改，请刷新后重试。",
   pens: "亦署",
   emptyPens: "还没有笔名。新建笔名后即可接收提问。",

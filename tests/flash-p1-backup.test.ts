@@ -147,7 +147,7 @@ async function publishBackup(
 }
 
 describe("disaster bundle roundtrip", () => {
-  it("dumps all 51 tables and restores a database plus media with zero FK violations", async () => {
+  it("dumps all 53 tables and restores a database plus media with zero FK violations", async () => {
     const source = await openDb("source.db");
     await seedCore(source.client);
     const bundleDir = await makeDir("powlshaw-bundle-");
@@ -161,7 +161,7 @@ describe("disaster bundle roundtrip", () => {
       mediaDir,
       now: NOW,
     });
-    expect(written.manifest.tables).toHaveLength(51);
+    expect(written.manifest.tables).toHaveLength(53);
     expect(written.manifest.media).toHaveLength(1);
     expect(written.manifest.media[0]?.casKey).toBe(
       casObjectKey(written.manifest.media[0]?.sha256 ?? "", "powlshaw-local-backup-cas-key"),
@@ -179,7 +179,7 @@ describe("disaster bundle roundtrip", () => {
     expect(report.ok).toBe(true);
     expect(report.fkViolations).toBe(0);
     expect(report.ftsAvailable).toBe(true);
-    expect(report.expectedTables).toBe(51);
+    expect(report.expectedTables).toBe(53);
     expect(report.tables["users"]).toBe(1);
     expect(report.tables["sessions"]).toBe(1);
     expect(report.tables["notifications"]).toBe(3);
@@ -291,7 +291,7 @@ describe("cleanup backup gate", () => {
     // manifest, so the fixture must mirror R2 completely (m-fresh too).
     await writeFile(join(mediaDir, "works/w1/fresh.png"), Buffer.from([8]));
     const written = await writeDisasterBundle({ client: db.client, bundleDir, mediaDir, now: NOW });
-    expect(written.manifest.tables).toHaveLength(51);
+    expect(written.manifest.tables).toHaveLength(53);
 
     const storageDir = await makeDir("powlshaw-storage-");
     const provider = new LocalStorageProvider(storageDir);

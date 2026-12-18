@@ -23,7 +23,6 @@ import {
   findEnrollment,
   findReadingBookBySlug,
   loadChapterAccess,
-  parseCompletedIndices,
   READING_GATE_SQL,
   type ReadingDenial,
 } from "./permissions.ts";
@@ -172,7 +171,7 @@ async function loadTargetBubbles(
        AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)`;
   const gateArgs = bookChapter ? [actorId, targetId, actorId] : [targetType, targetId, actorId];
   const order = bookChapter
-    ? `(CASE WHEN ch.id = ? THEN 0 ELSE 1 END), m.paragraph_index ASC`
+    ? `(CASE WHEN m.paragraph_index = ? THEN 0 ELSE 1 END), m.paragraph_index ASC`
     : "m.paragraph_index ASC";
   const [rows, reactionResult, replyResult] = await client.batch(
     [
@@ -412,9 +411,6 @@ export async function loadRecentBookBubbles(
   });
   if (res.rows.length === 0) return [];
 
-  const completed = enrollment
-    ? new Set(parseCompletedIndices(enrollment.completed_chapters_json))
-    : new Set<number>();
   const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
   const frontier = enrollment?.last_chapter_index ?? 0;
 
@@ -431,7 +427,7 @@ export async function loadRecentBookBubbles(
   return res.rows.map((row) => {
     const id = s(row["id"]);
     const chapterIndex = n(row["chapter_index"]);
-    const folded = spoilerOn && chapterIndex > frontier && !completed.has(chapterIndex);
+    const folded = spoilerOn && chapterIndex > frontier && s(row["user_id"]) !== actorId;
     const badge = badges.get(id);
     const authorId = row["author_id"] === null ? null : s(row["author_id"]);
     return {
@@ -480,4 +476,263 @@ export async function loadSingleBookBubbleReveal(
   const row = res.rows[0];
   if (!row) return { ok: false, code: "not_found", status: 404 };
   return { ok: true, quoteExact: s(row["quote_exact"]), noteText: s(row["note_text"]) };
+}
+
+export type BookAnnotationsSort = "newest" | "oldest" | "chapter" | "popular" | "replies";
+export type BookAnnotationsScope = "all" | "quotes" | "chapter_note" | "mine";
+
+export interface BookAnnotationListItemDto {
+  readonly bubbleRef: string;
+  readonly chapterIndex: number;
+  readonly chapterTitle: string;
+  readonly displayName: string;
+  readonly publicProfile?: PublicAccountBadge;
+  readonly isMine: boolean;
+  readonly visibility: "co_reading_shared" | "private_self";
+  readonly createdDateLabel: string;
+  readonly createdAt: string;
+  readonly isChapterNote: boolean;
+  readonly isSpoilerFolded: boolean;
+  readonly quoteExact: string | null;
+  readonly noteText: string | null;
+  readonly agreeCount: number;
+  readonly cleverCount: number;
+  readonly repliesCount: number;
+}
+
+export interface BookAnnotationsPageDto {
+  readonly bookSlug: string;
+  readonly bookTitle: string;
+  readonly bookAuthor: string;
+  readonly totalChapters: number;
+  readonly spoilerLockEnabled: boolean;
+  readonly items: readonly BookAnnotationListItemDto[];
+  readonly totalCount: number;
+  readonly totalFilteredCount: number;
+  readonly page: number;
+  readonly pageSize: number;
+  readonly totalPages: number;
+  readonly chapterOptions: readonly { readonly chapterIndex: number; readonly title: string }[];
+  readonly memberOptions: readonly { readonly displayName: string; readonly count: number }[];
+}
+
+const ANNOTATIONS_DEFAULT_PAGE_SIZE = 40;
+
+/**
+ * Full-book annotations list for `/reading/[slug]/annotations`.
+ * - Enforces enrollment or `concluded_members_readonly` + `taken_down` gate.
+ * - Honors `spoiler_lock_enabled`: bubbles beyond the reader's frontier arrive with
+ *   `isSpoilerFolded: true`, `quoteExact: null, noteText: null`, and masked engagement counts
+ *   (zero plot-twist density leakage via sort/filter), while allowing the reader to explicitly
+ *   expand any single card via `/recent-bubbles?bubbleRef=...`.
+ */
+export async function loadAllBookBubblesPage(
+  client: Reader,
+  actorId: string | null,
+  bookSlug: string,
+  options: {
+    readonly sort?: BookAnnotationsSort;
+    readonly scope?: BookAnnotationsScope;
+    readonly chapterIndex?: number | null;
+    readonly member?: string;
+    readonly q?: string;
+    readonly page?: number;
+    readonly pageSize?: number;
+  } = {},
+): Promise<
+  | { readonly ok: true; readonly data: BookAnnotationsPageDto }
+  | {
+      readonly ok: false;
+      readonly code: "unauthorized" | "not_enrolled" | "not_found";
+      readonly status: 401 | 403 | 404;
+    }
+> {
+  if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
+  const book = await findReadingBookBySlug(client, bookSlug);
+  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+
+  const enrollment = await findEnrollment(client, book.id, actorId);
+  const canRead =
+    enrollment !== null ||
+    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
+  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
+
+  const [bubbleRes, chapterRes] = await client.batch(
+    [
+      {
+        sql: `SELECT m.id, m.user_id, m.author_id, m.display_name, m.paragraph_index,
+                     m.visibility, m.quote_exact, m.note_text, m.created_at,
+                     c.chapter_index, c.title AS chapter_title,
+                     COALESCE(rx.agree_cnt, 0) AS agree_cnt,
+                     COALESCE(rx.clever_cnt, 0) AS clever_cnt,
+                     COALESCE(rp.replies_cnt, 0) AS replies_cnt
+                FROM margin_bubbles m
+                JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+                LEFT JOIN (
+                  SELECT bubble_id,
+                         SUM(CASE WHEN kind = 'agree' THEN 1 ELSE 0 END) AS agree_cnt,
+                         SUM(CASE WHEN kind = 'clever' THEN 1 ELSE 0 END) AS clever_cnt
+                    FROM margin_bubble_reactions
+                   GROUP BY bubble_id
+                ) rx ON rx.bubble_id = m.id
+                LEFT JOIN (
+                  SELECT bubble_id, COUNT(*) AS replies_cnt
+                    FROM margin_bubble_replies
+                   GROUP BY bubble_id
+                ) rp ON rp.bubble_id = m.id
+               WHERE c.book_id = ?
+                 AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
+                 AND m.note_text <> ?
+               ORDER BY m.created_at DESC, m.id DESC`,
+        args: [book.id, actorId, WITHDRAWN_BUBBLE_PLACEHOLDER],
+      },
+      {
+        sql: `SELECT chapter_index, title FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index ASC`,
+        args: [book.id],
+      },
+    ],
+    "read",
+  );
+
+  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
+  const frontier = enrollment?.last_chapter_index ?? 0;
+
+  const rawRows = bubbleRes?.rows ?? [];
+  const badges = await loadPublicBadgesForRows(
+    client,
+    rawRows
+      .filter((row) => s(row["visibility"]) === "co_reading_shared")
+      .map((row) => ({
+        key: s(row["id"]),
+        userId: s(row["user_id"]),
+        authorId: row["author_id"] === null ? null : s(row["author_id"]),
+        anonymous: false,
+      })),
+  );
+
+  const memberCounter = new Map<string, number>();
+  const allItems: BookAnnotationListItemDto[] = rawRows.map((row) => {
+    const id = s(row["id"]);
+    const chIdx = n(row["chapter_index"]);
+    const visibility =
+      s(row["visibility"]) === "private_self" ? "private_self" : "co_reading_shared";
+    const folded = spoilerOn && chIdx > frontier && s(row["user_id"]) !== actorId;
+    const badge = visibility === "co_reading_shared" ? badges.get(id) : undefined;
+    const authorId = row["author_id"] === null ? null : s(row["author_id"]);
+    const displayName = authorId === null && badge ? badge.nickname : s(row["display_name"]);
+    // Under spoiler lock, only count unlocked/own annotations in member facet totals so locked counts stay hidden.
+    if (!folded) {
+      memberCounter.set(displayName, (memberCounter.get(displayName) ?? 0) + 1);
+    }
+    return {
+      bubbleRef: id,
+      chapterIndex: chIdx,
+      chapterTitle: s(row["chapter_title"]),
+      displayName,
+      ...(badge ? { publicProfile: badge } : {}),
+      isMine: s(row["user_id"]) === actorId,
+      visibility,
+      createdDateLabel: s(row["created_at"]).slice(0, 10),
+      createdAt: s(row["created_at"]),
+      isChapterNote: n(row["paragraph_index"]) === CHAPTER_NOTE_PARAGRAPH_INDEX,
+      isSpoilerFolded: folded,
+      quoteExact: folded ? null : s(row["quote_exact"]),
+      noteText: folded ? null : s(row["note_text"]),
+      // Mask engagement counts on folded future-chapter cards so hot-plot ranking leaks nothing.
+      agreeCount: folded ? 0 : n(row["agree_cnt"]),
+      cleverCount: folded ? 0 : n(row["clever_cnt"]),
+      repliesCount: folded ? 0 : n(row["replies_cnt"]),
+    };
+  });
+
+  const scope = options.scope ?? "all";
+  const member = options.member?.trim() ?? "";
+  const qLower = options.q?.trim().toLowerCase() ?? "";
+  const rawChFilter = options.chapterIndex ?? null;
+  // Ignore chapter filter targeting a spoiler-locked future chapter to prevent bubble-count probing.
+  const chFilter =
+    rawChFilter !== null && (!spoilerOn || rawChFilter <= frontier) ? rawChFilter : null;
+
+  let filtered = allItems.filter((item) => {
+    if (scope === "mine" && !item.isMine) return false;
+    if (scope === "quotes" && item.isChapterNote) return false;
+    if (scope === "chapter_note" && !item.isChapterNote) return false;
+    if (chFilter !== null && item.chapterIndex !== chFilter) return false;
+    if (member && (item.isSpoilerFolded || item.displayName !== member)) return false;
+    if (qLower) {
+      // Never match against folded spoiler text to prevent oracle leaks!
+      const haystack = [
+        item.isSpoilerFolded ? "" : item.displayName,
+        item.isSpoilerFolded ? "" : item.chapterTitle,
+        item.isSpoilerFolded ? "" : (item.quoteExact ?? ""),
+        item.isSpoilerFolded ? "" : (item.noteText ?? ""),
+      ]
+        .join(" ")
+        .toLowerCase();
+      if (!haystack.includes(qLower)) return false;
+    }
+    return true;
+  });
+
+  const sort = options.sort ?? "newest";
+  filtered = [...filtered].sort((a, b) => {
+    // Under engagement sorts, keep spoiler-folded cards trailing with masked zero scores.
+    if ((sort === "popular" || sort === "replies") && a.isSpoilerFolded !== b.isSpoilerFolded) {
+      return a.isSpoilerFolded ? 1 : -1;
+    }
+    switch (sort) {
+      case "oldest":
+        return a.createdAt.localeCompare(b.createdAt);
+      case "chapter":
+        return a.chapterIndex - b.chapterIndex || b.createdAt.localeCompare(a.createdAt);
+      case "popular":
+        return (
+          b.agreeCount + b.cleverCount - (a.agreeCount + a.cleverCount) ||
+          b.createdAt.localeCompare(a.createdAt)
+        );
+      case "replies":
+        return b.repliesCount - a.repliesCount || b.createdAt.localeCompare(a.createdAt);
+      case "newest":
+      default:
+        return b.createdAt.localeCompare(a.createdAt);
+    }
+  });
+
+  const pageSize = Math.max(10, Math.min(options.pageSize ?? ANNOTATIONS_DEFAULT_PAGE_SIZE, 100));
+  const totalFilteredCount = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalFilteredCount / pageSize));
+  const requestedPage =
+    Number.isInteger(options.page) && (options.page ?? 1) >= 1 ? (options.page ?? 1) : 1;
+  const page = Math.min(requestedPage, totalPages);
+  const start = (page - 1) * pageSize;
+  const pageItems = filtered.slice(start, start + pageSize);
+
+  const chapterOptions = (chapterRes?.rows ?? [])
+    .map((row) => ({
+      chapterIndex: n(row["chapter_index"]),
+      title: s(row["title"]),
+    }))
+    .filter((ch) => !spoilerOn || ch.chapterIndex <= frontier);
+  const memberOptions = [...memberCounter.entries()]
+    .map(([displayName, count]) => ({ displayName, count }))
+    .sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
+
+  return {
+    ok: true,
+    data: {
+      bookSlug: book.slug,
+      bookTitle: book.title,
+      bookAuthor: book.book_author,
+      totalChapters: book.total_chapters,
+      spoilerLockEnabled: spoilerOn,
+      items: pageItems,
+      totalCount: allItems.length,
+      totalFilteredCount,
+      page,
+      pageSize,
+      totalPages,
+      chapterOptions,
+      memberOptions,
+    },
+  };
 }

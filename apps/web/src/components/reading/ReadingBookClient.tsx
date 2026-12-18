@@ -3,7 +3,7 @@
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReadingBookOverviewDto, ReadingProgressMatrixPrivateDto } from "@powlshaw/contracts";
@@ -86,6 +86,23 @@ export function ReadingBookClient({
     ? Math.min(Math.max(1, rawChapterIndex), overview.totalChapters)
     : 1;
   const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
+  const canOpenReadingRoom =
+    hasChapters &&
+    (isEnrolled ||
+      (privateContext.isLoggedIn &&
+        overview.book.status === "concluded" &&
+        accessMode === "concluded_members_readonly"));
+
+  // Honor `/reading/[slug]#chapter-<N>` links emitted by `/search` (`07 §4`, redteam P3 contract).
+  useEffect(() => {
+    if (!canOpenReadingRoom || typeof window === "undefined") return;
+    const match = /^#chapter-(\d+)$/.exec(window.location.hash);
+    if (!match?.[1]) return;
+    const targetChapter = Number(match[1]);
+    if (!Number.isInteger(targetChapter) || targetChapter < 1) return;
+    if (spoilerLockOn && targetChapter > currentChapterIndex) return;
+    router.replace(`/reading/${encodeURIComponent(overview.book.slug)}/${targetChapter}`);
+  }, [canOpenReadingRoom, currentChapterIndex, overview.book.slug, router, spoilerLockOn]);
 
   const handleExpandBubble = async (bubbleRef: string) => {
     if (loadingBubbleRef === bubbleRef) return;
@@ -256,7 +273,11 @@ export function ReadingBookClient({
             <h2 className="m-0 mb-3 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-muted)]">
               {readingCopy.scheduleHeading}
             </h2>
-            <ol className="m-0 grid list-none grid-cols-1 gap-px bg-[var(--border-hair)] p-0 sm:grid-cols-2 lg:grid-cols-4">
+            <ol
+              className={`m-0 grid list-none grid-cols-1 gap-px bg-[var(--border-hair)] p-0 sm:grid-cols-2 ${
+                overview.book.scheduleWeeks.length === 3 ? "lg:grid-cols-3" : "lg:grid-cols-4"
+              }`}
+            >
               {overview.book.scheduleWeeks.map((week) => (
                 <li
                   key={`${week.weekNumber}-${week.label}`}
@@ -300,6 +321,16 @@ export function ReadingBookClient({
         <SectionRule
           eyebrow={`${p5.recentBubblesHeading} (${overview.totalSharedBubblesCount})`}
           spacingTop="none"
+          trailing={
+            privateContext.recentBubbles !== null ? (
+              <Link
+                href={`/reading/${encodeURIComponent(overview.book.slug)}/annotations`}
+                className="inline-flex min-h-[36px] items-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] no-underline underline-offset-[0.22em] hover:underline max-sm:min-h-[44px]"
+              >
+                {p5.recentBubblesViewAllAction}
+              </Link>
+            ) : undefined
+          }
         />
 
         {bubbleError ? <StatusNotice variant="error">{bubbleError}</StatusNotice> : null}
@@ -330,6 +361,7 @@ export function ReadingBookClient({
               return (
                 <article
                   key={item.bubbleRef}
+                  id={`bubble-${item.bubbleRef}`}
                   className="flex flex-col justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-4"
                 >
                   <div className="space-y-2.5">
@@ -490,7 +522,12 @@ export function ReadingBookClient({
                 <article key={item.essayRef} className="px-6 py-6 sm:px-8">
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
                     <h3 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.22rem] font-normal text-[var(--ink-primary)]">
-                      {item.essay.title}
+                      <Link
+                        href={`/reading/${encodeURIComponent(overview.book.slug)}/essays/${encodeURIComponent(item.essayRef)}`}
+                        className="text-inherit no-underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
+                      >
+                        {item.essay.title}
+                      </Link>
                     </h3>
                     <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {item.publishedDateLabel}

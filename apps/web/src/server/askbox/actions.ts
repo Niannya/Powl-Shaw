@@ -9,6 +9,7 @@ import {
 } from "@powlshaw/contracts";
 import { renderReviewBodyHtml } from "../../lib/server/review-body-html.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
+import { enforceNamedAction } from "../auth/rate-limit.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { account, eventTarget, pens, works, type Address } from "./targets";
@@ -256,6 +257,25 @@ export async function runAskboxAction(
   const input = parsed.data,
     now = new Date().toISOString(),
     tags = new Set<CacheTag>();
+  // Rate-limit askbox send & reply actions to prevent inbox flooding/spam.
+  if (input.op === "send") {
+    const senderLimit = await enforceNamedAction(client, "askbox_submit", actorId);
+    if (!senderLimit.allowed) return { ok: false, code: "rate_limited" };
+    const targetKey = input.work
+      ? `work:${input.work}`
+      : input.event
+        ? `event:${input.event}`
+        : `person:${input.recipients[0] ?? "unknown"}`;
+    const targetLimit = await enforceNamedAction(
+      client,
+      "askbox_submit_target",
+      `${actorId}:${targetKey}`,
+    );
+    if (!targetLimit.allowed) return { ok: false, code: "rate_limited" };
+  } else if (input.op === "reply") {
+    const replyLimit = await enforceNamedAction(client, "askbox_reply", actorId);
+    if (!replyLimit.allowed) return { ok: false, code: "rate_limited" };
+  }
   try {
     await withWriteTransaction(client, async (tx) => {
       const actor = await account(tx, actorId);

@@ -1,4 +1,5 @@
 import { Unzip, UnzipInflate } from "fflate";
+import sanitizeHtml from "sanitize-html";
 
 /**
  * 07 §4 R2 — the original EPUB package must never become a reader-visible
@@ -83,25 +84,6 @@ const ALLOWED_TAGS = new Set([
 ]);
 
 const VOID_TAGS = new Set(["br", "hr", "img", "col"]);
-
-const ALLOWED_ATTRS = new Set([
-  "alt",
-  "colspan",
-  "dir",
-  "height",
-  "href",
-  "lang",
-  "rowspan",
-  "scope",
-  "src",
-  "title",
-  "width",
-]);
-
-const DROP_WITH_CONTENT =
-  /<(script|style|iframe|object|embed|form|template|svg|math|head)\b[^>]*>[\s\S]*?<\/\1\s*>/giu;
-const DROP_VOID =
-  /<(script|style|iframe|object|embed|form|template|svg|math|base|link|meta)\b[^>]*\/?>/giu;
 
 const NAMED_ENTITIES: Record<string, string> = {
   amp: "&",
@@ -291,51 +273,70 @@ function balanceHtmlTags(html: string): string {
 
 /** Removes scripts, styles, embedded frames, inline CSS/event handlers, and repairs XHTML self-closing tags. */
 export function sanitizeEpubHtml(input: string): string {
-  let html = input.replace(/<!--[\s\S]*?-->/gu, "");
-  html = unwrapSvgRasterImages(html);
-  html = html.replace(DROP_WITH_CONTENT, "").replace(DROP_VOID, "");
-  html = html.replace(
-    /<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:"[^"]*"|'[^']*'|[^<>"'])*?)(\/?)>/gu,
-    (_match, closing: string, rawName: string, rawAttrs: string, selfClosing: string) => {
-      const name = rawName.toLowerCase();
-      if (!ALLOWED_TAGS.has(name)) return "";
-      if (closing === "/") return VOID_TAGS.has(name) ? "" : `</${name}>`;
-      const attributes: string[] = [];
-      let hasImageSource = false;
-      for (const attr of rawAttrs.matchAll(
-        /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/gu,
-      )) {
-        const attrName = (attr[1] ?? "").toLowerCase();
-        const rawValue = decodeHtmlEntities(attr[2] ?? attr[3] ?? "");
-        if (!ALLOWED_ATTRS.has(attrName)) continue;
-        if (attrName === "src" || attrName === "href") {
-          if (!isSafeUrl(rawValue, name === "img" && attrName === "src" ? "image" : "link")) {
-            continue;
-          }
-        }
-        if (attrName === "src" && name === "img") hasImageSource = true;
-        attributes.push(`${attrName}="${escapeAttribute(rawValue)}"`);
-      }
-      // An image without a local source adds a broken request; drop the tag.
-      if (name === "img" && !hasImageSource) return "";
-      const body = attributes.length > 0 ? " " + attributes.join(" ") : "";
-      if (VOID_TAGS.has(name)) {
-        return `<${name}${body} />`;
-      }
-      if (selfClosing === "/") {
-        // Non-void XHTML empty tags (`<a id="p1"/>`, `<div class="sp"/>`, `<p/>`):
-        // never emit `<a />` or `<div />` into HTML5!
-        return "";
-      }
-      return `<${name}${body}>`;
+  const prepped = unwrapSvgRasterImages(input.replace(/<!--[\s\S]*?-->/gu, ""));
+  let html = sanitizeHtml(prepped, {
+    allowedTags: [...ALLOWED_TAGS],
+    allowedAttributes: {
+      "*": ["dir", "lang", "title"],
+      a: ["href", "title", "dir", "lang"],
+      img: ["src", "alt", "width", "height", "title"],
+      td: ["colspan", "rowspan", "scope", "dir", "lang"],
+      th: ["colspan", "rowspan", "scope", "dir", "lang"],
+      col: ["width"],
+      colgroup: ["width"],
     },
-  );
+    allowedSchemes: ["http", "https", "mailto"],
+    allowedSchemesAppliedToAttributes: ["href"],
+    allowProtocolRelative: false,
+    disallowedTagsMode: "discard",
+    parser: { recognizeSelfClosing: true },
+    nonTextTags: [
+      "script",
+      "style",
+      "textarea",
+      "option",
+      "noscript",
+      "iframe",
+      "object",
+      "embed",
+      "svg",
+      "math",
+      "template",
+      "head",
+    ],
+    transformTags: {
+      a: (tagName, attribs) => {
+        const next: Record<string, string> = {};
+        if (attribs["dir"]) next["dir"] = attribs["dir"];
+        if (attribs["lang"]) next["lang"] = attribs["lang"];
+        if (attribs["title"]) next["title"] = attribs["title"];
+        if (attribs["href"] && isSafeUrl(decodeHtmlEntities(attribs["href"]), "link")) {
+          next["href"] = attribs["href"];
+        }
+        return { tagName, attribs: next };
+      },
+      img: (tagName, attribs) => {
+        const src = attribs["src"] ? decodeHtmlEntities(attribs["src"]).trim() : "";
+        if (!src || !isSafeUrl(src, "image") || /\.svgz?(?:[?#].*)?$/iu.test(src)) {
+          return { tagName: "span", attribs: {} };
+        }
+        const next: Record<string, string> = { src };
+        if (attribs["alt"] !== undefined) next["alt"] = attribs["alt"];
+        if (attribs["title"]) next["title"] = attribs["title"];
+        if (attribs["width"]) next["width"] = attribs["width"];
+        if (attribs["height"]) next["height"] = attribs["height"];
+        return { tagName, attribs: next };
+      },
+    },
+  });
   html = balanceHtmlTags(html);
-  // Strip empty filler paragraphs and bare anchor tags that carry no href/text.
-  html = html
-    .replace(/<a(?:\s*)><\/a>/giu, "")
-    .replace(/<p>(?:&nbsp;|\u00a0|\s|<br\s*\/?>)*<\/p>/giu, "")
-    .trim();
+  // Strip empty filler paragraphs, empty spans from dropped imgs, and bare empty anchors/divs.
+  let prev = "";
+  while (html !== prev) {
+    prev = html;
+    html = html.replace(/<(?:span|div)><\/(?:span|div)>/giu, "").replace(/<a(?:\s*)><\/a>/giu, "");
+  }
+  html = html.replace(/<p>(?:&nbsp;|\u00a0|\s|<br\s*\/?>)*<\/p>/giu, "").trim();
   return html;
 }
 
@@ -684,6 +685,9 @@ function collectImages(input: {
       );
     const imageEntry = findEntry(input.entries, resolved);
     if (!imageItem || !imageEntry) continue;
+    // D87: strictly reject SVG vector assets inside EPUB packages.
+    const mimeLower = imageItem.mediaType.toLowerCase();
+    if (mimeLower.includes("svg") || /\.svgz?(?:[?#].*)?$/iu.test(imageEntry.key)) continue;
     seen.add(src);
     images.push({
       href: imageEntry.key,
@@ -718,8 +722,11 @@ function isTocLinkPage(rawBody: string, tocTitle: string): boolean {
 const READ_SLICE_BYTES = 64 * 1024;
 /** Mirrors `uploads/validation.ts` ZIP_MAX_ENTRIES without importing that layer. */
 const EPUB_MAX_ENTRIES = 2_000;
-/** Mirrors `uploads/validation.ts` ZIP_MAX_UNCOMPRESSED_BYTES. */
-const EPUB_MAX_UNCOMPRESSED_BYTES = 500 * 1024 * 1024;
+/** Safe in-memory cap for serverless EPUB splitting (`128 MiB` protects Vercel Function heap). */
+const EPUB_MAX_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
+/** Actual inflated-to-compressed ratio limit (prevents forged central-directory ZIP bombs). */
+const EPUB_MAX_EXPANSION_RATIO = 100;
+const EPUB_RATIO_FLOOR_BYTES = 10 * 1024 * 1024;
 /** Yield to the event loop roughly once per MiB of pushed archive. */
 const SLICES_PER_YIELD = 16;
 
@@ -782,7 +789,11 @@ async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8A
         throw failure;
       }
       expandedBytes += chunk.byteLength;
-      if (expandedBytes > EPUB_MAX_UNCOMPRESSED_BYTES) {
+      const ratioCeiling = Math.max(
+        EPUB_RATIO_FLOOR_BYTES,
+        bytes.byteLength * EPUB_MAX_EXPANSION_RATIO,
+      );
+      if (expandedBytes > EPUB_MAX_UNCOMPRESSED_BYTES || expandedBytes > ratioCeiling) {
         failure = new Error(TOO_MUCH_DATA_MESSAGE);
         throw failure;
       }

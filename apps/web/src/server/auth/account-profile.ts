@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { z } from "@powlshaw/contracts";
+import { cacheTag, z } from "@powlshaw/contracts";
 import type { PublicAccountProfileDto } from "@powlshaw/contracts";
+import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import {
   AVATAR_SIZES,
   hiddenIds,
@@ -51,7 +52,7 @@ const accountInput = z.strictObject({
   expectedVersion: z.number().int().nonnegative(),
   bio: boundedText(800, true).optional(),
   defaultMarkPublic: z.boolean().optional(),
-  hiddenPenSlugs: z.array(z.string().min(1).max(200)).optional(),
+  hiddenPenSlugs: z.array(z.string().min(1).max(200)).max(200).optional(),
   askbox: z
     .strictObject({
       penSlug: z.string().min(1).max(200).nullable(),
@@ -244,8 +245,9 @@ export async function updateOwnerAccountProfile(
       })
     ).rows;
     const ids = new Map(pens.map((pen) => [text(pen, "slug"), text(pen, "id")]));
-    const hidden = parsed.hiddenPenSlugs?.map((pen) => ids.get(pen));
-    if (hidden?.includes(undefined)) return invalid;
+    const mappedHidden = parsed.hiddenPenSlugs?.map((pen) => ids.get(pen));
+    if (mappedHidden?.includes(undefined)) return invalid;
+    const hidden = mappedHidden ? [...new Set(mappedHidden as string[])] : undefined;
     const box = parsed.askbox;
     const target = box?.penSlug ? ids.get(box.penSlug) : null;
     if (box && !target && (box.enabled || pens.length > 0 || box.penSlug !== null)) return invalid;
@@ -277,7 +279,14 @@ export async function updateOwnerAccountProfile(
  WHERE claimed_by_user_id=?`,
         args: [Number(box.enabled), Number(box.allowAnonymous), userId],
       });
-    return { ok: true, profile: toDto(updated)!, version: versionOf(updated) } as const;
+    const dto = toDto(updated);
+    if (!dto) return { ok: false, code: "not_found", status: 404 } as const;
+    await mergePendingTagsInTransaction(tx, [
+      cacheTag.publicProfiles(),
+      cacheTag.user(userId),
+      cacheTag.salon("folios"),
+    ]);
+    return { ok: true, profile: dto, version: versionOf(updated) } as const;
   });
   if (result.ok) await invalidatePublicProfiles(userId);
   return result;
@@ -443,17 +452,31 @@ export async function updateAccountAvatar(
         staged.push(stored.key);
       }
     }
-    const updated = (
-      await client.execute({
-        sql: `UPDATE users SET profile_avatar_key=?,profile_version=profile_version+1
+    const updated = await withWriteTransaction(client, async (tx) => {
+      const row = (
+        await tx.execute({
+          sql: `UPDATE users SET profile_avatar_key=?,profile_version=profile_version+1
  WHERE id=? AND profile_version=? AND ${ACTIVE_ACCOUNT} AND public_profile_slug IS NOT NULL
  RETURNING ${OWNER_COLUMNS}`,
-        args: [key, userId, expectedVersion],
-      })
-    ).rows[0];
+          args: [key, userId, expectedVersion],
+        })
+      ).rows[0];
+      if (!row) return null;
+      await mergePendingTagsInTransaction(tx, [
+        cacheTag.publicProfiles(),
+        cacheTag.user(userId),
+        cacheTag.salon("folios"),
+      ]);
+      return row;
+    });
     if (!updated) {
       await Promise.all(staged.map((k) => safeDelete(provider, k)));
       return { ok: false, code: "version_conflict", status: 409 };
+    }
+    const dto = toDto(updated);
+    if (!dto) {
+      await Promise.all(staged.map((k) => safeDelete(provider, k)));
+      return { ok: false, code: "profile_not_published", status: 409 };
     }
     if (oldKey && oldKey !== key) {
       for (const size of AVATAR_SIZES) {
@@ -462,7 +485,7 @@ export async function updateAccountAvatar(
       }
     }
     await invalidatePublicProfiles(userId);
-    return { ok: true, profile: toDto(updated)!, version: versionOf(updated) };
+    return { ok: true, profile: dto, version: versionOf(updated) };
   } catch (error) {
     await Promise.all(staged.map((k) => safeDelete(provider, k)));
     throw error;

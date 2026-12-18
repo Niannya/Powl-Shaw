@@ -1,4 +1,5 @@
 import { canManageMember } from "../../../../../../server/auth/management";
+import { recordAdminAuditLog } from "../../../../../../server/admin/audit";
 /**
  * POST /api/admin/users/[id]/reset-code — issue a one-time 12-character
  * password-reset code (03 §3.1 / §4 R1).
@@ -39,18 +40,30 @@ export async function POST(
 
   const { id } = await context.params;
   const target = await handle.client.execute({
-    sql: "SELECT username FROM users WHERE id = ? LIMIT 1",
+    sql: "SELECT username, role FROM users WHERE id = ? LIMIT 1",
     args: [id],
   });
   const row = target.rows[0];
   const username = typeof row?.["username"] === "string" ? row["username"] : null;
   if (!username) return privateJson({ error: "not_found" }, 404);
+  // D78: peer administrators may not take over another administrator's account via reset code.
+  if (String(row?.["role"] ?? "") === "admin" && id !== auth.actor.id) {
+    return privateJson({ error: "forbidden" }, 403);
+  }
 
   const issued = await issuePasswordResetCode(handle.client, username);
   if (!issued.ok) {
     if (issued.code === "not_found") return privateJson({ error: "not_found" }, 404);
     return privateJson({ error: issued.code }, issued.status);
   }
+
+  await recordAdminAuditLog(handle.client, {
+    actorUserId: auth.actor.id,
+    action: "user_issue_reset_code",
+    targetType: "user",
+    targetId: id,
+    metadata: { targetUsername: username },
+  });
 
   return privateJson({ ok: true, code: issued.code, expiresAt: issued.expiresAt }, 200);
 }

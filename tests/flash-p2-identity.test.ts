@@ -1277,7 +1277,8 @@ describe("identity.ts", () => {
       args: [userId],
     });
     expect(sessions.rows).toHaveLength(1);
-    expect(String(sessions.rows[0]?.["token_hash"])).toBe(hashSessionToken(current.token));
+    expect(String(sessions.rows[0]?.["token_hash"])).toBe(hashSessionToken(changed.session.token));
+    expect(changed.session.token).not.toBe(current.token);
     expect(sessions.rows.map((row) => String(row["token_hash"]))).not.toContain(
       hashSessionToken(other.token),
     );

@@ -8,6 +8,7 @@ import {
   updateOwnerAccountProfile,
 } from "../../../server/auth/account-profile";
 import { authenticateRequest } from "../../../server/auth/session-store";
+import { enforceNamedAction } from "../../../server/auth/rate-limit";
 import { getDatabase } from "../../../server/db";
 import { privateJson } from "../../../server/http/private-response";
 
@@ -30,6 +31,14 @@ export async function PATCH(request: Request): Promise<Response> {
   const handle = await getDatabase();
   const { actor } = await authenticateRequest(handle.client, request);
   if (!actor) return privateJson({ error: "unauthorized" }, 401);
+  const limited = await enforceNamedAction(handle.client, "author_profile_update", actor.id);
+  if (!limited.allowed) {
+    return privateJson(
+      { error: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds },
+      429,
+      { "retry-after": String(limited.retryAfterSeconds) },
+    );
+  }
 
   let body: unknown;
   try {

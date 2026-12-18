@@ -10,6 +10,8 @@ import { cacheTag, type CacheTag } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db/index.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { hasGrant } from "../auth/management.ts";
+import { isAuthorPathReserved } from "../auth/profile-shared.ts";
+import { recordAdminAuditLog } from "../admin/audit.ts";
 import { mergePendingTagsInTransaction, type PendingTagsSnapshot } from "../cache/pending-tags.ts";
 
 type Executor = Pick<LibsqlClient, "execute">;
@@ -22,6 +24,7 @@ export type AdminWorkAuthorErrorCode =
   | "invalid_input"
   | "not_found"
   | "forbidden"
+  | "self_assign_forbidden"
   | "already_unclaimed"
   | "already_claimed"
   | "duplicate_credit";
@@ -81,11 +84,7 @@ function slugBaseFromName(name: string): string {
 async function ensureUniqueAuthorSlug(executor: Executor, base: string): Promise<string> {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const candidate = attempt === 0 ? base : `${base}-${attempt + 1}`;
-    const existing = await executor.execute({
-      sql: "SELECT 1 FROM authors WHERE slug = ? LIMIT 1",
-      args: [candidate],
-    });
-    if (existing.rows.length === 0) return candidate;
+    if (!(await isAuthorPathReserved(executor, candidate))) return candidate;
   }
   return `pen-${randomUUID()}`;
 }
@@ -196,18 +195,17 @@ async function collectWorkCacheTags(
     }
   }
   const eventRows = await executor.execute({
-    sql: `SELECT DISTINCT e.slug AS slug
+    sql: `SELECT DISTINCT e.id AS id, e.slug AS slug
             FROM event_submissions es
             JOIN events e ON e.id = es.event_id
            WHERE es.work_id = ?`,
     args: [input.workId],
   });
   for (const row of eventRows.rows) {
+    const eventId = readString(row as RowRecord, "id");
     const slug = readString(row as RowRecord, "slug");
-    if (slug) {
-      tags.add(cacheTag.event(slug));
-      tags.add(cacheTag.reviews(slug));
-    }
+    if (slug) tags.add(cacheTag.event(slug));
+    if (eventId) tags.add(cacheTag.reviews(eventId));
   }
   return [...tags];
 }
@@ -244,6 +242,7 @@ function validatePenName(raw: string): string | null {
   const trimmed = raw.trim();
   const len = Array.from(trimmed).length;
   if (len < 1 || len > PEN_NAME_MAX_LENGTH) return null;
+  if (/[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
   return trimmed;
 }
 
@@ -259,12 +258,13 @@ export async function adminUnbindWorkAuthor(
   },
 ): Promise<AdminWorkAuthorResult> {
   return withWriteTransaction(client, async (tx) => {
-    if (!(await hasGrant(tx, input.actorId, "moderation"))) return fail("forbidden", 403);
+    if (!(await hasGrant(tx, input.actorId, "members"))) return fail("forbidden", 403);
     const loaded = await loadWorkAndCredit(tx, input.workSlug, input.creditId);
     if (!loaded) return fail("not_found", 404);
     if (
       loaded.workVisibility === "submitted_sealed" ||
       loaded.workVisibility === "draft" ||
+      loaded.workVisibility === "pending_review" ||
       !loaded.isRevealed
     ) {
       return fail("forbidden", 403);
@@ -337,6 +337,16 @@ export async function adminUnbindWorkAuthor(
       sql: "UPDATE works SET needs_search_reindex = 1 WHERE id = ?",
       args: [loaded.workId],
     });
+    await tx.execute({
+      sql: `UPDATE pen_name_claims
+               SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
+             WHERE status = 'pending'
+               AND (
+                 author_id = ?
+                 OR EXISTS (SELECT 1 FROM json_each(target_work_ids_json) WHERE value = ?)
+               )`,
+      args: [input.actorId, input.now.toISOString(), loaded.authorId, loaded.workId],
+    });
 
     await notifyAccountWorkRelation(tx, {
       userId: loaded.claimedByUserId,
@@ -354,6 +364,19 @@ export async function adminUnbindWorkAuthor(
       userIds: [loaded.claimedByUserId],
     });
     const merge = await mergePendingTagsInTransaction(tx, cacheTags, input.now);
+    await recordAdminAuditLog(tx, {
+      actorUserId: input.actorId,
+      action: "work_author_unbind",
+      targetType: "work",
+      targetId: loaded.workId,
+      metadata: {
+        workSlug: loaded.workSlug,
+        creditId: loaded.creditId,
+        previousUserId: loaded.claimedByUserId,
+        restoredDisplayName: targetAuthor.displayName,
+      },
+      createdAt: input.now.toISOString(),
+    });
     return {
       ok: true,
       workSlug: loaded.workSlug,
@@ -389,6 +412,7 @@ export async function adminRenameUnclaimedAuthor(
     if (
       loaded.workVisibility === "submitted_sealed" ||
       loaded.workVisibility === "draft" ||
+      loaded.workVisibility === "pending_review" ||
       !loaded.isRevealed
     ) {
       return fail("forbidden", 403);
@@ -425,6 +449,16 @@ export async function adminRenameUnclaimedAuthor(
       sql: "UPDATE works SET needs_search_reindex = 1 WHERE id = ?",
       args: [loaded.workId],
     });
+    await tx.execute({
+      sql: `UPDATE pen_name_claims
+               SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
+             WHERE status = 'pending'
+               AND (
+                 author_id = ?
+                 OR EXISTS (SELECT 1 FROM json_each(target_work_ids_json) WHERE value = ?)
+               )`,
+      args: [input.actorId, input.now.toISOString(), loaded.authorId, loaded.workId],
+    });
 
     const cacheTags = await collectWorkCacheTags(tx, {
       workId: loaded.workId,
@@ -433,6 +467,19 @@ export async function adminRenameUnclaimedAuthor(
       userIds: [],
     });
     const merge = await mergePendingTagsInTransaction(tx, cacheTags, input.now);
+    await recordAdminAuditLog(tx, {
+      actorUserId: input.actorId,
+      action: "work_author_rename_unclaimed",
+      targetType: "work",
+      targetId: loaded.workId,
+      metadata: {
+        workSlug: loaded.workSlug,
+        creditId: loaded.creditId,
+        previousDisplayName: loaded.displayName,
+        newDisplayName: targetAuthor.displayName,
+      },
+      createdAt: input.now.toISOString(),
+    });
     return {
       ok: true,
       workSlug: loaded.workSlug,
@@ -472,15 +519,19 @@ export async function adminAssignWorkAuthor(
   }
 
   return withWriteTransaction(client, async (tx) => {
-    if (!(await hasGrant(tx, input.actorId, "moderation"))) return fail("forbidden", 403);
+    if (!(await hasGrant(tx, input.actorId, "members"))) return fail("forbidden", 403);
     const loaded = await loadWorkAndCredit(tx, input.workSlug, input.creditId);
     if (!loaded) return fail("not_found", 404);
     if (
       loaded.workVisibility === "submitted_sealed" ||
       loaded.workVisibility === "draft" ||
+      loaded.workVisibility === "pending_review" ||
       !loaded.isRevealed
     ) {
       return fail("forbidden", 403);
+    }
+    if (loaded.claimedByUserId === null && input.targetUserId === input.actorId) {
+      return fail("self_assign_forbidden", 403);
     }
 
     const userRes = await tx.execute({
@@ -572,6 +623,16 @@ export async function adminAssignWorkAuthor(
       sql: "UPDATE works SET needs_search_reindex = 1 WHERE id = ?",
       args: [loaded.workId],
     });
+    await tx.execute({
+      sql: `UPDATE pen_name_claims
+               SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
+             WHERE status = 'pending'
+               AND (
+                 author_id = ?
+                 OR EXISTS (SELECT 1 FROM json_each(target_work_ids_json) WHERE value = ?)
+               )`,
+      args: [input.actorId, input.now.toISOString(), loaded.authorId, loaded.workId],
+    });
 
     if (loaded.claimedByUserId && loaded.claimedByUserId !== input.targetUserId) {
       await notifyAccountWorkRelation(tx, {
@@ -603,6 +664,20 @@ export async function adminAssignWorkAuthor(
       userIds: affectedUsers,
     });
     const merge = await mergePendingTagsInTransaction(tx, cacheTags, input.now);
+    await recordAdminAuditLog(tx, {
+      actorUserId: input.actorId,
+      action: "work_author_assign",
+      targetType: "work",
+      targetId: loaded.workId,
+      metadata: {
+        workSlug: loaded.workSlug,
+        creditId: loaded.creditId,
+        previousUserId: loaded.claimedByUserId,
+        targetUserId: input.targetUserId,
+        displayName: targetAuthor.displayName,
+      },
+      createdAt: input.now.toISOString(),
+    });
     return {
       ok: true,
       workSlug: loaded.workSlug,

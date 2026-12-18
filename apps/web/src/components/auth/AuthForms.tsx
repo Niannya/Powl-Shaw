@@ -72,7 +72,7 @@ function PasswordField({
   error,
   disabled = false,
   minLength = 8,
-  maxLength = 256,
+  maxLength = 200,
 }: Readonly<PasswordFieldProps>) {
   const [visible, setVisible] = useState(false);
   const inputId = useId();
@@ -174,7 +174,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
     if (normalizedUsername.length < 2 || normalizedUsername.length > 64) {
       nextFieldErrors.username = P2_UI_COPY.auth.usernameHint;
     }
-    if (password.length < 8 || password.length > 256) {
+    if (password.length < 8 || password.length > 200) {
       nextFieldErrors.password = P2_UI_COPY.auth.passwordHint;
     }
     if (nextFieldErrors.username || nextFieldErrors.password) {
@@ -328,11 +328,16 @@ export function RegisterForm() {
     if (!USERNAME_RE.test(normalizedUsername)) {
       nextErrors.username = P2_UI_COPY.auth.usernameHint;
     }
-    if (password.length < 8 || password.length > 256) {
+    if (password.length < 8 || password.length > 200) {
       nextErrors.password = P2_UI_COPY.auth.passwordHint;
     }
-    if (trimmedDisplayName.length < 1 || trimmedDisplayName.length > 48) {
-      nextErrors.initialDisplayName = "请填写 1–48 字的初始笔名。";
+    const displayNameLen = Array.from(trimmedDisplayName).length;
+    if (
+      displayNameLen < 1 ||
+      displayNameLen > 24 ||
+      /[\u0000-\u001f\u007f]/u.test(trimmedDisplayName)
+    ) {
+      nextErrors.initialDisplayName = P2_UI_COPY.auth.errorDisplayNameRange;
     }
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
@@ -353,7 +358,9 @@ export function RegisterForm() {
           password,
           initialDisplayName: trimmedDisplayName,
           initialAuthorSlug: normalizedUsername.includes("_")
-            ? crypto.randomUUID()
+            ? typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+              ? crypto.randomUUID()
+              : `pen-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
             : normalizedUsername,
         }),
       });
@@ -381,9 +388,13 @@ export function RegisterForm() {
       ) {
         setFieldErrors({ inviteCode: catalog.errors.inviteCodeInvalid });
         setFormError(catalog.errors.inviteCodeInvalid);
-      } else if (code === "username_taken" || code === "author_slug_taken") {
+      } else if (code === "username_taken") {
         setFieldErrors({ username: P2_UI_COPY.auth.errorUsernameTaken });
         setFormError(P2_UI_COPY.auth.errorUsernameTaken);
+      } else if (code === "author_slug_taken") {
+        const msg = P2_UI_COPY.auth.errorAuthorSlugTakenAuto;
+        setFieldErrors({ username: msg });
+        setFormError(msg);
       } else if (code === "invalid_input" || code === "invalid_json") {
         setFormError(P2_UI_COPY.auth.errorInvalidInput);
       } else {
@@ -452,6 +463,7 @@ export function RegisterForm() {
 
         <HairlineInput
           label={authCopy.initialPenNameLabel}
+          hint={P2_UI_COPY.auth.initialDisplayNameHint}
           name="initialDisplayName"
           value={initialDisplayName}
           onChange={(e) => setInitialDisplayName(e.target.value)}
@@ -459,7 +471,7 @@ export function RegisterForm() {
           disabled={submitting}
           required
           minLength={1}
-          maxLength={48}
+          maxLength={24}
           autoComplete="nickname"
           autoCorrect="off"
           autoCapitalize="none"
@@ -519,7 +531,7 @@ export function ResetPasswordForm() {
     if (trimmedToken.length < 8 || trimmedToken.length > 64) {
       nextErrors.resetToken = P2_UI_COPY.auth.resetTokenHint;
     }
-    if (newPassword.length < 8 || newPassword.length > 256) {
+    if (newPassword.length < 8 || newPassword.length > 200) {
       nextErrors.newPassword = P2_UI_COPY.auth.passwordHint;
     }
 

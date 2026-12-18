@@ -4,13 +4,16 @@ import { useEffect, useState } from "react";
 import {
   DEFAULT_PAPER_THEME,
   DEFAULT_READING_DAY_PAPER,
+  DEFAULT_READING_LEADING,
   DEFAULT_READING_NIGHT_PAPER,
   PAPER_STORAGE_KEY,
   READING_DAY_PAPER_STORAGE_KEY,
+  READING_LEADING_STORAGE_KEY,
   READING_NIGHT_PAPER_STORAGE_KEY,
   THEME_STORAGE_KEY,
   type PaperTheme,
   type ReadingDayPaper,
+  type ReadingLeading,
   type ReadingNightPaper,
 } from "@powlshaw/contracts";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
@@ -18,8 +21,18 @@ import type { SiteCopyCatalog } from "@powlshaw/contracts";
 export type PaperKey = PaperTheme;
 export type ReadingDayPaperKey = ReadingDayPaper;
 export type ReadingNightPaperKey = ReadingNightPaper;
+export type ReadingLeadingKey = ReadingLeading;
 export type ThemeSetting = "system" | "light" | "dark";
 export type EffectiveTheme = "light" | "dark";
+
+export const READING_LEADING_OPTIONS: readonly {
+  readonly key: ReadingLeadingKey;
+  readonly ratio: string;
+}[] = [
+  { key: "compact", ratio: "1.68" },
+  { key: "normal", ratio: "1.92" },
+  { key: "relaxed", ratio: "2.16" },
+];
 
 export const APPEARANCE_EVENT = "ps-appearance-change";
 
@@ -32,18 +45,18 @@ export interface ReadingPaperOption<K extends string = string> {
 
 export const READING_DAY_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingDayPaperKey>[] = [
   { key: "default", sheetHex: "#FFFFFF", inkHex: "#1B1A18", lineHex: "#716D65" },
-  { key: "warm", sheetHex: "#F7F1E3", inkHex: "#241F18", lineHex: "#675D4F" },
-  { key: "sage", sheetHex: "#EBF2EC", inkHex: "#19241E", lineHex: "#56675D" },
-  { key: "mist", sheetHex: "#ECEEED", inkHex: "#1C1E1E", lineHex: "#5E6363" },
-  { key: "sepia", sheetHex: "#EFE5D3", inkHex: "#2A2117", lineHex: "#645544" },
+  { key: "warm", sheetHex: "#FAF5EA", inkHex: "#221E17", lineHex: "#6A6052" },
+  { key: "sage", sheetHex: "#EFF6F1", inkHex: "#19231D", lineHex: "#5B6C62" },
+  { key: "mist", sheetHex: "#F1F2F3", inkHex: "#1C1E1E", lineHex: "#636767" },
+  { key: "sepia", sheetHex: "#F5EEE0", inkHex: "#272017", lineHex: "#665847" },
 ];
 
 export const READING_NIGHT_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingNightPaperKey>[] = [
-  { key: "default", sheetHex: "#1C1A18", inkHex: "#EBE6DD", lineHex: "#989084" },
-  { key: "warm", sheetHex: "#231E18", inkHex: "#E8DFD1", lineHex: "#9E9281" },
-  { key: "sage", sheetHex: "#16201B", inkHex: "#DDE8E0", lineHex: "#8EA195" },
-  { key: "indigo", sheetHex: "#161C24", inkHex: "#DFE6EE", lineHex: "#909FAF" },
-  { key: "obsidian", sheetHex: "#0B0B0A", inkHex: "#D8D4CC", lineHex: "#8B867D" },
+  { key: "default", sheetHex: "#1C1A18", inkHex: "#E4DFD6", lineHex: "#978F83" },
+  { key: "warm", sheetHex: "#221E19", inkHex: "#E4DBCE", lineHex: "#9D9180" },
+  { key: "sage", sheetHex: "#1A211E", inkHex: "#DCE5DF", lineHex: "#90A095" },
+  { key: "indigo", sheetHex: "#1D2024", inkHex: "#DCE2E8", lineHex: "#929DA9" },
+  { key: "obsidian", sheetHex: "#151514", inkHex: "#D6D2CA", lineHex: "#8E8980" },
 ];
 
 export interface V6PaperOption {
@@ -80,6 +93,10 @@ export function isReadingDayPaperKey(v: string | null): v is ReadingDayPaperKey 
 
 export function isReadingNightPaperKey(v: string | null): v is ReadingNightPaperKey {
   return v === "default" || v === "warm" || v === "sage" || v === "indigo" || v === "obsidian";
+}
+
+export function isReadingLeadingKey(v: string | null): v is ReadingLeadingKey {
+  return v === "compact" || v === "normal" || v === "relaxed";
 }
 
 export function getOsPreferredTheme(): EffectiveTheme {
@@ -153,6 +170,19 @@ export function readCurrentReadingNightPaper(): ReadingNightPaperKey {
   return DEFAULT_READING_NIGHT_PAPER;
 }
 
+export function readCurrentReadingLeading(): ReadingLeadingKey {
+  if (typeof document === "undefined") return DEFAULT_READING_LEADING;
+  const domLeading = document.documentElement.getAttribute("data-reading-leading");
+  if (isReadingLeadingKey(domLeading)) return domLeading;
+  try {
+    const stored = window.localStorage.getItem(READING_LEADING_STORAGE_KEY);
+    if (isReadingLeadingKey(stored)) return stored;
+  } catch {
+    // Ignore storage restrictions
+  }
+  return DEFAULT_READING_LEADING;
+}
+
 export function applyPaperToDom(paper: PaperKey, persist = true) {
   const doc = document.documentElement;
   doc.setAttribute("data-paper", paper);
@@ -190,6 +220,19 @@ export function applyReadingNightPaperToDom(paper: ReadingNightPaperKey, persist
     }
   }
   window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingNightPaper: paper } }));
+}
+
+export function applyReadingLeadingToDom(leading: ReadingLeadingKey, persist = true) {
+  const doc = document.documentElement;
+  doc.setAttribute("data-reading-leading", leading);
+  if (persist) {
+    try {
+      window.localStorage.setItem(READING_LEADING_STORAGE_KEY, leading);
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingLeading: leading } }));
 }
 
 export function applyThemeSettingToDom(setting: ThemeSetting, persist = true) {
@@ -249,6 +292,7 @@ export interface AppearanceState {
   readonly paper: PaperKey;
   readonly readingDayPaper: ReadingDayPaperKey;
   readonly readingNightPaper: ReadingNightPaperKey;
+  readonly readingLeading: ReadingLeadingKey;
   readonly themeSetting: ThemeSetting;
   readonly effectiveTheme: EffectiveTheme;
   readonly hydrated: boolean;
@@ -259,6 +303,7 @@ export function useAppearanceState(): AppearanceState {
     paper: DEFAULT_PAPER_THEME,
     readingDayPaper: DEFAULT_READING_DAY_PAPER,
     readingNightPaper: DEFAULT_READING_NIGHT_PAPER,
+    readingLeading: DEFAULT_READING_LEADING,
     themeSetting: "system",
     effectiveTheme: "light",
     hydrated: false,
@@ -278,12 +323,17 @@ export function useAppearanceState(): AppearanceState {
       if (document.documentElement.getAttribute("data-reading-paper-night") !== nextReadingNight) {
         document.documentElement.setAttribute("data-reading-paper-night", nextReadingNight);
       }
+      const nextReadingLeading = readCurrentReadingLeading();
+      if (document.documentElement.getAttribute("data-reading-leading") !== nextReadingLeading) {
+        document.documentElement.setAttribute("data-reading-leading", nextReadingLeading);
+      }
       const nextSetting = readCurrentThemeSetting();
       const nextEffective = resolveEffectiveTheme(nextSetting);
       setState({
         paper: nextPaper,
         readingDayPaper: nextReadingDay,
         readingNightPaper: nextReadingNight,
+        readingLeading: nextReadingLeading,
         themeSetting: nextSetting,
         effectiveTheme: nextEffective,
         hydrated: true,
@@ -314,6 +364,12 @@ export function useAppearanceState(): AppearanceState {
           ? e.newValue
           : DEFAULT_READING_NIGHT_PAPER;
         applyReadingNightPaperToDom(nextVal, false);
+        syncState();
+      } else if (e.key === READING_LEADING_STORAGE_KEY) {
+        const nextVal: ReadingLeadingKey = isReadingLeadingKey(e.newValue)
+          ? e.newValue
+          : DEFAULT_READING_LEADING;
+        applyReadingLeadingToDom(nextVal, false);
         syncState();
       }
     };

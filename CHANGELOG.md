@@ -4,6 +4,45 @@
 
 ---
 
+## [2026-12-19] 阅读色板重校解耦、共读体验重构、全站安全治理（53 表）与 `app-v0.2.2`
+
+### 阅读页面配色重校与底色独立解耦（方案 A · 清浅素纸×低眩光夜砚）
+
+- **恢复网页底色与阅读纸色独立分离**：移除全局外围覆盖 `[data-reading-outer="true"]`，恢复网页外框四案素纸（`--bg-page`）与书页正文容器（`[data-reading-surface="true"]`）独立控制；`PaperSchemePopover`（「纸色 · A」）恢复「阅读纸色」与「网页底色」双区并列明面展开，保持字号与三档行距（紧凑 `1.68` / 标准 `1.92` / 舒朗 `2.16`）完全不变。
+- **10 套光学护眼色板经 CIELAB / APCA / WCAG 2.1 全量重校**：
+  - 昼间 5 色：**素白**（`#FFFFFF`）、**暖宣**（`#FAF5EA`）、**竹露**（`#EFF6F1`）、**云笺**（`#F1F2F3`）、**茶笺**（`#F5EEE0`）；
+  - 夜间 5 色：**玄墨**（`#1C1A18` 配防散光柔白墨 `#E4DFD6`）、**暖炭**（`#221E19`）、**松烟**（`#1A211E`）、**暮砚**（`#1D2024`）、**静夜**（`#151514`）；
+  - 同步更新 `apps/mobile/scripts/build-shell.mjs` 原生离线阅读器色板，776 项 `verify-tokens-contrast.mjs` 对比度校验 0 违规。
+
+### 阅读顶栏精简与锁隐、整章/划线批注单模解耦与已读翻章优化
+
+- **阅读顶栏去杂减负与可切换隐藏**：统一面向共读阅读室（`/reading/[slug]/[chapter]`）与原创作品阅读页（`/works/[slug]*`）重构 `BookShellFrame` 顶栏——移除重复内联 `A- 17px A+`，将「防剧透锁 / 正文批注显隐 / 离线保存」等低频设置收进 `[ ⋯ ]` 阅读工具抽屉，主栏仅留「返回 · 目录 · 章节名」与「划线批注 · 书签 · 纸色·A · 昼夜 · [ ⋯ ] · 隐藏」；新增跨端生效的「隐藏顶栏」开关（跨章持久化 `ps_book_header_hidden`，隐藏后零 CLS 且仅在右上角留一枚极简「展开顶栏」浮标，彻底杜绝桌面与平板临界宽度拥挤重叠）。
+- **整章批注章尾气泡化与单模纯净抽屉**：在章节正文末尾卷尾花饰（`❖`）下方增设克制的「整章批注水滴印记」（零评论墙侵入书页），点击直达抽屉「整章批注」单模视图；重构 `BubbleNotesDrawer` 为极细底线 Tab 单模切换（「划线批注 | 整章批注」一次仅渲染一类批注与对应发表框，彻底消除点段落水滴时顶部常驻整章块造成的视觉杂乱）；`/reading/[slug]/annotations` 全部批注页同步升级为「全部 / 仅划线 / 仅整章 / 仅我的」四筛与卡片类型标牌，并补充分页与防剧透掩码。
+- **已读 / 未读章节导航优化**：共读阅读室已标记过已读的章节底部清爽显示「下一章 →」（直接跳转、避免重复写库），仅未标记首次阅读的章节显示「标记本章已读并进入下一章 →」。
+- **共读离线缓存登出清理**：保留共读章节离线缓存便利，同时在登出时自动清理本地共读缓存条目（`kind === "reading"`）。
+
+### 划词浮条顶层化、共读书签与防剧透检索
+
+- 重构 `SelectionFloatBar` 为原生顶层 `popover="manual"`，新增统一 `--z-*` 层级令牌（回收 `WorkHoverPreview` 至 `135`），支持选段锁存、外部 `hidePopover()` / 返回键状态同步、弹窗互斥收起与眉栏快捷「选段操作」入口。
+- 新增迁移 `0010_reading_bookmarks.sql`（`reading_bookmarks` 表，配套限流、原子 `ON CONFLICT` 写入与 200 条/书上限），实现 Web / Android / iOS 跨设备书签与备注同步；新增 `GET /api/reading/[slug]/search?scope=text|bubbles`（SQL 级防剧透过滤、零标题/摘录泄露）；`TocOverlayDrawer` 升级为「目录 / 书签 / 检索」三标签抽屉（含 `AbortController` 竞态保护与完整 ARIA 键盘导航）。
+
+### 全站治理安全加固与后台操作审计（53 表）
+
+- 新增数据库迁移 `0011_admin_audit_logs.sql`（全库升至 **53 表**），集中记录账号状态变更、密码重置码签发、作品署名绑定/解绑/改名、认领审批/回滚、共读拆章/下架与活动状态治理日志；主权公开归档同步剥离 `admin_audit_logs` 与 `reading_bookmarks`。
+- **共读与上传安全防线**：`sanitizeEpubHtml` 替换为真实 HTML5 解析器 `sanitize-html`（启用 `recognizeSelfClosing` 并拦截未加引号属性 XSS、内联样式与 `.svg`）；`processImage` 与 `inspectZip` 补齐 SVG 与 ZIP64 炸弹拦截；`authorizeUploadTarget` 封堵非本人私人草稿、未揭面盲审稿与活动利益冲突上传；`readingGateSql` / `isChapterUnlocked` 严格校核 `status = 'concluded'`；后台章节调序与合并同步重算 `reading_bookmarks`、`completed_chapters_json`、`max_spoiler_chapter_index` 与 `margin_bubbles.paragraph_index`。
+- **评议、后台与账号治理修复**：修复 `bindPublicJudgeProfile` 写入 `judge_persona_alias` 导致普通成员越权进入活动编务提问箱的问题；补齐 `adminAssignWorkAuthor` 的 `members` 权限校验、禁自指派及冲突认领清理；修复 `registerWithInvite` 漏写 `profile_nickname` 与保留路由名 `me` 抢注；`changePassword` 改为事务内原子轮换会话令牌；`resetPassword` 拒绝封禁/停用账号；`mergePenNames` 自动转换历史整笔名认领以防回滚误伤主笔名作品；旧笔名回滚清理 RSS Token、简介与 `askbox_author_id`；升级私密通知 RSS 令牌至 256-bit 并支持一键吊销；补齐资料/头像/笔名/提问箱/书签/RSS 写接口限流与已读通知千条上限保留顺序修复（保留最新 1000 条）。
+
+### 第 8 届破晓 · 交换写作补遗与占位昵称修复（现网已原子落库）
+
+- 事务化重构 `scripts/winter-2025-errata.ts` 并完成现网落库：拆分「原文（17 篇）」与「交换稿（17 篇）」双赛道；补录《列车到站》《南方》《爆炸吧学园！绝望高中生的触底反击！》《旧日重现》4 篇交换稿（全集 30 → 34 篇）；将 19 条核实错挂评议无损迁回对应交换稿并补齐《墙》遗漏的 4 条评议（共 113 条，100% 重建作品与评议 FTS5 索引）；保留 `新城` 等线上既有认领关系，将《列车到站》归属至 `fact1647293065`（达拉然），写入合规 `errata_log_json`。
+- 新增并执行 `scripts/repair-default-nicknames.ts`，一次性修复现网受历史注册缺陷影响的 8 个 `破晓读者·*` 默认占位昵称账号。
+
+### APP 自动更新与 GitHub Releases 入口（`app-v0.2.2`）
+
+- 新增 `GET /api/app/version`（`connection()` + 短缓存解析 GitHub 正式 `app-vX.Y.Z` Release、校验仓库域名并安全回退），客户端新增 `AppUpdateDialog` 与 `getNativeAppVersion()`（启动静默检测、24h 节流、精准区分 Android Web/APP 与 iOS），同步在目录抽屉、页脚 `Colophon` 与原生离线中心（`offline.html` 外链调用 Capacitor `Browser.open`）提供常驻入口，递增 `apps/mobile/package.json` 至 `0.2.2`。
+
+---
+
 ## [2026-12-18] 阅读纸色系统、文学时钟重构与移动客户端 `app-v0.2.1`
 
 ### 阅读页面独立纸色系统（昼 / 夜 10 套方案）

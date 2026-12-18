@@ -24,7 +24,16 @@ export async function POST(request: Request): Promise<Response> {
   const result = await registerWithInvite(handle.client, body, {
     ipHash: hashIp(clientIpFromHeaders(request.headers)),
   });
-  if (!result.ok) return privateJson({ error: result.code }, result.status);
+  if (!result.ok) {
+    if (result.retryAfterSeconds !== undefined) {
+      return privateJson(
+        { error: result.code, retryAfterSeconds: result.retryAfterSeconds },
+        result.status,
+        { "retry-after": String(result.retryAfterSeconds) },
+      );
+    }
+    return privateJson({ error: result.code }, result.status);
+  }
 
   const response = NextResponse.json({ ok: true }, { status: 201, headers: withPrivateNoStore() });
   applySessionCookies(response, result.session.token, result.session.expiresAt);

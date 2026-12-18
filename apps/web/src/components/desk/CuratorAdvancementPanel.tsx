@@ -203,6 +203,16 @@ export function CuratorAdvancementPanel({
                     aria-label={row.workTitle + " · " + copy.actions}
                     className="grid grid-flow-col auto-cols-fr divide-x divide-[var(--border-hair)] border border-[var(--border-control)] @2xl:auto-cols-[minmax(8rem,1fr)]"
                   >
+                    {row.canEdit ? (
+                      <Link
+                        className={actionStyle}
+                        href={`/desk/editor/${encodeURIComponent(row.workId)}`}
+                        title={c.editor}
+                      >
+                        <span className="@sm:hidden">编辑</span>
+                        <span className="hidden @sm:inline">{c.editor}</span>
+                      </Link>
+                    ) : null}
                     <Link
                       className={actionStyle}
                       href={`/reviews/${encodeURIComponent(eventSlug)}?work=${encodeURIComponent(row.workSlug)}`}

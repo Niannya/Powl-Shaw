@@ -465,7 +465,7 @@ async function loadSecondRows(
     sql: `SELECT rs.review_id, rs.judge_id, ej.judge_persona_alias AS alias
             FROM review_seconds rs
             JOIN reviews r ON r.id = rs.review_id
-            LEFT JOIN event_judges ej ON ej.event_id = r.event_id AND ej.user_id = rs.judge_id
+            LEFT JOIN event_judges ej ON ej.id = rs.judge_id
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND r.deleted_at IS NULL
            ORDER BY rs.created_at ASC`,
     args: [...eventIds],
@@ -533,7 +533,8 @@ async function loadViewerContext(
   const seconded = await client.execute({
     sql: `SELECT rs.review_id FROM review_seconds rs
             JOIN reviews r ON r.id = rs.review_id
-           WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND rs.judge_id = ?`,
+            JOIN event_judges ej ON ej.id = rs.judge_id
+           WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND ej.user_id = ?`,
     args: [...eventIds, actorId],
   });
   const staff = await canPlanEvents(client, actorId);

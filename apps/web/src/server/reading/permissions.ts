@@ -24,7 +24,7 @@ export function readingGateSql(chapterIndexSql = "ch.chapter_index"): string {
   return `(
     b.status <> 'taken_down'
     AND (
-      (enr.id IS NULL AND b.access_mode = 'concluded_members_readonly')
+      (enr.id IS NULL AND b.status = 'concluded' AND b.access_mode = 'concluded_members_readonly')
       OR (
         enr.id IS NOT NULL
         AND (enr.spoiler_lock_enabled = 0 OR ${chapterIndexSql} <= enr.last_chapter_index)
@@ -205,7 +205,9 @@ export function isChapterUnlocked(access: ReadingAccess, chapterIndex: number): 
   if (access.book.status === "taken_down") return false;
   if (!Number.isInteger(chapterIndex) || chapterIndex < 1) return false;
   if (access.enrollment === null) {
-    return access.book.access_mode === "concluded_members_readonly";
+    return (
+      access.book.status === "concluded" && access.book.access_mode === "concluded_members_readonly"
+    );
   }
   if (access.enrollment.spoiler_lock_enabled === 0) return true;
   return chapterIndex <= access.enrollment.last_chapter_index;
@@ -237,7 +239,11 @@ export async function loadChapterAccess(
     return {
       ok: false,
       reason:
-        access.enrollment === null && access.book.access_mode !== "concluded_members_readonly"
+        access.enrollment === null &&
+        !(
+          access.book.status === "concluded" &&
+          access.book.access_mode === "concluded_members_readonly"
+        )
           ? "not_enrolled"
           : "spoiler_locked",
     };

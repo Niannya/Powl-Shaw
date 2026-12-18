@@ -39,7 +39,9 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
                 ? copy.locked
                 : result.error === "in_use"
                   ? copy.inUse
-                  : copy.error,
+                  : result.error === "invalid_input"
+                    ? copy.nameHelp
+                    : copy.error,
         );
         return;
       }

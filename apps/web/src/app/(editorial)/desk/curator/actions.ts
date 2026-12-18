@@ -24,6 +24,7 @@ import {
   type ReviewWorkbookPostscript,
   type ReviewWorkbookRecord,
 } from "@/lib/server/xlsx-bridge";
+import { assertZipSafe, inspectZip } from "@/server/uploads/validation";
 import { withWriteTransaction } from "@/server/auth/identity";
 import { canManageEvent, canPlanEvents } from "@/server/auth/management";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
@@ -922,6 +923,7 @@ export async function previewEditorialWorkbookImportAction(
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());
+    assertZipSafe(inspectZip(bytes));
     const parsed = await parseReviewWorkbook(bytes);
 
     const [existingRes, tracksRes, withdrawnRes] = await Promise.all([
@@ -1206,6 +1208,13 @@ export async function commitEditorialWorkbookImportAction(options: {
       };
     }
 
+    if (!Array.isArray(options.rows) || options.rows.length > 3000) {
+      return {
+        ok: false,
+        error: { code: "invalid_input", message: "单次工作簿导入行数超出上限（最多 3000 行）。" },
+      };
+    }
+
     const parsedActionable: WorkbookDiffPreviewRow[] = [];
     for (const rawRow of options.rows) {
       if (rawRow.status !== "create" && rawRow.status !== "update") continue;
@@ -1324,6 +1333,17 @@ export async function commitEditorialWorkbookImportAction(options: {
               `${eventId}:${trackId}:${submissionId ?? "tea"}:${row.judgeDisplayName}:${row.newBodyMarkdown}`,
             )
             .digest("hex");
+          const existingDup = await tx.execute({
+            sql: `SELECT 1 FROM reviews
+                   WHERE event_id = ? AND track_id = ? AND submission_id IS ?
+                     AND import_dedup_hash = ? AND deleted_at IS NULL
+                   LIMIT 1`,
+            args: [eventId, trackId, submissionId ?? null, dedupHash],
+          });
+          if (existingDup.rows.length > 0) {
+            skipped += 1;
+            continue;
+          }
           const insertId = randomUUID();
           const ins = await tx.execute({
             sql: `INSERT OR IGNORE INTO reviews

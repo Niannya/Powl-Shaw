@@ -15,6 +15,8 @@ import {
   resetPasswordInputSchema,
 } from "@powlshaw/contracts";
 import { mergePendingTagsWithOverflowInTransaction } from "../cache/pending-tags.ts";
+import { recordAdminAuditLog } from "../admin/audit.ts";
+import { isAuthorPathReserved, RESERVED_AUTHOR_SLUGS } from "./profile-shared.ts";
 import { narrowWorkDependentsInTransaction } from "../works/audience-restriction.ts";
 import { hashPassword, isAcceptablePassword, verifyPassword } from "./password";
 import {
@@ -23,13 +25,7 @@ import {
   enforceNamedAction,
   recordAuthFailure,
 } from "./rate-limit";
-import {
-  createSession,
-  persistSession,
-  prepareSession,
-  revokeAllUserSessions,
-  type IssuedSession,
-} from "./session-store";
+import { createSession, persistSession, prepareSession, type IssuedSession } from "./session-store";
 import {
   RESET_CODE_TTL_MS,
   UNTRUSTED_IP_HASH,
@@ -168,24 +164,23 @@ export async function registerWithInvite(
   if (!parsed.success) return failure("invalid_input", 400);
   const input = parsed.data;
   if (!isAcceptablePassword(input.password)) return failure("invalid_input", 400);
+  const now = context.now ?? new Date();
   const actionLimit = await enforceNamedAction(
     client,
     context.ipHash === UNTRUSTED_IP_HASH ? "auth_register_untrusted" : "auth_register",
     `ip:${context.ipHash}`,
+    now,
   );
   if (!actionLimit.allowed) return failure("rate_limited", 429, actionLimit.retryAfterSeconds);
   const username = normalizeUsername(input.username);
-  const now = context.now ?? new Date();
   const nowIso = now.toISOString();
 
-  if (username === "me" || (await findUserByUsername(client, username)))
+  if (RESERVED_AUTHOR_SLUGS.has(username) || (await findUserByUsername(client, username)))
     return failure("username_taken", 409);
-  const authorSlug = input.initialAuthorSlug.trim();
-  const existingAuthor = await client.execute({
-    sql: "SELECT 1 AS ok FROM authors WHERE slug = ? LIMIT 1",
-    args: [authorSlug],
-  });
-  if (existingAuthor.rows.length > 0) return failure("author_slug_taken", 409);
+  const authorSlug = input.initialAuthorSlug.trim().toLowerCase();
+  if (RESERVED_AUTHOR_SLUGS.has(authorSlug) || (await isAuthorPathReserved(client, authorSlug))) {
+    return failure("author_slug_taken", 409);
+  }
 
   const passwordHash = await hashPassword(input.password);
   const userId = randomUUID();
@@ -225,8 +220,8 @@ export async function registerWithInvite(
         args: [authorId, authorSlug, input.initialDisplayName.trim(), userId, nowIso],
       });
       await tx.execute({
-        sql: "UPDATE users SET public_profile_slug=username WHERE id=?",
-        args: [userId],
+        sql: "UPDATE users SET public_profile_slug = username, profile_nickname = ? WHERE id = ?",
+        args: [input.initialDisplayName.trim(), userId],
       });
       await persistSession(tx, userId, preparedSession, now);
       return { userId, authorId };
@@ -315,7 +310,7 @@ export async function changePassword(
   client: LibsqlClient,
   rawInput: unknown,
   context: ChangePasswordInput,
-): Promise<IdentityResult<{ userId: string }>> {
+): Promise<IdentityResult<{ userId: string; session: IssuedSession }>> {
   const parsed = changePasswordInputSchema.safeParse(rawInput);
   if (!parsed.success) return failure("invalid_input", 400);
   if (!isAcceptablePassword(parsed.data.newPassword)) return failure("invalid_input", 400);
@@ -345,15 +340,21 @@ export async function changePassword(
     return failure("password_unchanged", 400);
   }
   const newHash = await hashPassword(parsed.data.newPassword);
+  const rotatedSession = prepareSession(now);
   await withWriteTransaction(client, async (tx) => {
     await tx.execute({
       sql: "UPDATE users SET password_hash = ? WHERE id = ?",
       args: [newHash, context.userId],
     });
+    // Revoke every existing session (including the pre-change token) and issue a rotated session atomically.
+    await tx.execute({
+      sql: "DELETE FROM sessions WHERE user_id = ?",
+      args: [context.userId],
+    });
+    await persistSession(tx, context.userId, rotatedSession, now);
   });
-  await revokeAllUserSessions(client, context.userId, context.currentToken);
   await clearAuthFailures(client, { username, ipHash: context.ipHash });
-  return { ok: true, userId: context.userId };
+  return { ok: true, userId: context.userId, session: rotatedSession };
 }
 
 export interface IssuedResetCode {
@@ -387,13 +388,14 @@ export async function resetPassword(
   const parsed = resetPasswordInputSchema.safeParse(rawInput);
   if (!parsed.success) return failure("invalid_input", 400);
   if (!isAcceptablePassword(parsed.data.newPassword)) return failure("invalid_input", 400);
+  const now = context.now ?? new Date();
   const actionLimit = await enforceNamedAction(
     client,
     context.ipHash === UNTRUSTED_IP_HASH ? "auth_reset_untrusted" : "auth_reset",
     `ip:${context.ipHash}`,
+    now,
   );
   if (!actionLimit.allowed) return failure("rate_limited", 429, actionLimit.retryAfterSeconds);
-  const now = context.now ?? new Date();
   const username = normalizeUsername(parsed.data.username);
   const limit = await checkAuthRateLimit(client, {
     username,
@@ -403,7 +405,7 @@ export async function resetPassword(
   if (!limit.allowed) return failure("rate_limited", 429, limit.retryAfterSeconds);
 
   const result = await client.execute({
-    sql: `SELECT id, password_hash, reset_token_hash, reset_expires_at
+    sql: `SELECT id, status, is_active, password_hash, reset_token_hash, reset_expires_at
             FROM users WHERE username = ? LIMIT 1`,
     args: [username],
   });
@@ -422,17 +424,18 @@ export async function resetPassword(
     await recordAuthFailure(client, { username, ipHash: context.ipHash, now });
     return failure("reset_token_invalid", 400);
   }
+  if (String(row["status"]) !== "active" || Number(row["is_active"] ?? 0) !== 1) {
+    return failure("account_inactive", 403);
+  }
 
   const userId = String(row["id"]);
   const newHash = await hashPassword(parsed.data.newPassword);
   const consumed = await withWriteTransaction(client, async (tx) => {
-    // Single-use is enforced with a compare-and-set on the digest: two racing
-    // requests carrying the same code may both verify above, but only one can
-    // clear the stored digest and commit a new password.
+    // Single-use is enforced with a compare-and-set on the digest + active account check.
     const claimedCode = await tx.execute({
       sql: `UPDATE users
                SET reset_token_hash = NULL, reset_expires_at = NULL
-             WHERE id = ? AND reset_token_hash = ?`,
+             WHERE id = ? AND reset_token_hash = ? AND status = 'active' AND is_active = 1`,
       args: [userId, expectedHash],
     });
     if (claimedCode.rowsAffected !== 1) return false;
@@ -520,6 +523,7 @@ export async function updateUserStatus(
       }
 
       let revokedSessions = 0;
+      let rejectedClaimsCount = 0;
       if (input.status !== "active") {
         const sessions = await tx.execute({
           sql: "DELETE FROM sessions WHERE user_id = ?",
@@ -536,37 +540,53 @@ export async function updateUserStatus(
           sql: "UPDATE authors SET inbox_rss_token_hash = NULL WHERE claimed_by_user_id = ?",
           args: [input.targetUserId],
         });
+
+        // Only reject pending claims when suspending or deactivating an account (never on active pre-review toggles).
+        const pending = await tx.execute({
+          sql: `SELECT pc.id AS id, pc.user_id AS user_id
+                FROM pen_name_claims pc
+                JOIN authors a ON a.id = pc.author_id
+               WHERE pc.status = 'pending'
+                 AND (pc.user_id = ? OR a.claimed_by_user_id = ?)`,
+          args: [input.targetUserId, input.targetUserId],
+        });
+        rejectedClaimsCount = pending.rows.length;
+        for (const claim of pending.rows) {
+          await tx.execute({
+            sql: `UPDATE pen_name_claims
+                   SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
+                 WHERE id = ? AND status = 'pending'`,
+            args: [input.actorId, nowIso, String(claim["id"])],
+          });
+          await tx.execute({
+            sql: `INSERT INTO notifications
+                  (id, recipient_user_id, recipient_author_id, type, actor_display, target_type,
+                   target_id, target_url, excerpt, created_at, read_at)
+                VALUES (?, ?, NULL, 'claim_decided', '系统', 'pen_name_claim', ?, '/desk/claims', ?, ?, NULL)`,
+            args: [
+              randomUUID(),
+              String(claim["user_id"]),
+              String(claim["id"]),
+              "账号状态变更，认领申请已驳回",
+              nowIso,
+            ],
+          });
+        }
       }
 
-      const pending = await tx.execute({
-        sql: `SELECT pc.id AS id, pc.user_id AS user_id
-              FROM pen_name_claims pc
-              JOIN authors a ON a.id = pc.author_id
-             WHERE pc.status = 'pending'
-               AND (pc.user_id = ? OR a.claimed_by_user_id = ?)`,
-        args: [input.targetUserId, input.targetUserId],
+      await recordAdminAuditLog(tx, {
+        actorUserId: input.actorId,
+        action: "user_status_update",
+        targetType: "user",
+        targetId: input.targetUserId,
+        metadata: {
+          previousStatus: currentStatus,
+          status: input.status,
+          role: nextRole,
+          requirePreReview: input.requirePreReview ?? null,
+        },
+        createdAt: nowIso,
       });
-      for (const claim of pending.rows) {
-        await tx.execute({
-          sql: `UPDATE pen_name_claims
-                 SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
-               WHERE id = ? AND status = 'pending'`,
-          args: [input.actorId, nowIso, String(claim["id"])],
-        });
-        await tx.execute({
-          sql: `INSERT INTO notifications
-                (id, recipient_user_id, recipient_author_id, type, actor_display, target_type,
-                 target_id, target_url, excerpt, created_at, read_at)
-              VALUES (?, ?, NULL, 'claim_decided', '系统', 'pen_name_claim', ?, '/desk/claims', ?, ?, NULL)`,
-          args: [
-            randomUUID(),
-            String(claim["user_id"]),
-            String(claim["id"]),
-            input.status === "active" ? "认领申请已被驳回" : "账号状态变更，认领申请已驳回",
-            nowIso,
-          ],
-        });
-      }
 
       let anonymizedAuthors = 0;
       let demotedWorks = 0;
@@ -632,7 +652,7 @@ export async function updateUserStatus(
         userId: input.targetUserId,
         status: input.status,
         revokedSessions,
-        rejectedClaims: pending.rows.length,
+        rejectedClaims: rejectedClaimsCount,
         anonymizedAuthors,
         demotedWorks,
       } satisfies StatusChangeSummary;

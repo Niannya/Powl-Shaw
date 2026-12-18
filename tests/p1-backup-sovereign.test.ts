@@ -139,11 +139,17 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       const dump = await dumpDatabase(handle.client);
       const archive = sanitizeSovereignDump(dump, "20261205");
       const names = archive.tables.map((table) => table.name);
-      expect(names).toHaveLength(TABLE_NAMES.length - 2);
-      expect(names).not.toContain("sessions");
-      expect(new Set(names)).toEqual(
-        new Set(TABLE_NAMES.filter((name) => name !== "sessions" && name !== "user_grants")),
-      );
+      const stripped = new Set([
+        "sessions",
+        "user_grants",
+        "admin_audit_logs",
+        "reading_bookmarks",
+      ]);
+      expect(names).toHaveLength(TABLE_NAMES.length - stripped.size);
+      for (const dropped of stripped) {
+        expect(names).not.toContain(dropped);
+      }
+      expect(new Set(names)).toEqual(new Set(TABLE_NAMES.filter((name) => !stripped.has(name))));
 
       const users = archive.tables.find((table) => table.name === "users")?.rows ?? [];
       expect(users).toHaveLength(1);

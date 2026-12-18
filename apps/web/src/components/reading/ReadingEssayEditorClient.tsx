@@ -55,6 +55,7 @@ export interface ReadingEssayEditorClientProps {
   readonly totalChapters: number;
   readonly ownAuthors: readonly ViewerAuthorOption[];
   readonly existingEssay: EssayWorkspaceExisting | null;
+  readonly existingEssays?: readonly EssayWorkspaceExisting[];
   readonly myHighlights: readonly EssayWorkspaceHighlight[];
 }
 
@@ -159,8 +160,16 @@ export function ReadingEssayEditorClient({
   totalChapters,
   ownAuthors,
   existingEssay,
+  existingEssays,
   myHighlights,
 }: Readonly<ReadingEssayEditorClientProps>) {
+  const essaysByAuthor = useMemo(() => {
+    const map = new Map<string, EssayWorkspaceExisting>();
+    for (const item of existingEssays ?? (existingEssay ? [existingEssay] : [])) {
+      map.set(item.authorSlug, item);
+    }
+    return map;
+  }, [existingEssay, existingEssays]);
   const catalog = useSiteCopy();
 
   const router = useRouter();
@@ -527,7 +536,23 @@ export function ReadingEssayEditorClient({
                   required
                   disabled={!ownAuthors.length}
                   value={authorSlug}
-                  onChange={(e) => setAuthorSlug(e.target.value)}
+                  onChange={(e) => {
+                    const nextSlug = e.target.value;
+                    setAuthorSlug(nextSlug);
+                    const matched = essaysByAuthor.get(nextSlug) ?? null;
+                    if (matched) {
+                      setTitle(matched.title);
+                      setVisibility(matched.visibility);
+                      setHasSpoilerWarning(matched.hasSpoilerWarning);
+                      setMaxSpoilerChapter(
+                        matched.maxSpoilerChapterIndex
+                          ? String(matched.maxSpoilerChapterIndex)
+                          : "",
+                      );
+                      setBodySource(extractInitialSource(matched));
+                      setNotice(null);
+                    }
+                  }}
                 >
                   {ownAuthors.map((author) => (
                     <option key={author.slug} value={author.slug}>

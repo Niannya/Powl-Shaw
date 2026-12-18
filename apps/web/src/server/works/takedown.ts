@@ -1,4 +1,5 @@
 import { hasGrant } from "../auth/management.ts";
+import { recordAdminAuditLog } from "../admin/audit.ts";
 /**
  * P2 — 04 §4 R4 / D22 0 秒下架级联.
  *
@@ -111,6 +112,14 @@ export async function takeDownWork(
       nowIso,
     );
     const merge = await mergePendingTagsWithOverflowInTransaction(tx, cacheTags, now);
+    await recordAdminAuditLog(tx, {
+      actorUserId: params.actorId,
+      action: "work_takedown",
+      targetType: "work",
+      targetId: current.id,
+      metadata: { workSlug: current.slug, previousVisibility: current.visibility },
+      createdAt: nowIso,
+    });
     return {
       ok: true as const,
       workId: current.id,

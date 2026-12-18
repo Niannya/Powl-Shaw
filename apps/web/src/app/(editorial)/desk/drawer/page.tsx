@@ -22,29 +22,34 @@ export async function generateMetadata(): Promise<Metadata> {
 export default async function DeskDrawerPage() {
   const actor = await requireDeskActor("/desk/drawer");
   const handle = await getDatabase();
-  const [overview, drawer, sourceRows] = await Promise.all([
+  const [overview, drawer] = await Promise.all([
     loadDeskOverviewData(actor),
     loadPrivateDrawer(handle.client, actor.id),
-    handle.client.execute({
-      sql: `SELECT m.id, m.target_type,
-                   CASE WHEN rb.status <> 'taken_down' THEN rb.slug END AS book_slug,
-                   rc.chapter_index,
-                   rb.title AS book_title,
-                   w.slug AS work_slug,
-                   w.title AS work_title
-              FROM margin_bubbles m
-              LEFT JOIN reading_chapters rc
-                ON m.target_type = 'book_chapter' AND rc.id = m.target_id
-              LEFT JOIN reading_books rb ON rb.id = rc.book_id
-              LEFT JOIN work_chapters wc
-                ON m.target_type = 'work_chapter' AND wc.id = m.target_id
-              LEFT JOIN works w
-                ON (m.target_type = 'work' AND w.id = m.target_id)
-                OR (m.target_type = 'work_chapter' AND w.id = wc.work_id)
-             WHERE m.user_id = ?`,
-      args: [actor.id],
-    }),
   ]);
+  const bubbleIds = drawer.myBubbles.map((b) => b.bubbleRef);
+  const sourceRows =
+    bubbleIds.length > 0
+      ? await handle.client.execute({
+          sql: `SELECT m.id, m.target_type,
+                       CASE WHEN rb.status <> 'taken_down' AND rb.deleted_at IS NULL THEN rb.slug END AS book_slug,
+                       rc.chapter_index,
+                       CASE WHEN rb.status <> 'taken_down' AND rb.deleted_at IS NULL THEN rb.title END AS book_title,
+                       CASE WHEN w.visibility IN ('published', 'members_only') OR w.draft_owner_user_id = ? THEN w.slug END AS work_slug,
+                       CASE WHEN w.visibility IN ('published', 'members_only') OR w.draft_owner_user_id = ? THEN w.title END AS work_title
+                  FROM margin_bubbles m
+                  LEFT JOIN reading_chapters rc
+                    ON m.target_type = 'book_chapter' AND rc.id = m.target_id
+                  LEFT JOIN reading_books rb ON rb.id = rc.book_id
+                  LEFT JOIN work_chapters wc
+                    ON m.target_type = 'work_chapter' AND wc.id = m.target_id
+                  LEFT JOIN works w
+                    ON (m.target_type = 'work' AND w.id = m.target_id)
+                    OR (m.target_type = 'work_chapter' AND w.id = wc.work_id)
+                 WHERE m.user_id = ?
+                   AND m.id IN (${bubbleIds.map(() => "?").join(",")})`,
+          args: [actor.id, actor.id, actor.id, ...bubbleIds],
+        })
+      : { rows: [] };
 
   const bubbleSources: Record<string, PrivateDrawerSourceMeta> = {};
   for (const row of sourceRows.rows) {

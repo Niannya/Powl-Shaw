@@ -51,6 +51,11 @@ export const actionRateLimits = sqliteTable(
         "work_mark",
         "vote_cast",
         "report_submit",
+        "author_profile_update",
+        "avatar_upload",
+        "pen_name_write",
+        "rss_token_rotate",
+        "bookmark_write",
       ],
     }).notNull(),
     hitCount: integer("hit_count").notNull().default(0),
@@ -155,5 +160,24 @@ export const searchDocuments = sqliteTable(
     uniqueIndex("uniq_search_doc").on(t.docType, t.entityId),
     index("idx_search_vis").on(t.visibilityScope, t.docType),
     index("idx_search_related_work").on(t.relatedWorkId),
+  ],
+);
+
+/** Governance append-only audit log (`admin_audit_logs`, table #53) */
+export const adminAuditLogs = sqliteTable(
+  "admin_audit_logs",
+  {
+    id: text("id").primaryKey(),
+    actorUserId: text("actor_user_id").references(() => users.id, { onDelete: "set null" }),
+    action: text("action").notNull(),
+    targetType: text("target_type").notNull(),
+    targetId: text("target_id").notNull(),
+    metadataJson: text("metadata_json").notNull().default("{}"),
+    createdAt: text("created_at").notNull(),
+  },
+  (t) => [
+    index("idx_admin_audit_logs_created").on(t.createdAt),
+    index("idx_admin_audit_logs_actor").on(t.actorUserId, t.createdAt),
+    index("idx_admin_audit_logs_target").on(t.targetType, t.targetId, t.createdAt),
   ],
 );

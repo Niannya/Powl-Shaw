@@ -343,7 +343,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               href="/authors/me"
               className="ml-1 text-[var(--ink-primary)] underline underline-offset-[0.18em]"
             >
-              /authors/{actor.username}
+              /authors/{authors[0]?.profileSlug ?? actor.username}
             </Link>
             。 在创作台填写新笔名，也可以认领历史作品。资料维护可在
             <Link
@@ -492,7 +492,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               type={showPasswords ? "text" : "password"}
               autoComplete="new-password"
               minLength={8}
-              maxLength={256}
+              maxLength={200}
               required
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}

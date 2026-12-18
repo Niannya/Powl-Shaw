@@ -17,14 +17,15 @@ export async function GET(
 ): Promise<Response> {
   const handle = await getDatabase();
   const { actor } = await authenticateRequest(handle.client, request);
-  if (!actor) return privateJson({ error: "unauthorized" }, 401);
   const { slug } = await context.params;
   const essayRef = new URL(request.url).searchParams.get("essayRef");
   if (essayRef !== null) {
-    const essay = await loadExpandedReadingEssay(handle.client, actor.id, slug, essayRef);
-    if (!essay) return privateJson({ error: "not_found" }, 404);
+    const essay = await loadExpandedReadingEssay(handle.client, actor?.id ?? null, slug, essayRef);
+    if (!essay)
+      return privateJson({ error: actor ? "not_found" : "unauthorized" }, actor ? 404 : 401);
     return privateJson(essay);
   }
+  if (!actor) return privateJson({ error: "unauthorized" }, 401);
   const workspace = await loadMyBookEssayWorkspace(handle.client, actor.id, slug);
   if (!workspace.ok) return privateJson({ error: workspace.code }, workspace.status);
   return privateJson(workspace);

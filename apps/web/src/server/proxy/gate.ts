@@ -63,6 +63,8 @@ const FAIL_CLOSED_PREFIXES = [
   "/inbox",
   "/reading",
   "/works",
+  "/authors/me",
+  "/api/profile",
   "/api/desk",
   "/api/media",
   "/api/private",
@@ -157,14 +159,14 @@ export async function resolveProxyActor(
   if (!sessionToken) return null;
   const nowIso = new Date(nowSeconds * 1000).toISOString();
   const result = await client.execute({
-    sql: `SELECT s.id AS session_id, u.id AS user_id, u.username, u.role, u.status
+    sql: `SELECT s.id AS session_id, u.id AS user_id, u.username, u.role, u.status, u.is_active
             FROM sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = ? AND s.expires_at > ?`,
     args: [hashSessionToken(sessionToken), nowIso],
   });
   const row = result.rows[0];
   if (!row) return null;
-  if (row["status"] !== "active") return null;
+  if (row["status"] !== "active" || Number(row["is_active"]) !== 1) return null;
   return {
     id: String(row["user_id"]),
     username: String(row["username"]),
@@ -387,7 +389,11 @@ async function gateReading(
   }
 
   const chapterSegment = segments[2];
-  if (chapterSegment === undefined || chapterSegment === "essays") {
+  if (
+    chapterSegment === undefined ||
+    chapterSegment === "essays" ||
+    chapterSegment === "annotations"
+  ) {
     if (chapterSegment === "essays" && segments[3] === "new" && !actor) {
       return loginRedirect(pathname, search, false);
     }

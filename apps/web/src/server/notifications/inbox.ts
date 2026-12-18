@@ -6,7 +6,8 @@ import { notificationAccess } from "../askbox/policy";
  * internal author/user IDs never enter the DTOs; tokens are returned exactly once
  * and only their SHA-256 digest is persisted.
  */
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
+import { generateInboxRssToken } from "../auth/tokens.ts";
 
 import type { InboxPageViewDto, InboxSummaryDto, NotificationRow } from "@powlshaw/contracts";
 
@@ -139,14 +140,15 @@ export async function markInboxRead(
   }
 }
 
-/** Mint a 128-bit random bearer token and persist only its SHA-256 hex digest. */
+/** Mint a 256-bit random bearer token (or clear when `revoke: true`) and persist only its SHA-256 hex digest. */
 export async function setInboxRssToken(
   client: Reader,
   actorId: string,
   authorSlug?: string | null,
+  options?: { readonly revoke?: boolean },
 ): Promise<SetInboxRssTokenResult> {
-  const token = randomUUID().replaceAll("-", "");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
+  const token = options?.revoke ? "" : generateInboxRssToken();
+  const tokenHash = options?.revoke ? null : createHash("sha256").update(token).digest("hex");
   if (authorSlug === null || authorSlug === undefined) {
     await client.execute({
       sql: "UPDATE users SET inbox_rss_token_hash = ? WHERE id = ?",

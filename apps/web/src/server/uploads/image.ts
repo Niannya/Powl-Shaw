@@ -1,5 +1,5 @@
 import sharp from "sharp";
-import { UploadValidationError } from "./validation";
+import { isSvg, UploadValidationError } from "./validation";
 
 export const MAX_IMAGE_PIXELS = 40_000_000;
 export const BRIGHT_AVERAGE_LUMINANCE = 0.7;
@@ -61,11 +61,17 @@ export function measureBrightness(
 
 /** Re-encodes to WebP, stripping EXIF/GPS/XMP and honoring orientation. */
 export async function processImage(bytes: Uint8Array): Promise<ProcessedImage> {
+  if (isSvg(bytes)) {
+    throw new UploadValidationError("svg_forbidden", "SVG vector images are not allowed");
+  }
   let metadata;
   try {
     metadata = await sharp(bytes).metadata();
   } catch {
     throw new UploadValidationError("image_corrupt", "image could not be decoded");
+  }
+  if (metadata.format === "svg") {
+    throw new UploadValidationError("svg_forbidden", "SVG vector images are not allowed");
   }
   const width = metadata.width ?? 0;
   const height = metadata.height ?? 0;

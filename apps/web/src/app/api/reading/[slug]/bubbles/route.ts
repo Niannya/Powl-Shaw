@@ -15,6 +15,7 @@ import { privateJson } from "../../../../../server/http/private-response";
 import { createMarginBubble } from "../../../../../server/reading/bubbles";
 import { listMarginBubbles } from "../../../../../server/reading/bubble-queries";
 import { findReadingBookBySlug } from "../../../../../server/reading/permissions";
+import { schedulePendingTagDrain } from "../../../../../server/cache/drain";
 
 async function findChapterIdByIndex(
   client: Parameters<typeof findReadingBookBySlug>[0],
@@ -104,6 +105,7 @@ export async function POST(
   if (input.targetType !== "book_chapter") {
     const outcome = await createMarginBubble(handle.client, actor.id, input);
     if (!outcome.ok) return respondFailure(outcome);
+    schedulePendingTagDrain();
     return privateJson(
       { ok: true, bubbleRef: outcome.bubbleRef, isChapterNote: outcome.isChapterNote },
       200,
@@ -129,6 +131,7 @@ export async function POST(
     targetRef: chapterId,
   });
   if (!outcome.ok) return respondFailure(outcome);
+  schedulePendingTagDrain();
   return privateJson(
     { ok: true, bubbleRef: outcome.bubbleRef, isChapterNote: outcome.isChapterNote },
     200,

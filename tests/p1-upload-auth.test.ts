@@ -34,7 +34,7 @@ async function seed(client: DatabaseHandle["client"]): Promise<void> {
     args: [NOW],
   });
   await client.execute({
-    sql: "INSERT INTO works (id, slug, title, created_at) VALUES ('w1','w-1','Work',?)",
+    sql: "INSERT INTO works (id, slug, title, visibility, created_at) VALUES ('w1','w-1','Work','published',?)",
     args: [NOW],
   });
   await client.execute({

@@ -171,3 +171,32 @@ export const readingEssays = sqliteTable("reading_essays", {
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
 });
+
+/** V6+ co-reading cross-device bookmarks (`reading_bookmarks`, table #52) */
+export const readingBookmarks = sqliteTable(
+  "reading_bookmarks",
+  {
+    id: text("id").primaryKey(),
+    bookId: text("book_id")
+      .notNull()
+      .references(() => readingBooks.id, { onDelete: "cascade" }),
+    chapterId: text("chapter_id")
+      .notNull()
+      .references(() => readingChapters.id, { onDelete: "cascade" }),
+    chapterIndex: integer("chapter_index").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    paragraphIndex: integer("paragraph_index").notNull().default(0),
+    charOffset: integer("char_offset").notNull().default(0),
+    quoteSnippet: text("quote_snippet").notNull().default(""),
+    noteLabel: text("note_label").notNull().default(""),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("idx_reading_bookmarks_book_user").on(t.bookId, t.userId, t.createdAt),
+    index("idx_reading_bookmarks_chapter_user").on(t.chapterId, t.userId, t.paragraphIndex),
+    uniqueIndex("uniq_reading_bookmark_anchor").on(t.chapterId, t.userId, t.paragraphIndex),
+  ],
+);

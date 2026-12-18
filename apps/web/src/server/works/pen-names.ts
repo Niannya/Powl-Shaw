@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { cacheTag, isCacheTag, z, type CacheTag } from "@powlshaw/contracts";
+import {
+  cacheTag,
+  isCacheTag,
+  PEN_NAME_MAX_PER_ACCOUNT,
+  z,
+  type CacheTag,
+} from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db";
 import { withWriteTransaction } from "../auth/identity";
 import { hiddenIds } from "../auth/profile-shared";
@@ -127,6 +133,46 @@ async function createPen(tx: Executor, userId: string, name: string) {
 
 /** Migrate references by ID. Leave snapshot strings unchanged on old posts. */
 async function mergePens(tx: Executor, from: string, to: string) {
+  // Security (P0): before migrating `pen_name_claims.author_id` from `from` -> `to`, convert any
+  // approved legacy whole-pen claims referencing `from` into scoped work-level records so a later
+  // `rollback_legacy` can never strip ownership of `to`'s original works!
+  const legacyClaims = await tx.execute({
+    sql: `SELECT id, target_work_ids_json, proof_note FROM pen_name_claims
+           WHERE author_id = ? AND status = 'approved'`,
+    args: [from],
+  });
+  if (legacyClaims.rows.length > 0) {
+    const fromWorksRes = await tx.execute({
+      sql: "SELECT work_id FROM work_authors WHERE author_id = ?",
+      args: [from],
+    });
+    const fromWorkIds = fromWorksRes.rows.map((r) => String(r["work_id"]));
+    for (const lc of legacyClaims.rows) {
+      let existingIds: string[] = [];
+      try {
+        const parsed = JSON.parse(String(lc["target_work_ids_json"] ?? "[]"));
+        if (Array.isArray(parsed)) existingIds = parsed.map(String);
+      } catch {
+        existingIds = [];
+      }
+      const mergedIds = [...new Set([...existingIds, ...fromWorkIds])];
+      const nextNote = String(lc["proof_note"] ?? "").replace(
+        /^(\[claim-meta:[^\]]*\])?/u,
+        (prefix) => prefix.replace(/\bmode=legacy\b/u, "mode=work_first"),
+      );
+      await tx.execute({
+        sql: `UPDATE pen_name_claims
+                 SET target_work_ids_json = ?, proof_note = ?
+               WHERE id = ?`,
+        args: [
+          JSON.stringify(mergedIds.length > 0 ? mergedIds : ["__merged_pen__"]),
+          nextNote,
+          String(lc["id"]),
+        ],
+      });
+    }
+  }
+
   await tx.execute({
     sql: `DELETE FROM work_authors WHERE author_id=? AND work_id IN
  (SELECT work_id FROM work_authors WHERE author_id=? AND role='owner')`,
@@ -190,6 +236,12 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
     const target = "target" in op ? pens.find((p) => p.slug === op.target) : null;
     if ("target" in op && (!target || source?.id === target.id)) return fail("invalid_target", 400);
     if ("name" in op && pens.some((p) => p.name === op.name)) return fail("duplicate", 409);
+    if (
+      (op.action === "create" || op.action === "replaceNew") &&
+      pens.length >= PEN_NAME_MAX_PER_ACCOUNT
+    ) {
+      return fail("pen_limit_reached", 400);
+    }
     const affected = source
       ? (
           await tx.execute({

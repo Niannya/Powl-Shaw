@@ -4,7 +4,11 @@ import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import type { InboxNotificationItemDto, InboxPageViewDto } from "@powlshaw/contracts";
+import {
+  normalizeSafeNextPath,
+  type InboxNotificationItemDto,
+  type InboxPageViewDto,
+} from "@powlshaw/contracts";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
@@ -60,11 +64,7 @@ function mapApiError(
 }
 
 function sanitizeInternalHref(rawUrl: string): string {
-  const trimmed = rawUrl.trim();
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return trimmed;
-  }
-  return "/inbox";
+  return normalizeSafeNextPath(rawUrl.trim(), "/inbox");
 }
 
 function formatInboxTimestamp(iso: string): string {

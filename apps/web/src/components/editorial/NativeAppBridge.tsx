@@ -1,9 +1,10 @@
 "use client";
 
-import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MOBILE_APP_COPY } from "@/config/site-copy";
+import { AppUpdateDialog } from "@/components/editorial/AppUpdateDialog";
 import { useAppearanceState } from "@/lib/ui/appearance";
 import { useClientPathname, useClientRoute } from "@/lib/ui/client-pathname";
 import {
@@ -106,7 +107,7 @@ function NativeAppBridgeInner() {
   const toastTimerRef = useRef<number | null>(null);
   const navTimerRef = useRef<number | null>(null);
 
-  const showToast = (message: string) => {
+  const showToast = useCallback((message: string) => {
     setToastMessage(message);
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
@@ -115,7 +116,7 @@ function NativeAppBridgeInner() {
       setToastMessage(null);
       toastTimerRef.current = null;
     }, 2200);
-  };
+  }, []);
 
   useEffect(() => {
     paperRef.current = paper;
@@ -228,7 +229,7 @@ function NativeAppBridgeInner() {
       window.removeEventListener("offline", onOffline);
       removeNetworkListener();
     };
-  }, []);
+  }, [showToast]);
 
   // 4. Intercept external links in Capacitor + show immediate 1px progress bar for in-app navigation.
   useEffect(() => {
@@ -371,7 +372,7 @@ function NativeAppBridgeInner() {
       }
       removeBackListener();
     };
-  }, [router]);
+  }, [router, showToast]);
 
   // 6. Gentle pull-to-refresh on editorial list routes inside native app container.
   useEffect(() => {
@@ -588,6 +589,8 @@ function NativeAppBridgeInner() {
           </div>
         ) : null}
       </div>
+
+      <AppUpdateDialog paper={paper} effectiveTheme={effectiveTheme} onNotify={showToast} />
     </>
   );
 }

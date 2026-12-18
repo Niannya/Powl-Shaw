@@ -1,6 +1,6 @@
 /**
  * db-fk-check — rebuilds a throwaway database from migrations/*.sql and asserts
- * the P1 schema invariants (51 TABLE_NAMES, FTS5 virtual table, FK integrity).
+ * the P1 schema invariants (53 TABLE_NAMES, FTS5 virtual table, FK integrity).
  * Run with: node scripts/db-fk-check.mjs [--url <libsql-url>] [--keep] [--print-temp-dir]
  */
 import { createClient, type Client } from "@libsql/client";
@@ -15,6 +15,7 @@ import { migrate } from "../migrate.ts";
 
 export const EXPECTED_TABLES = [
   "action_rate_limits",
+  "admin_audit_logs",
   "askbox_items",
   "askbox_mutes",
   "auth_rate_limits",
@@ -40,6 +41,7 @@ export const EXPECTED_TABLES = [
   "notifications",
   "pen_name_claims",
   "reading_books",
+  "reading_bookmarks",
   "reading_chapters",
   "reading_enrollments",
   "reading_essays",

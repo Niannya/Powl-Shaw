@@ -33,6 +33,7 @@ export interface AdminWorkManagementPanelProps {
   readonly works: readonly AdminWorkRecord[];
   readonly workPage: AdminPageInfo;
   readonly assignableUsers: readonly AdminAssignableUser[];
+  readonly canAssignAuthors?: boolean;
   readonly pagingTop: ReactNode;
   readonly pagingBottom: ReactNode;
   readonly takedownNotice: string;
@@ -56,8 +57,10 @@ function mapAuthorApiError(code: string | undefined, status: number): string {
       return "该署名已关联账号，请先解除关联或直接改绑。";
     case "duplicate_credit":
       return "该笔名已经在这篇作品的署名列表中，无法重复绑定。";
+    case "self_assign_forbidden":
+      return "不可将未认领作品直接指派给自己，请通过认领申请由其他管理员复核。";
     case "forbidden":
-      return "无权修改该作品（盲审未揭名作品或草稿受隔离保护）。";
+      return "无权修改该作品（盲审未揭名作品、草稿或权限不足）。";
     case "not_found":
       return "未找到对应的作品、署名或目标账号。";
     case "invalid_input":
@@ -71,6 +74,7 @@ interface CreditControlRowProps {
   readonly work: AdminWorkRecord;
   readonly credit: AdminWorkCreditRecord;
   readonly assignableUsers: readonly AdminAssignableUser[];
+  readonly canAssignAuthors: boolean;
   readonly busy: boolean;
   readonly onStartBusy: () => void;
   readonly onEndBusy: () => void;
@@ -82,6 +86,7 @@ function CreditControlRow({
   work,
   credit,
   assignableUsers,
+  canAssignAuthors,
   busy,
   onStartBusy,
   onEndBusy,
@@ -162,22 +167,24 @@ function CreditControlRow({
         {credit.isRevealed ? (
           <div className="flex flex-wrap items-center gap-2">
             {credit.claimedByUserId ? (
-              <>
-                <PaperButton
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => setMode((m) => (m === "unbind" ? "idle" : "unbind"))}
-                >
-                  解除关联 / 回退认领
-                </PaperButton>
-                <PaperButton
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
-                >
-                  改绑账号
-                </PaperButton>
-              </>
+              canAssignAuthors ? (
+                <>
+                  <PaperButton
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setMode((m) => (m === "unbind" ? "idle" : "unbind"))}
+                  >
+                    解除关联 / 回退认领
+                  </PaperButton>
+                  <PaperButton
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
+                  >
+                    改绑账号
+                  </PaperButton>
+                </>
+              ) : null
             ) : (
               <>
                 <PaperButton
@@ -190,13 +197,15 @@ function CreditControlRow({
                 >
                   修改署名
                 </PaperButton>
-                <PaperButton
-                  variant="secondary"
-                  disabled={busy}
-                  onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
-                >
-                  绑定到账号
-                </PaperButton>
+                {canAssignAuthors ? (
+                  <PaperButton
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
+                  >
+                    绑定到账号
+                  </PaperButton>
+                ) : null}
               </>
             )}
           </div>
@@ -376,6 +385,7 @@ export function AdminWorkManagementPanel({
   works,
   workPage,
   assignableUsers,
+  canAssignAuthors = true,
   pagingTop,
   pagingBottom,
   takedownNotice,
@@ -572,6 +582,7 @@ export function AdminWorkManagementPanel({
                             work={work}
                             credit={credit}
                             assignableUsers={assignableUsers}
+                            canAssignAuthors={canAssignAuthors}
                             busy={busyKey === `credit:${credit.creditId}`}
                             onStartBusy={() => {
                               onFeedback(null);

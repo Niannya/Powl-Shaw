@@ -237,7 +237,7 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
   const perUserOld = await deleteBatched(
     input.client,
     "notifications",
-    "rowid IN (SELECT rowid FROM (SELECT rowid, row_number() OVER (PARTITION BY recipient_user_id ORDER BY created_at ASC) AS rn FROM notifications WHERE read_at IS NOT NULL) WHERE rn > 1000)",
+    "rowid IN (SELECT rowid FROM (SELECT rowid, row_number() OVER (PARTITION BY recipient_user_id ORDER BY created_at DESC, id DESC) AS rn FROM notifications WHERE read_at IS NOT NULL) WHERE rn > 1000)",
     [],
     batchSize,
   );

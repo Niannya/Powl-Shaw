@@ -753,7 +753,7 @@ export async function loadAdminConsoleData(
               (workPage.page - 1) * ADMIN_PAGE_SIZE,
             ],
           }),
-      !moderation
+      !(moderation && members)
         ? { rows: [] }
         : client.execute({
             sql: `SELECT id, username, profile_nickname FROM users
@@ -761,11 +761,12 @@ export async function loadAdminConsoleData(
                    ORDER BY username ASC, id ASC`,
             args: [],
           }),
-      !moderation
+      !(moderation && members)
         ? { rows: [] }
         : client.execute({
             sql: `SELECT claimed_by_user_id, slug, display_name FROM authors
                    WHERE claimed_by_user_id IS NOT NULL
+                     AND link_visibility = 'public_grouped'
                    ORDER BY created_at ASC, id ASC`,
             args: [],
           }),
@@ -790,16 +791,18 @@ export async function loadAdminConsoleData(
     for (const row of creditsRes.rows) {
       const workId = str(row, "work_id");
       const list = creditsByWork.get(workId) ?? [];
+      const revealed = num(row, "is_revealed") === 1;
+      // D48/D54: never leak real pen name, author slug, or claimed username on unrevealed blind works.
       list.push({
         creditId: str(row, "credit_id"),
-        authorId: str(row, "author_id"),
-        authorSlug: str(row, "author_slug"),
-        displayName: str(row, "display_name"),
+        authorId: revealed ? str(row, "author_id") : "",
+        authorSlug: revealed ? str(row, "author_slug") : "",
+        displayName: revealed ? str(row, "display_name") : "盲审未揭名",
         role: str(row, "role") === "coauthor" ? "coauthor" : "owner",
-        isRevealed: num(row, "is_revealed") === 1,
-        claimedByUserId: nullableStr(row, "claimed_by_user_id"),
-        claimedUsername: nullableStr(row, "claimed_username"),
-        isClaimable: num(row, "is_claimable") === 1,
+        isRevealed: revealed,
+        claimedByUserId: revealed ? nullableStr(row, "claimed_by_user_id") : null,
+        claimedUsername: revealed ? nullableStr(row, "claimed_username") : null,
+        isClaimable: revealed && num(row, "is_claimable") === 1,
       });
       creditsByWork.set(workId, list);
     }

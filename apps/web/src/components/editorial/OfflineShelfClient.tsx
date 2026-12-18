@@ -171,7 +171,7 @@ export function OfflineShelfClient() {
           </header>
 
           <div
-            className="ps-prose mx-auto max-w-[var(--measure-book)] leading-[1.92] text-[var(--ink-primary)]"
+            className="ps-prose ps-reading-chapter-prose mx-auto max-w-[var(--measure-book)] text-[var(--ink-primary)]"
             dangerouslySetInnerHTML={{ __html: activeEntry.contentHtml }}
           />
         </article>

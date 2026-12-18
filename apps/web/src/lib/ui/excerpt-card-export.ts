@@ -172,7 +172,11 @@ function drawHorizontalCard(
     0,
   );
 
-  const trimmedNote = input.includeNote && input.noteText ? input.noteText.trim() : "";
+  const rawNote = input.includeNote && input.noteText ? input.noteText.trim() : "";
+  const trimmedNote =
+    input.sourceKind === "reading_book" && rawNote.length > 280
+      ? `${rawNote.slice(0, 279).trimEnd()}…`
+      : rawNote;
   const noteFontSize = 15;
   const noteLineHeight = 27;
   let noteLines: string[] = [];
@@ -392,11 +396,26 @@ function drawVerticalCard(
   const padTop = 44;
   const padBottom = 56;
   const padRight = 44;
-  const metaColWidth = 92;
   const padLeft = 36;
 
-  const cardW = Math.max(460, padLeft + metaColWidth + 28 + layout.width + padRight);
+  // Measure left vertical colophon first so long titles/authors expand `metaColWidth` cleanly
+  // without colliding into the vertical quote columns.
   const cardH = Math.max(440, padTop + layout.height + padBottom);
+  const colophonParts = [
+    `《${input.sourceTitle}》`,
+    input.sourceAuthor.trim(),
+    input.includeChapter && input.chapterTitle?.trim() ? input.chapterTitle.trim() : "",
+  ].filter(Boolean);
+  const colophonText = colophonParts.join(" · ");
+  const colophonLayout = layoutVerticalCjkText(colophonText, {
+    fontSize: 13,
+    charStep: 16,
+    columnStep: 22,
+    maxCharsPerColumn: Math.max(12, Math.floor((cardH - 130) / 16)),
+  });
+  const metaColWidth = Math.max(92, colophonLayout.width + 12);
+
+  const cardW = Math.max(460, padLeft + metaColWidth + 28 + layout.width + padRight);
   const logicalWidth = cardW + outerPad * 2;
   const logicalHeight = cardH + outerPad * 2;
 
@@ -452,19 +471,7 @@ function drawVerticalCard(
     ctx.restore();
   }
 
-  // Left vertical colophon column: title, author, chapter
-  const colophonParts = [
-    `《${input.sourceTitle}》`,
-    input.sourceAuthor.trim(),
-    input.includeChapter && input.chapterTitle?.trim() ? input.chapterTitle.trim() : "",
-  ].filter(Boolean);
-  const colophonText = colophonParts.join(" · ");
-  const colophonLayout = layoutVerticalCjkText(colophonText, {
-    fontSize: 13,
-    charStep: 16,
-    columnStep: 22,
-    maxCharsPerColumn: Math.max(12, Math.floor((cardH - 130) / 16)),
-  });
+  // Left vertical colophon column: title, author, chapter (layout measured above)
   const colophonX = cardX + padLeft;
   const colophonY = cardY + cardH - padBottom - colophonLayout.height;
 

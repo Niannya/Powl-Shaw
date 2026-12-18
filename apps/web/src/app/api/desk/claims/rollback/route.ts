@@ -7,12 +7,22 @@ import { cancelOwnPenNameClaim, rollbackClaimedWork } from "../../../../../serve
 import { privateJson } from "../../../../../server/http/private-response";
 import { PendingTagsCapacityError } from "../../../../../server/cache/pending-tags";
 import { schedulePendingTagDrain } from "../../../../../server/cache/drain";
+import { scheduleSearchReindex } from "../../../../../server/events/reveal-drain";
+import { enforceNamedAction } from "../../../../../server/auth/rate-limit";
 import { revalidateWorkTags } from "../../../../../server/works/write-cache";
 
 export async function POST(request: Request): Promise<Response> {
   const handle = await getDatabase();
   const { actor } = await authenticateRequest(handle.client, request);
   if (!actor) return privateJson({ error: "unauthorized" }, 401);
+  const limited = await enforceNamedAction(handle.client, "pen_name_write", actor.id);
+  if (!limited.allowed) {
+    return privateJson(
+      { error: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds },
+      429,
+      { "retry-after": String(limited.retryAfterSeconds) },
+    );
+  }
 
   let raw: unknown;
   try {
@@ -64,6 +74,7 @@ export async function POST(request: Request): Promise<Response> {
 
     await revalidateWorkTags(result.cacheTags);
     schedulePendingTagDrain();
+    scheduleSearchReindex(handle.client);
     return privateJson(
       {
         ok: true,

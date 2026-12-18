@@ -255,10 +255,12 @@ export async function dumpDatabase(
 export const SOVEREIGN_FORMAT = "powlshaw-sovereign-archive";
 export const SOVEREIGN_FORMAT_VERSION = 1;
 
-/** Sessions never enter the cultural archive. */
+/** Sessions, internal governance grants/audits, and personal bookmarks never enter the cultural archive. */
 export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
   "sessions",
   "user_grants",
+  "admin_audit_logs",
+  "reading_bookmarks",
 ]);
 
 /** Identity and ballot columns stripped from the sovereignty archive (`01 §4 R8`). */

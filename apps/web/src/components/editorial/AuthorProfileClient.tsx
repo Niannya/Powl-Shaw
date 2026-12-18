@@ -375,21 +375,28 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                 >
                   {rev.eventTitle}
                 </Link>
-                <span aria-hidden="true" className="text-[var(--ink-muted)]">
-                  ·
-                </span>
-                {rev.workSlug ? (
-                  <Link
-                    href={`/works/${encodeURIComponent(rev.workSlug)}`}
-                    className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)] no-underline hover:underline"
-                  >
-                    《{rev.workTitle}》
-                  </Link>
-                ) : (
-                  <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
-                    《{rev.workTitle}》
-                  </span>
-                )}
+                {rev.workSlug && rev.workTitle ? (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--ink-muted)]">
+                      ·
+                    </span>
+                    <Link
+                      href={`/works/${encodeURIComponent(rev.workSlug)}`}
+                      className="ps-tap-44 [@media(pointer:coarse)]:inline-flex [@media(pointer:coarse)]:items-center font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)] no-underline hover:underline"
+                    >
+                      《{rev.workTitle}》
+                    </Link>
+                  </>
+                ) : rev.workTitle ? (
+                  <>
+                    <span aria-hidden="true" className="text-[var(--ink-muted)]">
+                      ·
+                    </span>
+                    <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
+                      《{rev.workTitle}》
+                    </span>
+                  </>
+                ) : null}
               </div>
               <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                 {rev.publishedYear}

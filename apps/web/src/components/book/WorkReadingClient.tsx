@@ -129,6 +129,9 @@ export function WorkReadingClient({
       readonly count: number;
     }[]
   >([]);
+  const [workReboundMap, setWorkReboundMap] = useState<ReadonlyMap<string, number>>(
+    () => new Map(),
+  );
   const proseRef = useRef<HTMLDivElement | null>(null);
   const [excerptShareSeed, setExcerptShareSeed] = useState<ExcerptShareSeed | null>(null);
 
@@ -234,11 +237,11 @@ export function WorkReadingClient({
       ...(isLoggedIn
         ? {
             notesTrigger: {
-              label: `${catalog.pages.reading.notesDrawerTrigger} (${workBubbles.length})`,
-              compactLabel: catalog.pages.reading.notesDrawerTrigger,
+              label: `${p5.quoteDrawerTabLabel} (${workBubbles.filter((b) => !b.isChapterNote).length})`,
+              compactLabel: p5.quoteDrawerTabLabel,
               onClick: () => {
                 setFocusedBubbleParagraph(null);
-                setWorkComposeMode("chapter_note");
+                setWorkComposeMode("quote");
                 setWorkNotesOpen(true);
               },
             },
@@ -247,14 +250,13 @@ export function WorkReadingClient({
       ...(offlineSaveSlot ? { offlineSave: offlineSaveSlot } : {}),
     };
   }, [
-    catalog.pages.reading.notesDrawerTrigger,
     chapterSlugParam,
     isLoggedIn,
     offlineSaveSlot,
     readerBar.bubblesToggle,
     view.backlinks.volume?.href,
     view.work.slug,
-    workBubbles.length,
+    workBubbles,
     workBubblesEnabled,
   ]);
   useRegisterBookShellOverrides(bookShellOverrides);
@@ -282,6 +284,11 @@ export function WorkReadingClient({
     const frameId = window.requestAnimationFrame(() => {
       if (cancelled) return;
       const rebound = rebindChapterBubbles(proseEl, workBubbles);
+      const nextMap = new Map<string, number>();
+      for (const entry of rebound.anchored) {
+        nextMap.set(entry.bubble.bubbleRef, entry.paragraphIndex);
+      }
+      setWorkReboundMap(nextMap);
       const activeBubbleRef =
         focusedBubbleParagraph !== null
           ? (rebound.byParagraph.get(focusedBubbleParagraph)?.[0]?.bubble.bubbleRef ?? null)
@@ -852,6 +859,9 @@ export function WorkReadingClient({
         <SelectionFloatBar
           proseRef={proseRef}
           enabled={true}
+          suppressed={
+            workNotesOpen || excerptShareSeed !== null || tocOpen || pendingNotesAnchor !== null
+          }
           showBubbleActions={isLoggedIn && workBubblesEnabled}
           savingQuickPrivate={savingQuickPrivate}
           onDropBubble={
@@ -912,6 +922,7 @@ export function WorkReadingClient({
           targetType={workBubbleTargetType}
           targetRef={workBubbleTargetRef}
           bubbles={workBubbles}
+          reboundParagraphByBubbleRef={workReboundMap}
           coReaderOptions={workCoReaderOptions}
           ownAuthors={effectiveViewerState?.ownAuthors ?? []}
           canWrite={Boolean(effectiveViewerState)}

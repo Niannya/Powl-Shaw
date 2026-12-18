@@ -175,7 +175,7 @@ async function seed(): Promise<void> {
 
   const books: Array<[string, string, string, string]> = [
     ["b-open", "b-open", "active", "enrolled_only"],
-    ["b-concluded", "b-concluded", "active", "concluded_members_readonly"],
+    ["b-concluded", "b-concluded", "concluded", "concluded_members_readonly"],
     ["b-down", "b-down", "taken_down", "enrolled_only"],
   ];
   for (const [id, slug, status, accessMode] of books) {

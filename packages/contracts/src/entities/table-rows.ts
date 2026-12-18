@@ -42,6 +42,7 @@ import type {
   ReadingChapterRow,
   ReadingEnrollmentRow,
   ReadingEssayRow,
+  ReadingBookmarkRow,
 } from "./reading.ts";
 import type {
   SalonPostRow,
@@ -61,6 +62,7 @@ import type {
   SearchDocumentFtsRow,
   MediaAssetRow,
   ActionRateLimitRow,
+  AdminAuditLogRow,
 } from "./platform.ts";
 import type { TableName } from "./table-names.ts";
 
@@ -102,6 +104,7 @@ export interface TableRows {
   reading_chapters: ReadingChapterRow;
   reading_enrollments: ReadingEnrollmentRow;
   reading_essays: ReadingEssayRow;
+  reading_bookmarks: ReadingBookmarkRow;
   salon_posts: SalonPostRow;
   salon_replies: SalonReplyRow;
   lore_universes: LoreUniverseRow;
@@ -117,6 +120,7 @@ export interface TableRows {
   search_documents_fts: SearchDocumentFtsRow;
   media_assets: MediaAssetRow;
   action_rate_limits: ActionRateLimitRow;
+  admin_audit_logs: AdminAuditLogRow;
 }
 
 export type TableRow<Name extends TableName> = TableRows[Name];

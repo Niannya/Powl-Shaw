@@ -1178,11 +1178,12 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value as EditableStatus)}
                 >
-                  {selectedBook?.status === "taken_down" && editingSlug && (
-                    <option value="taken_down">
-                      {P5_UI_COPY.adminReading.takedownStatusBadge}
-                    </option>
-                  )}
+                  {editingSlug &&
+                    books.find((b) => b.slug === editingSlug)?.status === "taken_down" && (
+                      <option value="taken_down">
+                        {P5_UI_COPY.adminReading.takedownStatusBadge}
+                      </option>
+                    )}
                   <option value="recruiting">{catalog.pages.reading.statusRecruiting}</option>
                   <option value="active">{catalog.pages.reading.statusActive}</option>
                   <option value="concluded">{catalog.pages.reading.statusConcluded}</option>

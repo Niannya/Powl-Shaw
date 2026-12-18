@@ -1906,6 +1906,13 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
   }
 }
 
+/* Explicit user-toggled immersive hide works across all viewports & pointer types (zero CLS) */
+[data-shell="book"][data-header-pinned-hidden="true"] .ps-book-sticky-shell {
+  transform: translateY(-100%);
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* CSS Custom Highlight API for Review Citations (`06 §4 R1`, `modern-web-guidance` `highlight-text-ranges`, zero DOM mutation) */
 ::highlight(ps-citation) {
   background-color: var(--hl-bg);
@@ -1923,7 +1930,7 @@ html[data-bindery-dock-open="true"] .ps-back-to-top {
 /* Global Singleton Desktop Work Link Hover Preview (`06 §3.1`, `D75`, `modern-web-guidance` `hovercard`) */
 .ps-hover-preview {
   position: fixed;
-  z-index: 260;
+  z-index: var(--z-hover-preview, 135);
   width: min(340px, calc(100vw - 24px));
   border: 1px solid var(--border-control);
   border-top: 2px solid var(--accent-vermilion);
@@ -2096,13 +2103,16 @@ dialog.ps-paper-drawer[data-mobile-bottom="true"] {
   }
 }
 
-/* P5 Mobile & Desktop Safe-Area Floating Selection Bar (`07 §4 R3`, zero horizontal overflow) */
+/* P5 Mobile & Desktop Safe-Area Floating Selection Bar (native `popover="manual"` top-layer, zero horizontal overflow) */
 .ps-selection-float-bar {
   position: fixed;
+  inset: auto;
   left: 50%;
-  bottom: max(0.85rem, env(safe-area-inset-bottom));
+  bottom: max(0.85rem, calc(var(--app-bottom-nav-h, 0px) + 0.85rem), var(--safe-area-bottom));
+  margin: 0;
+  padding: 0.5rem 0.75rem;
   transform: translateX(-50%);
-  z-index: 140;
+  z-index: var(--z-selection-bar, 140);
   max-width: calc(100vw - 1.5rem);
   border: 1px solid var(--border-control);
   border-top: 2px solid var(--accent-vermilion);
@@ -2111,8 +2121,28 @@ dialog.ps-paper-drawer[data-mobile-bottom="true"] {
   box-shadow: var(--shadow-popover);
 }
 
+.ps-selection-float-bar[popover]:not(:is(:popover-open, .\:popover-open)) {
+  display: none;
+}
+
+.ps-selection-float-bar[popover]:is(:popover-open, .\:popover-open) {
+  display: flex;
+}
+
 html[data-bindery-dock-open="true"] .ps-selection-float-bar {
-  bottom: calc(5.5rem + env(safe-area-inset-bottom, 0px));
+  bottom: calc(5.5rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom));
+}
+
+.ps-reading-chapter-prose,
+.ps-work-body {
+  line-height: var(--reading-leading-mobile, 1.78);
+}
+
+@media (min-width: 640px) {
+  .ps-reading-chapter-prose,
+  .ps-work-body {
+    line-height: var(--reading-leading, 1.92);
+  }
 }
 
 /* Reduced Motion Zero-Animation Reset (unlayered bottom cascade with matched specificity — zero `!important`) */

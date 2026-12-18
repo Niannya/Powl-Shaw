@@ -43,6 +43,7 @@ export default async function NewReadingEssayPage(props: { params: Promise<{ slu
       totalChapters={workspace.totalChapters}
       ownAuthors={ownAuthors}
       existingEssay={workspace.myEssays[0] ?? null}
+      existingEssays={workspace.myEssays}
       myHighlights={workspace.myHighlights}
     />
   );

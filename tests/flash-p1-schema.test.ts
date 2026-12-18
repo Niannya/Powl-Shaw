@@ -42,6 +42,8 @@ describe("T-1.1 schema + migrations", () => {
       "0007_remove_review_classification.sql",
       "0008_askbox.sql",
       "0009_nested_replies.sql",
+      "0010_reading_bookmarks.sql",
+      "0011_admin_audit_logs.sql",
     ]);
   });
 
@@ -78,6 +80,8 @@ describe("T-1.1 schema + migrations", () => {
         "0007_remove_review_classification.sql",
         "0008_askbox.sql",
         "0009_nested_replies.sql",
+        "0010_reading_bookmarks.sql",
+        "0011_admin_audit_logs.sql",
       ]);
       const preserved = await legacy.client.execute(
         "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",
@@ -106,13 +110,13 @@ describe("T-1.1 schema + migrations", () => {
     expect(Number(result.rows[0]?.["foreign_keys"])).toBe(1);
   });
 
-  it("creates exactly the 51 TABLE_NAMES (50 physical + 1 FTS5 virtual)", async () => {
+  it("creates exactly the 53 TABLE_NAMES (52 physical + 1 FTS5 virtual)", async () => {
     const result = await handle.client.execute(
       "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'search_documents_fts_%' AND name NOT LIKE '__powlshaw_%' ORDER BY name",
     );
     const tables = result.rows.map((row) => String(row["name"]));
     expect(tables).toEqual([...TABLE_NAMES].sort());
-    expect(tables).toHaveLength(51);
+    expect(tables).toHaveLength(53);
     expect(tables).toContain("search_documents_fts");
   });
 

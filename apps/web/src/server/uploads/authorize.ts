@@ -1,5 +1,5 @@
 import { manuscriptAccess } from "../works/manuscript-access.ts";
-import { isAdminEngagedWithWork } from "../events/conflicts.ts";
+import { isAdminEngagedWithEvent, isAdminEngagedWithWork } from "../events/conflicts.ts";
 import { hasGrant } from "../auth/management.ts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { SessionActor } from "../auth/session";
@@ -39,19 +39,25 @@ export async function authorizeUploadTarget(
       const visibility = await workVisibility(client, targetEntityId);
       if (visibility === null) return { ok: false, reason: "target_not_found" };
       const author = await isWorkAuthor(client, targetEntityId, actor.id);
-      if (
-        !author &&
-        visibility === "submitted_sealed" &&
-        (await isAdminEngagedWithWork(client, targetEntityId, actor.id))
-      )
+      if (author) return { ok: true };
+      // Private drafts belong strictly to their author (even admins may not upload into them).
+      if (visibility === "draft") return { ok: false, reason: "forbidden" };
+      // Conflict-of-interest check covers both `submitted_sealed` and unrevealed blind-review works (`D48`/`D54`).
+      if (await isAdminEngagedWithWork(client, targetEntityId, actor.id)) {
         return { ok: false, reason: "forbidden" };
-      if (
-        admin ||
-        (!author && (await manuscriptAccess(client, targetEntityId, actor.id)) === "editor")
-      ) {
+      }
+      if ((await manuscriptAccess(client, targetEntityId, actor.id)) === "editor") {
         return { ok: true };
       }
-      return author ? { ok: true } : { ok: false, reason: "forbidden" };
+      if (admin) {
+        // Admins may manage non-draft, non-conflicted works except unrevealed blind works.
+        const unrevealed = await client.execute({
+          sql: "SELECT 1 FROM work_authors WHERE work_id = ? AND is_revealed <> 1 LIMIT 1",
+          args: [targetEntityId],
+        });
+        if (unrevealed.rows.length === 0) return { ok: true };
+      }
+      return { ok: false, reason: "forbidden" };
     }
     case "reading_book": {
       const result = await client.execute({
@@ -76,6 +82,9 @@ export async function authorizeUploadTarget(
         args: [targetEntityId],
       });
       if (event.rows.length === 0) return { ok: false, reason: "target_not_found" };
+      if (await isAdminEngagedWithEvent(client, targetEntityId, actor.id)) {
+        return { ok: false, reason: "forbidden" };
+      }
       // 06 §4 R2 — only the editorial workbench (curator/admin) imports workbooks.
       if (await hasGrant(client, actor.id, "events")) {
         return { ok: true };

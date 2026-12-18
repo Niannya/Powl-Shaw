@@ -416,9 +416,11 @@ export async function upsertReview(
         return reviewWriteFailure("author_not_claimed", 403);
       }
       judgeId = await loadBoundJudgeId(tx, event.id, actorId);
+      // Security: bind ONLY `author_id` without setting `judge_persona_alias` so ordinary members
+      // cannot self-escalate into curator-appointed event-judge privileges (askbox team access, cron alerts).
       await tx.execute({
-        sql: "UPDATE event_judges SET author_id = ?, judge_persona_alias = ? WHERE id = ?",
-        args: [s(authorRow["id"]), input.judgeDisplayName, judgeId],
+        sql: "UPDATE event_judges SET author_id = ? WHERE id = ?",
+        args: [s(authorRow["id"]), judgeId],
       });
     }
 

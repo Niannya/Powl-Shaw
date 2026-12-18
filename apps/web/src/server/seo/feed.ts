@@ -275,7 +275,68 @@ export async function loadAuthorFeed(
     args: [slug],
   });
   const authorRow = authorResult.rows[0] as Record<string, unknown> | undefined;
-  if (!authorRow) return null;
+  if (!authorRow) {
+    // D80: fall back to active account-level `public_profile_slug` (respecting hidden pens & hidden works).
+    const accountRes = await client.execute({
+      sql: `SELECT id, public_profile_slug, profile_nickname,
+                   profile_hidden_author_ids_json, profile_hidden_work_ids_json
+              FROM users
+             WHERE public_profile_slug = ? AND status = 'active' AND is_active = 1
+             LIMIT 1`,
+      args: [slug],
+    });
+    const acc = accountRes.rows[0] as Record<string, unknown> | undefined;
+    if (!acc) return null;
+    const ownerId = readString(acc, "id");
+    const nickname = readString(acc, "profile_nickname") || slug;
+    const parseHiddenSet = (raw: unknown): Set<string> | null => {
+      if (raw === null || raw === undefined || String(raw).trim() === "") return new Set<string>();
+      try {
+        const arr = JSON.parse(String(raw));
+        return Array.isArray(arr) && arr.every((x) => typeof x === "string") ? new Set(arr) : null;
+      } catch {
+        return null;
+      }
+    };
+    const hiddenPens = parseHiddenSet(acc["profile_hidden_author_ids_json"]);
+    const hiddenWorks = parseHiddenSet(acc["profile_hidden_work_ids_json"]);
+    const penRows = await client.execute({
+      sql: "SELECT id FROM authors WHERE claimed_by_user_id = ?",
+      args: [ownerId],
+    });
+    const visiblePenIds = penRows.rows
+      .map((r) => readString(r as Record<string, unknown>, "id"))
+      .filter((id) => id.length > 0 && hiddenPens !== null && !hiddenPens.has(id));
+    let works: WorkRow[] = [];
+    if (visiblePenIds.length > 0 && hiddenWorks !== null) {
+      const ph = visiblePenIds.map(() => "?").join(", ");
+      const worksRes = await client.execute({
+        sql: `SELECT DISTINCT w.*
+                FROM works w
+                JOIN work_authors wa ON wa.work_id = w.id
+               WHERE wa.author_id IN (${ph})
+                 AND wa.is_revealed = 1
+                 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+                 AND w.visibility = 'published'
+               ORDER BY (w.initial_published_at IS NULL) ASC,
+                        w.initial_published_at DESC,
+                        w.slug ASC
+               LIMIT ?`,
+        args: [...visiblePenIds, FEED_ITEM_LIMIT],
+      });
+      works = worksRes.rows
+        .map((row) => toWorkRow(row as Record<string, unknown>))
+        .filter((w) => !hiddenWorks.has(w.id));
+    }
+    return renderRssFeed({
+      title: `${nickname} · 破晓`,
+      description: `${nickname} 在破晓 PowlShaw 的公开作品`,
+      siteUrl,
+      channelLink: `/authors/${slug}`,
+      selfPath: `/authors/${slug}/feed.xml`,
+      items: await itemsForWorks(client, works),
+    });
+  }
   const authorId = readString(authorRow, "id");
   const displayName = readString(authorRow, "display_name");
   const penLinks = await loadPenProfileSlugs(client, [slug]);

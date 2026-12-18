@@ -318,19 +318,44 @@ export async function removeOfflineReadingEntry(key: string): Promise<void> {
   notifyOfflineChanged();
 }
 
-export async function clearOfflineReadingEntries(scope: "recent" | "all"): Promise<void> {
+export async function clearOfflineReadingEntries(
+  scope: "recent" | "reading" | "all",
+): Promise<void> {
   const db = await openOfflineDb();
   let removedKeys: string[] = [];
   let remaining: OfflineReadingEntry[] = [];
+  const shouldRemove = (item: OfflineReadingMeta): boolean => {
+    if (scope === "all") return true;
+    if (scope === "reading") return item.kind === "reading";
+    return !item.pinned;
+  };
   if (db) {
     try {
       const all = await idbGetAll(db);
-      const targets = scope === "all" ? all : all.filter((item) => !item.pinned);
+      const targets = all.filter(shouldRemove);
       removedKeys = targets.map((item) => item.key);
       await idbDeleteKeys(db, removedKeys);
-      remaining = scope === "all" ? [] : all.filter((item) => item.pinned);
+      remaining = all.filter((item) => !shouldRemove(item));
     } finally {
       db.close();
+    }
+  } else {
+    const raw = await readNativeDataUtf8(NATIVE_INDEX_PATH);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as { items?: OfflineReadingMeta[] };
+        const items = Array.isArray(parsed.items) ? parsed.items : [];
+        removedKeys = items.filter(shouldRemove).map((item) => item.key);
+        const keptMeta = items.filter((item) => !shouldRemove(item));
+        const loaded: OfflineReadingEntry[] = [];
+        for (const meta of keptMeta) {
+          const entry = await readOfflineReadingEntry(meta.key);
+          if (entry) loaded.push(entry);
+        }
+        remaining = loaded;
+      } catch {
+        // Ignore malformed native index
+      }
     }
   }
   await syncNativeMirror(remaining, undefined, removedKeys);

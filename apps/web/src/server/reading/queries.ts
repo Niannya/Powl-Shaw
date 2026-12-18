@@ -104,6 +104,7 @@ const READING_BOOK_LIST_SELECT = `SELECT b.*,
   (SELECT COUNT(*) FROM reading_enrollments e WHERE e.book_id = b.id) AS enrolled_member_count,
   (SELECT COUNT(*) FROM margin_bubbles m
     WHERE m.target_type = 'book_chapter' AND m.visibility = 'co_reading_shared'
+      AND m.note_text <> '[批注已撤回]'
       AND m.target_id IN (SELECT id FROM reading_chapters WHERE book_id = b.id)) AS shared_bubbles_count,
   (SELECT COUNT(*) FROM reading_essays e
     WHERE e.book_id = b.id AND e.visibility = 'public') AS essays_count`;
@@ -182,6 +183,7 @@ export async function loadReadingBookOverview(
         `SELECT COUNT(*) AS total FROM margin_bubbles
           WHERE target_type = 'book_chapter'
             AND visibility = 'co_reading_shared'
+            AND note_text <> '[批注已撤回]'
             AND target_id IN (SELECT id FROM reading_chapters WHERE book_id = ?)`,
         [book.id],
       ),
@@ -397,6 +399,7 @@ export async function loadReadingToc(
               ON b.target_type = 'book_chapter'
              AND b.target_id = c.id
              AND b.visibility = 'co_reading_shared'
+             AND b.note_text <> '[批注已撤回]'
            WHERE c.book_id = ?
            GROUP BY c.id
            ORDER BY c.chapter_index ASC`,

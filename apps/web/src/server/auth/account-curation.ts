@@ -1,10 +1,12 @@
+import { cacheTag, PEN_NAME_MAX_PER_ACCOUNT } from "@powlshaw/contracts";
 import { hiddenIds, invalidatePublicProfiles } from "./profile-shared";
+import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { withWriteTransaction } from "./identity";
 import { loadAccountWorkRows } from "./author-profile";
 
-export const SHOWCASE_PEN_MAX = 24;
-export const SHOWCASE_WORK_MAX = 60;
+export const SHOWCASE_PEN_MAX = PEN_NAME_MAX_PER_ACCOUNT;
+export const SHOWCASE_WORK_MAX = 200;
 const WORK_ID_MAX_LENGTH = 64;
 const SLUG_MAX_LENGTH = 128;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/u;
@@ -275,7 +277,7 @@ export async function updateOwnerShowcase(
   input: ShowcaseInput,
 ): Promise<ShowcaseWriteResult> {
   const parsed = parseShowcaseInput(input);
-  if (parsed === null) return { ok: false, code: "not_found", status: 404 };
+  if (parsed === null) return { ok: false, code: "invalid_selection", status: 400 };
   const { expectedVersion, penSlugs, workSlugs } = parsed;
 
   const result = await withWriteTransaction(client, async (tx) => {
@@ -328,6 +330,11 @@ export async function updateOwnerShowcase(
       return { ok: false, code: "version_conflict", status: 409 } as const;
     }
     const version = versionOf(updatedRow);
+    await mergePendingTagsInTransaction(tx, [
+      cacheTag.publicProfiles(),
+      cacheTag.user(userId),
+      cacheTag.salon("folios"),
+    ]);
 
     return {
       ok: true,

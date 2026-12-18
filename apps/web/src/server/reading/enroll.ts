@@ -211,9 +211,13 @@ export async function syncReadingProgress(
                  ? "MAX(1, incoming.chapter)"
                  : "MAX(enr.last_chapter_index, incoming.chapter)"
              },
-                 last_scroll_paragraph = CASE WHEN incoming.chapter > enr.last_chapter_index
+                 last_scroll_paragraph = ${
+                   input.replaceCompleted === true
+                     ? "CASE WHEN MAX(1, incoming.chapter) <> enr.last_chapter_index THEN 0 ELSE enr.last_scroll_paragraph END"
+                     : `CASE WHEN incoming.chapter > enr.last_chapter_index
                    OR (incoming.chapter = enr.last_chapter_index AND incoming.recorded_at >= enr.updated_at)
-                   THEN incoming.paragraph ELSE enr.last_scroll_paragraph END,
+                   THEN incoming.paragraph ELSE enr.last_scroll_paragraph END`
+                 },
                  completed_chapters_json = (
                    SELECT json_group_array(chapter) FROM (
                      ${

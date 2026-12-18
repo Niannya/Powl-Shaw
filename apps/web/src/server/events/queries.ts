@@ -398,7 +398,7 @@ export async function getEventVolumeView(
                    et.slug AS track_slug, et.name AS track_name,
                    et.track_variant AS track_variant,
                    ROW_NUMBER() OVER (
-                     PARTITION BY COALESCE(src.round_code, ''), w.id, et.slug
+                     PARTITION BY COALESCE(NULLIF(trim(src.round_code), ''), src.id), w.id, et.slug
                      ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
                    ) AS dedup_rank
               FROM event_submissions es

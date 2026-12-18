@@ -105,7 +105,9 @@ export async function planBylines(
   }
   if (!slugs.size && !names.length && payload.visibility === "draft") return unchanged;
   if (
-    names.some((name) => !name || name.length > 24) ||
+    names.some(
+      (name) => !name || Array.from(name).length > 24 || /[\u0000-\u001f\u007f]/u.test(name),
+    ) ||
     names.length + payload.authorSlugs.length > 12
   ) {
     return worksWriteFailure("invalid_input", 400);

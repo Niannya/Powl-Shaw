@@ -978,7 +978,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                           <PaperButton
                             variant="secondary"
                             busy={isResetting}
-                            disabled={user.status === "deactivated"}
+                            disabled={
+                              user.status === "deactivated" || (user.role === "admin" && !isSelf)
+                            }
                             onClick={() => void handleIssueResetCode(user)}
                           >
                             <Icon name="key-round" size={14} className="mr-1.5" />
@@ -999,6 +1001,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             works={filteredWorks}
             workPage={workPage}
             assignableUsers={initialData.assignableUsers}
+            canAssignAuthors={initialData.members}
             pagingTop={<PageLinks tab="takedown" info={workPage} />}
             pagingBottom={<PageLinks tab="takedown" info={workPage} />}
             takedownNotice={catalog.desk.admin.workTakedownConfirmNotice}

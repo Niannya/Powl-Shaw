@@ -22,7 +22,7 @@ function escapeAttr(value) {
   return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
 }
 
-function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
+function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
   const isOffline = mode === "offline";
   const title = isOffline ? "破晓 · 离线中心与连接诊断" : "破晓 · PowlShaw";
 
@@ -80,129 +80,138 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
         --brand-ink: #f09f95;
         --ok-ink: #82c2b5;
       }
-      /* Dedicated Reading-Surface Paper Palettes (5 Day + 5 Night, independent per mode) */
+      /* Dedicated Reading-Surface Paper Palettes (Option A · 5 Day + 5 Night, independent per mode) */
       :root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"],
       :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
-        --bg-sheet: #f7f1e3;
-        --bg-whisper: #efe6d3;
-        --ink-primary: #241f18;
+        --bg-sheet: #faf5ea;
+        --bg-whisper: #f2ebdc;
+        --ink-primary: #221e17;
         --ink-secondary: #52493d;
-        --ink-muted: #675d4f;
-        --border-hair: rgba(36, 31, 24, 0.14);
-        --border-control: #786e60;
+        --ink-muted: #6a6052;
+        --border-hair: rgba(34, 30, 23, 0.14);
+        --border-control: #7a7061;
       }
       :root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"],
       :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
-        --bg-sheet: #ebf2ec;
-        --bg-whisper: #dfe9e1;
-        --ink-primary: #19241e;
-        --ink-secondary: #425248;
-        --ink-muted: #56675d;
-        --border-hair: rgba(25, 36, 30, 0.14);
-        --border-control: #67786e;
+        --bg-sheet: #eff6f1;
+        --bg-whisper: #e4efe7;
+        --ink-primary: #19231d;
+        --ink-secondary: #44534a;
+        --ink-muted: #5b6c62;
+        --border-hair: rgba(25, 35, 29, 0.14);
+        --border-control: #6e7f75;
       }
       :root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"],
       :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
-        --bg-sheet: #eceeed;
-        --bg-whisper: #e1e4e3;
+        --bg-sheet: #f1f2f3;
+        --bg-whisper: #e7e9eb;
         --ink-primary: #1c1e1e;
-        --ink-secondary: #4b4f4f;
-        --ink-muted: #5e6363;
+        --ink-secondary: #4c5050;
+        --ink-muted: #636767;
         --border-hair: rgba(28, 30, 30, 0.14);
-        --border-control: #6f7474;
+        --border-control: #747979;
       }
       :root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"],
       :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
-        --bg-sheet: #efe5d3;
-        --bg-whisper: #e4d7c1;
-        --ink-primary: #2a2117;
-        --ink-secondary: #524435;
-        --ink-muted: #645544;
-        --border-hair: rgba(42, 33, 23, 0.15);
-        --border-control: #736453;
+        --bg-sheet: #f5eee0;
+        --bg-whisper: #ece2cf;
+        --ink-primary: #272017;
+        --ink-secondary: #524536;
+        --ink-muted: #665847;
+        --border-hair: rgba(39, 32, 23, 0.14);
+        --border-control: #766756;
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) [data-reading-surface="true"] {
           --bg-sheet: #1c1a18;
           --bg-whisper: #22201d;
-          --ink-primary: #ebe6dd;
-          --ink-secondary: #bcb5a9;
-          --ink-muted: #989084;
+          --ink-primary: #e4dfd6;
+          --ink-secondary: #b8b1a5;
+          --ink-muted: #978f83;
           --border-hair: rgba(235, 230, 221, 0.14);
           --border-control: #7e786e;
         }
         :root:not([data-theme="light"])[data-reading-paper-night="warm"] [data-reading-surface="true"] {
-          --bg-sheet: #231e18;
-          --bg-whisper: #2c261f;
-          --ink-primary: #e8dfd1;
-          --ink-secondary: #bdb1a0;
-          --ink-muted: #9e9281;
-          --border-hair: rgba(232, 223, 209, 0.15);
-          --border-control: #887c6c;
+          --bg-sheet: #221e19;
+          --bg-whisper: #29241e;
+          --ink-primary: #e4dbce;
+          --ink-secondary: #baaea0;
+          --ink-muted: #9d9180;
+          --border-hair: rgba(228, 219, 206, 0.15);
+          --border-control: #877b6b;
         }
         :root:not([data-theme="light"])[data-reading-paper-night="sage"] [data-reading-surface="true"] {
-          --bg-sheet: #16201b;
-          --bg-whisper: #1e2a24;
-          --ink-primary: #dde8e0;
-          --ink-secondary: #aebeb3;
-          --ink-muted: #8ea195;
-          --border-hair: rgba(221, 232, 224, 0.15);
-          --border-control: #798c80;
+          --bg-sheet: #1a211e;
+          --bg-whisper: #212a26;
+          --ink-primary: #dce5df;
+          --ink-secondary: #aebcb3;
+          --ink-muted: #90a095;
+          --border-hair: rgba(220, 229, 223, 0.15);
+          --border-control: #798a7f;
         }
         :root:not([data-theme="light"])[data-reading-paper-night="indigo"] [data-reading-surface="true"] {
-          --bg-sheet: #161c24;
-          --bg-whisper: #1e2630;
-          --ink-primary: #dfe6ee;
-          --ink-secondary: #b0bcc9;
-          --ink-muted: #909faf;
-          --border-hair: rgba(223, 230, 238, 0.15);
-          --border-control: #7d8c9c;
+          --bg-sheet: #1d2024;
+          --bg-whisper: #24282e;
+          --ink-primary: #dce2e8;
+          --ink-secondary: #b0b9c3;
+          --ink-muted: #929da9;
+          --border-hair: rgba(220, 226, 232, 0.15);
+          --border-control: #7d8996;
         }
         :root:not([data-theme="light"])[data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
-          --bg-sheet: #0b0b0a;
-          --bg-whisper: #151513;
-          --ink-primary: #d8d4cc;
-          --ink-secondary: #aca79e;
-          --ink-muted: #8b867d;
-          --border-hair: rgba(216, 212, 204, 0.16);
-          --border-control: #757168;
+          --bg-sheet: #151514;
+          --bg-whisper: #1d1d1b;
+          --ink-primary: #d6d2ca;
+          --ink-secondary: #aaa59c;
+          --ink-muted: #8e8980;
+          --border-hair: rgba(214, 210, 202, 0.16);
+          --border-control: #77736a;
         }
       }
+      :root[data-theme="dark"] [data-reading-surface="true"] {
+        --bg-sheet: #1c1a18;
+        --bg-whisper: #22201d;
+        --ink-primary: #e4dfd6;
+        --ink-secondary: #b8b1a5;
+        --ink-muted: #978f83;
+        --border-hair: rgba(235, 230, 221, 0.14);
+        --border-control: #7e786e;
+      }
       :root[data-theme="dark"][data-reading-paper-night="warm"] [data-reading-surface="true"] {
-        --bg-sheet: #231e18;
-        --bg-whisper: #2c261f;
-        --ink-primary: #e8dfd1;
-        --ink-secondary: #bdb1a0;
-        --ink-muted: #9e9281;
-        --border-hair: rgba(232, 223, 209, 0.15);
-        --border-control: #887c6c;
+        --bg-sheet: #221e19;
+        --bg-whisper: #29241e;
+        --ink-primary: #e4dbce;
+        --ink-secondary: #baaea0;
+        --ink-muted: #9d9180;
+        --border-hair: rgba(228, 219, 206, 0.15);
+        --border-control: #877b6b;
       }
       :root[data-theme="dark"][data-reading-paper-night="sage"] [data-reading-surface="true"] {
-        --bg-sheet: #16201b;
-        --bg-whisper: #1e2a24;
-        --ink-primary: #dde8e0;
-        --ink-secondary: #aebeb3;
-        --ink-muted: #8ea195;
-        --border-hair: rgba(221, 232, 224, 0.15);
-        --border-control: #798c80;
+        --bg-sheet: #1a211e;
+        --bg-whisper: #212a26;
+        --ink-primary: #dce5df;
+        --ink-secondary: #aebcb3;
+        --ink-muted: #90a095;
+        --border-hair: rgba(220, 229, 223, 0.15);
+        --border-control: #798a7f;
       }
       :root[data-theme="dark"][data-reading-paper-night="indigo"] [data-reading-surface="true"] {
-        --bg-sheet: #161c24;
-        --bg-whisper: #1e2630;
-        --ink-primary: #dfe6ee;
-        --ink-secondary: #b0bcc9;
-        --ink-muted: #909faf;
-        --border-hair: rgba(223, 230, 238, 0.15);
-        --border-control: #7d8c9c;
+        --bg-sheet: #1d2024;
+        --bg-whisper: #24282e;
+        --ink-primary: #dce2e8;
+        --ink-secondary: #b0b9c3;
+        --ink-muted: #929da9;
+        --border-hair: rgba(220, 226, 232, 0.15);
+        --border-control: #7d8996;
       }
       :root[data-theme="dark"][data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
-        --bg-sheet: #0b0b0a;
-        --bg-whisper: #151513;
-        --ink-primary: #d8d4cc;
-        --ink-secondary: #aca79e;
-        --ink-muted: #8b867d;
-        --border-hair: rgba(216, 212, 204, 0.16);
-        --border-control: #757168;
+        --bg-sheet: #151514;
+        --bg-whisper: #1d1d1b;
+        --ink-primary: #d6d2ca;
+        --ink-secondary: #aaa59c;
+        --ink-muted: #8e8980;
+        --border-hair: rgba(214, 210, 202, 0.16);
+        --border-control: #77736a;
       }
       .paper-strip {
         display: grid;
@@ -503,6 +512,11 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
             <button id="reset-url-btn" type="button" class="btn">恢复默认地址</button>
           </div>
         </div>
+
+        <div class="field-group ui-font" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.65rem;">
+          <span style="font-size:12px;color:var(--ink-muted);">客户端壳版本 v${escapeAttr(appVersion)}</span>
+          <a id="github-releases-link" href="https://github.com/Tzimtzum414/PowlShaw/releases" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:40px;">前往 GitHub 检查更新 →</a>
+        </div>
       </section>
 
       <section id="panel-library" class="hidden">
@@ -542,17 +556,17 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
         var STORAGE_READING_NIGHT_KEY = "ps-reading-paper-night";
         var DAY_PAPERS = [
           { key: "default", label: "素白", hex: "#FFFFFF" },
-          { key: "warm", label: "暖宣", hex: "#F7F1E3" },
-          { key: "sage", label: "竹青", hex: "#EBF2EC" },
-          { key: "mist", label: "雾灰", hex: "#ECEEED" },
-          { key: "sepia", label: "茶笺", hex: "#EFE5D3" }
+          { key: "warm", label: "暖宣", hex: "#FAF5EA" },
+          { key: "sage", label: "竹露", hex: "#EFF6F1" },
+          { key: "mist", label: "云笺", hex: "#F1F2F3" },
+          { key: "sepia", label: "茶笺", hex: "#F5EEE0" }
         ];
         var NIGHT_PAPERS = [
           { key: "default", label: "玄墨", hex: "#1C1A18" },
-          { key: "warm", label: "暖炭", hex: "#231E18" },
-          { key: "sage", label: "松烟", hex: "#16201B" },
-          { key: "indigo", label: "靛夜", hex: "#161C24" },
-          { key: "obsidian", label: "极夜", hex: "#0B0B0A" }
+          { key: "warm", label: "暖炭", hex: "#221E19" },
+          { key: "sage", label: "松烟", hex: "#1A211E" },
+          { key: "indigo", label: "暮砚", hex: "#1D2024" },
+          { key: "obsidian", label: "静夜", hex: "#151514" }
         ];
         var DEFAULT_URL = document.body.getAttribute("data-default-server") || "${DEFAULT_SERVER_URL}";
         var MODE = document.body.getAttribute("data-mode") || "offline";
@@ -684,6 +698,19 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
             if (valid) return valid;
           } catch (e) {}
           return DEFAULT_URL;
+        }
+
+        var githubLink = document.getElementById("github-releases-link");
+        if (githubLink) {
+          githubLink.addEventListener("click", function (ev) {
+            var browserPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
+            if (browserPlugin && typeof browserPlugin.open === "function") {
+              ev.preventDefault();
+              browserPlugin.open({ url: githubLink.href }).catch(function () {
+                window.open(githubLink.href, "_blank", "noopener,noreferrer");
+              });
+            }
+          });
         }
 
         if (serverInput) serverInput.value = getActiveServerUrl();
@@ -914,6 +941,8 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg }) {
 
 async function main() {
   const serverUrl = resolveServerUrl();
+  const pkg = JSON.parse(await readFile(resolve(mobileRoot, "package.json"), "utf8"));
+  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.2";
   const brandMarkSvg = (await readFile(brandSvgPath, "utf8"))
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();
@@ -922,17 +951,17 @@ async function main() {
   await Promise.all([
     writeFile(
       resolve(distDir, "index.html"),
-      buildHtmlDocument({ mode: "boot", serverUrl, brandMarkSvg }),
+      buildHtmlDocument({ mode: "boot", serverUrl, brandMarkSvg, appVersion }),
       "utf8",
     ),
     writeFile(
       resolve(distDir, "offline.html"),
-      buildHtmlDocument({ mode: "offline", serverUrl, brandMarkSvg }),
+      buildHtmlDocument({ mode: "offline", serverUrl, brandMarkSvg, appVersion }),
       "utf8",
     ),
   ]);
 
-  console.log(`[mobile:shell] Built boot + offline center for ${serverUrl}`);
+  console.log(`[mobile:shell] Built boot + offline center v${appVersion} for ${serverUrl}`);
 }
 
 main().catch((error) => {

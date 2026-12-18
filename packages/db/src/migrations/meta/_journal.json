@@ -71,6 +71,20 @@
       "when": 1797225000000,
       "tag": "0009_nested_replies",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1797612000000,
+      "tag": "0010_reading_bookmarks",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1797620000000,
+      "tag": "0011_admin_audit_logs",
+      "breakpoints": true
     }
   ]
 }

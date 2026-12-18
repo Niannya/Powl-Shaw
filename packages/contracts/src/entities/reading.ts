@@ -94,3 +94,17 @@ export interface ReadingEssayRow {
   created_at: string;
   updated_at: string;
 }
+
+export interface ReadingBookmarkRow {
+  id: string;
+  book_id: string;
+  chapter_id: string;
+  chapter_index: number;
+  user_id: string;
+  paragraph_index: number;
+  char_offset: number;
+  quote_snippet: string;
+  note_label: string;
+  created_at: string;
+  updated_at: string;
+}

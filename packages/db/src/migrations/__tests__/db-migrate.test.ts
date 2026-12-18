@@ -30,7 +30,7 @@ afterAll(async () => {
 /**
  * Regression (P2-12): the repo exposed no migration command outside the
  * build-time auto-migrate path. This CLI must apply every SQL file once and
- * leave the 51-table + FTS5 schema behind on an empty database.
+ * leave the 53-table + FTS5 schema behind on an empty database.
  */
 describe("db-migrate CLI", () => {
   it("applies all migrations to an empty database and is idempotent", async () => {
@@ -49,6 +49,8 @@ describe("db-migrate CLI", () => {
       "0007_remove_review_classification.sql",
       "0008_askbox.sql",
       "0009_nested_replies.sql",
+      "0010_reading_bookmarks.sql",
+      "0011_admin_audit_logs.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -65,11 +67,11 @@ describe("db-migrate CLI", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
       );
       const names = tables.rows.map((row) => String(row["name"]));
-      // 51 business/platform/FTS tables + the app ledger; FTS shadow tables excluded.
+      // 53 business/platform/FTS tables + the app ledger; FTS shadow tables excluded.
       const businessTables = names.filter(
         (name) => name !== "__powlshaw_migrations" && !name.startsWith("search_documents_fts_"),
       );
-      expect(businessTables.length).toBe(51);
+      expect(businessTables.length).toBe(53);
       expect(
         (await client.execute("PRAGMA table_info(reviews)")).rows.map((row) => row.name),
       ).not.toContain("is_long_review");
@@ -120,6 +122,8 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0007_remove_review_classification.sql",
       "0008_askbox.sql",
       "0009_nested_replies.sql",
+      "0010_reading_bookmarks.sql",
+      "0011_admin_audit_logs.sql",
     ]);
     expect(
       (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],

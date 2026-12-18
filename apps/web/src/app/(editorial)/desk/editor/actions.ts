@@ -7,6 +7,7 @@ import { getDatabase } from "@/server/db";
 import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
 import { scopeWorkskinCss } from "@/lib/server/workskin-sandbox";
 import { importDocxToHtml } from "@/lib/server/docx-importer";
+import { assertZipSafe, inspectZip } from "@/server/uploads/validation";
 
 export interface PreviewWorkskinResult {
   readonly ok: true;
@@ -61,6 +62,7 @@ export async function importDocxAction(
 
   try {
     const buffer = Buffer.from(await file.arrayBuffer());
+    assertZipSafe(inspectZip(new Uint8Array(buffer.buffer, buffer.byteOffset, buffer.byteLength)));
     const result = await importDocxToHtml(buffer);
     return {
       ok: true,

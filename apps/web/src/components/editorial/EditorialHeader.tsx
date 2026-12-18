@@ -32,8 +32,9 @@ import {
   V6_PAPERS,
 } from "@/lib/ui/appearance";
 import { useAuthCookie } from "@/lib/ui/auth-cookie";
+import { clearOfflineReadingEntries } from "@/lib/ui/offline-cache";
 import { useClientPathname } from "@/lib/ui/client-pathname";
-import { OPEN_MOBILE_DRAWER_EVENT } from "@/lib/ui/native-bridge";
+import { CHECK_APP_UPDATE_EVENT, OPEN_MOBILE_DRAWER_EVENT } from "@/lib/ui/native-bridge";
 import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
 
 export interface EditorialHeaderProps {
@@ -124,6 +125,7 @@ export function EditorialHeader({
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
+      await clearOfflineReadingEntries("reading").catch(() => {});
       window.dispatchEvent(new Event("ps-auth-change"));
       accountPopoverRef.current?.hidePopover?.();
       setDrawerOpen(false);
@@ -792,6 +794,27 @@ export function EditorialHeader({
               <Icon name="bookmark" size={12} />
               <span>{MOBILE_APP_COPY.offlineShelfTitle}</span>
             </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawerOpen(false);
+                window.dispatchEvent(new Event(CHECK_APP_UPDATE_EVENT));
+              }}
+              className="inline-flex min-h-[44px] w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 text-left text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+            >
+              <Icon name="download" size={12} />
+              <span>{MOBILE_APP_COPY.updateCheckAction}</span>
+            </button>
+            <a
+              href={MOBILE_APP_COPY.githubReleasesUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => setDrawerOpen(false)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
+            >
+              <Icon name="arrow-up-right" size={12} />
+              <span>{MOBILE_APP_COPY.updateOpenGithubAction}</span>
+            </a>
             <Link
               href="/"
               onClick={() => setDrawerOpen(false)}

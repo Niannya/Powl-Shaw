@@ -69,9 +69,9 @@ describe("db:fk-check teardown", () => {
 
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
-      expect(result.stdout).toContain("db:fk-check — applied 10 migration file(s)");
+      expect(result.stdout).toContain("db:fk-check — applied 12 migration file(s)");
       expect(result.stdout).toContain(
-        "db:fk-check — 51 tables, FTS5 ok, 0 FK violation(s), integrity ok",
+        "db:fk-check — 53 tables, FTS5 ok, 0 FK violation(s), integrity ok",
       );
       expect(result.stdout + result.stderr).not.toContain("could not remove temp dir");
 
@@ -89,8 +89,8 @@ describe("db:fk-check teardown", () => {
       expect(result.status).toBe(0);
       expect(result.stderr).toBe("");
       expect(result.stdout).toBe(
-        "db:fk-check — applied 10 migration file(s)\n" +
-          "db:fk-check — 51 tables, FTS5 ok, 0 FK violation(s), integrity ok\n",
+        "db:fk-check — applied 12 migration file(s)\n" +
+          "db:fk-check — 53 tables, FTS5 ok, 0 FK violation(s), integrity ok\n",
       );
     },
     SCRIPT_TIMEOUT_MS,
@@ -138,7 +138,7 @@ describe("db:fk-check teardown", () => {
 
       expect(result.status).not.toBe(0);
       expect(result.stderr).toContain("PRAGMA foreign_key_check returned 1 row(s)");
-      expect(result.stdout).not.toContain("51 tables");
+      expect(result.stdout).not.toContain("53 tables");
     },
     SCRIPT_TIMEOUT_MS,
   );

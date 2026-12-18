@@ -144,10 +144,10 @@ describe("V6 siteSettingSchemas (01 §5.1, D73)", () => {
 });
 
 describe("TABLE_NAMES & D73 dormant partition (00 §6, 01 §4 R3)", () => {
-  it("preserves all 51 table objects and partitions 43 active + 8 D73 dormant tables cleanly", () => {
-    expect(TABLE_NAMES).toHaveLength(51);
+  it("preserves all 53 table objects and partitions 45 active + 8 D73 dormant tables cleanly", () => {
+    expect(TABLE_NAMES).toHaveLength(53);
     expect(DORMANT_TABLE_NAMES).toHaveLength(8);
-    expect(ACTIVE_TABLE_NAMES).toHaveLength(43);
+    expect(ACTIVE_TABLE_NAMES).toHaveLength(45);
     expect([...DORMANT_TABLE_NAMES].sort()).toEqual([
       "event_match_groups",
       "event_match_votes",
@@ -164,7 +164,7 @@ describe("TABLE_NAMES & D73 dormant partition (00 §6, 01 §4 R3)", () => {
     for (const table of ACTIVE_TABLE_NAMES) {
       expect(isDormantTableName(table)).toBe(false);
     }
-    expect(new Set([...ACTIVE_TABLE_NAMES, ...DORMANT_TABLE_NAMES]).size).toBe(51);
+    expect(new Set([...ACTIVE_TABLE_NAMES, ...DORMANT_TABLE_NAMES]).size).toBe(53);
   });
 });
 

@@ -24,6 +24,7 @@ interface CapacitorAppPlugin {
   ) => MaybePromise<CapacitorPluginListenerHandle>;
   exitApp?: () => Promise<void>;
   minimizeApp?: () => Promise<void>;
+  getInfo?: () => Promise<{ version?: string; build?: string }>;
 }
 
 interface CapacitorNetworkPlugin {
@@ -108,6 +109,21 @@ declare global {
 export type NativePlatform = "ios" | "android" | "web";
 
 export const OPEN_MOBILE_DRAWER_EVENT = "ps-open-mobile-drawer";
+export const CHECK_APP_UPDATE_EVENT = "ps-check-app-update";
+
+export async function getNativeAppVersion(): Promise<string | null> {
+  if (!isCapacitorNative()) return null;
+  try {
+    const info = await Promise.resolve(getCapacitor()?.Plugins?.App?.getInfo?.());
+    if (info && typeof info.version === "string" && /^\d+\.\d+\.\d+/.test(info.version)) {
+      return info.version;
+    }
+  } catch {
+    // Fallback to User-Agent parsing below
+  }
+  const match = /PowlShawApp\/(\d+\.\d+\.\d+)/i.exec(navigator.userAgent);
+  return match?.[1] ?? null;
+}
 
 export function getCapacitor(): CapacitorGlobal | null {
   if (typeof window === "undefined") return null;

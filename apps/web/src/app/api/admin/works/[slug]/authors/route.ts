@@ -23,6 +23,7 @@ import {
 } from "../../../../../../server/works/admin-works";
 import { PendingTagsCapacityError } from "../../../../../../server/cache/pending-tags";
 import { schedulePendingTagDrain } from "../../../../../../server/cache/drain";
+import { scheduleSearchReindex } from "../../../../../../server/events/reveal-drain";
 import { revalidateWorkTags } from "../../../../../../server/works/write-cache";
 
 function respond(
@@ -119,6 +120,7 @@ export async function POST(
 
   await revalidateWorkTags(outcome.cacheTags);
   schedulePendingTagDrain();
+  scheduleSearchReindex(handle.client);
   return respond(
     {
       ok: true,

@@ -176,7 +176,7 @@ export async function loadMyBookEssayWorkspace(
  */
 export async function loadExpandedReadingEssay(
   client: Reader,
-  actorId: string,
+  actorId: string | null,
   bookSlug: string,
   essayRef: string,
 ): Promise<{
@@ -196,9 +196,12 @@ export async function loadExpandedReadingEssay(
             JOIN reading_books b ON b.id = e.book_id AND b.status <> 'taken_down'
             JOIN authors a ON a.id = e.author_id
            WHERE b.slug = ? AND e.id = ?
-             AND (e.visibility IN ('public', 'members_only') OR a.claimed_by_user_id = ?)
+             AND (
+               e.visibility = 'public'
+               OR (? IS NOT NULL AND (e.visibility = 'members_only' OR a.claimed_by_user_id = ?))
+             )
            LIMIT 1`,
-    args: [bookSlug, essayRef, actorId],
+    args: [bookSlug, essayRef, actorId, actorId],
   });
   const row = result.rows[0];
   if (!row) return null;

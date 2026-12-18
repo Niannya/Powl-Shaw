@@ -17,6 +17,8 @@ import {
   type CacheTag,
 } from "@powlshaw/contracts";
 import { withWriteTransaction } from "./identity";
+import { isAuthorPathReserved } from "./profile-shared";
+import { recordAdminAuditLog } from "../admin/audit.ts";
 import { mergePendingTagsInTransaction, type PendingTagsSnapshot } from "../cache/pending-tags.ts";
 import { enforceNamedAction } from "./rate-limit";
 
@@ -345,11 +347,7 @@ function slugBaseFromPenName(name: string): string {
 async function ensureUniqueAuthorSlug(executor: Executor, base: string): Promise<string> {
   for (let attempt = 0; attempt < 50; attempt += 1) {
     const candidate = attempt === 0 ? base : `${base}-${attempt + 1}`;
-    const existing = await executor.execute({
-      sql: "SELECT 1 FROM authors WHERE slug = ? LIMIT 1",
-      args: [candidate],
-    });
-    if (existing.rows.length === 0) return candidate;
+    if (!(await isAuthorPathReserved(executor, candidate))) return candidate;
   }
   return `pen-${randomUUID()}`;
 }
@@ -661,7 +659,9 @@ export async function approvePenNameClaim(
     let targetAuthorDisplayName = claim.authorDisplayName;
     const workSlugs: string[] = [];
     const eventSlugs = new Set<string>();
+    const eventIds = new Set<string>();
     const touchedSourceAuthorIds = new Set<string>();
+    const mergedExistingWorkIds = new Set<string>();
 
     if (claimMode === "legacy") {
       const intake = await tx.execute({
@@ -671,10 +671,11 @@ export async function approvePenNameClaim(
       if (intake.rows.length) return failure("invalid_target", 400);
       // Explicit `authorSlug` claims keep their original meaning: the whole
       // historical pen name changes owner, so every work under it follows.
+      // Defense-in-depth: also require `is_claimable = 1` and clear any residual `inbox_rss_token_hash`.
       const claimed = await tx.execute({
         sql: `UPDATE authors
-                 SET claimed_by_user_id = ?, link_visibility = ?
-               WHERE id = ? AND claimed_by_user_id IS NULL`,
+                 SET claimed_by_user_id = ?, link_visibility = ?, inbox_rss_token_hash = NULL
+               WHERE id = ? AND claimed_by_user_id IS NULL AND is_claimable = 1`,
         args: [claim.userId, claim.requestedLinkVisibility, claim.authorId],
       });
       if (claimed.rowsAffected !== 1) return failure("author_already_claimed", 409);
@@ -776,6 +777,8 @@ export async function approvePenNameClaim(
           if (targetAlreadyCredited) {
             // Merging into a pen that already holds a credit on this work must
             // remove only the selected duplicate, never another coauthor.
+            // Record it so a later per-work rollback cannot strip the claimant's original credit.
+            mergedExistingWorkIds.add(workId);
             await tx.execute({
               sql: "DELETE FROM work_authors WHERE id = ?",
               args: [chosen.creditId],
@@ -814,23 +817,47 @@ export async function approvePenNameClaim(
 
     if (claim.targetWorkIds.length > 0) {
       const eventRows = await tx.execute({
-        sql: `SELECT DISTINCT e.slug AS slug
+        sql: `SELECT DISTINCT e.id AS id, e.slug AS slug
                 FROM event_submissions es
                 JOIN events e ON e.id = es.event_id
                WHERE es.work_id IN (${placeholders(claim.targetWorkIds.length)})`,
         args: claim.targetWorkIds,
       });
       for (const row of eventRows.rows) {
+        const eid = readString(row as RowRecord, "id");
         const slug = readString(row as RowRecord, "slug");
+        if (eid.length > 0) eventIds.add(eid);
         if (slug.length > 0) eventSlugs.add(slug);
       }
     }
 
+    const rollbackableWorkIds =
+      mergedExistingWorkIds.size > 0
+        ? claim.targetWorkIds.filter((wid) => !mergedExistingWorkIds.has(wid))
+        : claim.targetWorkIds;
     await tx.execute({
       sql: `UPDATE pen_name_claims
-               SET status = 'approved', reviewed_by_id = ?, reviewed_at = ?
+               SET status = 'approved', reviewed_by_id = ?, reviewed_at = ?, target_work_ids_json = ?
              WHERE id = ?`,
-      args: [input.reviewerId, input.now.toISOString(), claim.claimId],
+      args: [
+        input.reviewerId,
+        input.now.toISOString(),
+        JSON.stringify(rollbackableWorkIds),
+        claim.claimId,
+      ],
+    });
+    await recordAdminAuditLog(tx, {
+      actorUserId: input.reviewerId,
+      action: "claim_approve",
+      targetType: "pen_name_claim",
+      targetId: claim.claimId,
+      metadata: {
+        claimantUserId: claim.userId,
+        authorSlug: targetAuthorSlug,
+        claimMode,
+        workCount: claim.targetWorkIds.length,
+      },
+      createdAt: input.now.toISOString(),
     });
     await insertClaimNotification(tx, {
       recipientUserId: claim.userId,
@@ -908,10 +935,8 @@ export async function approvePenNameClaim(
       if (slug.length > 0) cacheTags.add(cacheTag.author(slug));
     }
     for (const slug of workSlugs) cacheTags.add(cacheTag.work(slug));
-    for (const slug of eventSlugs) {
-      cacheTags.add(cacheTag.event(slug));
-      cacheTags.add(cacheTag.reviews(slug));
-    }
+    for (const slug of eventSlugs) cacheTags.add(cacheTag.event(slug));
+    for (const eid of eventIds) cacheTags.add(cacheTag.reviews(eid));
 
     const merge = await mergePendingTagsInTransaction(tx, [...cacheTags], input.now);
     return {
@@ -941,6 +966,14 @@ export async function rejectPenNameClaim(
                SET status = 'rejected', reviewed_by_id = ?, reviewed_at = ?
              WHERE id = ? AND status = 'pending'`,
       args: [input.reviewerId, input.now.toISOString(), claim.claimId],
+    });
+    await recordAdminAuditLog(tx, {
+      actorUserId: input.reviewerId,
+      action: "claim_reject",
+      targetType: "pen_name_claim",
+      targetId: claim.claimId,
+      metadata: { claimantUserId: claim.userId, authorSlug: claim.authorSlug },
+      createdAt: input.now.toISOString(),
     });
     const proofMeta = parseClaimProofMeta(claim.proofNote);
     await insertClaimNotification(tx, {
@@ -1041,16 +1074,26 @@ export async function rollbackClaimedWork(
       if (slug.length > 0) cacheTags.add(cacheTag.author(slug));
     }
 
-    // Legacy whole-pen claim rollback (`workId === null` & `targetWorkIds.length === 0`)
+    // Legacy whole-pen claim rollback (`workId === null` on a legacy claim)
+    const rollbackMode =
+      parseClaimMode(claim.proofNote) ??
+      (claim.targetWorkIds.length === 0 ? "legacy" : "work_first");
     if (input.workId === null) {
-      if (claim.targetWorkIds.length > 0) return failure("invalid_target", 400);
+      if (rollbackMode !== "legacy") return failure("invalid_target", 400);
+      // Security (P0): clear `inbox_rss_token_hash`, `bio_markdown`, and `users.askbox_author_id`
+      // so a prior claimant cannot retain private inbox RSS access or profile leakage if another user claims this pen.
       const updated = await tx.execute({
         sql: `UPDATE authors
-                 SET claimed_by_user_id = NULL, is_claimable = 1
+                 SET claimed_by_user_id = NULL, is_claimable = 1,
+                     inbox_rss_token_hash = NULL, bio_markdown = ''
                WHERE id = ? AND claimed_by_user_id = ?`,
         args: [claim.authorId, claim.userId],
       });
       if (updated.rowsAffected !== 1) return failure("already_reverted", 409);
+      await tx.execute({
+        sql: "UPDATE users SET askbox_author_id = NULL WHERE id = ? AND askbox_author_id = ?",
+        args: [claim.userId, claim.authorId],
+      });
 
       const affectedWorks = await tx.execute({
         sql: `SELECT w.id, w.slug FROM works w
@@ -1072,22 +1115,29 @@ export async function rollbackClaimedWork(
           args: affectedWorkIds,
         });
         const eventRows = await tx.execute({
-          sql: `SELECT DISTINCT e.slug AS slug
+          sql: `SELECT DISTINCT e.id AS id, e.slug AS slug
                   FROM event_submissions es
                   JOIN events e ON e.id = es.event_id
                  WHERE es.work_id IN (${placeholders(affectedWorkIds.length)})`,
           args: affectedWorkIds,
         });
         for (const row of eventRows.rows) {
+          const eid = readString(row as RowRecord, "id");
           const slug = readString(row as RowRecord, "slug");
-          if (slug) {
-            cacheTags.add(cacheTag.event(slug));
-            cacheTags.add(cacheTag.reviews(slug));
-          }
+          if (slug) cacheTags.add(cacheTag.event(slug));
+          if (eid) cacheTags.add(cacheTag.reviews(eid));
         }
       }
 
       if (isStaff) {
+        await recordAdminAuditLog(tx, {
+          actorUserId: input.actorId,
+          action: "claim_rollback_legacy",
+          targetType: "pen_name_claim",
+          targetId: claim.claimId,
+          metadata: { claimantUserId: claim.userId, authorSlug: claim.authorSlug },
+          createdAt: input.now.toISOString(),
+        });
         const excerpt = `管理员已回退笔名「${claim.authorDisplayName}」的认领关联`;
         await tx.execute({
           sql: `INSERT INTO notifications
@@ -1202,21 +1252,28 @@ export async function rollbackClaimedWork(
     cacheTags.add(cacheTag.author(restoredAuthorSlug));
     if (workSlug) cacheTags.add(cacheTag.work(workSlug));
     const eventRows = await tx.execute({
-      sql: `SELECT DISTINCT e.slug AS slug
+      sql: `SELECT DISTINCT e.id AS id, e.slug AS slug
               FROM event_submissions es
               JOIN events e ON e.id = es.event_id
              WHERE es.work_id = ?`,
       args: [input.workId],
     });
     for (const row of eventRows.rows) {
+      const eid = readString(row as RowRecord, "id");
       const slug = readString(row as RowRecord, "slug");
-      if (slug) {
-        cacheTags.add(cacheTag.event(slug));
-        cacheTags.add(cacheTag.reviews(slug));
-      }
+      if (slug) cacheTags.add(cacheTag.event(slug));
+      if (eid) cacheTags.add(cacheTag.reviews(eid));
     }
 
     if (isStaff) {
+      await recordAdminAuditLog(tx, {
+        actorUserId: input.actorId,
+        action: "claim_rollback_work",
+        targetType: "pen_name_claim",
+        targetId: claim.claimId,
+        metadata: { claimantUserId: claim.userId, workId: input.workId, workSlug },
+        createdAt: input.now.toISOString(),
+      });
       const excerpt = `管理员已解除作品《${workTitle || workSlug}》的认领关联`;
       await tx.execute({
         sql: `INSERT INTO notifications
@@ -1304,12 +1361,14 @@ export async function listOwnClaims(
   }
 
   return parsedRows.map(({ record, normalizedStatus, targetWorkIds }) => {
-    const proof = parseClaimProofMeta(readString(record, "proof_note"));
+    const rawProof = readString(record, "proof_note");
+    const proof = parseClaimProofMeta(rawProof);
+    const mode = parseClaimMode(rawProof) ?? (targetWorkIds.length === 0 ? "legacy" : "work_first");
     const activeWorkIds =
       normalizedStatus === "approved" ? targetWorkIds.filter((id) => heldWorkIds.has(id)) : [];
     const canRollbackLegacyPen =
       normalizedStatus === "approved" &&
-      targetWorkIds.length === 0 &&
+      mode === "legacy" &&
       readNullableString(record, "author_claimed_by") === userId;
     return {
       claimId: readString(record, "claim_id"),

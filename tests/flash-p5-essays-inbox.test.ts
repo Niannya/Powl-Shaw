@@ -563,7 +563,7 @@ describe("P5.4 private inbox", () => {
     const account = await setInboxRssToken(handle.client, actorId, null);
     expect(account.ok).toBe(true);
     if (!account.ok) return;
-    expect(account.token).toMatch(/^[0-9a-f]{32}$/);
+    expect(account.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const user = await handle.client.execute({
       sql: "SELECT inbox_rss_token_hash FROM users WHERE id = ?",
       args: [actorId],
@@ -811,6 +811,6 @@ describe("P5.3/P5.4 route contracts", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("cache-control")).toContain("no-store");
     const body = (await response.json()) as { token?: string };
-    expect(body.token).toMatch(/^[0-9a-f]{32}$/);
+    expect(body.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
 });

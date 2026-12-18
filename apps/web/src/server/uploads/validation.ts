@@ -204,14 +204,22 @@ export function inspectZip(bytes: Uint8Array): ZipInspection {
     throw new UploadValidationError("zip_corrupt", "ZIP end-of-central-directory not found");
   const entries = view.getUint16(eocd + 10, true);
   let cursor = view.getUint32(eocd + 16, true);
+  if (entries === 0xffff || cursor === 0xffffffff) {
+    throw new UploadValidationError("zip_bomb", "ZIP64 archives are not permitted");
+  }
   let compressedBytes = 0;
   let uncompressedBytes = 0;
   for (let index = 0; index < entries; index += 1) {
     if (cursor + 46 > bytes.byteLength || view.getUint32(cursor, true) !== ZIP_CENTRAL) {
       throw new UploadValidationError("zip_corrupt", "invalid ZIP central directory entry");
     }
-    compressedBytes += view.getUint32(cursor + 20, true);
-    uncompressedBytes += view.getUint32(cursor + 24, true);
+    const entryCompressed = view.getUint32(cursor + 20, true);
+    const entryUncompressed = view.getUint32(cursor + 24, true);
+    if (entryCompressed === 0xffffffff || entryUncompressed === 0xffffffff) {
+      throw new UploadValidationError("zip_bomb", "ZIP64 entry sizes are not permitted");
+    }
+    compressedBytes += entryCompressed;
+    uncompressedBytes += entryUncompressed;
     const nameLength = view.getUint16(cursor + 28, true);
     const extraLength = view.getUint16(cursor + 30, true);
     const commentLength = view.getUint16(cursor + 32, true);

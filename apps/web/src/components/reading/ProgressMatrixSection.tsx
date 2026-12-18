@@ -67,7 +67,14 @@ export function ProgressMatrixSection({
     const nextCompleted = wasDone
       ? [...doneSet].filter((chapter) => chapter !== targetChapter)
       : [...doneSet, targetChapter].sort((a, b) => a - b);
-    const nextLastChapter = nextCompleted.length > 0 ? Math.max(...nextCompleted) : 1;
+    // Keep `lastChapterIndex` monotonic when checking earlier chapters so reading frontier never
+    // regresses and re-locks unlocked chapters; when unchecking, only adjust if unchecking the frontier itself.
+    const maxCompleted = nextCompleted.length > 0 ? Math.max(...nextCompleted) : 1;
+    const nextLastChapter = wasDone
+      ? targetChapter === myEnrollment.lastChapterIndex
+        ? maxCompleted
+        : myEnrollment.lastChapterIndex
+      : Math.max(myEnrollment.lastChapterIndex, maxCompleted, 1);
 
     try {
       const response = await fetch(`/api/reading/${encodeURIComponent(bookSlug)}/progress`, {

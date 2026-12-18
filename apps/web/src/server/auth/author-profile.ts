@@ -487,6 +487,7 @@ export async function loadAuthorProfile(
   const scopeAuthorIds = pens.map((a) => a.id);
   const authorIdSql = scopeAuthorIds.length ? placeholders(scopeAuthorIds.length) : "NULL";
   const visiblePenIds = visible.map((a) => a.id);
+  const visiblePenIdSql = visiblePenIds.length ? placeholders(visiblePenIds.length) : "NULL";
   const works = (await loadAccountWorkRows(client, ownerId, null, visiblePenIds)).filter(
     (w) => hiddenWorks && !hiddenWorks.has(w.id),
   );
@@ -505,8 +506,8 @@ export async function loadAuthorProfile(
   const folioSlugs = new Set(works.filter((w) => w.folio_listed === 1).map((w) => w.slug));
   const folios = profileWorks.filter((w) => folioSlugs.has(w.slug));
 
-  // D22 removes the review as well as the work link from the public profile.
-  // Keep standalone reviews and keep unpublished work placeholders free of prose.
+  // D22/D48/D80: exclude hidden pens from bound reviews, and never expose reviews of
+  // unpublished, sealed, or members-only works on the public author profile.
   const reviewRows = await client.execute({
     sql: `SELECT CASE WHEN r.as_self=1 THEN ? ELSE r.judge_display_name END AS judge_display_name,
                  CASE WHEN r.submission_id IS NULL OR w.visibility = 'published'
@@ -524,13 +525,13 @@ export async function loadAuthorProfile(
             JOIN event_tracks t ON t.id = r.track_id
             LEFT JOIN event_submissions s ON s.id = r.submission_id
             LEFT JOIN works w ON w.id = s.work_id
-           WHERE ((r.as_self=1 AND r.reviewer_user_id=?) OR (r.as_self=0 AND j.author_id IN (${authorIdSql})))
+           WHERE ((r.as_self=1 AND r.reviewer_user_id=?) OR (r.as_self=0 AND j.author_id IN (${visiblePenIdSql})))
              AND e.taken_down_at IS NULL AND (s.id IS NULL OR s.advancement_status<>'withdrawn')
              AND r.deleted_at IS NULL
-             AND w.visibility IS NOT 'members_only'
+             AND (r.submission_id IS NULL OR w.visibility IN ('published', 'submitted_sealed'))
            ORDER BY r.created_at DESC, r.id DESC
            LIMIT ?`,
-    args: [nickname, ownerId, ...scopeAuthorIds, PROFILE_REVIEW_CAP],
+    args: [nickname, ownerId, ...visiblePenIds, PROFILE_REVIEW_CAP],
   });
   const reviews: Array<AuthorProfileViewDto["reviews"][number]> = [];
   for (const row of reviewRows.rows) {
@@ -557,12 +558,12 @@ export async function loadAuthorProfile(
   const reviewDeps = await client.execute({
     sql: `SELECT DISTINCT w.slug AS slug
             FROM reviews review
-            JOIN event_judges judge ON judge.id = review.judge_id
+            LEFT JOIN event_judges judge ON judge.id = review.judge_id
             JOIN event_submissions submission ON submission.id = review.submission_id
             JOIN works w ON w.id = submission.work_id
-           WHERE judge.author_id IN (${authorIdSql})
+           WHERE ((review.as_self = 1 AND review.reviewer_user_id = ?) OR judge.author_id IN (${authorIdSql}))
              AND review.deleted_at IS NULL`,
-    args: scopeAuthorIds,
+    args: [ownerId, ...scopeAuthorIds],
   });
 
   const markRows = await client.execute({
@@ -664,17 +665,17 @@ export async function loadAuthorProfile(
   });
 
   const askboxRecipientSql = `(i.recipient_user_id=? OR (i.group_ref IS NULL AND i.recipient_user_id IS NULL AND (
-    i.target_author_id IN (${authorIdSql}) OR (
+    i.target_author_id IN (${visiblePenIdSql}) OR (
       i.scope_type = 'event_talk' AND i.target_author_id IS NULL AND EXISTS (
         SELECT 1 FROM work_authors wa
-         WHERE wa.work_id = i.target_work_id AND wa.author_id IN (${authorIdSql})
+         WHERE wa.work_id = i.target_work_id AND wa.author_id IN (${visiblePenIdSql})
       )
     )
   ) AND NOT EXISTS (
     SELECT 1 FROM askbox_mutes m
      WHERE m.author_id IN (${authorIdSql}) AND m.muted_user_id = i.sender_user_id
   )))`;
-  const askboxArgs = [ownerId, ...scopeAuthorIds, ...scopeAuthorIds, ...scopeAuthorIds];
+  const askboxArgs = [ownerId, ...visiblePenIds, ...visiblePenIds, ...scopeAuthorIds];
   const askboxRows = await client.execute({
     sql: `SELECT i.*,
                  w.id AS work_id,

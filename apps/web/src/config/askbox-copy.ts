@@ -142,6 +142,7 @@ export const askboxCopy = {
     unavailable: "暂时无法投递，请更新页面确认收件状态。",
     conflict: "这封信或设置已被修改，请更新页面后重试。",
     unauthorized: "登录已失效，请重新登录。",
+    rate_limited: "操作过于频繁，请稍后再试。",
     error: "未能确认操作结果，请稍后重试。",
   },
 } as const;

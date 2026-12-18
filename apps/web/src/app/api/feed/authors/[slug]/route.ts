@@ -1,6 +1,6 @@
 import { getAuthorFeedCached, rssResponse } from "../../../../../server/seo/feed.ts";
 
-const SAFE_SLUG = /^[a-z0-9][a-z0-9-]{0,119}$/;
+const SAFE_SLUG = /^[a-z0-9_-]{2,120}$/;
 
 /** `/authors/:slug/feed.xml` rewrite target; unknown or malformed slug → 404. */
 export async function GET(

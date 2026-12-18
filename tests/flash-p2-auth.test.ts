@@ -451,7 +451,7 @@ describe("POST /api/auth/change-password", () => {
     expect(await countRows(client, "sessions", "user_id = ?", [account.userId])).toBe(1);
   });
 
-  it("revokes other sessions, keeps the current one and re-issues its cookie", async () => {
+  it("revokes other sessions, rotates the current session token and issues its cookie", async () => {
     const { client } = await prepare();
     const account = await seedLoggedIn(client, {
       username: "member",
@@ -477,15 +477,20 @@ describe("POST /api/auth/change-password", () => {
     expect(await jsonBody(response)).toEqual({ ok: true });
     const reissued = cookieNamed(response, "ps_session");
     expect(reissued).toBeDefined();
-    expect(reissued).toContain(`ps_session=${account.token}`);
+    expect(reissued).not.toContain(`ps_session=${account.token}`);
     expect(cookieNamed(response, "ps_logged_in")).toContain("ps_logged_in=1");
 
     expect(await countRows(client, "sessions", "user_id = ?", [account.userId])).toBe(1);
     expect(
-      await countRows(client, "sessions", "token_hash = ?", [hashSessionToken(otherToken)]),
+      await countRows(client, "sessions", "token_hash = ?", [hashSessionToken(account.token)]),
     ).toBe(0);
     expect(
-      await countRows(client, "sessions", "token_hash = ?", [hashSessionToken(account.token)]),
+      await countRows(client, "sessions", "token_hash = ?", [hashSessionToken(otherToken)]),
+    ).toBe(0);
+    const rotatedToken = reissued?.slice("ps_session=".length).split(";")[0] ?? "";
+    expect(rotatedToken.length).toBeGreaterThan(20);
+    expect(
+      await countRows(client, "sessions", "token_hash = ?", [hashSessionToken(rotatedToken)]),
     ).toBe(1);
   });
 

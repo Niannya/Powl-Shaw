@@ -95,7 +95,9 @@ async function seedBook(
   const bookId = await seedReadingBook(handle.client, {
     slug,
     uploadedById: uploader,
-    status: options.status ?? "active",
+    status:
+      options.status ??
+      (options.accessMode === "concluded_members_readonly" ? "concluded" : "active"),
     accessMode: options.accessMode ?? "enrolled_only",
   });
   const chapterIds: string[] = [];

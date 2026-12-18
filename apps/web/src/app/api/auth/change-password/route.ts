@@ -61,8 +61,8 @@ export async function POST(request: Request): Promise<Response> {
   const response = NextResponse.json({ ok: true }, { status: 200, headers: withPrivateNoStore() });
   applySessionCookies(
     response,
-    auth.token,
-    auth.sessionExpiresAt ?? new Date(Date.now() + SESSION_TTL_MS),
+    result.session.token,
+    result.session.expiresAt ?? new Date(Date.now() + SESSION_TTL_MS),
   );
   return response;
 }

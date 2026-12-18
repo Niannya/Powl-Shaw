@@ -42,6 +42,9 @@ import { BubbleNotesDrawer } from "./BubbleNotesDrawer";
 import { ExcerptShareDialog, type ExcerptShareSeed } from "./ExcerptShareDialog";
 import { SelectionFloatBar } from "./SelectionFloatBar";
 import { TocOverlayDrawer } from "./TocOverlayDrawer";
+import type { ReadingBookmarkDto } from "@/server/reading/bookmarks";
+
+const GUIDE_DISMISSED_KEY = "ps-reading-guide-dismissed";
 
 export interface ReadingRoomClientProps {
   readonly initialWorkbench: ReadingWorkbenchDto;
@@ -88,6 +91,10 @@ export function ReadingRoomClient({
   const [savingQuickPrivate, setSavingQuickPrivate] = useState<boolean>(false);
   const [markingDone, setMarkingDone] = useState<boolean>(false);
   const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
+  const [bookmarks, setBookmarks] = useState<readonly ReadingBookmarkDto[]>([]);
+  const [bookmarkBusy, setBookmarkBusy] = useState<boolean>(false);
+  const [latchedAnchor, setLatchedAnchor] = useState<CapturedSelectionAnchor | null>(null);
+  const [guideVisible, setGuideVisible] = useState<boolean>(false);
   const [publishChoice, setPublishToWall] = useState<boolean | null>(null);
   const [defaultPublic, setDefaultPublic] = useState(false);
   const publishToWall = publishChoice ?? defaultPublic;
@@ -118,16 +125,53 @@ export function ReadingRoomClient({
 
   const [rebound, setRebound] = useState<ReboundChapterBubbles | null>(null);
   const [dropHosts, setDropHosts] = useState<readonly DropHostEntry[]>([]);
+  const [selectionClearSeq, setSelectionClearSeq] = useState(0);
 
+  const initialParagraphForChapter =
+    initialWorkbench.currentChapter.chapterIndex ===
+    initialWorkbench.viewerEnrollment.lastChapterIndex
+      ? initialWorkbench.viewerEnrollment.lastScrollParagraph
+      : 0;
   const proseRef = useRef<HTMLDivElement | null>(null);
-  const scrollParagraphRef = useRef<number>(initialWorkbench.viewerEnrollment.lastScrollParagraph);
+  const scrollParagraphRef = useRef<number>(initialParagraphForChapter);
+  const [activeParagraphIndex, setActiveParagraphIndex] = useState<number>(
+    initialParagraphForChapter,
+  );
   const lastReportedRef = useRef<{ paragraph: number; at: number }>({
-    paragraph: initialWorkbench.viewerEnrollment.lastScrollParagraph,
+    paragraph: initialParagraphForChapter,
     at: 0,
   });
 
   const { book, viewerEnrollment, tocChapters, currentChapter, bubbles, coReaderOptions } =
     workbench;
+
+  const reboundParagraphByBubbleRef = useMemo(() => {
+    const map = new Map<string, number>();
+    if (rebound) {
+      for (const entry of rebound.anchored) {
+        map.set(entry.bubble.bubbleRef, entry.paragraphIndex);
+      }
+    }
+    return map;
+  }, [rebound]);
+
+  const measureCurrentParagraph = useCallback((): number => {
+    const proseEl = proseRef.current;
+    if (!proseEl) return scrollParagraphRef.current;
+    const paragraphs = collectProseParagraphs(proseEl);
+    if (paragraphs.length === 0) return 0;
+    const viewportProbe = Math.min(window.innerHeight * 0.38, 320);
+    let currentIdx = 0;
+    for (let i = 0; i < paragraphs.length; i += 1) {
+      const rect = paragraphs[i]?.getBoundingClientRect();
+      if (rect && rect.top <= viewportProbe) {
+        currentIdx = i;
+      } else {
+        break;
+      }
+    }
+    return currentIdx;
+  }, []);
 
   const offlineChapterPayload = useMemo(() => {
     const html = currentChapter.sanitizedHtml;
@@ -213,30 +257,15 @@ export function ReadingRoomClient({
     return () => window.removeEventListener("online", handleOnline);
   }, [viewerEnrollment.isEnrolled]);
 
-  // Throttled 3.5s scroll progress heartbeat + sendBeacon on background/unload (`07 §4 R3`)
+  // Track live viewport paragraph for all readers (bookmarks) + throttled 3.5s progress heartbeat for enrolled readers (`07 §4 R3`)
   useEffect(() => {
-    if (!viewerEnrollment.isEnrolled) return;
-
-    const measureCurrentParagraph = (): number => {
-      const proseEl = proseRef.current;
-      if (!proseEl) return scrollParagraphRef.current;
-      const paragraphs = collectProseParagraphs(proseEl);
-      const viewportProbe = Math.min(window.innerHeight * 0.38, 320);
-      let currentIdx = 0;
-      for (let i = 0; i < paragraphs.length; i += 1) {
-        const rect = paragraphs[i]?.getBoundingClientRect();
-        if (rect && rect.top <= viewportProbe) {
-          currentIdx = i;
-        } else {
-          break;
-        }
-      }
-      return currentIdx;
-    };
-
     const onScroll = () => {
       const idx = measureCurrentParagraph();
-      scrollParagraphRef.current = idx;
+      if (idx !== scrollParagraphRef.current) {
+        scrollParagraphRef.current = idx;
+        setActiveParagraphIndex(idx);
+      }
+      if (!viewerEnrollment.isEnrolled) return;
       const now = Date.now();
       if (idx !== lastReportedRef.current.paragraph && now - lastReportedRef.current.at >= 3500) {
         lastReportedRef.current = { paragraph: idx, at: now };
@@ -245,6 +274,7 @@ export function ReadingRoomClient({
     };
 
     const flushBeacon = () => {
+      if (!viewerEnrollment.isEnrolled) return;
       sendReadingProgressBeacon(buildProgressPayload());
     };
 
@@ -262,7 +292,7 @@ export function ReadingRoomClient({
       window.removeEventListener("pagehide", flushBeacon);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [buildProgressPayload, viewerEnrollment.isEnrolled]);
+  }, [buildProgressPayload, measureCurrentParagraph, viewerEnrollment.isEnrolled]);
 
   // Rebind W3C bubble anchors, apply `1px dotted` CSS highlights, and mount paragraph-end `20px` droplet portals
   useEffect(() => {
@@ -346,17 +376,26 @@ export function ReadingRoomClient({
     viewerEnrollment.spoilerLockEnabled,
   ]);
 
+  const isCurrentChapterCompleted = viewerEnrollment.completedChapterIndices.includes(
+    currentChapter.chapterIndex,
+  );
+
   const handleAdvanceNextChapter = async (nextChapterIndex: number) => {
     if (advancingChapter) return;
     setAdvancingChapter(true);
     setBannerNotice(null);
-    if (viewerEnrollment.isEnrolled) {
+    const needsMarkOrUnlock =
+      viewerEnrollment.isEnrolled &&
+      (!isCurrentChapterCompleted ||
+        (viewerEnrollment.spoilerLockEnabled &&
+          nextChapterIndex > viewerEnrollment.lastChapterIndex));
+    if (needsMarkOrUnlock) {
       const mergedCompleted = Array.from(
         new Set([...viewerEnrollment.completedChapterIndices, currentChapter.chapterIndex]),
       ).sort((a, b) => a - b);
       const outcome = await postReadingProgress(
         buildProgressPayload({
-          lastChapterIndex: nextChapterIndex,
+          lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
           completedChapterIndices: mergedCompleted,
         }),
       );
@@ -461,7 +500,7 @@ export function ReadingRoomClient({
             body: JSON.stringify({
               targetType: "reading_book",
               targetSlug: book.slug,
-              authorSlug: ownAuthors[0]?.slug ?? null,
+              authorSlug: defaultAuthorSlug ?? ownAuthors[0]?.slug ?? null,
               liked: false,
               readStatus: "done",
               tags: [],
@@ -487,6 +526,194 @@ export function ReadingRoomClient({
       setMarkingDone(false);
     }
   };
+
+  // Load cross-device bookmarks and onboarding guide preference.
+  const refreshBookmarks = useCallback(async () => {
+    try {
+      const res = await fetch(`/api/reading/${encodeURIComponent(book.slug)}/bookmarks`, {
+        cache: "no-store",
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { bookmarks?: readonly ReadingBookmarkDto[] };
+      setBookmarks(data.bookmarks ?? []);
+    } catch {
+      // Offline / transient network error keeps existing state
+    }
+  }, [book.slug]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch(`/api/reading/${encodeURIComponent(book.slug)}/bookmarks`, { cache: "no-store" })
+      .then(async (res) => {
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as { bookmarks?: readonly ReadingBookmarkDto[] };
+        if (!cancelled) setBookmarks(data.bookmarks ?? []);
+      })
+      .catch(() => {
+        // Offline / transient network error keeps existing state
+      });
+    const frame = window.requestAnimationFrame(() => {
+      if (cancelled) return;
+      try {
+        if (window.localStorage.getItem(GUIDE_DISMISSED_KEY) !== "1") {
+          setGuideVisible(true);
+        }
+      } catch {
+        // Ignore storage access errors
+      }
+    });
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(frame);
+    };
+  }, [book.slug]);
+
+  const scrollToParagraph = useCallback((paragraphIndex: number) => {
+    const proseEl = proseRef.current;
+    if (!proseEl) return;
+    const paragraphs = collectProseParagraphs(proseEl);
+    const target =
+      paragraphs[Math.min(Math.max(0, paragraphIndex), Math.max(0, paragraphs.length - 1))];
+    if (target) {
+      const prefersReduced =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
+    }
+  }, []);
+
+  useEffect(() => {
+    const rawP = new URLSearchParams(window.location.search).get("p");
+    if (rawP === null) return;
+    const pIdx = Number(rawP);
+    if (!Number.isInteger(pIdx) || pIdx < 0) return;
+    const timer = window.setTimeout(() => scrollToParagraph(pIdx), 220);
+    return () => window.clearTimeout(timer);
+  }, [currentChapter.chapterIndex, scrollToParagraph]);
+
+  const currentParagraphBookmark = useMemo(
+    () =>
+      bookmarks.find(
+        (bm) =>
+          bm.chapterIndex === currentChapter.chapterIndex &&
+          bm.paragraphIndex === activeParagraphIndex,
+      ) ?? null,
+    [activeParagraphIndex, bookmarks, currentChapter.chapterIndex],
+  );
+
+  const handleAddOrToggleCurrentBookmark = useCallback(async () => {
+    if (bookmarkBusy) return;
+    setBookmarkBusy(true);
+    setBannerNotice(null);
+    try {
+      const proseEl = proseRef.current;
+      const paragraphs = proseEl ? collectProseParagraphs(proseEl) : [];
+      const liveIdx = measureCurrentParagraph();
+      scrollParagraphRef.current = liveIdx;
+      setActiveParagraphIndex(liveIdx);
+      const pIdx = Math.min(Math.max(0, liveIdx), Math.max(0, paragraphs.length - 1));
+      const existingAtPara = bookmarks.find(
+        (bm) => bm.chapterIndex === currentChapter.chapterIndex && bm.paragraphIndex === pIdx,
+      );
+      if (existingAtPara) {
+        const res = await fetch(
+          `/api/reading/${encodeURIComponent(book.slug)}/bookmarks/${encodeURIComponent(existingAtPara.id)}`,
+          { method: "DELETE" },
+        );
+        if (!res.ok) {
+          setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+          return;
+        }
+        setBannerNotice({ variant: "info", text: p5.bookmarkRemovedNotice });
+        await refreshBookmarks();
+        return;
+      }
+      const snippet = (paragraphs[pIdx]?.textContent ?? "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 120);
+      const res = await fetch(`/api/reading/${encodeURIComponent(book.slug)}/bookmarks`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          chapterIndex: currentChapter.chapterIndex,
+          paragraphIndex: pIdx,
+          charOffset: 0,
+          quoteSnippet: snippet,
+          noteLabel: "",
+        }),
+      });
+      if (!res.ok) {
+        setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+        return;
+      }
+      setBannerNotice({ variant: "success", text: p5.bookmarkAddedNotice });
+      await refreshBookmarks();
+    } catch {
+      setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+    } finally {
+      setBookmarkBusy(false);
+    }
+  }, [
+    book.slug,
+    bookmarkBusy,
+    bookmarks,
+    currentChapter.chapterIndex,
+    measureCurrentParagraph,
+    p5.bookmarkAddedNotice,
+    p5.bookmarkOfflineError,
+    p5.bookmarkRemovedNotice,
+    refreshBookmarks,
+  ]);
+
+  const handleUpdateBookmarkNote = useCallback(
+    async (id: string, noteLabel: string) => {
+      try {
+        const res = await fetch(
+          `/api/reading/${encodeURIComponent(book.slug)}/bookmarks/${encodeURIComponent(id)}`,
+          {
+            method: "PATCH",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ noteLabel }),
+          },
+        );
+        if (!res.ok) {
+          setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+          return;
+        }
+        setBannerNotice({ variant: "success", text: p5.bookmarkUpdatedNotice });
+        await refreshBookmarks();
+      } catch {
+        setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+      }
+    },
+    [book.slug, p5.bookmarkOfflineError, p5.bookmarkUpdatedNotice, refreshBookmarks],
+  );
+
+  const handleDeleteBookmark = useCallback(
+    async (id: string) => {
+      try {
+        const res = await fetch(
+          `/api/reading/${encodeURIComponent(book.slug)}/bookmarks/${encodeURIComponent(id)}`,
+          { method: "DELETE" },
+        );
+        if (!res.ok) {
+          setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+          return;
+        }
+        setBannerNotice({ variant: "info", text: p5.bookmarkRemovedNotice });
+        await refreshBookmarks();
+      } catch {
+        setBannerNotice({ variant: "error", text: p5.bookmarkOfflineError });
+      }
+    },
+    [book.slug, p5.bookmarkOfflineError, p5.bookmarkRemovedNotice, refreshBookmarks],
+  );
+
+  const isRetiredChapter = currentChapter.sanitizedHtml.trim().length === 0;
+
+  const chapterNotesCount = useMemo(() => bubbles.filter((b) => b.isChapterNote).length, [bubbles]);
+  const quoteBubblesCount = bubbles.length - chapterNotesCount;
 
   // Register reading-room eyebrow controls inside `(book)` `BookShellFrame` (`07 §3.3`)
   const shellOverrides = useMemo(
@@ -518,28 +745,73 @@ export function ReadingRoomClient({
         onClick: () => setBubblesVisible((prev) => !prev),
       },
       notesTrigger: {
-        label: `${readingCopy.notesDrawerTrigger} (${bubbles.length})`,
-        compactLabel: readingCopy.notesDrawerTrigger,
+        label: `${p5.quoteDrawerTabLabel} (${quoteBubblesCount})`,
+        compactLabel: p5.quoteDrawerTabLabel,
         onClick: () => {
           setFocusedParagraphIndex(null);
-          setComposeMode("chapter_note");
+          setComposeMode("quote");
           setNotesOpen(true);
         },
       },
       ...(offlineSaveSlot ? { offlineSave: offlineSaveSlot } : {}),
+      ...(isRetiredChapter
+        ? {}
+        : {
+            bookmarkAction: {
+              label: currentParagraphBookmark ? p5.bookmarkSavedAction : p5.bookmarkAddAction,
+              compactLabel: p5.bookmarkCompact,
+              pressed: Boolean(currentParagraphBookmark),
+              disabled: bookmarkBusy,
+              onClick: () => void handleAddOrToggleCurrentBookmark(),
+            },
+          }),
+      ...(latchedAnchor
+        ? {
+            quickShareAction: {
+              label: p5.quickSelectionOpenAction,
+              compactLabel: p5.shareCardActionShort,
+              onClick: () => {
+                const quote = latchedAnchor.quoteExact;
+                setLatchedAnchor(null);
+                setSelectionClearSeq((n) => n + 1);
+                setShareSeed({
+                  quoteText: quote,
+                  sourceTitle: book.title,
+                  sourceAuthor: book.bookAuthor,
+                  chapterTitle: `第 ${currentChapter.chapterIndex} 章 · ${currentChapter.title}`,
+                  sourceKind: "reading_book",
+                  dateLabel: new Date().toISOString().slice(0, 10),
+                });
+              },
+            },
+          }
+        : {}),
     }),
     [
+      book.bookAuthor,
       book.slug,
-      bubbles.length,
+      book.title,
+      bookmarkBusy,
       bubblesVisible,
+      currentChapter.chapterIndex,
       currentChapter.title,
+      currentParagraphBookmark,
+      isRetiredChapter,
+      handleAddOrToggleCurrentBookmark,
       handleToggleSpoilerLock,
+      latchedAnchor,
       offlineSaveSlot,
+      p5.bookmarkAddAction,
+      p5.bookmarkCompact,
+      p5.bookmarkSavedAction,
+      p5.quickSelectionOpenAction,
+      p5.quoteDrawerTabLabel,
+      p5.shareCardActionShort,
       p5.workBubblesToggleOff,
       p5.workBubblesToggleOn,
+      quoteBubblesCount,
       readerBar.spoilerLockOff,
       readerBar.spoilerLockOn,
-      readingCopy.notesDrawerTrigger,
       readingCopy.tocDrawerTrigger,
       tocOpen,
       togglingLock,
@@ -548,10 +820,6 @@ export function ReadingRoomClient({
     ],
   );
   useRegisterBookShellOverrides(shellOverrides);
-
-  const chapterNotesCount = useMemo(() => bubbles.filter((b) => b.isChapterNote).length, [bubbles]);
-
-  const isRetiredChapter = currentChapter.sanitizedHtml.trim().length === 0;
 
   return (
     <div className="flex flex-col">
@@ -591,23 +859,60 @@ export function ReadingRoomClient({
               count: currentChapter.wordCount.toLocaleString("en-US"),
             })}
           </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedParagraphIndex(null);
+                setComposeMode("quote");
+                setNotesOpen(true);
+              }}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+            >
+              <Icon name="message-square" size={13} />
+              <span>
+                {p5.quoteDrawerTabLabel} ({quoteBubblesCount})
+              </span>
+            </button>
+            <span aria-hidden="true" className="text-[var(--border-control)]">
+              ·
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setFocusedParagraphIndex(null);
+                setComposeMode("chapter_note");
+                setNotesOpen(true);
+              }}
+              className="inline-flex min-h-[36px] cursor-pointer items-center gap-1 border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+            >
+              <span>
+                {readingCopy.chapterNotesHeading} ({chapterNotesCount})
+              </span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {guideVisible ? (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-2 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-secondary)]">
+          <span>{p5.guideTipText}</span>
           <button
             type="button"
             onClick={() => {
-              setFocusedParagraphIndex(null);
-              setComposeMode("chapter_note");
-              setNotesOpen(true);
+              setGuideVisible(false);
+              try {
+                window.localStorage.setItem(GUIDE_DISMISSED_KEY, "1");
+              } catch {
+                // Ignore storage restrictions
+              }
             }}
-            className="inline-flex min-h-[36px] cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+            className="inline-flex min-h-[32px] shrink-0 cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
           >
-            <Icon name="message-square" size={13} />
-            <span>
-              {readingCopy.chapterNotesHeading} ({chapterNotesCount}) ·{" "}
-              {readingCopy.notesDrawerTrigger} ({bubbles.length})
-            </span>
+            [ {p5.guideTipDismiss} ]
           </button>
         </div>
-      </header>
+      ) : null}
 
       {bannerNotice ? (
         <div className="mb-5">
@@ -615,7 +920,7 @@ export function ReadingRoomClient({
         </div>
       ) : null}
 
-      {/* Pure Single-Column Chapter Prose (`cjk_indent`, `line-height: 1.92` / mobile `1.78`) */}
+      {/* Pure Single-Column Chapter Prose (`cjk_indent`, coordinated `--reading-leading`) */}
       {isRetiredChapter ? (
         <div className="my-6 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] p-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium leading-[1.7] text-[var(--ink-secondary)]">
           {p5.retiredChapterNotice}
@@ -624,7 +929,7 @@ export function ReadingRoomClient({
         <div
           ref={proseRef}
           data-paragraph-mode="cjk_indent"
-          className="ps-prose ps-reading-chapter-prose leading-[1.78] sm:leading-[1.92]"
+          className="ps-prose ps-reading-chapter-prose"
           dangerouslySetInnerHTML={{ __html: currentChapter.sanitizedHtml }}
         />
       )}
@@ -650,23 +955,35 @@ export function ReadingRoomClient({
           ),
         )}
 
-      {/* Chapter End Fleuron & Chapter Notes Prompt */}
-      <div className="mt-[var(--spacing-2)] flex flex-col items-center gap-5">
+      {/* Chapter End Fleuron & Quiet Chapter-Note Marginalia Droplet Trigger */}
+      <div className="mt-[var(--spacing-2)] flex flex-col items-center gap-4">
         <Fleuron variant="cjk_rings" />
 
-        <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-4">
+        <div className="flex w-full flex-wrap items-center justify-between gap-3 pt-1">
           <button
             type="button"
+            data-chapter-end-note-bubble="true"
             onClick={() => {
               setFocusedParagraphIndex(null);
               setComposeMode("chapter_note");
               setNotesOpen(true);
             }}
-            className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-transparent px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
+            className="group inline-flex min-h-[44px] cursor-pointer items-center gap-2 border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] transition-colors duration-[150ms] hover:text-[var(--accent-vermilion-ink)]"
           >
-            <Icon name="pen-line" size={13} />
-            <span>
-              {readingCopy.chapterNotesHeading}（{chapterNotesCount}）
+            <span
+              aria-hidden="true"
+              className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-full font-[family-name:var(--font-mono)] text-[11px] tabular-nums transition-colors duration-[150ms] ${
+                chapterNotesCount > 0
+                  ? "bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)] group-hover:bg-[var(--accent-vermilion)] group-hover:text-[var(--bg-sheet)]"
+                  : "border border-dashed border-[var(--border-control)] bg-transparent text-[var(--ink-muted)] group-hover:border-[var(--accent-vermilion)] group-hover:text-[var(--accent-vermilion-ink)]"
+              }`}
+            >
+              {chapterNotesCount > 0 ? chapterNotesCount : "+"}
+            </span>
+            <span className="underline-offset-[0.22em] group-hover:underline">
+              {chapterNotesCount > 0
+                ? formatSiteCopy(p5.chapterEndNoteCountTemplate, { count: chapterNotesCount })
+                : p5.chapterEndNotePromptEmpty}
             </span>
           </button>
 
@@ -784,17 +1101,21 @@ export function ReadingRoomClient({
             onClick={() => void handleAdvanceNextChapter(currentChapter.nextChapterIndex!)}
             className="inline-flex min-h-[44px] cursor-pointer items-center border border-[var(--ink-primary)] bg-transparent px-4 text-[var(--ink-primary)] hover:bg-[var(--ink-primary)] hover:text-[var(--bg-sheet)] disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {viewerEnrollment.isEnrolled ? p5.nextChapterUnlockAction : p5.nextChapterAction}
+            {viewerEnrollment.isEnrolled && !isCurrentChapterCompleted
+              ? p5.nextChapterUnlockAction
+              : p5.nextChapterAction}
           </button>
         ) : null}
       </nav>
 
-      {/* Debounced Safe-Area Floating Selection Bar (`07 §4 R3`) */}
+      {/* Top-Layer `popover="manual"` Safe-Area Floating Selection Bar */}
       <SelectionFloatBar
         proseRef={proseRef}
         enabled={!isRetiredChapter}
+        suppressed={tocOpen || notesOpen || shareSeed !== null}
         showBubbleActions={viewerEnrollment.canWriteBubbles}
         savingQuickPrivate={savingQuickPrivate}
+        onCaptureChange={setLatchedAnchor}
         onDropBubble={
           viewerEnrollment.canWriteBubbles
             ? (anchor) => {
@@ -820,9 +1141,10 @@ export function ReadingRoomClient({
             dateLabel: new Date().toISOString().slice(0, 10),
           })
         }
+        clearSignal={selectionClearSeq}
       />
 
-      {/* Left Overlay TOC Drawer */}
+      {/* Left Overlay 3-Tab Drawer (`目录 / 书签 / 检索`) */}
       <TocOverlayDrawer
         open={tocOpen}
         onClose={() => setTocOpen(false)}
@@ -832,6 +1154,12 @@ export function ReadingRoomClient({
         spoilerLockEnabled={viewerEnrollment.spoilerLockEnabled}
         isReadonlyMode={!viewerEnrollment.isEnrolled}
         chapters={tocChapters}
+        bookmarks={bookmarks}
+        canUseBookmarks={!isRetiredChapter}
+        onAddCurrentBookmark={handleAddOrToggleCurrentBookmark}
+        onUpdateBookmarkNote={handleUpdateBookmarkNote}
+        onDeleteBookmark={handleDeleteBookmark}
+        onJumpToParagraph={(_chIdx, pIdx) => scrollToParagraph(pIdx)}
       />
 
       {/* Right Overlay / Mobile Bottom Co-Reading Notes Drawer (Pinned Chapter Notes `-1`) */}
@@ -843,6 +1171,7 @@ export function ReadingRoomClient({
         targetRef={book.slug}
         chapterIndex={currentChapter.chapterIndex}
         bubbles={bubbles}
+        reboundParagraphByBubbleRef={reboundParagraphByBubbleRef}
         coReaderOptions={coReaderOptions}
         ownAuthors={ownAuthors}
         defaultAuthorSlug={defaultAuthorSlug}

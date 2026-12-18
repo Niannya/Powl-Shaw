@@ -110,7 +110,7 @@ export async function renderInboxRss(client: Reader, token: string): Promise<str
                       SELECT 1 FROM reading_chapters ch
                       JOIN reading_books b ON b.id = ch.book_id
                       LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = n.recipient_user_id
-                       WHERE ch.id = mb.target_id AND b.status <> 'taken_down'
+                       WHERE ch.id = mb.target_id AND b.status <> 'taken_down' AND b.deleted_at IS NULL
                          AND (${READING_GATE_SQL}
                               OR (enr.id IS NULL AND mb.user_id = n.recipient_user_id))
                     ))

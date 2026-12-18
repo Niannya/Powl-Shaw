@@ -89,9 +89,11 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
         setNotice(
           res.status === 409
             ? copy.conflict
-            : res.status === 413 || data.error?.startsWith("avatar_")
-              ? copy.invalidImage
-              : copy.error,
+            : res.status === 400 && data.error === "invalid_input"
+              ? copy.invalidInput
+              : res.status === 413 || data.error?.startsWith("avatar_")
+                ? copy.invalidImage
+                : copy.error,
         );
         return;
       }

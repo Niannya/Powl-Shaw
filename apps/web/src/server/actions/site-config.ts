@@ -217,6 +217,24 @@ export async function savePrologueSettingsAction(
  * 全站文案覆写：只接受 `site-copy-schema` 自动推导的点路径键，值 1–500 字；
  * 未知键、非普通对象、非字符串值一律 `invalid_input` 且不写库。
  */
+function sanitizeCoreCopyOverrides(raw: unknown): CopyOverridesMap {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return {};
+  const allowed = new Set<string>(COPY_OVERRIDE_KEYS);
+  const filtered: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      allowed.has(k) &&
+      typeof v === "string" &&
+      v.length > 0 &&
+      v.length <= MAX_COPY_OVERRIDE_LENGTH
+    ) {
+      filtered[k] = v;
+    }
+  }
+  const parsed = copyOverridesSchema.safeParse(filtered);
+  return parsed.success ? parsed.data : {};
+}
+
 export async function saveSiteCopyOverridesAction(
   overrides: CopyOverridesMap,
   baseline?: CopyOverridesMap,
@@ -239,7 +257,7 @@ export async function saveSiteCopyOverridesAction(
         const row = await tx.execute(
           "SELECT value_json FROM site_settings WHERE key='site.copy_overrides'",
         );
-        const current = copyOverridesSchema.parse(
+        const current = sanitizeCoreCopyOverrides(
           JSON.parse(String(row.rows[0]?.["value_json"] ?? "{}")),
         );
         const merged = { ...current };
@@ -324,7 +342,7 @@ export async function saveUnifiedSiteCopyAction(input: {
         const row = await tx.execute(
           "SELECT value_json FROM site_settings WHERE key='site.copy_overrides'",
         );
-        const current = copyOverridesSchema.parse(
+        const current = sanitizeCoreCopyOverrides(
           JSON.parse(String(row.rows[0]?.["value_json"] ?? "{}")),
         );
         const merged = { ...current };

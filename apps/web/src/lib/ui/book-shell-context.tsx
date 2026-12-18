@@ -32,6 +32,8 @@ export interface BookShellOverrides {
   readonly bubblesToggle?: BookShellActionSlot | undefined;
   readonly notesTrigger?: BookShellActionSlot | undefined;
   readonly offlineSave?: BookShellActionSlot | undefined;
+  readonly bookmarkAction?: BookShellActionSlot | undefined;
+  readonly quickShareAction?: BookShellActionSlot | undefined;
 }
 
 interface BookShellContextValue {

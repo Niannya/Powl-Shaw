@@ -39,13 +39,13 @@ export async function getSessionActor(
 ): Promise<SessionActor | null> {
   if (!token) return null;
   const result = await client.execute({
-    sql: `SELECT u.id AS id, u.username AS username, u.role AS role, u.status AS status
+    sql: `SELECT u.id AS id, u.username AS username, u.role AS role, u.status AS status, u.is_active AS is_active
             FROM sessions s JOIN users u ON u.id = s.user_id
            WHERE s.token_hash = ? AND s.expires_at > ?`,
     args: [hashSessionToken(token), now.toISOString()],
   });
   const row = result.rows[0];
-  if (!row || row["status"] !== "active") return null;
+  if (!row || row["status"] !== "active" || Number(row["is_active"] ?? 0) !== 1) return null;
   return {
     id: String(row["id"]),
     username: String(row["username"]),

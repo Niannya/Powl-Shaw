@@ -132,5 +132,12 @@ export type BoxResult =
   | {
       ok: false;
       code:
-        "invalid" | "forbidden" | "changed" | "unavailable" | "conflict" | "unauthorized" | "error";
+        | "invalid"
+        | "forbidden"
+        | "changed"
+        | "unavailable"
+        | "conflict"
+        | "unauthorized"
+        | "rate_limited"
+        | "error";
     };

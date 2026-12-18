@@ -13,6 +13,7 @@ import {
 
 import { withWriteTransaction } from "../auth/identity.ts";
 import { canManageEvent, canPlanEvents } from "../auth/management.ts";
+import { recordAdminAuditLog } from "../admin/audit.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { isAdminEngagedWithEvent } from "./conflicts.ts";
@@ -147,6 +148,7 @@ async function mergeEventTags(
   id: string,
   now: Date,
   previousSlug?: string,
+  extraParentIds: readonly (string | null | undefined)[] = [],
 ) {
   const tags = eventTags(slug, id);
   if (previousSlug && previousSlug !== slug) tags.push(cacheTag.event(previousSlug));
@@ -155,6 +157,18 @@ async function mergeEventTags(
     args: [id],
   });
   for (const row of works.rows) tags.push(cacheTag.work(String(row["slug"])));
+  const parentIds = [...new Set(extraParentIds.filter((p): p is string => Boolean(p)))];
+  for (const pid of parentIds) {
+    const pRes = await tx.execute({
+      sql: "SELECT slug FROM events WHERE id = ? LIMIT 1",
+      args: [pid],
+    });
+    const pSlug = pRes.rows[0]?.["slug"];
+    if (typeof pSlug === "string" && pSlug.length > 0) {
+      tags.push(cacheTag.event(pSlug));
+    }
+    tags.push(cacheTag.reviews(pid));
+  }
   return mergePendingTagsInTransaction(tx, dedupeTags(tags), now);
 }
 
@@ -484,6 +498,17 @@ async function saveEvent(
       const parent = await loadEventBySlug(tx, input.parentEventSlug);
       if (!parent || (parent.taken_down_at && parent.id !== event?.parent_event_id))
         return eventWriteFailure("parent_not_found", 400);
+      // D91: parent and child must share the same category, and series nesting is strictly 1-level deep.
+      if (parent.category !== input.category || parent.parent_event_id !== null) {
+        return eventWriteFailure("invalid_input", 400);
+      }
+      if (event) {
+        const hasChildren = await tx.execute({
+          sql: "SELECT 1 FROM events WHERE parent_event_id = ? LIMIT 1",
+          args: [id],
+        });
+        if (hasChildren.rows.length > 0) return eventWriteFailure("invalid_input", 400);
+      }
       const cycle = await tx.execute({
         sql: `WITH RECURSIVE ancestors(id) AS (SELECT ? UNION
           SELECT e.parent_event_id FROM events e JOIN ancestors a ON e.id=a.id WHERE e.parent_event_id IS NOT NULL)
@@ -597,17 +622,10 @@ async function saveEvent(
       });
     }
     await appendRounds(tx, id, additional, now, main, parentId);
-    const merge = await mergeEventTags(tx, input.slug, id, now, event?.slug);
-    if (parentId) {
-      const parentSlugRes = await tx.execute({
-        sql: "SELECT slug FROM events WHERE id = ? LIMIT 1",
-        args: [parentId],
-      });
-      const parentSlug = parentSlugRes.rows[0]?.["slug"];
-      if (typeof parentSlug === "string" && parentSlug.length > 0) {
-        await mergePendingTagsInTransaction(tx, [cacheTag.event(parentSlug)], now);
-      }
-    }
+    const merge = await mergeEventTags(tx, input.slug, id, now, event?.slug, [
+      parentId,
+      event?.parent_event_id,
+    ]);
     return {
       ok: true as const,
       eventId: id,
@@ -743,7 +761,32 @@ async function changeLifecycle(
       ],
     });
     if (!updated.rowsAffected) return eventWriteFailure("version_conflict", 409);
-    const merge = await mergeEventTags(tx, event.slug, event.id, now);
+    if (
+      "reason" in change ||
+      "restore" in change ||
+      ("status" in change && change.status === "archived")
+    ) {
+      await recordAdminAuditLog(tx, {
+        actorUserId: input.actorId,
+        action:
+          "reason" in change
+            ? "event_takedown"
+            : "restore" in change
+              ? "event_restore"
+              : "event_archive",
+        targetType: "event",
+        targetId: event.id,
+        metadata: {
+          eventSlug: event.slug,
+          status,
+          reason: "reason" in change ? change.reason : null,
+        },
+        createdAt: now.toISOString(),
+      });
+    }
+    const merge = await mergeEventTags(tx, event.slug, event.id, now, undefined, [
+      event.parent_event_id,
+    ]);
     return {
       ok: true as const,
       eventId: event.id,
@@ -835,7 +878,9 @@ export async function decideSubmission(
       ],
     });
     if (!updated.rowsAffected) return eventWriteFailure("not_found", 404);
-    const merge = await mergeEventTags(tx, event.slug, event.id, now);
+    const merge = await mergeEventTags(tx, event.slug, event.id, now, undefined, [
+      event.parent_event_id,
+    ]);
     return { ok: true as const, cacheTags: merge.requested };
   });
 }
