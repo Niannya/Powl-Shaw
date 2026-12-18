@@ -169,9 +169,12 @@ describe("PowlShaw mobile app & PWA contract", () => {
     );
     expect(iosScene).toContain("allowsBackForwardNavigationGestures = true");
 
-    const offlineShell = readFileSync(resolve(repoRoot, "apps/mobile/dist/offline.html"), "utf8");
-    expect(offlineShell).toContain("probeReachability");
-    expect(offlineShell).toContain("offline-library/index.json");
-    expect(offlineShell).toContain("ps-mobile-server-url");
+    const offlineShellGenerator = readFileSync(
+      resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs"),
+      "utf8",
+    );
+    expect(offlineShellGenerator).toContain("probeReachability");
+    expect(offlineShellGenerator).toContain("offline-library/index.json");
+    expect(offlineShellGenerator).toContain("ps-mobile-server-url");
   });
 });
