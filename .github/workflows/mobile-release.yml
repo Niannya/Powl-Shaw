@@ -7,13 +7,29 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 0.1.0)"
+        description: "Release version without leading v (e.g. 0.2.0)"
         required: false
         default: ""
       server_url:
         description: "Override online PowlShaw origin (default: https://powlshaw.vercel.app)"
         required: false
         default: "https://powlshaw.vercel.app"
+      platform:
+        description: "Target platform(s) to build"
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+        default: all
+      ios_runner:
+        description: "GitHub macOS runner image for iOS build"
+        type: choice
+        options:
+          - macos-latest
+          - macos-15
+          - macos-15-intel
+        default: macos-latest
       publish_release:
         description: "Create or update a GitHub Release"
         type: boolean
@@ -24,7 +40,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: mobile-release-${{ github.ref }}
+  group: mobile-release-${{ github.ref }}-${{ github.event.inputs.platform || 'all' }}
   cancel-in-progress: false
 
 env:
@@ -37,6 +53,8 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       version_code: ${{ steps.meta.outputs.version_code }}
       tag: ${{ steps.meta.outputs.tag }}
+      platform: ${{ steps.meta.outputs.platform }}
+      ios_runner: ${{ steps.meta.outputs.ios_runner }}
       should_release: ${{ steps.meta.outputs.should_release }}
     steps:
       - uses: actions/checkout@v4
@@ -46,6 +64,8 @@ jobs:
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
+            PLATFORM="all"
+            IOS_RUNNER="macos-latest"
             SHOULD_RELEASE="true"
           else
             INPUT_VER="${{ github.event.inputs.version }}"
@@ -55,6 +75,8 @@ jobs:
               VERSION="$(node -p 'require("./apps/mobile/package.json").version')"
             fi
             TAG="app-v${VERSION}"
+            PLATFORM="${{ github.event.inputs.platform || 'all' }}"
+            IOS_RUNNER="${{ github.event.inputs.ios_runner || 'macos-latest' }}"
             SHOULD_RELEASE="${{ github.event.inputs.publish_release || 'true' }}"
           fi
 
@@ -70,10 +92,13 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "platform=${PLATFORM}" >> "$GITHUB_OUTPUT"
+          echo "ios_runner=${IOS_RUNNER}" >> "$GITHUB_OUTPUT"
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
 
   build-android:
     needs: prepare
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     outputs:
@@ -138,7 +163,8 @@ jobs:
 
   build-ios:
     needs: prepare
-    runs-on: macos-15
+    if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios'
+    runs-on: ${{ needs.prepare.outputs.ios_runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -192,49 +218,77 @@ jobs:
 
   release:
     needs: [prepare, build-android, build-ios]
-    if: needs.prepare.outputs.should_release == 'true'
+    if: >-
+      always() &&
+      needs.prepare.outputs.should_release == 'true' &&
+      (needs.build-android.result == 'success' || needs.build-ios.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Download Android artifacts (when built)
+        if: needs.build-android.result == 'success'
+        uses: actions/download-artifact@v4
         with:
           name: android-artifacts
           path: release-assets
-      - uses: actions/download-artifact@v4
+      - name: Download iOS artifacts (when built)
+        if: needs.build-ios.result == 'success'
+        uses: actions/download-artifact@v4
         with:
           name: ios-artifacts
           path: release-assets
-      - name: Generate SHA-256 checksums and release notes
+      - name: Merge existing release assets and refresh SHA-256 checksums
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
+          IOS_BUILT: ${{ needs.build-ios.result }}
           SERVER_URL: ${{ env.POWLSHAW_APP_URL }}
         run: |
+          mkdir -p release-assets
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            mkdir -p existing-assets
+            gh release download "${TAG}" --dir existing-assets --pattern '*.apk' --pattern '*.aab' --pattern '*.ipa' || true
+            for f in existing-assets/*; do
+              [ -f "$f" ] || continue
+              base="$(basename "$f")"
+              if [ ! -f "release-assets/${base}" ]; then
+                cp "$f" "release-assets/${base}"
+              fi
+            done
+          fi
+          rm -f release-assets/SHA256SUMS.txt
           (cd release-assets && sha256sum * > SHA256SUMS.txt)
+
           cat <<EOF > release-notes.md
           ## 破晓 PowlShaw 移动客户端 v${VERSION}
 
           - **线上站点**：\`${SERVER_URL}\`
           - **应用包名**：\`com.powlshaw.app\`
-          - **Android 签名状态**：$( [[ "${ANDROID_SIGNED}" == "true" ]] && echo "正式 Release Keystore 签名（支持后续版本无缝覆盖升级）" || echo "调试签名预览版（配置 ANDROID_KEYSTORE_* Secrets 后自动切换正式签名）" )
+          - **Android 签名状态**：$( [[ "${ANDROID_SIGNED}" == "true" || -f "release-assets/PowlShaw-v${VERSION}-android-release.apk" ]] && echo "正式 Release Keystore 签名（支持后续版本无缝覆盖升级）" || echo "调试签名预览版" )
+
+          ### 核心更新亮点（v${VERSION}）
+          - 修复真机 Capacitor 同步监听句柄引发的 \`global-error.tsx\` 崩溃死循环与按钮无反馈问题，原生桥接增设独立错误边界。
+          - 新增**双轨离线阅读缓存与离线书架**（\`/offline\` + 原生沙盒文件系统双向镜像）：自动留存最近 30 篇公开作品/已解锁共读章 + 阅读工具栏一键「离线保存」，彻底断网冷启动也能在素纸昼夜阅读器中直接阅读。
+          - 全新原生离线中心（实时测速诊断、自定义 HTTPS 镜像域名切换、不误拦 403/404 业务页）与弱网三件套（静态资源 Service Worker \`/sw.js\`、2px 路由加载丝线、非阻塞断网横幅）。
 
           ### 下载与安装说明
 
           #### Android（安卓）
-          1. 下载 \`PowlShaw-v${VERSION}-android-*.apk\` 直接安装（首次安装如提示未知来源，请允许浏览器/文件管理器安装）。
-          2. 支持 Android 15/16 Edge-to-Edge 安全区、四案素纸×昼夜状态栏同步、预测性返回与书摘图系统原生分享/保存。
+          1. 下载 \`PowlShaw-v${VERSION}-android-release.apk\` 直接安装或覆盖升级（保留原有登录态与离线书架）。
+          2. 首次安装如提示未知来源，请允许浏览器/文件管理器安装。
 
           #### iOS（苹果）
-          - **侧载安装**：下载 \`PowlShaw-v${VERSION}-ios-unsigned.ipa\`，使用 **AltStore / SideStore / Sideloadly / TrollStore / LiveContainer** 签名安装。
-          - **免侧载主屏安装（推荐普通 iOS 用户）**：使用 Safari 打开 \`${SERVER_URL}\`，点击底部分享图标 → **「添加到主屏幕」**，即可以独立全屏 PWA 形态使用同样的底部导览栏与素纸昼夜适配。
+          - **侧载安装**：下载 \`PowlShaw-v${VERSION}-ios-unsigned.ipa\`（如当前因 GitHub macOS 队列限容尚未附带，可稍后在 Actions 手动触发 \`platform=ios\` 补传），使用 **AltStore / SideStore / Sideloadly / TrollStore / LiveContainer** 签名安装。
+          - **免侧载主屏安装（推荐普通 iOS 用户）**：使用 Safari 打开 \`${SERVER_URL}\`，点击底部分享图标 → **「添加到主屏幕」**，即可获得同款底部导览与离线书架体验。
 
           ### 文件校验（SHA-256）
           \`\`\`
           $(cat release-assets/SHA256SUMS.txt)
           \`\`\`
           EOF
-      - name: Publish GitHub Release
+      - name: Publish or update GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
