@@ -47,6 +47,7 @@ import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/
 import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
 import { useAuthCookie } from "@/lib/ui/auth-cookie";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
+import { useOfflineReadingSync } from "@/lib/ui/use-offline-reading-sync";
 import {
   applyBubbleQuoteHighlights,
   clearBubbleQuoteHighlights,
@@ -133,6 +134,39 @@ export function WorkReadingClient({
 
   const chapterSlugParam = view.currentChapter?.slug ?? null;
 
+  const offlinePayload = useMemo(() => {
+    const html = view.reading.contentHtml;
+    if (!html || html.trim().length === 0) return null;
+    const authorLabel =
+      view.bylines.kind === "signed"
+        ? view.bylines.authors.map((a) => a.displayName).join(" · ")
+        : view.bylines.stageAliasCode;
+    const href = chapterSlugParam
+      ? `/works/${encodeURIComponent(view.work.slug)}/${encodeURIComponent(chapterSlugParam)}`
+      : `/works/${encodeURIComponent(view.work.slug)}`;
+    return {
+      key: chapterSlugParam
+        ? `work:${view.work.slug}:${chapterSlugParam}`
+        : `work:${view.work.slug}`,
+      kind: "work" as const,
+      title: view.work.title,
+      subtitle: view.currentChapter?.title ?? null,
+      authorLabel,
+      href,
+      wordCount: view.work.wordCount,
+      contentHtml: html,
+    };
+  }, [
+    chapterSlugParam,
+    view.bylines,
+    view.currentChapter?.title,
+    view.reading.contentHtml,
+    view.work.slug,
+    view.work.title,
+    view.work.wordCount,
+  ]);
+  const offlineSaveSlot = useOfflineReadingSync(offlinePayload);
+
   const fetchViewerState = useCallback(
     async (signal?: AbortSignal) => {
       const query = chapterSlugParam ? `?chapterSlug=${encodeURIComponent(chapterSlugParam)}` : "";
@@ -210,11 +244,13 @@ export function WorkReadingClient({
             },
           }
         : {}),
+      ...(offlineSaveSlot ? { offlineSave: offlineSaveSlot } : {}),
     };
   }, [
     catalog.pages.reading.notesDrawerTrigger,
     chapterSlugParam,
     isLoggedIn,
+    offlineSaveSlot,
     readerBar.bubblesToggle,
     view.backlinks.volume?.href,
     view.work.slug,

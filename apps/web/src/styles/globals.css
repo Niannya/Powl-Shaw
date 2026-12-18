@@ -2354,3 +2354,56 @@ html[data-ps-native-app="1"] button {
     transition: none;
   }
 }
+
+/* Weak-network 2px vermilion route-loading progress bar (`modern-web-guidance` `progress`) */
+.ps-nav-progress {
+  position: fixed;
+  top: var(--safe-area-top);
+  inset-inline: 0;
+  z-index: 170;
+  display: block;
+  inline-size: 100%;
+  block-size: 2px;
+  appearance: none;
+  border: 0 solid transparent;
+  overflow: clip;
+  pointer-events: none;
+  background: transparent;
+  container-type: inline-size;
+  --progress-bar-indeterminate-size: 32%;
+  --progress-bar-indeterminate-duration: 1.25s;
+}
+
+.ps-nav-progress::-webkit-progress-bar {
+  background: transparent;
+}
+
+.ps-nav-progress::-webkit-progress-value {
+  background: var(--accent-vermilion);
+  animation: ps-nav-progress-slide var(--progress-bar-indeterminate-duration) infinite linear;
+}
+
+.ps-nav-progress::-moz-progress-bar {
+  background: var(--accent-vermilion);
+  animation: ps-nav-progress-slide var(--progress-bar-indeterminate-duration) infinite linear;
+}
+
+@keyframes ps-nav-progress-slide {
+  from,
+  to {
+    inline-size: var(--progress-bar-indeterminate-size);
+    margin-right: auto;
+  }
+  from {
+    translate: -100%;
+  }
+  to {
+    translate: 100cqi;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-nav-progress {
+    --progress-bar-indeterminate-duration: 6s;
+  }
+}

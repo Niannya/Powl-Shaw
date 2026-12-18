@@ -2,8 +2,10 @@
 
 import { V6_PAPERS, type EffectiveTheme, type PaperKey } from "./appearance";
 
-interface CapacitorPluginListenerHandle {
-  remove: () => Promise<void>;
+export type MaybePromise<T> = T | Promise<T>;
+
+export interface CapacitorPluginListenerHandle {
+  remove: () => MaybePromise<void>;
 }
 
 interface CapacitorSystemBarsPlugin {
@@ -19,9 +21,17 @@ interface CapacitorAppPlugin {
   addListener?: (
     eventName: "backButton",
     listenerFunc: (event: { canGoBack: boolean }) => void,
-  ) => Promise<CapacitorPluginListenerHandle>;
+  ) => MaybePromise<CapacitorPluginListenerHandle>;
   exitApp?: () => Promise<void>;
   minimizeApp?: () => Promise<void>;
+}
+
+interface CapacitorNetworkPlugin {
+  getStatus?: () => Promise<{ connected: boolean; connectionType?: string }>;
+  addListener?: (
+    eventName: "networkStatusChange",
+    listenerFunc: (status: { connected: boolean; connectionType?: string }) => void,
+  ) => MaybePromise<CapacitorPluginListenerHandle>;
 }
 
 interface CapacitorBrowserPlugin {
@@ -41,8 +51,18 @@ interface CapacitorFilesystemPlugin {
     path: string;
     data: string;
     directory: "CACHE" | "DOCUMENTS" | "DATA";
+    encoding?: "utf8";
     recursive?: boolean;
-  }) => Promise<{ uri: string }>;
+  }) => Promise<{ uri?: string }>;
+  readFile?: (options: {
+    path: string;
+    directory: "CACHE" | "DOCUMENTS" | "DATA";
+    encoding?: "utf8";
+  }) => Promise<{ data: string | Blob }>;
+  deleteFile?: (options: {
+    path: string;
+    directory: "CACHE" | "DOCUMENTS" | "DATA";
+  }) => Promise<void>;
   getUri?: (options: {
     path: string;
     directory: "CACHE" | "DOCUMENTS" | "DATA";
@@ -70,6 +90,7 @@ export interface CapacitorGlobal {
     SystemBars?: CapacitorSystemBarsPlugin;
     StatusBar?: CapacitorStatusBarPlugin;
     App?: CapacitorAppPlugin;
+    Network?: CapacitorNetworkPlugin;
     Browser?: CapacitorBrowserPlugin;
     Haptics?: CapacitorHapticsPlugin;
     Filesystem?: CapacitorFilesystemPlugin;
@@ -95,18 +116,26 @@ export function getCapacitor(): CapacitorGlobal | null {
 
 export function isCapacitorNative(): boolean {
   if (typeof window === "undefined") return false;
-  const cap = getCapacitor();
-  if (cap?.isNativePlatform?.() === true) return true;
-  return /PowlShawApp\//i.test(navigator.userAgent);
+  try {
+    const cap = getCapacitor();
+    if (cap?.isNativePlatform?.() === true) return true;
+    return /PowlShawApp\//i.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
 }
 
 export function getNativePlatform(): NativePlatform {
   if (typeof window === "undefined") return "web";
-  const cap = getCapacitor();
-  const platform = cap?.getPlatform?.();
-  if (platform === "ios" || platform === "android") return platform;
-  if (/PowlShawApp\//i.test(navigator.userAgent)) {
-    return /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "android";
+  try {
+    const cap = getCapacitor();
+    const platform = cap?.getPlatform?.();
+    if (platform === "ios" || platform === "android") return platform;
+    if (/PowlShawApp\//i.test(navigator.userAgent)) {
+      return /iPhone|iPad|iPod/i.test(navigator.userAgent) ? "ios" : "android";
+    }
+  } catch {
+    // Ignore platform probing errors
   }
   return "web";
 }
@@ -117,6 +146,87 @@ export function isStandaloneDisplay(): boolean {
   if (window.matchMedia?.("(display-mode: standalone)").matches) return true;
   const nav = navigator as Navigator & { standalone?: boolean };
   return nav.standalone === true;
+}
+
+/**
+ * Returns the local bundled Capacitor offline-center URL (`offline.html`) when running
+ * inside the native container so users can switch server mirrors or read cached works even
+ * if the remote server is unreachable.
+ */
+export function getNativeOfflineCenterUrl(section?: "library" | "network"): string | null {
+  if (!isCapacitorNative()) return null;
+  const platform = getNativePlatform();
+  const base =
+    platform === "ios" ? "capacitor://localhost/offline.html" : "https://localhost/offline.html";
+  return section ? `${base}#${section}` : base;
+}
+
+/**
+ * Safely subscribes to a Capacitor plugin event across BOTH:
+ * - Injected native `window.Capacitor.Plugins.*` where `JSExport.java` / `native-bridge.js`
+ *   returns a **synchronous** `{ remove }` handle (NOT a Promise!), and
+ * - JS-wrapped Capacitor plugin proxies that return `Promise<{ remove }>`.
+ */
+export function addCapacitorListener<TEvent>(
+  plugin:
+    | {
+        addListener?: (
+          eventName: never,
+          listener: (event: TEvent) => void,
+        ) => MaybePromise<CapacitorPluginListenerHandle>;
+      }
+    | null
+    | undefined,
+  eventName: string,
+  listener: (event: TEvent) => void,
+): () => void {
+  if (!plugin || typeof plugin.addListener !== "function") {
+    return () => {};
+  }
+
+  let disposed = false;
+  let removeFn: (() => MaybePromise<void>) | null = null;
+
+  try {
+    const rawResult = (
+      plugin.addListener as (
+        name: string,
+        fn: (event: TEvent) => void,
+      ) => MaybePromise<CapacitorPluginListenerHandle>
+    )(eventName, listener);
+
+    void Promise.resolve(rawResult)
+      .then((handle) => {
+        if (!handle || typeof handle.remove !== "function") return;
+        if (disposed) {
+          try {
+            void Promise.resolve(handle.remove()).catch(() => {});
+          } catch {
+            // Ignore cleanup failure
+          }
+        } else {
+          removeFn = handle.remove;
+        }
+      })
+      .catch(() => {
+        // Ignore unsupported listener registration
+      });
+  } catch {
+    return () => {};
+  }
+
+  return () => {
+    disposed = true;
+    const fn = removeFn;
+    removeFn = null;
+    if (fn) {
+      try {
+        void Promise.resolve(fn()).catch(() => {});
+      } catch {
+        // Ignore cleanup failure
+      }
+    }
+  };
 }
 
 export function resolvePaperGroundHex(paper: PaperKey, effectiveTheme: EffectiveTheme): string {
@@ -151,7 +261,7 @@ export async function syncNativeSystemBars(
 
   try {
     if (plugins?.SystemBars?.setStyle) {
-      await plugins.SystemBars.setStyle({ style: barStyle });
+      await Promise.resolve(plugins.SystemBars.setStyle({ style: barStyle }));
     }
   } catch {
     // Ignore unsupported platform versions.
@@ -159,7 +269,7 @@ export async function syncNativeSystemBars(
 
   try {
     if (plugins?.StatusBar?.setStyle) {
-      await plugins.StatusBar.setStyle({ style: barStyle });
+      await Promise.resolve(plugins.StatusBar.setStyle({ style: barStyle }));
     }
   } catch {
     // Ignore unsupported platform versions.
@@ -167,7 +277,7 @@ export async function syncNativeSystemBars(
 
   try {
     if (plugins?.StatusBar?.setBackgroundColor) {
-      await plugins.StatusBar.setBackgroundColor({ color: groundHex });
+      await Promise.resolve(plugins.StatusBar.setBackgroundColor({ color: groundHex }));
     }
   } catch {
     // Android 15/16 edge-to-edge treats setBackgroundColor as a no-op; ignore safely.
@@ -177,7 +287,7 @@ export async function syncNativeSystemBars(
 export async function hideNativeSplashScreen(): Promise<void> {
   if (!isCapacitorNative()) return;
   try {
-    await getCapacitor()?.Plugins?.SplashScreen?.hide?.({ fadeOutDuration: 180 });
+    await Promise.resolve(getCapacitor()?.Plugins?.SplashScreen?.hide?.({ fadeOutDuration: 180 }));
   } catch {
     // Ignore when splash is already hidden.
   }
@@ -189,9 +299,13 @@ export function triggerNativeHaptic(style: "light" | "medium" = "light"): void {
   const haptics = getCapacitor()?.Plugins?.Haptics;
   if (!haptics?.impact) return;
   const nativeStyle = style === "medium" ? "MEDIUM" : "LIGHT";
-  void haptics.impact({ style: nativeStyle }).catch(() => {
-    // Ignore haptic unavailability on simulators or muted devices.
-  });
+  try {
+    void Promise.resolve(haptics.impact({ style: nativeStyle })).catch(() => {
+      // Ignore haptic unavailability on simulators or muted devices.
+    });
+  } catch {
+    // Ignore synchronous plugin rejection
+  }
 }
 
 export async function openExternalUrlNatively(
@@ -203,14 +317,65 @@ export async function openExternalUrlNatively(
   const browser = getCapacitor()?.Plugins?.Browser;
   if (!browser?.open) return false;
   try {
-    await browser.open({
-      url,
-      toolbarColor: resolvePaperGroundHex(paper, effectiveTheme),
-      presentationStyle: "popover",
-    });
+    await Promise.resolve(
+      browser.open({
+        url,
+        toolbarColor: resolvePaperGroundHex(paper, effectiveTheme),
+        presentationStyle: "popover",
+      }),
+    );
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function writeNativeDataUtf8(path: string, content: string): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
+  const fs = getCapacitor()?.Plugins?.Filesystem;
+  if (!fs?.writeFile) return false;
+  try {
+    await Promise.resolve(
+      fs.writeFile({
+        path,
+        data: content,
+        directory: "DATA",
+        encoding: "utf8",
+        recursive: true,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function readNativeDataUtf8(path: string): Promise<string | null> {
+  if (!isCapacitorNative()) return null;
+  const fs = getCapacitor()?.Plugins?.Filesystem;
+  if (!fs?.readFile) return null;
+  try {
+    const res = await Promise.resolve(
+      fs.readFile({
+        path,
+        directory: "DATA",
+        encoding: "utf8",
+      }),
+    );
+    return typeof res?.data === "string" ? res.data : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteNativeDataFile(path: string): Promise<void> {
+  if (!isCapacitorNative()) return;
+  const fs = getCapacitor()?.Plugins?.Filesystem;
+  if (!fs?.deleteFile) return;
+  try {
+    await Promise.resolve(fs.deleteFile({ path, directory: "DATA" }));
+  } catch {
+    // Ignore missing file
   }
 }
 
@@ -251,24 +416,30 @@ export async function shareOrSaveImageBlob(
       try {
         const base64 = await blobToBase64(blob);
         const path = `shares/${Date.now()}-${safeFilename}`;
-        const written = await plugins.Filesystem.writeFile({
-          path,
-          data: base64,
-          directory: "CACHE",
-          recursive: true,
-        });
-        let fileUri = written.uri;
+        const written = await Promise.resolve(
+          plugins.Filesystem.writeFile({
+            path,
+            data: base64,
+            directory: "CACHE",
+            recursive: true,
+          }),
+        );
+        let fileUri = written?.uri;
         if (!fileUri && plugins.Filesystem.getUri) {
-          const resolved = await plugins.Filesystem.getUri({ path, directory: "CACHE" });
-          fileUri = resolved.uri;
+          const resolved = await Promise.resolve(
+            plugins.Filesystem.getUri({ path, directory: "CACHE" }),
+          );
+          fileUri = resolved?.uri;
         }
         if (fileUri) {
           triggerNativeHaptic("light");
-          await plugins.Share.share({
-            title,
-            files: [fileUri],
-            dialogTitle: title,
-          });
+          await Promise.resolve(
+            plugins.Share.share({
+              title,
+              files: [fileUri],
+              dialogTitle: title,
+            }),
+          );
           return "shared";
         }
       } catch (error) {

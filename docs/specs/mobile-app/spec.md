@@ -109,3 +109,21 @@ Status: approved (2026-12-18)
 - **与现有工作流隔离**：
   - `.github/workflows/ci.yml` 保持只验证 Web/Monorepo 核心门禁（`pnpm verify` + `pnpm build`），不拖慢日常提交；
   - `eslint.config.mjs`、`.prettierignore`、`.gitignore` 明确忽略 `apps/mobile/{android,ios,dist}` 原生工程生成文件。
+
+---
+
+## 5. v0.2.0 可靠性、双轨离线阅读与弱网架构升级（2026-12-18）
+
+- **原生监听兼容与根错误隔离**：
+  - `apps/web/src/lib/ui/native-bridge.ts` 提供 `addCapacitorListener`，通过 `Promise.resolve(...)` 兼容 Capacitor Android/iOS 原生注入（`JSExport` / `native-bridge.js`）同步返回 `{ remove }` 句柄与 JS 代理返回 `Promise` 两种形态，根治 `RootLayout` 触发 `global-error.tsx` 死循环；
+  - `NativeAppBridge` 外层包裹独立 `NativeBridgeErrorBoundary`，禁止任何插件/WebView 异常外溢至主应用。
+- **错误边界与原生拦截精准化**：
+  - `global-error.tsx` 与 `error.tsx` 按钮点击即刻反馈加载状态并附 550ms 硬刷新兜底，补全安全区、昼夜配色、离线书架与线路切换入口；
+  - Android `MainActivity.java` 定制 `BridgeWebViewClient`，仅在真实网络层故障（忽略 `ERROR_UNKNOWN`）与上游 `502–504` 网关异常时跳往 `offline.html?reason=...&code=...`，保留站点自身 `403`/`404`/`500` 页面；同时记住用户从 `offline.html` 显式保存的单个自定义 HTTPS 镜像域名，不放开通配符 `*`。
+- **双轨离线阅读缓存与离线书架**：
+  - `apps/web/src/lib/ui/offline-cache.ts` 实现 IndexedDB（`powlshaw-offline-reading-v1`）+ Capacitor `Filesystem`（`Directory.Data/offline-library/`）双向镜像；
+  - 自动留存近期 30 篇已展卷公开作品/已解锁共读章（可开关与清空），阅读眉栏与移动工具抽屉提供一键「离线保存」钉选；严守盲审与共读防剧透红线；
+  - 站内 `/offline` 与原生 `offline.html` 内置离线书架与素纸阅读器，彻底断网冷启动亦可直接阅读。
+- **弱网优化**：
+  - `apps/web/public/sw.js` 严格仅缓存公开静态资源（`/fonts/*`、`/_next/static/*`、`/brand/*`、`/plates/*`、`/textures/*` 及 manifest），零缓存任何动态 HTML、私密 API 与 `Set-Cookie` 响应；
+  - 全局挂载 `2px` 朱砂语义化 `<progress>` 路由加载进度丝线与非阻塞网络状态横幅。

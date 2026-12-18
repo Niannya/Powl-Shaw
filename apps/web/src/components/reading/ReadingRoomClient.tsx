@@ -22,6 +22,7 @@ import {
 } from "@/components/primitives";
 import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
+import { useOfflineReadingSync } from "@/lib/ui/use-offline-reading-sync";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
   applyBubbleQuoteHighlights,
@@ -127,6 +128,30 @@ export function ReadingRoomClient({
 
   const { book, viewerEnrollment, tocChapters, currentChapter, bubbles, coReaderOptions } =
     workbench;
+
+  const offlineChapterPayload = useMemo(() => {
+    const html = currentChapter.sanitizedHtml;
+    if (!html || html.trim().length === 0) return null;
+    return {
+      key: `reading:${book.slug}:${currentChapter.chapterIndex}`,
+      kind: "reading" as const,
+      title: book.title,
+      subtitle: currentChapter.title,
+      authorLabel: book.bookAuthor,
+      href: `/reading/${encodeURIComponent(book.slug)}/${currentChapter.chapterIndex}`,
+      wordCount: currentChapter.wordCount,
+      contentHtml: html,
+    };
+  }, [
+    book.bookAuthor,
+    book.slug,
+    book.title,
+    currentChapter.chapterIndex,
+    currentChapter.sanitizedHtml,
+    currentChapter.title,
+    currentChapter.wordCount,
+  ]);
+  const offlineSaveSlot = useOfflineReadingSync(offlineChapterPayload);
 
   const refreshWorkbench = useCallback(async () => {
     try {
@@ -501,6 +526,7 @@ export function ReadingRoomClient({
           setNotesOpen(true);
         },
       },
+      ...(offlineSaveSlot ? { offlineSave: offlineSaveSlot } : {}),
     }),
     [
       book.slug,
@@ -508,6 +534,7 @@ export function ReadingRoomClient({
       bubblesVisible,
       currentChapter.title,
       handleToggleSpoilerLock,
+      offlineSaveSlot,
       p5.workBubblesToggleOff,
       p5.workBubblesToggleOn,
       readerBar.spoilerLockOff,

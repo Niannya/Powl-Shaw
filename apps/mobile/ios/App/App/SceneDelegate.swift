@@ -4,6 +4,14 @@ import Capacitor
 private final class PowlShawViewController: CAPBridgeViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
+        let isDark = traitCollection.userInterfaceStyle == .dark
+        let bg = isDark
+            ? UIColor(red: 20.0 / 255.0, green: 19.0 / 255.0, blue: 17.0 / 255.0, alpha: 1.0)
+            : UIColor(red: 249.0 / 255.0, green: 248.0 / 255.0, blue: 245.0 / 255.0, alpha: 1.0)
+        view.backgroundColor = bg
+        webView?.isOpaque = false
+        webView?.backgroundColor = bg
+        webView?.scrollView.backgroundColor = bg
         webView?.allowsBackForwardNavigationGestures = true
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
     }

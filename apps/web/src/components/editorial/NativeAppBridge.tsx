@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState, type ReactNode } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { MOBILE_APP_COPY } from "@/config/site-copy";
 import { useAppearanceState } from "@/lib/ui/appearance";
-import { useClientPathname } from "@/lib/ui/client-pathname";
+import { useClientPathname, useClientRoute } from "@/lib/ui/client-pathname";
 import {
+  addCapacitorListener,
   getCapacitor,
+  getNativeOfflineCenterUrl,
   getNativePlatform,
   hideNativeSplashScreen,
   isCapacitorNative,
@@ -37,27 +40,82 @@ function isRootExitRoute(pathname: string): boolean {
   return pathname === "/" || pathname === "/home";
 }
 
+interface BridgeBoundaryState {
+  readonly failed: boolean;
+}
+
 /**
- * Global client bridge for Capacitor native containers & standalone PWA shells.
- * - Zero SSR output & zero inline scripts (preserves Phase 0 CSP hashes).
- * - Syncs V6 four-paper × day/night theme to `<meta name="theme-color">` and native SystemBars/StatusBar.
- * - Handles Android hardware/predictive back button, external URL in-app browser routing,
- *   and opt-in pull-to-refresh on editorial index screens.
+ * Hard isolation boundary around `<NativeAppBridgeInner />`:
+ * guarantees that no WebView / Capacitor plugin quirk can ever bubble up to `RootLayout`
+ * and trigger `global-error.tsx`.
  */
+class NativeBridgeErrorBoundary extends Component<
+  { readonly children: ReactNode },
+  BridgeBoundaryState
+> {
+  override state: BridgeBoundaryState = { failed: false };
+
+  static getDerivedStateFromError(): BridgeBoundaryState {
+    return { failed: true };
+  }
+
+  override componentDidCatch(): void {
+    // Swallow native bridge failures silently so the web application keeps functioning.
+  }
+
+  override render(): ReactNode {
+    if (this.state.failed) return null;
+    return this.props.children;
+  }
+}
+
 export function NativeAppBridge() {
+  return (
+    <NativeBridgeErrorBoundary>
+      <NativeAppBridgeInner />
+    </NativeBridgeErrorBoundary>
+  );
+}
+
+/**
+ * Global client bridge for Capacitor native containers, standalone PWAs, and weak-network UX.
+ * - Zero SSR output & zero inline scripts (preserves Phase 0 CSP hashes).
+ * - Uses `addCapacitorListener` to handle BOTH synchronous `JSExport` handles and async Promises.
+ * - Provides 1px vermilion route-loading progress line, non-blocking offline banner, and safe SW registration.
+ */
+function NativeAppBridgeInner() {
   const router = useRouter();
   const pathname = useClientPathname();
+  const routeKey = useClientRoute();
   const { paper, effectiveTheme, hydrated } = useAppearanceState();
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [pullOffset, setPullOffset] = useState(0);
   const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [offlineDismissed, setOfflineDismissed] = useState(false);
+  const [recheckingNet, setRecheckingNet] = useState(false);
+  const [navPendingFromRoute, setNavPendingFromRoute] = useState<string | null>(null);
+  const navLoading = navPendingFromRoute !== null && navPendingFromRoute === routeKey;
 
   const paperRef = useRef(paper);
   const themeRef = useRef(effectiveTheme);
   const pathnameRef = useRef(pathname);
+  const wasOfflineRef = useRef(false);
   const lastBackPressRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
+  const navTimerRef = useRef<number | null>(null);
+
+  const showToast = (message: string) => {
+    setToastMessage(message);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = null;
+    }, 2200);
+  };
 
   useEffect(() => {
     paperRef.current = paper;
@@ -68,7 +126,15 @@ export function NativeAppBridge() {
     pathnameRef.current = pathname;
   }, [pathname]);
 
-  // 1. Tag `<html>` for native / standalone styling and dismiss native splash after first paint.
+  // Cancel fallback timeout once the route commits.
+  useEffect(() => {
+    if (navTimerRef.current !== null) {
+      window.clearTimeout(navTimerRef.current);
+      navTimerRef.current = null;
+    }
+  }, [routeKey]);
+
+  // 1. Tag `<html>` for native/standalone styling, dismiss native splash, and register static SW.
   useEffect(() => {
     const doc = document.documentElement;
     const native = isCapacitorNative();
@@ -84,6 +150,17 @@ export function NativeAppBridge() {
     const frame = window.requestAnimationFrame(() => {
       void hideNativeSplashScreen();
     });
+
+    if (
+      typeof navigator !== "undefined" &&
+      "serviceWorker" in navigator &&
+      (window.location.protocol === "https:" || window.location.hostname === "localhost")
+    ) {
+      void navigator.serviceWorker.register("/sw.js", { scope: "/" }).catch(() => {
+        // Ignore Service Worker registration failure in restricted WebViews.
+      });
+    }
+
     return () => {
       window.cancelAnimationFrame(frame);
     };
@@ -95,10 +172,66 @@ export function NativeAppBridge() {
     void syncNativeSystemBars(paper, effectiveTheme);
   }, [paper, effectiveTheme, hydrated]);
 
-  // 3. Intercept external http(s) links inside Capacitor WebView to open via system in-app browser.
+  // 3. Real-time online / offline status tracking (browser events + Capacitor Network plugin).
   useEffect(() => {
-    if (!isCapacitorNative()) return;
+    const applyConnected = (connected: boolean) => {
+      if (!connected) {
+        wasOfflineRef.current = true;
+        setIsOffline(true);
+        setOfflineDismissed(false);
+      } else {
+        setIsOffline(false);
+        setRecheckingNet(false);
+        if (wasOfflineRef.current) {
+          wasOfflineRef.current = false;
+          showToast(MOBILE_APP_COPY.networkRestoredNotice);
+        }
+      }
+    };
 
+    if (typeof navigator !== "undefined" && navigator.onLine === false) {
+      applyConnected(false);
+    }
+
+    const onOnline = () => applyConnected(true);
+    const onOffline = () => applyConnected(false);
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+
+    const networkPlugin = getCapacitor()?.Plugins?.Network;
+    if (networkPlugin?.getStatus) {
+      try {
+        void Promise.resolve(networkPlugin.getStatus())
+          .then((status) => {
+            if (status && typeof status.connected === "boolean") {
+              applyConnected(status.connected);
+            }
+          })
+          .catch(() => {});
+      } catch {
+        // Ignore plugin probe failure
+      }
+    }
+
+    const removeNetworkListener = addCapacitorListener<{ connected?: boolean }>(
+      networkPlugin,
+      "networkStatusChange",
+      (status) => {
+        if (status && typeof status.connected === "boolean") {
+          applyConnected(status.connected);
+        }
+      },
+    );
+
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      removeNetworkListener();
+    };
+  }, []);
+
+  // 4. Intercept external links in Capacitor + show immediate 1px progress bar for in-app navigation.
+  useEffect(() => {
     const onClick = (event: MouseEvent) => {
       if (
         event.defaultPrevented ||
@@ -127,46 +260,57 @@ export function NativeAppBridge() {
       }
 
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
-      if (parsed.origin === window.location.origin) return;
 
-      event.preventDefault();
-      void openExternalUrlNatively(parsed.href, paperRef.current, themeRef.current).then(
-        (opened) => {
-          if (!opened) {
-            window.open(parsed.href, "_blank", "noopener,noreferrer");
-          }
-        },
-      );
+      // External URL inside native Capacitor WebView → open in SFSafariViewController / Custom Tabs.
+      if (parsed.origin !== window.location.origin) {
+        if (!isCapacitorNative()) return;
+        event.preventDefault();
+        void openExternalUrlNatively(parsed.href, paperRef.current, themeRef.current).then(
+          (opened) => {
+            if (!opened) {
+              window.open(parsed.href, "_blank", "noopener,noreferrer");
+            }
+          },
+        );
+        return;
+      }
+
+      // Same-origin navigation feedback for weak networks (skip same-route hash jumps or `_blank`).
+      if (anchor.target && anchor.target !== "_self") return;
+      const nextRoute = parsed.pathname + parsed.search;
+      const currentRoute = window.location.pathname + window.location.search;
+      if (nextRoute === currentRoute) return;
+
+      setNavPendingFromRoute(currentRoute);
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+      navTimerRef.current = window.setTimeout(() => {
+        setNavPendingFromRoute(null);
+        navTimerRef.current = null;
+      }, 12000);
     };
 
     document.addEventListener("click", onClick);
     return () => {
       document.removeEventListener("click", onClick);
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+        navTimerRef.current = null;
+      }
     };
   }, []);
 
-  // 4. Android hardware / predictive back button handler.
+  // 5. Android hardware / predictive back button handler (safe for synchronous JSExport handles).
   useEffect(() => {
     if (!isCapacitorNative()) return;
     const appPlugin = getCapacitor()?.Plugins?.App;
     if (!appPlugin?.addListener) return;
 
-    let active = true;
-    let removeListener: (() => Promise<void>) | null = null;
-
-    const showToast = (message: string) => {
-      setToastMessage(message);
-      if (toastTimerRef.current !== null) {
-        window.clearTimeout(toastTimerRef.current);
-      }
-      toastTimerRef.current = window.setTimeout(() => {
-        setToastMessage(null);
-        toastTimerRef.current = null;
-      }, 2100);
-    };
-
-    void appPlugin
-      .addListener("backButton", ({ canGoBack }) => {
+    const removeBackListener = addCapacitorListener<{ canGoBack?: boolean }>(
+      appPlugin,
+      "backButton",
+      ({ canGoBack }) => {
         // First close any top-layer modal dialog or drawer.
         const openDialogs = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
         if (openDialogs.length > 0) {
@@ -202,10 +346,14 @@ export function NativeAppBridge() {
         if (now - lastBackPressRef.current < 2000) {
           lastBackPressRef.current = 0;
           setToastMessage(null);
-          if (appPlugin.minimizeApp) {
-            void appPlugin.minimizeApp();
-          } else if (appPlugin.exitApp) {
-            void appPlugin.exitApp();
+          try {
+            if (appPlugin.minimizeApp) {
+              void Promise.resolve(appPlugin.minimizeApp()).catch(() => {});
+            } else if (appPlugin.exitApp) {
+              void Promise.resolve(appPlugin.exitApp()).catch(() => {});
+            }
+          } catch {
+            // Ignore exit failure
           }
           return;
         }
@@ -213,31 +361,19 @@ export function NativeAppBridge() {
         lastBackPressRef.current = now;
         triggerNativeHaptic("light");
         showToast(MOBILE_APP_COPY.exitConfirmHint);
-      })
-      .then((handle) => {
-        if (active) {
-          removeListener = handle.remove;
-        } else {
-          void handle.remove();
-        }
-      })
-      .catch(() => {
-        // Ignore on platforms without backButton listener.
-      });
+      },
+    );
 
     return () => {
-      active = false;
       if (toastTimerRef.current !== null) {
         window.clearTimeout(toastTimerRef.current);
         toastTimerRef.current = null;
       }
-      if (removeListener) {
-        void removeListener();
-      }
+      removeBackListener();
     };
   }, [router]);
 
-  // 5. Gentle pull-to-refresh on editorial list routes inside native app container.
+  // 6. Gentle pull-to-refresh on editorial list routes inside native app container.
   useEffect(() => {
     if (!isCapacitorNative()) return;
 
@@ -251,7 +387,12 @@ export function NativeAppBridge() {
     const canStartPull = () => {
       if (window.scrollY > 2) return false;
       if (isPullRefreshBlockedRoute(pathnameRef.current)) return false;
-      if (document.querySelector("dialog[open], [popover]:popover-open")) return false;
+      if (document.querySelector("dialog[open]")) return false;
+      try {
+        if (document.querySelector("[popover]:popover-open")) return false;
+      } catch {
+        // Ignore
+      }
       return true;
     };
 
@@ -332,6 +473,30 @@ export function NativeAppBridge() {
     };
   }, [router]);
 
+  const handleRecheckNetwork = async () => {
+    if (recheckingNet) return;
+    setRecheckingNet(true);
+    try {
+      const res = await fetch("/api/health", {
+        method: "GET",
+        cache: "no-store",
+        signal: AbortSignal.timeout(6000),
+      });
+      if (res.ok) {
+        wasOfflineRef.current = false;
+        setIsOffline(false);
+        showToast(MOBILE_APP_COPY.networkRestoredNotice);
+        router.refresh();
+      } else {
+        showToast(MOBILE_APP_COPY.networkOfflineBanner);
+      }
+    } catch {
+      showToast(MOBILE_APP_COPY.networkOfflineBanner);
+    } finally {
+      setRecheckingNet(false);
+    }
+  };
+
   const showPullIndicator = pullOffset > 14 || pullRefreshing;
   const pullText = pullRefreshing
     ? MOBILE_APP_COPY.pullRefreshingHint
@@ -339,8 +504,63 @@ export function NativeAppBridge() {
       ? MOBILE_APP_COPY.pullReleaseHint
       : MOBILE_APP_COPY.pullIdleHint;
 
+  const nativeOfflineCenterUrl = getNativeOfflineCenterUrl("network");
+
   return (
     <>
+      {navLoading ? (
+        <progress className="ps-nav-progress" aria-label={MOBILE_APP_COPY.routeLoadingLabel} />
+      ) : null}
+
+      {isOffline && !offlineDismissed ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="ps-offline-banner fixed inset-x-0 z-[145] border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-4 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
+          style={{ top: "var(--shell-visible-h, var(--safe-area-top))" }}
+        >
+          <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
+            <span className="text-[var(--ink-secondary)]">
+              {recheckingNet
+                ? MOBILE_APP_COPY.networkRetryingStatus
+                : MOBILE_APP_COPY.networkOfflineBanner}
+            </span>
+            <div className="flex items-center gap-3">
+              <Link
+                href="/offline"
+                className="inline-flex min-h-[32px] items-center text-[var(--accent-vermilion-ink)] underline underline-offset-4"
+              >
+                {MOBILE_APP_COPY.offlineShelfTitle}
+              </Link>
+              {nativeOfflineCenterUrl ? (
+                <a
+                  href={nativeOfflineCenterUrl}
+                  className="inline-flex min-h-[32px] items-center text-[var(--ink-secondary)] underline underline-offset-4"
+                >
+                  {MOBILE_APP_COPY.networkSwitchLineAction}
+                </a>
+              ) : null}
+              <button
+                type="button"
+                disabled={recheckingNet}
+                onClick={() => void handleRecheckNetwork()}
+                className="inline-flex min-h-[32px] cursor-pointer items-center border border-[var(--border-control)] bg-transparent px-2.5 text-[var(--ink-primary)] disabled:opacity-60"
+              >
+                {MOBILE_APP_COPY.networkRetryAction}
+              </button>
+              <button
+                type="button"
+                aria-label={MOBILE_APP_COPY.offlineRemoveAction}
+                onClick={() => setOfflineDismissed(true)}
+                className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                ×
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {showPullIndicator ? (
         <div
           aria-live="polite"

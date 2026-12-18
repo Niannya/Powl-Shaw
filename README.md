@@ -1,101 +1,115 @@
 # PowlShaw（破晓）
 
-破晓（PowlShaw）文学社团与写作组档案站：集门廊、外刊阅读、赛事盲审、共读批注、设定馆藏与作品集编排于一体的独立文学站点。
+破晓（PowlShaw · EST. 2017）独立文学社团与写作组档案站及跨端客户端：集门廊扉页、季刊外刊阅读、正赛与多轮活动、风羽丝线评议、独立提问箱、双轨共读批注、展厅合集（FOLIOS / NOTES / THREADS）、空房间、复古时光机（`/past`）以及 **Android / iOS 原生客户端与离线阅读书架** 于一体。
 
-> 旧版 `0.3.0`（Hono + Vercel Blob）已随 Phase 0 清空重建，当前主干基于 **V5.10.1 / V6.0 规格** 与双 `git worktree` 协同架构推进。
+- **线上站点**：[https://powlshaw.vercel.app](https://powlshaw.vercel.app)
+- **移动端下载（Android APK/AAB · iOS IPA）**：[GitHub Releases](https://github.com/Tzimtzum414/PowlShaw/releases)
+- **完整更新日志**：[`CHANGELOG.md`](CHANGELOG.md)
+- **工程契约与现网基线**：[`AGENTS.md`](AGENTS.md)
 
-## 核心设计规格（`docs/superpowers/specs/`）
+---
 
-本项目的所有视觉美学、领域模型、安全边界与协同工程约束均以 [`docs/superpowers/specs/`](docs/superpowers/specs/) 为唯一真相源：
+## 项目当前进度（截至 2026-12-18）
 
-### 1. V6.0 设计冻结规格（[`docs/superpowers/specs/v6/`](docs/superpowers/specs/v6/)）
+> P1–P7 初建期双 `git worktree` 阶段已全面完结退役；站点已在 Vercel + Turso + Cloudflare R2 正式上线运行，当前在 `main` 单主线持续推进 V6.0+ 现网演进（`D76–D91`）与跨端移动端体验打磨。
 
-> 三级治理、晨雾色板、活动循环转轮、丝带评议与全站最新设计定稿（[`CHANGELOG-v6.0.0.md`](docs/superpowers/specs/v6/CHANGELOG-v6.0.0.md)）。
+| 模块                         | 状态               | 核心能力与当前进展                                                                                                                                                                                                                              |
+| ---------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **门廊、季刊首页与视觉系统** | 已上线             | 四案可切换素纸（宣白 / 瓷白 / 破晓玉 / 极白）× 夜墨砚、5 色区白名单、自托管中文分片字体与标点挤压、`58px` 单层轻透顶栏、文学时钟与门廊随机短句                                                                                                  |
+| **正赛与多轮常规活动**       | 已上线             | 活动五态切换、收稿/评议开关全局生效、自定义赛道分类、当期转轮（`CycleWheel`）与五色倒悬东京塔、多轮常规活动（如 `PawlkMon Go`）合并归档及晋级 `<Stamp>` 标示                                                                                    |
+| **作品阅读与长篇创作台**     | 已上线             | TipTap 编辑器、FOLIOS 长篇分章一体化创作与发布、8+2 种装帧皮肤与 CSS 沙盒、自由笔名与一稿多投、盲审隔离与逐篇公开/揭名、合订本打印工坊（`/bindery/print`）                                                                                      |
+| **评议系统与独立提问箱**     | 已上线             | 风羽线轴 + 曙绛丝线（`SilkLayer`）、自由署名评议强隔离（`reviewer_user_id` 零暴露）、`.xlsx` 双向互导、独立账号级提问箱（`/askbox`）与投递隐私控制                                                                                              |
+| **双轨共读与书摘分享**       | 已上线             | 共读总厅多本并行、后台 `.epub` / `.txt` / `.md` 流式拆章与章节校对、超进度服务端防剧透、多级气泡/评论回复树、微信读书风格 4 套破晓版式书摘图导出                                                                                                |
+| **展厅、空房间与时光机**     | 已上线             | `/salon`（`FOLIOS` 个人与编排合集、`NOTES`、`THREADS` 书单）、`/wander` 空房间排印明信片与 `.canvas` 导出、`/past` 2017–2021 复古 WordPress 档案时光机                                                                                          |
+| **工作台、权限与文案治理**   | 已上线             | `/desk` 细分作品/书架/笔名/认领（含撤销）/代收稿、不可降级超管 + 细粒度 `user_grants` 授权、后台可视化全站文案图谱（`/desk/admin/copy`）                                                                                                        |
+| **Android / iOS 移动客户端** | 迭代中（`v0.2.0`） | Capacitor 8.7.1 原生容器（Android 15/16 Edge-to-Edge & 预测性返回、iOS 15+ SPM & 边缘右滑返回）、APP/PWA 专属底部导览栏、书摘图/明信片原生分享存相册、双轨离线阅读缓存与离线书架、静态资源 Service Worker、弱网加载进度丝线与可切换线路离线中心 |
+| **安全、检索与加密灾备**     | 已上线             | `proxy.ts` 首字节门禁与真 `403` 重写、每请求 CSP Nonce + 静态哈希、FTS5 全文 + 单字/纯符号字面检索、R2 私有桶 + 每日 `age` 全密文灾备与冷备校验                                                                                                 |
+| **实验室（`/lab`）**         | 延后编目（`D73`）  | 仅保留 6 项静态编目展厅与 8 张休眠表结构，待正式立项拍板后再启实施                                                                                                                                                                              |
 
-| 模块     | 文档                                                                                     | 说明                                                      |
-| -------- | ---------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| 总纲     | [`00-master.md`](docs/superpowers/specs/v6/00-master.md)                                 | 破晓 PowlShaw 网站设计总纲 V6.0                           |
-| 01 平台  | [`01-platform.md`](docs/superpowers/specs/v6/01-platform.md)                             | 平台底座与云端基础设施                                    |
-| 02 视觉  | [`02-design-system.md`](docs/superpowers/specs/v6/02-design-system.md)                   | 视觉设计系统、字体工程与共享组件                          |
-| 03 身份  | [`03-identity-authors.md`](docs/superpowers/specs/v6/03-identity-authors.md)             | 成员身份、13 暴露面隔离马甲、个人主页与站内信箱           |
-| 04 作品  | [`04-works-studio.md`](docs/superpowers/specs/v6/04-works-studio.md)                     | 作品模型、上传与装帧工作台、自由 CSS 沙盒与单篇阅读页     |
-| 05 赛事  | [`05-events.md`](docs/superpowers/specs/v6/05-events.md)                                 | 正赛馆、活动循环转轮与盲审活动底座                        |
-| 06 评议  | [`06-reviews-askbox.md`](docs/superpowers/specs/v6/06-reviews-askbox.md)                 | 独立评议系统、自由署名写评、`.xlsx` 互导与提问箱          |
-| 07 共读  | [`07-reading.md`](docs/superpowers/specs/v6/07-reading.md)                               | 双轨共读系统：单篇圆滴气泡与浮层单栏共读室                |
-| 08 沙龙  | [`08-salon-lore.md`](docs/superpowers/specs/v6/08-salon-lore.md)                         | 公共讨论室（`NOTES / THREADS`）与实验室静态总厅（`/lab`） |
-| 09 归档  | [`09-home-archive-discovery.md`](docs/superpowers/specs/v6/09-home-archive-discovery.md) | 门廊扉页、季刊首页、空房间、全站检索与合订本工坊          |
-| 10 迁移  | [`10-legacy-migration.md`](docs/superpowers/specs/v6/10-legacy-migration.md)             | 历史档案清洗管线与离线导入                                |
-| 延后备忘 | [`deferred/lab-deferred.md`](docs/superpowers/specs/v6/deferred/lab-deferred.md)         | 【不在 V6.0 实施范围】实验室延后实现摘录（只读备忘）      |
+---
 
-### 2. V5.10.1 工程基线规格（[`docs/superpowers/specs/v5/`](docs/superpowers/specs/v5/)）
+## 近期更新日志摘要（详细记录见 [`CHANGELOG.md`](CHANGELOG.md)）
 
-> 50 张表 Schema、盲审侧信道红线与服务端契约的工程基线（[`CHANGELOG-v5.10.1.md`](docs/superpowers/specs/v5/CHANGELOG-v5.10.1.md)）。
+- **2026-12-18 · 移动客户端 `v0.2.0` 与网络/离线体验重构**
+  - 修复真机 Capacitor 原生监听句柄（同步对象 `{ remove }`）导致 `RootLayout` 触发 `global-error.tsx` 死循环及按钮无反馈的 P0 崩溃，为 `NativeAppBridge` 加装独立错误边界。
+  - 全面升级 `global-error.tsx` / `error.tsx` 与原生离线中心（`offline.html`）：支持实时连通测速与按钮加载反馈、硬刷新兜底、自定义 HTTPS 镜像地址切换与 Android `MainActivity` 精准错误处理（不再误拦 403/404 业务页）。
+  - 新增**双轨离线阅读缓存与离线书架**（`/offline` + 原生 `Directory.Data` 双向镜像）：自动留存近期 30 篇已展卷作品/已解锁共读章 + 阅读工具栏一键「离线保存」钉选，彻底断网冷启动也能在素纸昼夜阅读器中继续阅读。
+  - 新增弱网体验三件套：安全静态资源 Service Worker（`/sw.js`，仅缓字体/图片/静态块，零缓存私密与动态页）、顶部 2px 朱砂路由加载进度丝线与非阻塞断网状态横幅。
+- **2026-12-18 · 移动客户端首版 `v0.1.0` 与自动化发布管线**
+  - 新增 `apps/mobile`（Capacitor 8.7.1 + Android/iOS 工程）、全套昼/夜品牌图标与启动屏自动生成管线、`apps/web` 安全区/PWA Manifest/原生桥接与 `.github/workflows/mobile-release.yml` 云端双端出包流水线。
+- **2026-12-17 – 2026-12-18 · 时光机 `/past` 复古档案上线与精修**
+  - 新增门廊时光机触发器与 `/past` 2017–2021 复古 WordPress 档案馆、B1 扇形图标、编年跃迁转轮、R1 复古主题与返回遮罩修复。
+- **2026-12-17 · V6 现网基线对齐与 `D87–D91` 综合落地**
+  - 共读总厅多本并行、EPUB/TXT/MD 流式拆章与章节校对（`D87`）、4 套版式书摘图分享与共读最新批注防剧透展示（`D88`）、收稿/评议开关全局生效（`D89`）、FOLIOS 长篇分章一体化创作（`D90`）、多轮活动合并归档与当期转轮校准（`D91`）。
+- **2026-12-14 – 2026-12-15 · 独立提问箱、多级回复、可视化文案图谱与移动端精修**
+  - 独立账号级提问箱 `/askbox` 完整落地；解除全站评论/气泡/展厅/评议单层回复限制；上线认领撤销、文学时钟、FOLIOS 个人合集、可视化文案图谱、自定义赛道分类以及 EPUB 跨书覆写防护。
 
-| 模块    | 文档                                                                         | 模块    | 文档                                                                                     |
-| ------- | ---------------------------------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
-| 总纲    | [`00-master.md`](docs/superpowers/specs/v5/00-master.md)                     | 06 评议 | [`06-reviews-askbox.md`](docs/superpowers/specs/v5/06-reviews-askbox.md)                 |
-| 01 平台 | [`01-platform.md`](docs/superpowers/specs/v5/01-platform.md)                 | 07 共读 | [`07-reading.md`](docs/superpowers/specs/v5/07-reading.md)                               |
-| 02 视觉 | [`02-design-system.md`](docs/superpowers/specs/v5/02-design-system.md)       | 08 沙龙 | [`08-salon-lore.md`](docs/superpowers/specs/v5/08-salon-lore.md)                         |
-| 03 身份 | [`03-identity-authors.md`](docs/superpowers/specs/v5/03-identity-authors.md) | 09 归档 | [`09-home-archive-discovery.md`](docs/superpowers/specs/v5/09-home-archive-discovery.md) |
-| 04 作品 | [`04-works-studio.md`](docs/superpowers/specs/v5/04-works-studio.md)         | 10 迁移 | [`10-legacy-migration.md`](docs/superpowers/specs/v5/10-legacy-migration.md)             |
-| 05 赛事 | [`05-events.md`](docs/superpowers/specs/v5/05-events.md)                     | —       | —                                                                                        |
+---
 
-### 3. 演进总案与协同实施方案
+## 核心技术架构
 
-- [`2026-12-02-powlshaw-v5.10.1-audit-and-tri-model-plan.md`](docs/superpowers/specs/2026-12-02-powlshaw-v5.10.1-audit-and-tri-model-plan.md) — 破晓 PowlShaw V5.10.1 规格核验收口与三端多模型协同实施方案
-- [`2026-12-02-powlshaw-v5.9-visual-layout-plan.md`](docs/superpowers/specs/2026-12-02-powlshaw-v5.9-visual-layout-plan.md) — 破晓 PowlShaw V5.8 → V5.9 视觉、美术与版式终审优化方案
-- [`2026-12-02-powlshaw-v5.8-acceptance-plan.md`](docs/superpowers/specs/2026-12-02-powlshaw-v5.8-acceptance-plan.md) — 破晓 PowlShaw V5 → V5.8 统一吸收与规格冻结方案
-- [`2026-12-01-powlshaw-v4-master-design.md`](docs/superpowers/specs/2026-12-01-powlshaw-v4-master-design.md) — 破晓全站视觉美学、功能交互与双栖全栈重构终极设计总案（V4.0 全量定稿版）
+- **Web 主应用（`apps/web`）**：Node.js 24 LTS、Next.js 16.4.5+（App Router + `cacheComponents` / `'use cache'` + `proxy.ts` + 每请求 CSP Nonce）、React 19.3+、Tailwind CSS v4（`@theme inline` + `in oklab`）
+- **数据与检索（`packages/db`）**：Turso Cloud (`libSQL`) + Drizzle ORM（**51 张表**：43 活跃 + 8 张 `D73` 休眠表）+ FTS5 全文检索
+- **存储与灾备**：Cloudflare R2 三私有桶（`staging` / `media` / `backups`）+ 每日 `age` + Ed25519 加密 CAS 灾备
+- **移动端容器（`apps/mobile`）**：Capacitor 8.7.1 + Android SDK 36（Edge-to-Edge / Predictive Back）+ iOS 15+ Swift Package Manager + 双轨 IndexedDB/Filesystem 离线书架 + 静态资源 Service Worker
+- **质量门禁**：TypeScript 5.9、ESLint 9（`--max-warnings 0`）、Prettier 3、Vitest 4、Playwright、`verify-tokens-contrast.mjs`（576 项 WCAG 对比度与 Layer 0 静态审计）、`phase0-csp.mjs`
 
-## 核心架构
-
-- **运行时与框架**：Node.js 24 LTS、Next.js 16.4.5+（App Router + `cacheComponents` / `'use cache'` + `proxy.ts`）、React 19.3+、Tailwind CSS v4（`@theme inline`）
-- **数据与检索**：Turso Cloud (`libSQL`) + Drizzle ORM（50 张表 + FTS5 全文检索）
-- **对象存储**：Cloudflare R2 三私有桶（`staging` / `media` / `backups`）+ 加密 CAS 灾备与冷备节点
-- **代码质量**：TypeScript 5.9、ESLint 9、Prettier 3、Vitest 4、Playwright
+---
 
 ## 仓库结构
 
 ```text
 apps/
-  web/          # Next.js 16 主应用（门廊 / 外刊 / 电子书 / API 路由）
+  web/          # Next.js 16 主应用（门廊 / 外刊 / 内书阅读 / 离线书架 / API / SW）
+  mobile/       # Capacitor 8.7.1 跨端原生容器（Android / iOS SPM / 离线中心 / 图标启动屏脚本）
 packages/
-  contracts/    # 冻结共享契约（DTO、Zod Schema、cacheTag 与文案键白名单）
-  db/           # Drizzle Schema（50 张表）、libSQL 客户端、迁移与 FTS5 辅助
-docs/           # V5.10.1 / V6.0 规格文档与协同工单
-scripts/        # 仓库级校验脚本（如 db-fk-check.mjs）
-tests/          # Vitest 单元测试与回归测试
-tools/          # 历史数据迁移工具
+  contracts/    # 共享契约（51 表行类型、DTO、Zod Schema、cacheTag 与文案键白名单）
+  db/           # Drizzle Schema（51 表）、libSQL 客户端、迁移与 FTS5 辅助
+docs/
+  specs/        # 移动端等演进规格文档（如 docs/specs/mobile-app/spec.md）
+  superpowers/  # V6.0 冻结规格（v6/）与只读历史基线（v5/）
+scripts/        # 仓库级校验脚本（db-fk-check.mjs 等）
+tests/          # Vitest 单元测试、CSP/403 契约测试与红队回归套件
+tools/          # 字体/纹理资产管线与历史档案离线迁移工具
 ```
 
-## 常用命令
+---
+
+## 常用开发与发布命令
 
 前置要求：Node.js 24 LTS、pnpm 11.19。
 
 ```bash
-# 安装依赖
+# 安装全部工作区依赖
 pnpm install
 
-# 启动本地开发服务器
+# 启动本地 Web 开发服务器（http://localhost:3000）
 pnpm dev
 
-# 生产构建
-pnpm build
+# 全仓双门禁（格式化 + Lint + 类型检查 + Vitest + 51 表 FK 检查 + 生产构建）
+pnpm verify && pnpm build
 
-# 全仓统一门禁（格式化 + Lint + 类型检查 + Vitest + 外键检查）
-pnpm verify
+# V6 Layer 0 对比度与静态红线扫描
+node apps/web/scripts/verify-tokens-contrast.mjs
+
+# 同步移动端离线中心与 Capacitor Android/iOS 原生工程
+pnpm --filter @powlshaw/mobile sync
+
+# 重新生成 Web/PWA、Android Adaptive 与 iOS 18 昼夜图标及启动屏
+pnpm --filter @powlshaw/mobile assets:generate
 ```
 
-## 协同规范
+### 移动客户端发版与安装
 
-多代理协同与 `git worktree` 写权边界约定见 [`AGENTS.md`](AGENTS.md)。
+- 推送 `app-v*` 标签（如 `git tag -a app-v0.2.0 -m "v0.2.0" && git push origin app-v0.2.0`）或在 GitHub Actions 手动运行 `Mobile App Release (Android & iOS)`，将自动在云端编译并发布 Android 正式签名 `.apk`/`.aab`、iOS 未签名 `.ipa` 及 `SHA256SUMS.txt` 至 [GitHub Releases](https://github.com/Tzimtzum414/PowlShaw/releases)。
+- **Android**：下载 Release 中的 `*-android-release.apk` 直接安装。
+- **iOS**：下载 `*-ios-unsigned.ipa` 通过 AltStore / SideStore / Sideloadly / TrollStore / LiveContainer 侧载安装；普通 iOS 用户也可使用 Safari 访问线上站点后点击「添加到主屏幕」，以独立全屏 PWA 形态使用同款底部导览与离线书架。
 
-## 当前分支与工作进度
+---
 
-仓库当前采用多分支 / 多 `git worktree` 并行推进：
+## 核心规格索引
 
-| 分支        | 对应 Worktree   | 职责与当前进度                                                                                                                                                                                                                                                                                                           | 验证状态                                            |
-| ----------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------- |
-| `main`      | `powlshaw`      | 主干与冻结契约：Phase 0 脚手架、V5.10.1 / V6.0 规格文档、共享契约 (`packages/contracts`) 与协同工单                                                                                                                                                                                                                      | CI 通过                                             |
-| `feat/core` | `powlshaw-core` | **Phase 1 核心后端基础设施（已完成并完成返修）**：50 张表 Drizzle Schema、Turso/libSQL 客户端与 FTS5 迁移（`0000`–`0002`）、`proxy.ts` 门禁与内部签名、R2/本地存储与媒体私有缓存路由、上传授权与租约流水线、加密 CAS 灾备与冷备配置、单字/纯符号字面检索，以及 21 个测试文件（350 条用例，含 Sol 红队回归）              | `pnpm verify` 全绿（350 tests + 50 表 FK 检查通过） |
-| `feat/ui`   | `powlshaw-ui`   | **Phase 1 前端视觉与组件基座**：字体分片子集与中英文标点构建管线（`build-fonts.mjs`）、5 档同源红系完整倒悬东京塔预烘焙管线（`build-tower-plates.mjs` + `TowerPlate`）、和纸纹理管线、`tokens.css` 对比度门禁校验、UI 原语组件（`components/primitives/`）、外刊/电子书壳层组件及 `/specimen`、`/specimen-book` 示例页面 | `pnpm verify` 全绿                                  |
+- 现网工程红线与 `D76–D91` 修订：[`AGENTS.md`](AGENTS.md)
+- 移动端封装、离线阅读与弱网架构规格：[`docs/specs/mobile-app/spec.md`](docs/specs/mobile-app/spec.md)
+- V6.0 全站设计规格总目录：[`docs/superpowers/specs/v6/00-master.md`](docs/superpowers/specs/v6/00-master.md)（`00`–`10` 与 [`CHANGELOG-v6.0.0.md`](docs/superpowers/specs/v6/CHANGELOG-v6.0.0.md)）
+- 历史 V5.10.1 基线（只读归档）：[`docs/superpowers/specs/v5/`](docs/superpowers/specs/v5/)

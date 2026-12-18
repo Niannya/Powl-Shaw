@@ -11,7 +11,12 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ACCOUNT_PROFILE_COPY, APPEARANCE_COPY, P4_UI_COPY } from "@/config/site-copy";
+import {
+  ACCOUNT_PROFILE_COPY,
+  APPEARANCE_COPY,
+  MOBILE_APP_COPY,
+  P4_UI_COPY,
+} from "@/config/site-copy";
 import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -778,6 +783,14 @@ export function EditorialHeader({
               className="inline-flex min-h-[44px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
             >
               {nav.search}
+            </Link>
+            <Link
+              href="/offline"
+              onClick={() => setDrawerOpen(false)}
+              className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
+            >
+              <Icon name="bookmark" size={12} />
+              <span>{MOBILE_APP_COPY.offlineShelfTitle}</span>
             </Link>
             <Link
               href="/"

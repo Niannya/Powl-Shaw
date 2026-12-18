@@ -1,5 +1,6 @@
 "use client";
 
+import { MOBILE_APP_COPY } from "@/config/site-copy";
 import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import Link from "next/link";
@@ -337,6 +338,26 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                   </button>
                 ) : null}
 
+                {overrides?.offlineSave ? (
+                  <button
+                    type="button"
+                    disabled={overrides.offlineSave.disabled}
+                    aria-pressed={overrides.offlineSave.pressed}
+                    onClick={overrides.offlineSave.onClick}
+                    className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                      overrides.offlineSave.pressed
+                        ? "text-[var(--accent-vermilion-ink)] underline"
+                        : "text-[var(--ink-secondary)]"
+                    }`}
+                  >
+                    <Icon
+                      name={overrides.offlineSave.pressed ? "bookmark" : "download"}
+                      size={12}
+                    />
+                    <span>[ {overrides.offlineSave.label} ]</span>
+                  </button>
+                ) : null}
+
                 {showStandardPaper ? (
                   <button
                     type="button"
@@ -440,8 +461,29 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         side="bottom"
       >
         <div className="flex flex-col gap-4 font-[family-name:var(--font-ui)] text-[13px] font-medium">
-          {overrides?.spoilerLock || overrides?.bubblesToggle ? (
+          {overrides?.spoilerLock || overrides?.bubblesToggle || overrides?.offlineSave ? (
             <div className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-3">
+              {overrides.offlineSave ? (
+                <button
+                  type="button"
+                  disabled={overrides.offlineSave.disabled}
+                  aria-pressed={overrides.offlineSave.pressed}
+                  onClick={overrides.offlineSave.onClick}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-60 ${
+                    overrides.offlineSave.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon
+                      name={overrides.offlineSave.pressed ? "bookmark" : "download"}
+                      size={13}
+                    />
+                    <span>{overrides.offlineSave.label}</span>
+                  </span>
+                </button>
+              ) : null}
               {overrides.spoilerLock ? (
                 <button
                   type="button"
@@ -619,6 +661,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               { label: nav.reviews, href: "/reviews" },
               { label: nav.salon, href: "/salon" },
               { label: nav.search, href: "/search" },
+              { label: MOBILE_APP_COPY.offlineShelfTitle, href: "/offline" },
             ].map((item) => (
               <Link
                 key={item.href}

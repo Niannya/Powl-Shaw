@@ -1,8 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import manifest from "../apps/web/src/app/manifest";
-import { resolvePaperGroundHex } from "../apps/web/src/lib/ui/native-bridge";
+import { addCapacitorListener, resolvePaperGroundHex } from "../apps/web/src/lib/ui/native-bridge";
+import { OFFLINE_MAX_RECENT_ITEMS, sortOfflineEntries } from "../apps/web/src/lib/ui/offline-cache";
 import mobileConfig from "../apps/mobile/capacitor.config";
 
 const repoRoot = resolve(import.meta.dirname, "..");
@@ -43,6 +44,92 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(resolvePaperGroundHex("gallery", "dark")).toBe("#111111");
   });
 
+  it("handles BOTH synchronous JSExport { remove } handles and Promise handles in addCapacitorListener", async () => {
+    const syncRemove = vi.fn(async () => {});
+    const syncPlugin = {
+      addListener: vi.fn((_event: never, cb: (ev: { canGoBack: boolean }) => void) => {
+        cb({ canGoBack: true });
+        return { remove: syncRemove };
+      }),
+    };
+    const seen: boolean[] = [];
+    const unsubscribeSync = addCapacitorListener<{ canGoBack: boolean }>(
+      syncPlugin,
+      "backButton",
+      (ev) => seen.push(ev.canGoBack),
+    );
+    expect(seen).toEqual([true]);
+    await Promise.resolve();
+    unsubscribeSync();
+    expect(syncRemove).toHaveBeenCalledTimes(1);
+
+    const asyncRemove = vi.fn(async () => {});
+    const asyncPlugin = {
+      addListener: vi.fn(async () => ({ remove: asyncRemove })),
+    };
+    const unsubscribeAsync = addCapacitorListener<{ connected: boolean }>(
+      asyncPlugin,
+      "networkStatusChange",
+      () => {},
+    );
+    await Promise.resolve();
+    unsubscribeAsync();
+    expect(asyncRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it("orders pinned offline reading entries ahead of recent auto-cached entries", () => {
+    expect(OFFLINE_MAX_RECENT_ITEMS).toBe(30);
+    const sorted = sortOfflineEntries([
+      {
+        key: "work:a",
+        kind: "work",
+        title: "A",
+        subtitle: null,
+        authorLabel: "甲",
+        href: "/works/a",
+        wordCount: 1000,
+        pinned: false,
+        savedAt: 100,
+        updatedAt: 500,
+      },
+      {
+        key: "work:b",
+        kind: "work",
+        title: "B",
+        subtitle: null,
+        authorLabel: "乙",
+        href: "/works/b",
+        wordCount: 1200,
+        pinned: true,
+        savedAt: 100,
+        updatedAt: 200,
+      },
+      {
+        key: "reading:book:1",
+        kind: "reading",
+        title: "Book",
+        subtitle: "第一章",
+        authorLabel: "丙",
+        href: "/reading/book/1",
+        wordCount: 900,
+        pinned: true,
+        savedAt: 100,
+        updatedAt: 300,
+      },
+    ]);
+    expect(sorted.map((item) => item.key)).toEqual(["reading:book:1", "work:b", "work:a"]);
+  });
+
+  it("ships a strict static-asset-only Service Worker that never caches private APIs or HTML", () => {
+    const sw = readFileSync(resolve(repoRoot, "apps/web/public/sw.js"), "utf8");
+    const codeOnly = sw.replace(/\/\*[\s\S]*?\*\//g, "");
+    expect(codeOnly).toContain("/_next/static/");
+    expect(codeOnly).toContain("/fonts/");
+    expect(codeOnly).toContain("set-cookie");
+    expect(codeOnly).toContain("no-store");
+    expect(codeOnly).not.toContain("/api/");
+  });
+
   it("configures Capacitor 8 container with expected appId, offline fallback, and remote server", () => {
     expect(mobileConfig.appId).toBe("com.powlshaw.app");
     expect(mobileConfig.appName).toBe("破晓");
@@ -53,13 +140,20 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(mobileConfig.ios?.contentInset).toBe("never");
   });
 
-  it("keeps native Android and iOS project entrypoints and localized display names intact", () => {
+  it("keeps native Android/iOS project safeguards and upgraded offline center intact", () => {
     const androidManifest = readFileSync(
       resolve(repoRoot, "apps/mobile/android/app/src/main/AndroidManifest.xml"),
       "utf8",
     );
     expect(androidManifest).toContain('android:enableOnBackInvokedCallback="true"');
     expect(androidManifest).toContain('android:allowBackup="false"');
+
+    const mainActivity = readFileSync(
+      resolve(repoRoot, "apps/mobile/android/app/src/main/java/com/powlshaw/app/MainActivity.java"),
+      "utf8",
+    );
+    expect(mainActivity).toContain("status < 502 || status > 504");
+    expect(mainActivity).toContain("https://localhost/offline.html");
 
     const iosInfoPlist = readFileSync(
       resolve(repoRoot, "apps/mobile/ios/App/App/Info.plist"),
@@ -74,5 +168,10 @@ describe("PowlShaw mobile app & PWA contract", () => {
       "utf8",
     );
     expect(iosScene).toContain("allowsBackForwardNavigationGestures = true");
+
+    const offlineShell = readFileSync(resolve(repoRoot, "apps/mobile/dist/offline.html"), "utf8");
+    expect(offlineShell).toContain("probeReachability");
+    expect(offlineShell).toContain("offline-library/index.json");
+    expect(offlineShell).toContain("ps-mobile-server-url");
   });
 });
