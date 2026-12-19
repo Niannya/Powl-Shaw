@@ -780,7 +780,9 @@ export async function approvePenNameClaim(
           args: [claim.userId],
         });
         const userRow = userResult.rows[0] as RowRecord | undefined;
-        const nickname = (userRow === undefined ? "" : readString(userRow, "profile_nickname")).trim();
+        const nickname = (
+          userRow === undefined ? "" : readString(userRow, "profile_nickname")
+        ).trim();
         const pen = await createClaimantPen(tx, {
           userId: claim.userId,
           displayName: formatVisibleDisplayName(nickname, "成员"),

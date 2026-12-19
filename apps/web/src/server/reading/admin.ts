@@ -526,7 +526,11 @@ async function compactChapterIndices(
   });
   const newIndexByOld = new Map<number, number>();
   const chapterNewIndexById = new Map<string, number>();
-  const mappings: Array<{ readonly id: string; readonly nextIndex: number; readonly oldIndex: number | undefined }> = [];
+  const mappings: Array<{
+    readonly id: string;
+    readonly nextIndex: number;
+    readonly oldIndex: number | undefined;
+  }> = [];
   for (let i = 0; i < orderedIds.length; i += 1) {
     const id = orderedIds[i]!;
     const nextIndex = i + 1;
@@ -548,19 +552,13 @@ async function compactChapterIndices(
       sql: `UPDATE reading_chapters
                SET chapter_index = CASE id ${chapterWhen} END
              WHERE id IN (${idPlaceholders})`,
-      args: [
-        ...slice.flatMap((m) => [m.id, m.nextIndex]),
-        ...slice.map((m) => m.id),
-      ],
+      args: [...slice.flatMap((m) => [m.id, m.nextIndex]), ...slice.map((m) => m.id)],
     });
     await tx.execute({
       sql: `UPDATE reading_bookmarks
                SET chapter_index = CASE chapter_id ${chapterWhen} END
              WHERE chapter_id IN (${idPlaceholders})`,
-      args: [
-        ...slice.flatMap((m) => [m.id, m.nextIndex]),
-        ...slice.map((m) => m.id),
-      ],
+      args: [...slice.flatMap((m) => [m.id, m.nextIndex]), ...slice.map((m) => m.id)],
     });
     const mediaSlice = slice.filter(
       (m): m is { readonly id: string; readonly nextIndex: number; readonly oldIndex: number } =>

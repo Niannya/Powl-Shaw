@@ -391,7 +391,9 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
           return !workChaptersTable || publicWorkChapterIds.has(targetId);
         }
         if (targetType === "book_chapter") {
-          return !(readingBooksTable || readingChaptersTable) || activeReadingChapterIds.has(targetId);
+          return (
+            !(readingBooksTable || readingChaptersTable) || activeReadingChapterIds.has(targetId)
+          );
         }
         return false;
       })

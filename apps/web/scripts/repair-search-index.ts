@@ -225,7 +225,11 @@ interface ExtraDocTypeSpec {
   readonly docType: ExtraSearchDocType;
   /** SQL returning a single column `id` for every row that should own a search document. */
   readonly liveIdsSql: string;
-  readonly rebuild: (writer: SearchDocumentWriter, entityId: string, nowIso: string) => Promise<void>;
+  readonly rebuild: (
+    writer: SearchDocumentWriter,
+    entityId: string,
+    nowIso: string,
+  ) => Promise<void>;
 }
 
 const EXTRA_DOC_TYPE_SPECS: readonly ExtraDocTypeSpec[] = [
@@ -329,7 +333,9 @@ async function repairExtraTypes(
     let rebuiltUnpaired = 0;
     if (!dryRun) {
       for (const entityId of beforeDrift.deadIds) {
-        await withWriteTransaction(client, (tx) => deleteSearchDocument(tx, spec.docType, entityId));
+        await withWriteTransaction(client, (tx) =>
+          deleteSearchDocument(tx, spec.docType, entityId),
+        );
         deletedDead += 1;
       }
       for (const entityId of beforeDrift.missingIds) {
@@ -460,7 +466,9 @@ export async function repairSearchIndex(
   let optimized: boolean | undefined;
   if (optimizeEnabled) {
     if (!dryRun) {
-      await client.execute("INSERT INTO search_documents_fts(search_documents_fts) VALUES('optimize')");
+      await client.execute(
+        "INSERT INTO search_documents_fts(search_documents_fts) VALUES('optimize')",
+      );
       optimized = true;
     } else {
       optimized = false;
@@ -515,8 +523,7 @@ function resolveTarget(): { url: string; authToken?: string } {
       "missing database target: pass --url <libsql-url> or set TURSO_DATABASE_URL / POWLSHAW_DB_URL",
     );
   }
-  const useEnvToken =
-    explicit === undefined || explicit === process.env["TURSO_DATABASE_URL"];
+  const useEnvToken = explicit === undefined || explicit === process.env["TURSO_DATABASE_URL"];
   const authToken = useEnvToken ? process.env["TURSO_AUTH_TOKEN"] : undefined;
   return authToken === undefined || authToken === "" ? { url } : { url, authToken };
 }

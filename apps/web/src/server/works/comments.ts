@@ -58,10 +58,7 @@ export type DeleteWorkCommentResult =
       readonly ok: false;
       readonly status: 403 | 404 | 503;
       readonly code:
-        | "forbidden"
-        | "comment_not_found"
-        | "pending_tags_capacity"
-        | "pending_tags_unavailable";
+        "forbidden" | "comment_not_found" | "pending_tags_capacity" | "pending_tags_unavailable";
     };
 
 export interface CreateWorkCommentParams {
