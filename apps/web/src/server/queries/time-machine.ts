@@ -355,7 +355,9 @@ async function loadPastSnapshot(
                      substr(w.content_html, 1, 900) AS content_preview,
                      (SELECT substr(wc.content_html, 1, 900)
                         FROM work_chapters wc
-                       WHERE wc.work_id = w.id AND wc.visibility = 'published'
+                       WHERE w.structure_mode = 'multi_chapter'
+                         AND wc.work_id = w.id
+                         AND wc.visibility = 'published'
                        ORDER BY wc.sort_order ASC, wc.slug ASC
                        LIMIT 1) AS first_chapter_preview,
                      w.word_count, w.layout_preset, w.visibility,
@@ -1233,12 +1235,11 @@ export async function loadPastHomeFeed(
   };
 }
 
-export async function loadPastCategoryArchive(
-  client: LibsqlClient,
+function projectCategoryArchive(
+  snapshot: PastSnapshot,
   segments: readonly string[],
-  options: { readonly page?: number; readonly nowIso?: string } = {},
-): Promise<{ readonly sidebar: PastSidebarData; readonly view: PastCategoryView | null }> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  page: number,
+): { readonly sidebar: PastSidebarData; readonly view: PastCategoryView | null } {
   const key = segments.join("/");
   const node = snapshot.nodeBySlug.get(key);
   if (!node) return { sidebar: snapshot.sidebar, view: null };
@@ -1251,23 +1252,31 @@ export async function loadPastCategoryArchive(
     view: {
       category: node,
       breadcrumbs: snapshot.breadcrumbsBySlug.get(key) ?? [toPastCategoryRef(node)],
-      feed: paginatePosts(items, options.page ?? 1),
+      feed: paginatePosts(items, page),
     },
   };
 }
 
-export async function loadPastMonthlyArchive(
+export async function loadPastCategoryArchive(
   client: LibsqlClient,
+  segments: readonly string[],
+  options: { readonly page?: number; readonly nowIso?: string } = {},
+): Promise<{ readonly sidebar: PastSidebarData; readonly view: PastCategoryView | null }> {
+  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  return projectCategoryArchive(snapshot, segments, options.page ?? 1);
+}
+
+function projectMonthlyArchive(
+  snapshot: PastSnapshot,
   year: number,
   month: number,
-  options: { readonly page?: number; readonly nowIso?: string } = {},
-): Promise<{
+  page: number,
+): {
   readonly sidebar: PastSidebarData;
   readonly label: string;
   readonly feed: PastPaginatedFeed;
   readonly valid: boolean;
-}> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+} {
   const valid =
     Number.isInteger(year) &&
     year >= 2000 &&
@@ -1290,17 +1299,32 @@ export async function loadPastMonthlyArchive(
   return {
     sidebar: snapshot.sidebar,
     label,
-    feed: paginatePosts(items, options.page ?? 1),
+    feed: paginatePosts(items, page),
     valid: true,
   };
 }
 
-export async function loadPastPostDetail(
+export async function loadPastMonthlyArchive(
   client: LibsqlClient,
-  slug: string,
-  options: { readonly chapterSlug?: string; readonly nowIso?: string } = {},
-): Promise<{ readonly sidebar: PastSidebarData; readonly post: PastPostDetail | null }> {
+  year: number,
+  month: number,
+  options: { readonly page?: number; readonly nowIso?: string } = {},
+): Promise<{
+  readonly sidebar: PastSidebarData;
+  readonly label: string;
+  readonly feed: PastPaginatedFeed;
+  readonly valid: boolean;
+}> {
   const snapshot = await loadPastSnapshot(client, options.nowIso);
+  return projectMonthlyArchive(snapshot, year, month, options.page ?? 1);
+}
+
+async function buildPastPostDetailFromSnapshot(
+  client: LibsqlClient,
+  snapshot: PastSnapshot,
+  slug: string,
+  options: { readonly chapterSlug?: string } = {},
+): Promise<{ readonly sidebar: PastSidebarData; readonly post: PastPostDetail | null }> {
   const indexed = snapshot.postBySlug.get(slug);
   if (!indexed) return { sidebar: snapshot.sidebar, post: null };
 
@@ -1397,11 +1421,62 @@ export async function loadPastPostDetail(
   return { sidebar: snapshot.sidebar, post };
 }
 
+export async function loadPastPostDetail(
+  client: LibsqlClient,
+  slug: string,
+  options: { readonly chapterSlug?: string; readonly nowIso?: string } = {},
+): Promise<{ readonly sidebar: PastSidebarData; readonly post: PastPostDetail | null }> {
+  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  return buildPastPostDetailFromSnapshot(client, snapshot, slug, options);
+}
+
 // ---------------------------------------------------------------------------
 // Next.js 16 `connection()` + `'use cache'` wrappers
 // ---------------------------------------------------------------------------
 
-async function getPastSidebarCached(): Promise<PastSidebarData> {
+interface SerializedPastSnapshot {
+  readonly sidebar: PastSidebarData;
+  readonly orderedPosts: readonly SnapshotWork[];
+  readonly nodes: readonly [string, PastCategoryNode][];
+  readonly breadcrumbs: readonly [string, readonly PastCategoryRef[]][];
+  readonly workIdsByCategory: readonly [string, readonly string[]][];
+}
+
+function serializePastSnapshot(snapshot: PastSnapshot): SerializedPastSnapshot {
+  return {
+    sidebar: snapshot.sidebar,
+    orderedPosts: snapshot.orderedPosts,
+    nodes: [...snapshot.nodeBySlug.entries()],
+    breadcrumbs: [...snapshot.breadcrumbsBySlug.entries()],
+    workIdsByCategory: [...snapshot.workIdsByCategorySlug.entries()].map(([slug, ids]) => [
+      slug,
+      [...ids],
+    ]),
+  };
+}
+
+function deserializePastSnapshot(serialized: SerializedPastSnapshot): PastSnapshot {
+  const postBySlug = new Map<string, SnapshotWork>();
+  const postById = new Map<string, SnapshotWork>();
+  for (const item of serialized.orderedPosts) {
+    postBySlug.set(item.summary.slug, item);
+    postById.set(item.summary.id, item);
+  }
+  return {
+    sidebar: serialized.sidebar,
+    orderedPosts: serialized.orderedPosts,
+    postBySlug,
+    postById,
+    nodeBySlug: new Map(serialized.nodes),
+    breadcrumbsBySlug: new Map(serialized.breadcrumbs),
+    workIdsByCategorySlug: new Map(
+      serialized.workIdsByCategory.map(([slug, ids]) => [slug, new Set(ids)]),
+    ),
+  };
+}
+
+/** Shared Flight-safe cached snapshot reused across all `/past/**` routes. */
+async function loadPastSnapshotCached(): Promise<SerializedPastSnapshot> {
   "use cache";
   cacheLife("minutes");
   cacheTag(
@@ -1412,47 +1487,26 @@ async function getPastSidebarCached(): Promise<PastSidebarData> {
     CACHE_TAGS.salon("folios"),
   );
   const handle = await getDatabase();
-  return loadPastSidebar(handle.client);
+  return serializePastSnapshot(await loadPastSnapshot(handle.client));
 }
 
 export async function getPastSidebar(): Promise<PastSidebarData> {
   await connection();
-  return getPastSidebarCached();
-}
-
-async function getPastHomeIndexCached(): Promise<{
-  readonly sidebar: PastSidebarData;
-  readonly posts: readonly PastPostSummary[];
-}> {
-  "use cache";
-  cacheLife("minutes");
-  cacheTag(
-    CACHE_TAGS.home(),
-    CACHE_TAGS.eventsIndex(),
-    CACHE_TAGS.feed(),
-    CACHE_TAGS.publicProfiles(),
-    CACHE_TAGS.salon("folios"),
-  );
-  const handle = await getDatabase();
-  const snapshot = await loadPastSnapshot(handle.client);
-  return {
-    sidebar: snapshot.sidebar,
-    posts: snapshot.orderedPosts.map((item) => item.summary),
-  };
+  return (await loadPastSnapshotCached()).sidebar;
 }
 
 export async function getPastHomeFeed(page = 1, query = "") {
   await connection();
   const trimmed = query.trim();
-  const index = await getPastHomeIndexCached();
-  let items = index.posts;
+  const snapshot = await loadPastSnapshotCached();
+  let items = snapshot.orderedPosts.map((item) => item.summary);
   if (trimmed.length > 0) {
     const handle = await getDatabase();
     const matchedIds = await searchPublishedWorkIds(handle.client, trimmed);
     items = items.filter((post) => matchedIds.has(post.id));
   }
   return {
-    sidebar: index.sidebar,
+    sidebar: snapshot.sidebar,
     feed: paginatePosts(items, page),
     query: trimmed,
   };
@@ -1471,8 +1525,8 @@ async function getPastCategoryArchiveCached(
     CACHE_TAGS.publicProfiles(),
     CACHE_TAGS.salon("folios"),
   );
-  const handle = await getDatabase();
-  return loadPastCategoryArchive(handle.client, segments, { page });
+  const snapshot = deserializePastSnapshot(await loadPastSnapshotCached());
+  return projectCategoryArchive(snapshot, segments, page);
 }
 
 export async function getPastCategoryArchive(segments: readonly string[], page = 1) {
@@ -1490,8 +1544,8 @@ async function getPastMonthlyArchiveCached(year: number, month: number, page: nu
     CACHE_TAGS.publicProfiles(),
     CACHE_TAGS.salon("folios"),
   );
-  const handle = await getDatabase();
-  return loadPastMonthlyArchive(handle.client, year, month, { page });
+  const snapshot = deserializePastSnapshot(await loadPastSnapshotCached());
+  return projectMonthlyArchive(snapshot, year, month, page);
 }
 
 export async function getPastMonthlyArchive(year: number, month: number, page = 1) {
@@ -1512,8 +1566,14 @@ async function getPastPostDetailCached(slug: string, chapterSlug?: string) {
     tags.push(CACHE_TAGS.work(slug));
   }
   cacheTag(...tags);
-  const handle = await getDatabase();
-  return loadPastPostDetail(handle.client, slug, chapterSlug ? { chapterSlug } : {});
+  const [snapshotRaw, handle] = await Promise.all([loadPastSnapshotCached(), getDatabase()]);
+  const snapshot = deserializePastSnapshot(snapshotRaw);
+  return buildPastPostDetailFromSnapshot(
+    handle.client,
+    snapshot,
+    slug,
+    chapterSlug ? { chapterSlug } : {},
+  );
 }
 
 export async function getPastPostDetail(slug: string, chapterSlug?: string) {

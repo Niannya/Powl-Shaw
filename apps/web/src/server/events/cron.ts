@@ -94,19 +94,34 @@ export async function reindexPendingWorksInTransaction(
   return { reindexedWorks, cacheTags };
 }
 
+const REINDEX_CHUNK_SIZE = 5;
+
 /** Standalone drain used by `after()`; never called on a read path. */
 export async function reindexPendingWorks(
   client: LibsqlClient,
   options: { readonly now?: Date; readonly limit?: number } = {},
 ): Promise<{ ok: true; reindexedWorks: number; cacheTags: readonly string[] }> {
   const now = options.now ?? new Date();
+  const nowIso = now.toISOString();
   const limit = Math.max(1, Math.min(options.limit ?? 200, 500));
-  const outcome = await withWriteTransaction(client, async (tx) => {
-    const drained = await reindexPendingWorksInTransaction(tx, now.toISOString(), limit);
-    const merge = await mergePendingTagsInTransaction(tx, [...new Set(drained.cacheTags)], now);
-    return { reindexedWorks: drained.reindexedWorks, cacheTags: merge.requested };
-  });
-  return { ok: true, ...outcome };
+  let totalReindexed = 0;
+  const requestedTags = new Set<string>();
+  while (totalReindexed < limit) {
+    const chunkLimit = Math.min(REINDEX_CHUNK_SIZE, limit - totalReindexed);
+    const outcome = await withWriteTransaction(client, async (tx) => {
+      const drained = await reindexPendingWorksInTransaction(tx, nowIso, chunkLimit);
+      if (drained.reindexedWorks === 0) {
+        return { reindexedWorks: 0, cacheTags: [] as string[] };
+      }
+      const merge = await mergePendingTagsInTransaction(tx, [...new Set(drained.cacheTags)], now);
+      return { reindexedWorks: drained.reindexedWorks, cacheTags: merge.requested };
+    });
+    if (outcome.reindexedWorks === 0) break;
+    totalReindexed += outcome.reindexedWorks;
+    for (const tag of outcome.cacheTags) requestedTags.add(tag);
+    if (outcome.reindexedWorks < chunkLimit) break;
+  }
+  return { ok: true, reindexedWorks: totalReindexed, cacheTags: [...requestedTags] };
 }
 
 // The recipient set never enters a DTO. A single INSERT deduplicates overlapping roles.

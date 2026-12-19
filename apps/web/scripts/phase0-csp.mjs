@@ -341,7 +341,11 @@ export async function applyPhase0Csp(dist, vercelAdapter = false) {
 
   let sources = [];
   if (!productionPolicy.finalized) {
-    const hashes = new Set();
+    // Always authorize the frozen pre-paint theme script even on Vercel Build Output
+    // builds where `_not-found.html` is omitted or relocated from `server/app/`.
+    const hashes = new Set([
+      "'sha256-" + createHash("sha256").update(THEME_INIT_SCRIPT).digest("base64") + "'",
+    ]);
     for (const [index, html] of htmlFiles.entries()) {
       const blocks = inlineScripts(html ?? "");
       // A route that Next renders per request (e.g. `/` under ruling A) emits an

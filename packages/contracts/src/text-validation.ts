@@ -39,7 +39,7 @@ export function isValidDisplayName(value: string, maxCodePoints: number): boolea
  */
 export function formatVisibleDisplayName(
   value: string | null | undefined,
-  fallback = "空白署名",
+  fallback = "空白",
 ): string {
   if (typeof value !== "string") return fallback;
   const trimmed = value.trim();

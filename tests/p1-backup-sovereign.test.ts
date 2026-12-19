@@ -22,8 +22,23 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       formatVersion: 1,
       capturedAt: now,
       tables: [
-        { name: "users", rows: [{ id: "u1", username: "one", password_hash: "secret-hash" }] },
+        {
+          name: "users",
+          rows: [
+            {
+              id: "u1",
+              username: "one",
+              password_hash: "secret-hash",
+              profile_nickname: "公开昵称",
+              public_profile_slug: "pub-u1",
+              profile_hidden_author_ids_json: '["a-hidden"]',
+              profile_hidden_work_ids_json: '["w-hidden"]',
+              profile_merged_slugs_json: '["old-slug"]',
+            },
+          ],
+        },
         { name: "sessions", rows: [{ id: "s1", user_id: "u1", token_hash: "token" }] },
+        { name: "reading_enrollments", rows: [{ id: "re1", book_id: "b1", user_id: "u1" }] },
         {
           name: "authors",
           rows: [{ id: "a1", display_name: "A", claimed_by_user_id: "u1" }],
@@ -61,7 +76,10 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
 
     const tables = new Map(archive.tables.map((table) => [table.name, table.rows]));
     expect(tables.has("sessions")).toBe(false);
-    expect(tables.get("users")).toEqual([{ id: "u1", username: "one" }]);
+    expect(tables.has("reading_enrollments")).toBe(false);
+    expect(tables.get("users")).toEqual([
+      { id: "u1", profile_nickname: "公开昵称", public_profile_slug: "pub-u1" },
+    ]);
     expect(tables.get("authors")).toEqual([{ id: "a1", display_name: "A" }]);
     expect(tables.get("reviews")).toEqual([
       { id: "r1", judge_display_name: "守夜人", body_markdown: "评议" },
@@ -167,6 +185,215 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     expect(dump).toEqual(original);
   });
 
+  it("filters out non-public, soft-deleted, and taken-down target rows from public archive", () => {
+    const dump: DatabaseDump = {
+      formatVersion: 1,
+      capturedAt: now,
+      tables: [
+        {
+          name: "works",
+          rows: [
+            { id: "w-pub", visibility: "published" },
+            { id: "w-mem", visibility: "members_only" },
+          ],
+        },
+        {
+          name: "reading_books",
+          rows: [
+            { id: "b-live", status: "active", taken_down_at: null, deleted_at: null },
+            { id: "b-down", status: "taken_down", taken_down_at: now, deleted_at: null },
+            { id: "b-flagged", status: "active", taken_down_at: now, deleted_at: null },
+          ],
+        },
+        {
+          name: "reading_chapters",
+          rows: [
+            { id: "rc-live", book_id: "b-live" },
+            { id: "rc-down", book_id: "b-down" },
+            { id: "rc-flagged", book_id: "b-flagged" },
+          ],
+        },
+        {
+          name: "reading_essays",
+          rows: [
+            { id: "e-pub", book_id: "b-live", visibility: "public" },
+            { id: "e-mem", book_id: "b-live", visibility: "members_only" },
+            { id: "e-down", book_id: "b-down", visibility: "public" },
+          ],
+        },
+        {
+          name: "salon_posts",
+          rows: [
+            { id: "sp-pub", visibility: "public", deleted_at: null },
+            { id: "sp-mem", visibility: "members_only", deleted_at: null },
+            { id: "sp-del", visibility: "public", deleted_at: now },
+          ],
+        },
+        {
+          name: "salon_replies",
+          rows: [
+            { id: "sr-pub", post_id: "sp-pub" },
+            { id: "sr-mem", post_id: "sp-mem" },
+          ],
+        },
+        {
+          name: "events",
+          rows: [
+            { id: "ev-live", slug: "live-ev", taken_down_at: null },
+            { id: "ev-down", slug: "down-ev", taken_down_at: now },
+          ],
+        },
+        {
+          name: "event_tracks",
+          rows: [
+            { id: "tr-live", event_id: "ev-live" },
+            { id: "tr-down", event_id: "ev-down" },
+          ],
+        },
+        {
+          name: "event_submissions",
+          rows: [
+            { id: "sub-live", event_id: "ev-live" },
+            { id: "sub-down", event_id: "ev-down" },
+          ],
+        },
+        {
+          name: "reviews",
+          rows: [
+            { id: "r-live", event_id: "ev-live", deleted_at: null },
+            { id: "r-del", event_id: "ev-live", deleted_at: now },
+            { id: "r-down", event_id: "ev-down", deleted_at: null },
+          ],
+        },
+        {
+          name: "review_postscripts",
+          rows: [
+            { id: "rp-live", review_id: "r-live", content_text: "公开附言" },
+            { id: "rp-del", review_id: "r-del", content_text: "已删评议附言" },
+          ],
+        },
+        {
+          name: "review_seconds",
+          rows: [
+            { review_id: "r-live", judge_id: "j1" },
+            { review_id: "r-del", judge_id: "j1" },
+          ],
+        },
+        {
+          name: "review_citations",
+          rows: [
+            { id: "rcit-ok", from_review_id: "r-live", to_review_id: "r-live" },
+            { id: "rcit-del", from_review_id: "r-live", to_review_id: "r-del" },
+          ],
+        },
+        {
+          name: "comments",
+          rows: [
+            {
+              id: "c-anon",
+              work_id: "w-pub",
+              user_id: "u1",
+              author_id: "a1",
+              is_work_author_anon: 1,
+              deleted_at: null,
+            },
+            {
+              id: "c-mem",
+              work_id: "w-mem",
+              user_id: "u1",
+              is_work_author_anon: 0,
+              deleted_at: null,
+            },
+            {
+              id: "c-del",
+              work_id: "w-pub",
+              user_id: "u1",
+              is_work_author_anon: 0,
+              deleted_at: now,
+            },
+          ],
+        },
+        {
+          name: "margin_bubbles",
+          rows: [
+            {
+              id: "mb-ok",
+              target_type: "book_chapter",
+              target_id: "rc-live",
+              visibility: "co_reading_shared",
+            },
+            {
+              id: "mb-down",
+              target_type: "book_chapter",
+              target_id: "rc-down",
+              visibility: "co_reading_shared",
+            },
+            {
+              id: "mb-mem",
+              target_type: "work",
+              target_id: "w-mem",
+              visibility: "co_reading_shared",
+            },
+            { id: "mb-priv", target_type: "work", target_id: "w-pub", visibility: "private_self" },
+          ],
+        },
+        {
+          name: "margin_bubble_replies",
+          rows: [
+            { id: "mbr-ok", bubble_id: "mb-ok" },
+            { id: "mbr-down", bubble_id: "mb-down" },
+          ],
+        },
+      ],
+    };
+
+    const archive = sanitizeSovereignDump(dump, "20261220");
+    const byName = new Map(archive.tables.map((t) => [t.name, t.rows]));
+    expect(byName.get("reading_books")).toEqual([
+      { id: "b-live", status: "active", taken_down_at: null, deleted_at: null },
+    ]);
+    expect(byName.get("reading_chapters")).toEqual([{ id: "rc-live", book_id: "b-live" }]);
+    expect(byName.get("reading_essays")).toEqual([
+      { id: "e-pub", book_id: "b-live", visibility: "public" },
+    ]);
+    expect(byName.get("salon_posts")).toEqual([
+      { id: "sp-pub", visibility: "public", deleted_at: null },
+    ]);
+    expect(byName.get("salon_replies")).toEqual([{ id: "sr-pub", post_id: "sp-pub" }]);
+    expect(byName.get("events")).toEqual([{ id: "ev-live", slug: "live-ev", taken_down_at: null }]);
+    expect(byName.get("event_tracks")).toEqual([{ id: "tr-live", event_id: "ev-live" }]);
+    expect(byName.get("event_submissions")).toEqual([{ id: "sub-live", event_id: "ev-live" }]);
+    expect(byName.get("reviews")).toEqual([
+      { id: "r-live", event_id: "ev-live", deleted_at: null },
+    ]);
+    expect(byName.get("review_postscripts")).toEqual([
+      { id: "rp-live", review_id: "r-live", content_text: "公开附言" },
+    ]);
+    expect(byName.get("review_seconds")).toEqual([{ review_id: "r-live", judge_id: "j1" }]);
+    expect(byName.get("review_citations")).toEqual([
+      { id: "rcit-ok", from_review_id: "r-live", to_review_id: "r-live" },
+    ]);
+    expect(byName.get("comments")).toEqual([
+      {
+        id: "c-anon",
+        work_id: "w-pub",
+        user_id: null,
+        author_id: null,
+        is_work_author_anon: 1,
+        deleted_at: null,
+      },
+    ]);
+    expect(byName.get("margin_bubbles")).toEqual([
+      {
+        id: "mb-ok",
+        target_type: "book_chapter",
+        target_id: "rc-live",
+        visibility: "co_reading_shared",
+      },
+    ]);
+    expect(byName.get("margin_bubble_replies")).toEqual([{ id: "mbr-ok", bubble_id: "mb-ok" }]);
+  });
+
   describe("against a migrated database", () => {
     let handle: DatabaseHandle;
     let root: string;
@@ -207,6 +434,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
         "user_grants",
         "admin_audit_logs",
         "reading_bookmarks",
+        "reading_enrollments",
         "work_drafts",
         "auth_rate_limits",
         "action_rate_limits",
@@ -221,10 +449,14 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
 
       const users = archive.tables.find((table) => table.name === "users")?.rows ?? [];
       expect(users).toHaveLength(1);
+      expect(users[0]).not.toHaveProperty("username");
       expect(users[0]).not.toHaveProperty("password_hash");
       expect(users[0]).not.toHaveProperty("reset_token_hash");
       expect(users[0]).not.toHaveProperty("reset_expires_at");
       expect(users[0]).not.toHaveProperty("inbox_rss_token_hash");
+      expect(users[0]).not.toHaveProperty("profile_hidden_author_ids_json");
+      expect(users[0]).not.toHaveProperty("profile_hidden_work_ids_json");
+      expect(users[0]).not.toHaveProperty("profile_merged_slugs_json");
       const authors = archive.tables.find((table) => table.name === "authors")?.rows ?? [];
       expect(authors[0]).not.toHaveProperty("claimed_by_user_id");
       expect(authors[0]).not.toHaveProperty("inbox_rss_token_hash");

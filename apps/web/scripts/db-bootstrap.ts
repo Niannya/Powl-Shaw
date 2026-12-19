@@ -21,11 +21,12 @@
  * POWLSHAW_BOOTSTRAP_CONFIRM=1.
  */
 import { randomUUID } from "node:crypto";
-import { readdirSync } from "node:fs";
+import { readdirSync, realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import {
   createDatabase,
+  createLibsqlClient,
   resolveDatabaseConfig,
   type LibsqlClient,
 } from "../../../packages/db/src/client.ts";
@@ -368,17 +369,21 @@ async function main(argv: readonly string[]): Promise<void> {
     assertBootstrapWriteAllowed(target.url, process.env);
   }
 
-  const handle = await createDatabase(target);
+  const client = options.apply
+    ? (await createDatabase(target)).client
+    : createLibsqlClient(
+        target.authToken ? { url: target.url, authToken: target.authToken } : { url: target.url },
+      );
   try {
     let applied: readonly string[] = [];
     if (options.apply) {
-      const result = await applyBootstrap(handle.client, {
+      const result = await applyBootstrap(client, {
         username: process.env["POWLSHAW_ADMIN_USERNAME"],
         password: process.env["POWLSHAW_ADMIN_PASSWORD"],
       });
       applied = result.applied;
     }
-    const report = await inspectBootstrapState(handle.client);
+    const report = await inspectBootstrapState(client);
     if (options.json) {
       console.log(
         JSON.stringify({
@@ -393,14 +398,18 @@ async function main(argv: readonly string[]): Promise<void> {
     }
     if (!report.ok) process.exitCode = 1;
   } finally {
-    handle.client.close();
+    client.close();
   }
 }
 
 function isMainEntryPoint(): boolean {
   const entry = process.argv[1];
   if (entry === undefined) return false;
-  return import.meta.url === pathToFileURL(resolve(entry)).href;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(entry));
+  } catch {
+    return resolve(fileURLToPath(import.meta.url)) === resolve(entry);
+  }
 }
 
 if (isMainEntryPoint()) {

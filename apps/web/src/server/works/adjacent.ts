@@ -375,20 +375,37 @@ async function loadEventWorks(
     .filter((work) => isPublicWorkSlug(work.slug) && audienceCanSee(work, viewer));
 }
 
-async function loadAudienceWorks(
+async function loadAdjacentAudienceNeighbor(
   client: LibsqlClient,
+  slug: string,
+  direction: "prev" | "next",
   viewer: WorksViewer | null,
-): Promise<WorkRow[]> {
-  // Same reason as `loadEventWorks`: the catalogue-wide neighbour scan needs
-  // only the four link/ordering columns. `SELECT *` read every work body
-  // (measured ~6.6 MB of `content_html` on the current corpus) on every render
-  // for signed-in viewers, and inside each cached guest render.
-  const columns = "id, slug, title, visibility";
-  const sql = isActiveViewer(viewer)
-    ? `SELECT ${columns} FROM works WHERE visibility IN ('published', 'members_only')`
-    : `SELECT ${columns} FROM works WHERE visibility = 'published'`;
-  const result = await client.execute({ sql, args: [] });
-  return result.rows.map(toWorkRow).filter((work) => isPublicWorkSlug(work.slug));
+): Promise<WorkRow | undefined> {
+  const visClause = isActiveViewer(viewer)
+    ? "visibility IN ('published', 'members_only')"
+    : "visibility = 'published'";
+  const cmp = direction === "prev" ? "<" : ">";
+  const dir = direction === "prev" ? "DESC" : "ASC";
+  // Usually returns on the very first probe; loops only if adjacent slugs are ULID-like.
+  let cursor = slug;
+  const pageSize = 10;
+  for (;;) {
+    const result = await client.execute({
+      sql: `SELECT id, slug, title, visibility
+              FROM works
+             WHERE ${visClause} AND slug ${cmp} ?
+             ORDER BY slug ${dir}
+             LIMIT ?`,
+      args: [cursor, pageSize],
+    });
+    if (result.rows.length === 0) return undefined;
+    for (const raw of result.rows) {
+      const candidate = toWorkRow(raw);
+      if (isPublicWorkSlug(candidate.slug)) return candidate;
+      cursor = candidate.slug;
+    }
+    if (result.rows.length < pageSize) return undefined;
+  }
 }
 
 async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<string | null> {
@@ -440,17 +457,22 @@ export async function computeAdjacentNavigation(
   const { work, viewerMember } = options;
   const nowIso = options.now ?? new Date().toISOString();
   const event = await loadPrimaryEvent(client, work.id);
-  const candidates = event
-    ? await loadEventWorks(client, event.id, viewerMember)
-    : await loadAudienceWorks(client, viewerMember);
-  const ordered =
-    event !== null && isBlindEvent(event, nowIso)
+  let previous: WorkRow | undefined;
+  let next: WorkRow | undefined;
+  if (event !== null) {
+    const candidates = await loadEventWorks(client, event.id, viewerMember);
+    const ordered = isBlindEvent(event, nowIso)
       ? orderBlind(candidates, event.id)
       : orderBySlug(candidates);
-
-  const index = ordered.findIndex((candidate) => candidate.id === work.id);
-  const previous = index > 0 ? ordered[index - 1] : undefined;
-  const next = index >= 0 ? ordered[index + 1] : undefined;
+    const index = ordered.findIndex((candidate) => candidate.id === work.id);
+    previous = index > 0 ? ordered[index - 1] : undefined;
+    next = index >= 0 ? ordered[index + 1] : undefined;
+  } else if (audienceCanSee(work, viewerMember) && isPublicWorkSlug(work.slug)) {
+    [previous, next] = await Promise.all([
+      loadAdjacentAudienceNeighbor(client, work.slug, "prev", viewerMember),
+      loadAdjacentAudienceNeighbor(client, work.slug, "next", viewerMember),
+    ]);
+  }
 
   const neighborhood = [previous, next].filter(
     (candidate): candidate is WorkRow => candidate !== undefined,

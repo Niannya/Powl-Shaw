@@ -445,8 +445,23 @@ export async function upsertReview(
       version = existing.version + 1;
       const updated = await tx.execute({
         sql: `UPDATE reviews
-                 SET edit_history_json=json_insert(edit_history_json,'$[#]',json_object(
-                       'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
+                 SET edit_history_json = CASE
+                       WHEN json_valid(edit_history_json)
+                            AND json_type(edit_history_json) = 'array'
+                            AND json_array_length(edit_history_json) >= 50
+                         THEN json_remove(
+                           json_insert(edit_history_json,'$[#]',json_object(
+                             'version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
+                           '$[0]')
+                       ELSE json_insert(
+                         CASE
+                           WHEN json_valid(edit_history_json) AND json_type(edit_history_json) = 'array'
+                             THEN edit_history_json
+                           ELSE '[]'
+                         END,
+                         '$[#]',
+                         json_object('version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id))
+                     END,
                      last_editor_id=?,body_markdown = ?, body_html = ?,
                      version = ?, updated_at = ?
                WHERE id = ? AND version = ? AND deleted_at IS NULL`,
@@ -513,19 +528,13 @@ export async function upsertReview(
     }
 
     if (typeof options.seconds === "number" && Number.isFinite(options.seconds)) {
-      const seconds = Math.max(0, Math.floor(options.seconds));
       const secondsJudgeId = await loadBoundJudgeId(tx, event.id, actorId);
       await tx.execute({
         sql: `INSERT INTO review_seconds (review_id, judge_id, created_at)
               VALUES (?, ?, ?)
-              ON CONFLICT(review_id, judge_id) DO NOTHING`,
+              ON CONFLICT(review_id, judge_id) DO UPDATE SET created_at = excluded.created_at`,
         args: [reviewId, secondsJudgeId, nowIso],
       });
-      await tx.execute({
-        sql: "UPDATE review_seconds SET created_at = ? WHERE review_id = ? AND judge_id = ?",
-        args: [nowIso, reviewId, secondsJudgeId],
-      });
-      void seconds;
     }
 
     // 01 §5.5 — the review body becomes a searchable document in the same
@@ -779,12 +788,31 @@ export async function deleteReview(
     if (row.version !== expectedVersion)
       return reviewWriteFailure("version_conflict", 409, { currentVersion: row.version });
     const iso = now.toISOString();
-    await tx.execute({
-      sql: `UPDATE reviews SET deleted_at=?,updated_at=?,version=version+1,last_editor_id=?,
-     edit_history_json=json_insert(edit_history_json,'$[#]',json_object('version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id))
-     WHERE id=? AND version=?`,
+    const deleted = await tx.execute({
+      sql: `UPDATE reviews
+               SET deleted_at=?,updated_at=?,version=version+1,last_editor_id=?,
+                   edit_history_json = CASE
+                     WHEN json_valid(edit_history_json)
+                          AND json_type(edit_history_json) = 'array'
+                          AND json_array_length(edit_history_json) >= 50
+                       THEN json_remove(
+                         json_insert(edit_history_json,'$[#]',json_object('version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id)),
+                         '$[0]')
+                     ELSE json_insert(
+                       CASE
+                         WHEN json_valid(edit_history_json) AND json_type(edit_history_json) = 'array'
+                           THEN edit_history_json
+                         ELSE '[]'
+                       END,
+                       '$[#]',
+                       json_object('version',version,'body',body_markdown,'at',updated_at,'editor',last_editor_id))
+                   END
+             WHERE id=? AND version=? AND deleted_at IS NULL`,
       args: [iso, iso, actorId, reviewRef, expectedVersion],
     });
+    if (deleted.rowsAffected !== 1) {
+      return reviewWriteFailure("version_conflict", 409, { currentVersion: row.version });
+    }
     await rebuildReviewSearchDocument(tx, reviewRef, iso);
     const tags = [
       cacheTag.reviews(event.id),

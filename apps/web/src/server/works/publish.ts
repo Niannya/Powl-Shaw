@@ -654,6 +654,20 @@ async function publishIntoDatabase(
         if (removedIds.length > 0 && actorIsOwner) {
           const placeholders = removedIds.map(() => "?").join(", ");
           await tx.execute({
+            sql: `DELETE FROM notifications
+                   WHERE target_type = 'bubble'
+                     AND target_id IN (
+                       SELECT id FROM margin_bubbles
+                        WHERE target_type = 'work_chapter' AND target_id IN (${placeholders})
+                     )`,
+            args: removedIds,
+          });
+          await tx.execute({
+            sql: `DELETE FROM margin_bubbles
+                   WHERE target_type = 'work_chapter' AND target_id IN (${placeholders})`,
+            args: removedIds,
+          });
+          await tx.execute({
             sql: `DELETE FROM search_documents_fts WHERE rowid IN (
                     SELECT rowid FROM search_documents
                      WHERE doc_type = 'work_chapter' AND entity_id IN (${placeholders})

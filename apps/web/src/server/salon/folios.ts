@@ -380,33 +380,18 @@ function sortExpression(sort: SalonFoliosSort, seed: number): string {
   return "COALESCE(w.initial_published_at, w.created_at)";
 }
 
-/** 活动出处取「最新一届」单值：`ORDER BY edition DESC` 的第一条，保证每作一次。 */
-const CO_EVENT_TITLE = `(SELECT e.title FROM event_submissions es
-   JOIN events e ON e.id = es.event_id
-  WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
-    AND e.taken_down_at IS NULL
-  ORDER BY e.edition_number DESC, e.created_at DESC LIMIT 1)`;
-
-const CO_EVENT_SLUG = `(SELECT e.slug FROM event_submissions es
-   JOIN events e ON e.id = es.event_id
-  WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
-    AND e.taken_down_at IS NULL
-  ORDER BY e.edition_number DESC, e.created_at DESC LIMIT 1)`;
-
 interface FolioWorkRow {
   readonly id: string;
   readonly slug: string;
   readonly title: string;
   readonly subtitleHook: string;
-  readonly contentHtml: string;
+  readonly contentHtmlHead: string;
   readonly motifTag: string;
   readonly visibility: string;
   readonly folioStatus: string;
   readonly initialPublishedAt: string | null;
   readonly contentUpdatedAt: string | null;
   readonly createdAt: string;
-  readonly coEventTitle: string | null;
-  readonly coEventSlug: string | null;
   readonly doneCountSort: number;
   readonly wishCountSort: number;
 }
@@ -416,15 +401,13 @@ const WORK_SELECT = `SELECT
     w.slug AS slug,
     w.title AS title,
     w.subtitle_hook AS subtitle_hook,
-    w.content_html AS content_html,
+    CASE WHEN trim(w.subtitle_hook) = '' THEN substr(w.content_html, 1, 2000) ELSE '' END AS content_html_head,
     w.motif_tag AS motif_tag,
     w.visibility AS visibility,
     folio_status AS folio_status,
     w.initial_published_at AS initial_published_at,
     w.content_updated_at AS content_updated_at,
     w.created_at AS created_at,
-    ${CO_EVENT_TITLE} AS co_event_title,
-    ${CO_EVENT_SLUG} AS co_event_slug,
     ${DONE_COUNT_EXPR} AS done_count_sort,
     ${WISH_COUNT_EXPR} AS wish_count_sort
   FROM works w`;
@@ -462,7 +445,9 @@ export function toSalonFolioPlainText(html: string, limit = SALON_FOLIOS_EXCERPT
 function excerptFor(row: FolioWorkRow): string {
   const hook = row.subtitleHook.trim();
   if (hook.length > 0) return toSalonFolioPlainText(hook);
-  return toSalonFolioPlainText(row.contentHtml);
+  // Strip any incomplete trailing HTML tag produced by SQL substr() slicing.
+  const safeHead = row.contentHtmlHead.replace(/<[^>]*$/u, "");
+  return toSalonFolioPlainText(safeHead);
 }
 
 function toWorkRow(raw: unknown): FolioWorkRow {
@@ -471,15 +456,13 @@ function toWorkRow(raw: unknown): FolioWorkRow {
     slug: readString(rowValue(raw, "slug")),
     title: readString(rowValue(raw, "title")),
     subtitleHook: readString(rowValue(raw, "subtitle_hook")),
-    contentHtml: readString(rowValue(raw, "content_html")),
+    contentHtmlHead: readString(rowValue(raw, "content_html_head")),
     motifTag: readString(rowValue(raw, "motif_tag")),
     visibility: readString(rowValue(raw, "visibility")),
     folioStatus: readString(rowValue(raw, "folio_status")),
     initialPublishedAt: readNullableString(rowValue(raw, "initial_published_at")),
     contentUpdatedAt: readNullableString(rowValue(raw, "content_updated_at")),
     createdAt: readString(rowValue(raw, "created_at")),
-    coEventTitle: readNullableString(rowValue(raw, "co_event_title")),
-    coEventSlug: readNullableString(rowValue(raw, "co_event_slug")),
     doneCountSort: readCount(rowValue(raw, "done_count_sort")),
     wishCountSort: readCount(rowValue(raw, "wish_count_sort")),
   };
@@ -524,11 +507,15 @@ async function loadChapters(
   const byWork = new Map<string, SalonFolioChapter>();
   if (workIds.length === 0) return byWork;
   const result = await client.execute({
-    sql: `SELECT work_id AS work_id, title AS title, sort_order AS sort_order
-            FROM work_chapters
-           WHERE work_id IN (${placeholders(workIds.length)})
-             AND ${isMember ? "visibility IN ('published', 'members_only')" : "visibility = 'published'"}
-           ORDER BY work_id ASC, sort_order ASC`,
+    sql: `SELECT work_id, title, sort_order
+            FROM (
+              SELECT work_id, title, sort_order,
+                     ROW_NUMBER() OVER (PARTITION BY work_id ORDER BY sort_order DESC, id DESC) AS rn
+                FROM work_chapters
+               WHERE work_id IN (${placeholders(workIds.length)})
+                 AND ${isMember ? "visibility IN ('published', 'members_only')" : "visibility = 'published'"}
+            )
+           WHERE rn = 1`,
     args: [...workIds],
   });
   for (const raw of result.rows) {
@@ -541,35 +528,38 @@ async function loadChapters(
   return byWork;
 }
 
-interface MarkCounts {
-  readonly done: number;
-  readonly wish: number;
-}
-
-async function loadMarkCounts(
+/** 活动出处取「最新一届」单值：一次批量查询代替每行两次关联子查询。 */
+async function loadCoEvents(
   client: LibsqlClient,
   workIds: readonly string[],
-): Promise<Map<string, MarkCounts>> {
-  const byWork = new Map<string, MarkCounts>();
+): Promise<Map<string, NonNullable<SalonFolioEntry["coEvent"]>>> {
+  const byWork = new Map<string, NonNullable<SalonFolioEntry["coEvent"]>>();
   if (workIds.length === 0) return byWork;
   const result = await client.execute({
-    sql: `SELECT target_id AS target_id,
-                 SUM(CASE WHEN read_status = 'done' THEN 1 ELSE 0 END) AS done_count,
-                 SUM(CASE WHEN read_status = 'wish' THEN 1 ELSE 0 END) AS wish_count
-            FROM work_marks
-           WHERE target_type = 'work'
-             AND is_public = 1
-             AND target_id IN (${placeholders(workIds.length)})
-           GROUP BY target_id`,
+    sql: `SELECT work_id, event_slug, event_title
+            FROM (
+              SELECT es.work_id AS work_id,
+                     e.slug AS event_slug,
+                     e.title AS event_title,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY es.work_id
+                       ORDER BY e.edition_number DESC, e.created_at DESC, e.id DESC
+                     ) AS rn
+                FROM event_submissions es
+                JOIN events e ON e.id = es.event_id
+               WHERE es.work_id IN (${placeholders(workIds.length)})
+                 AND es.advancement_status <> 'withdrawn'
+                 AND e.taken_down_at IS NULL
+            )
+           WHERE rn = 1`,
     args: [...workIds],
   });
   for (const raw of result.rows) {
-    const workId = readString(rowValue(raw, "target_id"));
-    if (workId.length === 0) continue;
-    byWork.set(workId, {
-      done: readCount(rowValue(raw, "done_count")),
-      wish: readCount(rowValue(raw, "wish_count")),
-    });
+    const workId = readString(rowValue(raw, "work_id"));
+    const slug = readString(rowValue(raw, "event_slug"));
+    const title = readString(rowValue(raw, "event_title"));
+    if (workId.length === 0 || slug.length === 0 || title.length === 0) continue;
+    byWork.set(workId, { slug, title });
   }
   return byWork;
 }
@@ -730,10 +720,13 @@ async function projectEntries(
 ): Promise<SalonFolioEntry[]> {
   if (works.length === 0) return [];
   const workIds = works.map((work) => work.id);
-  const [authors, chapters, marks] = await Promise.all([
+  const serializingIds = works
+    .filter((work) => asStatus(work.folioStatus) === "serializing")
+    .map((work) => work.id);
+  const [authors, chapters, coEvents] = await Promise.all([
     loadAuthors(client, workIds),
-    loadChapters(client, workIds, isMember),
-    loadMarkCounts(client, workIds),
+    loadChapters(client, serializingIds, isMember),
+    loadCoEvents(client, workIds),
   ]);
   // D80: the shelf resolves a pen to its account homepage through the same
   // resolver the book page uses; an unlinked pen keeps its plain name.
@@ -745,7 +738,6 @@ async function projectEntries(
   return works.map((work) => {
     const status = asStatus(work.folioStatus);
     const chapter = status === "serializing" ? (chapters.get(work.id) ?? null) : null;
-    const counts = marks.get(work.id) ?? { done: 0, wish: 0 };
     return {
       workId: work.id,
       slug: work.slug,
@@ -758,12 +750,9 @@ async function projectEntries(
       chapter,
       publishedAt: work.initialPublishedAt ?? work.createdAt,
       updatedAt: work.contentUpdatedAt,
-      coEvent:
-        work.coEventSlug !== null && work.coEventTitle !== null
-          ? { slug: work.coEventSlug, title: work.coEventTitle }
-          : null,
-      doneCount: counts.done,
-      wishCount: counts.wish,
+      coEvent: coEvents.get(work.id) ?? null,
+      doneCount: work.doneCountSort,
+      wishCount: work.wishCountSort,
     };
   });
 }

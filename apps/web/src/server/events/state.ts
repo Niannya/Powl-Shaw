@@ -438,7 +438,7 @@ async function appendRounds(
       args: [now.toISOString(), JSON.stringify(names), id],
     });
     await tx.execute({
-      sql: "INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order) SELECT lower(hex(randomblob(16))),r.id,t.slug,t.name,t.track_variant,t.is_out_of_comp_bucket,t.is_tea_room,t.sort_order FROM event_tracks t JOIN events src ON src.id=t.event_id JOIN events r ON r.category=src.category AND r.edition_number=src.edition_number WHERE src.id=? AND r.round_code IN(SELECT value FROM json_each(?))",
+      sql: "INSERT INTO event_tracks(id,event_id,slug,name,track_variant,is_out_of_comp_bucket,is_tea_room,sort_order) SELECT lower(hex(randomblob(16))),r.id,t.slug,t.name,t.track_variant,t.is_out_of_comp_bucket,t.is_tea_room,t.sort_order FROM event_tracks t JOIN events src ON src.id=t.event_id JOIN events r ON r.category=src.category AND r.edition_number=src.edition_number WHERE src.id=? AND r.round_code IN(SELECT value FROM json_each(?)) AND NOT EXISTS (SELECT 1 FROM event_tracks existing WHERE existing.event_id = r.id AND existing.slug = t.slug)",
       args: [id, JSON.stringify(names)],
     });
     return;

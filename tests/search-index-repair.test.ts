@@ -191,4 +191,98 @@ describe("repairSearchIndex", () => {
     expect(report.after.totalDocuments).toBe(report.after.ftsRows);
     expect(report.ok).toBe(true);
   });
+
+  it("detects and removes orphan FTS rows while respecting dryRun", async () => {
+    const workId = await seedWork(client, { title: "正常作品", contentHtml: "<p>正文</p>" });
+    await rebuildWorkSearchDocument(client, workId, P2_NOW);
+    await client.execute({
+      sql: `INSERT INTO search_documents_fts
+              (rowid, title_seg_tokens, title_bigram_tokens, body_seg_tokens, body_bigram_tokens)
+            VALUES (999999, '孤立 词', '孤立', '残余', '残余')`,
+    });
+
+    const dry = await repairSearchIndex(client, ":memory:", {
+      dryRun: true,
+      now: new Date(P2_NOW),
+    });
+    expect(dry.before.orphanFtsRows).toBe(1);
+    expect(dry.orphanFts).toEqual({ detected: 1, deleted: 0 });
+    expect(dry.after.orphanFtsRows).toBe(1);
+    expect(dry.ok).toBe(false);
+
+    const real = await repairSearchIndex(client, ":memory:", {
+      now: new Date(P2_NOW),
+      optimize: true,
+    });
+    expect(real.before.orphanFtsRows).toBe(1);
+    expect(real.orphanFts).toEqual({ detected: 1, deleted: 1 });
+    expect(real.after.orphanFtsRows).toBe(0);
+    expect(real.optimized).toBe(true);
+    expect(real.ok).toBe(true);
+    expect(await countOrphanFtsRows()).toBe(0);
+  });
+
+  it("repairs all extra document types when allTypes is enabled", async () => {
+    const userId = "repair-user-1";
+    await client.execute({
+      sql: `INSERT INTO users (id, username, password_hash, role, status, is_active, created_at)
+            VALUES (?, 'repair-u', 'hash', 'admin', 'active', 1, ?)`,
+      args: [userId, P2_NOW],
+    });
+    const workId = await seedWork(client, {
+      title: "长篇",
+      structureMode: "multi_chapter",
+      contentHtml: "<p>导语</p>",
+    });
+    await client.execute({
+      sql: `INSERT INTO work_chapters (id, work_id, slug, title, sort_order, content_html, sidenotes_json, word_count, version, visibility, created_at, updated_at)
+            VALUES ('wc-1', ?, 'ch-1', '第一章', 1, '<p>章节内容</p>', '[]', 4, 1, 'published', ?, ?)`,
+      args: [workId, P2_NOW, P2_NOW],
+    });
+    await client.execute({
+      sql: `INSERT INTO reading_books (id, slug, title, book_author, intro_markdown, schedule_weeks_json, status, access_mode, copyright_basis, copyright_note, total_chapters, uploaded_by_id, created_at)
+            VALUES ('rb-1', 'book-1', '共读书', '作者', '', '[]', 'active', 'enrolled_only', 'public_domain', '', 1, ?, ?)`,
+      args: [userId, P2_NOW],
+    });
+    await client.execute({
+      sql: `INSERT INTO reading_chapters (id, book_id, chapter_index, title, sanitized_html, word_count)
+            VALUES ('rc-1', 'rb-1', 1, '一', '<p>书页</p>', 2)`,
+    });
+    await client.execute({
+      sql: `INSERT INTO authors (id, slug, display_name, bio_markdown, is_claimable, link_visibility, allow_robots_index, askbox_enabled, askbox_allow_anonymous, created_at)
+            VALUES ('repair-a-1', 'repair-a-1', '书评作者', '', 1, 'public_grouped', 0, 0, 0, ?)`,
+      args: [P2_NOW],
+    });
+    await client.execute({
+      sql: `INSERT INTO reading_essays (id, book_id, author_id, title, content_html, content_doc_json, visibility, has_spoiler_warning, max_spoiler_chapter_index, likes_count, created_at, updated_at)
+            VALUES ('re-1', 'rb-1', 'repair-a-1', '书评', '<p>读后感</p>', '{}', 'public', 0, NULL, 0, ?, ?)`,
+      args: [P2_NOW, P2_NOW],
+    });
+    await client.execute({
+      sql: `INSERT INTO salon_posts (id, user_id, display_name, channel, body_markdown, body_html, visibility, is_pinned, is_collapsed, replies_count, updated_at, last_activity_at, created_at)
+            VALUES ('sp-1', ?, '成员', 'notes', '展厅帖', '<p>展厅帖</p>', 'public', 0, 0, 0, ?, ?, ?)`,
+      args: [userId, P2_NOW, P2_NOW, P2_NOW],
+    });
+    // Dead extra doc pointing to a deleted salon post.
+    await client.execute({
+      sql: `INSERT INTO search_documents (doc_type, entity_id, related_work_id, visibility_scope, is_spoiler_zone, plain_excerpt_text, updated_at)
+            VALUES ('salon', 'sp-dead', NULL, 'public', 0, '旧帖', ?)`,
+      args: [P2_NOW],
+    });
+
+    const report = await repairSearchIndex(client, ":memory:", {
+      allTypes: true,
+      now: new Date(P2_NOW),
+    });
+    expect(report.ok).toBe(true);
+    expect(report.allTypes?.work_chapter.missingBefore).toBe(1);
+    expect(report.allTypes?.work_chapter.rebuiltMissing).toBe(1);
+    expect(report.allTypes?.book_chapter.missingBefore).toBe(1);
+    expect(report.allTypes?.book_chapter.rebuiltMissing).toBe(1);
+    expect(report.allTypes?.essay.missingBefore).toBe(1);
+    expect(report.allTypes?.essay.rebuiltMissing).toBe(1);
+    expect(report.allTypes?.salon.missingBefore).toBe(1);
+    expect(report.allTypes?.salon.deadBefore).toBe(1);
+    expect(report.allTypes?.salon.deletedDead).toBe(1);
+  });
 });

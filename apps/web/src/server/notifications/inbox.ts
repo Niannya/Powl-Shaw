@@ -121,9 +121,15 @@ export async function loadInboxPage(
                              WHERE sr.post_id = n.target_id AND sr.author_id IS NOT NULL AND sr.display_name = n.actor_display
                           )
                         ))
-                        OR (n.target_type = 'bubble' AND EXISTS (
-                          SELECT 1 FROM margin_bubbles mb
-                           WHERE mb.id = n.target_id AND mb.author_id IS NOT NULL AND mb.display_name = n.actor_display
+                        OR (n.target_type = 'bubble' AND (
+                          EXISTS (
+                            SELECT 1 FROM margin_bubbles mb
+                             WHERE mb.id = n.target_id AND mb.author_id IS NOT NULL AND mb.display_name = n.actor_display
+                          )
+                          OR EXISTS (
+                            SELECT 1 FROM margin_bubble_replies mbr
+                             WHERE mbr.bubble_id = n.target_id AND mbr.author_id IS NOT NULL AND mbr.display_name = n.actor_display
+                          )
                         ))
                       )
                      THEN '成员'

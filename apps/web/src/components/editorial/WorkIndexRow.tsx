@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { hasVisibleText } from "@powlshaw/contracts";
 import type { TrackVariant } from "@powlshaw/contracts";
 import { Hairline } from "@/components/primitives/Hairline";
 import { Stamp } from "@/components/primitives/Stamp";
@@ -110,7 +111,7 @@ export function WorkIndexRow({
             ) : null}
             {stampBadge === "new" ? <Stamp variant="new" /> : null}
             {stampBadge === "updated" ? <Stamp variant="updated" /> : null}
-            {authorLabel.trim().length > 0 ? (
+            {hasVisibleText(authorLabel) ? (
               <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
                 {authorLabel}
               </span>

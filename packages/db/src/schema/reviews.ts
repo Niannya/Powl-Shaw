@@ -57,6 +57,18 @@ export const reviews = sqliteTable(
       .where(
         sql`${t.submissionId} IS NOT NULL AND ${t.reviewerUserId} IS NOT NULL AND ${t.passVote} IS NOT NULL AND ${t.deletedAt} IS NULL`,
       ),
+    index("idx_reviews_event_live")
+      .on(t.eventId, t.trackId, t.createdAt)
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("idx_reviews_event_reviewer")
+      .on(t.eventId, t.reviewerUserId)
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("idx_reviews_reviewer_live")
+      .on(t.reviewerUserId, t.eventId)
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("idx_reviews_judge_live")
+      .on(t.judgeId)
+      .where(sql`${t.deletedAt} IS NULL AND ${t.judgeId} IS NOT NULL`),
   ],
 );
 

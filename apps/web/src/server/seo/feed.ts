@@ -21,6 +21,16 @@ export const RSS_CACHE_CONTROL = "public, s-maxage=600, stale-while-revalidate=3
 export const RSS_CONTENT_TYPE = "application/rss+xml; charset=utf-8";
 
 const ANONYMOUS_AUTHOR_LABEL = "匿名";
+const FEED_WORK_BODY_HEAD_CHARS = 1200;
+const FEED_WORK_COLUMNS =
+  `w.id, w.slug, w.title, w.subtitle_hook, w.visibility, w.initial_published_at, w.content_updated_at, w.created_at, ` +
+  `CASE WHEN trim(w.subtitle_hook) = '' THEN substr(w.content_html, 1, ${FEED_WORK_BODY_HEAD_CHARS}) ELSE '' END AS content_html_head`;
+
+function toFeedWorkRow(row: Record<string, unknown>): WorkRow {
+  const head = readString(row, "content_html_head");
+  const safeHead = head.length >= FEED_WORK_BODY_HEAD_CHARS ? head.replace(/<[^>]*$/u, "") : head;
+  return toWorkRow({ ...row, content_html: safeHead });
+}
 
 export interface FeedItemInput {
   readonly title: string;
@@ -179,7 +189,7 @@ async function loadPublishedWorks(
   limit = FEED_ITEM_LIMIT,
 ): Promise<WorkRow[]> {
   const result = await client.execute({
-    sql: `SELECT w.*
+    sql: `SELECT ${FEED_WORK_COLUMNS}
             FROM works w
            WHERE w.visibility = 'published'
            ORDER BY (w.initial_published_at IS NULL) ASC,
@@ -189,7 +199,7 @@ async function loadPublishedWorks(
            LIMIT ?`,
     args: [limit],
   });
-  return result.rows.map((row) => toWorkRow(row as Record<string, unknown>));
+  return result.rows.map((row) => toFeedWorkRow(row as Record<string, unknown>));
 }
 
 export async function loadWorksFeed(client: LibsqlClient, siteUrl: string): Promise<string> {
@@ -311,7 +321,7 @@ export async function loadAuthorFeed(
     if (visiblePenIds.length > 0 && hiddenWorks !== null) {
       const ph = visiblePenIds.map(() => "?").join(", ");
       const worksRes = await client.execute({
-        sql: `SELECT DISTINCT w.*
+        sql: `SELECT DISTINCT ${FEED_WORK_COLUMNS}
                 FROM works w
                 JOIN work_authors wa ON wa.work_id = w.id
                WHERE wa.author_id IN (${ph})
@@ -325,7 +335,7 @@ export async function loadAuthorFeed(
         args: [...visiblePenIds, FEED_ITEM_LIMIT],
       });
       works = worksRes.rows
-        .map((row) => toWorkRow(row as Record<string, unknown>))
+        .map((row) => toFeedWorkRow(row as Record<string, unknown>))
         .filter((w) => !hiddenWorks.has(w.id));
     }
     return renderRssFeed({
@@ -342,7 +352,7 @@ export async function loadAuthorFeed(
   const penLinks = await loadPenProfileSlugs(client, [slug]);
   const profileSlug = penProfileSlug(penLinks, slug);
   const worksResult = await client.execute({
-    sql: `SELECT w.*
+    sql: `SELECT ${FEED_WORK_COLUMNS}
             FROM works w
             JOIN work_authors wa ON wa.work_id = w.id
            WHERE wa.author_id = ?
@@ -355,7 +365,7 @@ export async function loadAuthorFeed(
            LIMIT ?`,
     args: [authorId, FEED_ITEM_LIMIT],
   });
-  const works = worksResult.rows.map((row) => toWorkRow(row as Record<string, unknown>));
+  const works = worksResult.rows.map((row) => toFeedWorkRow(row as Record<string, unknown>));
   return renderRssFeed({
     title: `${displayName} · 破晓`,
     description: `${displayName} 在破晓 PowlShaw 的公开作品`,

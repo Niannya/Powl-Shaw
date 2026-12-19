@@ -217,7 +217,7 @@ export async function dumpDatabase(
   client: LibsqlClient,
   now: Date = new Date(),
 ): Promise<DatabaseDump> {
-  // One read snapshot for all 50 tables, so FK-linked rows cannot be torn
+  // One read snapshot for all 53 tables, so FK-linked rows cannot be torn
   // between two table reads while uploads are landing.
   const tx = await client.transaction("read");
   const tables: TableDump[] = [];
@@ -261,6 +261,7 @@ export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
   "user_grants",
   "admin_audit_logs",
   "reading_bookmarks",
+  "reading_enrollments",
   "work_drafts",
   "auth_rate_limits",
   "action_rate_limits",
@@ -268,16 +269,20 @@ export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
   "notifications",
 ]);
 
-/** Identity, secret token, and ballot columns stripped from the sovereignty archive (`01 §4 R8`). */
+/** Identity, secret token, and ballot columns stripped from the sovereignty archive (`01 §4 R8` + D80/v0.2.5). */
 export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, readonly string[]>>> =
   Object.freeze({
     users: Object.freeze([
+      "username",
       "password_hash",
       "management_grants_json",
       "reset_token_hash",
       "reset_expires_at",
       "inbox_rss_token_hash",
       "askbox_author_id",
+      "profile_hidden_author_ids_json",
+      "profile_hidden_work_ids_json",
+      "profile_merged_slugs_json",
     ]),
     events: Object.freeze(["management_members_json"]),
     works: Object.freeze(["draft_owner_user_id"]),
@@ -308,13 +313,63 @@ export interface SovereignArchive {
  * media rows and the identity columns that must never leave the vault.
  */
 export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): SovereignArchive {
-  const works = dump.tables.find((t) => t.name === "works")?.rows ?? [];
+  const worksTable = dump.tables.find((t) => t.name === "works");
+  const works = worksTable?.rows ?? [];
   const publicIds = new Set(
     works.filter((row) => row["visibility"] === "published").map((row) => row["id"]),
   );
   const chapterParents = new Set(
     works
       .filter((row) => publicIds.has(row["id"]) && row["structure_mode"] !== "single")
+      .map((row) => row["id"]),
+  );
+  const workChaptersTable = dump.tables.find((t) => t.name === "work_chapters");
+  const publicWorkChapterIds = new Set(
+    (workChaptersTable?.rows ?? [])
+      .filter((row) => chapterParents.has(row["work_id"]) && row["visibility"] === "published")
+      .map((row) => row["id"]),
+  );
+  const readingBooksTable = dump.tables.find((t) => t.name === "reading_books");
+  const activeReadingBookIds = new Set(
+    (readingBooksTable?.rows ?? [])
+      .filter(
+        (row) =>
+          row["status"] !== "taken_down" &&
+          (row["taken_down_at"] === null || row["taken_down_at"] === undefined) &&
+          (row["deleted_at"] === null || row["deleted_at"] === undefined),
+      )
+      .map((row) => row["id"]),
+  );
+  const readingChaptersTable = dump.tables.find((t) => t.name === "reading_chapters");
+  const activeReadingChapterIds = new Set(
+    (readingChaptersTable?.rows ?? [])
+      .filter((row) => !readingBooksTable || activeReadingBookIds.has(row["book_id"]))
+      .map((row) => row["id"]),
+  );
+  const eventsTable = dump.tables.find((t) => t.name === "events");
+  const liveEventIds = new Set(
+    (eventsTable?.rows ?? [])
+      .filter((row) => row["taken_down_at"] === null || row["taken_down_at"] === undefined)
+      .map((row) => row["id"]),
+  );
+  const reviewsTable = dump.tables.find((t) => t.name === "reviews");
+  const liveReviewIds = new Set(
+    (reviewsTable?.rows ?? [])
+      .filter(
+        (row) =>
+          (row["deleted_at"] === null || row["deleted_at"] === undefined) &&
+          (!eventsTable || row["event_id"] === undefined || liveEventIds.has(row["event_id"])),
+      )
+      .map((row) => row["id"]),
+  );
+  const salonPostsTable = dump.tables.find((t) => t.name === "salon_posts");
+  const publicSalonPostIds = new Set(
+    (salonPostsTable?.rows ?? [])
+      .filter(
+        (row) =>
+          (row["visibility"] === undefined || row["visibility"] === "public") &&
+          (row["deleted_at"] === null || row["deleted_at"] === undefined),
+      )
       .map((row) => row["id"]),
   );
   const hidden = new Set(
@@ -326,7 +381,20 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
   const sharedBubbleIds = new Set(
     dump.tables
       .find((t) => t.name === "margin_bubbles")
-      ?.rows.filter((row) => row["visibility"] === "co_reading_shared")
+      ?.rows.filter((row) => {
+        if (row["visibility"] !== "co_reading_shared") return false;
+        const targetType = row["target_type"];
+        const targetId = row["target_id"];
+        if (targetType === undefined) return true;
+        if (targetType === "work") return !worksTable || publicIds.has(targetId);
+        if (targetType === "work_chapter") {
+          return !workChaptersTable || publicWorkChapterIds.has(targetId);
+        }
+        if (targetType === "book_chapter") {
+          return !(readingBooksTable || readingChaptersTable) || activeReadingChapterIds.has(targetId);
+        }
+        return false;
+      })
       .map((row) => row["id"]),
   );
   const strippedTables = new Set<string>(SOVEREIGN_STRIPPED_TABLES);
@@ -395,10 +463,60 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
     if (table.name === "work_marks") {
       rows = rows.filter((row) => row["is_public"] === 1);
     }
-    if (table.name === "comments") {
-      rows = rows.map((row) =>
-        row["is_work_author_anon"] === 1 ? { ...row, user_id: null } : row,
+    if (table.name === "salon_posts") {
+      rows = rows.filter((row) => publicSalonPostIds.has(row["id"]));
+    }
+    if (table.name === "salon_replies" && salonPostsTable) {
+      rows = rows.filter((row) => publicSalonPostIds.has(row["post_id"]));
+    }
+    if (table.name === "reading_books") {
+      rows = rows.filter((row) => activeReadingBookIds.has(row["id"]));
+    }
+    if (table.name === "reading_chapters" && readingBooksTable) {
+      rows = rows.filter((row) => activeReadingBookIds.has(row["book_id"]));
+    }
+    if (table.name === "reading_essays") {
+      rows = rows.filter(
+        (row) =>
+          (row["visibility"] === undefined || row["visibility"] === "public") &&
+          (!readingBooksTable || activeReadingBookIds.has(row["book_id"])),
       );
+    }
+    if (table.name === "events") {
+      rows = rows.filter(
+        (row) => row["taken_down_at"] === null || row["taken_down_at"] === undefined,
+      );
+    }
+    if ((table.name === "event_tracks" || table.name === "event_submissions") && eventsTable) {
+      rows = rows.filter(
+        (row) => row["event_id"] === undefined || liveEventIds.has(row["event_id"]),
+      );
+    }
+    if (table.name === "reviews") {
+      rows = rows.filter((row) => liveReviewIds.has(row["id"]));
+    }
+    if ((table.name === "review_postscripts" || table.name === "review_seconds") && reviewsTable) {
+      rows = rows.filter((row) => liveReviewIds.has(row["review_id"]));
+    }
+    if (table.name === "review_citations" && reviewsTable) {
+      rows = rows.filter(
+        (row) =>
+          liveReviewIds.has(row["from_review_id"]) &&
+          (row["to_review_id"] === null ||
+            row["to_review_id"] === undefined ||
+            liveReviewIds.has(row["to_review_id"])),
+      );
+    }
+    if (table.name === "comments") {
+      rows = rows
+        .filter(
+          (row) =>
+            (row["deleted_at"] === null || row["deleted_at"] === undefined) &&
+            (!worksTable || publicIds.has(row["work_id"])),
+        )
+        .map((row) =>
+          row["is_work_author_anon"] === 1 ? { ...row, user_id: null, author_id: null } : row,
+        );
     }
     if (table.name === "margin_bubbles") {
       rows = rows.filter((row) => sharedBubbleIds.has(row["id"]));
@@ -408,7 +526,10 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
     }
     if (table.name === "media_assets") {
       rows = rows.filter(
-        (row) => row["owner_type"] !== "private_drawer" && row["scope"] !== "draft_only",
+        (row) =>
+          row["owner_type"] !== "private_drawer" &&
+          row["scope"] !== "draft_only" &&
+          row["status"] !== "deleted",
       );
     }
     const removed = SOVEREIGN_STRIPPED_COLUMNS[table.name];
@@ -653,7 +774,15 @@ export interface ImmutableBackupStore {
 }
 
 export function backupArtifactStorageKey(artifact: BackupArtifact, immutable: boolean): string {
-  return immutable ? `artifacts/${artifact.sha256}/${artifact.name}` : artifact.name;
+  const safeName = assertSafeKey(artifact.name);
+  if (basename(safeName) !== safeName) {
+    throw new Error(`unsafe backup artifact name: ${artifact.name}`);
+  }
+  if (!immutable) return safeName;
+  if (!/^[0-9a-f]{64}$/u.test(artifact.sha256)) {
+    throw new Error(`unsafe backup artifact sha256: ${artifact.sha256}`);
+  }
+  return `artifacts/${artifact.sha256}/${safeName}`;
 }
 
 export async function publishImmutableBackup(input: {
@@ -905,8 +1034,28 @@ export interface RestoreInput {
   identity?: string;
 }
 
-/** Empty-database / empty-bucket drill used by restore-verify.ts and P1/P7 tests. */
+/**
+ * Empty-database / empty-bucket drill used by `restore-verify.ts` and P1/P7 tests.
+ * Targets local SQLite (`file:` or `:memory:`) so the full 53-table snapshot replays
+ * atomically via `client.migrate()` without hitting remote Turso HTTP payload limits;
+ * for production recovery, restore to a local SQLite file first and upload with
+ * `turso db create --from-file`.
+ */
 export async function restoreDisasterBundle(input: RestoreInput): Promise<RestoreReport> {
+  if (!input.databaseUrl.startsWith("file:") && input.databaseUrl !== ":memory:") {
+    return {
+      ok: false,
+      tables: {},
+      expectedTables: TABLE_NAMES.length,
+      fkViolations: 0,
+      mediaVerified: 0,
+      mediaFailed: [],
+      ftsAvailable: false,
+      errors: [
+        "restoreDisasterBundle targets a local file: or :memory: database; restore locally first and upload to Turso via `turso db create --from-file`",
+      ],
+    };
+  }
   const bundleDir = resolve(input.bundleDir);
   const mediaDir = resolve(input.mediaDir);
   const casDir = input.casDir ? resolve(input.casDir) : null;
@@ -954,7 +1103,6 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   try {
     await migrate(client);
     for (const tableName of TABLE_NAMES) {
-      if (tableName === "search_documents_fts") continue;
       const existing = await client.execute(`SELECT 1 FROM ${quoteIdentifier(tableName)} LIMIT 1`);
       if (existing.rows.length > 0) {
         return {
@@ -969,36 +1117,78 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
         };
       }
     }
-    await client.execute("PRAGMA foreign_keys = OFF");
+    // Capture canonical trigger SQL directly from the migrated schema so restore
+    // never duplicates DDL or drifts from future migrations.
+    const triggerRows = await client.execute(
+      `SELECT name, sql FROM sqlite_master
+        WHERE type = 'trigger'
+          AND name IN ('initial_curator_grants', 'initial_user_profile')
+          AND sql IS NOT NULL
+        ORDER BY name`,
+    );
+    const savedTriggers = triggerRows.rows.map((row) => ({
+      name: String(row["name"]),
+      sql: String(row["sql"]),
+    }));
+    const restoreStatements: Array<
+      string | { sql: string; args: Array<string | number | bigint | Uint8Array | null> }
+    > = savedTriggers.map((trigger) => `DROP TRIGGER IF EXISTS ${quoteIdentifier(trigger.name)}`);
+
     for (const table of dump.tables) {
       if (!TABLE_SET.has(table.name)) {
         errors.push(`unknown table in dump: ${table.name}`);
         continue;
       }
       const isFts = table.name === "search_documents_fts";
-      // Clear trigger-seeded derived rows (e.g. curator default user_grants inserted on users restore)
-      // before replaying the exact snapshot rows so restores never hit UNIQUE conflicts or resurrect revoked grants.
-      if (!isFts) {
-        await client.execute(`DELETE FROM ${quoteIdentifier(table.name)}`);
-      }
+      restoreStatements.push(`DELETE FROM ${quoteIdentifier(table.name)}`);
       if (table.rows.length === 0) {
         counts[table.name] = 0;
         continue;
       }
-      const first = table.rows[0] ?? {};
-      const columns = Object.keys(first).filter((column) => column !== "__rowid");
+      const columnSet = new Set<string>();
+      for (const row of table.rows) {
+        for (const column of Object.keys(row)) {
+          if (column !== "__rowid") columnSet.add(column);
+        }
+      }
+      const columns = [...columnSet];
+      const needsExplicitRowid =
+        isFts || (table.name === "search_documents" && !columnSet.has("rowid"));
       const columnSql = columns.map(quoteIdentifier).join(", ");
       const placeholders = columns.map(() => "?").join(", ");
-      const sql = isFts
+      const sql = needsExplicitRowid
         ? `INSERT INTO ${quoteIdentifier(table.name)}(rowid, ${columnSql}) VALUES (?, ${placeholders})`
         : `INSERT INTO ${quoteIdentifier(table.name)}(${columnSql}) VALUES (${placeholders})`;
       for (const row of table.rows) {
-        const args = columns.map((column) => decodeValue(row[column]) as string | number | null);
-        if (isFts) args.unshift(Number(row["__rowid"] ?? 0));
-        await client.execute({ sql, args });
+        const args = columns.map((column) =>
+          row[column] === undefined
+            ? null
+            : (decodeValue(row[column]) as string | number | bigint | Uint8Array | null),
+        );
+        if (needsExplicitRowid) args.unshift(Number(row["__rowid"] ?? 0));
+        restoreStatements.push({ sql, args });
       }
       counts[table.name] = table.rows.length;
     }
+    if (errors.length > 0) {
+      return {
+        ok: false,
+        tables: {},
+        expectedTables: TABLE_NAMES.length,
+        fkViolations: 0,
+        mediaVerified: 0,
+        mediaFailed: [],
+        ftsAvailable: false,
+        errors,
+      };
+    }
+    for (const trigger of savedTriggers) {
+      restoreStatements.push(trigger.sql);
+    }
+    // `client.migrate()` disables foreign_keys outside the transaction, replays
+    // every statement inside a single atomic transaction across file/HTTP/WS,
+    // rolls back cleanly on any error, and restores foreign_keys on completion.
+    await client.migrate(restoreStatements);
     await client.execute("PRAGMA foreign_keys = ON");
     const fk = await client.execute("PRAGMA foreign_key_check");
     fkViolations = fk.rows.length;
@@ -1037,6 +1227,7 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   } catch (error) {
     errors.push(error instanceof Error ? error.message : String(error));
   } finally {
+    await client.execute("PRAGMA foreign_keys = ON").catch(() => undefined);
     client.close();
   }
 

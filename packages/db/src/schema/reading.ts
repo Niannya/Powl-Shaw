@@ -1,4 +1,5 @@
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
+import { desc } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { authors, users } from "./identity";
 
@@ -147,30 +148,40 @@ export const readingEnrollments = sqliteTable(
     enrolledAt: text("enrolled_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },
-  (t) => [uniqueIndex("uniq_reading_enrollment").on(t.bookId, t.userId)],
+  (t) => [
+    uniqueIndex("uniq_reading_enrollment").on(t.bookId, t.userId),
+    index("idx_reading_enrollments_user").on(t.userId, t.bookId),
+  ],
 );
 
 /** 07 §5.5 reading_essays */
-export const readingEssays = sqliteTable("reading_essays", {
-  id: text("id").primaryKey(),
-  bookId: text("book_id")
-    .notNull()
-    .references(() => readingBooks.id, { onDelete: "cascade" }),
-  authorId: text("author_id")
-    .notNull()
-    .references(() => authors.id, { onDelete: "restrict" }),
-  title: text("title").notNull(),
-  contentHtml: text("content_html").notNull(),
-  contentDocJson: text("content_doc_json").notNull().default("{}"),
-  hasSpoilerWarning: integer("has_spoiler_warning").notNull().default(0),
-  maxSpoilerChapterIndex: integer("max_spoiler_chapter_index"),
-  likesCount: integer("likes_count").notNull().default(0),
-  visibility: text("visibility", { enum: ["public", "members_only"] })
-    .notNull()
-    .default("public"),
-  createdAt: text("created_at").notNull(),
-  updatedAt: text("updated_at").notNull(),
-});
+export const readingEssays = sqliteTable(
+  "reading_essays",
+  {
+    id: text("id").primaryKey(),
+    bookId: text("book_id")
+      .notNull()
+      .references(() => readingBooks.id, { onDelete: "cascade" }),
+    authorId: text("author_id")
+      .notNull()
+      .references(() => authors.id, { onDelete: "restrict" }),
+    title: text("title").notNull(),
+    contentHtml: text("content_html").notNull(),
+    contentDocJson: text("content_doc_json").notNull().default("{}"),
+    hasSpoilerWarning: integer("has_spoiler_warning").notNull().default(0),
+    maxSpoilerChapterIndex: integer("max_spoiler_chapter_index"),
+    likesCount: integer("likes_count").notNull().default(0),
+    visibility: text("visibility", { enum: ["public", "members_only"] })
+      .notNull()
+      .default("public"),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+  },
+  (t) => [
+    index("idx_reading_essays_book_vis").on(t.bookId, t.visibility, desc(t.createdAt)),
+    index("idx_reading_essays_author").on(t.authorId, t.visibility, desc(t.createdAt)),
+  ],
+);
 
 /** V6+ co-reading cross-device bookmarks (`reading_bookmarks`, table #52) */
 export const readingBookmarks = sqliteTable(
@@ -196,7 +207,6 @@ export const readingBookmarks = sqliteTable(
   },
   (t) => [
     index("idx_reading_bookmarks_book_user").on(t.bookId, t.userId, t.createdAt),
-    index("idx_reading_bookmarks_chapter_user").on(t.chapterId, t.userId, t.paragraphIndex),
     uniqueIndex("uniq_reading_bookmark_anchor").on(t.chapterId, t.userId, t.paragraphIndex),
   ],
 );

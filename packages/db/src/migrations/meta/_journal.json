@@ -85,6 +85,13 @@
       "when": 1797620000000,
       "tag": "0011_admin_audit_logs",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1797700000000,
+      "tag": "0012_performance_indexes",
+      "breakpoints": true
     }
   ]
 }

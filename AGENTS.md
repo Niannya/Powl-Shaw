@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-12-20 数据库深度治理与索引优化基线（迁移 `0012`）
+
+- **53 表迁移至 `0012_performance_indexes.sql`**：删除重复的 `idx_reading_bookmarks_chapter_user`，补齐 `event_submissions(work_id)`、`work_authors(author_id)`、`reviews`、`work_marks`、`reading_essays`、`reading_enrollments(user_id)`、`works(needs_search_reindex = 1)`、`notifications`、`event_judges`、`salon_posts`、`comments` 与 `work_relations` 等 20 个热路径索引；同步 Drizzle Schema、`meta/_journal.json` 与 `media_assets.status` / `action_rate_limits.action_type` 枚举。
+- **查询瘦身、容灾原子化与隐私/CSP 加固**：全站 9 处列表与写路径消除 `SELECT w.*` 全文拉取，`search-directory.ts` 单字回退改为非关联 `w.id IN (...)`，`author-profile.ts` 改为三段顺序索引探测，Cron 重建索引与共读重排拆分为短事务/分块更新，`/past` 共享单一缓存快照，`/desk/admin` 补 `json_valid()` 守卫；修复 `client.ts` `getDatabase()` 冷启毒化、`claims.ts` 改用 `profile_nickname`、删评事务化、删章清气泡、`reviews/write.ts` CAS 与历史上限；`bundle.ts` 灾备恢复改用 `client.migrate()` 原子回放，主权公开归档剥离 `reading_enrollments`、`users.username`、`profile_hidden_*` 及下架/软删内容，`backup-sovereign.ts` 支持 `immutable-v1` 校验，`repair-search-index.ts` 扩展至全 6 类文档与孤儿 FTS 行并支持只读 `--dry-run`，`disaster-backup.yml` 每日备份后自动触发双门闩清理；`csp.ts` 与 `phase0-csp.mjs` 无条件放行 `THEME_INIT_SCRIPT` 哈希，`toPublicWorkBylinesDto` 接入 `formatVisibleDisplayName`（152 测试文件 / 2,508 用例、776 项对比度校验全绿）。
+
 ## 2026-12-20 移动端与网页修订及国内直连基线（`v0.2.5`）
 
 - **国内直连网站与 APP 弱网专项优化**：新增同源流式安装包下载通道 `GET/HEAD /api/app/download/[tag]/[platform]`（与 `/api/app/version` 共用 `apps/web/src/lib/server/app-release.ts`，白名单二进制 MIME、支持 `Range`/`206` 续传与完整 `200` 边缘不可变缓存，`AppUpdateDialog` 与页脚 `Colophon` 默认免代理直下并保留 GitHub 备用）；新增零库只读探测 `GET/HEAD /api/ping`（严格仅对 Capacitor 本地壳源 `https://localhost` 与 `capacitor://localhost` 反射 CORS）；`proxy.ts` matcher 放行静态 `/audio`、`/brand-mark.svg`、`/offline-shell.*` 与 `/api/ping`、`/api/app/download`；`next.config.ts` 补齐 manifest/图标/离线壳边缘缓存头；遵循 Modern Web Guidance 为次要拉丁预加载字体设 `fetchPriority="low"`、后台请求设 `priority: "low"`、`NativeAppBridge` 改探 `/api/ping` 并加 4.5s 慢网纸面提示；原生离线中心改用真 CORS `/api/ping` 阻断 502 死循环、保留 `?from=` 原阅读页（防 `//` 开放重定向并二次校验 `origin`）、细分国内网络错误码诊断；`capacitor.config.ts` 调整 `SplashScreen` 为 `3000ms` 过渡减少弱网冷启白屏。
@@ -74,7 +79,7 @@
 
 > **注（2026-12-16 退役说明）**：原 P1–P7 双 `git worktree`（`powlshaw-core` / `powlshaw-ui`）物理写权隔离已于首期完工后退役。现网维护与功能迭代统一在主仓 `main` 分支全栈推进，修改契约、数据库、服务端逻辑或 UI 均须同提交跑通 `pnpm verify` 与 `pnpm build`。下表保留核心目录分工供快速导航：
 
-- **共享契约与数据库**：`packages/contracts/**`（53 表行类型、V6 DTO、Zod Schema、`cacheTag`、纯算法）、`packages/db/**`（53 张表 Drizzle Schema〔45 活跃 + 8 张 D73 休眠表〕与迁移 `0000`–`0011`）
+- **共享契约与数据库**：`packages/contracts/**`（53 表行类型、V6 DTO、Zod Schema、`cacheTag`、纯算法）、`packages/db/**`（53 张表 Drizzle Schema〔45 活跃 + 8 张 D73 休眠表〕与迁移 `0000`–`0012`）
 - **服务端与路由接口**：`apps/web/src/server/**`、`apps/web/src/lib/server/**`、`apps/web/src/app/api/**`、`apps/web/src/proxy.ts`
 - **前端路由、组件、样式与词典**：`apps/web/src/app/(prologue|editorial|book|bindery|legacy-past)/**`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy,event-copy,studio-copy,zone-tokens}.ts`
 - **跨端移动客户端**：`apps/mobile/**`（Capacitor 8.7.1 原生容器、Android/iOS 工程、离线中心构建脚本与图标启动屏管线）

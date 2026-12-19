@@ -64,6 +64,7 @@ import {
 
 const TOP_LEVEL_COMMENT_CAP = 100;
 const REPLY_CAP_PER_FLOOR = 50;
+const REPLY_SCAN_CAP = TOP_LEVEL_COMMENT_CAP * REPLY_CAP_PER_FLOOR;
 const RECENT_MEMO_CAP = 3;
 const RECENT_MEMO_SCAN = 12;
 const TOP_TAG_CAP = 8;
@@ -257,23 +258,21 @@ async function loadMarkSummary(
   publicWork: WorkRow,
   credits: readonly WorkCredit[],
 ): Promise<MarkSummary> {
-  const countsResult = await client.execute({
-    sql: `SELECT
-            SUM(CASE WHEN liked = 1 THEN 1 ELSE 0 END) AS likes_count,
-            SUM(CASE WHEN read_status = 'wish' THEN 1 ELSE 0 END) AS wish_count,
-            SUM(CASE WHEN read_status = 'reading' THEN 1 ELSE 0 END) AS reading_count,
-            SUM(CASE WHEN read_status = 'done' THEN 1 ELSE 0 END) AS done_count
-          FROM work_marks
-          WHERE target_type = 'work' AND target_id = ?`,
+  const marksResult = await client.execute({
+    sql: "SELECT liked, read_status, tags_json FROM work_marks WHERE target_type = 'work' AND target_id = ?",
     args: [work.id],
   });
-  const countsRow = countsResult.rows[0] ?? {};
-  const tagsResult = await client.execute({
-    sql: "SELECT tags_json FROM work_marks WHERE target_type = 'work' AND target_id = ?",
-    args: [work.id],
-  });
+  let likesCount = 0;
+  let wishCount = 0;
+  let readingCount = 0;
+  let doneCount = 0;
   const rawTags: string[] = [];
-  for (const row of tagsResult.rows) {
+  for (const row of marksResult.rows) {
+    if (readNumber(row, "liked") === 1) likesCount += 1;
+    const status = readString(row, "read_status");
+    if (status === "wish") wishCount += 1;
+    else if (status === "reading") readingCount += 1;
+    else if (status === "done") doneCount += 1;
     let parsed: unknown;
     try {
       parsed = JSON.parse(readString(row, "tags_json"));
@@ -324,10 +323,10 @@ async function loadMarkSummary(
   }
 
   return {
-    likesCount: readNumber(countsRow, "likes_count"),
-    wishCount: readNumber(countsRow, "wish_count"),
-    readingCount: readNumber(countsRow, "reading_count"),
-    doneCount: readNumber(countsRow, "done_count"),
+    likesCount,
+    wishCount,
+    readingCount,
+    doneCount,
     topTags,
     recentMemos,
   };
@@ -360,8 +359,9 @@ async function loadCommentThreads(
             FROM comments
            WHERE work_id = ?
              AND parent_comment_id IS NOT NULL
-           ORDER BY created_at ASC, id ASC`,
-    args: [work.id],
+           ORDER BY created_at ASC, id ASC
+           LIMIT ?`,
+    args: [work.id, REPLY_SCAN_CAP],
   });
   const allReplyRows = replyResult.rows.map((row) => toCommentRow(row));
   const repliesByParent = new Map<string, ReturnType<typeof toCommentRow>[]>();

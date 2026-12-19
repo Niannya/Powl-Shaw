@@ -1,4 +1,5 @@
 import { extractVisibleText } from "../algorithms/word-count.ts";
+import { formatVisibleDisplayName } from "../text-validation.ts";
 import type { AuthorRow } from "../entities/identity.ts";
 import type { PublicAccountBadgeDto, PublicAuthorLinkDto } from "./identity.ts";
 import type {
@@ -23,7 +24,20 @@ export interface PublicWorkDto {
 
 const ulidPattern = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
 
-export function toPublicWorkDto(work: WorkRow): PublicWorkDto | null {
+export function toPublicWorkDto(
+  work: Pick<
+    WorkRow,
+    | "visibility"
+    | "slug"
+    | "title"
+    | "subtitle_hook"
+    | "motif_tag"
+    | "structure_mode"
+    | "word_count"
+    | "layout_preset"
+    | "allow_robots_index"
+  >,
+): PublicWorkDto | null {
   if (work.visibility !== "published" || work.slug.length === 0 || ulidPattern.test(work.slug)) {
     return null;
   }
@@ -48,7 +62,10 @@ export type PublicWorkBylinesDto =
 
 type WorkAuthorJoin = { credit: WorkAuthorRow; author: AuthorRow };
 
-function hasOnlyRevealedCredits(work: WorkRow, credits: readonly WorkAuthorRow[]): boolean {
+function hasOnlyRevealedCredits(
+  work: Pick<WorkRow, "id">,
+  credits: readonly WorkAuthorRow[],
+): boolean {
   return (
     credits.length > 0 &&
     credits.every((credit) => credit.work_id === work.id && credit.is_revealed === 1)
@@ -57,7 +74,7 @@ function hasOnlyRevealedCredits(work: WorkRow, credits: readonly WorkAuthorRow[]
 
 /** Supply the complete byline set for this work, including unrevealed credits. */
 export function toPublicWorkBylinesDto(
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   bylines: readonly WorkAuthorJoin[],
 ): PublicWorkBylinesDto | null {
   if (work.visibility !== "published" || bylines.length === 0) return null;
@@ -80,7 +97,7 @@ export function toPublicWorkBylinesDto(
       .sort((a, b) => a.credit.sort_order - b.credit.sort_order)
       .map(({ author, credit }) => ({
         slug: author.slug,
-        displayName: author.display_name,
+        displayName: formatVisibleDisplayName(author.display_name),
         postscriptMarkdown: credit.coauthor_postscript_md,
       })),
   };
@@ -311,7 +328,7 @@ export interface PublicWorkMarkDto {
 export function toPublicWorkMarkDto(
   row: WorkMarkRow,
   author: AuthorRow,
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   credits: readonly WorkAuthorRow[],
 ): PublicWorkMarkDto | null {
   if (
@@ -349,7 +366,7 @@ export type PublicCommentDto =
 /** Group one-level replies on the server, without returning the internal comment IDs. */
 export function toPublicCommentDto(
   row: CommentRow,
-  work: WorkRow,
+  work: Pick<WorkRow, "id" | "visibility">,
   credits: readonly WorkAuthorRow[],
 ): PublicCommentDto | null {
   if (work.visibility !== "published" || row.work_id !== work.id) return null;

@@ -56,8 +56,12 @@ export type DeleteWorkCommentResult =
   | { readonly ok: true; readonly mode: "soft" | "hard" }
   | {
       readonly ok: false;
-      readonly status: 403 | 404;
-      readonly code: "forbidden" | "comment_not_found";
+      readonly status: 403 | 404 | 503;
+      readonly code:
+        | "forbidden"
+        | "comment_not_found"
+        | "pending_tags_capacity"
+        | "pending_tags_unavailable";
     };
 
 export interface CreateWorkCommentParams {
@@ -185,12 +189,12 @@ export async function createWorkComment(
 
   if (!isPublicWorkSlug(input.workSlug)) return createFail(404, "target_not_found");
   const workResult = await client.execute({
-    sql: "SELECT * FROM works WHERE slug = ? LIMIT 1",
+    sql: "SELECT id, slug, visibility FROM works WHERE slug = ? LIMIT 1",
     args: [input.workSlug],
   });
   const workRow = workResult.rows[0];
   if (!workRow) return createFail(404, "target_not_found");
-  const work = workRow as unknown as WorkRow;
+  const work = workRow as unknown as Pick<WorkRow, "id" | "slug" | "visibility">;
   if (!COMMENTABLE_WORK_VISIBILITIES.has(work.visibility)) {
     return createFail(404, "target_not_found");
   }
@@ -367,48 +371,62 @@ export async function deleteWorkComment(
     commentId = resolved;
   }
 
-  // Bind the path slug to the comment row: a comment id from another work must
-  // not be deletable through this work's URL (otherwise the slug is decorative).
-  const found = await client.execute({
-    sql: `SELECT c.id AS id, c.user_id AS user_id, c.deleted_at AS deleted_at
-            FROM comments c
-            JOIN works w ON w.id = c.work_id
-           WHERE c.id = ? AND w.slug = ?
-           LIMIT 1`,
-    args: [commentId, params.workSlug],
-  });
-  const foundRow = found.rows[0];
-  if (!foundRow) return { ok: false, status: 404, code: "comment_not_found" };
+  const commentTags = [cacheTag.work(params.workSlug), cacheTag.salon("folios")];
+  let tagFailure: unknown = null;
+  try {
+    return await withWriteTransaction(client, async (tx): Promise<DeleteWorkCommentResult> => {
+      // Bind the path slug to the comment row inside the write transaction so
+      // checking for child replies and deleting cannot race with a new reply.
+      const found = await tx.execute({
+        sql: `SELECT c.id AS id, c.user_id AS user_id, c.deleted_at AS deleted_at
+                FROM comments c
+                JOIN works w ON w.id = c.work_id
+               WHERE c.id = ? AND w.slug = ?
+               LIMIT 1`,
+        args: [commentId, params.workSlug],
+      });
+      const foundRow = found.rows[0];
+      if (!foundRow) return { ok: false, status: 404, code: "comment_not_found" };
 
-  const ownerId = foundRow["user_id"];
-  const isOwner = typeof ownerId === "string" && ownerId === params.actor.id;
-  if (!isOwner && params.actor.role !== "admin") {
-    return { ok: false, status: 403, code: "forbidden" };
-  }
-  if (foundRow["deleted_at"] !== null) return { ok: true, mode: "soft" };
+      const ownerId = foundRow["user_id"];
+      const isOwner = typeof ownerId === "string" && ownerId === params.actor.id;
+      if (!isOwner && params.actor.role !== "admin") {
+        return { ok: false, status: 403, code: "forbidden" };
+      }
+      if (foundRow["deleted_at"] !== null) return { ok: true, mode: "soft" };
 
-  const replies = await client.execute({
-    sql: "SELECT COUNT(*) AS count FROM comments WHERE parent_comment_id = ?",
-    args: [commentId],
-  });
-  const rawCount = replies.rows[0]?.["count"];
-  const replyCount = typeof rawCount === "number" ? rawCount : Number(rawCount ?? 0);
-
-  if (replyCount > 0) {
-    await client.execute({
-      sql: `
-        UPDATE comments
-        SET deleted_at = ?, content_html = ''
-        WHERE id = ? AND deleted_at IS NULL
-      `,
-      args: [now.toISOString(), commentId],
+      const hardDeleted = await tx.execute({
+        sql: `DELETE FROM comments
+               WHERE id = ?
+                 AND NOT EXISTS (SELECT 1 FROM comments r WHERE r.parent_comment_id = comments.id)`,
+        args: [commentId],
+      });
+      const mode: "hard" | "soft" = hardDeleted.rowsAffected === 1 ? "hard" : "soft";
+      if (mode === "soft") {
+        await tx.execute({
+          sql: `
+            UPDATE comments
+            SET deleted_at = ?, content_html = ''
+            WHERE id = ? AND deleted_at IS NULL
+          `,
+          args: [now.toISOString(), commentId],
+        });
+      }
+      try {
+        await mergePendingTagsInTransaction(tx, commentTags, now);
+      } catch (error) {
+        tagFailure = error;
+        throw error;
+      }
+      return { ok: true, mode };
     });
-    return { ok: true, mode: "soft" };
+  } catch (error) {
+    if (error instanceof PendingTagsCapacityError) {
+      return { ok: false, status: 503, code: "pending_tags_capacity" };
+    }
+    if (tagFailure !== null) {
+      return { ok: false, status: 503, code: "pending_tags_unavailable" };
+    }
+    throw error;
   }
-
-  await client.execute({
-    sql: "DELETE FROM comments WHERE id = ?",
-    args: [commentId],
-  });
-  return { ok: true, mode: "hard" };
 }

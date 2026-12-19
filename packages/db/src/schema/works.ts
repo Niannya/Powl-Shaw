@@ -74,6 +74,9 @@ export const works = sqliteTable(
     index("idx_works_visibility_pub").on(t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_folio_pub").on(t.folioListed, t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_universe").on(t.loreUniverseId),
+    index("idx_works_needs_reindex")
+      .on(t.contentUpdatedAt)
+      .where(sql`${t.needsSearchReindex} = 1`),
   ],
 );
 
@@ -124,7 +127,10 @@ export const workAuthors = sqliteTable(
     stageAliasCode: text("stage_alias_code"),
     isRevealed: integer("is_revealed").notNull().default(1),
   },
-  (t) => [uniqueIndex("uniq_work_author").on(t.workId, t.authorId)],
+  (t) => [
+    uniqueIndex("uniq_work_author").on(t.workId, t.authorId),
+    index("idx_work_authors_author").on(t.authorId, t.workId, t.isRevealed),
+  ],
 );
 
 /** 04 §5.3 work_revisions */
@@ -162,20 +168,27 @@ export const workRevisions = sqliteTable(
 );
 
 /** 04 §5.4 work_relations */
-export const workRelations = sqliteTable("work_relations", {
-  id: text("id").primaryKey(),
-  eventId: text("event_id").references(() => events.id, { onDelete: "set null" }),
-  relationType: text("relation_type", { enum: ["exchange_pair", "variant"] })
-    .notNull()
-    .default("exchange_pair"),
-  sourceWorkId: text("source_work_id")
-    .notNull()
-    .references(() => works.id, { onDelete: "cascade" }),
-  derivedWorkId: text("derived_work_id")
-    .notNull()
-    .references(() => works.id, { onDelete: "cascade" }),
-  paragraphAlignmentJson: text("paragraph_alignment_json").notNull().default("[]"),
-});
+export const workRelations = sqliteTable(
+  "work_relations",
+  {
+    id: text("id").primaryKey(),
+    eventId: text("event_id").references(() => events.id, { onDelete: "set null" }),
+    relationType: text("relation_type", { enum: ["exchange_pair", "variant"] })
+      .notNull()
+      .default("exchange_pair"),
+    sourceWorkId: text("source_work_id")
+      .notNull()
+      .references(() => works.id, { onDelete: "cascade" }),
+    derivedWorkId: text("derived_work_id")
+      .notNull()
+      .references(() => works.id, { onDelete: "cascade" }),
+    paragraphAlignmentJson: text("paragraph_alignment_json").notNull().default("[]"),
+  },
+  (t) => [
+    index("idx_work_relations_source").on(t.sourceWorkId),
+    index("idx_work_relations_derived").on(t.derivedWorkId),
+  ],
+);
 
 /** 04 §5.5 work_marks */
 export const workMarks = sqliteTable(
@@ -195,7 +208,10 @@ export const workMarks = sqliteTable(
     isPublic: integer("is_public").notNull().default(1),
     updatedAt: text("updated_at").notNull(),
   },
-  (t) => [uniqueIndex("uniq_work_mark").on(t.userId, t.targetType, t.targetId)],
+  (t) => [
+    uniqueIndex("uniq_work_mark").on(t.userId, t.targetType, t.targetId),
+    index("idx_work_marks_target_public").on(t.targetType, t.targetId, t.isPublic, t.readStatus),
+  ],
 );
 
 /** 04 §5.6 comments */
@@ -221,6 +237,9 @@ export const comments = sqliteTable(
   (t) => [
     index("idx_comments_work").on(t.workId, t.createdAt),
     index("idx_comments_parent").on(t.parentCommentId),
+    index("idx_comments_created_live")
+      .on(desc(t.createdAt), desc(t.id))
+      .where(sql`${t.deletedAt} IS NULL AND ${t.hasHeimuSpoiler} = 0`),
   ],
 );
 

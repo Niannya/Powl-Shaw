@@ -30,6 +30,11 @@
 
 ## 近期更新日志摘要（详细记录见 [`CHANGELOG.md`](CHANGELOG.md)）
 
+- **2026-12-20 · 数据库深度治理、热路径索引迁移（`0012`）、灾备加固与 CSP 修复**
+  - **20 项热路径索引与现网无损治理**：新增 `0012_performance_indexes.sql`（同步 Drizzle Schema 与契约枚举），删除重复书签索引并补齐作品投稿、作者关联、评议活跃筛选、标记计数、书评、共读报名、待重建索引、通知收件箱、展厅与评论流等 20 个热路径索引；现网 Turso 已同步落库，回收过期上传任务与限流记录，对 131 条历史同文重复评议完成可逆软删除及 FTS 同步（4,020 条跨 6 类文档零漂移）。
+  - **全仓高频查询瘦身与全类型索引巡检**：消除首页、空房间、检索目录、活动卷、作者主页、RSS、展厅、评论与标记 9 处 `SELECT w.*` 全文拉取；重构 `search-directory.ts` 单字回退消除 `O(W×D)` 嵌套扫表，拆分 `/authors/[slug]` 查询命中唯一索引，分批化 Cron 与共读重排写锁，复用 `/past` 单一缓存快照；扩展 `repair-search-index.ts` 支持孤儿 FTS 清理、`--all-types` 全 6 类校验及只读 `--dry-run`。
+  - **并发/隐私/容灾加固与 CSP 修复**：修复 `getDatabase()` 冷启毒化、`claims.ts` 登录名回退泄露、删评 TOCTOU 竞态与删章残留气泡；灾备恢复升级单事务 `client.migrate()` 原子回放，主权公开归档全面对齐 D80 隐私边界（剥离 `reading_enrollments`、`username`、`profile_hidden_*` 与下架/软删内容），修复 `backup-sovereign.ts` `immutable-v1` 校验与每日灾备后自动定时清理；补齐 `THEME_INIT_SCRIPT` CSP 稳定哈希消除全站控制台报错，并在公开署名投影接入隐形字符回退（152 测试文件 / 2,508 用例全绿）。
+
 - **2026-12-20 · 网页、Android 与 iOS 的 `v0.2.5` 国内直连专项优化、安全加固与性能深化**
   - **国内直连与弱网体验优化**：新增同源流式安装包下载通道 `GET/HEAD /api/app/download/[tag]/[platform]`（支持 `Range` 断点续传、白名单二进制 MIME 校验与完整包边缘不可变缓存，App 更新弹窗与页脚默认免代理直下）、零库 CORS 白名单探测 `GET/HEAD /api/ping`、`proxy.ts` 静态与只读公开端点旁路、次要字体低优先级预加载与后台请求 `priority: "low"`、路由慢网纸面提示、原生离线中心真 HTTP 200 测速与保留 `?from=` 原阅读页及国内网络错误码诊断、启动屏 3s 过渡，以及 `sw.js` `v4` 字体优先保活与原子安装。
   - **检索、权限与隐私防线**：检索优先展示同名作品，提问箱支持直接选择作者；补齐书评章节剧透与展厅共读摘句（含失效引用）检索门禁，通知/RSS/气泡消除登录名暴露与跨账号误关联，深度脱敏主权公开归档并为灾备恢复加入非空目标库与媒体目录保护。
@@ -65,7 +70,7 @@
 ## 核心技术架构
 
 - **Web 主应用（`apps/web`）**：Node.js 24 LTS、Next.js 16.4.5+（App Router + `cacheComponents` / `'use cache'` + `proxy.ts` + 每请求 CSP Nonce）、React 19.3+、Tailwind CSS v4（`@theme inline` + `in oklab`）
-- **数据与检索（`packages/db`）**：Turso Cloud (`libSQL`) + Drizzle ORM（**53 张表**：45 活跃 + 8 张 `D73` 休眠表，迁移至 `0011_admin_audit_logs.sql`）+ FTS5 全文检索
+- **数据与检索（`packages/db`）**：Turso Cloud (`libSQL`) + Drizzle ORM（**53 张表**：45 活跃 + 8 张 `D73` 休眠表，迁移至 `0012_performance_indexes.sql`）+ FTS5 全文检索与全 6 类文档校验修复脚本
 - **网络接入、存储与灾备**：Cloudflare `Full (strict)` 国内免代理直连 + Cloudflare R2 三私有桶（`staging` / `media` / `backups`）+ 每日 `age` + Ed25519 加密 CAS 灾备
 - **移动端容器（`apps/mobile`）**：Capacitor 8.7.1 + Android SDK 36（Edge-to-Edge / Predictive Back）+ iOS 15+ Swift Package Manager + 同源国内直连下载 `/api/app/download` 与零库 `/api/ping` 探测 + 双轨 IndexedDB/Filesystem 离线书架 + 静态资源 Service Worker `v4`
 - **质量门禁**：TypeScript 5.9、ESLint 9（`--max-warnings 0`）、Prettier 3、Vitest 4、Playwright、`verify-tokens-contrast.mjs`（**776 项** WCAG 对比度与 Layer 0 静态审计）、`phase0-csp.mjs`
@@ -80,7 +85,7 @@ apps/
   mobile/       # Capacitor 8.7.1 跨端原生容器（Android / iOS SPM / 离线中心 / 图标启动屏脚本）
 packages/
   contracts/    # 共享契约（53 表行类型、DTO、Zod Schema、cacheTag 与文案键白名单）
-  db/           # Drizzle Schema（53 表）、libSQL 客户端、迁移（0000–0011）与 FTS5 辅助
+  db/           # Drizzle Schema（53 表）、libSQL 客户端、迁移（0000–0012）与 FTS5 辅助
 docs/
   specs/        # 专项演进规格文档（mobile-app/spec.md、time-machine/design.md）
   superpowers/  # V6.0 冻结规格（v6/）与只读历史基线（v5/）

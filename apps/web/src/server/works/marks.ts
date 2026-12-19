@@ -82,7 +82,7 @@ export interface GetMyWorkMarkParams {
 }
 
 type MarkTarget =
-  | { readonly kind: "work"; readonly work: WorkRow }
+  | { readonly kind: "work"; readonly work: Pick<WorkRow, "id" | "slug" | "visibility"> }
   | { readonly kind: "reading_book"; readonly bookId: string };
 
 function fail(
@@ -139,12 +139,12 @@ async function resolveMarkTarget(
   if (targetType === "work") {
     if (!isPublicWorkSlug(targetSlug)) return null;
     const result = await client.execute({
-      sql: "SELECT * FROM works WHERE slug = ? LIMIT 1",
+      sql: "SELECT id, slug, visibility FROM works WHERE slug = ? LIMIT 1",
       args: [targetSlug],
     });
     const row = result.rows[0];
     if (!row) return null;
-    const work = row as unknown as WorkRow;
+    const work = row as unknown as Pick<WorkRow, "id" | "slug" | "visibility">;
     if (!MARKABLE_WORK_VISIBILITIES.has(work.visibility)) return null;
     return { kind: "work", work };
   }

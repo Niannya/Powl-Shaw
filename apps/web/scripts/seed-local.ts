@@ -257,9 +257,15 @@ const ID = {
  * the exact list to prove a database holds no demo rows; keep it derived from
  * `ID` so the two can never drift.
  */
-export const DEMO_ROW_IDS: readonly string[] = Object.freeze(
-  (Object.values(ID) as readonly Record<string, string>[]).flatMap((group) => Object.values(group)),
-);
+export const DEMO_ROW_IDS: readonly string[] = Object.freeze([
+  ...(Object.values(ID) as readonly Record<string, string>[]).flatMap((group) =>
+    Object.values(group),
+  ),
+  // Legacy fixture ids written by packages/db/src/scripts/seed-local.ts
+  "seed-admin",
+  "seed-author",
+  "seed-work",
+]);
 
 const LANTERN_RAW_CSS = `/* 作者手记：灯影偏左，请勿居中。 */
 .lantern {

@@ -28,7 +28,13 @@ function databaseUrl(): string {
 }
 
 async function main(): Promise<void> {
+  if (process.env["NODE_ENV"] === "production") {
+    throw new Error("refusing to run seed-local with NODE_ENV=production");
+  }
   const url = process.env["POWLSHAW_DB_URL"] ?? databaseUrl();
+  if (!url.startsWith("file:") && url !== ":memory:") {
+    throw new Error(`refusing to seed non-local database URL: ${url}`);
+  }
   const client = createClient({ url });
   try {
     if (!existsSync(join(MIGRATIONS_DIR, "0000_wandering_human_fly.sql"))) {

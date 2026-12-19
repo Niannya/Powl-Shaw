@@ -184,6 +184,8 @@ export const notifications = sqliteTable(
   (t) => [
     index("idx_notifications_user_unread").on(t.recipientUserId, t.readAt, desc(t.createdAt)),
     index("idx_notifications_cleanup").on(t.readAt, t.createdAt),
+    index("idx_notifications_user_created").on(t.recipientUserId, desc(t.createdAt), desc(t.id)),
+    index("idx_notifications_target").on(t.targetType, t.targetId),
   ],
 );
 

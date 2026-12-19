@@ -91,6 +91,12 @@ export const eventJudges = sqliteTable(
     uniqueIndex("uniq_event_judge")
       .on(t.eventId, t.userId)
       .where(sql`${t.userId} IS NOT NULL`),
+    index("idx_event_judges_user")
+      .on(t.userId, t.eventId)
+      .where(sql`${t.userId} IS NOT NULL`),
+    index("idx_event_judges_author")
+      .on(t.authorId)
+      .where(sql`${t.authorId} IS NOT NULL`),
   ],
 );
 
@@ -190,6 +196,7 @@ export const eventSubmissions = sqliteTable(
     index("idx_event_submissions_intake_operator")
       .on(t.intakeOperatorUserId)
       .where(sql`${t.intakeOperatorUserId} IS NOT NULL`),
+    index("idx_event_submissions_work").on(t.workId, t.eventId),
   ],
 );
 

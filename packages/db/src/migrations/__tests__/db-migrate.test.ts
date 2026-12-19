@@ -51,6 +51,7 @@ describe("db-migrate CLI", () => {
       "0009_nested_replies.sql",
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
+      "0012_performance_indexes.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -124,6 +125,7 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0009_nested_replies.sql",
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
+      "0012_performance_indexes.sql",
     ]);
     expect(
       (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],

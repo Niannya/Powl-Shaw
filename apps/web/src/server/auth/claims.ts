@@ -776,14 +776,14 @@ export async function approvePenNameClaim(
         targetAuthorDisplayName = pen.displayName;
       } else {
         const userResult = await tx.execute({
-          sql: "SELECT username FROM users WHERE id = ? LIMIT 1",
+          sql: "SELECT profile_nickname FROM users WHERE id = ? LIMIT 1",
           args: [claim.userId],
         });
         const userRow = userResult.rows[0] as RowRecord | undefined;
-        const username = (userRow === undefined ? "" : readString(userRow, "username")).trim();
+        const nickname = (userRow === undefined ? "" : readString(userRow, "profile_nickname")).trim();
         const pen = await createClaimantPen(tx, {
           userId: claim.userId,
-          displayName: username || "claimant",
+          displayName: formatVisibleDisplayName(nickname, "成员"),
           now: input.now,
         });
         targetAuthorId = pen.id;

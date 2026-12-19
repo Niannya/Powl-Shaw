@@ -1,5 +1,5 @@
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
-import { desc } from "drizzle-orm";
+import { asc, desc, sql } from "drizzle-orm";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { authors, users } from "./identity";
 import { works } from "./works";
@@ -45,6 +45,12 @@ export const salonPosts = sqliteTable(
       desc(t.lastActivityAt),
     ),
     index("idx_salon_posts_source_work").on(t.sourceWorkId),
+    index("idx_salon_posts_channel_created")
+      .on(t.channel, t.visibility, desc(t.createdAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("idx_salon_posts_vis_created")
+      .on(t.visibility, desc(t.createdAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NULL`),
   ],
 );
 

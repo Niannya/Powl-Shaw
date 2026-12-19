@@ -386,7 +386,9 @@ export async function getEventVolumeView(
         }),
     client.execute({
       sql: `WITH dedup AS (
-              SELECT w.*, es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
+              SELECT w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag,
+                     w.word_count, w.visibility, w.initial_published_at, w.created_at,
+                     es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
                      src.sort_order AS round_order, src.created_at AS round_created_at,
                      et.sort_order AS track_order,
                      et.slug AS track_slug, et.name AS track_name,

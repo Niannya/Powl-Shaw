@@ -303,6 +303,10 @@ describe("work-first claims · submission and approval", () => {
 
   it("creates a fresh claimant-owned pen without absorbing the historical author", async () => {
     const claimant = await seedUser(db.client, { username: "fresh-claimant" });
+    await db.client.execute({
+      sql: "UPDATE users SET profile_nickname = ? WHERE id = ?",
+      args: ["新认领笔名", claimant],
+    });
     const reviewer = await seedUser(db.client, { username: "reviewer", role: "admin" });
     const oldA = await seedAuthor(db.client, { slug: "old-a", displayName: "历史作者" });
     await credited("alpha", "甲篇", oldA);
@@ -322,14 +326,14 @@ describe("work-first claims · submission and approval", () => {
     });
     expect(approved.ok).toBe(true);
     if (!approved.ok) return;
-    expect(approved.authorSlug).toBe("fresh-claimant");
+    expect(approved.authorSlug).not.toBe("fresh-claimant");
 
     const pen = await db.client.execute({
       sql: "SELECT id, display_name, claimed_by_user_id FROM authors WHERE slug = ?",
       args: [approved.authorSlug],
     });
     expect(pen.rows[0]).toMatchObject({
-      display_name: "fresh-claimant",
+      display_name: "新认领笔名",
       claimed_by_user_id: claimant,
     });
     const newPenId = String(pen.rows[0]?.["id"]);

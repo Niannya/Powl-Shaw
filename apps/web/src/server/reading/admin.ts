@@ -339,7 +339,8 @@ export async function listAdminReadingChapters(
   if (!book) return null;
   const bookId = String(book["id"]);
   const rows = await client.execute({
-    sql: `SELECT c.id, c.chapter_index, c.title, c.word_count, c.sanitized_html,
+    sql: `SELECT c.id, c.chapter_index, c.title, c.word_count,
+                 substr(c.sanitized_html, 1, 800) AS sanitized_html_head,
                  (SELECT COUNT(*) FROM margin_bubbles m
                    WHERE m.target_type = 'book_chapter' AND m.target_id = c.id) AS bubble_count
             FROM reading_chapters c
@@ -347,14 +348,18 @@ export async function listAdminReadingChapters(
            ORDER BY c.chapter_index ASC`,
     args: [bookId],
   });
-  return rows.rows.map((row) => ({
-    id: String(row["id"]),
-    chapterIndex: Number(row["chapter_index"]),
-    title: String(row["title"]),
-    wordCount: Number(row["word_count"] ?? 0),
-    bubbleCount: Number(row["bubble_count"] ?? 0),
-    previewText: previewSnippet(String(row["sanitized_html"] ?? "")),
-  }));
+  return rows.rows.map((row) => {
+    const head = String(row["sanitized_html_head"] ?? "");
+    const safeHead = head.length >= 800 ? head.replace(/<[^>]*$/u, "") : head;
+    return {
+      id: String(row["id"]),
+      chapterIndex: Number(row["chapter_index"]),
+      title: String(row["title"]),
+      wordCount: Number(row["word_count"] ?? 0),
+      bubbleCount: Number(row["bubble_count"] ?? 0),
+      previewText: previewSnippet(safeHead),
+    };
+  });
 }
 
 function countHtmlProseBlocks(html: string): number {
@@ -521,26 +526,60 @@ async function compactChapterIndices(
   });
   const newIndexByOld = new Map<number, number>();
   const chapterNewIndexById = new Map<string, number>();
+  const mappings: Array<{ readonly id: string; readonly nextIndex: number; readonly oldIndex: number | undefined }> = [];
   for (let i = 0; i < orderedIds.length; i += 1) {
     const id = orderedIds[i]!;
     const nextIndex = i + 1;
-    await tx.execute({
-      sql: "UPDATE reading_chapters SET chapter_index = ? WHERE id = ?",
-      args: [nextIndex, id],
-    });
-    await tx.execute({
-      sql: "UPDATE reading_bookmarks SET chapter_index = ? WHERE chapter_id = ?",
-      args: [nextIndex, id],
-    });
     const oldIndex = oldIndexById.get(id);
+    mappings.push({ id, nextIndex, oldIndex });
     if (oldIndex !== undefined) {
       newIndexByOld.set(oldIndex, nextIndex);
       chapterNewIndexById.set(id, nextIndex);
+    }
+  }
+  // Batch updates in chunks of 50 with CASE expressions to minimize Turso round-trips
+  // while keeping identical consistency on any executor exposing only `execute`.
+  const CHUNK = 50;
+  for (let start = 0; start < mappings.length; start += CHUNK) {
+    const slice = mappings.slice(start, start + CHUNK);
+    const idPlaceholders = slice.map(() => "?").join(", ");
+    const chapterWhen = slice.map(() => "WHEN ? THEN ?").join(" ");
+    await tx.execute({
+      sql: `UPDATE reading_chapters
+               SET chapter_index = CASE id ${chapterWhen} END
+             WHERE id IN (${idPlaceholders})`,
+      args: [
+        ...slice.flatMap((m) => [m.id, m.nextIndex]),
+        ...slice.map((m) => m.id),
+      ],
+    });
+    await tx.execute({
+      sql: `UPDATE reading_bookmarks
+               SET chapter_index = CASE chapter_id ${chapterWhen} END
+             WHERE chapter_id IN (${idPlaceholders})`,
+      args: [
+        ...slice.flatMap((m) => [m.id, m.nextIndex]),
+        ...slice.map((m) => m.id),
+      ],
+    });
+    const mediaSlice = slice.filter(
+      (m): m is { readonly id: string; readonly nextIndex: number; readonly oldIndex: number } =>
+        m.oldIndex !== undefined,
+    );
+    if (mediaSlice.length > 0) {
+      const mediaPlaceholders = mediaSlice.map(() => "?").join(", ");
+      const mediaWhen = mediaSlice.map(() => "WHEN ? THEN ?").join(" ");
       await tx.execute({
         sql: `UPDATE media_assets
-                 SET chapter_index = ?
-               WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
-        args: [nextIndex, bookId, -oldIndex - 100000],
+                 SET chapter_index = CASE chapter_index ${mediaWhen} END
+               WHERE owner_type = 'reading_book'
+                 AND owner_id = ?
+                 AND chapter_index IN (${mediaPlaceholders})`,
+        args: [
+          ...mediaSlice.flatMap((m) => [-m.oldIndex - 100000, m.nextIndex]),
+          bookId,
+          ...mediaSlice.map((m) => -m.oldIndex - 100000),
+        ],
       });
     }
   }

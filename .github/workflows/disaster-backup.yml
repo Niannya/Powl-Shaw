@@ -71,12 +71,13 @@ jobs:
 
   cleanup:
     needs: backup
-    if: github.event_name == 'workflow_dispatch' && inputs.cleanup == true
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.cleanup == true)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
       SITE_URL: ${{ secrets.SITE_URL }}
       CLEANUP_SECRET: ${{ secrets.CLEANUP_SECRET }}
+      EXPLICIT_CLEANUP: ${{ github.event_name == 'workflow_dispatch' && inputs.cleanup == true }}
     steps:
       - name: Ask the app to run the verified cleanup
         run: |
@@ -85,10 +86,23 @@ jobs:
           # the day's backup (including its Ed25519 signature) before deleting.
           # The app deployment must also set CLEANUP_ENABLED=1; the bearer
           # secret alone never enables destructive retention work.
-          test -n "$SITE_URL"
-          test -n "$CLEANUP_SECRET"
-          code=$(curl -sS -o /tmp/cleanup.json -w "%{http_code}" \
+          if [ -z "$SITE_URL" ] || [ -z "$CLEANUP_SECRET" ]; then
+            if [ "$EXPLICIT_CLEANUP" = "true" ]; then
+              echo "SITE_URL and CLEANUP_SECRET are required for explicit cleanup" >&2
+              exit 1
+            fi
+            echo "Skipping scheduled cleanup: SITE_URL or CLEANUP_SECRET is not configured."
+            exit 0
+          fi
+          code=$(curl -sS --max-time 300 -o /tmp/cleanup.json -w "%{http_code}" \
             -X POST "${SITE_URL%/}/api/internal/cleanup-expired" \
             -H "Authorization: Bearer $CLEANUP_SECRET")
           cat /tmp/cleanup.json
-          test "$code" = "200"
+          if [ "$code" = "200" ]; then
+            exit 0
+          fi
+          if [ "$EXPLICIT_CLEANUP" != "true" ] && [ "$code" = "503" ] && grep -Eq '"error"[[:space:]]*:[[:space:]]*"(cleanup_disabled|cleanup_not_configured)"' /tmp/cleanup.json; then
+            echo "Skipping scheduled cleanup: app deployment has not opted in via CLEANUP_ENABLED=1."
+            exit 0
+          fi
+          exit 1

@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { PROLOGUE_EPIGRAPH_INIT_SCRIPT } from "@powlshaw/contracts";
+import { PROLOGUE_EPIGRAPH_INIT_SCRIPT, THEME_INIT_SCRIPT } from "@powlshaw/contracts";
 
 /**
  * Production CSP for dynamically rendered HTML.
@@ -140,6 +140,7 @@ function stableScriptHash(source: string): string {
  * script the contract did not freeze.
  */
 export const PHASE0_CSP_STABLE_INLINE_SCRIPT_HASHES: readonly string[] = Object.freeze([
+  stableScriptHash(THEME_INIT_SCRIPT),
   stableScriptHash(PROLOGUE_EPIGRAPH_INIT_SCRIPT),
 ]);
 

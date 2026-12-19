@@ -103,7 +103,15 @@ let shared: Promise<DatabaseHandle> | undefined;
 
 /** Process-wide lazily opened handle used by Route Handlers and Server Actions. */
 export function getDatabase(): Promise<DatabaseHandle> {
-  shared ??= createDatabase();
+  if (!shared) {
+    const pending = createDatabase().catch((error) => {
+      if (shared === pending) {
+        shared = undefined;
+      }
+      throw error;
+    });
+    shared = pending;
+  }
   return shared;
 }
 

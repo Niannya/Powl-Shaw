@@ -29,6 +29,8 @@ const QUOTE_MIN_CHARS = 12;
 const QUOTE_MAX_CHARS = 120;
 const QUOTES_PER_WORK = 3;
 const POOL_CAP = 200;
+const WANDER_WORK_SLICE = 120;
+const WANDER_BODY_PREVIEW_CHARS = 12000;
 const BLOCK_BREAK = "\u0000";
 const BLOCK_END_TAG =
   /<\/(?:p|div|section|article|blockquote|li|ul|ol|h[1-6]|pre|table|thead|tbody|tr|td|th)\s*>/giu;
@@ -106,7 +108,11 @@ function fragmentsForWork(
   const authorLabel = authorLabelOf(bylines);
   if (authorLabel === null) return [];
   const fragments: WanderFragmentDto[] = [];
-  const paragraphs = extractQuoteParagraphs(work.content_html);
+  const boundedHtml =
+    work.content_html.length >= WANDER_BODY_PREVIEW_CHARS
+      ? work.content_html.replace(/<[^>]*$/u, "")
+      : work.content_html;
+  const paragraphs = extractQuoteParagraphs(boundedHtml);
   for (let paragraphIndex = 0; paragraphIndex < paragraphs.length; paragraphIndex += 1) {
     const paragraph = paragraphs[paragraphIndex] ?? "";
     for (const quote of extractQuoteSentences(paragraph)) {
@@ -132,39 +138,48 @@ function fragmentsForWork(
 
 /** Pure loader — tests call this with a migrated `:memory:` client. */
 export async function loadWanderFragments(client: LibsqlClient): Promise<WanderPageViewDto> {
-  const result = await client.execute({
-    sql: `SELECT w.*
-            FROM works w
-           WHERE w.visibility = 'published'
-             AND EXISTS (
-               SELECT 1 FROM work_authors wa
-                WHERE wa.work_id = w.id AND wa.is_revealed = 1
-             )
-           ORDER BY (w.initial_published_at IS NULL) ASC,
-                    w.initial_published_at DESC,
-                    w.id ASC`,
-    args: [],
-  });
-  const works = result.rows.map((row) => toWorkRow(row as RowRecord));
-  const creditsByWork = await loadWorkCreditsByWorkIds(
-    client,
-    works.map((work) => work.id),
-  );
   const seenText = new Set<string>();
   const fragments: WanderFragmentDto[] = [];
-  for (const work of works) {
-    if (fragments.length >= POOL_CAP) break;
-    const credits = creditsByWork.get(work.id) ?? [];
-    if (credits.length === 0) continue;
-    // Every credit must be public: a single unrevealed co-author drops the work
-    // out of the Empty Room pool entirely (never expose a partial byline).
-    if (!credits.every((credit) => credit.credit.is_revealed === 1)) continue;
-    const bylines = toPublicWorkBylinesDto(work, credits);
-    if (bylines === null || bylines.kind !== "signed") continue;
-    for (const fragment of fragmentsForWork(work, bylines, seenText)) {
+  let offset = 0;
+  while (fragments.length < POOL_CAP) {
+    const result = await client.execute({
+      sql: `SELECT w.id, w.slug, w.title,
+                   substr(w.content_html, 1, ?) AS content_html,
+                   w.visibility, w.initial_published_at
+              FROM works w
+             WHERE w.visibility = 'published'
+               AND EXISTS (
+                 SELECT 1 FROM work_authors wa
+                  WHERE wa.work_id = w.id AND wa.is_revealed = 1
+               )
+             ORDER BY (w.initial_published_at IS NULL) ASC,
+                      w.initial_published_at DESC,
+                      w.id ASC
+             LIMIT ? OFFSET ?`,
+      args: [WANDER_BODY_PREVIEW_CHARS, WANDER_WORK_SLICE, offset],
+    });
+    const works = result.rows.map((row) => toWorkRow(row as RowRecord));
+    if (works.length === 0) break;
+    const creditsByWork = await loadWorkCreditsByWorkIds(
+      client,
+      works.map((work) => work.id),
+    );
+    for (const work of works) {
       if (fragments.length >= POOL_CAP) break;
-      fragments.push(fragment);
+      const credits = creditsByWork.get(work.id) ?? [];
+      if (credits.length === 0) continue;
+      // Every credit must be public: a single unrevealed co-author drops the work
+      // out of the Empty Room pool entirely (never expose a partial byline).
+      if (!credits.every((credit) => credit.credit.is_revealed === 1)) continue;
+      const bylines = toPublicWorkBylinesDto(work, credits);
+      if (bylines === null || bylines.kind !== "signed") continue;
+      for (const fragment of fragmentsForWork(work, bylines, seenText)) {
+        if (fragments.length >= POOL_CAP) break;
+        fragments.push(fragment);
+      }
     }
+    if (works.length < WANDER_WORK_SLICE) break;
+    offset += WANDER_WORK_SLICE;
   }
   return { fragments };
 }

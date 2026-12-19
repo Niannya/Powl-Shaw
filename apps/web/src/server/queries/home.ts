@@ -47,6 +47,8 @@ import { loadPublicWorkTags } from "./search-directory.ts";
 type RowRecord = Record<string, unknown>;
 
 const RECENT_WORK_LIMIT = 12;
+const RECENT_WORK_COLUMNS =
+  "w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag, w.word_count, w.visibility, w.initial_published_at, w.created_at";
 const BULLETIN_LIMIT = 5;
 const COVER_KEYWORD_LIMIT = 6;
 const FEATURED_EVENT_KEY = "home.featured_event_id";
@@ -315,7 +317,7 @@ function mapRecentWorks(
 
 async function loadRecentWorks(client: LibsqlClient): Promise<WorkIndexItemDto[]> {
   const result = await client.execute({
-    sql: `SELECT w.*
+    sql: `SELECT ${RECENT_WORK_COLUMNS}
             FROM works w
            WHERE w.visibility = 'published'
            ORDER BY (w.initial_published_at IS NULL) ASC,

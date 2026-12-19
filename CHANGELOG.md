@@ -4,6 +4,29 @@
 
 ---
 
+## [2026-12-20] 数据库深度治理、热路径索引迁移（`0012`）、灾备加固与 CSP 修复
+
+本次更新聚焦现网 `https://powlshaw.com` 实态与 Turso 数据库深度排查修复（不涉及原生客户端壳体变更，客户端构建版本维持 `v0.2.5`）：
+
+### 数据库索引迁移（`0012_performance_indexes.sql`）与现网清理
+
+- **补齐 20 个热路径索引并清理冗余索引**：新增迁移 `0012_performance_indexes.sql`（同步更新 Drizzle Schema、`meta/_journal.json` 及 `@powlshaw/contracts` `media_assets.status` / `action_rate_limits.action_type` 枚举），删除与唯一索引完全重复的 `idx_reading_bookmarks_chapter_user`，为 `event_submissions(work_id)`、`work_authors(author_id)`、`reviews`（按活动/评委/活跃行 4 个部分索引）、`work_marks(target_type, target_id)`、`reading_essays`（书目与作者双索引）、`reading_enrollments(user_id)`、`works(needs_search_reindex = 1)`、`notifications`（全部收件箱排序与目标反查）、`event_judges`、`salon_posts`（按创建时间排序）、`comments`（活跃公开评论流）与 `work_relations` 补齐索引。
+- **现网数据安全清理与零漂移校验**：线上 Turso 库已同步执行 `0012` 迁移，清理 25 条过期 `upload_jobs` 与 69 条过期 `action_rate_limits`，并对跨第 3/4/5/7 届历史导入产生的 131 条零互动完全同文重复评议执行可逆软删除及检索索引同步（`repair-search-index --dry-run --all-types` 全 6 类 4,020 条文档 0 漂移、0 孤儿 FTS 行，`PRAGMA foreign_key_check` 与 `quick_check` 全绿）。
+
+### 服务端热路径查询优化与运维脚本增强
+
+- **消除 9 处列表/写路径 `SELECT w.*` 全文拉取与单字检索瓶颈**：收窄 `queries/home.ts`、`queries/wander.ts`（增 `LIMIT 120` 分批与 12KB HTML 有界截取）、`queries/search-directory.ts`、`events/queries.ts`、`auth/author-profile.ts`、`seo/feed.ts`、`salon/folios.ts`（同步去重 `loadMarkCounts` 并合并活动出处批量查询）、`works/comments.ts` 与 `works/marks.ts` 的查询列；将 `search-directory.ts` 单字/回退 `LIKE` 由每行关联 `EXISTS` 改为非关联 `w.id IN (...)` 子查询消除 `O(W×D)` 嵌套扫表；`author-profile.ts` 拆分 `/authors/[slug]` 的 `OR + json_each` 为三段顺序探测以命中唯一索引。
+- **消除长写锁与重复快照构建**：`events/cron.ts` `reindexPendingWorks` 改为每 5 篇分批短事务；`reading/admin.ts` 列表仅取 800 字符 HTML 预览、重排 `compactChapterIndices` 改为分块 `CASE` 批量更新；`queries/time-machine.ts` 共享单一 `'use cache'` 快照并补 `structure_mode = 'multi_chapter'` 守卫；`works/reading.ts` 合并 `work_marks` 查询并加回复扫描上限；`works/adjacent.ts` 非活动邻篇改用双索引 `LIMIT` 探测；`/desk/admin` `_data.ts` 补齐 `json_valid()` + `json_type() = 'array'` 守卫防脏数据 500。
+- **全类型检索修复与只读运维加固**：`apps/web/scripts/repair-search-index.ts` 新增孤儿 FTS 行清理、`--all-types` 全 6 类文档巡检修复与 `--optimize` 合并，并支持只读 Token 执行 `--dry-run`；修复 `db-migrate.ts` / `db-bootstrap.ts` 在符号链接目录的入口判定与只读模式连接，以及 `db-migrate.ts` / `backup-sovereign.ts` / `repair-search-index.ts` 显式 `--url` 时的 Token 隔离。
+
+### 正确性、隐私、灾备归档与 CSP 缺陷修复
+
+- **连接、并发与隐私补漏**：修复 `packages/db/src/client.ts` `getDatabase()` 冷启偶发失败永久缓存 rejected Promise 的隐患；修复 `claims.ts` 无默认笔名认领分支将私密登录名 `users.username` 写成公开笔名的缺陷（改用 `profile_nickname` + `formatVisibleDisplayName`）；`comments.ts` 删评与 `pending_tags` 入队原子化事务化防 TOCTOU 孤立回复；`publish.ts` 删分章同步清理多态 `margin_bubbles` 与气泡通知；`reviews/write.ts` 补删评 `rowsAffected` 校验、`edit_history_json` 50 条滚动上限与单语句 `review_seconds` upsert；`events/state.ts` 为正赛追加轮次补重复赛道防护；`notifications/{inbox,rss}.ts` 补全气泡回复者署名校验避免误脱敏。
+- **灾备恢复原子化、主权公开归档收口与定时清理**：`backup/bundle.ts` 灾备恢复改用 `client.migrate()` 跨本地/远程单事务原子回放（动态挂起/重建触发器、保留 `search_documents` `rowid` 与 FTS 对齐、`finally` 恢复外键），并校验 `backupArtifactStorageKey` 路径安全；公开主权归档全面对齐 D80/v0.2.5 隐私标准，新增剥离 `reading_enrollments`、`users.username` 与 `profile_hidden_*` / `profile_merged_slugs_json`，过滤下架/软删共读书目及章节、非公开/软删展厅与评论、软删评议及其附言/引用；修复 `backup-sovereign.ts` 按清单校验并同步 `immutable-v1` 备份目录；`packages/db/src/scripts/seed-local.ts` 补生产/远程禁写护栏并纳入 `DEMO_ROW_IDS`；`.github/workflows/disaster-backup.yml` 每日定时备份成功后自动触发受 `CLEANUP_ENABLED=1` 与当日备份签名双门闩保护的过期清理。
+- **全站 CSP 主题脚本哈希与隐形署名兜底**：将 `THEME_INIT_SCRIPT` 哈希加入 `apps/web/src/lib/server/csp.ts` `PHASE0_CSP_STABLE_INLINE_SCRIPT_HASHES` 与 `apps/web/scripts/phase0-csp.mjs` 静态种子，彻底消除 Vercel 构建下每页控制台拦截主题防闪烁脚本的 CSP 报错；`packages/contracts/src/dto/works.ts` `toPublicWorkBylinesDto` 接入 `formatVisibleDisplayName`（并将全站默认隐形署名回退由「空白署名」精简为「空白」）、`WorkIndexRow.tsx` 改用 `hasVisibleText`，解决现网 `U+3164` 存量空白署名渲染问题（新增回归测试 `tests/query-optimizations-regression.test.ts`，全仓 152 测试文件 / 2,508 用例、776 项对比度审计与生产构建全绿）。
+
+---
+
 ## v0.2.5（2026-12-20）
 
 本版汇合三轮系统遍历排查、双模型交叉红队审查修复与**中国大陆直连网站/APP 体验专项优化**。网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.5.json)，更新接口的内置说明和 GitHub Release 从同一文件读取。
@@ -48,7 +71,7 @@
 
 ### 全站隐形/空白填充符防线与笔名认领安全修复
 
-- **新增共享可见文本校验（`packages/contracts/src/text-validation.ts`）**：统一封堵普通空格、全角空格、韩文隐形填充符（`U+3164`）、盲文空白（`U+2800`）、零宽字符（`U+200B` 等）、控制符与双向覆写（Bidi RLO）绕过，同时完整兼容合法 Emoji 昵称（如 `示例乙🌦️`），接入全部笔名、认领（`claims.ts` / `ClaimsFormClient`）、代收稿（`intake.ts`）、个人资料（`account-profile.ts`）、自由署名评议与正文 Schema；为历史存量隐形署名提供安全可见回退标签（`空白署名`）。
+- **新增共享可见文本校验（`packages/contracts/src/text-validation.ts`）**：统一封堵普通空格、全角空格、韩文隐形填充符（`U+3164`）、盲文空白（`U+2800`）、零宽字符（`U+200B` 等）、控制符与双向覆写（Bidi RLO）绕过，同时完整兼容合法 Emoji 昵称（如 `示例乙🌦️`），接入全部笔名、认领（`claims.ts` / `ClaimsFormClient`）、代收稿（`intake.ts`）、个人资料（`account-profile.ts`）、自由署名评议与正文 Schema；为历史存量隐形署名提供安全可见回退标签（初版为 `空白署名`，后统一精简为 `空白`）。
 - **修复笔名合并后历史认领未降级 P0 缺陷**：修正 `apps/web/src/server/works/pen-names.ts` `mergePens()` 中不匹配的正则，将 `[PS_CLAIM_V1:legacy:...]` 准确改写为 `[PS_CLAIM_V1:work_first:...]`，杜绝后续 `rollback_legacy` 剥夺目标笔名归属权；同步收紧 `approvePenNameClaim` 并发认领驳回匹配。
 
 ### 全仓安全、缓存、前端交互与移动端/CI 加固

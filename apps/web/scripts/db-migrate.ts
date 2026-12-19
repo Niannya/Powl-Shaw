@@ -12,8 +12,9 @@
  * Root package.json is contract-frozen (AGENTS §2.1), so this CLI is the
  * canonical `db:migrate` entry point until a main-window change adds an alias.
  */
+import { realpathSync } from "node:fs";
 import { resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { createDatabase, resolveDatabaseConfig } from "../../../packages/db/src/client";
 import { migrate } from "../../../packages/db/src/migrate";
 
@@ -46,7 +47,7 @@ export async function runDbMigrateCli(
 
   const handle = await createDatabase({
     url,
-    ...(config.authToken ? { authToken: config.authToken } : {}),
+    ...(!explicitUrl && config.authToken ? { authToken: config.authToken } : {}),
   });
   try {
     const applied = await migrate(handle.client);
@@ -56,10 +57,17 @@ export async function runDbMigrateCli(
   }
 }
 
-const entry = process.argv[1];
-const isMain = entry !== undefined && import.meta.url === pathToFileURL(resolve(entry)).href;
+function isMainEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (entry === undefined) return false;
+  try {
+    return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(resolve(entry));
+  } catch {
+    return resolve(fileURLToPath(import.meta.url)) === resolve(entry);
+  }
+}
 
-if (isMain) {
+if (isMainEntryPoint()) {
   runDbMigrateCli()
     .then((result) => {
       process.stdout.write(

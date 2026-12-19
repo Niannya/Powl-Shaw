@@ -33,6 +33,8 @@ type RowRecord = Record<string, unknown>;
 type Executor = Pick<LibsqlClient, "execute">;
 
 const ULID_SLUG = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/i;
+const PROFILE_WORK_COLUMNS =
+  "w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag, w.folio_listed, w.folio_status, w.word_count, w.visibility, w.initial_published_at, w.created_at";
 const REVIEW_EXCERPT_MAX = 160;
 const MARK_TAG_MAX = 24;
 const MARK_TAG_COUNT = 5;
@@ -389,7 +391,7 @@ export async function loadAccountWorkRows(
   const filter = workIds === null ? "" : `AND w.id IN (${placeholders(workIds.length)})`;
   const penFilter = penIds === null ? "" : `AND a.id IN (${placeholders(penIds.length)})`;
   const rows = await client.execute({
-    sql: `SELECT w.*
+    sql: `SELECT ${PROFILE_WORK_COLUMNS}
             FROM works w
            WHERE w.visibility = 'published'
              AND EXISTS (
@@ -431,14 +433,49 @@ export async function loadAuthorProfile(
   client: LibsqlClient,
   slug: string,
 ): Promise<AccountHome | null> {
-  const result = await client.execute({
-    sql: `SELECT id,public_profile_slug,profile_nickname,profile_signature,profile_avatar_key,
- profile_bio_markdown,profile_hidden_author_ids_json,profile_hidden_work_ids_json,askbox_author_id,askbox_enabled,askbox_anonymous
- FROM users WHERE (public_profile_slug=? OR id=(SELECT claimed_by_user_id FROM authors WHERE slug=?) OR EXISTS(SELECT 1 FROM json_each(profile_merged_slugs_json) WHERE value=?))
- AND status='active' AND is_active=1 AND public_profile_slug IS NOT NULL ORDER BY public_profile_slug=? DESC LIMIT 1`,
-    args: [slug, slug, slug, slug],
+  const userCols = `u.id, u.public_profile_slug, u.profile_nickname, u.profile_signature, u.profile_avatar_key,
+    u.profile_bio_markdown, u.profile_hidden_author_ids_json, u.profile_hidden_work_ids_json,
+    u.askbox_author_id, u.askbox_enabled, u.askbox_anonymous`;
+  const directUser = await client.execute({
+    sql: `SELECT ${userCols}
+            FROM users u
+           WHERE u.public_profile_slug = ?
+             AND u.status = 'active'
+             AND u.is_active = 1
+           LIMIT 1`,
+    args: [slug],
   });
-  const user = result.rows[0];
+  let user = directUser.rows[0];
+  if (!user) {
+    const byPen = await client.execute({
+      sql: `SELECT ${userCols}
+              FROM authors a
+              JOIN users u ON u.id = a.claimed_by_user_id
+             WHERE a.slug = ?
+               AND u.status = 'active'
+               AND u.is_active = 1
+               AND u.public_profile_slug IS NOT NULL
+             LIMIT 1`,
+      args: [slug],
+    });
+    user = byPen.rows[0];
+  }
+  if (!user) {
+    const byMergedSlug = await client.execute({
+      sql: `SELECT ${userCols}
+              FROM users u
+             WHERE u.status = 'active'
+               AND u.is_active = 1
+               AND u.public_profile_slug IS NOT NULL
+               AND json_valid(u.profile_merged_slugs_json) = 1
+               AND EXISTS (
+                 SELECT 1 FROM json_each(u.profile_merged_slugs_json) WHERE value = ?
+               )
+             LIMIT 1`,
+      args: [slug],
+    });
+    user = byMergedSlug.rows[0];
+  }
   if (!user) {
     const row = (
       await client.execute({
@@ -449,7 +486,7 @@ export async function loadAuthorProfile(
     if (!row) return null;
     const pen = toAuthorRow(row);
     const rows = await client.execute({
-      sql: `SELECT w.* FROM works w JOIN work_authors wa ON wa.work_id=w.id
+      sql: `SELECT ${PROFILE_WORK_COLUMNS} FROM works w JOIN work_authors wa ON wa.work_id=w.id
   WHERE wa.author_id=? AND w.visibility='published' AND wa.is_revealed=1 AND NOT EXISTS
   (SELECT 1 FROM work_authors other WHERE other.work_id=w.id AND other.is_revealed<>1)
   ORDER BY w.initial_published_at DESC,w.id`,

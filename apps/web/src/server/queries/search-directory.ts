@@ -47,6 +47,8 @@ type RowRecord = Record<string, unknown>;
 type SearchParamsInput = URLSearchParams | Record<string, string | string[] | undefined>;
 
 export const SEARCH_DIRECTORY_PAGE_SIZE = 50;
+const DIRECTORY_WORK_COLUMNS =
+  "w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag, w.word_count, w.visibility, w.initial_published_at, w.created_at";
 const QUERY_MAX_CHARS = 200;
 const FILTER_VALUE_LIMIT = 50;
 const EVENT_CATEGORIES: readonly EventCategory[] = ["powlshaw_main", "special_event"];
@@ -202,13 +204,19 @@ function buildQueryClause(
   let ftsOrBodyArgs: SqlArg[];
   const strategy = selectSearchMatchStrategy(normalized);
   const ftsExpr = useFts && strategy === "fts" ? buildSearchMatchExpression(normalized) : null;
+  const ftsDocTargetSql = `CASE WHEN sd.doc_type = 'work' THEN sd.entity_id ELSE sd.related_work_id END`;
+  const ftsJoinSql = `LEFT JOIN works sw ON sd.doc_type = 'work_chapter' AND sw.id = sd.related_work_id`;
+  const ftsScopeSql = `${docScopes}
+         AND (
+           sd.doc_type = 'work'
+           OR (sd.doc_type = 'work_chapter' AND sd.related_work_id IS NOT NULL AND sw.structure_mode = 'multi_chapter')
+         )`;
   if (ftsExpr !== null) {
-    ftsOrBodySql = `EXISTS (
-      SELECT 1
+    ftsOrBodySql = `w.id IN (
+      SELECT ${ftsDocTargetSql}
         FROM search_documents sd
-       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
-         AND ${docScopes}
+        ${ftsJoinSql}
+       WHERE ${ftsScopeSql}
          AND sd.rowid IN (SELECT rowid FROM search_documents_fts WHERE search_documents_fts MATCH ?)
     )`;
     ftsOrBodyArgs = [ftsExpr];
@@ -216,12 +224,11 @@ function buildQueryClause(
     const compact = `%${escapeLikePattern(normalized.replace(/\s+/gu, ""))}%`;
     const isMultiChar = Array.from(normalized).length >= 2;
     ftsOrBodySql = isMultiChar
-      ? `EXISTS (
-      SELECT 1
+      ? `w.id IN (
+      SELECT ${ftsDocTargetSql}
         FROM search_documents sd
-       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
-         AND ${docScopes}
+        ${ftsJoinSql}
+       WHERE ${ftsScopeSql}
          AND (
            sd.plain_excerpt_text LIKE ? ESCAPE '\\'
            OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
@@ -234,12 +241,11 @@ function buildQueryClause(
            )
          )
     )`
-      : `EXISTS (
-      SELECT 1
+      : `w.id IN (
+      SELECT ${ftsDocTargetSql}
         FROM search_documents sd
-       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
-         AND ${docScopes}
+        ${ftsJoinSql}
+       WHERE ${ftsScopeSql}
          AND (
            sd.plain_excerpt_text LIKE ? ESCAPE '\\'
            OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
@@ -670,7 +676,7 @@ export async function searchDirectoryWorks(
         args: [...where.args],
       }),
       client.execute({
-        sql: `SELECT w.*
+        sql: `SELECT ${DIRECTORY_WORK_COLUMNS}
                 FROM works w
                WHERE ${whereSql}
                ORDER BY ${order.sql}

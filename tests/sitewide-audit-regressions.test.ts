@@ -224,7 +224,7 @@ describe("sitewide audit regressions", () => {
       expect(penNameSchema.safeParse(valid).success).toBe(true);
     }
 
-    expect(formatVisibleDisplayName("\u3164\u3164\u3164\u3164")).toBe("空白署名");
+    expect(formatVisibleDisplayName("\u3164\u3164\u3164\u3164")).toBe("空白");
   });
 
   it("downgrades approved [PS_CLAIM_V1:legacy:...] claims to work_first when merging pens", async () => {
@@ -331,7 +331,7 @@ describe("sitewide audit regressions", () => {
     const byName = new Map(archive.tables.map((t) => [t.name, t.rows]));
     expect(byName.has("work_drafts")).toBe(false);
     expect(byName.has("notifications")).toBe(false);
-    expect(byName.get("users")).toEqual([{ id: "u1", username: "one" }]);
+    expect(byName.get("users")).toEqual([{ id: "u1" }]);
     expect(byName.get("authors")).toEqual([{ id: "a1", display_name: "甲" }]);
     expect(byName.get("margin_bubbles")).toEqual([
       { id: "b1", visibility: "co_reading_shared", note_text: "公开批注" },

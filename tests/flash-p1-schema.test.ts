@@ -44,6 +44,7 @@ describe("T-1.1 schema + migrations", () => {
       "0009_nested_replies.sql",
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
+      "0012_performance_indexes.sql",
     ]);
   });
 
@@ -82,6 +83,7 @@ describe("T-1.1 schema + migrations", () => {
         "0009_nested_replies.sql",
         "0010_reading_bookmarks.sql",
         "0011_admin_audit_logs.sql",
+        "0012_performance_indexes.sql",
       ]);
       const preserved = await legacy.client.execute(
         "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",
@@ -336,5 +338,38 @@ describe("T-1.1 schema + migrations", () => {
       judge_id: null,
       reviewer_user_id: "u-author",
     });
+  });
+
+  it("0012: drops duplicate reading_bookmarks index and creates hot-path indexes", async () => {
+    const result = await handle.client.execute(
+      "SELECT name FROM sqlite_master WHERE type='index' AND name NOT LIKE 'sqlite_%'",
+    );
+    const names = new Set(result.rows.map((row) => String(row["name"])));
+    expect(names.has("idx_reading_bookmarks_chapter_user")).toBe(false);
+    expect(names.has("uniq_reading_bookmark_anchor")).toBe(true);
+    for (const expected of [
+      "idx_event_submissions_work",
+      "idx_work_authors_author",
+      "idx_reviews_event_live",
+      "idx_reviews_event_reviewer",
+      "idx_reviews_reviewer_live",
+      "idx_reviews_judge_live",
+      "idx_work_marks_target_public",
+      "idx_reading_essays_book_vis",
+      "idx_reading_essays_author",
+      "idx_reading_enrollments_user",
+      "idx_works_needs_reindex",
+      "idx_notifications_user_created",
+      "idx_notifications_target",
+      "idx_event_judges_user",
+      "idx_event_judges_author",
+      "idx_salon_posts_channel_created",
+      "idx_salon_posts_vis_created",
+      "idx_comments_created_live",
+      "idx_work_relations_source",
+      "idx_work_relations_derived",
+    ]) {
+      expect(names.has(expected), `missing index ${expected}`).toBe(true);
+    }
   });
 });
