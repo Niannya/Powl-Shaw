@@ -1,6 +1,6 @@
 # PowlShaw（破晓）
 
-破晓（PowlShaw · EST. 2017）独立文学社团与写作组档案站及跨端客户端：集门廊扉页、季刊外刊阅读、正赛与多轮活动、风羽丝线评议、独立提问箱、双轨共读批注、展厅合集（FOLIOS / NOTES / THREADS）、空房间、复古时光机（`/past`）以及 **Android / iOS 原生客户端与离线阅读书架** 于一体。
+破晓（PowlShaw · EST. 2017）写作组档案站及跨端客户端：集门廊扉页、文章阅读、正赛与多轮活动、评议、提问箱、双轨共读批注、展厅合集（FOLIOS / NOTES / THREADS）、空房间、复古时光机（`/past`）以及 **Android / iOS 原生客户端与离线阅读书架** 于一体。
 
 - **线上站点**：[https://powlshaw.com](https://powlshaw.com)
 - **移动端下载（Android APK/AAB · iOS IPA）**：[GitHub Releases](https://github.com/Tzimtzum414/PowlShaw/releases)
