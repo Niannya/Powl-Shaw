@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -18,7 +18,7 @@ import { Icon, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonThreadBibliography, SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
 export interface SalonThreadDetailClientProps {
@@ -39,13 +39,7 @@ function threadBranchListClass(depth: number): string {
   if (depth === 1) {
     return "m-0 mt-3.5 ml-4 flex list-none flex-col gap-4 border-l border-[var(--border-salon-cite)] pl-3.5 sm:ml-8 sm:pl-4";
   }
-  if (depth === 2) {
-    return "m-0 mt-3 ml-3 flex list-none flex-col gap-3.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-5 sm:pl-4";
-  }
-  if (depth === 3) {
-    return "m-0 mt-3 ml-0 flex list-none flex-col gap-3 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4 sm:pl-3.5";
-  }
-  return "m-0 mt-3 ml-0 flex list-none flex-col gap-3 border-l border-[var(--border-salon-cite)] pl-3";
+  return "m-0 mt-3 ml-0 flex list-none flex-col gap-3 border-l-0 pl-0";
 }
 
 function SalonThreadFloorTree({
@@ -67,7 +61,7 @@ function SalonThreadFloorTree({
   onQuoteSelection: (replyRef: string, floorNumber: number, displayName: string) => void;
   onDeleteReply: (replyRef: string) => void;
 }>) {
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
   if (nodes.length === 0) return null;
   return (
     <ol role="list" className={threadBranchListClass(depth)}>
@@ -186,8 +180,8 @@ function SalonThreadFloorTree({
               <div
                 className={
                   isReplyStyle
-                    ? "mt-1.5 inline-block w-fit max-w-[88%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-salon-cite)] bg-[var(--surface-salon-reply)] px-3.5 py-2 align-top"
-                    : "mt-1.5 inline-block w-fit max-w-[92%] rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-2.5 align-top"
+                    ? "mt-1.5 inline-block w-fit max-w-full rounded-[16px] rounded-tl-[4px] border border-[var(--border-salon-cite)] bg-[var(--surface-salon-reply)] px-3.5 py-2 align-top sm:max-w-[88%]"
+                    : "mt-1.5 inline-block w-fit max-w-full rounded-[16px] rounded-tl-[4px] border border-[var(--border-hair)] bg-[var(--bg-page)] px-4 py-2.5 align-top sm:max-w-[92%]"
                 }
               >
                 <SalonHtmlProse
@@ -228,8 +222,9 @@ export function SalonThreadDetailClient({
 
   const router = useRouter();
   const salonCopy = catalog.pages.salon;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
+  const floatBarRef = useRef<HTMLDivElement | null>(null);
   const replyTextareaId = useId();
   const threadScopeRef = useRef<HTMLElement | null>(null);
 
@@ -302,6 +297,28 @@ export function SalonThreadDetailClient({
     };
   }, [isLoggedIn, item.post.displayName, item.post.isDeleted]);
 
+  useEffect(() => {
+    const el = floatBarRef.current;
+    if (!el) return;
+    const shouldShow = Boolean(floatingQuote);
+    const canPopover = typeof el.showPopover === "function" && typeof el.hidePopover === "function";
+    if (!canPopover) {
+      el.style.display = shouldShow ? "flex" : "";
+      return;
+    }
+    try {
+      const isOpen = el.matches(":popover-open");
+      if (shouldShow && !isOpen) {
+        el.showPopover();
+      } else if (!shouldShow && isOpen) {
+        el.hidePopover();
+      }
+      el.style.display = "";
+    } catch {
+      el.style.display = shouldShow ? "flex" : "";
+    }
+  }, [floatingQuote]);
+
   const focusReplyInput = () => {
     const reduced =
       typeof window !== "undefined" &&
@@ -364,7 +381,7 @@ export function SalonThreadDetailClient({
         contentMarkdown: normalized,
       });
       if (!res.ok) {
-        setError(mapSalonError(res.code, res.retryAfterSeconds));
+        setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
         return;
       }
       setReplyBody("");
@@ -382,7 +399,7 @@ export function SalonThreadDetailClient({
       channel: item.post.channel,
     });
     if (!res.ok) {
-      setError(mapSalonError(res.code, res.retryAfterSeconds));
+      setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
       return;
     }
     if (res.mode === "hard") {
@@ -400,7 +417,7 @@ export function SalonThreadDetailClient({
       channel: item.post.channel,
     });
     if (!res.ok) {
-      setError(mapSalonError(res.code, res.retryAfterSeconds));
+      setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
       return;
     }
     router.refresh();
@@ -462,7 +479,7 @@ export function SalonThreadDetailClient({
                   </span>
                   {item.post.wasEdited ? <span>· {salonCopy.editedSuffix}</span> : null}
                   {item.visibility === "members_only" ? (
-                    <span className="border border-[var(--border-hair)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[11.5px]">
+                    <span className="border border-[var(--border-hair)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[12px]">
                       {p6.membersOnlyBadge}
                     </span>
                   ) : null}
@@ -661,7 +678,7 @@ export function SalonThreadDetailClient({
                       maxLength={4000}
                       required
                       placeholder={p6.replyPlaceholder}
-                      className="block w-full resize-y rounded-lg border-0 bg-transparent px-2 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.75] text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)]"
+                      className="block w-full resize-y rounded-lg border-0 bg-transparent px-2 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.75] text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)] max-sm:text-[16px]"
                     />
                     <div className="mt-2 flex items-center justify-end">
                       <button
@@ -691,49 +708,54 @@ export function SalonThreadDetailClient({
         </article>
 
         {/* Floating selection quote trigger bar (`08 §3.3`) */}
-        {floatingQuote ? (
-          <div
-            role="region"
-            aria-label={salonCopy.quoteSelectionAction}
-            onMouseDown={(e) => e.preventDefault()}
-            className="ps-selection-float-bar flex flex-wrap items-center gap-2 px-3 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium"
-          >
-            <span className="hidden max-w-[14rem] truncate font-[family-name:var(--font-marginalia)] text-[12.5px] text-[var(--ink-muted)] sm:inline">
-              「{floatingQuote.excerpt}」
-            </span>
-            <button
-              type="button"
-              onClick={() =>
-                insertQuoteReply(
-                  floatingQuote.floorNumber,
-                  floatingQuote.displayName,
-                  floatingQuote.excerpt,
-                  floatingQuote.replyRef ?? undefined,
-                )
-              }
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-salon-cite)] bg-[var(--bg-sheet)] px-3 text-[var(--zone-accent-ink)] hover:bg-[var(--bg-panel-hover)]"
-            >
-              <Icon name="quote" size={13} />
-              <span>
-                {salonCopy.quoteSelectionAction}
-                {floatingQuote.floorNumber !== null
-                  ? ` #${padFloor(floatingQuote.floorNumber)}`
-                  : ""}
+        <div
+          ref={floatBarRef}
+          popover="manual"
+          role="region"
+          aria-label={salonCopy.quoteSelectionAction}
+          data-open={floatingQuote ? "true" : "false"}
+          onMouseDown={(e) => e.preventDefault()}
+          className="ps-selection-float-bar flex-wrap items-center gap-2 px-3 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium"
+        >
+          {floatingQuote ? (
+            <>
+              <span className="hidden max-w-[14rem] truncate font-[family-name:var(--font-marginalia)] text-[12.5px] text-[var(--ink-muted)] sm:inline">
+                「{floatingQuote.excerpt}」
               </span>
-            </button>
-            <button
-              type="button"
-              aria-label={p6.cancelAction}
-              onClick={() => {
-                setFloatingQuote(null);
-                window.getSelection()?.removeAllRanges();
-              }}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent px-2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-            >
-              <Icon name="x" size={14} />
-            </button>
-          </div>
-        ) : null}
+              <button
+                type="button"
+                onClick={() =>
+                  insertQuoteReply(
+                    floatingQuote.floorNumber,
+                    floatingQuote.displayName,
+                    floatingQuote.excerpt,
+                    floatingQuote.replyRef ?? undefined,
+                  )
+                }
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-salon-cite)] bg-[var(--bg-sheet)] px-3 text-[var(--zone-accent-ink)] hover:bg-[var(--bg-panel-hover)]"
+              >
+                <Icon name="quote" size={13} />
+                <span>
+                  {salonCopy.quoteSelectionAction}
+                  {floatingQuote.floorNumber !== null
+                    ? ` #${padFloor(floatingQuote.floorNumber)}`
+                    : ""}
+                </span>
+              </button>
+              <button
+                type="button"
+                aria-label={p6.cancelAction}
+                onClick={() => {
+                  setFloatingQuote(null);
+                  window.getSelection()?.removeAllRanges();
+                }}
+                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent px-2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+              >
+                <Icon name="x" size={14} />
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
     </WorkHoverPreviewScope>
   );

@@ -26,10 +26,10 @@ on:
         description: "GitHub macOS runner image for iOS build"
         type: choice
         options:
-          - macos-latest
-          - macos-15
           - macos-15-intel
-        default: macos-latest
+          - macos-15
+          - macos-latest
+        default: macos-15-intel
       publish_release:
         description: "Create or update a GitHub Release"
         type: boolean
@@ -65,7 +65,7 @@ jobs:
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
             PLATFORM="all"
-            IOS_RUNNER="macos-latest"
+            IOS_RUNNER="macos-15-intel"
             SHOULD_RELEASE="true"
           else
             INPUT_VER="${{ github.event.inputs.version }}"
@@ -76,7 +76,7 @@ jobs:
             fi
             TAG="app-v${VERSION}"
             PLATFORM="${{ github.event.inputs.platform || 'all' }}"
-            IOS_RUNNER="${{ github.event.inputs.ios_runner || 'macos-latest' }}"
+            IOS_RUNNER="${{ github.event.inputs.ios_runner || 'macos-15-intel' }}"
             SHOULD_RELEASE="${{ github.event.inputs.publish_release || 'true' }}"
           fi
 
@@ -216,12 +216,71 @@ jobs:
           path: ${{ runner.temp }}/ios-out/*
           if-no-files-found: error
 
+  build-ios-fallback:
+    needs: [prepare, build-ios]
+    if: >-
+      always() &&
+      (needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios') &&
+      needs.build-ios.result != 'success' &&
+      needs.build-ios.result != 'skipped'
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build mobile shell and sync iOS project
+        run: pnpm --filter @powlshaw/mobile sync:ios
+      - name: Build unsigned iOS IPA via Xcode + SPM (fallback runner)
+        working-directory: apps/mobile/ios/App
+        env:
+          POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
+          POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+        run: |
+          xcodebuild -version
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          if [[ -d "App.xcworkspace" ]]; then
+            BUILD_TARGET=(-workspace App.xcworkspace)
+          else
+            BUILD_TARGET=(-project App.xcodeproj)
+          fi
+
+          xcodebuild "${BUILD_TARGET[@]}" \
+            -scheme App \
+            -configuration Release \
+            -destination "generic/platform=iOS" \
+            -archivePath "${RUNNER_TEMP}/PowlShaw.xcarchive" \
+            MARKETING_VERSION="${POWLSHAW_VERSION_NAME}" \
+            CURRENT_PROJECT_VERSION="${POWLSHAW_VERSION_CODE}" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            archive
+
+          mkdir -p "${RUNNER_TEMP}/ipa/Payload"
+          cp -R "${RUNNER_TEMP}/PowlShaw.xcarchive/Products/Applications/App.app" \
+            "${RUNNER_TEMP}/ipa/Payload/App.app"
+          (cd "${RUNNER_TEMP}/ipa" && zip -qry \
+            "${RUNNER_TEMP}/ios-out/PowlShaw-v${POWLSHAW_VERSION_NAME}-ios-unsigned.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-artifacts
+          path: ${{ runner.temp }}/ios-out/*
+          if-no-files-found: error
+
   release:
-    needs: [prepare, build-android, build-ios]
+    needs: [prepare, build-android, build-ios, build-ios-fallback]
     if: >-
       always() &&
       needs.prepare.outputs.should_release == 'true' &&
-      (needs.build-android.result == 'success' || needs.build-ios.result == 'success')
+      (needs.build-android.result == 'success' || needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -232,7 +291,7 @@ jobs:
           name: android-artifacts
           path: release-assets
       - name: Download iOS artifacts (when built)
-        if: needs.build-ios.result == 'success'
+        if: needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: ios-artifacts
@@ -243,7 +302,7 @@ jobs:
           VERSION: ${{ needs.prepare.outputs.version }}
           TAG: ${{ needs.prepare.outputs.tag }}
           ANDROID_SIGNED: ${{ needs.build-android.outputs.signed }}
-          IOS_BUILT: ${{ needs.build-ios.result }}
+          IOS_BUILT: ${{ needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success' }}
           SERVER_URL: ${{ env.POWLSHAW_APP_URL }}
         run: |
           mkdir -p release-assets
@@ -269,12 +328,11 @@ jobs:
           - **Android 签名状态**：$( [[ "${ANDROID_SIGNED}" == "true" || -f "release-assets/PowlShaw-v${VERSION}-android-release.apk" ]] && echo "正式 Release Keystore 签名（支持后续版本无缝覆盖升级）" || echo "调试签名预览版" )
 
           ### 核心更新亮点（v${VERSION}）
-          - **阅读页配色重构与底色独立分离**：恢复全局四案素纸底色（网页外框）与阅读纸色（正文书页）独立解耦，明面分区展示并保留字号与三档行距控制；5 昼（素白 / 暖宣 / 竹露 / 云笺 / 茶笺）+ 5 夜（玄墨 / 暖炭 / 松烟 / 暮砚 / 静夜）经色度学与 APCA/WCAG 重校，去浊降蓝防散光光晕。
-          - **沉浸式可隐藏阅读顶栏与批注单模重构**：精简共读与原创阅读顶栏，将低频设置收入 \`[ ⋯ ]\` 抽屉并新增跨端记忆「隐藏顶栏 / 展开顶栏」开关；章末改为静雅「整章批注水滴印记」，抽屉升级为「划线批注 | 整章批注」单模切换不混排；已读章节清爽显示「下一章 →」。
-          - **划词浮条顶层化与选段锁存**：\`SelectionFloatBar\` 升级为原生顶层 \`popover="manual"\` 并统一全站 \`z-index\` 层级阶梯，支持原生返回键状态同步、失焦锁存与弹窗互斥收起。
-          - **APP 自动更新与 GitHub 入口**：新增 \`/api/app/version\` 服务端短缓存探测（24h 节流）、素纸更新提示卡（精准区分 Android Web/APP 与 iOS），并于移动端目录抽屉、页脚及离线中心常驻入口（离线中心原生外链调用系统浏览器）。
-          - **共读书签、防剧透检索与全部批注页**：新增 \`reading_bookmarks\` 跨设备同步书签、目录抽屉「目录 / 书签 / 检索」三标签与轻引导条；新增 \`/reading/[slug]/annotations\` 全部批注独立页（5 种排序、四类范围筛选、分页与超进度防剧透折叠）。
-          - **全站安全治理与第 8 届冬活补遗**：修复共读 EPUB 清洗与 SVG/ZIP64 防线、后台权限与盲审隔离、认领回滚与账号资料安全缺陷，新增第 53 表 \`admin_audit_logs\` 记录后台敏感操作；完成第 8 届破晓·交换写作双赛道补遗与默认占位昵称修复。
+          - **根治 Android 巨型 Logo 遮挡与下拉菜单异常**：移除启动主题 \`android:background=@drawable/splash\`，彻底解决文本选词浮窗与 \`<select>\` 下拉项被启动图撑高遮挡的问题；补齐日/夜主题色并修复 \`Keyboard\` 与 \`SystemBars\` 冲突。
+          - **全站文案后台全量打通与纸色直白重命名**：修复 18 组扩展文案后台保存不生效的断链问题，补齐阅读纸色/排印样句、移动端与时光机文案编辑；清理 AI 装饰性文艺文案（扉页默认池统一回退为《抽取库》），阅读纸色与深色四案网页底色均完成直白命名、标签补齐与克制色度微调。
+          - **阅读页抽屉跨屏重构与移动端深度体验优化**：电脑/平板 \`[ ⋯ ]\` 改为顶栏锚定紧凑浮层（告别占满大半屏），手机端优化为双列紧凑底抽屉；修复后台 3 处卡片 1 字挤压、5 处嵌套回复无限缩进、触屏顶栏按钮碰撞、软键盘遮挡批注提交、空房间 PNG 导出被 CSP 拦截、iOS 输入框自动放大及顶底栏重复「目录」按钮。
+          - **iOS 原生壳完善与构建稳定挂载**：为 iOS \`SceneDelegate\` 补齐动态深浅底色、\`-999\` 取消容错、\`502–504\` 离线页切换与自定义镜像代理；修复离线页反射 XSS、返回键防卡死与自定义镜像域名串写；工作流默认使用 \`macos-15-intel\` 并增加 \`macos-15\` 自动回退，确保双端安装包稳定挂载。
+          - **实时检查更新与静态资源缓存加固**：重构 \`/api/app/version\`（支持 \`?fresh=1\` 即时拉取最新 Release、精准提取更新亮点并内置免限流 \`releases.atom\` 实时兜底），直连最新 Release 页面；Service Worker 升至 \`powlshaw-static-v2\` 并支持非哈希资源后台更新。
 
           ### 下载与安装说明
 

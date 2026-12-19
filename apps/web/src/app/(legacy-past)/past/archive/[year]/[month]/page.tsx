@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { RetroPostList } from "@/components/time-machine/RetroPostList";
 import { RetroShell } from "@/components/time-machine/RetroShell";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { getPastMonthlyArchive } from "@/server/queries/time-machine";
 
 export const instant = false;
@@ -23,21 +23,26 @@ function readPage(value: string | string[] | undefined): number {
 }
 
 export async function generateMetadata({ params }: PastArchivePageProps): Promise<Metadata> {
-  const { year, month } = await params;
+  const [{ year, month }, tmCopy] = await Promise.all([
+    params,
+    getResolvedExtraCopyCached("timeMachine"),
+  ]);
   const y = parseIntStrict(year);
   const m = parseIntStrict(month);
   const label =
     Number.isInteger(y) && Number.isInteger(m) && m >= 1 && m <= 12 ? `${y}年${m}月` : "";
   return {
-    title: label
-      ? `${TIME_MACHINE_COPY.feed.archiveHeadingPrefix}${label}`
-      : TIME_MACHINE_COPY.states.notFoundTitle,
+    title: label ? `${tmCopy.feed.archiveHeadingPrefix}${label}` : tmCopy.states.notFoundTitle,
     robots: { index: false, follow: false },
   };
 }
 
 export default async function PastArchivePage({ params, searchParams }: PastArchivePageProps) {
-  const [{ year, month }, sp] = await Promise.all([params, searchParams]);
+  const [{ year, month }, sp, tmCopy] = await Promise.all([
+    params,
+    searchParams,
+    getResolvedExtraCopyCached("timeMachine"),
+  ]);
   const y = parseIntStrict(year);
   const m = parseIntStrict(month);
   if (!Number.isInteger(y) || !Number.isInteger(m) || y < 2000 || y > 2100 || m < 1 || m > 12) {
@@ -48,7 +53,7 @@ export default async function PastArchivePage({ params, searchParams }: PastArch
   const { sidebar, label, feed, valid } = await getPastMonthlyArchive(y, m, page);
   if (!valid) notFound();
 
-  const feedCopy = TIME_MACHINE_COPY.feed;
+  const feedCopy = tmCopy.feed;
   const paddedMonth = String(m).padStart(2, "0");
 
   return (

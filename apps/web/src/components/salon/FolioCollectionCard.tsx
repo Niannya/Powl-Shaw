@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { FolioCollectionItem } from "@/server/salon/collections";
-import { collectionCopy as c } from "@/config/collection-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 
 function formatShortDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})/u.exec(iso);
@@ -12,7 +12,8 @@ function formatShortDate(iso: string): string {
  * Pure white sheet + hairline border + celadon spine accent so side-by-side collections
  * stay clearly separated without decorative clutter.
  */
-export function FolioCollectionCard({ item }: Readonly<{ item: FolioCollectionItem }>) {
+export async function FolioCollectionCard({ item }: Readonly<{ item: FolioCollectionItem }>) {
+  const c = await getResolvedExtraCopyCached("collections");
   const dateLabel = formatShortDate(item.createdAt);
   return (
     <Link

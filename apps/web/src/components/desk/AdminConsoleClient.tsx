@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { ADMIN_DESK_COPY as admin } from "@/config/site-copy";
 import { AdminWorkManagementPanel } from "./AdminWorkManagementPanel";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useMemo, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -23,7 +22,10 @@ import {
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { DeskAdminShell } from "./DeskAdminShell";
 import { GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
-import { formatSiteCopy, P2_UI_COPY, DESK_RENEWAL_COPY as copy } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P2Copy = (typeof EXTENDED_COPY_SOURCES)["p2"];
+type AdminDeskCopy = (typeof EXTENDED_COPY_SOURCES)["adminDesk"];
 import type {
   AdminPageInfo,
   AdminConsoleData,
@@ -51,6 +53,7 @@ function formatIsoTimestamp(iso: string): string {
 
 function resolveAdminApiError(
   catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
   status: number,
   errorCode?: string | undefined,
   retryAfterSeconds?: number | undefined,
@@ -60,14 +63,14 @@ function resolveAdminApiError(
   }
   if (errorCode === "rate_limited" || status === 429) {
     if (typeof retryAfterSeconds === "number" && Number.isFinite(retryAfterSeconds)) {
-      return formatSiteCopy(P2_UI_COPY.auth.errorRetryAfterTemplate, {
+      return formatSiteCopy(p2Copy.auth.errorRetryAfterTemplate, {
         seconds: Math.max(1, Math.ceil(retryAfterSeconds)),
       });
     }
     return catalog.errors.rateLimited;
   }
   if (errorCode === "author_already_claimed") {
-    return P2_UI_COPY.desk.claimErrorAlreadyClaimed;
+    return p2Copy.desk.claimErrorAlreadyClaimed;
   }
   if (errorCode === "claim_not_pending" || errorCode === "version_conflict" || status === 409) {
     return catalog.errors.versionConflict;
@@ -87,7 +90,7 @@ function resolveAdminApiError(
     errorCode === "invalid_action" ||
     status === 400
   ) {
-    return P2_UI_COPY.auth.errorInvalidInput;
+    return p2Copy.auth.errorInvalidInput;
   }
   if (
     errorCode === "pending_tags_capacity" ||
@@ -125,7 +128,15 @@ async function readErrorDetails(
 
 // §2.1, §3.6. Show the result count before paging and keep navigation secondary to search.
 // Use the desk's UI type, ink tokens and 44px touch targets.
-function PageLinks({ tab, info }: { tab: "claims" | "takedown"; info: AdminPageInfo }) {
+function PageLinks({
+  tab,
+  info,
+  admin,
+}: {
+  tab: "claims" | "takedown";
+  info: AdminPageInfo;
+  admin: AdminDeskCopy;
+}) {
   if (info.pages < 2) return null;
   function href(page: number) {
     const params = new URLSearchParams({ tab, page: String(page) });
@@ -164,6 +175,9 @@ export interface AdminConsoleClientProps {
 
 export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientProps>) {
   const catalog = useSiteCopy();
+  const admin = useExtraCopy("adminDesk");
+  const copy = useExtraCopy("deskRenewal");
+  const p2Copy = useExtraCopy("p2");
 
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<AdminTabKey>(initialData.tab);
@@ -269,7 +283,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(
+            catalog,
+            p2Copy,
+            response.status,
+            errorCode,
+            retryAfterSeconds,
+          ),
         });
         return;
       }
@@ -302,7 +322,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
       setExpiresDaysInput("");
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setInviteSubmitting(false);
     }
@@ -322,7 +342,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(
+            catalog,
+            p2Copy,
+            response.status,
+            errorCode,
+            retryAfterSeconds,
+          ),
         });
         return;
       }
@@ -335,11 +361,11 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
       setFeedback({
         variant: "success",
-        message: `${action === "approve" ? P2_UI_COPY.desk.claimStatusApproved : P2_UI_COPY.desk.claimStatusRejected}（${data.authorSlug}）`,
+        message: `${action === "approve" ? p2Copy.desk.claimStatusApproved : p2Copy.desk.claimStatusRejected}（${data.authorSlug}）`,
       });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyClaimId(null);
     }
@@ -391,7 +417,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
       );
       setFeedback({ variant: "success", message: copy.grantSaved });
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyUserId(null);
     }
@@ -420,7 +446,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(
+            catalog,
+            p2Copy,
+            response.status,
+            errorCode,
+            retryAfterSeconds,
+          ),
         });
         return;
       }
@@ -439,11 +471,11 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
       const targetUser = users.find((item) => item.id === userId);
       setFeedback({
         variant: "success",
-        message: `${P2_UI_COPY.admin.userSaveStatusAction}${targetUser ? ` · ${targetUser.username}` : ""}`,
+        message: `${p2Copy.admin.userSaveStatusAction}${targetUser ? ` · ${targetUser.username}` : ""}`,
       });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyUserId(null);
     }
@@ -461,7 +493,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         const { errorCode, retryAfterSeconds } = await readErrorDetails(response);
         setFeedback({
           variant: "error",
-          message: resolveAdminApiError(catalog, response.status, errorCode, retryAfterSeconds),
+          message: resolveAdminApiError(
+            catalog,
+            p2Copy,
+            response.status,
+            errorCode,
+            retryAfterSeconds,
+          ),
         });
         return;
       }
@@ -478,7 +516,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
         expiresAt: data.expiresAt,
       });
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyResetUserId(null);
     }
@@ -550,15 +588,15 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
               className="mt-5 grid grid-cols-1 gap-5 sm:grid-cols-3 sm:items-end"
             >
               <HairlineInput
-                label={P2_UI_COPY.admin.inviteBatchLabel}
-                placeholder={P2_UI_COPY.admin.inviteBatchPlaceholder}
+                label={p2Copy.admin.inviteBatchLabel}
+                placeholder={p2Copy.admin.inviteBatchPlaceholder}
                 maxLength={64}
                 required
                 value={batchLabel}
                 onChange={(e) => setBatchLabel(e.target.value)}
               />
               <HairlineInput
-                label={P2_UI_COPY.admin.inviteMaxUsesLabel}
+                label={p2Copy.admin.inviteMaxUsesLabel}
                 type="number"
                 min={1}
                 max={500}
@@ -568,7 +606,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 className="font-[family-name:var(--font-mono)]"
               />
               <HairlineInput
-                label={P2_UI_COPY.admin.inviteExpiresDaysLabel}
+                label={p2Copy.admin.inviteExpiresDaysLabel}
                 type="number"
                 min={1}
                 max={3650}
@@ -580,7 +618,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                 <ArictiaButton type="submit" tone="zone" disabled={inviteSubmitting}>
                   {inviteSubmitting
                     ? catalog.chrome.status.loadingDelayed
-                    : P2_UI_COPY.admin.inviteIssueSubmit}
+                    : p2Copy.admin.inviteIssueSubmit}
                 </ArictiaButton>
               </div>
             </form>
@@ -588,7 +626,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             {issuedInvite ? (
               <div className="mt-6 border border-[var(--border-control)] bg-[var(--bg-whisper)] p-4">
                 <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                  {P2_UI_COPY.admin.inviteIssuedBanner}
+                  {p2Copy.admin.inviteIssuedBanner}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
@@ -610,14 +648,14 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                   >
                     <Icon name="copy" size={14} className="mr-1.5" />
                     {copiedKey === "invite"
-                      ? P2_UI_COPY.admin.inviteCopiedNotice
-                      : P2_UI_COPY.admin.inviteCopyAction}
+                      ? p2Copy.admin.inviteCopiedNotice
+                      : p2Copy.admin.inviteCopyAction}
                   </PaperButton>
                 </div>
               </div>
             ) : null}
 
-            <SectionRule eyebrow={P2_UI_COPY.admin.inviteListHeading} />
+            <SectionRule eyebrow={p2Copy.admin.inviteListHeading} />
 
             <div className="mt-4">
               {invites.length === 0 ? (
@@ -627,30 +665,30 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                   <table className="w-full border-collapse text-left">
                     <thead>
                       <tr className="border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                        <th className="py-2.5 pr-4 font-medium">
+                        <th className="py-2.5 pr-4 font-medium whitespace-nowrap">
                           {catalog.pages.auth.inviteCodeLabel}
                         </th>
-                        <th className="py-2.5 pr-4 font-medium">
-                          {P2_UI_COPY.admin.inviteBatchLabel}
+                        <th className="py-2.5 pr-4 font-medium whitespace-nowrap">
+                          {p2Copy.admin.inviteBatchLabel}
                         </th>
-                        <th className="py-2.5 pr-4 font-medium">
-                          {P2_UI_COPY.admin.inviteMaxUsesLabel}
+                        <th className="py-2.5 pr-4 font-medium whitespace-nowrap">
+                          {p2Copy.admin.inviteMaxUsesLabel}
                         </th>
-                        <th className="py-2.5 pr-4 font-medium">创建时间</th>
-                        <th className="py-2.5 font-medium">过期时间</th>
+                        <th className="py-2.5 pr-4 font-medium whitespace-nowrap">创建时间</th>
+                        <th className="py-2.5 font-medium whitespace-nowrap">过期时间</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[var(--border-hair)] text-[0.88rem]">
                       {invites.map((invite) => (
                         <tr key={invite.id}>
-                          <td className="py-3 pr-4">
+                          <td className="py-3 pr-4 whitespace-nowrap">
                             <div className="flex items-center gap-2">
                               <span className="font-[family-name:var(--font-mono)] text-[0.82rem] text-[var(--ink-primary)]">
                                 {invite.code}
                               </span>
                               <button
                                 type="button"
-                                aria-label={P2_UI_COPY.admin.inviteCopyAction}
+                                aria-label={p2Copy.admin.inviteCopyAction}
                                 onClick={() => void handleCopyText(invite.code, invite.id)}
                                 className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
                               >
@@ -661,13 +699,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                           <td className="py-3 pr-4 font-[family-name:var(--font-ui)] text-[0.85rem] text-[var(--ink-secondary)]">
                             {invite.batchLabel}
                           </td>
-                          <td className="py-3 pr-4 font-[family-name:var(--font-mono)] text-[0.82rem] tabular-nums text-[var(--ink-secondary)]">
+                          <td className="py-3 pr-4 font-[family-name:var(--font-mono)] text-[0.82rem] tabular-nums whitespace-nowrap text-[var(--ink-secondary)]">
                             {invite.usedCount}/{invite.maxUses}
                           </td>
-                          <td className="py-3 pr-4 font-[family-name:var(--font-mono)] text-[0.8rem] text-[var(--ink-muted)]">
+                          <td className="py-3 pr-4 font-[family-name:var(--font-mono)] text-[0.8rem] whitespace-nowrap text-[var(--ink-muted)]">
                             {formatIsoTimestamp(invite.createdAt)}
                           </td>
-                          <td className="py-3 font-[family-name:var(--font-mono)] text-[0.8rem] text-[var(--ink-muted)]">
+                          <td className="py-3 font-[family-name:var(--font-mono)] text-[0.8rem] whitespace-nowrap text-[var(--ink-muted)]">
                             {invite.expiresAt ? formatIsoTimestamp(invite.expiresAt) : "长期有效"}
                           </td>
                         </tr>
@@ -685,7 +723,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             <SectionRule eyebrow={catalog.desk.admin.claimsApprovalHeading} spacingTop="none" />
 
             <div className="mt-5">
-              <PageLinks tab="claims" info={claimPage} />
+              <PageLinks tab="claims" info={claimPage} admin={admin} />
               {sortedClaims.length === 0 ? (
                 <EmptyState message="当前没有待处理的作品认领申请。" />
               ) : (
@@ -699,13 +737,13 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                     {sortedClaims.map((claim) => {
                       const statusLabel =
                         claim.status === "approved"
-                          ? P2_UI_COPY.desk.claimStatusApproved
+                          ? p2Copy.desk.claimStatusApproved
                           : claim.status === "rejected"
-                            ? P2_UI_COPY.desk.claimStatusRejected
-                            : P2_UI_COPY.desk.claimStatusPending;
+                            ? p2Copy.desk.claimStatusRejected
+                            : p2Copy.desk.claimStatusPending;
                       return (
                         <li key={claim.id} className="py-4">
-                          <div className="flex flex-wrap items-start justify-between gap-4">
+                          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0 flex-1 space-y-2">
                               <div className="flex flex-wrap items-center gap-2.5">
                                 <span className="font-[family-name:var(--font-display-serif)] text-[1.05rem] text-[var(--ink-primary)]">
@@ -815,7 +853,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             {issuedResetCode ? (
               <div className="mt-5 border border-[var(--border-control)] bg-[var(--bg-whisper)] p-4">
                 <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                  {P2_UI_COPY.admin.userResetCodeIssuedBanner}
+                  {p2Copy.admin.userResetCodeIssuedBanner}
                 </p>
                 <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap items-center gap-3">
@@ -835,8 +873,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                   >
                     <Icon name="copy" size={14} className="mr-1.5" />
                     {copiedKey === "reset-code"
-                      ? P2_UI_COPY.admin.inviteCopiedNotice
-                      : P2_UI_COPY.admin.inviteCopyAction}
+                      ? p2Copy.admin.inviteCopiedNotice
+                      : p2Copy.admin.inviteCopyAction}
                   </PaperButton>
                 </div>
               </div>
@@ -923,12 +961,12 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                               })
                             }
                           >
-                            <option value="active">{P2_UI_COPY.admin.userStatusActive}</option>
+                            <option value="active">{p2Copy.admin.userStatusActive}</option>
                             <option value="suspended" disabled={isSelf}>
-                              {P2_UI_COPY.admin.userStatusSuspended}
+                              {p2Copy.admin.userStatusSuspended}
                             </option>
                             <option value="deactivated" disabled={isSelf}>
-                              {P2_UI_COPY.admin.userStatusDeactivated}
+                              {p2Copy.admin.userStatusDeactivated}
                             </option>
                           </HairlineSelect>
 
@@ -942,19 +980,19 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                               }
                               className="h-4 w-4 accent-[var(--ink-primary)]"
                             />
-                            <span>{P2_UI_COPY.admin.userRequirePreReviewLabel}</span>
+                            <span>{p2Copy.admin.userRequirePreReviewLabel}</span>
                           </label>
                         </div>
 
                         <div className="mt-3 flex flex-wrap items-center gap-3">
                           {draft.status === "deactivated" ? (
                             <DangerConfirmAction
-                              label={P2_UI_COPY.admin.userSaveStatusAction}
-                              confirmTitle={P2_UI_COPY.admin.userDeactivateConfirmTitle}
+                              label={p2Copy.admin.userSaveStatusAction}
+                              confirmTitle={p2Copy.admin.userDeactivateConfirmTitle}
                               confirmDescription={
                                 <>
                                   <p className="m-0">
-                                    {P2_UI_COPY.admin.userDeactivateConfirmDesc}
+                                    {p2Copy.admin.userDeactivateConfirmDesc}
                                   </p>
                                   <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                                     {catalog.pages.auth.usernameLabel}：{user.username}
@@ -971,7 +1009,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                               disabled={!isDirty || (isSelf && draft.status !== "active")}
                               onClick={() => void handleSaveUserStatus(user.id)}
                             >
-                              {P2_UI_COPY.admin.userSaveStatusAction}
+                              {p2Copy.admin.userSaveStatusAction}
                             </PaperButton>
                           )}
 
@@ -1002,8 +1040,8 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             workPage={workPage}
             assignableUsers={initialData.assignableUsers}
             canAssignAuthors={initialData.members}
-            pagingTop={<PageLinks tab="takedown" info={workPage} />}
-            pagingBottom={<PageLinks tab="takedown" info={workPage} />}
+            pagingTop={<PageLinks tab="takedown" info={workPage} admin={admin} />}
+            pagingBottom={<PageLinks tab="takedown" info={workPage} admin={admin} />}
             takedownNotice={catalog.desk.admin.workTakedownConfirmNotice}
             worksEmptyMessage={catalog.empty.worksEmpty}
             takedownActionLabel={catalog.desk.admin.workTakedownAction}

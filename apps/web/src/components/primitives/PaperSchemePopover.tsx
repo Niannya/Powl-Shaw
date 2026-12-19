@@ -1,7 +1,6 @@
 "use client";
 
-import { READING_PAPER_COPY } from "@/config/site-copy";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -21,6 +20,8 @@ import {
   selectEffectiveTheme,
   useAppearanceState,
   V6_PAPERS,
+  type ReadingDayPaperKey,
+  type ReadingNightPaperKey,
 } from "@/lib/ui/appearance";
 import { FONT_SIZE_STEPS_PX, useReaderPrefs, writeFontStep } from "@/lib/ui/reader-prefs";
 
@@ -51,9 +52,8 @@ export interface PaperSchemePopoverProps {
  * V6 Paper Scheme & Upgraded Reading Appearance Popover:
  * - On non-reading pages: compact frameless icon switching the 4 global paper grounds.
  * - On reading pages (`showReadingPaper`): explicit `[ 纸色 · A ]` trigger opening an editorial
- *   sharp-cornered panel with live sample sentence preview, direct Day/Night switch, 5+5 optical
- *   reading papers (coordinating the outer ground seamlessly), font-size & leading presets, and
- *   collapsible global page ground chips.
+ *   sharp-cornered panel with live sample preview, direct light/dark switch, 5+5 optical
+ *   reading papers, font-size & leading presets, and 4 labeled global page grounds.
  */
 export function PaperSchemePopover({
   compact = false,
@@ -62,6 +62,8 @@ export function PaperSchemePopover({
   className = "",
 }: Readonly<PaperSchemePopoverProps>) {
   const catalog = useSiteCopy();
+  const readingPaperCopy = useExtraCopy("readingPaper");
+  const appearanceCopy = useExtraCopy("appearance");
 
   const rawId = useId();
   const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
@@ -89,9 +91,14 @@ export function PaperSchemePopover({
       const btn = triggerRef.current;
       if (btn && !supportsAnchor) {
         const rect = btn.getBoundingClientRect();
+        const panelW = showReadingPaper
+          ? Math.min(320, window.innerWidth - 24)
+          : Math.min(228, window.innerWidth - 24);
+        const idealRight = Math.round(window.innerWidth - rect.right);
+        const maxRight = Math.max(12, window.innerWidth - panelW - 12);
         setPanelPos({
-          top: Math.round(rect.bottom + 8),
-          right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+          top: Math.max(12, Math.min(Math.round(rect.bottom + 8), window.innerHeight - 140)),
+          right: Math.min(Math.max(12, idealRight), maxRight),
         });
       }
     };
@@ -116,7 +123,7 @@ export function PaperSchemePopover({
       el.removeEventListener("beforetoggle", onBeforeToggle);
       el.removeEventListener("toggle", onToggle);
     };
-  }, [supportsAnchor]);
+  }, [supportsAnchor, showReadingPaper]);
 
   const { prologue, chrome } = catalog;
   const triggerStyle = supportsAnchor ? ({ anchorName } as CSSProperties) : undefined;
@@ -147,18 +154,20 @@ export function PaperSchemePopover({
   const activeReadingOption =
     readingOptions.find((item) => item.key === activeReadingKey) ?? readingOptions[0]!;
   const activeReadingLabel = isDark
-    ? READING_PAPER_COPY.nightLabels[readingNightPaper]
-    : READING_PAPER_COPY.dayLabels[readingDayPaper];
+    ? readingPaperCopy.nightLabels[readingNightPaper]
+    : readingPaperCopy.dayLabels[readingDayPaper];
   const activeReadingHint = isDark
-    ? READING_PAPER_COPY.nightHints[readingNightPaper]
-    : READING_PAPER_COPY.dayHints[readingDayPaper];
+    ? readingPaperCopy.nightHints[readingNightPaper]
+    : readingPaperCopy.dayHints[readingDayPaper];
   const activeLeadingOption =
     READING_LEADING_OPTIONS.find((item) => item.key === readingLeading) ??
     READING_LEADING_OPTIONS[1]!;
+  const getPagePaperLabel = (item: (typeof V6_PAPERS)[number]) =>
+    isDark ? appearanceCopy[item.darkLabel] : prologue[item.label];
   const activePagePaper = V6_PAPERS.find((item) => item.key === paper);
-  const activePageLabel = activePagePaper ? prologue[activePagePaper.label] : "";
+  const activePageLabel = activePagePaper ? getPagePaperLabel(activePagePaper) : "";
   const triggerAriaLabel = showReadingPaper
-    ? READING_PAPER_COPY.triggerAria
+    ? readingPaperCopy.triggerAria
     : catalog.chrome.topbar.themeToggleAria;
 
   return (
@@ -192,7 +201,7 @@ export function PaperSchemePopover({
         </svg>
         {showReadingPaper ? (
           <span className="font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium whitespace-nowrap">
-            {READING_PAPER_COPY.triggerLabel} · A
+            {readingPaperCopy.triggerLabel} · A
           </span>
         ) : null}
       </button>
@@ -204,19 +213,19 @@ export function PaperSchemePopover({
         data-anchored={supportsAnchor ? "true" : "false"}
         style={popoverStyle}
         aria-label={
-          showReadingPaper ? READING_PAPER_COPY.readerPopoverAria : prologue.paperSelectorTitle
+          showReadingPaper ? readingPaperCopy.readerPopoverAria : prologue.paperSelectorTitle
         }
         className={`ps-paper-popover max-w-[calc(100vw-24px)] ${
           showReadingPaper
-            ? "w-[min(312px,calc(100vw-24px))] border-t-2 border-t-[var(--accent-vermilion)]"
-            : "w-auto min-w-[164px]"
+            ? "w-[min(320px,calc(100vw-24px))] border-t-2 border-t-[var(--accent-vermilion)]"
+            : "w-[min(228px,calc(100vw-24px))]"
         }`}
       >
         {showReadingPaper ? (
-          <div className="space-y-3.5">
+          <div className="space-y-3">
             {/* Live Sample Preview Card */}
             <div
-              className="ps-swatch-color border border-[var(--border-hair)] px-3.5 py-2.5"
+              className="ps-swatch-color border border-[var(--border-hair)] px-3 py-2"
               style={{
                 backgroundColor: activeReadingOption.sheetHex,
                 color: activeReadingOption.inkHex,
@@ -226,7 +235,7 @@ export function PaperSchemePopover({
                 className="mb-1 flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium"
                 style={{ color: activeReadingOption.lineHex }}
               >
-                <span>{READING_PAPER_COPY.previewTitle}</span>
+                <span>{readingPaperCopy.previewTitle}</span>
                 <span>
                   {activeReadingLabel} · {activeFontSizePx}px
                 </span>
@@ -238,11 +247,11 @@ export function PaperSchemePopover({
                   lineHeight: activeLeadingOption.ratio,
                 }}
               >
-                {READING_PAPER_COPY.previewSample}
+                {readingPaperCopy.previewSample}
               </p>
             </div>
 
-            {/* Day / Night Direct Toggle */}
+            {/* Light / Dark Direct Toggle */}
             <div className="grid grid-cols-2 gap-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
               {(
                 [
@@ -269,31 +278,23 @@ export function PaperSchemePopover({
               })}
             </div>
 
-            {/* 5 Day / 5 Night Reading Papers */}
+            {/* 5 Light / 5 Dark Reading Papers */}
             <div className="border-t border-[var(--border-hair)] pt-2.5">
               <div className="mb-1.5 flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                <span className="tracking-[0.06em] text-[var(--ink-muted)]">
-                  {READING_PAPER_COPY.readingSectionTitle}
+                <span className="shrink-0 tracking-[0.04em] text-[var(--ink-muted)]">
+                  {readingPaperCopy.readingSectionTitle}
                 </span>
-                <span className="text-[var(--ink-secondary)]">{activeReadingHint}</span>
+                <span className="truncate text-[var(--ink-secondary)]">{activeReadingHint}</span>
               </div>
-              <div className="grid grid-cols-5 gap-1.5">
+              <div className="grid grid-cols-5 gap-1">
                 {readingOptions.map((opt) => {
                   const active = activeReadingKey === opt.key;
                   const label = isDark
-                    ? READING_PAPER_COPY.nightLabels[
-                        opt.key as keyof typeof READING_PAPER_COPY.nightLabels
-                      ]
-                    : READING_PAPER_COPY.dayLabels[
-                        opt.key as keyof typeof READING_PAPER_COPY.dayLabels
-                      ];
+                    ? readingPaperCopy.nightLabels[opt.key as ReadingNightPaperKey]
+                    : readingPaperCopy.dayLabels[opt.key as ReadingDayPaperKey];
                   const hint = isDark
-                    ? READING_PAPER_COPY.nightHints[
-                        opt.key as keyof typeof READING_PAPER_COPY.nightHints
-                      ]
-                    : READING_PAPER_COPY.dayHints[
-                        opt.key as keyof typeof READING_PAPER_COPY.dayHints
-                      ];
+                    ? readingPaperCopy.nightHints[opt.key as ReadingNightPaperKey]
+                    : readingPaperCopy.dayHints[opt.key as ReadingDayPaperKey];
                   return (
                     <button
                       key={opt.key}
@@ -303,15 +304,9 @@ export function PaperSchemePopover({
                       title={`${label} — ${hint}`}
                       onClick={() => {
                         if (isDark) {
-                          applyReadingNightPaperToDom(
-                            opt.key as keyof typeof READING_PAPER_COPY.nightLabels,
-                            true,
-                          );
+                          applyReadingNightPaperToDom(opt.key as ReadingNightPaperKey, true);
                         } else {
-                          applyReadingDayPaperToDom(
-                            opt.key as keyof typeof READING_PAPER_COPY.dayLabels,
-                            true,
-                          );
+                          applyReadingDayPaperToDom(opt.key as ReadingDayPaperKey, true);
                         }
                       }}
                       className="group flex min-h-[44px] cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-0.5 text-center"
@@ -359,7 +354,7 @@ export function PaperSchemePopover({
             <div className="grid grid-cols-2 gap-3 border-t border-[var(--border-hair)] pt-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[var(--ink-muted)]">
-                  <span>{READING_PAPER_COPY.fontSectionTitle}</span>
+                  <span>{readingPaperCopy.fontSectionTitle}</span>
                   <span className="font-[family-name:var(--font-mono)] tabular-nums">
                     {activeFontSizePx}px
                   </span>
@@ -388,7 +383,7 @@ export function PaperSchemePopover({
 
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[var(--ink-muted)]">
-                  <span>{READING_PAPER_COPY.leadingSectionTitle}</span>
+                  <span>{readingPaperCopy.leadingSectionTitle}</span>
                   <span className="font-[family-name:var(--font-mono)] tabular-nums">
                     {activeLeadingOption.ratio}
                   </span>
@@ -408,7 +403,7 @@ export function PaperSchemePopover({
                             : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                         }`}
                       >
-                        {READING_PAPER_COPY.leadingLabels[opt.key]}
+                        {readingPaperCopy.leadingLabels[opt.key]}
                       </button>
                     );
                   })}
@@ -416,11 +411,11 @@ export function PaperSchemePopover({
               </div>
             </div>
 
-            {/* Independent Global Page Ground Section (clearly separated from Reading Paper) */}
+            {/* Independent Global Page Ground Section (clearly labeled in both light & dark modes) */}
             <div className="border-t border-[var(--border-hair)] pt-2.5">
-              <div className="mb-2 flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                <span className="tracking-[0.06em] text-[var(--ink-muted)]">
-                  {READING_PAPER_COPY.pageSectionTitle}
+              <div className="mb-1.5 flex items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                <span className="tracking-[0.04em] text-[var(--ink-muted)]">
+                  {readingPaperCopy.pageSectionTitle}
                 </span>
                 <span className="text-[var(--ink-secondary)]">{activePageLabel}</span>
               </div>
@@ -428,25 +423,42 @@ export function PaperSchemePopover({
                 {V6_PAPERS.map((p) => {
                   const active = paper === p.key;
                   const groundHex = isDark ? p.nightHex : p.dayHex;
+                  const label = getPagePaperLabel(p);
                   return (
                     <button
                       key={p.key}
                       type="button"
                       aria-pressed={active}
-                      aria-label={prologue[p.label]}
-                      title={prologue[p.label]}
+                      aria-label={label}
+                      title={label}
                       onClick={() => applyPaperToDom(p.key, true)}
-                      className="flex h-[36px] w-full cursor-pointer items-center justify-center border-0 bg-transparent p-0 [@media(pointer:coarse)]:h-[44px]"
+                      className="group flex min-h-[44px] w-full cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-0.5 text-center"
                     >
                       <span
                         aria-hidden="true"
                         style={{ backgroundColor: groundHex }}
-                        className={`ps-swatch-color block h-[24px] w-[24px] border transition-colors duration-[140ms] ${
+                        className={`ps-swatch-color relative block h-[22px] w-[32px] border transition-colors duration-[140ms] ${
                           active
                             ? "border-[var(--zone-accent)] ring-1 ring-[var(--zone-accent)] ring-offset-1 ring-offset-[var(--bg-sheet)]"
-                            : "border-[var(--border-control)] hover:border-[var(--ink-primary)]"
+                            : "border-[var(--border-control)] group-hover:border-[var(--ink-primary)]"
                         }`}
-                      />
+                      >
+                        {active ? (
+                          <span
+                            className="absolute right-[2px] bottom-[2px] h-[4px] w-[4px]"
+                            style={{ backgroundColor: "var(--zone-accent)" }}
+                          />
+                        ) : null}
+                      </span>
+                      <span
+                        className={`font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium ${
+                          active
+                            ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.2em]"
+                            : "text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        {label}
+                      </span>
                     </button>
                   );
                 })}
@@ -455,34 +467,52 @@ export function PaperSchemePopover({
           </div>
         ) : (
           <>
-            <div className="mb-2.5 flex items-baseline justify-between gap-2 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-              <span className="tracking-[0.08em] text-[var(--ink-muted)]">
+            <div className="mb-2 flex items-baseline justify-between gap-2 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+              <span className="tracking-[0.06em] text-[var(--ink-muted)]">
                 {prologue.paperSelectorTitle}
               </span>
+              <span className="text-[var(--ink-secondary)]">{activePageLabel}</span>
             </div>
             <div className="grid grid-cols-4 gap-1.5">
               {V6_PAPERS.map((p) => {
                 const active = paper === p.key;
                 const groundHex = isDark ? p.nightHex : p.dayHex;
+                const label = getPagePaperLabel(p);
                 return (
                   <button
                     key={p.key}
                     type="button"
                     aria-pressed={active}
-                    aria-label={prologue[p.label]}
-                    title={prologue[p.label]}
+                    aria-label={label}
+                    title={label}
                     onClick={() => applyPaperToDom(p.key, true)}
-                    className="flex h-[36px] w-[30px] cursor-pointer items-center justify-center border-0 bg-transparent p-0 [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:w-[44px]"
+                    className="group flex min-h-[44px] w-full cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-0.5 text-center"
                   >
                     <span
                       aria-hidden="true"
                       style={{ backgroundColor: groundHex }}
-                      className={`ps-swatch-color block h-[26px] w-[26px] border transition-colors duration-[140ms] ${
+                      className={`ps-swatch-color relative block h-[24px] w-[30px] border transition-colors duration-[140ms] ${
                         active
                           ? "border-[var(--zone-accent)] ring-1 ring-[var(--zone-accent)] ring-offset-1 ring-offset-[var(--bg-sheet)]"
-                          : "border-[var(--border-control)] hover:border-[var(--ink-primary)]"
+                          : "border-[var(--border-control)] group-hover:border-[var(--ink-primary)]"
                       }`}
-                    />
+                    >
+                      {active ? (
+                        <span
+                          className="absolute right-[2px] bottom-[2px] h-[4px] w-[4px]"
+                          style={{ backgroundColor: "var(--zone-accent)" }}
+                        />
+                      ) : null}
+                    </span>
+                    <span
+                      className={`font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium ${
+                        active
+                          ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.2em]"
+                          : "text-[var(--ink-secondary)]"
+                      }`}
+                    >
+                      {label}
+                    </span>
                   </button>
                 );
               })}

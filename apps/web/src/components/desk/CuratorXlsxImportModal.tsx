@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useId, useRef, useState, type ChangeEvent } from "react";
 import {
@@ -20,7 +20,9 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P4Copy = (typeof EXTENDED_COPY_SOURCES)["p4"];
 import { computeWordDiff } from "@/lib/ui/text-diff";
 
 export interface CuratorXlsxImportModalProps {
@@ -53,8 +55,7 @@ function triggerBase64XlsxDownload(fileName: string, base64: string): void {
   URL.revokeObjectURL(url);
 }
 
-function renderStatusBadge(status: WorkbookDiffPreviewRow["status"]) {
-  const copy = P4_UI_COPY.curator;
+function renderStatusBadge(status: WorkbookDiffPreviewRow["status"], copy: P4Copy["curator"]) {
   switch (status) {
     case "create":
       return <Stamp variant="ink">{copy.xlsxStatusCreate}</Stamp>;
@@ -95,6 +96,7 @@ export function CuratorXlsxImportModal({
   onImported,
 }: Readonly<CuratorXlsxImportModalProps>) {
   const catalog = useSiteCopy();
+  const p4Copy = useExtraCopy("p4");
 
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -105,7 +107,7 @@ export function CuratorXlsxImportModal({
   const [preview, setPreview] = useState<WorkbookImportPreviewResult | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const copy = P4_UI_COPY.curator;
+  const copy = p4Copy.curator;
 
   const handleExport = async () => {
     if (blindConflictLocked || exporting) return;
@@ -345,7 +347,7 @@ export function CuratorXlsxImportModal({
                           <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
                             #{row.rowIndex}
                           </span>
-                          {renderStatusBadge(row.status)}
+                          {renderStatusBadge(row.status, copy)}
                           <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
                             {row.workTitle}
                           </span>

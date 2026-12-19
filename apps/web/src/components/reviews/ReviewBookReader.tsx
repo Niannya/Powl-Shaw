@@ -1,6 +1,5 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
 import { deleteReviewAction } from "@/app/(editorial)/reviews/[eventSlug]/actions";
 
 /**
@@ -35,7 +34,8 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { ReviewCrossMatrix } from "@/components/reviews/ReviewCrossMatrix";
-import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
@@ -125,7 +125,8 @@ export function ReviewBookReader({
   siteCopy = SITE_COPY,
 }: Readonly<ReviewBookReaderProps>) {
   const revCopy = siteCopy.pages.reviews;
-  const p4 = P4_UI_COPY.reviews;
+  const p4 = useExtraCopy("p4").reviews;
+  const renewal = useExtraCopy("reviewsRenewal");
 
   const [localMatrixOpen, setLocalMatrixOpen] = useState(false);
   const matrixOpen = controlledMatrixOpen ?? localMatrixOpen;
@@ -531,13 +532,13 @@ export function ReviewBookReader({
                         <span className="truncate font-[family-name:var(--font-display-serif)] text-[0.92rem]">
                           {group.work.withdrawn && (
                             <span className="mr-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                              {P4_UI_COPY.reviews.withdrawnLabel}
+                              {p4.withdrawnLabel}
                             </span>
                           )}
                           {group.work.title}
                         </span>
                       </span>
-                      <span className="shrink-0 border border-[var(--border-hair)] bg-[var(--bg-page)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <span className="shrink-0 border border-[var(--border-hair)] bg-[var(--bg-page)] px-1.5 py-0.5 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {isReviewedByMe ? "✓ " : ""}
                         {group.work.reviewCount}
                       </span>
@@ -650,7 +651,7 @@ export function ReviewBookReader({
                         className="text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)] hover:underline"
                       >
                         《{activeGroup.work.title}》
-                        {activeGroup.work.withdrawn && P4_UI_COPY.reviews.withdrawnLabel}
+                        {activeGroup.work.withdrawn && p4.withdrawnLabel}
                       </Link>
                     </h2>
                   </div>
@@ -932,9 +933,7 @@ export function ReviewBookReader({
                                     ? "m-0 flex list-none flex-col gap-2.5 p-0"
                                     : depth === 1
                                       ? "m-0 mt-2 ml-3 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3 sm:ml-4"
-                                      : depth === 2
-                                        ? "m-0 mt-2 ml-0 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3 sm:ml-3"
-                                        : "m-0 mt-2 ml-0 flex list-none flex-col gap-2 border-l border-[var(--border-hair)] pl-3";
+                                      : "m-0 mt-2 ml-0 flex list-none flex-col gap-2 border-l-0 pl-0";
                                 return (
                                   <ol role="list" className={listClass}>
                                     {nodes.map(({ item: ps, children }) => (
@@ -957,7 +956,7 @@ export function ReviewBookReader({
                                               })}
                                             </span>
                                           ) : null}
-                                          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                                          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                                             {ps.createdDateLabel}
                                           </span>
                                           {canPostscriptReview ? (

@@ -16,8 +16,8 @@ import {
 } from "@/components/reviews/ReviewComposerPanel";
 import { ReviewSilkCanvas } from "@/components/reviews/ReviewSilkCanvas";
 import { ReviewIcon } from "./ReviewIcons";
-import { EVENT_COPY } from "@/config/event-copy";
-import { REVIEW_RENEWAL_COPY as renewal, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { ReviewDraftCitation } from "@/lib/ui/review-draft-idb";
 
 export interface ReviewWorkspaceClientProps {
@@ -50,6 +50,9 @@ export function ReviewWorkspaceClient({
 }: Readonly<ReviewWorkspaceClientProps>) {
   const router = useRouter();
   const revCopy = siteCopy.pages.reviews;
+  const p4Reviews = useExtraCopy("p4").reviews;
+  const renewal = useExtraCopy("reviewsRenewal");
+  const eventCopy = useExtraCopy("eventsExtra");
   const isDesktop = useSyncExternalStore(subscribeDesktop, getDesktopSnapshot, () => true);
 
   const [extraGroups, setExtraGroups] = useState<readonly ReviewWorkGroupDto[]>([]);
@@ -209,13 +212,13 @@ export function ReviewWorkspaceClient({
       <div className="flex min-h-[68vh] flex-col gap-6" data-review-deeplink="unresolved">
         <div className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-10">
           <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] leading-relaxed text-[var(--ink-secondary)]">
-            {P4_UI_COPY.reviews.targetUnavailableNotice}
+            {p4Reviews.targetUnavailableNotice}
           </p>
           <Link
             href={`/reviews/${encodeURIComponent(view.event.slug)}?track=${encodeURIComponent(view.activeTrackSlug)}`}
             className="mt-4 inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)]"
           >
-            {P4_UI_COPY.reviews.backToTrackLink}
+            {p4Reviews.backToTrackLink}
           </Link>
         </div>
       </div>
@@ -295,7 +298,7 @@ export function ReviewWorkspaceClient({
             </ArictiaButton>
           ) : view.viewerState !== null && !canMemberWrite ? (
             <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-              {EVENT_COPY.reviewPausedBadge}
+              {eventCopy.reviewPausedBadge}
             </span>
           ) : null}
         </div>

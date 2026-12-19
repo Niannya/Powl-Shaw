@@ -21,11 +21,11 @@ export interface FleuronProps {
 }
 
 export const FLEURON_VARIANT_LABELS: Record<FleuronVariant, string> = {
-  "cjk-rings": "东亚古典三连零（〇〇〇）",
-  feather: "破晓白鸟孤羽",
-  twig: "东亚折枝新芽",
-  "eclipse-phases": "日蚀三阶微相",
-  "arch-portal": "微雕石拱门印",
+  "cjk-rings": "三连零分隔符",
+  feather: "羽毛分隔符",
+  twig: "折枝分隔符",
+  "eclipse-phases": "日蚀分隔符",
+  "arch-portal": "拱门分隔符",
 };
 
 const ACTIVE_TO_VARIANT: Readonly<Record<ActiveFleuronStyle, FleuronVariant>> = {

@@ -1,14 +1,17 @@
 import type { Metadata } from "next";
 import "@/styles/print-a5.css";
 import { BinderyPrintClient } from "@/components/bindery/BinderyPrintClient";
-import { P3_UI_COPY } from "@/config/site-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: P3_UI_COPY.search.binderyPrintTitle,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const p3 = await getResolvedExtraCopyCached("p3");
+  return {
+    title: p3.search.binderyPrintTitle,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function BinderyPrintPage({
   searchParams,

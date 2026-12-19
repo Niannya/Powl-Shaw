@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
@@ -20,13 +20,9 @@ import {
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
-import {
-  DESK_RENEWAL_COPY,
-  ACCOUNT_PROFILE_COPY,
-  formatSiteCopy,
-  P2_UI_COPY,
-  P4_UI_COPY,
-} from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P2Copy = (typeof EXTENDED_COPY_SOURCES)["p2"];
 
 export interface DeskManagementCapabilities {
   readonly canManageReading: boolean;
@@ -46,35 +42,39 @@ const CARD_CLASS =
 const CARD_HEADER_CLASS =
   "mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2.5";
 
-function visibilityLabel(visibility: WorkVisibility): string {
+function visibilityLabel(visibility: WorkVisibility, p2Copy: P2Copy): string {
   switch (visibility) {
     case "draft":
-      return P2_UI_COPY.desk.visibilityDraft;
+      return p2Copy.desk.visibilityDraft;
     case "pending_review":
-      return P2_UI_COPY.desk.visibilityPendingReview;
+      return p2Copy.desk.visibilityPendingReview;
     case "submitted_sealed":
-      return P2_UI_COPY.desk.visibilitySealed;
+      return p2Copy.desk.visibilitySealed;
     case "published":
-      return P2_UI_COPY.desk.visibilityPublished;
+      return p2Copy.desk.visibilityPublished;
     case "members_only":
-      return P2_UI_COPY.desk.visibilityMembersOnly;
+      return p2Copy.desk.visibilityMembersOnly;
   }
 }
 
-function claimStatusLabel(status: "pending" | "approved" | "rejected"): string {
+function claimStatusLabel(status: "pending" | "approved" | "rejected", p2Copy: P2Copy): string {
   switch (status) {
     case "approved":
-      return P2_UI_COPY.desk.claimStatusApproved;
+      return p2Copy.desk.claimStatusApproved;
     case "rejected":
-      return P2_UI_COPY.desk.claimStatusRejected;
+      return p2Copy.desk.claimStatusRejected;
     case "pending":
-      return P2_UI_COPY.desk.claimStatusPending;
+      return p2Copy.desk.claimStatusPending;
   }
 }
 
-function formatRetryAfter(catalog: SiteCopyCatalog, seconds: number | null | undefined): string {
+function formatRetryAfter(
+  catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
+  seconds: number | null | undefined,
+): string {
   if (typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0) {
-    return formatSiteCopy(P2_UI_COPY.auth.errorRetryAfterTemplate, {
+    return formatSiteCopy(p2Copy.auth.errorRetryAfterTemplate, {
       seconds: Math.ceil(seconds),
     });
   }
@@ -83,6 +83,7 @@ function formatRetryAfter(catalog: SiteCopyCatalog, seconds: number | null | und
 
 function mapWithdrawError(
   catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
   code: string | undefined,
   retryAfterSeconds: number | null | undefined,
 ): string {
@@ -90,9 +91,9 @@ function mapWithdrawError(
     case "unauthorized":
       return catalog.errors.unauthorized;
     case "rate_limited":
-      return formatRetryAfter(catalog, retryAfterSeconds);
+      return formatRetryAfter(catalog, p2Copy, retryAfterSeconds);
     case "withdraw_blocked":
-      return P2_UI_COPY.desk.withdrawConfirmDesc;
+      return p2Copy.desk.withdrawConfirmDesc;
     default:
       return catalog.errors.unexpectedErrorDescription;
   }
@@ -100,6 +101,7 @@ function mapWithdrawError(
 
 function mapChangePasswordError(
   catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
   code: string | undefined,
   retryAfterHeader: string | null,
 ): string {
@@ -107,14 +109,14 @@ function mapChangePasswordError(
     case "unauthorized":
       return catalog.errors.unauthorized;
     case "invalid_credentials":
-      return P2_UI_COPY.auth.errorInvalidCredentials;
+      return p2Copy.auth.errorInvalidCredentials;
     case "invalid_input":
     case "invalid_json":
     case "password_unchanged":
-      return P2_UI_COPY.auth.errorInvalidInput;
+      return p2Copy.auth.errorInvalidInput;
     case "rate_limited": {
       const parsed = retryAfterHeader ? Number(retryAfterHeader) : NaN;
-      return formatRetryAfter(catalog, Number.isFinite(parsed) ? parsed : null);
+      return formatRetryAfter(catalog, p2Copy, Number.isFinite(parsed) ? parsed : null);
     }
     default:
       return catalog.errors.unexpectedErrorDescription;
@@ -123,6 +125,10 @@ function mapChangePasswordError(
 
 export function DeskOverviewClient({ initialData, management }: Readonly<DeskOverviewClientProps>) {
   const catalog = useSiteCopy();
+  const deskRenewal = useExtraCopy("deskRenewal");
+  const accountProfileCopy = useExtraCopy("accountProfile");
+  const p2Copy = useExtraCopy("p2");
+  const p4Copy = useExtraCopy("p4");
 
   const { actor, authors, claims } = initialData;
 
@@ -141,7 +147,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
     setPasswordError(null);
 
     if (currentPassword.length === 0 || newPassword.length < 8) {
-      setPasswordError(P2_UI_COPY.auth.errorInvalidInput);
+      setPasswordError(p2Copy.auth.errorInvalidInput);
       return;
     }
 
@@ -159,16 +165,16 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
 
       if (!res.ok || !payload.ok) {
         setPasswordError(
-          mapChangePasswordError(catalog, payload.error, res.headers.get("retry-after")),
+          mapChangePasswordError(catalog, p2Copy, payload.error, res.headers.get("retry-after")),
         );
         return;
       }
 
       setCurrentPassword("");
       setNewPassword("");
-      setPasswordSuccess(P2_UI_COPY.desk.changePasswordSuccess);
+      setPasswordSuccess(p2Copy.desk.changePasswordSuccess);
     } catch {
-      setPasswordError(P2_UI_COPY.auth.errorNetwork);
+      setPasswordError(p2Copy.auth.errorNetwork);
     } finally {
       setPasswordBusy(false);
     }
@@ -185,10 +191,10 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
         <section className={CARD_CLASS}>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-[family-name:var(--font-display-serif)] text-xl">
-              {P2_UI_COPY.desk.worksHeading}
+              {p2Copy.desk.worksHeading}
             </h2>
             <div className="flex flex-wrap gap-5">
-              <ArictiaButton href="/desk/works">{DESK_RENEWAL_COPY.myWorks}</ArictiaButton>
+              <ArictiaButton href="/desk/works">{deskRenewal.myWorks}</ArictiaButton>
               <ArictiaButton href="/desk/editor" leadingGlyph="+">
                 {catalog.desk.navNewWork}
               </ArictiaButton>
@@ -202,18 +208,18 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 id="desk-bookshelf-heading"
                 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
               >
-                {P2_UI_COPY.desk.bookshelf.title}
+                {p2Copy.desk.bookshelf.title}
               </h2>
               <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                {P2_UI_COPY.desk.bookshelf.entryHint}
+                {p2Copy.desk.bookshelf.entryHint}
               </p>
             </div>
             <ArictiaButton href="/desk/bookshelf" leadingGlyph="❖">
-              {P2_UI_COPY.desk.bookshelf.entryAction}
+              {p2Copy.desk.bookshelf.entryAction}
             </ArictiaButton>
           </div>
           <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.92rem] leading-[1.75] text-[var(--ink-secondary)]">
-            {P2_UI_COPY.desk.bookshelf.intro}
+            {p2Copy.desk.bookshelf.intro}
           </p>
         </section>
 
@@ -226,10 +232,10 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                   id="desk-management-heading"
                   className="m-0 font-[family-name:var(--font-display-serif)] text-[1.12rem] font-normal text-[var(--ink-primary)]"
                 >
-                  {P2_UI_COPY.desk.management.heading}
+                  {p2Copy.desk.management.heading}
                 </h2>
                 <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {P2_UI_COPY.desk.management.hint}
+                  {p2Copy.desk.management.hint}
                 </p>
               </div>
             </div>
@@ -242,14 +248,14 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                   >
                     <span className="min-w-0">
                       <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
-                        {P2_UI_COPY.desk.management.readingTitle}
+                        {p2Copy.desk.management.readingTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                        {P2_UI_COPY.desk.management.readingHint}
+                        {p2Copy.desk.management.readingHint}
                       </span>
                     </span>
                     <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {P2_UI_COPY.desk.management.action}
+                      {p2Copy.desk.management.action}
                       <Icon name="arrow-up-right" size={13} />
                     </span>
                   </Link>
@@ -263,14 +269,14 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                   >
                     <span className="min-w-0">
                       <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
-                        {P2_UI_COPY.desk.management.eventTitle}
+                        {p2Copy.desk.management.eventTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                        {P2_UI_COPY.desk.management.eventHint}
+                        {p2Copy.desk.management.eventHint}
                       </span>
                     </span>
                     <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {P2_UI_COPY.desk.management.action}
+                      {p2Copy.desk.management.action}
                       <Icon name="arrow-up-right" size={13} />
                     </span>
                   </Link>
@@ -284,14 +290,14 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                   >
                     <span className="min-w-0">
                       <span className="ps-work-row-title font-[family-name:var(--font-ui)] text-[0.92rem] font-medium text-[var(--ink-primary)]">
-                        {P2_UI_COPY.desk.management.founderTitle}
+                        {p2Copy.desk.management.founderTitle}
                       </span>
                       <span className="mt-0.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                        {P2_UI_COPY.desk.management.founderHint}
+                        {p2Copy.desk.management.founderHint}
                       </span>
                     </span>
                     <span className="inline-flex shrink-0 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                      {P2_UI_COPY.desk.management.action}
+                      {p2Copy.desk.management.action}
                       <Icon name="arrow-up-right" size={13} />
                     </span>
                   </Link>
@@ -319,7 +325,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 href="/authors/me/profile"
                 className="inline-flex min-h-[36px] ps-tap-44 items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
               >
-                {ACCOUNT_PROFILE_COPY.editAction}
+                {accountProfileCopy.editAction}
               </Link>
               <Link
                 href="/authors/me"
@@ -332,7 +338,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 className="inline-flex min-h-[36px] ps-tap-44 no-underline items-center gap-1.5 border border-[var(--border-hair)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
               >
                 <Icon name="inbox" size={13} />
-                {P4_UI_COPY.askbox.manageAction}
+                {p4Copy.askbox.manageAction}
               </Link>
             </div>
           </div>
@@ -350,7 +356,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               href="/authors/me/profile"
               className="ml-1 text-[var(--ink-primary)] underline underline-offset-[0.18em]"
             >
-              {ACCOUNT_PROFILE_COPY.editAction}
+              {accountProfileCopy.editAction}
             </Link>
             完成。
           </p>
@@ -415,7 +421,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
               href="/desk/claims"
               className="inline-flex min-h-[36px] ps-tap-44 items-center border border-[var(--border-control)] bg-[var(--bg-panel)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--ink-primary)]"
             >
-              {P2_UI_COPY.desk.claimsNavLink}
+              {p2Copy.desk.claimsNavLink}
             </Link>
           </div>
 
@@ -441,7 +447,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                     </div>
                     <div className="flex items-center gap-2.5">
                       <Stamp variant={claim.status === "rejected" ? "vermilion-ink" : "ink"}>
-                        {claimStatusLabel(claim.status)}
+                        {claimStatusLabel(claim.status, p2Copy)}
                       </Stamp>
                       <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {claim.createdAt.slice(0, 10)}
@@ -479,7 +485,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             {passwordError ? <StatusNotice variant="error">{passwordError}</StatusNotice> : null}
 
             <HairlineInput
-              label={P2_UI_COPY.desk.currentPasswordLabel}
+              label={p2Copy.desk.currentPasswordLabel}
               type={showPasswords ? "text" : "password"}
               autoComplete="current-password"
               required
@@ -488,7 +494,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             />
             <HairlineInput
               label={catalog.pages.auth.newPasswordLabel}
-              hint={P2_UI_COPY.auth.passwordHint}
+              hint={p2Copy.auth.passwordHint}
               type={showPasswords ? "text" : "password"}
               autoComplete="new-password"
               minLength={8}
@@ -499,7 +505,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
             />
             <div className="flex flex-wrap items-center gap-3 border-t border-[var(--border-hair)] pt-3">
               <PaperButton type="submit" variant="primary" busy={passwordBusy}>
-                {P2_UI_COPY.desk.changePasswordSubmit}
+                {p2Copy.desk.changePasswordSubmit}
               </PaperButton>
               <button
                 type="button"
@@ -507,9 +513,7 @@ export function DeskOverviewClient({ initialData, management }: Readonly<DeskOve
                 className="inline-flex min-h-[40px] ps-tap-44 cursor-pointer items-center gap-1.5 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
               >
                 <Icon name={showPasswords ? "eye-off" : "eye"} size={14} />
-                {showPasswords
-                  ? P2_UI_COPY.auth.hidePasswordAria
-                  : P2_UI_COPY.auth.showPasswordAria}
+                {showPasswords ? p2Copy.auth.hidePasswordAria : p2Copy.auth.showPasswordAria}
               </button>
             </div>
           </form>
@@ -527,6 +531,8 @@ export function DeskWorksClient({
   initialWorks: readonly DeskWorkSummary[];
 }) {
   const catalog = useSiteCopy();
+  const deskRenewal = useExtraCopy("deskRenewal");
+  const p2Copy = useExtraCopy("p2");
   const router = useRouter();
   const works = initialWorks;
   const [filter, setFilter] = useState<VisibilityFilter>("all");
@@ -538,11 +544,11 @@ export function DeskWorksClient({
 
   const filterOptions: readonly { readonly key: VisibilityFilter; readonly label: string }[] = [
     { key: "all", label: "全部" },
-    { key: "draft", label: P2_UI_COPY.desk.visibilityDraft },
-    { key: "pending_review", label: P2_UI_COPY.desk.visibilityPendingReview },
-    { key: "submitted_sealed", label: P2_UI_COPY.desk.visibilitySealed },
-    { key: "published", label: P2_UI_COPY.desk.visibilityPublished },
-    { key: "members_only", label: P2_UI_COPY.desk.visibilityMembersOnly },
+    { key: "draft", label: p2Copy.desk.visibilityDraft },
+    { key: "pending_review", label: p2Copy.desk.visibilityPendingReview },
+    { key: "submitted_sealed", label: p2Copy.desk.visibilitySealed },
+    { key: "published", label: p2Copy.desk.visibilityPublished },
+    { key: "members_only", label: p2Copy.desk.visibilityMembersOnly },
   ];
 
   async function handleWithdraw(workId: string): Promise<void> {
@@ -561,14 +567,16 @@ export function DeskWorksClient({
       };
 
       if (!res.ok || !payload.ok) {
-        setWithdrawError(mapWithdrawError(catalog, payload.error, payload.retryAfterSeconds));
+        setWithdrawError(
+          mapWithdrawError(catalog, p2Copy, payload.error, payload.retryAfterSeconds),
+        );
         return;
       }
 
-      setWithdrawNotice(P2_UI_COPY.desk.withdrawSuccessNotice);
+      setWithdrawNotice(p2Copy.desk.withdrawSuccessNotice);
       router.refresh();
     } catch {
-      setWithdrawError(P2_UI_COPY.auth.errorNetwork);
+      setWithdrawError(p2Copy.auth.errorNetwork);
     }
   }
 
@@ -577,7 +585,7 @@ export function DeskWorksClient({
       activeSection="works"
       role={actor.role}
       username={actor.username}
-      title={DESK_RENEWAL_COPY.myWorks}
+      title={deskRenewal.myWorks}
     >
       <section aria-labelledby="desk-works-heading" className={CARD_CLASS}>
         <div className={CARD_HEADER_CLASS}>
@@ -617,14 +625,14 @@ export function DeskWorksClient({
           <EmptyState
             message={catalog.empty.worksEmpty}
             action={
-              <ArictiaButton href="/desk/editor">{P2_UI_COPY.desk.worksEmptyAction}</ArictiaButton>
+              <ArictiaButton href="/desk/editor">{p2Copy.desk.worksEmptyAction}</ArictiaButton>
             }
           />
         ) : (
           <>
             <div
               role="tablist"
-              aria-label={P2_UI_COPY.desk.worksHeading}
+              aria-label={p2Copy.desk.worksHeading}
               className="mb-3 flex flex-wrap gap-1.5"
             >
               {filterOptions.map((option) => {
@@ -674,7 +682,7 @@ export function DeskWorksClient({
                         <div className="min-w-0 flex-1">
                           <div className="flex flex-wrap items-baseline gap-2.5">
                             <span className="font-[family-name:var(--font-display-serif)] text-[1.02rem] leading-[1.45] text-[var(--ink-primary)]">
-                              {work.title || P2_UI_COPY.studio.newWorkTitle}
+                              {work.title || p2Copy.studio.newWorkTitle}
                             </span>
                             {work.motifTag ? (
                               <span className="font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)]">
@@ -684,7 +692,7 @@ export function DeskWorksClient({
                           </div>
                           <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                             <span className="border border-[var(--border-control)] bg-[var(--bg-sheet)] px-1.5 py-0.5 leading-none">
-                              {visibilityLabel(work.visibility)}
+                              {visibilityLabel(work.visibility, p2Copy)}
                             </span>
                             <span>{authorDisplay}</span>
                             <span className="font-[family-name:var(--font-mono)] tabular-nums text-[var(--ink-muted)]">
@@ -710,7 +718,7 @@ export function DeskWorksClient({
                               href={`/desk/editor/${encodeURIComponent(work.id)}?byline=1#studio-byline`}
                               className="inline-flex min-h-[38px] ps-tap-44 items-center px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
                             >
-                              {P2_UI_COPY.desk.claimsBylinedEditAction}
+                              {p2Copy.desk.claimsBylinedEditAction}
                             </Link>
                           ) : null}
                           {work.isOwner ? (
@@ -719,7 +727,7 @@ export function DeskWorksClient({
                               data-tone="core"
                               className="ps-action-btn ps-action-btn--compact min-h-[38px] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium no-underline"
                             >
-                              {P2_UI_COPY.desk.actionEdit}
+                              {p2Copy.desk.actionEdit}
                             </Link>
                           ) : null}
                           {isReadable ? (
@@ -732,9 +740,9 @@ export function DeskWorksClient({
                           ) : null}
                           {work.canSelfWithdraw ? (
                             <DangerConfirmAction
-                              label={P2_UI_COPY.desk.actionWithdraw}
-                              confirmTitle={P2_UI_COPY.desk.withdrawConfirmTitle}
-                              confirmDescription={P2_UI_COPY.desk.withdrawConfirmDesc}
+                              label={p2Copy.desk.actionWithdraw}
+                              confirmTitle={p2Copy.desk.withdrawConfirmTitle}
+                              confirmDescription={p2Copy.desk.withdrawConfirmDesc}
                               onConfirm={() => handleWithdraw(work.id)}
                             />
                           ) : null}

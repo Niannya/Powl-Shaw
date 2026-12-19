@@ -1,5 +1,7 @@
+"use client";
+
 import { ProseFigure } from "@/components/primitives";
-import { P2_UI_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 export interface LongGalleryViewerProps {
   workSlug: string;
@@ -14,10 +16,11 @@ export interface LongGalleryViewerProps {
  * Renders images through `<ProseFigure />` so V6 smart dark-mode softening applies automatically.
  */
 export function LongGalleryViewer({ workSlug, images }: Readonly<LongGalleryViewerProps>) {
+  const p2Work = useExtraCopy("p2").work;
   if (images.length === 0) {
     return (
       <p className="my-6 border border-dashed border-[var(--border-control)] p-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-        {P2_UI_COPY.work.galleryEmptyNotice}
+        {p2Work.galleryEmptyNotice}
       </p>
     );
   }

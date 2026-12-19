@@ -1,16 +1,19 @@
 import Link from "next/link";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type { PastCommentNode, PastPostDetail } from "@/server/queries/time-machine";
 
-function CommentThreadItem({ comment }: Readonly<{ comment: PastCommentNode }>) {
+function CommentThreadItem({
+  comment,
+  replyPrefix,
+}: Readonly<{ comment: PastCommentNode; replyPrefix: string }>) {
   return (
     <li id={`comment-${comment.id}`} className="wp-comment-item">
       <div className="wp-comment-meta">
         <span className="wp-comment-author">{comment.displayName}</span>
         {comment.replyToName ? (
           <span className="wp-comment-date">
-            {TIME_MACHINE_COPY.post.replyPrefix} @{comment.replyToName}
+            {replyPrefix} @{comment.replyToName}
           </span>
         ) : null}
         {comment.dateLabel ? <span className="wp-comment-date">{comment.dateLabel}</span> : null}
@@ -19,7 +22,7 @@ function CommentThreadItem({ comment }: Readonly<{ comment: PastCommentNode }>) 
       {comment.replies.length > 0 ? (
         <ol className="wp-comment-children">
           {comment.replies.map((reply) => (
-            <CommentThreadItem key={reply.id} comment={reply} />
+            <CommentThreadItem key={reply.id} comment={reply} replyPrefix={replyPrefix} />
           ))}
         </ol>
       ) : null}
@@ -27,9 +30,10 @@ function CommentThreadItem({ comment }: Readonly<{ comment: PastCommentNode }>) 
   );
 }
 
-export function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail }>) {
-  const copy = TIME_MACHINE_COPY.post;
-  const feedCopy = TIME_MACHINE_COPY.feed;
+export async function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail }>) {
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
+  const copy = tmCopy.post;
+  const feedCopy = tmCopy.feed;
 
   return (
     <div>
@@ -157,7 +161,11 @@ export function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail }>) {
         ) : (
           <ol className="wp-comment-list">
             {post.comments.map((comment) => (
-              <CommentThreadItem key={comment.id} comment={comment} />
+              <CommentThreadItem
+                key={comment.id}
+                comment={comment}
+                replyPrefix={copy.replyPrefix}
+              />
             ))}
           </ol>
         )}

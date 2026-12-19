@@ -69,7 +69,7 @@ export default function GlobalError({
     window.location.assign(prev ?? "/home");
   };
 
-  const bgPage = dark ? "#141311" : "#F9F8F5";
+  const bgPage = dark ? "#181511" : "#F9F8F5";
   const inkPrimary = dark ? "#EBE6DD" : "#1B1A18";
   const inkSecondary = dark ? "#BCB5A9" : "#53504A";
   const accentInk = dark ? "#F09F95" : "#9E2A22";

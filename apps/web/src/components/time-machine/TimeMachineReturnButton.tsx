@@ -8,7 +8,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useRouter } from "next/navigation";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { TimeMachineCrossGlyph } from "@/components/primitives/TimeMachineCrossGlyph";
 import { TimeMachineWarpOverlay } from "@/components/primitives/TimeMachineWarpOverlay";
 import { useClientPathname } from "@/lib/ui/client-pathname";
@@ -50,7 +50,7 @@ export function TimeMachineReturnButton() {
 
   const armed = armedOnPath === pathname;
   const warping = warpingFromPath === pathname;
-  const copy = TIME_MACHINE_COPY.returnAnchor;
+  const copy = useExtraCopy("timeMachine").returnAnchor;
 
   const clearFailsafe = useCallback(() => {
     if (failsafeRef.current !== null) {

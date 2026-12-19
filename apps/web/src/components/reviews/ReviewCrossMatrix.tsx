@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import type { ReviewMatrixRowDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
-import { formatSiteCopy, P4_UI_COPY, REVIEW_WORKSPACE_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { ReviewIcon, type ReviewIconName } from "./ReviewIcons";
 
 export interface ReviewCrossMatrixProps {
@@ -21,8 +22,6 @@ interface ReviewCell {
   readonly reviewRef: string;
   readonly passVote: PassVote | null;
 }
-
-const local = REVIEW_WORKSPACE_COPY.matrix;
 
 /**
  * 四态解析：未选票、弃权与空 passVote 一律归「已评」；
@@ -65,7 +64,8 @@ export function ReviewCrossMatrix({
   siteCopy = SITE_COPY,
 }: Readonly<ReviewCrossMatrixProps>) {
   const revCopy = siteCopy.pages.reviews;
-  const p4 = P4_UI_COPY.reviews;
+  const p4 = useExtraCopy("p4").reviews;
+  const local = useExtraCopy("reviewsWorkspace").matrix;
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
   const [activeRow, setActiveRow] = useState<string | null>(null);
   const [hoveredCell, setHoveredCell] = useState<string | null>(null);
@@ -160,7 +160,7 @@ export function ReviewCrossMatrix({
             <tr>
               <th
                 scope="col"
-                className="ps-matrix-corner min-w-[160px] border-b border-[var(--border-hair)] px-3 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
+                className="ps-matrix-corner min-w-[120px] border-b border-[var(--border-hair)] px-3 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] sm:min-w-[160px]"
               >
                 {local.cornerWork}
               </th>
@@ -236,11 +236,11 @@ export function ReviewCrossMatrix({
                       onFocus={() => setActiveRow(row.rowKey)}
                       className="inline-flex min-h-[36px] min-w-[36px] max-w-[200px] cursor-pointer items-baseline gap-1.5 truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--font-display-serif)] text-[0.9rem] font-normal text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                     >
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {String(indexLabel).padStart(2, "0")}
                       </span>
                       <span className="truncate">
-                        {row.entry.withdrawn && P4_UI_COPY.reviews.withdrawnLabel + " · "}
+                        {row.entry.withdrawn && p4.withdrawnLabel + " · "}
                         {title}
                       </span>
                     </button>

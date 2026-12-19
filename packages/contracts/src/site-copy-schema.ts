@@ -1397,7 +1397,7 @@ const copyOverrideKeySet: ReadonlySet<string> = new Set<string>(COPY_OVERRIDE_KE
 
 export const MAX_COPY_OVERRIDE_LENGTH = 500;
 export const DEFAULT_EPIGRAPH_COUNT = 12;
-export const DEFAULT_EPIGRAPH_MIN_CHARS = 12;
+export const DEFAULT_EPIGRAPH_MIN_CHARS = 10;
 export const DEFAULT_EPIGRAPH_MAX_CHARS = 44;
 
 export function isCopyOverrideKey(value: unknown): value is CopyOverrideKey {

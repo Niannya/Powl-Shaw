@@ -1,4 +1,3 @@
-import { collectionCopy as defaultCollectionCopy } from "@/config/collection-copy";
 import type { FolioCollectionItem } from "@/server/salon/collections";
 import Link from "next/link";
 import Form from "next/form";
@@ -100,7 +99,6 @@ export async function SalonFoliosBoard({
     wish: foliosCopy.sortWish,
     random: foliosCopy.sortRandom,
   };
-  void defaultCollectionCopy;
   const filtersVisible = view.hasAny;
   const filtered = salonFoliosIsFiltered(query);
   const collectionTotal = totalCollections ?? collections.length;

@@ -1,5 +1,5 @@
 "use client";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 
 import { createContext, useContext, type ReactNode } from "react";
@@ -8,7 +8,8 @@ import { Icon, type IconName } from "@/components/primitives/Icon";
 import { BreadcrumbBar, type BreadcrumbItem } from "@/components/editorial/BreadcrumbBar";
 
 import type { GrantKey } from "@powlshaw/contracts";
-import { DESK_RENEWAL_COPY as copy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type DeskRenewalCopy = (typeof EXTENDED_COPY_SOURCES)["deskRenewal"];
 const GrantsContext = createContext<readonly GrantKey[]>([]);
 export function DeskGrants({
   value,
@@ -53,7 +54,11 @@ interface NavEntry {
   readonly group: "personal" | "editorial" | "club";
 }
 
-function deskNavItems(desk: SiteCopyCatalog["desk"], accountLabel: string): readonly NavEntry[] {
+function deskNavItems(
+  desk: SiteCopyCatalog["desk"],
+  accountLabel: string,
+  copy: DeskRenewalCopy,
+): readonly NavEntry[] {
   return [
     {
       id: "overview",
@@ -149,18 +154,6 @@ function deskNavItems(desk: SiteCopyCatalog["desk"], accountLabel: string): read
   ];
 }
 
-const ROLE_LABEL: Record<"member" | "curator" | "admin", string> = {
-  member: "成员",
-  curator: "策划人",
-  admin: copy.admin,
-};
-
-/**
- * Unified Operate-Mode Management Shell (Hybrid A + B):
- * - Persistent desktop left sidebar (204px) so sibling management modules NEVER disappear
- * - Restrained breathing hairlines (`--border-hair`) + subtle surface differentiation (`--surface-admin-sidebar` vs `--bg-sheet`)
- * - Related management links come first on smaller screens.
- */
 export const managementTabs =
   "mb-5 flex flex-wrap gap-x-3 border-b border-[var(--border-hair)] [&>button]:px-1 [&>button]:whitespace-nowrap sm:[&>button]:px-2.5";
 
@@ -175,9 +168,18 @@ export function DeskAdminShell({
   children,
 }: Readonly<DeskAdminShellProps>) {
   const catalog = useSiteCopy();
+  const copy = useExtraCopy("deskRenewal");
+  const roleLabel: Record<"member" | "curator" | "admin", string> = {
+    member: "成员",
+    curator: "策划人",
+    admin: copy.admin,
+  };
   const grants = useContext(GrantsContext);
-  const visibleItems = deskNavItems(catalog.desk, catalog.chrome.topbar.accountMenuManage).filter(
-    ({ id, group }) => {
+  const visibleItems = deskNavItems(
+    catalog.desk,
+    catalog.chrome.topbar.accountMenuManage,
+    copy,
+  ).filter(({ id, group }) => {
       if (group === "personal" || role === "admin") return true;
       if (id === "admin") return grants.includes("members") || grants.includes("moderation");
       return grants.includes(
@@ -204,7 +206,7 @@ export function DeskAdminShell({
           username ? (
             <span className="inline-flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
               <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[var(--ink-primary)]">
-                {ROLE_LABEL[role]}
+                {roleLabel[role]}
               </span>
               <span>当前成员：{username}</span>
             </span>
@@ -212,52 +214,25 @@ export function DeskAdminShell({
         }
       />
 
-      {/* Stable two-group mobile navigation: fixed order matches the desktop sidebar and never swaps on tab switch. */}
+      {/* Mobile navigation: single horizontally scrollable tab strip on < 640px, compact two-group bar on 640px–1023px. */}
       <nav
         aria-label="后台导航"
-        className="mb-4 space-y-2 border-y border-[var(--border-hair)] bg-[var(--surface-admin-sidebar)] px-3 py-2.5 lg:hidden"
+        className="mb-4 border-y border-[var(--border-hair)] bg-[var(--surface-admin-sidebar)] px-3 py-1.5 sm:space-y-2 sm:py-2.5 lg:hidden"
       >
-        <div>
-          <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
-            个人工作台
-          </p>
-          <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-0.5 p-0">
-            {personalItems.map((item) => {
-              const active = item.id === activeSection;
-              return (
-                <li key={item.id}>
-                  <Link
-                    href={item.href}
-                    aria-current={active ? "page" : undefined}
-                    className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 border-b-2 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] ${
-                      active
-                        ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
-                        : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    <Icon name={item.icon} size={13} />
-                    <span>{item.label}</span>
-                  </Link>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-
-        {manageItems.length > 0 ? (
-          <div className="border-t border-[var(--border-hair)] pt-2">
-            <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
-              编务与社团管理
+        <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto pb-1.5 [-webkit-overflow-scrolling:touch] sm:flex-col sm:items-stretch sm:gap-2 sm:overflow-visible sm:pb-0">
+          <div className="shrink-0 sm:shrink">
+            <p className="m-0 mb-1 hidden font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)] sm:block">
+              个人工作台
             </p>
-            <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-0.5 p-0">
-              {manageItems.map((item) => {
+            <ul className="m-0 flex list-none flex-nowrap items-center gap-1.5 p-0 sm:flex-wrap sm:gap-x-3 sm:gap-y-0.5">
+              {personalItems.map((item) => {
                 const active = item.id === activeSection;
                 return (
-                  <li key={item.id}>
+                  <li key={item.id} className="shrink-0">
                     <Link
                       href={item.href}
                       aria-current={active ? "page" : undefined}
-                      className={`inline-flex min-h-[44px] shrink-0 items-center gap-1.5 border-b-2 px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] ${
+                      className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border-b-2 px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] [@media(pointer:coarse)]:min-h-[44px] sm:min-h-[44px] sm:px-1 ${
                         active
                           ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
                           : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
@@ -271,7 +246,42 @@ export function DeskAdminShell({
               })}
             </ul>
           </div>
-        ) : null}
+
+          {manageItems.length > 0 ? (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-1 h-5 w-px shrink-0 bg-[var(--border-control)] sm:hidden"
+              />
+              <div className="shrink-0 sm:shrink sm:border-t sm:border-[var(--border-hair)] sm:pt-2">
+                <p className="m-0 mb-1 hidden font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)] sm:block">
+                  编务与社团管理
+                </p>
+                <ul className="m-0 flex list-none flex-nowrap items-center gap-1.5 p-0 sm:flex-wrap sm:gap-x-3 sm:gap-y-0.5">
+                  {manageItems.map((item) => {
+                    const active = item.id === activeSection;
+                    return (
+                      <li key={item.id} className="shrink-0">
+                        <Link
+                          href={item.href}
+                          aria-current={active ? "page" : undefined}
+                          className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 border-b-2 px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap no-underline transition-colors duration-[140ms] [@media(pointer:coarse)]:min-h-[44px] sm:min-h-[44px] sm:px-1 ${
+                            active
+                              ? "border-b-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
+                              : "border-b-transparent text-[var(--ink-secondary)] hover:border-b-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                          }`}
+                        >
+                          <Icon name={item.icon} size={13} />
+                          <span>{item.label}</span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            </>
+          ) : null}
+        </div>
       </nav>
 
       {/* Desktop Two-Column Hybrid Shell: Persistent 204px Sidebar + Breathing Workspace */}

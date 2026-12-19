@@ -17,11 +17,13 @@ import {
   DESK_RENEWAL_COPY,
   getSiteCopyByKey,
   INACTIVE_COPY_KEYS,
+  MOBILE_APP_COPY,
   P2_UI_COPY,
   P3_UI_COPY,
   P4_UI_COPY,
   P5_UI_COPY,
   P6_UI_COPY,
+  READING_PAPER_COPY,
   REVIEW_RENEWAL_COPY,
   REVIEW_WORKSPACE_COPY,
   SALON_FOLIOS_COPY,
@@ -34,6 +36,7 @@ import { EVENT_COPY } from "./event-copy";
 import { FORM_COPY } from "./form-copy";
 import { PROFILE_COPY } from "./profile-copy";
 import { STUDIO_COPY } from "./studio-copy";
+import { TIME_MACHINE_COPY } from "./time-machine-copy";
 import { WANDER_LAYOUT_COPY } from "./wander-copy";
 
 export type CopyTierId = "chrome" | "public" | "desk" | "archived";
@@ -152,13 +155,21 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     route: "/works/* · /reading/*",
     liveHref: "/powlshaw",
     zone: "works",
-    summary: "内书阅读壳层顶部控制栏（标准纸本、字号缩放、防剧透）与赛道/印章标签。",
+    summary: "阅读页顶部控制栏、阅读纸色与排版预览设置，以及赛道/印章标签。",
     wireframe: [
       [
         {
           id: "reader-bar",
-          label: "内书顶部控制栏",
+          label: "阅读顶部控制栏",
           hint: "返回、标准/原版、字号 A-/A+、移动端抽屉",
+          span: 12,
+        },
+      ],
+      [
+        {
+          id: "reading-paper",
+          label: "阅读纸色、字号与排版预览",
+          hint: "字体预览样句、10 种浅色/深色阅读纸色名称与说明、行距标签",
           span: 12,
         },
       ],
@@ -167,6 +178,39 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
           id: "glyphs",
           label: "赛道名与印章标签",
           hint: "正赛 / 奇幻 / 科幻 / 外场 / 入围印章",
+          span: 12,
+        },
+      ],
+    ],
+  },
+  {
+    id: "chrome-mobile-offline",
+    tier: "chrome",
+    title: "移动端导览、离线书架与更新",
+    route: "/offline · APP 壳",
+    liveHref: "/offline",
+    zone: "core",
+    summary: "移动端底部导览、下拉刷新、断网提示、离线书架与客户端更新弹窗文案。",
+    wireframe: [
+      [
+        {
+          id: "bottom-nav",
+          label: "底部导览与网络状态",
+          hint: "底部标签、双击退出、下拉刷新与断网横幅",
+          span: 6,
+        },
+        {
+          id: "app-update",
+          label: "客户端更新与错误恢复",
+          hint: "检查更新、新版下载弹窗与报错刷新按钮",
+          span: 6,
+        },
+      ],
+      [
+        {
+          id: "offline-shelf",
+          label: "离线书架页面",
+          hint: "离线保存、手动保存、自动缓存与清空操作",
           span: 12,
         },
       ],
@@ -939,6 +983,32 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     ],
   },
 
+  {
+    id: "page-past",
+    tier: "public",
+    title: "旧站档案（时光机）",
+    route: "/past",
+    liveHref: "/past",
+    zone: "core",
+    summary: "旧版破晓静态归档浏览页、返回当前站点入口与分页提示。",
+    wireframe: [
+      [
+        {
+          id: "past-chrome",
+          label: "旧站页眉与切换开关",
+          hint: "时空入口标签、旧站标题、导航与返回现代站点",
+          span: 6,
+        },
+        {
+          id: "past-archive",
+          label: "旧站文章与评论归档",
+          hint: "分类、正文、评论与检索空态提示",
+          span: 6,
+        },
+      ],
+    ],
+  },
+
   // ── Tier 4: 历史归档 ──
   {
     id: "archived-legacy",
@@ -956,6 +1026,9 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
 
 export const EXTENDED_COPY_SOURCES = {
   appearance: APPEARANCE_COPY,
+  readingPaper: READING_PAPER_COPY,
+  mobileApp: MOBILE_APP_COPY,
+  timeMachine: TIME_MACHINE_COPY,
   folios: SALON_FOLIOS_COPY,
   collections: collectionCopy,
   askbox: askboxCopy,
@@ -1250,10 +1323,26 @@ const TOKEN_CN: Readonly<Record<string, string>> = {
   nav: "导航",
   topbar: "顶栏",
   colophon: "页脚",
-  paper: "素纸",
-  theme: "昼夜",
-  light: "日间",
-  dark: "夜间",
+  paper: "底色",
+  theme: "深浅",
+  light: "浅色",
+  dark: "深色",
+  day: "浅色",
+  night: "深色",
+  sample: "样句",
+  leading: "行距",
+  font: "字号",
+  offline: "离线",
+  update: "更新",
+  compact: "紧凑",
+  normal: "标准",
+  relaxed: "宽松",
+  warm: "暖色",
+  sage: "浅绿",
+  mist: "浅灰",
+  sepia: "暖黄",
+  indigo: "深蓝",
+  obsidian: "纯黑",
   mark: "阅读标记",
   wish: "想读",
   done: "已读",
@@ -1300,7 +1389,6 @@ const TOKEN_CN: Readonly<Record<string, string>> = {
   unpin: "取消固定",
   align: "对齐",
   size: "字号",
-  leading: "行距",
   tracking: "字距",
   rotation: "旋转",
   coord: "坐标",
@@ -1639,6 +1727,29 @@ function locateCoreKey(key: CopyOverrideKey): { pageId: string; sectionId: strin
 
 function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("appearance.")) return { pageId: "chrome-nav", sectionId: "topbar" };
+  if (key.startsWith("readingPaper.")) {
+    return { pageId: "chrome-reader-bar", sectionId: "reading-paper" };
+  }
+  if (key.startsWith("mobileApp.")) {
+    if (key.includes("offline")) {
+      return { pageId: "chrome-mobile-offline", sectionId: "offline-shelf" };
+    }
+    if (key.includes("update") || key.includes("error") || key.includes("github")) {
+      return { pageId: "chrome-mobile-offline", sectionId: "app-update" };
+    }
+    return { pageId: "chrome-mobile-offline", sectionId: "bottom-nav" };
+  }
+  if (key.startsWith("timeMachine.")) {
+    if (
+      key.startsWith("timeMachine.trigger.") ||
+      key.startsWith("timeMachine.site.") ||
+      key.startsWith("timeMachine.nav.") ||
+      key.startsWith("timeMachine.return.")
+    ) {
+      return { pageId: "page-past", sectionId: "past-chrome" };
+    }
+    return { pageId: "page-past", sectionId: "past-archive" };
+  }
   if (key.startsWith("forms.")) return { pageId: "chrome-errors", sectionId: "forms" };
   if (key.startsWith("folios.")) {
     if (

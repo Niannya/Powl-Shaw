@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { OfflineShelfClient } from "@/components/editorial/OfflineShelfClient";
-import { MOBILE_APP_COPY } from "@/config/site-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: MOBILE_APP_COPY.offlineShelfTitle,
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const mobileAppCopy = await getResolvedExtraCopyCached("mobileApp");
+  return {
+    title: mobileAppCopy.offlineShelfTitle,
+  };
+}
 
 export default async function OfflineShelfPage() {
   await connection();

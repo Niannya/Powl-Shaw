@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useState } from "react";
 import Link from "next/link";
@@ -13,7 +13,7 @@ import {
   Stamp,
 } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import type { PublicReadingBookListItemDto } from "@/server/reading/queries";
 import type { ReadingHallPrivateContext } from "@/app/(editorial)/reading/_data";
 import { EnrollDialog } from "./EnrollDialog";
@@ -41,10 +41,9 @@ function ReadingSummaryMeta({
   members,
   bubbles,
   essays,
-}: Readonly<{ members: number; bubbles: number; essays: number }>) {
-  const parts = P5_UI_COPY.reading.summaryMetaTemplate.split(
-    /(\{members\}|\{bubbles\}|\{essays\})/g,
-  );
+  template,
+}: Readonly<{ members: number; bubbles: number; essays: number; template: string }>) {
+  const parts = template.split(/(\{members\}|\{bubbles\}|\{essays\})/g);
 
   return (
     <>
@@ -85,7 +84,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
 
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [enrolledMap, setEnrolledMap] = useState(privateContext.enrolledBySlug);
   const [enrollBook, setEnrollBook] = useState<PublicReadingBookListItemDto | null>(null);
@@ -188,6 +187,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                             members={book.enrolledMemberCount}
                             bubbles={book.totalSharedBubblesCount}
                             essays={book.totalEssaysCount}
+                            template={p5.summaryMetaTemplate}
                           />
                         </p>
                       </div>
@@ -244,7 +244,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                               key={`${week.weekNumber}-${week.label}`}
                               className="flex flex-col justify-between gap-1.5 bg-[var(--bg-whisper)] px-4 py-3"
                             >
-                              <span className="font-[family-name:var(--font-mono)] text-[11.5px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
+                              <span className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
                                 WEEK {String(week.weekNumber).padStart(2, "0")}
                               </span>
                               <span className="font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-primary)]">
@@ -304,6 +304,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                               members={book.enrolledMemberCount}
                               bubbles={book.totalSharedBubblesCount}
                               essays={book.totalEssaysCount}
+                              template={p5.summaryMetaTemplate}
                             />
                           </p>
                         </div>

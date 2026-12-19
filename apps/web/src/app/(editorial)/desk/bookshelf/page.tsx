@@ -3,8 +3,11 @@ import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArictiaButton, EmptyState, Icon } from "@/components/primitives";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
-import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
+import {
+  getResolvedExtraCopyCached,
+  getResolvedSiteCopyCached,
+} from "@/lib/ui/site-copy-server";
+import { formatSiteCopy } from "@/config/site-copy";
 import { getDatabase } from "@/server/db";
 import {
   filterBookshelfItems,
@@ -16,20 +19,13 @@ import { requireDeskActor } from "../_data";
 
 export const instant = false;
 
-const COPY = P2_UI_COPY.desk.bookshelf;
-
-export const metadata: Metadata = {
-  title: COPY.title,
-  robots: { index: false, follow: false },
-};
-
-const FILTER_OPTIONS: readonly { readonly id: BookshelfFilter; readonly label: string }[] = [
-  { id: "all", label: COPY.filterAll },
-  { id: "wish", label: COPY.filterWish },
-  { id: "reading", label: COPY.filterReading },
-  { id: "done", label: COPY.filterDone },
-  { id: "liked", label: COPY.filterLiked },
-];
+export async function generateMetadata(): Promise<Metadata> {
+  const p2 = await getResolvedExtraCopyCached("p2");
+  return {
+    title: p2.desk.bookshelf.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 function parseFilter(value: string | string[] | undefined): BookshelfFilter {
   const first = Array.isArray(value) ? value[0] : value;
@@ -42,19 +38,6 @@ function filterHref(filter: BookshelfFilter): string {
   return filter === "all" ? "/desk/bookshelf" : `/desk/bookshelf?filter=${filter}`;
 }
 
-function statusLabel(item: BookshelfItem): string | null {
-  switch (item.readStatus) {
-    case "wish":
-      return COPY.filterWish;
-    case "reading":
-      return COPY.filterReading;
-    case "done":
-      return COPY.filterDone;
-    default:
-      return null;
-  }
-}
-
 function targetHref(item: BookshelfItem): string {
   const base = item.targetType === "work" ? "/works" : "/reading";
   return `${base}/${encodeURIComponent(item.slug)}`;
@@ -63,7 +46,30 @@ function targetHref(item: BookshelfItem): string {
 export default async function DeskBookshelfPage({
   searchParams,
 }: Readonly<{ searchParams: Promise<{ filter?: string | string[] }> }>) {
-  const siteCopy = await getResolvedSiteCopyCached();
+  const [siteCopy, p2] = await Promise.all([
+    getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p2"),
+  ]);
+  const COPY = p2.desk.bookshelf;
+  const FILTER_OPTIONS: readonly { readonly id: BookshelfFilter; readonly label: string }[] = [
+    { id: "all", label: COPY.filterAll },
+    { id: "wish", label: COPY.filterWish },
+    { id: "reading", label: COPY.filterReading },
+    { id: "done", label: COPY.filterDone },
+    { id: "liked", label: COPY.filterLiked },
+  ];
+  const statusLabel = (item: BookshelfItem): string | null => {
+    switch (item.readStatus) {
+      case "wish":
+        return COPY.filterWish;
+      case "reading":
+        return COPY.filterReading;
+      case "done":
+        return COPY.filterDone;
+      default:
+        return null;
+    }
+  };
   const query = await searchParams;
   const filter = parseFilter(query.filter);
   const actor = await requireDeskActor("/desk/bookshelf");

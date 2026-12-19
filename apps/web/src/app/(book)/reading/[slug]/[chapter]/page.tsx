@@ -1,12 +1,11 @@
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { ReadingRoomClient } from "@/components/reading/ReadingRoomClient";
-import { P5_UI_COPY } from "@/config/site-copy";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { loadMyEnrolledAuthorSlug, loadViewerAuthors } from "@/app/(editorial)/reading/_data";
 import { getDatabase } from "@/server/db";
@@ -44,7 +43,11 @@ export default async function ReadingChapterRoomPage(props: {
     if (result.reason === "not_found" || result.reason === "invalid_input") {
       notFound();
     }
-    const catalog = await getResolvedSiteCopyCached();
+    const [catalog, p5Copy] = await Promise.all([
+      getResolvedSiteCopyCached(),
+      getResolvedExtraCopyCached("p5"),
+    ]);
+    const p5 = p5Copy.reading;
     return (
       <div className="py-10">
         <BreadcrumbBar
@@ -52,7 +55,7 @@ export default async function ReadingChapterRoomPage(props: {
           items={[
             { label: catalog.pages.reading.title, href: "/reading" },
             {
-              label: P5_UI_COPY.reading.backToBookLink,
+              label: p5.backToBookLink,
               href: "/reading/" + encodeURIComponent(slug),
             },
             { label: catalog.errors.forbiddenTitle },
@@ -69,8 +72,8 @@ export default async function ReadingChapterRoomPage(props: {
         <EmptyState
           message={
             result.reason === "spoiler_locked"
-              ? P5_UI_COPY.reading.tocLockedHint
-              : P5_UI_COPY.reading.matrixPrivateNotice
+              ? p5.tocLockedHint
+              : p5.matrixPrivateNotice
           }
           action={
             <Link
@@ -78,7 +81,7 @@ export default async function ReadingChapterRoomPage(props: {
               data-tone="core"
               className="ps-action-btn min-h-[44px] px-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium no-underline"
             >
-              {P5_UI_COPY.reading.backToBookLink}
+              {p5.backToBookLink}
             </Link>
           }
         />

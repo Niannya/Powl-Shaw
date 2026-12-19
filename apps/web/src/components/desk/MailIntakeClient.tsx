@@ -1,15 +1,12 @@
 "use client";
 
-import { FORM_COPY } from "@/config/form-copy";
-
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useRef, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { LAYOUT_PRESETS, type LayoutPreset } from "@powlshaw/contracts";
 import { importDocxAction } from "@/app/(editorial)/desk/editor/actions";
 import { convertMarkdownToStudioHtml } from "@/components/studio/tiptap-extensions";
-import { P2_UI_COPY } from "@/config/site-copy";
-import { STUDIO_COPY } from "@/config/studio-copy";
 import { ArictiaButton, FieldError, PaperButton, StatusNotice } from "@/components/primitives";
 
 export interface MailIntakeTrackOption {
@@ -61,7 +58,6 @@ interface RowOutcome {
 type FilterKey = "all" | "pending" | "unclaimed" | "claimed";
 type Feedback = { readonly variant: "success" | "error" | "info"; readonly message: string };
 
-const COPY = STUDIO_COPY.intake;
 const MAX_ROWS = 20;
 const MAX_TEXT_CHARS = 100_000;
 
@@ -116,6 +112,10 @@ export function MailIntakeClient({
   tracks,
   rows,
 }: Readonly<MailIntakeClientProps>) {
+  const studioCopy = useExtraCopy("studio");
+  const p2Copy = useExtraCopy("p2");
+  const formCopy = useExtraCopy("forms");
+  const COPY = studioCopy.intake;
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
@@ -269,20 +269,20 @@ export function MailIntakeClient({
     setIssue(null);
     for (const draft of actionable) {
       const titleError = !draft.title.trim()
-        ? FORM_COPY.intakeTitle
+        ? formCopy.intakeTitle
         : draft.title.trim().length > 200
-          ? FORM_COPY.tooLong(200)
+          ? formCopy.tooLong(200)
           : null;
       const bodyError = !draft.contentText.trim()
-        ? FORM_COPY.intakeBody
+        ? formCopy.intakeBody
         : draft.contentText.length > MAX_TEXT_CHARS
-          ? FORM_COPY.tooLong(MAX_TEXT_CHARS)
+          ? formCopy.tooLong(MAX_TEXT_CHARS)
           : null;
       const message = titleError || bodyError;
       if (message) {
         const id = `${draft.draftId}-${titleError ? "title" : "contentText"}`;
         setFeedback(null);
-        setIssue({ id, message: FORM_COPY.intakeError(drafts.indexOf(draft) + 1, message) });
+        setIssue({ id, message: formCopy.intakeError(drafts.indexOf(draft) + 1, message) });
         if (!titleError) setExpanded(draft.draftId);
         window.requestAnimationFrame(() => document.getElementById(id)?.focus());
         return;
@@ -417,7 +417,7 @@ export function MailIntakeClient({
           <input
             ref={fileInputRef}
             type="file"
-            accept=".txt,.md,.markdown,.docx,text/plain"
+            accept=".txt,.md,.markdown,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/octet-stream"
             aria-label={COPY.fileAction}
             disabled={busy || importing}
             multiple
@@ -449,7 +449,7 @@ export function MailIntakeClient({
               <select
                 value={batchTrackSlug}
                 onChange={(event) => setBatchTrackSlug(event.target.value)}
-                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] text-[var(--ink-primary)]"
+                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] text-[var(--ink-primary)]"
               >
                 <option value="">逐篇选择</option>
                 {tracks.map((track) => (
@@ -533,7 +533,7 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { title: event.target.value })
                               }
-                              className="min-h-[44px] min-w-0 basis-56 flex-1 border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] text-[var(--ink-primary)]"
+                              className="min-h-[44px] min-w-0 basis-56 flex-1 border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] max-sm:text-[16px] text-[var(--ink-primary)]"
                             />
                             <input
                               aria-label={`第 ${index + 1} 篇署名（可留空）`}
@@ -543,12 +543,12 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { byline: event.target.value })
                               }
-                              className="min-h-[44px] w-[11rem] border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] text-[var(--ink-primary)]"
+                              className="min-h-[44px] w-[11rem] border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] max-sm:text-[16px] text-[var(--ink-primary)]"
                             />
                             <select
                               aria-label={`${COPY.layout} ${index + 1}`}
                               value={draft.layoutPreset}
-                              className="min-h-[44px] border-b border-[var(--border-control)] bg-[var(--bg-sheet)] font-[family-name:var(--font-ui)] text-[13px] font-medium"
+                              className="min-h-[44px] border-b border-[var(--border-control)] bg-[var(--bg-sheet)] font-[family-name:var(--font-ui)] text-[13px] max-sm:text-[16px] font-medium"
                               onChange={(event) =>
                                 updateDraft(draft.draftId, {
                                   layoutPreset: event.target.value as LayoutPreset,
@@ -557,7 +557,7 @@ export function MailIntakeClient({
                             >
                               {LAYOUT_PRESETS.map((layout) => (
                                 <option key={layout} value={layout}>
-                                  {P2_UI_COPY.studio.presets[layout].name}
+                                  {p2Copy.studio.presets[layout].name}
                                 </option>
                               ))}
                             </select>
@@ -568,7 +568,7 @@ export function MailIntakeClient({
                                 onChange={(event) =>
                                   updateDraft(draft.draftId, { trackSlug: event.target.value })
                                 }
-                                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem]"
+                                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
                               >
                                 <option value="">选择赛道</option>
                                 {tracks.map((track) => (
@@ -623,7 +623,7 @@ export function MailIntakeClient({
                                 updateDraft(draft.draftId, { contentText: event.target.value })
                               }
                               rows={5}
-                              className="mt-2 w-full border border-[var(--border-hair)] bg-[var(--bg-subtle)] p-3 font-[family-name:var(--font-serif)] text-[0.9rem] leading-[1.8] text-[var(--ink-primary)]"
+                              className="mt-2 w-full border border-[var(--border-hair)] bg-[var(--bg-subtle)] p-3 font-[family-name:var(--font-serif)] text-[0.9rem] max-sm:text-[16px] leading-[1.8] text-[var(--ink-primary)]"
                             />
                             <FieldError
                               id={`${contentId}-error`}
@@ -703,7 +703,7 @@ export function MailIntakeClient({
               <select
                 value={filter}
                 onChange={(event) => setFilter(event.target.value as FilterKey)}
-                className="ml-2 min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem]"
+                className="ml-2 min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
               >
                 <option value="all">全部</option>
                 <option value="pending">待审核</option>
@@ -717,7 +717,7 @@ export function MailIntakeClient({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜标题 / 署名 / slug"
               aria-label="搜索代收作品"
-              className="min-h-[44px] w-[13rem] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem]"
+              className="min-h-[44px] w-full border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] sm:w-[13rem]"
             />
           </div>
         </div>

@@ -12,9 +12,9 @@ import {
 } from "react";
 import type { ReviewEntryViewDto, ReviewWorkGroupDto, SiteCopyCatalog } from "@powlshaw/contracts";
 import { ArictiaButton, EmptyState } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { ReviewIcon } from "./ReviewIcons";
-import { REVIEW_WORKSPACE_COPY } from "@/config/site-copy";
 import { resolveDisplayTrailId, reviewParagraphs, voteLabel } from "./review-silk-helpers";
 import "@/styles/reviews.css";
 
@@ -29,8 +29,6 @@ export interface ReviewSilkCanvasProps {
   readonly siteCopy?: SiteCopyCatalog;
 }
 
-const copy = P4_UI_COPY.reviews.silk;
-const local = REVIEW_WORKSPACE_COPY.silk;
 const control =
   "ps-action-btn ps-action-btn--compact min-w-8 disabled:cursor-not-allowed disabled:border-dashed disabled:opacity-60";
 
@@ -78,7 +76,7 @@ function hash(key: string) {
   return value >>> 0;
 }
 
-function buildGraph(groups: readonly ReviewWorkGroupDto[]) {
+function buildGraph(groups: readonly ReviewWorkGroupDto[], withdrawnLabel: string) {
   const nodes = new Map<string, InkNode>();
   const edges = new Map<string, Thread>();
   const pairs = new Map<string, Map<string, string[]>>();
@@ -98,7 +96,7 @@ function buildGraph(groups: readonly ReviewWorkGroupDto[]) {
       const work = node(
         `work:${slug}`,
         "work",
-        group.work.withdrawn ? P4_UI_COPY.reviews.withdrawnLabel + " · " + title : title,
+        group.work.withdrawn ? withdrawnLabel + " · " + title : title,
       );
       const judge = node(
         `reviewer:${resolveDisplayTrailId(review)}`,
@@ -198,17 +196,23 @@ function threadPath(edge: Thread, judge: Point, work: Point) {
   return `M ${judge.x} ${judge.y} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${work.x} ${work.y}`;
 }
 
-function edgeLabel(e: Thread) {
-  const label = formatSiteCopy(copy.edge, { work: e.work.label, judge: e.review.judgeDisplayName });
+function edgeLabel(
+  e: Thread,
+  silkCopy: { readonly edge: string; readonly parallelPosition: string },
+) {
+  const label = formatSiteCopy(silkCopy.edge, {
+    work: e.work.label,
+    judge: e.review.judgeDisplayName,
+  });
   return e.pair.length > 1
-    ? `${label}（${formatSiteCopy(copy.parallelPosition, { n: e.pairIndex + 1, total: e.pair.length })}）`
+    ? `${label}（${formatSiteCopy(silkCopy.parallelPosition, { n: e.pairIndex + 1, total: e.pair.length })}）`
     : label;
 }
 
-function nodeLabel(n: InkNode) {
+function nodeLabel(n: InkNode, silkCopy: { readonly reviewer: string }) {
   return n.kind === "work"
     ? `《${n.label}》`
-    : formatSiteCopy(copy.reviewer, { name: n.label, n: n.refs.length });
+    : formatSiteCopy(silkCopy.reviewer, { name: n.label, n: n.refs.length });
 }
 
 function floatStyle(id: string): CSSProperties {
@@ -242,7 +246,13 @@ export function ReviewSilkCanvas({
   onJumpToReaderWork,
   siteCopy = SITE_COPY,
 }: Readonly<ReviewSilkCanvasProps>) {
-  const graph = useMemo(() => buildGraph(workGroups), [workGroups]);
+  const p4Reviews = useExtraCopy("p4").reviews;
+  const copy = p4Reviews.silk;
+  const local = useExtraCopy("reviewsWorkspace").silk;
+  const graph = useMemo(
+    () => buildGraph(workGroups, p4Reviews.withdrawnLabel),
+    [p4Reviews.withdrawnLabel, workGroups],
+  );
   /** 自由摆放坐标（设计空间 1000×520）；被拖动的节点保持落点。 */
   const [freePositions, setFreePositions] = useState<Record<string, Point>>({});
   const basePoints = useMemo(() => layoutPoints(graph.order, graph.nodes), [graph]);
@@ -647,7 +657,7 @@ export function ReviewSilkCanvas({
                           className="ps-silk-thread-hit"
                           role="button"
                           tabIndex={0}
-                          aria-label={edgeLabel(edge)}
+                          aria-label={edgeLabel(edge, copy)}
                           aria-pressed={isSelected}
                           onPointerEnter={(e) => {
                             if (e.pointerType !== "touch") setPreview({ kind: "thread", id: ref });
@@ -682,15 +692,15 @@ export function ReviewSilkCanvas({
                       data-dimmed={dimmed ? "true" : "false"}
                       data-dragging={isDragging ? "true" : "false"}
                       type="button"
-                      title={nodeLabel(n)}
-                      aria-label={nodeLabel(n)}
+                      title={nodeLabel(n, copy)}
+                      aria-label={nodeLabel(n, copy)}
                       aria-pressed={allSelected}
                       aria-describedby={hintId}
                       style={{
                         left: `${(p.x / STAGE_W) * 100}%`,
                         top: `${(p.y / STAGE_H) * 100}%`,
                       }}
-                      className={`ps-silk-node absolute flex h-[48px] max-w-[min(148px,20cqw)] min-w-[44px] -translate-x-1/2 -translate-y-[12px] touch-none flex-col items-center justify-start border-0 bg-transparent p-0 select-none focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-vermilion-ink)] ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
+                      className={`ps-silk-node absolute flex h-[48px] max-w-[min(148px,36cqw)] min-w-[44px] -translate-x-1/2 -translate-y-[12px] touch-none flex-col items-center justify-start border-0 bg-transparent p-0 select-none focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--accent-vermilion-ink)] sm:max-w-[min(148px,20cqw)] ${isDragging ? "cursor-grabbing" : "cursor-grab"}`}
                       onPointerDown={(e) => beginDrag(e, id)}
                       onPointerMove={moveDrag}
                       onPointerUp={endDrag}
@@ -761,7 +771,7 @@ export function ReviewSilkCanvas({
               aria-labelledby={titleId}
               onClose={afterClose}
               data-silk-reader=""
-              className={`fixed inset-x-2 top-auto bottom-1 z-30 m-0 h-[50dvh] max-h-[50dvh] w-auto max-w-none flex-col border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-0 text-[var(--ink-primary)] shadow-[var(--shadow-popover)] open:flex lg:absolute lg:top-3 lg:bottom-3 lg:h-auto lg:max-h-none lg:w-[min(43%,30rem)] ${dockLeft ? "lg:right-auto lg:left-3" : "lg:right-3 lg:left-auto"}`}
+              className={`fixed inset-x-2 top-auto bottom-[calc(var(--app-bottom-nav-h,0px)+max(0.25rem,var(--safe-area-bottom)))] z-[115] m-0 h-[50dvh] max-h-[50dvh] w-auto max-w-none flex-col border border-[var(--border-control)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-0 text-[var(--ink-primary)] shadow-[var(--shadow-popover)] open:flex lg:absolute lg:top-3 lg:bottom-3 lg:h-auto lg:max-h-none lg:w-[min(43%,30rem)] ${dockLeft ? "lg:right-auto lg:left-3" : "lg:right-3 lg:left-auto"}`}
             >
               <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] px-4 py-2">
                 <h2
@@ -850,7 +860,7 @@ export function ReviewSilkCanvas({
                     aria-pressed={selected.has(ref)}
                     onClick={() => toggle([ref])}
                   >
-                    {edgeLabel(e)}
+                    {edgeLabel(e, copy)}
                   </button>
                 </li>
               ))}

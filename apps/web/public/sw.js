@@ -10,9 +10,11 @@
  * per-request CSP nonces, blind-review isolation, and co-reading spoiler locks.
  */
 
-const CACHE_NAME = "powlshaw-static-v1";
+const CACHE_NAME = "powlshaw-static-v2";
+const MAX_CACHE_ENTRIES = 180;
 
 const STATIC_PREFIXES = ["/_next/static/", "/fonts/", "/brand/", "/plates/", "/textures/"];
+const SWR_PREFIXES = ["/plates/", "/brand/"];
 const STATIC_EXACT_PATHS = new Set([
   "/favicon.ico",
   "/favicon.svg",
@@ -25,12 +27,24 @@ function isCacheableStaticPath(pathname) {
   return STATIC_PREFIXES.some((prefix) => pathname.startsWith(prefix));
 }
 
+function shouldRevalidate(pathname) {
+  if (STATIC_EXACT_PATHS.has(pathname)) return true;
+  return SWR_PREFIXES.some((prefix) => pathname.startsWith(prefix));
+}
+
 function isSafeToStore(response) {
-  if (!response || !response.ok || response.type !== "basic") return false;
+  if (!response || response.status !== 200 || response.type !== "basic") return false;
   const cacheControl = (response.headers.get("cache-control") || "").toLowerCase();
   if (cacheControl.includes("private") || cacheControl.includes("no-store")) return false;
   if (response.headers.has("set-cookie")) return false;
   return true;
+}
+
+async function trimCache(cache) {
+  const keys = await cache.keys();
+  if (keys.length <= MAX_CACHE_ENTRIES) return;
+  const excess = keys.length - MAX_CACHE_ENTRIES;
+  await Promise.all(keys.slice(0, excess).map((req) => cache.delete(req)));
 }
 
 self.addEventListener("install", (event) => {
@@ -66,12 +80,12 @@ self.addEventListener("fetch", (event) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       const cached = await cache.match(request);
       if (cached) {
-        // Revalidate non-hashed manifest/icons silently in the background.
-        if (STATIC_EXACT_PATHS.has(url.pathname)) {
+        // Revalidate non-hashed manifest/icons/brand/plate assets silently in the background.
+        if (shouldRevalidate(url.pathname)) {
           void fetch(request)
             .then((fresh) => {
               if (isSafeToStore(fresh)) {
-                return cache.put(request, fresh.clone());
+                return cache.put(request, fresh.clone()).then(() => trimCache(cache));
               }
               return undefined;
             })
@@ -82,7 +96,10 @@ self.addEventListener("fetch", (event) => {
 
       const networkResponse = await fetch(request);
       if (isSafeToStore(networkResponse)) {
-        void cache.put(request, networkResponse.clone());
+        void cache
+          .put(request, networkResponse.clone())
+          .then(() => trimCache(cache))
+          .catch(() => {});
       }
       return networkResponse;
     }),

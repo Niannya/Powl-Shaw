@@ -1096,37 +1096,39 @@ dialog.ps-paper-drawer[open] {
 }
 
 /* V6 Frameless, Background-Free Icon Trigger (`02 §5.2`, Search / Paper / DayNight) */
-.ps-icon-action {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border: 0;
-  background-color: transparent;
-  padding: 0;
-  color: var(--ink-secondary);
-  cursor: pointer;
-  transition:
-    color 380ms var(--ease-editorial),
-    transform 380ms var(--ease-editorial);
-}
-
-.ps-icon-action:hover,
-.ps-icon-action[data-open="true"] {
-  color: var(--zone-accent);
-}
-
-.ps-icon-action:hover {
-  transform: scale(1.08);
-}
-
-.ps-icon-action:active {
-  transform: scale(0.96);
-}
-
-@media (pointer: coarse) {
+@layer components {
   .ps-icon-action {
-    width: 44px;
-    height: 44px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border: 0;
+    background-color: transparent;
+    padding: 0;
+    color: var(--ink-secondary);
+    cursor: pointer;
+    transition:
+      color 380ms var(--ease-editorial),
+      transform 380ms var(--ease-editorial);
+  }
+
+  .ps-icon-action:hover,
+  .ps-icon-action[data-open="true"] {
+    color: var(--zone-accent);
+  }
+
+  .ps-icon-action:hover {
+    transform: scale(1.08);
+  }
+
+  .ps-icon-action:active {
+    transform: scale(0.96);
+  }
+
+  @media (pointer: coarse) {
+    .ps-icon-action {
+      min-width: 44px;
+      min-height: 44px;
+    }
   }
 }
 
@@ -1530,6 +1532,9 @@ dialog.ps-paper-drawer[open] {
   color: var(--ink-primary);
   padding: 0.9rem 1rem;
   box-shadow: var(--shadow-popover);
+  max-height: calc(100dvh - 4rem - var(--safe-area-top) - var(--safe-area-bottom));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .ps-swatch-color {
@@ -1542,16 +1547,19 @@ dialog.ps-paper-drawer[open] {
     margin: 0;
     margin-block-start: 8px;
     position-area: block-end span-inline-start;
-    position-try-fallbacks: flip-block, flip-inline;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
   }
 }
 
-/* Back-to-Top Floating Control (44x44px minimum, clear of BinderyDock) */
+/* Back-to-Top Floating Control (44x44px minimum, clear of BinderyDock & collapsed BookShell escape pill) */
 .ps-back-to-top {
   position: fixed;
   right: max(1.25rem, var(--safe-area-right));
   bottom: max(1.25rem, calc(var(--app-bottom-nav-h, 0px) + 0.85rem), var(--safe-area-bottom));
-  z-index: 120;
+  z-index: var(--z-back-to-top, 120);
   display: inline-flex;
   width: 44px;
   height: 44px;
@@ -1585,6 +1593,19 @@ dialog.ps-paper-drawer[open] {
 
 html[data-bindery-dock-open="true"] .ps-back-to-top {
   bottom: calc(5.75rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom));
+}
+
+html[data-bindery-dock-pill="true"] .ps-back-to-top {
+  bottom: calc(4.25rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom));
+}
+
+@media (max-width: 639px), (pointer: coarse) {
+  html[data-book-escape-visible="true"] .ps-back-to-top {
+    bottom: calc(max(0.5rem, var(--safe-area-bottom)) + 3.75rem);
+  }
+  html[data-book-escape-visible="true"][data-bindery-dock-open="true"] .ps-back-to-top {
+    bottom: calc(6.5rem + var(--safe-area-bottom));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -2071,8 +2092,8 @@ dialog.ps-paper-drawer[data-mobile-bottom="true"] {
   }
 
   dialog.ps-paper-drawer[data-mobile-bottom="true"] > .ps-drawer-sheet {
-    height: 68svh;
-    max-height: 72svh;
+    height: min(82dvh, 560px);
+    max-height: calc(100dvh - max(2rem, var(--safe-area-top)));
     width: 100%;
     border-left-width: 0;
     border-top: 2px solid var(--ink-primary);
@@ -2131,6 +2152,10 @@ dialog.ps-paper-drawer[data-mobile-bottom="true"] {
 
 html[data-bindery-dock-open="true"] .ps-selection-float-bar {
   bottom: calc(5.5rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom));
+}
+
+html[data-bindery-dock-pill="true"] .ps-selection-float-bar {
+  bottom: calc(4rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom));
 }
 
 .ps-reading-chapter-prose,
@@ -2219,10 +2244,16 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
 /* Studio sticky formatting toolbar with progressive Scroll State Queries (`modern-web-guidance`) */
 .ps-studio-format-sticky {
   position: sticky;
-  top: var(--studio-header-h, 58px);
+  top: var(--safe-area-top);
   z-index: 60;
   container-type: scroll-state;
   container-name: studio-format-bar;
+}
+
+@media (min-width: 1024px) {
+  .ps-studio-format-sticky {
+    top: var(--studio-header-h, 58px);
+  }
 }
 
 .ps-studio-format-bar {
@@ -2261,11 +2292,30 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
   html[data-ps-native-app="1"],
   html[data-ps-standalone="1"] {
     --app-bottom-nav-h: calc(56px + var(--safe-area-bottom));
+    scroll-padding-bottom: var(--app-bottom-nav-h);
   }
 
   @media (display-mode: standalone) {
     html {
       --app-bottom-nav-h: calc(56px + var(--safe-area-bottom));
+      scroll-padding-bottom: var(--app-bottom-nav-h);
+    }
+  }
+
+  /* Deduplicate top-bar drawer button whenever AppBottomNav renders its own Menu tab */
+  html[data-ps-native-app="1"]
+    [data-shell="editorial"]:not(:has([data-shell="editor-studio"]))
+    .ps-header-mobile-menu-trigger,
+  html[data-ps-standalone="1"]
+    [data-shell="editorial"]:not(:has([data-shell="editor-studio"]))
+    .ps-header-mobile-menu-trigger {
+    display: none;
+  }
+
+  @media (display-mode: standalone) {
+    [data-shell="editorial"]:not(:has([data-shell="editor-studio"]))
+      .ps-header-mobile-menu-trigger {
+      display: none;
     }
   }
 
@@ -2274,7 +2324,7 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
     position: fixed;
     inset-inline: 0;
     bottom: 0;
-    z-index: 105;
+    z-index: var(--z-app-bottom-nav, 105);
     display: block;
     border-top: 1px solid var(--border-hair);
     background-color: var(--bg-header-frost);
@@ -2289,7 +2339,7 @@ html[data-bindery-dock-open="true"] .ps-selection-float-bar {
       position: fixed;
       inset-inline: 0;
       bottom: 0;
-      z-index: 105;
+      z-index: var(--z-app-bottom-nav, 105);
       display: block;
       border-top: 1px solid var(--border-hair);
       background-color: var(--bg-header-frost);
@@ -2394,7 +2444,7 @@ html[data-ps-native-app="1"] button {
   position: fixed;
   top: var(--safe-area-top);
   inset-inline: 0;
-  z-index: 170;
+  z-index: var(--z-nav-progress, 170);
   display: block;
   inline-size: 100%;
   block-size: 2px;
@@ -2439,5 +2489,16 @@ html[data-ps-native-app="1"] button {
 @media (prefers-reduced-motion: reduce) {
   .ps-nav-progress {
     --progress-bar-indeterminate-duration: 6s;
+  }
+}
+
+/* Prevent iOS Safari / WKWebView auto-zoom on narrow-screen form controls (`< 16px`) */
+@layer base {
+  @media (max-width: 639px) {
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 }

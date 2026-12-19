@@ -2,10 +2,11 @@
 
 import Link from "next/link";
 import { TimeMachineReturnButton } from "@/components/time-machine/TimeMachineReturnButton";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 export default function LegacyPastError({ reset }: Readonly<{ error: Error; reset: () => void }>) {
-  const copy = TIME_MACHINE_COPY.states;
+  const tmCopy = useExtraCopy("timeMachine");
+  const copy = tmCopy.states;
 
   return (
     <div className="wp-page-outer">
@@ -14,9 +15,9 @@ export default function LegacyPastError({ reset }: Readonly<{ error: Error; rese
           <div className="wp-masthead-top">
             <div className="wp-brand">
               <p className="wp-site-title">
-                <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
+                <Link href="/past">{tmCopy.site.title}</Link>
               </p>
-              <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+              <p className="wp-site-tagline">{tmCopy.site.tagline}</p>
             </div>
             <TimeMachineReturnButton />
           </div>
@@ -31,7 +32,7 @@ export default function LegacyPastError({ reset }: Readonly<{ error: Error; rese
                 {copy.retryAction}
               </button>
               <Link href="/past" className="wp-read-more">
-                {TIME_MACHINE_COPY.feed.backToPastHome}
+                {tmCopy.feed.backToPastHome}
               </Link>
             </div>
           </section>

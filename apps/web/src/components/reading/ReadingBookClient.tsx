@@ -1,7 +1,7 @@
 "use client";
 
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useState } from "react";
 import Link from "next/link";
@@ -17,7 +17,7 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
@@ -59,7 +59,7 @@ export function ReadingBookClient({
 
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [matrix, setMatrix] = useState<ReadingProgressMatrixPrivateDto | null>(
     privateContext.matrix,
@@ -283,7 +283,7 @@ export function ReadingBookClient({
                   key={`${week.weekNumber}-${week.label}`}
                   className="flex flex-col justify-between gap-1.5 bg-[var(--bg-whisper)] px-4 py-3"
                 >
-                  <span className="font-[family-name:var(--font-mono)] text-[11.5px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] tracking-[0.06em] text-[var(--ink-muted)] tabular-nums">
                     WEEK {String(week.weekNumber).padStart(2, "0")}
                   </span>
                   <span className="font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-primary)]">
@@ -371,7 +371,7 @@ export function ReadingBookClient({
                         publicProfile={item.publicProfile}
                         nameClassName="text-[var(--ink-primary)]"
                       />
-                      <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {item.createdDateLabel}
                       </span>
                     </div>

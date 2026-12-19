@@ -10,6 +10,7 @@ import { PRIMARY_TOWER_PLATE } from "@/components/editorial/HomeVisualCatalog";
 import { HomeEditionNumeral } from "@/components/editorial/HomeEditionNumeral";
 import { LiteraryClockWidget } from "@/components/editorial/LiteraryClockWidget";
 import { P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
 
 interface ChronicleLink {
   readonly slug: string;
@@ -34,6 +35,7 @@ export interface HomeEditorialExperienceProps {
   readonly specialActivityRows: readonly SpecialActivityYearRow[];
   readonly initialClockQuote: LiteraryClockQuoteDto | null;
   readonly siteCopy?: SiteCopyCatalog;
+  readonly p3Copy?: (typeof EXTENDED_COPY_SOURCES)["p3"];
 }
 
 function formatBylineText(work: HomePageViewDto["recentWorks"][number]): string {
@@ -90,10 +92,11 @@ export function HomeEditorialExperience({
   specialActivityRows,
   initialClockQuote,
   siteCopy = SITE_COPY,
+  p3Copy = P3_UI_COPY,
 }: Readonly<HomeEditorialExperienceProps>) {
   const homeCopy = siteCopy.pages.home;
   const emptyCopy = siteCopy.empty;
-  const p3 = P3_UI_COPY.home;
+  const p3 = p3Copy.home;
 
   const { cover, recentWorks, bulletins } = data;
   const coverEyebrow =
@@ -215,7 +218,7 @@ export function HomeEditorialExperience({
                 <ArictiaButton href={directoryHref} leadingGlyph="✥">
                   {homeCopy.enterDirectoryLink}
                 </ArictiaButton>
-                <div className="ml-4 flex items-center gap-x-7 sm:ml-6">
+                <div className="ml-4 flex flex-wrap items-center gap-x-7 gap-y-2 sm:ml-6">
                   <Link href={reviewsHref} className="ps-spine-action">
                     <span>{homeCopy.enterReviewsLink}</span>
                     <span aria-hidden="true" className="ps-spine-action__arrow">

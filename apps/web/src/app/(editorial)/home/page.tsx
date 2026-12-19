@@ -7,7 +7,7 @@ import {
   type MainChronicleYearRow,
   type SpecialActivityYearRow,
 } from "@/components/editorial/HomeEditorialExperience";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
 import { getHomePageData } from "@/server/queries/home";
 
@@ -259,11 +259,12 @@ async function getChronicleRowsCached(): Promise<{
 }
 
 export default async function HomePage() {
-  const [data, { mainChronicleRows, specialActivityRows }, siteCopy, navigation] =
+  const [data, { mainChronicleRows, specialActivityRows }, siteCopy, p3Copy, navigation] =
     await Promise.all([
       getHomePageData(),
       getChronicleRowsCached(),
       getResolvedSiteCopyCached(),
+      getResolvedExtraCopyCached("p3"),
       loadEventNavigation(),
     ]);
 
@@ -275,6 +276,7 @@ export default async function HomePage() {
       specialActivityRows={specialActivityRows}
       initialClockQuote={null}
       siteCopy={siteCopy}
+      p3Copy={p3Copy}
     />
   );
 }

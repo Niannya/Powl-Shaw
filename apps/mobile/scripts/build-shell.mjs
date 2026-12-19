@@ -33,7 +33,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F5" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#141311" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181511" />
     <title>${title}</title>
     <style>
       :root {
@@ -54,7 +54,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) {
-          --bg-page: #141311;
+          --bg-page: #181511;
           --bg-sheet: #1c1a18;
           --bg-whisper: #22201d;
           --ink-primary: #ebe6dd;
@@ -68,7 +68,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         }
       }
       :root[data-theme="dark"] {
-        --bg-page: #141311;
+        --bg-page: #181511;
         --bg-sheet: #1c1a18;
         --bg-whisper: #22201d;
         --ink-primary: #ebe6dd;
@@ -406,7 +406,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         background: var(--bg-page);
         color: var(--ink-primary);
         font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-        font-size: 13px;
+        font-size: 16px;
       }
       .list {
         border: 1px solid var(--border-hair);
@@ -484,7 +484,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             <div class="brand-sub">POWLSHAW · EST. 2017</div>
           </div>
         </div>
-        <button id="theme-toggle" type="button" class="btn ui-font" style="min-height: 40px; padding: 0 0.75rem;">昼 / 夜</button>
+        <button id="theme-toggle" type="button" class="btn ui-font" style="min-height: 44px; padding: 0 0.75rem;">浅 / 深</button>
       </header>
 
       <div class="tabs ui-font" role="tablist">
@@ -494,7 +494,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
       <section id="panel-network" class="card">
         <h1 id="net-heading">${isOffline ? "暂未能连上破晓" : "正在连接破晓"}</h1>
-        <p id="net-lead" class="ui-font">${isOffline ? "设备当前未能访问破晓线上站点。你可以检测当前线路、切换备用镜像域名，或直接切到上方「离线书架」阅读已缓存作品。" : "正在为您打开破晓文学档案与共同体阅读空间…"}</p>
+        <p id="net-lead" class="ui-font">${isOffline ? "设备当前未能访问破晓线上站点。你可以检测当前线路、切换备用镜像域名，或直接切到上方「离线书架」阅读已缓存作品。" : "正在连接破晓…"}</p>
         <div id="diag-box" class="diag ui-font"></div>
 
         <div class="btn-row ui-font">
@@ -515,14 +515,14 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
         <div class="field-group ui-font" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.65rem;">
           <span style="font-size:12px;color:var(--ink-muted);">客户端壳版本 v${escapeAttr(appVersion)}</span>
-          <a id="github-releases-link" href="https://github.com/Tzimtzum414/PowlShaw/releases" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:40px;">前往 GitHub 检查更新 →</a>
+          <a id="github-releases-link" href="https://github.com/Tzimtzum414/PowlShaw/releases/latest" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:44px;">前往 GitHub 检查更新 →</a>
         </div>
       </section>
 
       <section id="panel-library" class="hidden">
         <div id="library-list-view">
           <div id="library-empty" class="card hidden">
-            <h1>离线书架尚无藏篇</h1>
+            <h1>离线书架暂无内容</h1>
             <p class="ui-font">联网阅读任意公开作品或已解锁共读章节后会自动留存近期记录；也可在阅读页点击「离线保存」永久留存，彻底断网时即可在此继续阅读。</p>
           </div>
           <div id="library-list" class="list"></div>
@@ -555,18 +555,18 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         var STORAGE_READING_DAY_KEY = "ps-reading-paper-day";
         var STORAGE_READING_NIGHT_KEY = "ps-reading-paper-night";
         var DAY_PAPERS = [
-          { key: "default", label: "素白", hex: "#FFFFFF" },
-          { key: "warm", label: "暖宣", hex: "#FAF5EA" },
-          { key: "sage", label: "竹露", hex: "#EFF6F1" },
-          { key: "mist", label: "云笺", hex: "#F1F2F3" },
-          { key: "sepia", label: "茶笺", hex: "#F5EEE0" }
+          { key: "default", label: "纯白", hex: "#FFFFFF" },
+          { key: "warm", label: "米白", hex: "#FAF5EA" },
+          { key: "sage", label: "浅绿", hex: "#EFF6F1" },
+          { key: "mist", label: "浅灰", hex: "#F1F2F3" },
+          { key: "sepia", label: "暖黄", hex: "#F5EEE0" }
         ];
         var NIGHT_PAPERS = [
-          { key: "default", label: "玄墨", hex: "#1C1A18" },
-          { key: "warm", label: "暖炭", hex: "#221E19" },
-          { key: "sage", label: "松烟", hex: "#1A211E" },
-          { key: "indigo", label: "暮砚", hex: "#1D2024" },
-          { key: "obsidian", label: "静夜", hex: "#151514" }
+          { key: "default", label: "深灰", hex: "#1C1A18" },
+          { key: "warm", label: "暖黑", hex: "#221E19" },
+          { key: "sage", label: "墨绿", hex: "#1A211E" },
+          { key: "indigo", label: "深蓝", hex: "#1D2024" },
+          { key: "obsidian", label: "纯黑", hex: "#151514" }
         ];
         var DEFAULT_URL = document.body.getAttribute("data-default-server") || "${DEFAULT_SERVER_URL}";
         var MODE = document.body.getAttribute("data-mode") || "offline";
@@ -731,7 +731,14 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           } else {
             lines.push("提示：您可以直接点击「测速诊断」确认线路连通性，或打开「离线书架」阅读已缓存篇目。");
           }
-          if (diagEl) diagEl.innerHTML = lines.map(function (l) { return "<div>" + l + "</div>"; }).join("");
+          if (diagEl) {
+            diagEl.textContent = "";
+            lines.forEach(function (l) {
+              var row = document.createElement("div");
+              row.textContent = l;
+              diagEl.appendChild(row);
+            });
+          }
         }
         explainDiagnostics();
 
@@ -764,7 +771,8 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         }
 
         var busy = false;
-        function connectTo(origin, autoNavigate) {
+        var pendingHostAction = null;
+        function connectTo(origin, autoNavigate, hostAction) {
           if (busy) return;
           busy = true;
           if (retryBtn) { retryBtn.disabled = true; retryBtn.textContent = "正在连接…"; }
@@ -779,8 +787,16 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             if (res.ok) {
               setStatus("线路畅通（耗时 " + res.ms + "ms）" + (autoNavigate ? "，正在进入破晓…" : "。"), "ok");
               if (autoNavigate) {
+                var effectiveAction = hostAction || pendingHostAction;
+                var targetUrl = origin + "/home";
+                if (effectiveAction === "save") {
+                  targetUrl += "?ps_save_host=1";
+                } else if (effectiveAction === "reset") {
+                  targetUrl += "?ps_reset_host=1";
+                }
+                pendingHostAction = null;
                 setTimeout(function () {
-                  window.location.replace(origin + "/home");
+                  window.location.replace(targetUrl);
                 }, 180);
               }
             } else {
@@ -811,13 +827,16 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             }
             try { localStorage.setItem(STORAGE_URL_KEY, next); } catch (e) {}
             if (serverInput) serverInput.value = next;
+            var hostAction = next === DEFAULT_URL ? "reset" : "save";
+            pendingHostAction = hostAction;
             explainDiagnostics();
-            connectTo(next, true);
+            connectTo(next, true, hostAction);
           });
         }
         if (resetUrlBtn) {
           resetUrlBtn.addEventListener("click", function () {
             try { localStorage.removeItem(STORAGE_URL_KEY); } catch (e) {}
+            pendingHostAction = "reset";
             if (serverInput) serverInput.value = DEFAULT_URL;
             explainDiagnostics();
             setStatus("已恢复默认地址：" + DEFAULT_URL, "ok");
@@ -942,7 +961,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 async function main() {
   const serverUrl = resolveServerUrl();
   const pkg = JSON.parse(await readFile(resolve(mobileRoot, "package.json"), "utf8"));
-  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.2";
+  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.3";
   const brandMarkSvg = (await readFile(brandSvgPath, "utf8"))
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();

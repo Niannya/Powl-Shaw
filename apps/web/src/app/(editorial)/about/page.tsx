@@ -4,8 +4,7 @@ import { connection } from "next/server";
 import { CACHE_TAGS } from "@powlshaw/contracts";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { P3_UI_COPY } from "@/config/site-copy";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
 
 export const instant = false;
@@ -111,8 +110,9 @@ function renderInlineEmphasis(text: string): Array<string | { bold?: string; cod
  */
 export default async function AboutPage() {
   await connection();
-  const [copy, markdown] = await Promise.all([
+  const [copy, p3, markdown] = await Promise.all([
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p3"),
     getAboutMarkdownCached(),
   ]);
   const blocks = parseSimpleMarkdownBlocks(markdown);
@@ -126,7 +126,7 @@ export default async function AboutPage() {
       <BreadcrumbBar
         items={[
           { label: "首页", href: "/home" },
-          { label: copy.pages.about.eyebrow || P3_UI_COPY.about.pageTitle },
+          { label: copy.pages.about.eyebrow || p3.about.pageTitle },
         ]}
       />
 
@@ -136,7 +136,7 @@ export default async function AboutPage() {
           tabIndex={-1}
           className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.6rem,2.6vw,2.1rem)] leading-[1.3] font-normal tracking-[0.04em] text-[var(--ink-primary)] outline-none"
         >
-          {copy.pages.about.eyebrow || P3_UI_COPY.about.pageTitle}
+          {copy.pages.about.eyebrow || p3.about.pageTitle}
         </h1>
       </header>
 

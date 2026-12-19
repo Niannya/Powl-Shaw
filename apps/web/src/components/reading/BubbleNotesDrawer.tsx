@@ -1,7 +1,7 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { useMemo, useState, type FormEvent } from "react";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import {
   CHAPTER_NOTE_PARAGRAPH_INDEX,
   type MarginBubbleViewDto,
@@ -19,7 +19,7 @@ import {
   PaperDrawer,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 import type { CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
@@ -85,7 +85,8 @@ export function BubbleNotesDrawer({
   const catalog = useSiteCopy();
 
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
+  const composerSectionRef = useRef<HTMLElement | null>(null);
 
   const [scopeFilter, setScopeFilter] = useState<"all" | "mine">("all");
   const [partnerFilter, setPartnerFilter] = useState<string>("");
@@ -133,6 +134,14 @@ export function BubbleNotesDrawer({
 
   const effectiveComposeMode: "quote" | "chapter_note" =
     activeTabOverride ?? (pendingAnchor ? "quote" : initialComposeMode);
+
+  useEffect(() => {
+    if (!open || pendingAnchor === null || !canWrite) return;
+    const frameId = window.requestAnimationFrame(() => {
+      composerSectionRef.current?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
+    });
+    return () => window.cancelAnimationFrame(frameId);
+  }, [open, pendingAnchor, canWrite]);
 
   const totalChapterNotesCount = useMemo(
     () => bubbles.filter((bubble) => bubble.isChapterNote).length,
@@ -350,7 +359,7 @@ export function BubbleNotesDrawer({
               </span>
             ) : null}
           </div>
-          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
             {bubble.createdDateLabel}
           </span>
         </div>
@@ -498,7 +507,7 @@ export function BubbleNotesDrawer({
                               </span>
                             ) : null}
                           </div>
-                          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                             {reply.createdDateLabel}
                           </span>
                         </div>
@@ -568,6 +577,7 @@ export function BubbleNotesDrawer({
                       required
                       maxLength={1000}
                       containerClassName="min-w-0 flex-1 [&>label]:sr-only"
+                      className="max-sm:text-[16px]"
                       label={
                         activeTarget
                           ? formatSiteCopy(p5.replyToTemplate, { name: activeTarget.displayName })
@@ -611,187 +621,195 @@ export function BubbleNotesDrawer({
       onClose={handleDrawerClose}
       title={title ?? p5.notesDrawerHeading}
       mobileBottom={true}
-      widthClass="w-[min(27rem,92dvw)]"
+      widthClass="sm:w-[clamp(300px,44dvw,360px)] lg:w-[360px] xl:w-[384px]"
+      bodyClassName="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      <div className="flex flex-col gap-4">
-        {notice ? <StatusNotice variant={notice.variant}>{notice.text}</StatusNotice> : null}
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="shrink-0 space-y-2.5 pb-2.5">
+          {notice ? <StatusNotice variant={notice.variant}>{notice.text}</StatusNotice> : null}
 
-        {/* Single-Mode Hairline Underline Switch (`划线批注` | `整章批注` — never stacked simultaneously) */}
-        <div
-          role="tablist"
-          aria-label={title ?? p5.notesDrawerHeading}
-          className="flex items-center gap-5 border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
-        >
-          <button
-            type="button"
-            role="tab"
-            id="ps-notes-tab-quote"
-            aria-selected={effectiveComposeMode === "quote"}
-            aria-controls="ps-notes-panel-quote"
-            onClick={() => switchTab("quote")}
-            className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
-              effectiveComposeMode === "quote"
-                ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
-                : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
+          {/* Single-Mode Hairline Underline Switch (`划线批注` | `整章批注` — never stacked simultaneously) */}
+          <div
+            role="tablist"
+            aria-label={title ?? p5.notesDrawerHeading}
+            className="flex items-center gap-5 border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
           >
-            <span>{p5.quoteDrawerTabLabel}</span>
-            <span className="font-[family-name:var(--font-mono)] text-[11.5px] tabular-nums">
-              ({totalQuoteBubblesCount})
-            </span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              id="ps-notes-tab-quote"
+              aria-selected={effectiveComposeMode === "quote"}
+              aria-controls="ps-notes-panel-quote"
+              onClick={() => switchTab("quote")}
+              className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
+                effectiveComposeMode === "quote"
+                  ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
+                  : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <span>{p5.quoteDrawerTabLabel}</span>
+              <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
+                ({totalQuoteBubblesCount})
+              </span>
+            </button>
 
-          <button
-            type="button"
-            role="tab"
-            id="ps-notes-tab-chapter"
-            aria-selected={effectiveComposeMode === "chapter_note"}
-            aria-controls="ps-notes-panel-chapter"
-            onClick={() => switchTab("chapter_note")}
-            className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
-              effectiveComposeMode === "chapter_note"
-                ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
-                : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
-            }`}
-          >
-            <span>{chapterNotesTitle}</span>
-            <span className="font-[family-name:var(--font-mono)] text-[11.5px] tabular-nums">
-              ({totalChapterNotesCount})
-            </span>
-          </button>
+            <button
+              type="button"
+              role="tab"
+              id="ps-notes-tab-chapter"
+              aria-selected={effectiveComposeMode === "chapter_note"}
+              aria-controls="ps-notes-panel-chapter"
+              onClick={() => switchTab("chapter_note")}
+              className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
+                effectiveComposeMode === "chapter_note"
+                  ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
+                  : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+              }`}
+            >
+              <span>{chapterNotesTitle}</span>
+              <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
+                ({totalChapterNotesCount})
+              </span>
+            </button>
+          </div>
+
+          {/* Partner / Mine Filter Strip (hidden when zero bubbles) */}
+          {bubbles.length > 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+              <div className="flex items-center gap-1.5">
+                {(
+                  [
+                    { key: "all", label: readingCopy.filterAllPartners },
+                    { key: "mine", label: readingCopy.filterMineOnly },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    aria-pressed={scopeFilter === tab.key}
+                    onClick={() => setScopeFilter(tab.key)}
+                    className={`inline-flex min-h-[34px] cursor-pointer items-center border px-2.5 max-sm:min-h-[44px] ${
+                      scopeFilter === tab.key
+                        ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                        : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+
+              {coReaderOptions.length > 1 ? (
+                <select
+                  aria-label={p5.notesFilterPartnerLabel}
+                  value={partnerFilter}
+                  onChange={(e) => setPartnerFilter(e.target.value)}
+                  className="min-h-[34px] border-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] max-sm:min-h-[44px] max-sm:text-[16px]"
+                >
+                  <option value="">{p5.notesFilterAllPartners}</option>
+                  {coReaderOptions.map((opt) => (
+                    <option key={opt.displayName} value={opt.displayName}>
+                      {opt.displayName} ({opt.count})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
+            </div>
+          ) : null}
         </div>
 
-        {/* Partner / Mine Filter Strip (hidden when zero bubbles) */}
-        {bubbles.length > 0 ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-1 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  { key: "all", label: readingCopy.filterAllPartners },
-                  { key: "mine", label: readingCopy.filterMineOnly },
-                ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  type="button"
-                  aria-pressed={scopeFilter === tab.key}
-                  onClick={() => setScopeFilter(tab.key)}
-                  className={`inline-flex min-h-[34px] cursor-pointer items-center border px-2.5 max-sm:min-h-[44px] ${
-                    scopeFilter === tab.key
-                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                      : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              ))}
-            </div>
+        {/* Dedicated Scrollable Bubble List Region */}
+        <div className="ps-thin-scroll min-h-0 flex-1 overflow-y-auto py-2 pr-0.5">
+          {effectiveComposeMode === "chapter_note" ? (
+            <section
+              id="ps-notes-panel-chapter"
+              role="tabpanel"
+              aria-labelledby="ps-notes-tab-chapter"
+              data-chapter-notes-slot="true"
+              className="flex flex-col gap-2.5"
+            >
+              {chapterNotes.length === 0 ? (
+                <EmptyState message={p5.chapterNotesEmpty} showWatermark={false} className="py-7" />
+              ) : (
+                <div className="flex flex-col gap-2.5">{chapterNotes.map(renderBubbleCard)}</div>
+              )}
+            </section>
+          ) : (
+            <section
+              id="ps-notes-panel-quote"
+              role="tabpanel"
+              aria-labelledby="ps-notes-tab-quote"
+              className="flex flex-col gap-2.5"
+            >
+              {focusedParagraphIndex !== null ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-hair)] pb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                  <span className="text-[var(--ink-muted)]">
+                    {formatSiteCopy(p5.quoteParagraphLabelTemplate, {
+                      paragraph: focusedParagraphIndex + 1,
+                    })}{" "}
+                    · {p5.quoteBubblesHeading} ({quoteBubbles.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onClearFocusedParagraph}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
+                  >
+                    [ {p5.notesShowAllParagraphs} ]
+                  </button>
+                </div>
+              ) : null}
 
-            {coReaderOptions.length > 1 ? (
-              <select
-                aria-label={p5.notesFilterPartnerLabel}
-                value={partnerFilter}
-                onChange={(e) => setPartnerFilter(e.target.value)}
-                className="min-h-[34px] border-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] max-sm:min-h-[44px]"
-              >
-                <option value="">{p5.notesFilterAllPartners}</option>
-                {coReaderOptions.map((opt) => (
-                  <option key={opt.displayName} value={opt.displayName}>
-                    {opt.displayName} ({opt.count})
-                  </option>
-                ))}
-              </select>
-            ) : null}
-          </div>
-        ) : null}
+              {quoteBubbles.length === 0 ? (
+                <EmptyState
+                  message={catalog.empty.readingChapterBubbles}
+                  showWatermark={false}
+                  className="py-7"
+                />
+              ) : (
+                <div className="flex flex-col gap-2.5">{quoteBubbles.map(renderBubbleCard)}</div>
+              )}
+            </section>
+          )}
+        </div>
 
-        {/* Active Single-Mode List Panel */}
-        {effectiveComposeMode === "chapter_note" ? (
-          <section
-            id="ps-notes-panel-chapter"
-            role="tabpanel"
-            aria-labelledby="ps-notes-tab-chapter"
-            data-chapter-notes-slot="true"
-            className="flex flex-col gap-2.5"
-          >
-            {chapterNotes.length === 0 ? (
-              <EmptyState message={p5.chapterNotesEmpty} showWatermark={false} className="py-7" />
-            ) : (
-              <div className="flex flex-col gap-2.5">{chapterNotes.map(renderBubbleCard)}</div>
-            )}
-          </section>
-        ) : (
-          <section
-            id="ps-notes-panel-quote"
-            role="tabpanel"
-            aria-labelledby="ps-notes-tab-quote"
-            className="flex flex-col gap-2.5"
-          >
-            {focusedParagraphIndex !== null ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-[var(--border-hair)] pb-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                <span className="text-[var(--ink-muted)]">
-                  {formatSiteCopy(p5.quoteParagraphLabelTemplate, {
-                    paragraph: focusedParagraphIndex + 1,
-                  })}{" "}
-                  · {p5.quoteBubblesHeading} ({quoteBubbles.length})
-                </span>
-                <button
-                  type="button"
-                  onClick={onClearFocusedParagraph}
-                  className="inline-flex min-h-[34px] cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] hover:underline max-sm:min-h-[44px]"
-                >
-                  [ {p5.notesShowAllParagraphs} ]
-                </button>
-              </div>
-            ) : null}
-
-            {quoteBubbles.length === 0 ? (
-              <EmptyState
-                message={catalog.empty.readingChapterBubbles}
-                showWatermark={false}
-                className="py-7"
-              />
-            ) : (
-              <div className="flex flex-col gap-2.5">{quoteBubbles.map(renderBubbleCard)}</div>
-            )}
-          </section>
-        )}
-
-        {/* Bottom Single-Mode Composer (strictly matches active tab) */}
+        {/* Docked Bottom Single-Mode Composer (strictly matches active tab & fits above mobile keyboards) */}
         <section
+          ref={composerSectionRef}
           aria-label={
             effectiveComposeMode === "chapter_note" ? chapterNotesTitle : p5.composerHeading
           }
-          className="border-t-2 border-t-[var(--ink-primary)] bg-[var(--bg-whisper)] p-4"
+          className="shrink-0 border-t border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 pt-2.5 pb-2.5 sm:border-t-2 sm:border-t-[var(--ink-primary)] sm:p-3.5"
         >
           {!canWrite ? (
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
               {p5.composerReadonlyBlocked}
             </p>
+          ) : effectiveComposeMode === "quote" && !pendingAnchor ? (
+            <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.55] text-[var(--ink-muted)]">
+              {p5.composerNoSelectionHint}
+            </p>
           ) : (
-            <form onSubmit={(e) => void handleCreateBubble(e)} className="flex flex-col gap-3">
-              {effectiveComposeMode === "quote" ? (
-                pendingAnchor ? (
-                  <div className="border-l-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-3 py-2">
-                    <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      <span>{p5.composerSelectedQuoteLabel}</span>
-                      <button
-                        type="button"
-                        onClick={onClearPendingAnchor}
-                        className="cursor-pointer border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                      >
-                        ×
-                      </button>
-                    </div>
-                    <p className="m-0 mt-1 font-[family-name:var(--font-body-serif)] text-[0.88rem] leading-[1.65] text-[var(--ink-primary)]">
-                      {pendingAnchor.quoteExact}
-                    </p>
+            <form
+              onSubmit={(e) => void handleCreateBubble(e)}
+              className="flex flex-col gap-2 sm:gap-2.5"
+            >
+              {effectiveComposeMode === "quote" && pendingAnchor ? (
+                <div className="border-l-2 border-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-2.5 py-1.5">
+                  <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    <span>{p5.composerSelectedQuoteLabel}</span>
+                    <button
+                      type="button"
+                      onClick={onClearPendingAnchor}
+                      aria-label={p5.replyCancelAction}
+                      className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                    >
+                      ×
+                    </button>
                   </div>
-                ) : (
-                  <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
-                    {p5.composerNoSelectionHint}
+                  <p className="m-0 mt-0.5 line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.86rem] leading-[1.55] text-[var(--ink-primary)] sm:line-clamp-3">
+                    {pendingAnchor.quoteExact}
                   </p>
-                )
+                </div>
               ) : null}
 
               <HairlineTextarea
@@ -801,7 +819,8 @@ export function BubbleNotesDrawer({
                 }
                 required={effectiveComposeMode === "chapter_note"}
                 containerClassName="[&>label]:sr-only"
-                rows={3}
+                className="py-1.5 leading-[1.6] max-sm:text-[16px]"
+                rows={2}
                 maxLength={1000}
                 placeholder={
                   effectiveComposeMode === "chapter_note"
@@ -812,35 +831,43 @@ export function BubbleNotesDrawer({
                 onChange={(e) => setNoteText(e.target.value)}
               />
 
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {ownAuthors.length > 0 ? (
+              <div className="flex flex-wrap items-end gap-2">
+                <div className="grid min-w-0 flex-1 grid-cols-2 gap-2">
+                  {ownAuthors.length > 0 ? (
+                    <HairlineSelect
+                      label={p5.composerAuthorLabel}
+                      containerClassName="[&>label]:sr-only"
+                      className="min-h-[38px] max-sm:min-h-[44px] max-sm:text-[16px]"
+                      value={authorSlug}
+                      onChange={(e) => setAuthorSlug(e.target.value)}
+                    >
+                      {ownAuthors.map((author) => (
+                        <option key={author.slug} value={author.slug}>
+                          {author.displayName}
+                        </option>
+                      ))}
+                      <option value="">{p5.enrollPenNameDefaultAccount}</option>
+                    </HairlineSelect>
+                  ) : null}
+
                   <HairlineSelect
-                    label={p5.composerAuthorLabel}
-                    value={authorSlug}
-                    onChange={(e) => setAuthorSlug(e.target.value)}
+                    label={p5.composerVisibilityLabel}
+                    containerClassName={
+                      ownAuthors.length > 0
+                        ? "[&>label]:sr-only"
+                        : "col-span-2 [&>label]:sr-only"
+                    }
+                    className="min-h-[38px] max-sm:min-h-[44px] max-sm:text-[16px]"
+                    value={visibility}
+                    onChange={(e) =>
+                      setVisibility(e.target.value as "co_reading_shared" | "private_self")
+                    }
                   >
-                    {ownAuthors.map((author) => (
-                      <option key={author.slug} value={author.slug}>
-                        {author.displayName}
-                      </option>
-                    ))}
-                    <option value="">{p5.enrollPenNameDefaultAccount}</option>
+                    <option value="co_reading_shared">{readingCopy.bubbleSharedOption}</option>
+                    <option value="private_self">{readingCopy.bubblePrivateOption}</option>
                   </HairlineSelect>
-                ) : null}
+                </div>
 
-                <HairlineSelect
-                  label={p5.composerVisibilityLabel}
-                  value={visibility}
-                  onChange={(e) =>
-                    setVisibility(e.target.value as "co_reading_shared" | "private_self")
-                  }
-                >
-                  <option value="co_reading_shared">{readingCopy.bubbleSharedOption}</option>
-                  <option value="private_self">{readingCopy.bubblePrivateOption}</option>
-                </HairlineSelect>
-              </div>
-
-              <div className="flex justify-end pt-1">
                 <ArictiaButton
                   type="submit"
                   tone="zone"

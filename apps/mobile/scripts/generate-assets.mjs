@@ -13,7 +13,7 @@ const DAY_BG = "#F9F8F5";
 const DAY_INK = "#1B1A18";
 const DAY_ACCENT = "#B2342C";
 
-const NIGHT_BG = "#141311";
+const NIGHT_BG = "#181511";
 const NIGHT_INK = "#EBE6DD";
 const NIGHT_ACCENT = "#CC6258";
 
@@ -310,12 +310,12 @@ async function generateAndroidAssets(inner) {
   await Promise.all([
     writeFile(
       resolve(resDir, "values", "colors.xml"),
-      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ps_splash_bg">${DAY_BG}</color>\n</resources>\n`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="colorPrimary">${DAY_INK}</color>\n    <color name="colorPrimaryDark">${DAY_INK}</color>\n    <color name="colorAccent">${DAY_ACCENT}</color>\n    <color name="ps_splash_bg">${DAY_BG}</color>\n</resources>\n`,
       "utf8",
     ),
     writeFile(
       resolve(resDir, "values-night", "colors.xml"),
-      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ps_splash_bg">${NIGHT_BG}</color>\n</resources>\n`,
+      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="colorPrimary">${NIGHT_BG}</color>\n    <color name="colorPrimaryDark">${NIGHT_BG}</color>\n    <color name="colorAccent">${NIGHT_ACCENT}</color>\n    <color name="ps_splash_bg">${NIGHT_BG}</color>\n</resources>\n`,
       "utf8",
     ),
   ]);

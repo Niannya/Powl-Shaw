@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useId, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -12,7 +12,6 @@ import {
   Icon,
   StatusNotice,
 } from "@/components/primitives";
-import { P2_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 const USERNAME_RE = /^[a-z0-9_-]{2,32}$/;
@@ -74,6 +73,7 @@ function PasswordField({
   minLength = 8,
   maxLength = 200,
 }: Readonly<PasswordFieldProps>) {
+  const p2Copy = useExtraCopy("p2");
   const [visible, setVisible] = useState(false);
   const inputId = useId();
   const hintId = `${inputId}-hint`;
@@ -123,7 +123,7 @@ function PasswordField({
           onClick={() => setVisible((prev) => !prev)}
           disabled={disabled}
           aria-pressed={visible}
-          aria-label={visible ? P2_UI_COPY.auth.hidePasswordAria : P2_UI_COPY.auth.showPasswordAria}
+          aria-label={visible ? p2Copy.auth.hidePasswordAria : p2Copy.auth.showPasswordAria}
           className="absolute right-0 inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:text-[var(--ink-muted)]"
         >
           <Icon name={visible ? "eye-off" : "eye"} size={16} />
@@ -140,6 +140,7 @@ export interface LoginFormProps {
 
 export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
 
   const router = useRouter();
   const resolveTargetNext = (): string => {
@@ -172,14 +173,14 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
     const normalizedUsername = username.trim();
     const nextFieldErrors: { username?: string; password?: string } = {};
     if (normalizedUsername.length < 2 || normalizedUsername.length > 64) {
-      nextFieldErrors.username = P2_UI_COPY.auth.usernameHint;
+      nextFieldErrors.username = p2Copy.auth.usernameHint;
     }
     if (password.length < 8 || password.length > 200) {
-      nextFieldErrors.password = P2_UI_COPY.auth.passwordHint;
+      nextFieldErrors.password = p2Copy.auth.passwordHint;
     }
     if (nextFieldErrors.username || nextFieldErrors.password) {
       setFieldErrors(nextFieldErrors);
-      setFormError(P2_UI_COPY.auth.errorInvalidInput);
+      setFormError(p2Copy.auth.errorInvalidInput);
       return;
     }
     setFieldErrors({});
@@ -201,7 +202,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
       } | null;
 
       if (response.ok && payload?.ok) {
-        setFormSuccess(P2_UI_COPY.auth.loginSuccessNotice);
+        setFormSuccess(p2Copy.auth.loginSuccessNotice);
         window.dispatchEvent(new Event("ps-auth-change"));
         router.push(resolveTargetNext());
         router.refresh();
@@ -212,18 +213,18 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
       if (response.status === 429 || code === "rate_limited") {
         setFormError(resolveRateLimitMessage(response, payload));
       } else if (code === "invalid_credentials") {
-        setFormError(P2_UI_COPY.auth.errorInvalidCredentials);
+        setFormError(p2Copy.auth.errorInvalidCredentials);
       } else if (code === "account_suspended" || code === "account_inactive") {
-        setFormError(P2_UI_COPY.auth.errorAccountSuspended);
+        setFormError(p2Copy.auth.errorAccountSuspended);
       } else if (code === "account_deactivated") {
-        setFormError(P2_UI_COPY.auth.errorAccountDeactivated);
+        setFormError(p2Copy.auth.errorAccountDeactivated);
       } else if (code === "invalid_input" || code === "invalid_json") {
-        setFormError(P2_UI_COPY.auth.errorInvalidInput);
+        setFormError(p2Copy.auth.errorInvalidInput);
       } else {
-        setFormError(P2_UI_COPY.auth.errorNetwork);
+        setFormError(p2Copy.auth.errorNetwork);
       }
     } catch {
-      setFormError(P2_UI_COPY.auth.errorNetwork);
+      setFormError(p2Copy.auth.errorNetwork);
     } finally {
       setSubmitting(false);
     }
@@ -241,7 +242,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
+          hint={p2Copy.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -258,7 +259,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 
         <PasswordField
           label={authCopy.passwordLabel}
-          hint={P2_UI_COPY.auth.passwordHint}
+          hint={p2Copy.auth.passwordHint}
           value={password}
           onChange={setPassword}
           error={fieldErrors.password ?? null}
@@ -293,6 +294,7 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
 
 export function RegisterForm() {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
 
   const router = useRouter();
   const authCopy = catalog.pages.auth;
@@ -323,13 +325,13 @@ export function RegisterForm() {
 
     const nextErrors: typeof fieldErrors = {};
     if (trimmedInvite.length < 4 || trimmedInvite.length > 64) {
-      nextErrors.inviteCode = P2_UI_COPY.auth.inviteCodeHint;
+      nextErrors.inviteCode = p2Copy.auth.inviteCodeHint;
     }
     if (!USERNAME_RE.test(normalizedUsername)) {
-      nextErrors.username = P2_UI_COPY.auth.usernameHint;
+      nextErrors.username = p2Copy.auth.usernameHint;
     }
     if (password.length < 8 || password.length > 200) {
-      nextErrors.password = P2_UI_COPY.auth.passwordHint;
+      nextErrors.password = p2Copy.auth.passwordHint;
     }
     const displayNameLen = Array.from(trimmedDisplayName).length;
     if (
@@ -337,11 +339,11 @@ export function RegisterForm() {
       displayNameLen > 24 ||
       /[\u0000-\u001f\u007f]/u.test(trimmedDisplayName)
     ) {
-      nextErrors.initialDisplayName = P2_UI_COPY.auth.errorDisplayNameRange;
+      nextErrors.initialDisplayName = p2Copy.auth.errorDisplayNameRange;
     }
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
-      setFormError(P2_UI_COPY.auth.errorInvalidInput);
+      setFormError(p2Copy.auth.errorInvalidInput);
       return;
     }
 
@@ -371,7 +373,7 @@ export function RegisterForm() {
       } | null;
 
       if (response.ok && payload?.ok) {
-        setFormSuccess(P2_UI_COPY.auth.registerSuccessNotice);
+        setFormSuccess(p2Copy.auth.registerSuccessNotice);
         window.dispatchEvent(new Event("ps-auth-change"));
         router.push("/desk");
         router.refresh();
@@ -389,19 +391,19 @@ export function RegisterForm() {
         setFieldErrors({ inviteCode: catalog.errors.inviteCodeInvalid });
         setFormError(catalog.errors.inviteCodeInvalid);
       } else if (code === "username_taken") {
-        setFieldErrors({ username: P2_UI_COPY.auth.errorUsernameTaken });
-        setFormError(P2_UI_COPY.auth.errorUsernameTaken);
+        setFieldErrors({ username: p2Copy.auth.errorUsernameTaken });
+        setFormError(p2Copy.auth.errorUsernameTaken);
       } else if (code === "author_slug_taken") {
-        const msg = P2_UI_COPY.auth.errorAuthorSlugTakenAuto;
+        const msg = p2Copy.auth.errorAuthorSlugTakenAuto;
         setFieldErrors({ username: msg });
         setFormError(msg);
       } else if (code === "invalid_input" || code === "invalid_json") {
-        setFormError(P2_UI_COPY.auth.errorInvalidInput);
+        setFormError(p2Copy.auth.errorInvalidInput);
       } else {
-        setFormError(P2_UI_COPY.auth.errorNetwork);
+        setFormError(p2Copy.auth.errorNetwork);
       }
     } catch {
-      setFormError(P2_UI_COPY.auth.errorNetwork);
+      setFormError(p2Copy.auth.errorNetwork);
     } finally {
       setSubmitting(false);
     }
@@ -419,7 +421,7 @@ export function RegisterForm() {
 
         <HairlineInput
           label={authCopy.inviteCodeLabel}
-          hint={P2_UI_COPY.auth.inviteCodeHint}
+          hint={p2Copy.auth.inviteCodeHint}
           name="inviteCode"
           value={inviteCode}
           onChange={(e) => setInviteCode(e.target.value)}
@@ -436,7 +438,7 @@ export function RegisterForm() {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
+          hint={p2Copy.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -453,7 +455,7 @@ export function RegisterForm() {
 
         <PasswordField
           label={authCopy.passwordLabel}
-          hint={P2_UI_COPY.auth.passwordHint}
+          hint={p2Copy.auth.passwordHint}
           value={password}
           onChange={setPassword}
           error={fieldErrors.password ?? null}
@@ -463,7 +465,7 @@ export function RegisterForm() {
 
         <HairlineInput
           label={authCopy.initialPenNameLabel}
-          hint={P2_UI_COPY.auth.initialDisplayNameHint}
+          hint={p2Copy.auth.initialDisplayNameHint}
           name="initialDisplayName"
           value={initialDisplayName}
           onChange={(e) => setInitialDisplayName(e.target.value)}
@@ -489,7 +491,7 @@ export function RegisterForm() {
             href="/login"
             className="inline-flex min-h-[44px] items-center text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
           >
-            {P2_UI_COPY.auth.backToLoginLink}
+            {p2Copy.auth.backToLoginLink}
           </Link>
         </div>
       </form>
@@ -499,6 +501,7 @@ export function RegisterForm() {
 
 export function ResetPasswordForm() {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
 
   const authCopy = catalog.pages.auth;
 
@@ -526,18 +529,18 @@ export function ResetPasswordForm() {
 
     const nextErrors: typeof fieldErrors = {};
     if (normalizedUsername.length < 2 || normalizedUsername.length > 64) {
-      nextErrors.username = P2_UI_COPY.auth.usernameHint;
+      nextErrors.username = p2Copy.auth.usernameHint;
     }
     if (trimmedToken.length < 8 || trimmedToken.length > 64) {
-      nextErrors.resetToken = P2_UI_COPY.auth.resetTokenHint;
+      nextErrors.resetToken = p2Copy.auth.resetTokenHint;
     }
     if (newPassword.length < 8 || newPassword.length > 200) {
-      nextErrors.newPassword = P2_UI_COPY.auth.passwordHint;
+      nextErrors.newPassword = p2Copy.auth.passwordHint;
     }
 
     if (Object.keys(nextErrors).length > 0) {
       setFieldErrors(nextErrors);
-      setFormError(P2_UI_COPY.auth.errorInvalidInput);
+      setFormError(p2Copy.auth.errorInvalidInput);
       return;
     }
 
@@ -575,16 +578,16 @@ export function ResetPasswordForm() {
         setFieldErrors({ resetToken: catalog.errors.resetTokenExpired });
         setFormError(catalog.errors.resetTokenExpired);
       } else if (code === "account_suspended" || code === "account_inactive") {
-        setFormError(P2_UI_COPY.auth.errorAccountSuspended);
+        setFormError(p2Copy.auth.errorAccountSuspended);
       } else if (code === "account_deactivated") {
-        setFormError(P2_UI_COPY.auth.errorAccountDeactivated);
+        setFormError(p2Copy.auth.errorAccountDeactivated);
       } else if (code === "invalid_input" || code === "invalid_json") {
-        setFormError(P2_UI_COPY.auth.errorInvalidInput);
+        setFormError(p2Copy.auth.errorInvalidInput);
       } else {
-        setFormError(P2_UI_COPY.auth.errorNetwork);
+        setFormError(p2Copy.auth.errorNetwork);
       }
     } catch {
-      setFormError(P2_UI_COPY.auth.errorNetwork);
+      setFormError(p2Copy.auth.errorNetwork);
     } finally {
       setSubmitting(false);
     }
@@ -601,12 +604,12 @@ export function ResetPasswordForm() {
         {resetCompleted ? (
           <StatusNotice variant="success">
             <div className="flex flex-col gap-2">
-              <span>{P2_UI_COPY.auth.resetSuccessNotice}</span>
+              <span>{p2Copy.auth.resetSuccessNotice}</span>
               <Link
                 href="/login"
                 className="inline-flex min-h-[44px] items-center font-medium text-[var(--ink-primary)] underline underline-offset-[0.2em]"
               >
-                {P2_UI_COPY.auth.backToLoginLink}
+                {p2Copy.auth.backToLoginLink}
               </Link>
             </div>
           </StatusNotice>
@@ -614,7 +617,7 @@ export function ResetPasswordForm() {
 
         <HairlineInput
           label={authCopy.usernameLabel}
-          hint={P2_UI_COPY.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
+          hint={p2Copy.auth.usernameHint + "，注册后作为公开主页地址，无法更改。"}
           name="username"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
@@ -631,7 +634,7 @@ export function ResetPasswordForm() {
 
         <HairlineInput
           label={authCopy.resetTokenLabel}
-          hint={P2_UI_COPY.auth.resetTokenHint}
+          hint={p2Copy.auth.resetTokenHint}
           name="resetToken"
           value={resetToken}
           onChange={(e) => setResetToken(e.target.value)}
@@ -649,7 +652,7 @@ export function ResetPasswordForm() {
 
         <PasswordField
           label={authCopy.newPasswordLabel}
-          hint={P2_UI_COPY.auth.passwordHint}
+          hint={p2Copy.auth.passwordHint}
           value={newPassword}
           onChange={setNewPassword}
           error={fieldErrors.newPassword ?? null}
@@ -668,13 +671,13 @@ export function ResetPasswordForm() {
             href="/login"
             className="inline-flex min-h-[44px] items-center text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
           >
-            {P2_UI_COPY.auth.backToLoginLink}
+            {p2Copy.auth.backToLoginLink}
           </Link>
           <Link
             href="/home"
             className="inline-flex min-h-[44px] items-center text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
           >
-            {P2_UI_COPY.auth.backToHomeLink}
+            {p2Copy.auth.backToHomeLink}
           </Link>
         </div>
       </form>

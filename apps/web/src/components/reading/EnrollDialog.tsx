@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
@@ -11,7 +11,6 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { P5_UI_COPY } from "@/config/site-copy";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 
 export interface EnrollDialogProps {
@@ -45,7 +44,7 @@ export function EnrollDialog({
   const catalog = useSiteCopy();
 
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string>(ownAuthors[0]?.slug ?? "");
   const [spoilerLockEnabled, setSpoilerLockEnabled] = useState<boolean>(true);

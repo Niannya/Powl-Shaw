@@ -1,11 +1,11 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useState, type ChangeEvent } from "react";
 import Link from "next/link";
 import { fetchAnthologyBundleAction } from "@/app/(editorial)/search/actions";
 import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import { buildAnthologyEpubBlob } from "@/lib/ui/book-anthology-epub";
 import { downloadBlob } from "@/lib/ui/download-blob";
@@ -25,11 +25,13 @@ import { PDFDocument } from "pdf-lib";
  */
 export function BinderyDock() {
   const catalog = useSiteCopy();
+  const p3Copy = useExtraCopy("p3");
+  const p6Copy = useExtraCopy("p6");
 
   const basket = useBinderyBasket();
   const searchCopy = catalog.pages.search;
-  const p3 = P3_UI_COPY.search;
-  const p6 = P6_UI_COPY.salon;
+  const p3 = p3Copy.search;
+  const p6 = p6Copy.salon;
 
   const [notice, setNotice] = useState<{
     readonly variant: "info" | "success" | "error";
@@ -42,6 +44,7 @@ export function BinderyDock() {
   const [lastSheetOrder, setLastSheetOrder] = useState<readonly SaddleStitchSheetSpec[]>([]);
 
   const dockExpanded = basket.count > 0 && !collapsed;
+  const dockPillVisible = basket.count > 0 && collapsed;
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -50,10 +53,16 @@ export function BinderyDock() {
     } else {
       document.documentElement.removeAttribute("data-bindery-dock-open");
     }
+    if (dockPillVisible) {
+      document.documentElement.setAttribute("data-bindery-dock-pill", "true");
+    } else {
+      document.documentElement.removeAttribute("data-bindery-dock-pill");
+    }
     return () => {
       document.documentElement.removeAttribute("data-bindery-dock-open");
+      document.documentElement.removeAttribute("data-bindery-dock-pill");
     };
-  }, [dockExpanded]);
+  }, [dockExpanded, dockPillVisible]);
 
   if (basket.count === 0) return null;
 
@@ -115,8 +124,10 @@ export function BinderyDock() {
           type="button"
           data-component="bindery-dock-pill"
           onClick={() => setCollapsed(false)}
-          className="fixed right-3 z-[90] inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] shadow-[var(--shadow-popover)] hover:bg-[var(--bg-whisper)]"
-          style={{ bottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}
+          className="fixed right-3 z-[106] inline-flex min-h-[44px] cursor-pointer items-center gap-2 border border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] shadow-[var(--shadow-popover)] hover:bg-[var(--bg-whisper)]"
+          style={{
+            bottom: "calc(0.75rem + var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom))",
+          }}
         >
           <Icon name="book-open" size={14} />
           <span>{p3.staplerHeading}</span>
@@ -128,8 +139,11 @@ export function BinderyDock() {
         <aside
           aria-label={p3.staplerHeading}
           data-component="bindery-dock"
-          className="fixed inset-x-0 bottom-0 z-[90] border-t border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-4 pt-3 shadow-[0_-8px_24px_color-mix(in_oklab,var(--ink-primary)_12%,transparent)]"
-          style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}
+          className="fixed inset-x-0 z-[106] border-t border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-4 pt-3 shadow-[0_-8px_24px_color-mix(in_oklab,var(--ink-primary)_12%,transparent)]"
+          style={{
+            bottom: "var(--app-bottom-nav-h, 0px)",
+            paddingBottom: "calc(0.75rem + var(--safe-area-bottom))",
+          }}
         >
           <div className="mx-auto flex max-w-[1200px] flex-col gap-2">
             {notice ? (

@@ -29,7 +29,8 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { formatSiteCopy, P2_UI_COPY, P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 
 export interface SearchDirectoryClientProps {
@@ -90,8 +91,8 @@ export function SearchDirectoryClient({
   const searchCopy = siteCopy.pages.search;
   const modalCopy = siteCopy.chrome.searchModal;
   const glyphCopy = siteCopy.chrome.glyphs;
-  const p3 = P3_UI_COPY.search;
-  const p2Work = P2_UI_COPY.work;
+  const p3 = useExtraCopy("p3").search;
+  const p2Work = useExtraCopy("p2").work;
 
   const [draft, setDraft] = useState<SearchFilterQueryDto>(directory.filter);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
@@ -283,7 +284,7 @@ export function SearchDirectoryClient({
               onChange={(e) => setDraft((prev) => ({ ...prev, query: e.target.value }))}
               placeholder={searchCopy.queryPlaceholder}
               aria-label={searchCopy.title}
-              className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] text-[var(--ink-primary)] focus:outline-none"
+              className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] text-[var(--ink-primary)] focus:outline-none max-sm:text-[16px]"
             />
           </div>
 
@@ -418,7 +419,7 @@ export function SearchDirectoryClient({
                       includeAuthorSlugs: e.target.value ? [e.target.value] : [],
                     }))
                   }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:py-2.5"
+                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
                 >
                   <option value="">{p3.allOption}</option>
                   {directory.facets.authors.map((au) => (
@@ -441,7 +442,7 @@ export function SearchDirectoryClient({
                       includeMotifTags: e.target.value ? [e.target.value] : [],
                     }))
                   }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:py-2.5"
+                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
                 >
                   <option value="">{p3.allOption}</option>
                   {directory.facets.motifTags.map((tag) => (
@@ -506,7 +507,7 @@ export function SearchDirectoryClient({
                       excludeAuthorSlugs: e.target.value ? [e.target.value] : [],
                     }))
                   }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:py-2.5"
+                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
                 >
                   <option value="">{p3.allOption}</option>
                   {directory.facets.authors.map((au) => (
@@ -529,7 +530,7 @@ export function SearchDirectoryClient({
                       excludeMotifTags: e.target.value ? [e.target.value] : [],
                     }))
                   }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:py-2.5"
+                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
                 >
                   <option value="">{p3.allOption}</option>
                   {directory.facets.motifTags.map((tag) => (
@@ -558,7 +559,7 @@ export function SearchDirectoryClient({
                       minWords: e.target.value ? Number.parseInt(e.target.value, 10) : null,
                     }))
                   }
-                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px]"
+                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
                 />
                 <input
                   type="number"
@@ -571,7 +572,7 @@ export function SearchDirectoryClient({
                       maxWords: e.target.value ? Number.parseInt(e.target.value, 10) : null,
                     }))
                   }
-                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px]"
+                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
                 />
               </div>
             </div>
@@ -741,7 +742,7 @@ export function SearchDirectoryClient({
                   page: 1,
                 })
               }
-              className="border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:py-2.5"
+              className="border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
             >
               {SEARCH_SORT_KEYS.map((key) => (
                 <option key={key} value={key}>

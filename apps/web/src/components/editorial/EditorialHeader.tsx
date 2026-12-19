@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -11,12 +11,6 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import {
-  ACCOUNT_PROFILE_COPY,
-  APPEARANCE_COPY,
-  MOBILE_APP_COPY,
-  P4_UI_COPY,
-} from "@/config/site-copy";
 import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
@@ -245,9 +239,13 @@ export function EditorialHeader({
 
   const { nav, topbar, colophon } = catalog.chrome;
   const { pages, prologue } = catalog;
-  const reviewsCopy = P4_UI_COPY.reviews;
+  const appearanceCopy = useExtraCopy("appearance");
+  const accountProfileCopy = useExtraCopy("accountProfile");
+  const p4Copy = useExtraCopy("p4");
+  const mobileAppCopy = useExtraCopy("mobileApp");
+  const reviewsCopy = p4Copy.reviews;
   const searchShortcut = isApple ? nav.searchShortcutMac : nav.searchShortcutOther;
-  const searchTriggerLabel = APPEARANCE_COPY.searchTriggerAriaTemplate.replace(
+  const searchTriggerLabel = appearanceCopy.searchTriggerAriaTemplate.replace(
     "{shortcut}",
     searchShortcut,
   );
@@ -268,12 +266,12 @@ export function EditorialHeader({
       href: navigation.main,
       subItems: [
         {
-          label: P4_UI_COPY.events.currentPeriodPowlshawTitle,
+          label: p4Copy.events.currentPeriodPowlshawTitle,
           live: navigation.main === "/powlshaw/current",
           href: "/powlshaw/current",
         },
         {
-          label: P4_UI_COPY.events.archivedPeriodLink + nav.powlshaw,
+          label: p4Copy.events.archivedPeriodLink + nav.powlshaw,
           href: "/powlshaw",
         },
       ],
@@ -284,12 +282,12 @@ export function EditorialHeader({
       href: navigation.special,
       subItems: [
         {
-          label: P4_UI_COPY.events.currentPeriodEventsTitle,
+          label: p4Copy.events.currentPeriodEventsTitle,
           live: navigation.special === "/events/current",
           href: "/events/current",
         },
         {
-          label: P4_UI_COPY.events.archivedPeriodLink + nav.events,
+          label: p4Copy.events.archivedPeriodLink + nav.events,
           href: "/events",
         },
       ],
@@ -512,7 +510,7 @@ export function EditorialHeader({
                 href="/"
                 aria-label={colophon.backToPrologue}
                 title={colophon.backToPrologue}
-                className="ps-icon-action h-[34px] min-w-[34px] px-1.5 text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                className="ps-icon-action hidden h-[34px] min-w-[34px] px-1.5 text-[var(--ink-secondary)] no-underline hover:text-[var(--accent-vermilion-ink)] sm:inline-flex [@media(pointer:coarse)]:h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
               >
                 <Icon name="feather" size={16} />
               </Link>
@@ -589,7 +587,7 @@ export function EditorialHeader({
                       onClick={closeAccountPopover}
                       className="ps-tap-44 flex min-h-[34px] items-center px-2 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)]"
                     >
-                      {ACCOUNT_PROFILE_COPY.editAction}
+                      {accountProfileCopy.editAction}
                     </Link>
                     <Link
                       href="/desk/editor"
@@ -638,7 +636,7 @@ export function EditorialHeader({
               type="button"
               aria-expanded={drawerOpen}
               onClick={() => setDrawerOpen(true)}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 text-[var(--ink-primary)] max-[399px]:gap-1 max-[399px]:px-1 lg:hidden"
+              className="ps-header-mobile-menu-trigger inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 text-[var(--ink-primary)] max-[399px]:gap-1 max-[399px]:px-1.5 lg:hidden"
             >
               <span>{nav.mobileDrawerOpen}</span>
               <span aria-hidden="true">☰</span>
@@ -737,7 +735,7 @@ export function EditorialHeader({
                   onClick={() => setDrawerOpen(false)}
                   className="inline-flex min-h-[44px] items-center px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
                 >
-                  {ACCOUNT_PROFILE_COPY.editAction}
+                  {accountProfileCopy.editAction}
                 </Link>
                 <Link
                   href="/desk"
@@ -792,7 +790,7 @@ export function EditorialHeader({
               className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
             >
               <Icon name="bookmark" size={12} />
-              <span>{MOBILE_APP_COPY.offlineShelfTitle}</span>
+              <span>{mobileAppCopy.offlineShelfTitle}</span>
             </Link>
             <button
               type="button"
@@ -803,17 +801,17 @@ export function EditorialHeader({
               className="inline-flex min-h-[44px] w-full cursor-pointer items-center gap-1.5 border-0 bg-transparent px-2 text-left text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
             >
               <Icon name="download" size={12} />
-              <span>{MOBILE_APP_COPY.updateCheckAction}</span>
+              <span>{mobileAppCopy.updateCheckAction}</span>
             </button>
             <a
-              href={MOBILE_APP_COPY.githubReleasesUrl}
+              href={mobileAppCopy.githubReleasesUrl}
               target="_blank"
               rel="noopener noreferrer"
               onClick={() => setDrawerOpen(false)}
               className="inline-flex min-h-[44px] items-center gap-1.5 px-2 text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)]"
             >
               <Icon name="arrow-up-right" size={12} />
-              <span>{MOBILE_APP_COPY.updateOpenGithubAction}</span>
+              <span>{mobileAppCopy.updateOpenGithubAction}</span>
             </a>
             <Link
               href="/"
@@ -859,16 +857,18 @@ export function EditorialHeader({
             <div className="grid grid-cols-4 gap-2">
               {V6_PAPERS.map((p) => {
                 const active = paper === p.key;
-                const groundHex = effectiveTheme === "dark" ? p.nightHex : p.dayHex;
+                const isDark = effectiveTheme === "dark";
+                const groundHex = isDark ? p.nightHex : p.dayHex;
+                const label = isDark ? appearanceCopy[p.darkLabel] : prologue[p.label];
                 return (
                   <button
                     key={p.key}
                     type="button"
                     aria-pressed={active}
-                    aria-label={prologue[p.label]}
-                    title={prologue[p.label]}
+                    aria-label={label}
+                    title={label}
                     onClick={() => applyPaperToDom(p.key, true)}
-                    className={`flex h-[44px] w-full cursor-pointer items-center justify-center border transition-colors duration-[140ms] ${
+                    className={`flex min-h-[52px] w-full cursor-pointer flex-col items-center justify-center gap-1 border px-1 py-1 transition-colors duration-[140ms] ${
                       active
                         ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
                         : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
@@ -877,12 +877,21 @@ export function EditorialHeader({
                     <span
                       aria-hidden="true"
                       style={{ backgroundColor: groundHex }}
-                      className={`block h-[26px] w-[26px] border ${
+                      className={`ps-swatch-color block h-[20px] w-[28px] border ${
                         active
                           ? "border-[var(--zone-accent)] ring-1 ring-[var(--zone-accent)] ring-offset-1 ring-offset-[var(--bg-sheet)]"
                           : "border-[var(--border-control)]"
                       }`}
                     />
+                    <span
+                      className={`font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium ${
+                        active
+                          ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.18em]"
+                          : "text-[var(--ink-secondary)]"
+                      }`}
+                    >
+                      {label}
+                    </span>
                   </button>
                 );
               })}

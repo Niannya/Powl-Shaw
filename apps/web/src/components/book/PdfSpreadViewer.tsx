@@ -1,8 +1,7 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState } from "react";
-import { P2_UI_COPY } from "@/config/site-copy";
 import { DelayedLoadingText, Icon, PaperButton, StatusNotice } from "@/components/primitives";
 
 export interface PdfSpreadViewerProps {
@@ -22,6 +21,7 @@ export function PdfSpreadViewer({
   declaredPageCount,
 }: Readonly<PdfSpreadViewerProps>) {
   const catalog = useSiteCopy();
+  const workCopy = useExtraCopy("p2").work;
 
   const [numPages, setNumPages] = useState<number>(declaredPageCount ?? 0);
   const [currentPage, setCurrentPage] = useState<number>(1);
@@ -129,7 +129,6 @@ export function PdfSpreadViewer({
   }, [currentPage, spreadMode, numPages, loading, error]);
 
   const step = spreadMode === "double" ? 2 : 1;
-  const workCopy = P2_UI_COPY.work;
 
   return (
     <section className="ps-pdf-spread-stage my-6" aria-label={fileName}>

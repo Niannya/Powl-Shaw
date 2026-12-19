@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import type { ReactNode } from "react";
@@ -10,7 +10,7 @@ import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { P6_UI_COPY, formatSiteCopy } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 
 export interface SalonPortalClientProps {
   readonly view: SalonPortalViewDto;
@@ -38,7 +38,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
 
   const salonCopy = catalog.pages.salon;
   const emptyCopy = catalog.empty;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
 
   return (
     <WorkHoverPreviewScope>

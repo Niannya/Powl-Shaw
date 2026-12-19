@@ -6,13 +6,15 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import type { BoxAction, BoxPage, BoxPerson, BoxResult } from "@powlshaw/contracts";
 import { ArictiaButton, PaperDialog } from "@/components/primitives";
 import { submitAskboxAction } from "@/app/(editorial)/askbox/actions";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import { askboxCopy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { boxHref, loginHref, type BoxRoute } from "./box-route";
 import styles from "./askbox.module.css";
 
 export type Viewer = NonNullable<BoxPage["viewer"]>;
 
 export function useBoxAction(route: BoxRoute, viewer: Viewer) {
+  const copy = useExtraCopy("askbox");
   const [pending, start] = useTransition();
   const [error, setError] = useState<Extract<BoxResult, { ok: false }>["code"]>();
   const router = useRouter();
@@ -91,6 +93,7 @@ export function useLetterDraft<T extends { body: string }>(key: string, initial:
 }
 
 export function DraftNotice({ clear }: { clear: () => void }) {
+  const copy = useExtraCopy("askbox");
   const [open, setOpen] = useState(false);
   return (
     <div className={styles.line}>
@@ -138,13 +141,15 @@ export function DraftNotice({ clear }: { clear: () => void }) {
   );
 }
 
-export function CopyLink({ href, label = copy.copy }: { href: string; label?: string }) {
+export function CopyLink({ href, label }: { href: string; label?: string }) {
+  const copy = useExtraCopy("askbox");
+  const resolvedLabel = label ?? copy.copy;
   const [feedback, setFeedback] = useState<string>();
   useEffect(() => {
     if (feedback !== copy.copied) return;
     const id = window.setTimeout(() => setFeedback(undefined), 2500);
     return () => window.clearTimeout(id);
-  }, [feedback]);
+  }, [copy.copied, feedback]);
   async function copyLink() {
     const url = new URL(href, window.location.origin).toString();
     try {
@@ -157,7 +162,7 @@ export function CopyLink({ href, label = copy.copy }: { href: string; label?: st
   return (
     <>
       <button className={styles.action} type="button" onClick={copyLink} aria-live="polite">
-        {feedback === copy.copied ? feedback : label}
+        {feedback === copy.copied ? feedback : resolvedLabel}
       </button>
       {feedback && feedback !== copy.copied ? (
         <input
@@ -182,6 +187,7 @@ export function Paging({
   more: boolean;
   search?: boolean;
 }) {
+  const copy = useExtraCopy("askbox");
   const key = search ? "searchPage" : "page";
   const current = route[key] ?? 1;
   if (!more && current === 1) return null;
@@ -213,6 +219,7 @@ export function Paging({
 }
 
 export function WorkTitle({ work }: { work: { slug: string; title: string } }) {
+  const copy = useExtraCopy("askbox");
   return (
     <Link
       className="ps-work-row ps-folio-title ps-tap-44 inline-flex max-w-[calc(100%+0.75rem)] items-center"
@@ -223,7 +230,7 @@ export function WorkTitle({ work }: { work: { slug: string; title: string } }) {
   );
 }
 
-export function receiving(person: BoxPerson) {
+export function receiving(person: BoxPerson, copy: typeof askboxCopy = askboxCopy) {
   return !person.enabled
     ? copy.unavailable.disabled
     : !person.allowAnonymous

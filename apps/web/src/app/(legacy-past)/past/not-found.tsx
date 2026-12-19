@@ -1,10 +1,11 @@
 import Link from "next/link";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { TimeMachineReturnButton } from "@/components/time-machine/TimeMachineReturnButton";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 
-export default function PastNotFound() {
-  const copy = TIME_MACHINE_COPY.states;
+export default async function PastNotFound() {
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
+  const copy = tmCopy.states;
 
   return (
     <div className="wp-page-outer">
@@ -13,9 +14,9 @@ export default function PastNotFound() {
           <div className="wp-masthead-top">
             <div className="wp-brand">
               <p className="wp-site-title">
-                <Link href="/past">{TIME_MACHINE_COPY.site.title}</Link>
+                <Link href="/past">{tmCopy.site.title}</Link>
               </p>
-              <p className="wp-site-tagline">{TIME_MACHINE_COPY.site.tagline}</p>
+              <p className="wp-site-tagline">{tmCopy.site.tagline}</p>
             </div>
             <TimeMachineReturnButton />
           </div>
@@ -29,7 +30,7 @@ export default function PastNotFound() {
             </h1>
             <p>{copy.notFoundBody}</p>
             <Link href="/past" className="wp-read-more">
-              {TIME_MACHINE_COPY.feed.backToPastHome}
+              {tmCopy.feed.backToPastHome}
             </Link>
           </section>
         </main>

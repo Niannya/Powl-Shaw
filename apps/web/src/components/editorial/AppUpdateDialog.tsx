@@ -2,7 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArictiaButton, Icon, PaperButton, PaperDialog } from "@/components/primitives";
-import { formatSiteCopy, MOBILE_APP_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { EffectiveTheme, PaperKey } from "@/lib/ui/appearance";
 import {
   CHECK_APP_UPDATE_EVENT,
@@ -55,6 +56,11 @@ export function AppUpdateDialog({
   effectiveTheme,
   onNotify,
 }: Readonly<AppUpdateDialogProps>) {
+  const mobileAppCopy = useExtraCopy("mobileApp");
+  const mobileAppCopyRef = useRef(mobileAppCopy);
+  useEffect(() => {
+    mobileAppCopyRef.current = mobileAppCopy;
+  }, [mobileAppCopy]);
   const [release, setRelease] = useState<AppVersionPayload | null>(null);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
   const inFlightRef = useRef<boolean>(false);
@@ -79,7 +85,7 @@ export function AppUpdateDialog({
       }
 
       if (manual) {
-        onNotify(MOBILE_APP_COPY.updateCheckingStatus);
+        onNotify(mobileAppCopyRef.current.updateCheckingStatus);
       }
 
       inFlightRef.current = true;
@@ -87,9 +93,10 @@ export function AppUpdateDialog({
         const installed = native ? await getNativeAppVersion() : null;
         // If native version cannot be probed reliably, skip silent auto-nag to avoid infinite loop.
         if (!manual && native && !installed) return;
-        const res = await fetch("/api/app/version", { cache: "no-store" });
+        const url = manual ? `/api/app/version?fresh=1&_t=${Date.now()}` : "/api/app/version";
+        const res = await fetch(url, { cache: "no-store" });
         if (!res.ok || cancelled) {
-          if (manual) onNotify(MOBILE_APP_COPY.updateErrorStatus);
+          if (manual) onNotify(mobileAppCopyRef.current.updateErrorStatus);
           return;
         }
         const payload = (await res.json()) as AppVersionPayload;
@@ -108,7 +115,11 @@ export function AppUpdateDialog({
         }
 
         if (compareSemver(payload.latestVersion, installed) <= 0) {
-          if (manual) onNotify(MOBILE_APP_COPY.updateLatestStatus);
+          if (manual) {
+            onNotify(mobileAppCopyRef.current.updateLatestStatus);
+            setCurrentVersion(installed);
+            setRelease(payload);
+          }
           return;
         }
 
@@ -124,7 +135,7 @@ export function AppUpdateDialog({
         setCurrentVersion(installed);
         setRelease(payload);
       } catch {
-        if (manual) onNotify(MOBILE_APP_COPY.updateErrorStatus);
+        if (manual) onNotify(mobileAppCopyRef.current.updateErrorStatus);
       } finally {
         inFlightRef.current = false;
       }
@@ -168,12 +179,14 @@ export function AppUpdateDialog({
     <PaperDialog
       open={release !== null}
       onClose={() => setRelease(null)}
-      eyebrow={MOBILE_APP_COPY.updateDialogEyebrow}
+      eyebrow={mobileAppCopy.updateDialogEyebrow}
       title={
         release
-          ? formatSiteCopy(MOBILE_APP_COPY.updateDialogTitleTemplate, {
-              version: release.latestVersion,
-            })
+          ? isNative && currentVersion && compareSemver(release.latestVersion, currentVersion) <= 0
+            ? `${release.title}（${mobileAppCopy.updateLatestStatus.replace(/[。.]$/, "")}）`
+            : formatSiteCopy(mobileAppCopy.updateDialogTitleTemplate, {
+                version: release.latestVersion,
+              })
           : ""
       }
       closedBy="any"
@@ -182,12 +195,19 @@ export function AppUpdateDialog({
       {release ? (
         <div className="flex flex-col gap-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2.5 text-[var(--ink-muted)]">
-            <span>{release.title}</span>
+            <div className="flex flex-col gap-0.5">
+              <span>{release.title}</span>
+              {release.publishedAt ? (
+                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                  {release.publishedAt.slice(0, 10)}
+                </span>
+              ) : null}
+            </div>
             <span className="border border-[var(--border-control)] px-2 py-0.5 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-primary)] tabular-nums">
               {isNative &&
               currentVersion &&
               compareSemver(release.latestVersion, currentVersion) > 0
-                ? formatSiteCopy(MOBILE_APP_COPY.updateVersionPairTemplate, {
+                ? formatSiteCopy(mobileAppCopy.updateVersionPairTemplate, {
                     current: currentVersion,
                     latest: release.latestVersion,
                   })
@@ -204,9 +224,7 @@ export function AppUpdateDialog({
           ) : null}
 
           <p className="m-0 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 leading-[1.65] text-[var(--ink-secondary)]">
-            {isAndroid
-              ? MOBILE_APP_COPY.updateDialogAndroidHint
-              : MOBILE_APP_COPY.updateDialogIosHint}
+            {isAndroid ? mobileAppCopy.updateDialogAndroidHint : mobileAppCopy.updateDialogIosHint}
           </p>
 
           <div className="flex flex-col gap-2.5 pt-1">
@@ -222,8 +240,8 @@ export function AppUpdateDialog({
               <Icon name={isAndroid ? "download" : "arrow-up-right"} size={14} />
               <span>
                 {isAndroid
-                  ? MOBILE_APP_COPY.updateDialogDownloadAndroid
-                  : MOBILE_APP_COPY.updateDialogOpenReleaseIos}
+                  ? mobileAppCopy.updateDialogDownloadAndroid
+                  : mobileAppCopy.updateDialogOpenReleaseIos}
               </span>
             </ArictiaButton>
 
@@ -234,7 +252,7 @@ export function AppUpdateDialog({
                 onClick={() => openUrl(release.releaseUrl)}
               >
                 <Icon name="arrow-up-right" size={13} />
-                <span>{MOBILE_APP_COPY.updateOpenGithubAction}</span>
+                <span>{mobileAppCopy.updateOpenGithubAction}</span>
               </PaperButton>
               <PaperButton
                 type="button"
@@ -251,8 +269,8 @@ export function AppUpdateDialog({
                 }}
               >
                 {isNative
-                  ? MOBILE_APP_COPY.updateDialogIgnoreAction
-                  : MOBILE_APP_COPY.updateDialogLaterAction}
+                  ? mobileAppCopy.updateDialogIgnoreAction
+                  : mobileAppCopy.updateDialogLaterAction}
               </PaperButton>
             </div>
           </div>

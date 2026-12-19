@@ -1,9 +1,9 @@
 "use client";
 
-import { MOBILE_APP_COPY, P5_UI_COPY, READING_PAPER_COPY } from "@/config/site-copy";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
+  useId,
   useRef,
   useState,
   useSyncExternalStore,
@@ -31,6 +31,8 @@ import {
   selectEffectiveTheme,
   useAppearanceState,
   V6_PAPERS,
+  type ReadingDayPaperKey,
+  type ReadingNightPaperKey,
 } from "@/lib/ui/appearance";
 import { BookShellControlsProvider, useBookShellOverrides } from "@/lib/ui/book-shell-context";
 import { useClientPathname } from "@/lib/ui/client-pathname";
@@ -51,6 +53,20 @@ function extractWorkSlugFromPathname(pathname: string): string | null {
 
 const BOOK_HEADER_HIDDEN_KEY = "ps_book_header_hidden";
 const headerHiddenListeners = new Set<() => void>();
+const noopSubscribe = () => () => {};
+
+function getSupportsAnchorClient(): boolean {
+  return (
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("position-area: block-end") &&
+    CSS.supports("anchor-name: --a")
+  );
+}
+
+function getSupportsAnchorServer(): boolean {
+  return false;
+}
 
 function readHeaderHidden(): boolean {
   if (typeof window === "undefined") return false;
@@ -98,10 +114,8 @@ export interface BookShellFrameProps {
 /**
  * V6 `(book)` Immersive Inner-Book Shell (`00 §4.2`, `02 §2.1–2.2`, `07 §3.3`, `D74`):
  * - Strictly scoped to `/works/[slug]*` and `/reading/[slug]/[chapter]`.
- * - Shares active four-paper `--bg-page` ground and elevated `--bg-sheet` pure-white single-column golden folio
- *   (`--measure-book: min(100%, clamp(32em, 40em, 720px))`) with zero V5 3-column squeeze or dark washi tint.
- * - Uses `position: sticky` + `transform: translateY(-100%)` compositor collapse driven by `data-header-collapsed`
- *   which synchronously maintains `--shell-visible-h` (`tokens.css`) for exact `scroll-margin-top` and `CLS = 0`.
+ * - On `>= 640px`, `[ ⋯ ]` opens a compact anchored top-bar popover (zero duplication with `[ 纸色 · A ]`).
+ * - On `< 640px`, `[ ⋯ ]` opens a compact bottom sheet (`<= 70svh`) with 2-col actions and full reading appearance controls.
  */
 export function BookShellFrame({ children }: Readonly<BookShellFrameProps>) {
   return (
@@ -113,6 +127,11 @@ export function BookShellFrame({ children }: Readonly<BookShellFrameProps>) {
 
 function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const catalog = useSiteCopy();
+  const p3Copy = useExtraCopy("p3");
+  const p5Copy = useExtraCopy("p5");
+  const readingPaperCopy = useExtraCopy("readingPaper");
+  const appearanceCopy = useExtraCopy("appearance");
+  const mobileAppCopy = useExtraCopy("mobileApp");
 
   useRoutePopoverCleanup();
   const router = useRouter();
@@ -125,7 +144,9 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
     activeFontSizePx,
     effectiveStandardPaper: standardPaper,
   } = useReaderPrefs(activeWorkSlug);
+
   const [toolsDrawerOpen, setToolsDrawerOpen] = useState(false);
+  const [desktopToolsOpen, setDesktopToolsOpen] = useState(false);
   const [retracted, setRetracted] = useState(false);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [headerHasFocus, setHeaderHasFocus] = useState(false);
@@ -136,15 +157,73 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   );
   const { paper, readingDayPaper, readingNightPaper, readingLeading, effectiveTheme } =
     useAppearanceState();
+
+  const rawId = useId();
+  const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "");
+  const desktopToolsPopoverId = `ps-reader-tools-${safeId}`;
+  const desktopToolsAnchor = `--ps-reader-tools-anchor-${safeId}`;
+  const desktopToolsTriggerRef = useRef<HTMLButtonElement>(null);
+  const desktopToolsPopoverRef = useRef<HTMLDivElement>(null);
+  const supportsAnchor = useSyncExternalStore(
+    noopSubscribe,
+    getSupportsAnchorClient,
+    getSupportsAnchorServer,
+  );
+  const [desktopToolsPos, setDesktopToolsPos] = useState<{ top: number; right: number }>({
+    top: 48,
+    right: 16,
+  });
+
   const isDarkTheme = effectiveTheme === "dark";
   const activeReadingPaperLabel = isDarkTheme
-    ? READING_PAPER_COPY.nightLabels[readingNightPaper]
-    : READING_PAPER_COPY.dayLabels[readingDayPaper];
+    ? readingPaperCopy.nightLabels[readingNightPaper]
+    : readingPaperCopy.dayLabels[readingDayPaper];
+  const getPagePaperLabel = (item: (typeof V6_PAPERS)[number]) =>
+    isDarkTheme ? appearanceCopy[item.darkLabel] : catalog.prologue[item.label];
   const activePagePaper = V6_PAPERS.find((item) => item.key === paper);
-  const activePagePaperLabel = activePagePaper ? catalog.prologue[activePagePaper.label] : "";
+  const activePagePaperLabel = activePagePaper ? getPagePaperLabel(activePagePaper) : "";
 
   const lastScrollYRef = useRef(0);
   const upwardDeltaRef = useRef(0);
+
+  useEffect(() => {
+    const el = desktopToolsPopoverRef.current;
+    if (!el) return;
+    const onBeforeToggle = () => {
+      const btn = desktopToolsTriggerRef.current;
+      if (btn && !supportsAnchor) {
+        const rect = btn.getBoundingClientRect();
+        const panelW = Math.min(300, window.innerWidth - 24);
+        const idealRight = Math.round(window.innerWidth - rect.right);
+        const maxRight = Math.max(12, window.innerWidth - panelW - 12);
+        setDesktopToolsPos({
+          top: Math.max(12, Math.min(Math.round(rect.bottom + 8), window.innerHeight - 140)),
+          right: Math.min(Math.max(12, idealRight), maxRight),
+        });
+      }
+    };
+    const onToggle = () => {
+      const nowOpen = el.matches(":popover-open");
+      setDesktopToolsOpen(nowOpen);
+      const isRouteClosing = el.getAttribute("data-route-closing") === "true";
+      if (isRouteClosing) {
+        el.removeAttribute("data-route-closing");
+        return;
+      }
+      if (
+        !nowOpen &&
+        (el.contains(document.activeElement) || document.activeElement === document.body)
+      ) {
+        desktopToolsTriggerRef.current?.focus();
+      }
+    };
+    el.addEventListener("beforetoggle", onBeforeToggle);
+    el.addEventListener("toggle", onToggle);
+    return () => {
+      el.removeEventListener("beforetoggle", onBeforeToggle);
+      el.removeEventListener("toggle", onToggle);
+    };
+  }, [supportsAnchor]);
 
   useEffect(() => {
     const onScroll = () => {
@@ -163,7 +242,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         upwardDeltaRef.current = 0;
         return;
       }
-      if (toolsDrawerOpen || headerHasFocus || hasOpenPopover || y <= vh) {
+      if (toolsDrawerOpen || desktopToolsOpen || headerHasFocus || hasOpenPopover || y <= vh) {
         upwardDeltaRef.current = 0;
         setRetracted(false);
         return;
@@ -183,7 +262,16 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
 
     window.addEventListener("scroll", onScroll, { passive: true });
     return () => window.removeEventListener("scroll", onScroll);
-  }, [toolsDrawerOpen, headerHasFocus, pinnedHidden]);
+  }, [toolsDrawerOpen, desktopToolsOpen, headerHasFocus, pinnedHidden]);
+
+  const closeDesktopTools = () => {
+    try {
+      desktopToolsPopoverRef.current?.hidePopover();
+    } catch {
+      // Ignore if already closed
+    }
+    setDesktopToolsOpen(false);
+  };
 
   const adjustFontStep = (dir: -1 | 1) => {
     writeFontStep(fontStepIndex + dir);
@@ -199,10 +287,25 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   };
 
   const { readerBar, nav, topbar } = catalog.chrome;
-  const p5 = P5_UI_COPY.reading;
-  const isPinnedHiddenVisual = pinnedHidden && !toolsDrawerOpen;
+  const p5 = p5Copy.reading;
+  const isPinnedHiddenVisual = pinnedHidden && !toolsDrawerOpen && !desktopToolsOpen;
   const isRetractedVisual =
-    isPinnedHiddenVisual || (retracted && !toolsDrawerOpen && !headerHasFocus);
+    isPinnedHiddenVisual ||
+    (retracted && !toolsDrawerOpen && !desktopToolsOpen && !headerHasFocus);
+  const mobileEscapeVisible = isRetractedVisual && !pinnedHidden;
+
+  useEffect(() => {
+    const doc = document.documentElement;
+    if (mobileEscapeVisible) {
+      doc.setAttribute("data-book-escape-visible", "true");
+    } else {
+      doc.removeAttribute("data-book-escape-visible");
+    }
+    return () => {
+      doc.removeAttribute("data-book-escape-visible");
+    };
+  }, [mobileEscapeVisible]);
+
   const showStandardPaper = overrides?.showStandardPaper ?? !isReadingRoomRoute;
   const backHref = overrides?.backHref ?? (isReadingRoomRoute ? "/reading" : "/home");
   const backLabel = overrides?.backLabel ?? readerBar.back;
@@ -217,6 +320,30 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const bookScopeStyle = {
     "--book-font-size": `${activeFontSizePx}px`,
   } as CSSProperties;
+
+  const desktopToolsTriggerStyle = supportsAnchor
+    ? ({ anchorName: desktopToolsAnchor } as CSSProperties)
+    : undefined;
+  const desktopToolsPopoverStyle: CSSProperties = supportsAnchor
+    ? ({ positionAnchor: desktopToolsAnchor } as CSSProperties)
+    : {
+        position: "fixed",
+        top: `${desktopToolsPos.top}px`,
+        right: `${desktopToolsPos.right}px`,
+        left: "auto",
+        bottom: "auto",
+        margin: 0,
+      };
+
+  const quickNavLinks = [
+    { label: nav.powlshaw, href: "/powlshaw" },
+    { label: nav.events, href: "/events" },
+    { label: nav.reading, href: "/reading" },
+    { label: nav.reviews, href: "/reviews" },
+    { label: nav.salon, href: "/salon" },
+    { label: nav.search, href: "/search" },
+    { label: mobileAppCopy.offlineShelfTitle, href: "/offline" },
+  ];
 
   return (
     <div
@@ -254,8 +381,8 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         }}
         className="ps-book-sticky-shell bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)]"
       >
-        {/* Mobile < 640px Merged 48px Single-Bar Immersive Header (`< 400px` compact abbreviations) */}
-        <div className="ps-system-ui flex h-[var(--reader-mobile-bar-h)] items-center justify-between gap-1.5 border-b border-[var(--ws-accent)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium sm:hidden">
+        {/* Mobile < 640px Merged 48px Single-Bar Immersive Header */}
+        <div className="ps-system-ui flex h-[var(--reader-mobile-bar-h)] items-center justify-between gap-1.5 border-b border-[var(--ws-accent)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium sm:hidden">
           <div className="flex shrink-0 items-center gap-0.5">
             <Link
               href={backHref}
@@ -266,8 +393,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               }}
               className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center px-1 text-[var(--ink-primary)] no-underline"
             >
-              <span className="max-[399px]:hidden">[ {backCompactLabel} ]</span>
-              <span className="min-[400px]:hidden">[ {readerBar.backCompact} ]</span>
+              <span>[ {backCompactLabel} ]</span>
             </Link>
 
             {overrides?.tocTrigger ? (
@@ -300,8 +426,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     : "text-[var(--ink-secondary)]"
                 }`}
               >
-                <span className="max-[399px]:hidden">[ {readerBar.standardPaper} ]</span>
-                <span className="min-[400px]:hidden">[ {readerBar.standardPaperCompact} ]</span>
+                <span>[ {readerBar.standardPaperCompact} ]</span>
               </button>
             ) : overrides?.notesTrigger ? (
               <button
@@ -310,9 +435,10 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 onClick={overrides.notesTrigger.onClick}
                 className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
               >
-                <span>
+                <span className="max-[399px]:hidden">
                   [ {overrides.notesTrigger.compactLabel ?? overrides.notesTrigger.label} ]
                 </span>
+                <span className="min-[400px]:hidden">[ 批注 ]</span>
               </button>
             ) : null}
 
@@ -323,21 +449,20 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               onClick={() => setToolsDrawerOpen(true)}
               className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
             >
-              <span className="max-[399px]:hidden">[ {readerBar.mobileToolsTrigger} ]</span>
-              <span className="min-[400px]:hidden">[ ⋯ ]</span>
+              <span>[ ⋯ ]</span>
             </button>
           </div>
         </div>
 
         {/* Desktop & Tablet >= 640px Single-Layer Solid Opaque `.ps-system-ui` Reading Eyebrow (`z-[102]`) */}
         <div className="hidden sm:block">
-          <div className="ps-system-ui relative z-[102] border-b border-[var(--ws-accent)]">
+          <div className="ps-system-ui relative z-[var(--z-sticky-header,102)] border-b border-[var(--ws-accent)]">
             <div className="mx-auto flex h-[var(--reader-eyebrow-h)] max-w-[1200px] items-center justify-between gap-2 px-4 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] lg:gap-3 lg:px-6">
               <div className="flex min-w-0 items-center gap-2 lg:gap-3">
                 <Link
                   href="/home"
                   aria-label={nav.brandHomeAriaLabel}
-                  className="ps-syzygy-trigger inline-flex min-h-[34px] shrink-0 items-center gap-1.5 text-[var(--ink-primary)] no-underline [@media(pointer:coarse)]:min-h-[44px]"
+                  className="ps-syzygy-trigger inline-flex min-h-[34px] shrink-0 items-center justify-center gap-1.5 text-[var(--ink-primary)] no-underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                 >
                   <BrandMark size={16} />
                 </Link>
@@ -373,15 +498,17 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 ) : null}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1.5 lg:gap-2">
+              <div className="flex shrink-0 items-center gap-1 lg:gap-2">
                 {overrides?.quickShareAction ? (
                   <button
                     type="button"
+                    aria-label={overrides.quickShareAction.label}
+                    title={overrides.quickShareAction.label}
                     onClick={overrides.quickShareAction.onClick}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline underline-offset-[0.2em] [@media(pointer:coarse)]:min-h-[44px]"
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline underline-offset-[0.2em] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center"
                   >
-                    <Icon name="image" size={12} />
-                    <span>
+                    <Icon name="image" size={13} />
+                    <span className="hidden lg:inline">
                       [{" "}
                       {overrides.quickShareAction.compactLabel ?? overrides.quickShareAction.label}{" "}
                       ]
@@ -404,15 +531,17 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     type="button"
                     disabled={overrides.bookmarkAction.disabled}
                     aria-pressed={overrides.bookmarkAction.pressed}
+                    aria-label={overrides.bookmarkAction.label}
+                    title={overrides.bookmarkAction.label}
                     onClick={overrides.bookmarkAction.onClick}
-                    className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                    className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center ${
                       overrides.bookmarkAction.pressed
                         ? "text-[var(--accent-vermilion-ink)] underline"
                         : "text-[var(--ink-secondary)]"
                     }`}
                   >
-                    <Icon name="bookmark" size={12} />
-                    <span>
+                    <Icon name="bookmark" size={13} />
+                    <span className="hidden lg:inline">
                       [ {overrides.bookmarkAction.compactLabel ?? overrides.bookmarkAction.label} ]
                     </span>
                   </button>
@@ -437,12 +566,15 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                   <PaperSchemePopover variant="eyebrow" showReadingPaper />
                   <DayNightToggle variant="eyebrow" />
                   <button
+                    ref={desktopToolsTriggerRef}
                     type="button"
-                    aria-expanded={toolsDrawerOpen}
+                    popoverTarget={desktopToolsPopoverId}
+                    aria-expanded={desktopToolsOpen}
+                    aria-controls={desktopToolsPopoverId}
                     aria-label={p5.headerMoreToolsLabel}
                     title={p5.headerMoreToolsLabel}
-                    onClick={() => setToolsDrawerOpen(true)}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                    style={desktopToolsTriggerStyle}
+                    className="inline-flex min-h-[34px] cursor-pointer items-center justify-center bg-transparent px-1.5 text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                   >
                     [ ⋯ ]
                   </button>
@@ -466,6 +598,147 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         </div>
       </header>
 
+      {/* Desktop & Tablet (`>= 640px`) Compact Anchored Tools Popover — zero duplication with `[ 纸色 · A ]` */}
+      <div
+        ref={desktopToolsPopoverRef}
+        id={desktopToolsPopoverId}
+        popover="auto"
+        data-anchored={supportsAnchor ? "true" : "false"}
+        style={desktopToolsPopoverStyle}
+        aria-label={p5.headerMoreToolsLabel}
+        className="ps-paper-popover w-[min(296px,calc(100vw-24px))] max-w-[calc(100vw-24px)] border-t-2 border-t-[var(--ink-primary)]"
+      >
+        <div className="flex flex-col gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+          <div className="flex flex-col gap-1.5 border-b border-[var(--border-hair)] pb-2.5">
+            {overrides?.quickShareAction ? (
+              <button
+                type="button"
+                onClick={() => {
+                  closeDesktopTools();
+                  overrides.quickShareAction?.onClick();
+                }}
+                className="flex min-h-[36px] w-full cursor-pointer items-center justify-between border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-2.5 text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-h-[44px]"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name="image" size={13} />
+                  <span>{overrides.quickShareAction.label}</span>
+                </span>
+              </button>
+            ) : null}
+            {overrides?.bookmarkAction ? (
+              <button
+                type="button"
+                disabled={overrides.bookmarkAction.disabled}
+                aria-pressed={overrides.bookmarkAction.pressed}
+                onClick={() => {
+                  overrides.bookmarkAction?.onClick();
+                }}
+                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                  overrides.bookmarkAction.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name="bookmark" size={13} />
+                  <span>{overrides.bookmarkAction.label}</span>
+                </span>
+              </button>
+            ) : null}
+            {overrides?.offlineSave ? (
+              <button
+                type="button"
+                disabled={overrides.offlineSave.disabled}
+                aria-pressed={overrides.offlineSave.pressed}
+                onClick={overrides.offlineSave.onClick}
+                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                  overrides.offlineSave.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon
+                    name={overrides.offlineSave.pressed ? "bookmark" : "download"}
+                    size={13}
+                  />
+                  <span>{overrides.offlineSave.label}</span>
+                </span>
+              </button>
+            ) : null}
+            {overrides?.spoilerLock ? (
+              <button
+                type="button"
+                disabled={overrides.spoilerLock.disabled}
+                aria-pressed={overrides.spoilerLock.pressed}
+                onClick={overrides.spoilerLock.onClick}
+                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                  overrides.spoilerLock.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <Icon name="lock" size={12} />
+                  <span>{overrides.spoilerLock.label}</span>
+                </span>
+              </button>
+            ) : null}
+            {overrides?.bubblesToggle ? (
+              <button
+                type="button"
+                data-bubbles-toggle="true"
+                aria-pressed={overrides.bubblesToggle.pressed}
+                onClick={() => {
+                  overrides.bubblesToggle?.onClick();
+                  closeDesktopTools();
+                }}
+                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 [@media(pointer:coarse)]:min-h-[44px] ${
+                  overrides.bubblesToggle.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                }`}
+              >
+                <span>{overrides.bubblesToggle.label}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-pressed={pinnedHidden}
+              onClick={() => {
+                const next = !pinnedHidden;
+                writeHeaderHidden(next);
+                if (!next) setRetracted(false);
+                closeDesktopTools();
+              }}
+              className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 [@media(pointer:coarse)]:min-h-[44px] ${
+                pinnedHidden
+                  ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                  : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
+                <span>{pinnedHidden ? p5.headerShowAction : p5.headerHideAction}</span>
+              </span>
+            </button>
+          </div>
+
+          <nav aria-label={nav.mobileDrawerTitle} className="grid grid-cols-2 gap-1.5">
+            {quickNavLinks.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                onClick={closeDesktopTools}
+                className="flex min-h-[34px] items-center border border-[var(--border-hair)] px-2.5 text-[var(--ink-primary)] no-underline hover:bg-[var(--bg-whisper)] [@media(pointer:coarse)]:min-h-[44px]"
+              >
+                {item.label}
+              </Link>
+            ))}
+          </nav>
+        </div>
+      </div>
+
       {/* V6 Pure Single-Column Golden Folio (`--bg-sheet`, `--measure-book: min(100%, clamp(32em, 40em, 720px))`) */}
       <main className="mx-auto w-full max-w-[848px] flex-1 px-0 py-0 sm:my-[var(--spacing-1)] sm:px-4">
         <article
@@ -477,11 +750,15 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         </article>
       </main>
 
-      <Colophon />
+      <Colophon
+        colophonCopy={catalog.chrome.colophon}
+        p3ColophonCopy={p3Copy.colophon}
+        mobileAppCopy={mobileAppCopy}
+      />
       <BinderyDock />
 
       {/* Quiet Top-Right Floating Restore Pill when Reader Header is Pinned-Hidden (All Devices) */}
-      {pinnedHidden && !toolsDrawerOpen && !headerHasFocus ? (
+      {pinnedHidden && !toolsDrawerOpen && !desktopToolsOpen && !headerHasFocus ? (
         <button
           type="button"
           data-header-restore-handle="true"
@@ -491,7 +768,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
             writeHeaderHidden(false);
             setRetracted(false);
           }}
-          className="ps-system-ui fixed top-[calc(var(--safe-area-top)+0.5rem)] right-3 z-[103] inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-header-frost)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] opacity-85 transition-opacity duration-[150ms] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] hover:opacity-100 [@media(pointer:coarse)]:min-h-[44px]"
+          className="fixed top-[calc(var(--safe-area-top)+0.5rem)] right-3 z-[103] inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-header-frost)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] opacity-90 backdrop-blur-sm transition-opacity duration-[150ms] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] hover:opacity-100 [@media(pointer:coarse)]:min-h-[44px]"
         >
           <Icon name="chevron-down" size={13} />
           <span>{p5.headerShowAction}</span>
@@ -500,11 +777,9 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
 
       {/* Mobile & Coarse-Pointer Persistent Bottom-Edge Escape Badge when Header Auto-Collapses */}
       <div
-        inert={!isRetractedVisual || pinnedHidden}
-        className={`ps-system-ui fixed right-3 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-[103] flex items-center gap-1 border border-[var(--border-control)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-opacity duration-[150ms] sm:[@media(pointer:fine)]:hidden ${
-          isRetractedVisual && !pinnedHidden
-            ? "visible opacity-100"
-            : "invisible pointer-events-none opacity-0"
+        inert={!mobileEscapeVisible}
+        className={`ps-system-ui fixed right-3 bottom-[max(0.5rem,var(--safe-area-bottom))] z-[103] flex items-center gap-1 border border-[var(--border-control)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-opacity duration-[150ms] sm:[@media(pointer:fine)]:hidden ${
+          mobileEscapeVisible ? "visible opacity-100" : "invisible pointer-events-none opacity-0"
         }`}
       >
         {showStandardPaper ? (
@@ -535,215 +810,187 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         </button>
       </div>
 
-      {/* Mobile Bottom Reading Tools & Four-Paper Drawer (`< 640px`) */}
+      {/* Mobile Bottom Reading Tools & Appearance Drawer (`< 640px` only) */}
       <PaperDrawer
         open={toolsDrawerOpen}
         onClose={() => setToolsDrawerOpen(false)}
         title={readerBar.mobileToolsTrigger}
         side="bottom"
       >
-        <div className="flex flex-col gap-4 font-[family-name:var(--font-ui)] text-[13px] font-medium">
-          {overrides?.spoilerLock ||
-          overrides?.bubblesToggle ||
-          overrides?.offlineSave ||
-          overrides?.bookmarkAction ||
-          overrides?.quickShareAction ? (
-            <div className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-3">
-              {overrides.quickShareAction ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setToolsDrawerOpen(false);
-                    overrides.quickShareAction?.onClick();
-                  }}
-                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-between border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-3 text-[12.5px] text-[var(--accent-vermilion-ink)]"
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="image" size={13} />
-                    <span>{overrides.quickShareAction.label}</span>
-                  </span>
-                </button>
-              ) : null}
-              {overrides.bookmarkAction ? (
-                <button
-                  type="button"
-                  disabled={overrides.bookmarkAction.disabled}
-                  aria-pressed={overrides.bookmarkAction.pressed}
-                  onClick={() => {
-                    overrides.bookmarkAction?.onClick();
-                  }}
-                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-60 ${
-                    overrides.bookmarkAction.pressed
-                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="bookmark" size={13} />
-                    <span>{overrides.bookmarkAction.label}</span>
-                  </span>
-                </button>
-              ) : null}
-              {overrides.offlineSave ? (
-                <button
-                  type="button"
-                  disabled={overrides.offlineSave.disabled}
-                  aria-pressed={overrides.offlineSave.pressed}
-                  onClick={overrides.offlineSave.onClick}
-                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-60 ${
-                    overrides.offlineSave.pressed
-                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon
-                      name={overrides.offlineSave.pressed ? "bookmark" : "download"}
-                      size={13}
-                    />
-                    <span>{overrides.offlineSave.label}</span>
-                  </span>
-                </button>
-              ) : null}
-              {overrides.spoilerLock ? (
-                <button
-                  type="button"
-                  disabled={overrides.spoilerLock.disabled}
-                  aria-pressed={overrides.spoilerLock.pressed}
-                  onClick={overrides.spoilerLock.onClick}
-                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] disabled:cursor-not-allowed disabled:opacity-60 ${
-                    overrides.spoilerLock.pressed
-                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-1.5">
-                    <Icon name="lock" size={12} />
-                    <span>{overrides.spoilerLock.label}</span>
-                  </span>
-                </button>
-              ) : null}
-              {overrides.bubblesToggle ? (
-                <button
-                  type="button"
-                  data-bubbles-toggle="true"
-                  aria-pressed={overrides.bubblesToggle.pressed}
-                  onClick={() => {
-                    overrides.bubblesToggle?.onClick();
-                    setToolsDrawerOpen(false);
-                  }}
-                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] ${
-                    overrides.bubblesToggle.pressed
-                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                  }`}
-                >
-                  <span>{overrides.bubblesToggle.label}</span>
-                </button>
-              ) : null}
+        <div className="flex flex-col gap-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+          {/* Compact 2-Column Reading Action Grid */}
+          <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--border-hair)] pb-3">
+            {overrides?.quickShareAction ? (
               <button
                 type="button"
-                aria-pressed={pinnedHidden}
                 onClick={() => {
-                  const next = !pinnedHidden;
-                  writeHeaderHidden(next);
-                  if (!next) setRetracted(false);
                   setToolsDrawerOpen(false);
+                  overrides.quickShareAction?.onClick();
                 }}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] ${
-                  pinnedHidden
+                className="flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-2 text-[var(--accent-vermilion-ink)]"
+              >
+                <Icon name="image" size={13} />
+                <span className="truncate">{overrides.quickShareAction.label}</span>
+              </button>
+            ) : null}
+            {overrides?.bookmarkAction ? (
+              <button
+                type="button"
+                disabled={overrides.bookmarkAction.disabled}
+                aria-pressed={overrides.bookmarkAction.pressed}
+                onClick={() => {
+                  overrides.bookmarkAction?.onClick();
+                }}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                  overrides.bookmarkAction.pressed
                     ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
                     : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
-                  <span>{pinnedHidden ? p5.headerShowAction : p5.headerHideAction}</span>
-                </span>
+                <Icon name="bookmark" size={13} />
+                <span className="truncate">{overrides.bookmarkAction.label}</span>
               </button>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-3">
+            ) : null}
+            {overrides?.offlineSave ? (
               <button
                 type="button"
-                aria-pressed={pinnedHidden}
-                onClick={() => {
-                  const next = !pinnedHidden;
-                  writeHeaderHidden(next);
-                  if (!next) setRetracted(false);
-                  setToolsDrawerOpen(false);
-                }}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-between border px-3 text-[12.5px] ${
-                  pinnedHidden
+                disabled={overrides.offlineSave.disabled}
+                aria-pressed={overrides.offlineSave.pressed}
+                onClick={overrides.offlineSave.onClick}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                  overrides.offlineSave.pressed
                     ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
                     : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
-                  <span>{pinnedHidden ? p5.headerShowAction : p5.headerHideAction}</span>
-                </span>
+                <Icon
+                  name={overrides.offlineSave.pressed ? "bookmark" : "download"}
+                  size={13}
+                />
+                <span className="truncate">{overrides.offlineSave.label}</span>
               </button>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between border-b border-[var(--border-hair)] pb-3">
-            <span className="text-[var(--ink-muted)]">
-              {readerBar.fontDecrease} / {readerBar.fontIncrease}
-            </span>
-            <div className="flex items-center gap-3">
+            ) : null}
+            {overrides?.spoilerLock ? (
               <button
                 type="button"
-                disabled={fontStepIndex <= 0}
-                aria-label={readerBar.fontDecreaseAria}
-                onClick={() => adjustFontStep(-1)}
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border border-[var(--ink-primary)] bg-transparent px-3 font-[family-name:var(--font-mono)] text-[var(--ink-primary)] disabled:border-dashed disabled:border-[var(--border-control)] disabled:text-[var(--ink-muted)]"
+                disabled={overrides.spoilerLock.disabled}
+                aria-pressed={overrides.spoilerLock.pressed}
+                onClick={overrides.spoilerLock.onClick}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                  overrides.spoilerLock.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                }`}
               >
-                {readerBar.fontDecrease}
+                <Icon name="lock" size={12} />
+                <span className="truncate">{overrides.spoilerLock.label}</span>
               </button>
-              <span className="font-[family-name:var(--font-mono)] text-[12.5px] tabular-nums">
-                {activeFontSizePx}px
+            ) : null}
+            {overrides?.bubblesToggle ? (
+              <button
+                type="button"
+                data-bubbles-toggle="true"
+                aria-pressed={overrides.bubblesToggle.pressed}
+                onClick={() => {
+                  overrides.bubblesToggle?.onClick();
+                  setToolsDrawerOpen(false);
+                }}
+                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center border px-2 ${
+                  overrides.bubblesToggle.pressed
+                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                }`}
+              >
+                <span className="truncate">{overrides.bubblesToggle.label}</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              aria-pressed={pinnedHidden}
+              onClick={() => {
+                const next = !pinnedHidden;
+                writeHeaderHidden(next);
+                if (!next) setRetracted(false);
+                setToolsDrawerOpen(false);
+              }}
+              className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 ${
+                pinnedHidden
+                  ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                  : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+              }`}
+            >
+              <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
+              <span className="truncate">
+                {pinnedHidden ? p5.headerShowAction : p5.headerHideAction}
               </span>
-              <button
-                type="button"
-                disabled={fontStepIndex >= FONT_SIZE_STEPS_PX.length - 1}
-                aria-label={readerBar.fontIncreaseAria}
-                onClick={() => adjustFontStep(1)}
-                className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border border-[var(--ink-primary)] bg-transparent px-3 font-[family-name:var(--font-mono)] text-[var(--ink-primary)] disabled:border-dashed disabled:border-[var(--border-control)] disabled:text-[var(--ink-muted)]"
-              >
-                {readerBar.fontIncrease}
-              </button>
+            </button>
+          </div>
+
+          {/* Font Size & Leading Side-by-Side */}
+          <div className="grid grid-cols-2 gap-3 border-b border-[var(--border-hair)] pb-3">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[var(--ink-muted)]">
+                <span>{readingPaperCopy.fontSectionTitle}</span>
+                <span className="font-[family-name:var(--font-mono)] tabular-nums">
+                  {activeFontSizePx}px
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  disabled={fontStepIndex <= 0}
+                  aria-label={readerBar.fontDecreaseAria}
+                  onClick={() => adjustFontStep(-1)}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] font-[family-name:var(--font-mono)] text-[var(--ink-primary)] disabled:border-dashed disabled:text-[var(--ink-muted)]"
+                >
+                  {readerBar.fontDecrease}
+                </button>
+                <button
+                  type="button"
+                  disabled={fontStepIndex >= FONT_SIZE_STEPS_PX.length - 1}
+                  aria-label={readerBar.fontIncreaseAria}
+                  onClick={() => adjustFontStep(1)}
+                  className="inline-flex min-h-[44px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] font-[family-name:var(--font-mono)] text-[var(--ink-primary)] disabled:border-dashed disabled:text-[var(--ink-muted)]"
+                >
+                  {readerBar.fontIncrease}
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-[var(--ink-muted)]">
+                <span>{readingPaperCopy.leadingSectionTitle}</span>
+                <span className="font-[family-name:var(--font-mono)] tabular-nums">
+                  {(READING_LEADING_OPTIONS.find((item) => item.key === readingLeading) ??
+                    READING_LEADING_OPTIONS[1]!).ratio}
+                </span>
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {READING_LEADING_OPTIONS.map((opt) => {
+                  const active = readingLeading === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => applyReadingLeadingToDom(opt.key, true)}
+                      className={`min-h-[44px] cursor-pointer border px-0.5 text-[12px] ${
+                        active
+                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                          : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                      }`}
+                    >
+                      {readingPaperCopy.leadingLabels[opt.key]}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center justify-between border-b border-[var(--border-hair)] pb-3">
-            <span className="text-[var(--ink-muted)]">
-              {READING_PAPER_COPY.leadingSectionTitle}
-            </span>
-            <div className="grid grid-cols-3 gap-1.5">
-              {READING_LEADING_OPTIONS.map((opt) => {
-                const active = readingLeading === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => applyReadingLeadingToDom(opt.key, true)}
-                    className={`min-h-[44px] min-w-[52px] cursor-pointer border px-2 text-[12px] ${
-                      active
-                        ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                        : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                    }`}
-                  >
-                    {READING_PAPER_COPY.leadingLabels[opt.key]}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-2 border-b border-[var(--border-hair)] pb-3">
-            <div className="grid grid-cols-2 gap-2">
+          {/* Light / Dark + 5 Reading Papers + 4 Global Page Grounds */}
+          <div className="flex flex-col gap-2.5 border-b border-[var(--border-hair)] pb-3">
+            <div className="grid grid-cols-2 gap-1.5">
               {(
                 [
                   { key: "light", label: topbar.themeLightFull },
@@ -768,14 +1015,15 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 );
               })}
             </div>
-            <div className="flex flex-col gap-1.5 pt-1">
+
+            <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between font-[family-name:var(--font-ui)] text-[12px] font-medium">
                 <span className="text-[var(--ink-muted)]">
-                  {READING_PAPER_COPY.readingSectionTitle}
+                  {readingPaperCopy.readingSectionTitle}
                 </span>
                 <span className="text-[var(--ink-secondary)]">
                   {activeReadingPaperLabel} ·{" "}
-                  {isDarkTheme ? READING_PAPER_COPY.nightModeTag : READING_PAPER_COPY.dayModeTag}
+                  {isDarkTheme ? readingPaperCopy.nightModeTag : readingPaperCopy.dayModeTag}
                 </span>
               </div>
               <div className="grid grid-cols-5 gap-1.5">
@@ -785,19 +1033,11 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                       ? readingNightPaper === opt.key
                       : readingDayPaper === opt.key;
                     const label = isDarkTheme
-                      ? READING_PAPER_COPY.nightLabels[
-                          opt.key as keyof typeof READING_PAPER_COPY.nightLabels
-                        ]
-                      : READING_PAPER_COPY.dayLabels[
-                          opt.key as keyof typeof READING_PAPER_COPY.dayLabels
-                        ];
+                      ? readingPaperCopy.nightLabels[opt.key as ReadingNightPaperKey]
+                      : readingPaperCopy.dayLabels[opt.key as ReadingDayPaperKey];
                     const hint = isDarkTheme
-                      ? READING_PAPER_COPY.nightHints[
-                          opt.key as keyof typeof READING_PAPER_COPY.nightHints
-                        ]
-                      : READING_PAPER_COPY.dayHints[
-                          opt.key as keyof typeof READING_PAPER_COPY.dayHints
-                        ];
+                      ? readingPaperCopy.nightHints[opt.key as ReadingNightPaperKey]
+                      : readingPaperCopy.dayHints[opt.key as ReadingDayPaperKey];
                     return (
                       <button
                         key={opt.key}
@@ -807,18 +1047,12 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                         title={`${label} — ${hint}`}
                         onClick={() => {
                           if (isDarkTheme) {
-                            applyReadingNightPaperToDom(
-                              opt.key as keyof typeof READING_PAPER_COPY.nightLabels,
-                              true,
-                            );
+                            applyReadingNightPaperToDom(opt.key as ReadingNightPaperKey, true);
                           } else {
-                            applyReadingDayPaperToDom(
-                              opt.key as keyof typeof READING_PAPER_COPY.dayLabels,
-                              true,
-                            );
+                            applyReadingDayPaperToDom(opt.key as ReadingDayPaperKey, true);
                           }
                         }}
-                        className={`flex min-h-[52px] w-full cursor-pointer flex-col items-center justify-center gap-1 border px-1 py-1.5 transition-colors duration-[140ms] ${
+                        className={`flex min-h-[48px] w-full cursor-pointer flex-col items-center justify-center gap-1 border px-1 py-1 transition-colors duration-[140ms] ${
                           active
                             ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
                             : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
@@ -827,7 +1061,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                         <span
                           aria-hidden="true"
                           style={{ backgroundColor: opt.sheetHex }}
-                          className="ps-swatch-color flex h-[20px] w-[28px] flex-col justify-center gap-[2.5px] border border-[var(--border-control)] px-[4px]"
+                          className="ps-swatch-color flex h-[18px] w-[28px] flex-col justify-center gap-[2.5px] border border-[var(--border-control)] px-[4px]"
                         >
                           <span
                             className="block h-[1.5px] w-full"
@@ -854,84 +1088,48 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5 pt-1">
+            <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between font-[family-name:var(--font-ui)] text-[12px] font-medium">
                 <span className="text-[var(--ink-muted)]">
-                  {READING_PAPER_COPY.pageSectionTitle}
+                  {readingPaperCopy.pageSectionTitle}
                 </span>
                 {activePagePaperLabel ? (
                   <span className="text-[var(--ink-secondary)]">{activePagePaperLabel}</span>
                 ) : null}
               </div>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-4 gap-1.5">
                 {V6_PAPERS.map((p) => {
                   const active = paper === p.key;
                   const groundHex = isDarkTheme ? p.nightHex : p.dayHex;
-                  const sheetHex = isDarkTheme ? "#1E1D1B" : "#FFFFFF";
-                  const strokeHex = isDarkTheme ? "#989084" : "#716D65";
+                  const label = getPagePaperLabel(p);
                   return (
                     <button
                       key={p.key}
                       type="button"
                       aria-pressed={active}
-                      aria-label={catalog.prologue[p.label]}
-                      title={catalog.prologue[p.label]}
+                      aria-label={label}
+                      title={label}
                       onClick={() => applyPaperToDom(p.key, true)}
-                      className={`flex h-[44px] w-full cursor-pointer items-center justify-center border p-1 transition-colors duration-[140ms] ${
+                      className={`flex min-h-[48px] w-full cursor-pointer flex-col items-center justify-center gap-1 border px-1 py-1 transition-colors duration-[140ms] ${
                         active
                           ? "border-[var(--zone-accent)] bg-[var(--bg-whisper)]"
                           : "border-[var(--border-control)] bg-[var(--bg-sheet)] hover:border-[var(--ink-primary)]"
                       }`}
                     >
-                      <svg aria-hidden="true" viewBox="0 0 32 32" className="h-full w-full">
-                        <rect
-                          x="0.5"
-                          y="0.5"
-                          width="31"
-                          height="31"
-                          fill={groundHex}
-                          stroke={strokeHex}
-                          strokeOpacity="0.35"
-                          strokeWidth="1"
-                        />
-                        <rect
-                          x="5.5"
-                          y="5.5"
-                          width="21"
-                          height="21"
-                          fill={sheetHex}
-                          stroke={strokeHex}
-                          strokeOpacity="0.28"
-                          strokeWidth="0.75"
-                        />
-                        <line
-                          x1="9"
-                          y1="12"
-                          x2="23"
-                          y2="12"
-                          stroke={strokeHex}
-                          strokeOpacity="0.55"
-                          strokeWidth="1.2"
-                        />
-                        <line
-                          x1="9"
-                          y1="16"
-                          x2="20"
-                          y2="16"
-                          stroke={strokeHex}
-                          strokeOpacity="0.4"
-                          strokeWidth="1.2"
-                        />
-                        <line
-                          x1="9"
-                          y1="20"
-                          x2="17"
-                          y2="20"
-                          stroke={strokeHex}
-                          strokeOpacity="0.35"
-                          strokeWidth="1.2"
-                        />
-                      </svg>
+                      <span
+                        aria-hidden="true"
+                        style={{ backgroundColor: groundHex }}
+                        className="ps-swatch-color block h-[18px] w-[28px] border border-[var(--border-control)]"
+                      />
+                      <span
+                        className={`font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium ${
+                          active
+                            ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.18em]"
+                            : "text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {label}
+                      </span>
                     </button>
                   );
                 })}
@@ -939,16 +1137,8 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
             </div>
           </div>
 
-          <nav aria-label={nav.mobileDrawerTitle} className="grid grid-cols-2 gap-2">
-            {[
-              { label: nav.powlshaw, href: "/powlshaw" },
-              { label: nav.events, href: "/events" },
-              { label: nav.reading, href: "/reading" },
-              { label: nav.reviews, href: "/reviews" },
-              { label: nav.salon, href: "/salon" },
-              { label: nav.search, href: "/search" },
-              { label: MOBILE_APP_COPY.offlineShelfTitle, href: "/offline" },
-            ].map((item) => (
+          <nav aria-label={nav.mobileDrawerTitle} className="grid grid-cols-2 gap-1.5">
+            {quickNavLinks.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}

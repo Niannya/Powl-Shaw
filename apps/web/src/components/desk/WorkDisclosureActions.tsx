@@ -3,9 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
-import { WORK_DISCLOSURE_COPY } from "@/config/site-copy";
-
-const COPY = WORK_DISCLOSURE_COPY;
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 type DisclosureAction = "release_body" | "reveal_bylines";
 
@@ -30,6 +28,7 @@ export function WorkDisclosureActions({
   canReleaseBody,
   canRevealBylines,
 }: WorkDisclosureActionsProps) {
+  const COPY = useExtraCopy("workDisclosure");
   const router = useRouter();
   const [pending, setPending] = useState<DisclosureAction | null>(null);
   const [busy, setBusy] = useState(false);

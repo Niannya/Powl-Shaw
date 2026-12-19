@@ -1,10 +1,13 @@
 "use client";
-import { useState, type FormEvent } from "react";
+import { useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { ArictiaButton, HairlineInput } from "@/components/primitives";
 import { saveCollectionAction } from "@/app/(editorial)/salon/actions";
 import type { collectionOptions, collectionDraft, Selection } from "@/server/salon/collections";
-import { collectionCopy as c } from "@/config/collection-copy";
+import { isCapacitorNative } from "@/lib/ui/native-bridge";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
+
+const subscribeNoop = () => () => {};
 type Props = {
   personal: boolean;
   options: Awaited<ReturnType<typeof collectionOptions>>;
@@ -13,6 +16,8 @@ type Props = {
 const action =
   "ps-tap-44 min-h-[44px] cursor-pointer px-2 text-sm text-[var(--zone-accent-ink)] underline underline-offset-4 disabled:opacity-50 disabled:no-underline";
 export function CollectionEditor({ personal, options, draft }: Props) {
+  const c = useExtraCopy("collections");
+  const isNative = useSyncExternalStore(subscribeNoop, isCapacitorNative, () => false);
   const [title, setTitle] = useState(draft?.title ?? "");
   const [intro, setIntro] = useState(draft?.intro === draft?.kind ? "" : (draft?.intro ?? ""));
   const [kind, setKind] = useState<Selection["kind"]>(
@@ -127,7 +132,11 @@ export function CollectionEditor({ personal, options, draft }: Props) {
               {hits.slice(0, shown).map((w) => (
                 <li key={w.slug} className="flex items-center justify-between gap-3 py-2">
                   <div className="min-w-0 wrap-anywhere">
-                    <Link target="_blank" href={"/works/" + encodeURIComponent(w.slug)}>
+                    <Link
+                      target={isNative ? undefined : "_blank"}
+                      rel={isNative ? undefined : "noopener noreferrer"}
+                      href={"/works/" + encodeURIComponent(w.slug)}
+                    >
                       {w.title}
                     </Link>
                     <p className="mt-1 text-sm text-[var(--ink-secondary)]">

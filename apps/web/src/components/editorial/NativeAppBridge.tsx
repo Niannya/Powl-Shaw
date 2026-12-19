@@ -3,10 +3,10 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { MOBILE_APP_COPY } from "@/config/site-copy";
 import { AppUpdateDialog } from "@/components/editorial/AppUpdateDialog";
 import { useAppearanceState } from "@/lib/ui/appearance";
 import { useClientPathname, useClientRoute } from "@/lib/ui/client-pathname";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   addCapacitorListener,
   getCapacitor,
@@ -28,13 +28,44 @@ function isPullRefreshBlockedRoute(pathname: string): boolean {
     pathname === "/" ||
     pathname === "/wander" ||
     pathname.startsWith("/wander/") ||
-    pathname === "/desk/editor" ||
-    pathname.startsWith("/desk/editor/") ||
+    pathname === "/desk" ||
+    pathname.startsWith("/desk/") ||
+    pathname === "/salon/folios/new" ||
+    pathname === "/salon/threads/new" ||
+    pathname.startsWith("/reviews/") ||
     pathname.startsWith("/works/") ||
     /^\/reading\/[^/]+\/[^/]+/.test(pathname) ||
     pathname === "/past" ||
     pathname.startsWith("/past/")
   );
+}
+
+function isInsideNestedScrollOrEditable(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest("input, textarea, select, [contenteditable='true'], [contenteditable='']")) {
+    return true;
+  }
+  let node: Element | null = target;
+  while (node && node !== document.body && node !== document.documentElement) {
+    const style = window.getComputedStyle(node);
+    const overflowY = style.overflowY;
+    const overflowX = style.overflowX;
+    if (
+      (overflowY === "auto" || overflowY === "scroll") &&
+      node.scrollHeight > node.clientHeight + 2 &&
+      node.scrollTop > 0
+    ) {
+      return true;
+    }
+    if (
+      (overflowX === "auto" || overflowX === "scroll") &&
+      node.scrollWidth > node.clientWidth + 4
+    ) {
+      return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
 }
 
 function isRootExitRoute(pathname: string): boolean {
@@ -85,6 +116,11 @@ export function NativeAppBridge() {
  * - Provides 1px vermilion route-loading progress line, non-blocking offline banner, and safe SW registration.
  */
 function NativeAppBridgeInner() {
+  const mobileAppCopy = useExtraCopy("mobileApp");
+  const mobileAppCopyRef = useRef(mobileAppCopy);
+  useEffect(() => {
+    mobileAppCopyRef.current = mobileAppCopy;
+  }, [mobileAppCopy]);
   const router = useRouter();
   const pathname = useClientPathname();
   const routeKey = useClientRoute();
@@ -185,7 +221,7 @@ function NativeAppBridgeInner() {
         setRecheckingNet(false);
         if (wasOfflineRef.current) {
           wasOfflineRef.current = false;
-          showToast(MOBILE_APP_COPY.networkRestoredNotice);
+          showToast(mobileAppCopyRef.current.networkRestoredNotice);
         }
       }
     };
@@ -361,7 +397,7 @@ function NativeAppBridgeInner() {
 
         lastBackPressRef.current = now;
         triggerNativeHaptic("light");
-        showToast(MOBILE_APP_COPY.exitConfirmHint);
+        showToast(mobileAppCopyRef.current.exitConfirmHint);
       },
     );
 
@@ -398,7 +434,11 @@ function NativeAppBridgeInner() {
     };
 
     const onTouchStart = (event: TouchEvent) => {
-      if (event.touches.length !== 1 || !canStartPull()) {
+      if (
+        event.touches.length !== 1 ||
+        !canStartPull() ||
+        isInsideNestedScrollOrEditable(event.target)
+      ) {
         tracking = false;
         return;
       }
@@ -486,13 +526,13 @@ function NativeAppBridgeInner() {
       if (res.ok) {
         wasOfflineRef.current = false;
         setIsOffline(false);
-        showToast(MOBILE_APP_COPY.networkRestoredNotice);
+        showToast(mobileAppCopy.networkRestoredNotice);
         router.refresh();
       } else {
-        showToast(MOBILE_APP_COPY.networkOfflineBanner);
+        showToast(mobileAppCopy.networkOfflineBanner);
       }
     } catch {
-      showToast(MOBILE_APP_COPY.networkOfflineBanner);
+      showToast(mobileAppCopy.networkOfflineBanner);
     } finally {
       setRecheckingNet(false);
     }
@@ -500,60 +540,60 @@ function NativeAppBridgeInner() {
 
   const showPullIndicator = pullOffset > 14 || pullRefreshing;
   const pullText = pullRefreshing
-    ? MOBILE_APP_COPY.pullRefreshingHint
+    ? mobileAppCopy.pullRefreshingHint
     : pullOffset >= PULL_REFRESH_THRESHOLD_PX
-      ? MOBILE_APP_COPY.pullReleaseHint
-      : MOBILE_APP_COPY.pullIdleHint;
+      ? mobileAppCopy.pullReleaseHint
+      : mobileAppCopy.pullIdleHint;
 
   const nativeOfflineCenterUrl = getNativeOfflineCenterUrl("network");
 
   return (
     <>
       {navLoading ? (
-        <progress className="ps-nav-progress" aria-label={MOBILE_APP_COPY.routeLoadingLabel} />
+        <progress className="ps-nav-progress" aria-label={mobileAppCopy.routeLoadingLabel} />
       ) : null}
 
       {isOffline && !offlineDismissed ? (
         <div
           role="status"
           aria-live="polite"
-          className="ps-offline-banner fixed inset-x-0 z-[145] border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-4 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
-          style={{ top: "var(--shell-visible-h, var(--safe-area-top))" }}
+          className="ps-offline-banner fixed inset-x-0 z-[var(--z-offline-banner,145)] border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-4 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
+          style={{ top: "max(var(--safe-area-top), var(--shell-visible-h, var(--safe-area-top)))" }}
         >
           <div className="mx-auto flex max-w-[1200px] flex-wrap items-center justify-between gap-2">
             <span className="text-[var(--ink-secondary)]">
               {recheckingNet
-                ? MOBILE_APP_COPY.networkRetryingStatus
-                : MOBILE_APP_COPY.networkOfflineBanner}
+                ? mobileAppCopy.networkRetryingStatus
+                : mobileAppCopy.networkOfflineBanner}
             </span>
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center gap-3">
               <Link
                 href="/offline"
-                className="inline-flex min-h-[32px] items-center text-[var(--accent-vermilion-ink)] underline underline-offset-4"
+                className="inline-flex min-h-[32px] items-center text-[var(--accent-vermilion-ink)] underline underline-offset-4 [@media(pointer:coarse)]:min-h-[44px]"
               >
-                {MOBILE_APP_COPY.offlineShelfTitle}
+                {mobileAppCopy.offlineShelfTitle}
               </Link>
               {nativeOfflineCenterUrl ? (
                 <a
                   href={nativeOfflineCenterUrl}
-                  className="inline-flex min-h-[32px] items-center text-[var(--ink-secondary)] underline underline-offset-4"
+                  className="inline-flex min-h-[32px] items-center text-[var(--ink-secondary)] underline underline-offset-4 [@media(pointer:coarse)]:min-h-[44px]"
                 >
-                  {MOBILE_APP_COPY.networkSwitchLineAction}
+                  {mobileAppCopy.networkSwitchLineAction}
                 </a>
               ) : null}
               <button
                 type="button"
                 disabled={recheckingNet}
                 onClick={() => void handleRecheckNetwork()}
-                className="inline-flex min-h-[32px] cursor-pointer items-center border border-[var(--border-control)] bg-transparent px-2.5 text-[var(--ink-primary)] disabled:opacity-60"
+                className="inline-flex min-h-[32px] cursor-pointer items-center border border-[var(--border-control)] bg-transparent px-2.5 text-[var(--ink-primary)] disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px]"
               >
-                {MOBILE_APP_COPY.networkRetryAction}
+                {mobileAppCopy.networkRetryAction}
               </button>
               <button
                 type="button"
-                aria-label={MOBILE_APP_COPY.offlineRemoveAction}
+                aria-label={mobileAppCopy.offlineRemoveAction}
                 onClick={() => setOfflineDismissed(true)}
-                className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
               >
                 ×
               </button>
@@ -566,7 +606,7 @@ function NativeAppBridgeInner() {
         <div
           aria-live="polite"
           role="status"
-          className="ps-pull-refresh-pill pointer-events-none fixed left-1/2 z-[150] -translate-x-1/2 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+          className="ps-pull-refresh-pill pointer-events-none fixed left-1/2 z-[var(--z-pull-pill,150)] -translate-x-1/2 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
           style={{
             top: `calc(var(--safe-area-top) + ${Math.min(60, Math.round(pullOffset * 0.65))}px)`,
           }}
@@ -578,7 +618,7 @@ function NativeAppBridgeInner() {
       <div
         role="status"
         aria-live="polite"
-        className="pointer-events-none fixed inset-x-0 z-[160] flex justify-center px-4"
+        className="pointer-events-none fixed inset-x-0 z-[var(--z-toast,160)] flex justify-center px-4"
         style={{
           bottom: "calc(var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom) + 1rem)",
         }}

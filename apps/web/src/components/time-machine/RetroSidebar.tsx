@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type { PastCategoryNode, PastSidebarData } from "@/server/queries/time-machine";
 
 export interface RetroSidebarProps {
@@ -66,12 +66,12 @@ function CategoryTreeItem({
   );
 }
 
-export function RetroSidebar({
+export async function RetroSidebar({
   sidebar,
   activeCategorySlug = null,
   searchQuery = "",
 }: Readonly<RetroSidebarProps>) {
-  const copy = TIME_MACHINE_COPY.sidebar;
+  const copy = (await getResolvedExtraCopyCached("timeMachine")).sidebar;
   const visibleArchives = sidebar.archives.slice(0, 12);
   const olderArchives = sidebar.archives.slice(12);
 

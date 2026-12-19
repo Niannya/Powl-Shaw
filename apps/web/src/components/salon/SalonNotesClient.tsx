@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useId, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +17,7 @@ import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
-import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
 export interface SalonNotesClientProps {
@@ -39,7 +39,7 @@ function NoteStreamCard({
 
   const router = useRouter();
   const salonCopy = catalog.pages.salon;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
 
   const [editing, setEditing] = useState(false);
   const [repliesOpen, setRepliesOpen] = useState(false);
@@ -67,7 +67,7 @@ function NoteStreamCard({
         contentMarkdown: normalized,
       });
       if (!res.ok) {
-        setError(mapSalonError(res.code, res.retryAfterSeconds));
+        setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
         return;
       }
       setReplyBody("");
@@ -83,7 +83,7 @@ function NoteStreamCard({
     if (!window.confirm(p6.confirmDeletePost)) return;
     const res = await deleteSalonPostAction({ postId: item.postRef, channel: "notes" });
     if (!res.ok) {
-      setError(mapSalonError(res.code, res.retryAfterSeconds));
+      setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
       return;
     }
     router.refresh();
@@ -97,7 +97,7 @@ function NoteStreamCard({
       channel: "notes",
     });
     if (!res.ok) {
-      setError(mapSalonError(res.code, res.retryAfterSeconds));
+      setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
       return;
     }
     router.refresh();
@@ -120,7 +120,7 @@ function NoteStreamCard({
             </span>
             {item.post.wasEdited ? <span>· {salonCopy.editedSuffix}</span> : null}
             {item.visibility === "members_only" ? (
-              <span className="border border-[var(--border-hair)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[11.5px] text-[var(--ink-muted)]">
+              <span className="border border-[var(--border-hair)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[12px] text-[var(--ink-muted)]">
                 {p6.membersOnlyBadge}
               </span>
             ) : null}
@@ -251,9 +251,7 @@ function NoteStreamCard({
                         ? "m-0 list-none space-y-3 p-0"
                         : depth === 1
                           ? "m-0 mt-2.5 ml-3 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4"
-                          : depth === 2
-                            ? "m-0 mt-2.5 ml-0 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3 sm:ml-4"
-                            : "m-0 mt-2.5 ml-0 list-none space-y-2.5 border-l border-[var(--border-salon-cite)] pl-3";
+                          : "m-0 mt-2.5 ml-0 list-none space-y-2.5 border-l-0 pl-0";
                     return (
                       <ol role="list" className={listClass}>
                         {nodes.map(({ item: r, children }) => (
@@ -351,7 +349,7 @@ function NoteStreamCard({
                     onChange={(e) => setReplyBody(e.target.value)}
                     maxLength={4000}
                     placeholder={p6.replyPlaceholder}
-                    className="min-w-0 flex-1 rounded-full border border-[var(--border-control)] bg-[var(--surface-salon-msg)] px-3.5 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus-visible:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)]"
+                    className="min-w-0 flex-1 rounded-full border border-[var(--border-control)] bg-[var(--surface-salon-msg)] px-3.5 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus-visible:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-[var(--border-control)] max-sm:text-[16px]"
                   />
                   <button
                     type="submit"
@@ -385,7 +383,7 @@ export function SalonNotesClient({
 
   const salonCopy = catalog.pages.salon;
   const emptyCopy = catalog.empty;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
 
   return (
     <WorkHoverPreviewScope>

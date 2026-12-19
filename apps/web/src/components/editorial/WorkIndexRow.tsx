@@ -1,9 +1,11 @@
+"use client";
+
 import type { ReactNode } from "react";
 import Link from "next/link";
 import type { TrackVariant } from "@powlshaw/contracts";
-import { EVENT_COPY } from "@/config/event-copy";
 import { Hairline } from "@/components/primitives/Hairline";
 import { Stamp } from "@/components/primitives/Stamp";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 export interface WorkIndexRowProps {
   indexLabel: string;
@@ -58,6 +60,7 @@ export function WorkIndexRow({
   className = "",
   actions,
 }: Readonly<WorkIndexRowProps>) {
+  const eventCopy = useExtraCopy("eventsExtra");
   const showBottomRule = totalRowsInBlock > 8 && !isLast;
   const formattedCount = wordCount.toLocaleString("en-US");
   const trimmedResultLabel = manualResultLabel?.trim() || "";
@@ -69,7 +72,7 @@ export function WorkIndexRow({
         : null;
   const advancementStampText =
     trimmedResultLabel ||
-    (effectiveAdvancement ? EVENT_COPY.advancementBadges[effectiveAdvancement] : "");
+    (effectiveAdvancement ? eventCopy.advancementBadges[effectiveAdvancement] : "");
   const advancementPositive =
     effectiveAdvancement === "finalist" || effectiveAdvancement === "passed";
 

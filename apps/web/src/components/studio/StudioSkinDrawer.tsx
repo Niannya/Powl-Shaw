@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import {
   ACTIVE_FLEURON_STYLES,
@@ -17,7 +17,6 @@ import {
   type WorkSkinGroupId,
   type WorkTypographyConfigDto,
 } from "@powlshaw/contracts";
-import { P2_UI_COPY } from "@/config/site-copy";
 import {
   DangerConfirmAction,
   EmptyState,
@@ -113,6 +112,7 @@ export function StudioSkinDrawer({
   onRollbackRevision,
 }: Readonly<StudioSkinDrawerProps>) {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
 
   const [expandedGroup, setExpandedGroup] = useState<WorkSkinGroupId>(() =>
     resolveGroupForPreset(layoutPreset),
@@ -129,7 +129,7 @@ export function StudioSkinDrawer({
     dossier_stage: catalog.pages.work.skinGroupDossier,
     multimodal_free: catalog.pages.work.skinGroupMultimodal,
   };
-  const studioCopy = P2_UI_COPY.studio;
+  const studioCopy = p2Copy.studio;
   const cssBytes = useMemo(() => byteLengthUtf8(rawCustomCss), [rawCustomCss]);
 
   const showColorOnlyWarning =
@@ -248,7 +248,7 @@ export function StudioSkinDrawer({
                           <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] font-medium text-[var(--ink-primary)]">
                             {groupTitles[group.id]}
                           </span>
-                          <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                             {group.presets.length}
                           </span>
                         </div>
@@ -282,7 +282,7 @@ export function StudioSkinDrawer({
                                 <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium">
                                   {pInfo.name}
                                 </span>
-                                <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                                   {presetKey}
                                 </span>
                               </div>
@@ -325,7 +325,7 @@ export function StudioSkinDrawer({
                     value={rawCustomCss}
                     onChange={(e) => onRawCustomCssChange(e.target.value)}
                     placeholder={`/* 可选设计说明 */\n.verse-box {\n  border-left: 1px solid var(--ws-accent);\n  padding-left: 1.25rem;\n}`}
-                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-mono)] text-[12.5px] leading-[1.6] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
+                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-mono)] text-[12.5px] max-sm:text-[16px] leading-[1.6] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
                   />
 
                   <div className="flex items-center justify-between gap-2">
@@ -354,7 +354,7 @@ export function StudioSkinDrawer({
                       <ul className="m-0 list-none space-y-1 p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                         {cssWarnings.map((w, idx) => (
                           <li key={`${w.code}-${idx}`} className="flex items-baseline gap-1.5">
-                            <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
+                            <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--accent-vermilion-ink)]">
                               {w.line !== null ? `L${w.line}` : w.severity}
                             </span>
                             <span>{w.message}</span>
@@ -554,7 +554,7 @@ export function StudioSkinDrawer({
                           );
                           onSidenotesChange(next);
                         }}
-                        className="w-full resize-y border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
+                        className="w-full resize-y border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.9rem] max-sm:text-[16px] text-[var(--ink-primary)] focus:border-[var(--ink-primary)] focus:outline-none"
                       />
                     </div>
                   ))}
@@ -663,7 +663,7 @@ export function StudioSkinDrawer({
                                 {studioCopy.revisionMilestoneBadge}
                               </span>
                             ) : null}
-                            <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                            <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                               {rev.createdAt.slice(0, 10)}
                             </span>
                           </div>

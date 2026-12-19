@@ -6,7 +6,7 @@ import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { EmptyState, Icon, PaperButton, StatusNotice } from "@/components/primitives";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
-import { MOBILE_APP_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   clearOfflineReadingEntries,
   isOfflineAutoCacheEnabled,
@@ -46,6 +46,7 @@ function formatCachedDate(timestamp: number): string {
  * Reads strictly from device IndexedDB / Capacitor Filesystem (zero server queries, works completely offline).
  */
 export function OfflineShelfClient() {
+  const mobileAppCopy = useExtraCopy("mobileApp");
   const [entries, setEntries] = useState<readonly OfflineReadingMeta[]>([]);
   const [loaded, setLoaded] = useState(false);
   const autoCache = useSyncExternalStore(
@@ -88,7 +89,7 @@ export function OfflineShelfClient() {
     if (!full) return;
     await upsertOfflineReadingEntry(full, { mode: full.pinned ? "unpin" : "pin" });
     setNotice(
-      full.pinned ? MOBILE_APP_COPY.offlineUnsavedNotice : MOBILE_APP_COPY.offlineSavedNotice,
+      full.pinned ? mobileAppCopy.offlineUnsavedNotice : mobileAppCopy.offlineSavedNotice,
     );
   };
 
@@ -112,10 +113,10 @@ export function OfflineShelfClient() {
             className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[var(--ink-primary)] underline-offset-4 hover:underline"
           >
             <Icon name="arrow-left" size={14} />
-            <span>{MOBILE_APP_COPY.offlineBackToShelfAction}</span>
+            <span>{mobileAppCopy.offlineBackToShelfAction}</span>
           </button>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               disabled={fontStepIndex <= 0}
@@ -141,12 +142,12 @@ export function OfflineShelfClient() {
               href={activeEntry.href}
               className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
             >
-              {MOBILE_APP_COPY.offlineOpenOnlineAction}
+              {mobileAppCopy.offlineOpenOnlineAction}
             </Link>
           </div>
         </div>
 
-        <StatusNotice variant="info">{MOBILE_APP_COPY.offlineReadBanner}</StatusNotice>
+        <StatusNotice variant="info">{mobileAppCopy.offlineReadBanner}</StatusNotice>
 
         <article
           data-reading-surface="true"
@@ -156,8 +157,8 @@ export function OfflineShelfClient() {
           <header className="mb-6 border-b border-[var(--border-hair)] pb-5">
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
               {activeEntry.kind === "reading"
-                ? MOBILE_APP_COPY.offlineKindReading
-                : MOBILE_APP_COPY.offlineKindWork}
+                ? mobileAppCopy.offlineKindReading
+                : mobileAppCopy.offlineKindWork}
               {activeEntry.authorLabel ? ` · ${activeEntry.authorLabel}` : ""}
             </p>
             <h1 className="mt-2 mb-0 font-[family-name:var(--font-display-serif)] text-[1.45rem] font-normal tracking-[0.03em] text-[var(--ink-primary)]">
@@ -183,11 +184,11 @@ export function OfflineShelfClient() {
     <div className="space-y-6">
       <RoomHeading
         id="offline-shelf-heading"
-        eyebrow={MOBILE_APP_COPY.offlineShelfEyebrow}
-        title={MOBILE_APP_COPY.offlineShelfTitle}
+        eyebrow={mobileAppCopy.offlineShelfEyebrow}
+        title={mobileAppCopy.offlineShelfTitle}
       />
       <p className="m-0 max-w-[44rem] text-[0.94rem] leading-[1.82] text-[var(--ink-secondary)]">
-        {MOBILE_APP_COPY.offlineShelfDescription}
+        {mobileAppCopy.offlineShelfDescription}
       </p>
 
       <section className="flex flex-wrap items-center justify-between gap-3 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium">
@@ -200,7 +201,7 @@ export function OfflineShelfClient() {
             }}
             className="size-4 accent-[var(--accent-vermilion)]"
           />
-          <span>{MOBILE_APP_COPY.offlineAutoCacheLabel}</span>
+          <span>{mobileAppCopy.offlineAutoCacheLabel}</span>
         </label>
 
         {entries.length > 0 ? (
@@ -211,7 +212,7 @@ export function OfflineShelfClient() {
                 variant="secondary"
                 onClick={() => void clearOfflineReadingEntries("recent")}
               >
-                {MOBILE_APP_COPY.offlineClearRecentAction}
+                {mobileAppCopy.offlineClearRecentAction}
               </PaperButton>
             ) : null}
             <PaperButton
@@ -219,7 +220,7 @@ export function OfflineShelfClient() {
               variant="secondary"
               onClick={() => void clearOfflineReadingEntries("all")}
             >
-              {MOBILE_APP_COPY.offlineClearAllAction}
+              {mobileAppCopy.offlineClearAllAction}
             </PaperButton>
           </div>
         ) : null}
@@ -233,15 +234,15 @@ export function OfflineShelfClient() {
 
       {loaded && entries.length === 0 ? (
         <EmptyState
-          eyebrow={MOBILE_APP_COPY.offlineShelfEyebrow}
-          message={MOBILE_APP_COPY.offlineEmptyTitle}
-          hint={MOBILE_APP_COPY.offlineEmptyDescription}
+          eyebrow={mobileAppCopy.offlineShelfEyebrow}
+          message={mobileAppCopy.offlineEmptyTitle}
+          hint={mobileAppCopy.offlineEmptyDescription}
         />
       ) : null}
 
       {[
-        { title: MOBILE_APP_COPY.offlinePinnedSection, items: pinnedEntries },
-        { title: MOBILE_APP_COPY.offlineRecentSection, items: recentEntries },
+        { title: mobileAppCopy.offlinePinnedSection, items: pinnedEntries },
+        { title: mobileAppCopy.offlineRecentSection, items: recentEntries },
       ]
         .filter((group) => group.items.length > 0)
         .map((group) => (
@@ -271,12 +272,12 @@ export function OfflineShelfClient() {
                     <div className="mt-1 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                       <span>
                         {item.kind === "reading"
-                          ? MOBILE_APP_COPY.offlineKindReading
-                          : MOBILE_APP_COPY.offlineKindWork}
+                          ? mobileAppCopy.offlineKindReading
+                          : mobileAppCopy.offlineKindWork}
                       </span>
                       {item.authorLabel ? <span>· {item.authorLabel}</span> : null}
                       <span>
-                        · {MOBILE_APP_COPY.offlineCachedAtPrefix} {formatCachedDate(item.updatedAt)}
+                        · {mobileAppCopy.offlineCachedAtPrefix} {formatCachedDate(item.updatedAt)}
                       </span>
                     </div>
                   </button>
@@ -294,8 +295,8 @@ export function OfflineShelfClient() {
                       <Icon name={item.pinned ? "pin-off" : "pin"} size={13} />
                       <span>
                         {item.pinned
-                          ? MOBILE_APP_COPY.offlineSavedAction
-                          : MOBILE_APP_COPY.offlineSaveAction}
+                          ? mobileAppCopy.offlineSavedAction
+                          : mobileAppCopy.offlineSaveAction}
                       </span>
                     </button>
                     <button
@@ -303,7 +304,7 @@ export function OfflineShelfClient() {
                       onClick={() => void handleRemove(item.key)}
                       className="inline-flex min-h-[44px] cursor-pointer items-center border border-[var(--border-hair)] bg-transparent px-3 text-[var(--ink-muted)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
                     >
-                      {MOBILE_APP_COPY.offlineRemoveAction}
+                      {mobileAppCopy.offlineRemoveAction}
                     </button>
                   </div>
                 </div>

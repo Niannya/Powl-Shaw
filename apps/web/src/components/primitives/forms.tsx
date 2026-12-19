@@ -1,8 +1,6 @@
 "use client";
 
-import { FORM_COPY } from "@/config/form-copy";
-
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -283,29 +281,31 @@ export function StatusNotice({ variant, children, className = "" }: Readonly<Sta
 
 type NativeField = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
-function syncFieldValidity(field: NativeField | null) {
+type FormCopyDict = ReturnType<typeof useExtraCopy<"forms">>;
+
+function syncFieldValidity(field: NativeField | null, formCopy: FormCopyDict) {
   if (!field || field.type === "password") return;
   let error = "";
-  if (field.required && field.value !== "" && !field.value.trim()) error = FORM_COPY.spaces;
+  if (field.required && field.value !== "" && !field.value.trim()) error = formCopy.spaces;
   if (!(field instanceof HTMLSelectElement) && field.value !== "") {
     // Browser length constraints don't apply to programmatically restored values.
-    if (field.minLength > field.value.length) error = FORM_COPY.tooShort(field.minLength);
+    if (field.minLength > field.value.length) error = formCopy.tooShort(field.minLength);
     if (field.maxLength >= 0 && field.value.length > field.maxLength)
-      error = FORM_COPY.tooLong(field.maxLength);
+      error = formCopy.tooLong(field.maxLength);
   }
   field.setCustomValidity(error);
 }
 
-function fieldMessage(field: NativeField) {
+function fieldMessage(field: NativeField, formCopy: FormCopyDict) {
   const { validity } = field;
   if (validity.valueMissing)
-    return field instanceof HTMLSelectElement ? FORM_COPY.select : FORM_COPY.required;
+    return field instanceof HTMLSelectElement ? formCopy.select : formCopy.required;
   if (field instanceof HTMLInputElement) {
     if (validity.patternMismatch && field.title) return field.title;
     if (field.type === "number") {
-      if (validity.rangeUnderflow) return FORM_COPY.minimum(field.min);
-      if (validity.rangeOverflow) return FORM_COPY.maximum(field.max);
-      if (validity.stepMismatch && (!field.step || field.step === "1")) return FORM_COPY.integer;
+      if (validity.rangeUnderflow) return formCopy.minimum(field.min);
+      if (validity.rangeOverflow) return formCopy.maximum(field.max);
+      if (validity.stepMismatch && (!field.step || field.step === "1")) return formCopy.integer;
     }
   }
 
@@ -320,16 +320,17 @@ function useFieldValidity<T extends NativeField>(
   onChange?: (event: ChangeEvent<T>) => void,
   onInvalid?: (event: InvalidEvent<T>) => void,
 ) {
+  const formCopy = useExtraCopy("forms");
   const [issue, setIssue] = useState<{ value: string; message: string } | null>(null);
   const check = (field: T) => {
-    syncFieldValidity(field);
-    setIssue({ value: field.value, message: fieldMessage(field) });
+    syncFieldValidity(field, formCopy);
+    setIssue({ value: field.value, message: fieldMessage(field, formCopy) });
   };
   return {
     message: issue && (value == null || String(value) === issue.value) ? issue.message : null,
     handlers: {
       // Recheck controlled values replaced by an import, a successful save or a form reset.
-      ref: (field: T | null) => syncFieldValidity(field),
+      ref: (field: T | null) => syncFieldValidity(field, formCopy),
       onBlur(event: FocusEvent<T>) {
         // Inserting an error during pointerdown can move the submit button out
         // from under the pointer. Let the browser fire invalid on submission.
@@ -346,7 +347,7 @@ function useFieldValidity<T extends NativeField>(
       },
       onChange(event: ChangeEvent<T>) {
         if (issue) check(event.currentTarget);
-        else syncFieldValidity(event.currentTarget);
+        else syncFieldValidity(event.currentTarget, formCopy);
         onChange?.(event);
       },
       onInvalid(event: InvalidEvent<T>) {
@@ -415,7 +416,7 @@ export function HairlineInput({
         aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
         {...validity.handlers}
-        className={`ps-hairline-field min-h-[42px] w-full bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.98rem] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] ${
+        className={`ps-hairline-field min-h-[42px] w-full bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[16px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] sm:text-[0.98rem] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
             : activeError
@@ -483,7 +484,7 @@ export function HairlineTextarea({
         {...validity.handlers}
         aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
-        className={`ps-hairline-field w-full resize-y bg-transparent px-0 py-2 font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.8] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] ${
+        className={`ps-hairline-field w-full resize-y bg-transparent px-0 py-2 font-[family-name:var(--font-body-serif)] text-[16px] leading-[1.8] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] sm:text-[0.98rem] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
             : activeError
@@ -550,7 +551,7 @@ export function HairlineSelect({
         {...validity.handlers}
         aria-invalid={activeError ? "true" : "false"}
         aria-describedby={describedBy || undefined}
-        className={`ps-hairline-field min-h-[42px] w-full bg-[var(--bg-book-page)] px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.85rem] text-[var(--ink-primary)] ${
+        className={`ps-hairline-field min-h-[42px] w-full bg-[var(--bg-book-page)] px-1 py-1.5 font-[family-name:var(--font-ui)] text-[16px] text-[var(--ink-primary)] sm:text-[0.85rem] ${
           disabled
             ? "cursor-not-allowed border-0 border-b border-dashed border-[var(--border-control)] text-[var(--ink-muted)]"
             : activeError

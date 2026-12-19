@@ -31,8 +31,8 @@ import {
   TowerPlate,
   type CycleWheelItem,
 } from "@/components/primitives";
-import { EVENT_COPY } from "@/config/event-copy";
-import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import type { EventVolumeViewDto, WorkIndexListEntryDto } from "@powlshaw/contracts";
 
@@ -53,12 +53,13 @@ export interface EventVolumeClientProps {
 function statusBadgeLabel(
   status: EventStatus,
   eventsCopy: SiteCopyCatalog["pages"]["events"],
+  eventExtra: { readonly ended: string; readonly live: string },
   current: boolean,
 ): string {
   if (!current) return eventsCopy.statusArchived;
   if (status === "prep") return eventsCopy.statusPrep;
-  if (status === "archived") return EVENT_COPY.ended;
-  return EVENT_COPY.live;
+  if (status === "archived") return eventExtra.ended;
+  return eventExtra.live;
 }
 
 function mainEditionRuleNote(
@@ -77,7 +78,16 @@ type Track = EventVolumeViewDto["sections"][number];
 function activeCount(entries: readonly WorkIndexListEntryDto[]) {
   return entries.filter((entry) => !("withdrawn" in entry && entry.withdrawn)).length;
 }
-function groupStages(sections: readonly Track[], main: boolean, edition: number | null) {
+function groupStages(
+  sections: readonly Track[],
+  main: boolean,
+  edition: number | null,
+  p4Events: {
+    readonly friendship: string;
+    readonly fifthFriendship: string;
+    readonly firstEditionRoundNotes: Readonly<Record<string, string>>;
+  },
+) {
   const hasRoundPrefix = sections.some(
     (section) => section.roundCode !== null && section.roundCode.trim().length > 0,
   );
@@ -95,15 +105,15 @@ function groupStages(sections: readonly Track[], main: boolean, edition: number 
     if (!section.entries.length) continue;
     const cut = splitByDot ? section.title.indexOf("·") : -1;
     const title = cut > 0 ? section.title.slice(0, cut).trim() : section.title;
-    const friendship = main && title === P4_UI_COPY.events.friendship;
+    const friendship = main && title === p4Events.friendship;
     const subtitle =
       cut > 0
-        ? (main && edition === 1 && P4_UI_COPY.events.firstEditionRoundNotes[section.title]) ||
+        ? (main && edition === 1 && p4Events.firstEditionRoundNotes[section.title]) ||
           section.title.slice(cut + 1).trim()
         : null;
     const key = cut > 0 ? `stage:${title}` : section.sectionKey;
     const group = groups.get(key) ?? {
-      title: friendship && edition === 5 ? P4_UI_COPY.events.fifthFriendship : title,
+      title: friendship && edition === 5 ? p4Events.fifthFriendship : title,
       tracks: [],
       count: 0,
       friendship,
@@ -121,11 +131,15 @@ function ActivityDirectory({
   items,
   activeId,
   mode = "activities",
+  unnumberedEdition,
+  editionBadge,
 }: {
   items: readonly CycleWheelItem[];
   activeId: string;
   label: string;
   mode?: "activities" | "editions";
+  unnumberedEdition: string;
+  editionBadge: string;
 }) {
   if (mode === "editions") {
     return (
@@ -169,8 +183,8 @@ function ActivityDirectory({
           <div key={edition ?? "other"} className="grid gap-x-5 py-2 sm:grid-cols-[5rem_1fr]">
             <h3 className="m-0 py-2 font-[family-name:var(--font-display-serif)] text-[15px] font-normal">
               {edition === undefined
-                ? P4_UI_COPY.events.unnumberedEdition
-                : formatSiteCopy(P4_UI_COPY.events.editionBadge, { n: edition })}
+                ? unnumberedEdition
+                : formatSiteCopy(editionBadge, { n: edition })}
             </h3>
             <ul className="m-0 flex list-none flex-wrap items-baseline gap-x-4 p-0">
               {entries.map((item) => (
@@ -258,7 +272,9 @@ export function EventVolumeClient({
   const powlshawCopy = siteCopy.pages.powlshaw;
   const eventsCopy = siteCopy.pages.events;
   const workCopy = siteCopy.pages.work;
-  const p4Copy = P4_UI_COPY.events;
+  const p4All = useExtraCopy("p4");
+  const p4Copy = p4All.events;
+  const eventExtra = useExtraCopy("eventsExtra");
   const basket = useBinderyBasket();
   const [basketNotice, setBasketNotice] = useState<{
     variant: "success" | "info";
@@ -276,8 +292,8 @@ export function EventVolumeClient({
       : "season";
   const wheelAriaLabel = isCurrentPeriod
     ? isMain
-      ? EVENT_COPY.roundWheel
-      : EVENT_COPY.currentActivityWheel
+      ? eventExtra.roundWheel
+      : eventExtra.currentActivityWheel
     : isMain
       ? powlshawCopy.wheelAriaLabel
       : eventsCopy.wheelAriaLabel;
@@ -314,7 +330,7 @@ export function EventVolumeClient({
     });
   };
 
-  const stages = groupStages(sections, isMain, event.editionNumber);
+  const stages = groupStages(sections, isMain, event.editionNumber, p4Copy);
 
   const originalSlugSet = new Set(getOriginalWorkSlugs(event.slug));
   const splitEntries = (entries: readonly WorkIndexListEntryDto[]) =>
@@ -392,15 +408,15 @@ export function EventVolumeClient({
                 ·
               </span>
               <Stamp variant={isCurrentPeriod ? "vermilion-ink" : "ink"}>
-                {statusBadgeLabel(event.status, eventsCopy, isCurrentPeriod)}
+                {statusBadgeLabel(event.status, eventsCopy, eventExtra, isCurrentPeriod)}
               </Stamp>
               {isCurrentPeriod && event.status !== "archived" ? (
                 <>
                   <Stamp variant={event.intakeOpen ? "vermilion-ink" : "ink"}>
-                    {event.intakeOpen ? EVENT_COPY.open : EVENT_COPY.closed}
+                    {event.intakeOpen ? eventExtra.open : eventExtra.closed}
                   </Stamp>
                   <Stamp variant={event.reviewOpen ? "vermilion-ink" : "ink"}>
-                    {event.reviewOpen ? EVENT_COPY.requestReview : EVENT_COPY.pauseReview}
+                    {event.reviewOpen ? eventExtra.requestReview : eventExtra.pauseReview}
                   </Stamp>
                 </>
               ) : null}
@@ -443,8 +459,8 @@ export function EventVolumeClient({
               <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                 {(
                   [
-                    [EVENT_COPY.writingDeadline, event.writingDeadlineAt],
-                    [EVENT_COPY.reviewDeadline, event.reviewDeadlineAt],
+                    [eventExtra.writingDeadline, event.writingDeadlineAt],
+                    [eventExtra.reviewDeadline, event.reviewDeadlineAt],
                   ] as const
                 ).map(([label, iso]) =>
                   iso && Number.isFinite(Date.parse(iso)) ? (
@@ -506,7 +522,7 @@ export function EventVolumeClient({
                   tone="zone"
                   leadingGlyph="✥"
                 >
-                  {EVENT_COPY.submitWorkAction}
+                  {eventExtra.submitWorkAction}
                 </ArictiaButton>
               ) : null}
 
@@ -565,6 +581,8 @@ export function EventVolumeClient({
               items={wheelItems}
               activeId={activeWheelId}
               mode={isMain ? "editions" : "activities"}
+              unnumberedEdition={p4Copy.unnumberedEdition}
+              editionBadge={p4Copy.editionBadge}
             />
           ) : null}
           {/* Continuous anthology; no tabs or repeated stage headings. */}
@@ -574,8 +592,8 @@ export function EventVolumeClient({
                 message={
                   isCurrentPeriod && event.status !== "writing"
                     ? isMain
-                      ? EVENT_COPY.emptyRound
-                      : EVENT_COPY.emptyActivity
+                      ? eventExtra.emptyRound
+                      : eventExtra.emptyActivity
                     : siteCopy.empty.eventTrackSubmissions
                 }
               />
@@ -654,7 +672,7 @@ export function EventVolumeClient({
                                     href={`/works/${encodeURIComponent(entry.slug)}`}
                                     title={
                                       entry.withdrawn
-                                        ? P4_UI_COPY.reviews.withdrawnLabel + " · " + entry.title
+                                        ? p4All.reviews.withdrawnLabel + " · " + entry.title
                                         : entry.title
                                     }
                                     subtitleHook={entry.subtitleHook}

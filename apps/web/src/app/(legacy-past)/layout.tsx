@@ -1,16 +1,19 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import "@/styles/time-machine.css";
 
-export const metadata: Metadata = {
-  title: {
-    default: TIME_MACHINE_COPY.site.title,
-    template: `%s – ${TIME_MACHINE_COPY.site.pageTitleSuffix}`,
-  },
-  description: TIME_MACHINE_COPY.site.description,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
+  return {
+    title: {
+      default: tmCopy.site.title,
+      template: `%s – ${tmCopy.site.pageTitleSuffix}`,
+    },
+    description: tmCopy.site.description,
+    robots: { index: false, follow: false },
+  };
+}
 
 /**
  * Isolated `(legacy-past)` layout shell (`docs/specs/time-machine/design.md`):

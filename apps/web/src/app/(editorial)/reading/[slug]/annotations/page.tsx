@@ -6,9 +6,8 @@ import { connection } from "next/server";
 import { ArictiaButton, DelayedLoadingText, StatusNotice } from "@/components/primitives";
 import { ReadingAnnotationsClient } from "@/components/reading/ReadingAnnotationsClient";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { P5_UI_COPY } from "@/config/site-copy";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
 import {
   loadAllBookBubblesPage,
@@ -23,8 +22,11 @@ export async function generateMetadata(props: {
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const { slug } = await props.params;
-  const loaded = await loadReadingBookOverviewSafe(slug);
-  const p5 = P5_UI_COPY.reading;
+  const [loaded, p5Copy] = await Promise.all([
+    loadReadingBookOverviewSafe(slug),
+    getResolvedExtraCopyCached("p5"),
+  ]);
+  const p5 = p5Copy.reading;
   return {
     title: loaded
       ? `${p5.annotationsPageTitle} · ${loaded.overview.book.title}`
@@ -72,8 +74,11 @@ async function ReadingAnnotationsStream({
     readonly page?: string;
   };
 }>) {
-  const catalog = await getResolvedSiteCopyCached();
-  const p5 = P5_UI_COPY.reading;
+  const [catalog, p5Copy] = await Promise.all([
+    getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p5"),
+  ]);
+  const p5 = p5Copy.reading;
   const loaded = await loadReadingBookOverviewSafe(slug);
   if (!loaded) notFound();
 

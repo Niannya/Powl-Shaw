@@ -100,7 +100,7 @@ export async function submitReviewAction(input: UpsertReviewInput): Promise<
         message = siteCopy.errors.duplicateReviewVoteBlocked;
       } else if (outcome.code === "version_conflict") message = siteCopy.errors.versionConflict;
       else if (outcome.code === "event_closed") {
-        message = "本场活动当前不处于评议期，无法提交新评议。";
+        message = "本场活动当前未开放评议，暂不能提交新评议。";
       } else if (outcome.code === "review_exists") {
         message = "你已对本篇作品提交过评议，请直接点击该条评议的「修订」更新。";
       } else if (outcome.code === "forbidden" || outcome.code === "author_not_claimed") {

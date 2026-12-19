@@ -1,10 +1,10 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState } from "react";
 import Link from "next/link";
 import type { SalonWorkMicroCardDto } from "@powlshaw/contracts";
-import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 
 export interface SalonWorkMicroCardProps {
@@ -21,7 +21,7 @@ export function SalonWorkMicroCard({ card }: Readonly<SalonWorkMicroCardProps>) 
   const catalog = useSiteCopy();
 
   const salonCopy = catalog.pages.salon;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
 
   return (
     <Link
@@ -71,7 +71,7 @@ export function SalonThreadBibliography({
   const catalog = useSiteCopy();
 
   const salonCopy = catalog.pages.salon;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
   const basket = useBinderyBasket();
   const [addedNotice, setAddedNotice] = useState<string | null>(null);
 

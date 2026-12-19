@@ -273,7 +273,7 @@ export function CycleWheel({
                   className={`ml-0.5 font-[family-name:var(--font-edition-numeral)] font-medium leading-none tracking-[0.04em] tabular-nums ${
                     isFocus
                       ? "mt-2 text-[13px] text-[var(--accent-vermilion-ink)]"
-                      : "mt-0.5 text-[11px] text-[var(--ink-muted)]"
+                      : "mt-0.5 text-[12px] text-[var(--ink-muted)]"
                   }`}
                 >
                   {slot.item.sup}
@@ -307,7 +307,7 @@ export function CycleWheel({
                   data-wheel-seam="true"
                   className="pointer-events-none absolute -top-2 right-0 left-0 ml-[calc(1rem+2.5px)] flex h-0 items-center gap-1.5 before:flex-1 before:border-t before:border-dashed before:border-[var(--border-control)]"
                 >
-                  <span className="font-[family-name:var(--font-mono)] text-[10px] leading-none tracking-[0.08em] text-[var(--ink-muted)]">
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] leading-none tracking-[0.08em] text-[var(--ink-muted)]">
                     CYCLE
                   </span>
                 </div>

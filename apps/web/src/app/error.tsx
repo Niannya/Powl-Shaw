@@ -3,9 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { MOBILE_APP_COPY } from "@/config/site-copy";
 import { getNativeOfflineCenterUrl } from "@/lib/ui/native-bridge";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 
 const emptySubscribe = () => () => {};
 const getNativeCenterClient = () => getNativeOfflineCenterUrl("network");
@@ -18,6 +17,7 @@ export default function AppError({
   reset: () => void;
 }>) {
   const catalog = useSiteCopy();
+  const mobileAppCopy = useExtraCopy("mobileApp");
   const { errors } = catalog;
   const [retrying, setRetrying] = useState(false);
   const nativeCenterUrl = useSyncExternalStore(
@@ -68,20 +68,20 @@ export default function AppError({
             data-tone="core"
             className="ps-action-btn min-h-[44px] cursor-pointer px-5 font-[family-name:var(--font-ui)] disabled:opacity-60"
           >
-            {retrying ? MOBILE_APP_COPY.errorRetryingAction : errors.retryAction}
+            {retrying ? mobileAppCopy.errorRetryingAction : errors.retryAction}
           </button>
           <button
             type="button"
             onClick={() => window.location.reload()}
             className="inline-flex min-h-[44px] cursor-pointer items-center border border-[var(--border-control)] bg-transparent px-4 text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
           >
-            {MOBILE_APP_COPY.errorReloadAction}
+            {mobileAppCopy.errorReloadAction}
           </button>
           <Link
             href="/offline"
             className="inline-flex min-h-[44px] items-center text-[var(--accent-vermilion-ink)] no-underline hover:underline"
           >
-            [ {MOBILE_APP_COPY.errorOpenOfflineAction} ]
+            [ {mobileAppCopy.errorOpenOfflineAction} ]
           </Link>
           <Link
             href="/home"
@@ -94,7 +94,7 @@ export default function AppError({
               href={nativeCenterUrl}
               className="inline-flex min-h-[44px] items-center text-[var(--ink-secondary)] no-underline hover:underline"
             >
-              [ {MOBILE_APP_COPY.networkSwitchLineAction} ]
+              [ {mobileAppCopy.networkSwitchLineAction} ]
             </a>
           ) : null}
         </div>
@@ -103,7 +103,7 @@ export default function AppError({
           aria-live="polite"
           className="mt-3 min-h-[1.25rem] text-[12px] text-[var(--ink-muted)]"
         >
-          {retrying ? MOBILE_APP_COPY.networkRetryingStatus : ""}
+          {retrying ? mobileAppCopy.networkRetryingStatus : ""}
         </p>
       </div>
     </main>

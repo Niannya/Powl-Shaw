@@ -5,7 +5,7 @@ import { connection } from "next/server";
 import { getDatabase } from "@/server/db";
 import { countFolioCollections, folioCollections } from "@/server/salon/collections";
 import { loadSalonViewerContext } from "@/app/(editorial)/salon/_data";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import {
   ArictiaButton,
@@ -15,14 +15,16 @@ import {
   RouteHeadingFocus,
 } from "@/components/primitives";
 import { FolioCollectionCard } from "@/components/salon/FolioCollectionCard";
-import { collectionCopy as c } from "@/config/collection-copy";
 
 export const instant = false;
 
 const COLLECTIONS_PAGE_SIZE = 24;
 
 export async function generateMetadata(): Promise<Metadata> {
-  const copy = await getResolvedSiteCopyCached();
+  const [copy, c] = await Promise.all([
+    getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("collections"),
+  ]);
   return {
     title: `${c.allHeading} · ${copy.pages.salon.foliosHeading}`,
     description: c.personalHelp,
@@ -50,10 +52,11 @@ export default async function FolioCollectionsDirectoryPage({
   searchParams: Promise<{ q?: string | string[]; page?: string | string[] }>;
 }>) {
   await connection();
-  const [sp, viewer, siteCopy] = await Promise.all([
+  const [sp, viewer, siteCopy, c] = await Promise.all([
     searchParams,
     loadSalonViewerContext(),
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("collections"),
   ]);
   const query = firstParam(sp.q).slice(0, 80);
   const rawPage = Number(firstParam(sp.page) || "1");

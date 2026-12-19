@@ -2,27 +2,33 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { RetroShell } from "@/components/time-machine/RetroShell";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { getPastSidebar } from "@/server/queries/time-machine";
 
 export const instant = false;
 
-export const metadata: Metadata = {
-  title: TIME_MACHINE_COPY.privacyPolicy.title,
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
+  return {
+    title: tmCopy.privacyPolicy.title,
+    robots: { index: false, follow: false },
+  };
+}
 
 export default async function PastPrivacyPolicyPage() {
-  const sidebar = await getPastSidebar();
-  const copy = TIME_MACHINE_COPY.privacyPolicy;
+  const [sidebar, tmCopy] = await Promise.all([
+    getPastSidebar(),
+    getResolvedExtraCopyCached("timeMachine"),
+  ]);
+  const copy = tmCopy.privacyPolicy;
 
   return (
     <RetroShell sidebar={sidebar}>
       <RouteHeadingFocus targetId="past-page-heading" />
 
       <article className="wp-post-card">
-        <nav aria-label={TIME_MACHINE_COPY.post.postedIn} className="wp-breadcrumb">
-          <Link href="/past">{TIME_MACHINE_COPY.post.breadcrumbHome}</Link>
+        <nav aria-label={tmCopy.post.postedIn} className="wp-breadcrumb">
+          <Link href="/past">{tmCopy.post.breadcrumbHome}</Link>
           <span aria-hidden="true">»</span>
           <span>{copy.title}</span>
         </nav>

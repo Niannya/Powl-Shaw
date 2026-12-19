@@ -87,7 +87,7 @@ export default async function ProloguePage() {
     <main
       data-shell="prologue"
       data-zone="prologue"
-      className="grid min-h-dvh grid-rows-[auto_1fr_auto] bg-[var(--bg-page)] px-6 py-5 sm:px-10 sm:py-7"
+      className="grid min-h-dvh grid-rows-[auto_1fr_auto] bg-[var(--bg-page)] pt-[max(1.25rem,var(--safe-area-top))] pr-[max(1.5rem,var(--safe-area-right))] pb-[max(1.25rem,var(--safe-area-bottom))] pl-[max(1.5rem,var(--safe-area-left))] sm:pt-[max(1.75rem,var(--safe-area-top))] sm:pr-[max(2.5rem,var(--safe-area-right))] sm:pb-[max(1.75rem,var(--safe-area-bottom))] sm:pl-[max(2.5rem,var(--safe-area-left))]"
     >
       <div className="flex min-h-11 items-center justify-end gap-1.5 sm:min-h-9">
         <PaperSchemePopover />

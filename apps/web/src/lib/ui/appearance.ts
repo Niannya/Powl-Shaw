@@ -59,27 +59,48 @@ export const READING_NIGHT_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingNig
   { key: "obsidian", sheetHex: "#151514", inkHex: "#D6D2CA", lineHex: "#8E8980" },
 ];
 
+export type DarkPaperLabelKey =
+  | "paperWashiDark"
+  | "paperPorcelainDark"
+  | "paperDawnDark"
+  | "paperGalleryDark";
+
 export interface V6PaperOption {
   readonly key: PaperKey;
   readonly label: keyof SiteCopyCatalog["prologue"];
+  readonly darkLabel: DarkPaperLabelKey;
   readonly dayHex: string;
   readonly nightHex: string;
 }
 
 export const V6_PAPERS: readonly V6PaperOption[] = [
-  { key: "washi", label: "paperWashi", dayHex: "#F9F8F5", nightHex: "#141311" },
+  {
+    key: "washi",
+    label: "paperWashi",
+    darkLabel: "paperWashiDark",
+    dayHex: "#F9F8F5",
+    nightHex: "#181511",
+  },
   {
     key: "porcelain",
     label: "paperPorcelain",
+    darkLabel: "paperPorcelainDark",
     dayHex: "#F6F6F4",
-    nightHex: "#131312",
+    nightHex: "#161718",
   },
-  { key: "dawn", label: "paperDawn", dayHex: "#F4F6F6", nightHex: "#121415" },
+  {
+    key: "dawn",
+    label: "paperDawn",
+    darkLabel: "paperDawnDark",
+    dayHex: "#F4F6F6",
+    nightHex: "#11171B",
+  },
   {
     key: "gallery",
     label: "paperGallery",
+    darkLabel: "paperGalleryDark",
     dayHex: "#FAFAFA",
-    nightHex: "#111111",
+    nightHex: "#0E0E0E",
   },
 ];
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import { boxHref } from "@/components/askbox/box-route";
@@ -18,7 +18,9 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P5Copy = (typeof EXTENDED_COPY_SOURCES)["p5"];
 import type { PrivateDrawerBubble, PrivateDrawerView } from "@/server/reading/drawer";
 
 export interface PrivateDrawerWorkDraft {
@@ -48,14 +50,14 @@ export interface PrivateDrawerClientProps {
 type DrawerTabKey = "drafts" | "highlights" | "askbox";
 type HighlightSourceFilter = "all" | "book" | "work";
 
-function sourceBadgeLabel(targetType: PrivateDrawerBubble["targetType"]): string {
+function sourceBadgeLabel(targetType: PrivateDrawerBubble["targetType"], p5: P5Copy): string {
   switch (targetType) {
     case "book_chapter":
-      return P5_UI_COPY.drawer.sourceBookBadge;
+      return p5.drawer.sourceBookBadge;
     case "work_chapter":
-      return P5_UI_COPY.drawer.sourceWorkChapterBadge;
+      return p5.drawer.sourceWorkChapterBadge;
     case "work":
-      return P5_UI_COPY.drawer.sourceWorkBadge;
+      return p5.drawer.sourceWorkBadge;
   }
 }
 
@@ -66,9 +68,11 @@ export function PrivateDrawerClient({
   actor,
 }: Readonly<PrivateDrawerClientProps>) {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
+  const p5 = useExtraCopy("p5");
 
   const drawerCopy = catalog.desk.drawer;
-  const p5Copy = P5_UI_COPY.drawer;
+  const p5Copy = p5.drawer;
   const emptyCopy = catalog.empty;
 
   const [activeTab, setActiveTab] = useState<DrawerTabKey>("drafts");
@@ -162,8 +166,8 @@ export function PrivateDrawerClient({
                       {workDrafts.map((work, index) => {
                         const visLabel =
                           work.visibility === "pending_review"
-                            ? P2_UI_COPY.desk.visibilityPendingReview
-                            : P2_UI_COPY.desk.visibilityDraft;
+                            ? p2Copy.desk.visibilityPendingReview
+                            : p2Copy.desk.visibilityDraft;
                         const updatedDate = work.updatedAt.slice(0, 10);
 
                         return (
@@ -172,7 +176,7 @@ export function PrivateDrawerClient({
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-baseline gap-2.5">
                                   <span className="font-[family-name:var(--font-display-serif)] text-[1.06rem] leading-[1.45] tracking-[0.02em] text-[var(--ink-primary)]">
-                                    {work.title || P2_UI_COPY.studio.newWorkTitle}
+                                    {work.title || p2Copy.studio.newWorkTitle}
                                   </span>
                                   {work.motifTag ? (
                                     <span className="font-[family-name:var(--font-marginalia)] text-[0.85rem] text-[var(--ink-muted)]">
@@ -237,7 +241,7 @@ export function PrivateDrawerClient({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-baseline gap-2.5">
                                 <span className="font-[family-name:var(--font-display-serif)] text-[1.06rem] leading-[1.45] tracking-[0.02em] text-[var(--ink-primary)]">
-                                  {draft.title || P2_UI_COPY.studio.newWorkTitle}
+                                  {draft.title || p2Copy.studio.newWorkTitle}
                                 </span>
                                 <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                                   {draft.bookTitle}
@@ -247,14 +251,14 @@ export function PrivateDrawerClient({
                               <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                                 {draft.maxSpoilerChapterIndex !== null ? (
                                   <span className="inline-flex items-center border border-dashed border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-secondary)]">
-                                    {`${P2_UI_COPY.authorProfile.readingEssaySpoilerBadge} · ${formatSiteCopy(
-                                      P5_UI_COPY.reading.matrixChapterColTemplate,
+                                    {`${p2Copy.authorProfile.readingEssaySpoilerBadge} · ${formatSiteCopy(
+                                      p5.reading.matrixChapterColTemplate,
                                       { chapter: draft.maxSpoilerChapterIndex },
                                     )}`}
                                   </span>
                                 ) : draft.hasSpoilerWarning ? (
                                   <span className="inline-flex items-center border border-dashed border-[var(--border-control)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-secondary)]">
-                                    {P2_UI_COPY.authorProfile.readingEssaySpoilerBadge}
+                                    {p2Copy.authorProfile.readingEssaySpoilerBadge}
                                   </span>
                                 ) : null}
 
@@ -355,7 +359,7 @@ export function PrivateDrawerClient({
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="inline-flex items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--ink-secondary)]">
                                 <Icon name="lock" size={12} />
-                                <span>{sourceBadgeLabel(item.targetType)}</span>
+                                <span>{sourceBadgeLabel(item.targetType, p5)}</span>
                               </span>
                               {item.createdDateLabel ? (
                                 <time

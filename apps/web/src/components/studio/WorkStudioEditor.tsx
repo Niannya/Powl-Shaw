@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`04 §3.1`, `D74`, `D75`):
  * - Primary content: Manuscript title + Tiptap prose canvas (elevated `--bg-sheet` on active 4-paper `--bg-page`).
@@ -38,9 +38,7 @@ import {
   type WorkTypographyConfigDto,
   type WorkVisibility,
 } from "@powlshaw/contracts";
-import { STUDIO_COPY as COPY } from "@/config/studio-copy";
 import { StudioPublicationFields, type PublicationSettings } from "./StudioPublicationFields";
-import { P2_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
   ArictiaButton,
@@ -139,12 +137,14 @@ export function WorkStudioEditor({
   initialEventSlug = null,
 }: Readonly<WorkStudioEditorProps>) {
   const catalog = useSiteCopy();
+  const COPY = useExtraCopy("studio");
+  const p2Copy = useExtraCopy("p2");
 
   const router = useRouter();
   const existing = initialData.existingWork;
   const editorCopy = catalog.desk.editor;
-  const studioCopy = P2_UI_COPY.studio;
-  const deskCopy = P2_UI_COPY.desk;
+  const studioCopy = p2Copy.studio;
+  const deskCopy = p2Copy.desk;
 
   const firstChapterId =
     existing?.structureMode === "multi_chapter" ? (existing.chapters[0]?.id ?? null) : null;
@@ -229,6 +229,7 @@ export function WorkStudioEditor({
   );
 
   const [viewMode, setViewMode] = useState<"zen" | "split">("zen");
+  const [mobilePane, setMobilePane] = useState<"edit" | "preview">("edit");
   const [drawerOpenDesktop, setDrawerOpenDesktop] = useState<boolean>(true);
   const [drawerOpenMobile, setDrawerOpenMobile] = useState<boolean>(false);
   const [drawerTab, setDrawerTab] = useState<StudioDrawerTab>("skins");
@@ -618,10 +619,10 @@ export function WorkStudioEditor({
             .insertContent({
               type: "chatBlock",
               content: [
-                { type: "paragraph", content: [{ type: "text", text: "甲：你听见潮水声了吗？" }] },
+                { type: "paragraph", content: [{ type: "text", text: "甲：这里输入对话内容。" }] },
                 {
                   type: "paragraph",
-                  content: [{ type: "text", text: "乙：窗关着，听见的是纸页翻动的声音。" }],
+                  content: [{ type: "text", text: "乙：这里输入回应内容。" }],
                 },
               ],
             })
@@ -638,7 +639,7 @@ export function WorkStudioEditor({
                 {
                   type: "paragraph",
                   content: [
-                    { type: "text", text: "以排印构筑空间——可配合右侧自由 CSS 定制字距与留白。" },
+                    { type: "text", text: "排版示例段落，可配合样式设置调整字距与留白。" },
                   ],
                 },
               ],
@@ -795,7 +796,7 @@ export function WorkStudioEditor({
       }
       setUploadNotice("附件已进入后台处理队列，稍后刷新可见。");
     } catch {
-      setUploadNotice(P2_UI_COPY.auth.errorNetwork);
+      setUploadNotice(p2Copy.auth.errorNetwork);
     } finally {
       setUploadingAttachment(false);
     }
@@ -1068,7 +1069,7 @@ export function WorkStudioEditor({
         router.refresh();
       }
     } catch {
-      setFeedback({ variant: "error", text: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", text: p2Copy.auth.errorNetwork });
     } finally {
       setPublishing(false);
     }
@@ -1284,7 +1285,7 @@ export function WorkStudioEditor({
       {/* Dedicated Single Studio Top Toolbar (`04 §3.1`, `D74` — replaces outer 58px masthead) */}
       <header
         ref={studioHeaderRef}
-        className="sticky top-0 z-[90] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px]"
+        className="relative z-[90] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] backdrop-blur-[10px] lg:sticky lg:top-0"
       >
         <div className="mx-auto flex min-h-[58px] max-w-[1440px] flex-wrap items-center justify-between gap-2 px-4 py-2 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
@@ -1318,6 +1319,34 @@ export function WorkStudioEditor({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {/* Mobile/Tablet Edit vs Preview Toggle (`< 1024px`) */}
+            <div className="inline-flex items-center border border-[var(--border-control)] bg-[var(--bg-sheet)] lg:hidden">
+              <button
+                type="button"
+                aria-pressed={mobilePane === "edit"}
+                onClick={() => setMobilePane("edit")}
+                className={`min-h-[38px] cursor-pointer border-0 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] [@media(pointer:coarse)]:min-h-[44px] ${
+                  mobilePane === "edit"
+                    ? "bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                aria-pressed={mobilePane === "preview"}
+                onClick={() => setMobilePane("preview")}
+                className={`min-h-[38px] cursor-pointer border-0 border-l border-l-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[140ms] [@media(pointer:coarse)]:min-h-[44px] ${
+                  mobilePane === "preview"
+                    ? "bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] shadow-[inset_0_-2px_0_var(--accent-vermilion)]"
+                    : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                }`}
+              >
+                预览
+              </button>
+            </div>
+
             {/* Zen vs Split Preview */}
             <div className="hidden items-center border border-[var(--border-control)] bg-[var(--bg-sheet)] lg:inline-flex">
               <button
@@ -1485,12 +1514,12 @@ export function WorkStudioEditor({
                       onClick={() => switchChapter(ch.id)}
                       className="min-h-[36px] min-w-0 flex-1 cursor-pointer truncate border-0 bg-transparent text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
                     >
-                      <span className="mr-1 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                      <span className="mr-1 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                         {String(idx + 1).padStart(2, "0")}
                       </span>
                       {ch.title}
                       {ch.visibility === "draft" ? (
-                        <span className="ml-1 text-[11px] text-[var(--ink-muted)]">（草稿）</span>
+                        <span className="ml-1 text-[12px] text-[var(--ink-muted)]">（草稿）</span>
                       ) : null}
                     </button>
                     <div className="flex shrink-0 items-center">
@@ -1551,7 +1580,9 @@ export function WorkStudioEditor({
             }}
             onDragLeave={() => setDraggingFile(false)}
             onDrop={handleDrop}
-            className={`relative flex flex-col border bg-[var(--bg-sheet)] p-5 [overflow-anchor:none] sm:p-8 ${
+            className={`relative flex-col border bg-[var(--bg-sheet)] p-5 [overflow-anchor:none] sm:p-8 ${
+              mobilePane === "preview" ? "hidden lg:flex" : "flex"
+            } ${
               draggingFile
                 ? "border-2 border-dashed border-[var(--accent-vermilion)]"
                 : "border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)]"
@@ -1581,7 +1612,7 @@ export function WorkStudioEditor({
                 }}
                 placeholder={studioCopy.subtitlePlaceholder}
                 aria-label={studioCopy.subtitlePlaceholder}
-                className="w-full border-0 bg-transparent font-[family-name:var(--font-marginalia)] text-[0.95rem] text-[var(--ink-secondary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="w-full border-0 bg-transparent font-[family-name:var(--font-marginalia)] text-[0.95rem] max-sm:text-[16px] text-[var(--ink-secondary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
               />
 
               {/* V6 Optional `motif_tag` (<= 16 chars) + Structure / Visibility Quick Row */}
@@ -1594,7 +1625,7 @@ export function WorkStudioEditor({
                     >
                       {editorCopy.motifTagLabel}
                     </label>
-                    <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {Array.from(motifTag).length}/{WORK_MOTIF_TAG_MAX_LENGTH}
                     </span>
                   </div>
@@ -1608,7 +1639,7 @@ export function WorkStudioEditor({
                       setMotifTag(e.target.value);
                     }}
                     placeholder={editorCopy.motifTagPlaceholder}
-                    className="min-h-[40px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.92rem] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] focus:outline-none"
+                    className="min-h-[40px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1 font-[family-name:var(--font-marginalia)] text-[0.92rem] max-sm:text-[16px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] focus:outline-none"
                   />
                 </div>
 
@@ -1785,7 +1816,7 @@ export function WorkStudioEditor({
                         <button
                           type="button"
                           onClick={() => switchChapter(ch.id)}
-                          className={`min-h-[40px] min-w-0 flex-1 cursor-pointer truncate border px-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium ${
+                          className={`min-h-[40px] min-w-0 flex-1 cursor-pointer truncate border px-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px] ${
                             ch.id === activeChapterId
                               ? "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
                               : "border-[var(--border-hair)] bg-transparent text-[var(--ink-secondary)]"
@@ -1793,6 +1824,24 @@ export function WorkStudioEditor({
                         >
                           {String(idx + 1).padStart(2, "0")} · {ch.title}
                           {ch.visibility === "draft" ? "（草稿）" : ""}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="上移章节"
+                          disabled={idx === 0}
+                          onClick={() => moveChapter(idx, -1)}
+                          className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center border border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                        >
+                          <Icon name="arrow-up" size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="下移章节"
+                          disabled={idx === chapters.length - 1}
+                          onClick={() => moveChapter(idx, 1)}
+                          className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center border border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] disabled:opacity-30 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                        >
+                          <Icon name="arrow-down" size={13} />
                         </button>
                         {chapters.length > 1 ? (
                           <button
@@ -1803,7 +1852,7 @@ export function WorkStudioEditor({
                                 deleteLocalChapter(ch.id);
                               }
                             }}
-                            className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center border border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)]"
+                            className="inline-flex min-h-[40px] min-w-[40px] cursor-pointer items-center justify-center border border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                           >
                             <Icon name="trash-2" size={13} />
                           </button>
@@ -1864,7 +1913,7 @@ export function WorkStudioEditor({
             ) : null}
 
             {/* Sticky Collapsible Monochrome Tiptap Formatting Toolbar (Zero Color Emoji, `<Icon />` only) */}
-            <div className="ps-studio-format-sticky -mx-5 mb-4 sm:-mx-8">
+            <div className="sticky top-[var(--safe-area-top)] z-[60] -mx-5 mb-4 sm:-mx-8 lg:top-[var(--studio-header-h,58px)]">
               {formatBarCollapsed ? (
                 <div className="pointer-events-none flex justify-end px-5 py-1.5 sm:px-8">
                   <button
@@ -1883,12 +1932,12 @@ export function WorkStudioEditor({
                   id="studio-format-toolbar"
                   role="toolbar"
                   aria-label="正文排印工具栏"
-                  className="ps-studio-format-bar flex flex-wrap items-center gap-1 border-y border-[var(--border-hair)] px-5 py-2 sm:px-8"
+                  className="ps-studio-format-bar flex min-h-[44px] flex-nowrap items-center gap-1 overflow-x-auto border-y border-[var(--border-hair)] px-4 py-1.5 [-webkit-overflow-scrolling:touch] sm:px-8 lg:flex-wrap lg:overflow-visible lg:py-2"
                 >
                   <div
                     role="group"
                     aria-label="撤销与重做"
-                    className="inline-flex items-center gap-0.5"
+                    className="inline-flex shrink-0 items-center gap-0.5"
                   >
                     <button
                       type="button"
@@ -1919,7 +1968,7 @@ export function WorkStudioEditor({
                   <div
                     role="group"
                     aria-label="标题与字体样式"
-                    className="inline-flex items-center gap-0.5"
+                    className="inline-flex shrink-0 items-center gap-0.5"
                   >
                     <button
                       type="button"
@@ -1988,7 +2037,7 @@ export function WorkStudioEditor({
                   <div
                     role="group"
                     aria-label="外文、实验块与导入"
-                    className="inline-flex flex-wrap items-center gap-1"
+                    className="inline-flex shrink-0 items-center gap-1 lg:flex-wrap"
                   >
                     {/* `[En]` Foreign-Language Mark Toggle */}
                     <button
@@ -2023,7 +2072,7 @@ export function WorkStudioEditor({
                         <div
                           role="menu"
                           aria-label={studioCopy.slashMenuTitle}
-                          className="absolute top-full left-0 z-[70] mt-1.5 w-[280px] border border-[var(--border-control)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--shadow-popover)]"
+                          className="fixed inset-x-3 bottom-[max(1rem,var(--safe-area-bottom))] z-[110] max-h-[55dvh] overflow-y-auto border border-[var(--border-control)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--shadow-popover)] lg:absolute lg:inset-x-auto lg:top-full lg:bottom-auto lg:left-0 lg:z-[70] lg:mt-1.5 lg:w-[280px]"
                         >
                           <p className="m-0 px-2 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                             {studioCopy.slashMenuTitle}
@@ -2047,7 +2096,7 @@ export function WorkStudioEditor({
                                   <span className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
                                     {info.label}
                                   </span>
-                                  <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)]">
+                                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--accent-vermilion-ink)]">
                                     {info.code}
                                   </span>
                                 </div>
@@ -2082,7 +2131,7 @@ export function WorkStudioEditor({
                       setSlashMenuOpen(false);
                       setFormatBarCollapsed(true);
                     }}
-                    className="ml-auto inline-flex min-h-[36px] cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+                    className="ml-auto inline-flex min-h-[36px] shrink-0 cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:border-[var(--border-control)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
                   >
                     <Icon name="chevron-up" size={13} />
                     <span>收起</span>
@@ -2092,7 +2141,7 @@ export function WorkStudioEditor({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".docx,.md,.txt"
+                accept=".docx,.md,.txt,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/markdown,text/plain,application/octet-stream"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
@@ -2118,12 +2167,14 @@ export function WorkStudioEditor({
             </p>
           </div>
 
-          {/* Right Split Live Preview Canvas (`viewMode === "split"`) */}
-          {viewMode === "split" ? (
+          {/* Live Preview Canvas (`viewMode === "split"` on desktop OR `mobilePane === "preview"` on `< 1024px`) */}
+          {viewMode === "split" || mobilePane === "preview" ? (
             <div
               data-zone="works"
               data-standard-paper="false"
-              className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-5 sm:p-8"
+              className={`border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-5 sm:p-8 ${
+                viewMode === "split" ? "block" : "block lg:hidden"
+              }`}
             >
               {compiledPreviewCss ? <style>{compiledPreviewCss}</style> : null}
               <div

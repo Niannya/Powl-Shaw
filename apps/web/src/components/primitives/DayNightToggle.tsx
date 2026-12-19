@@ -1,7 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
-import { APPEARANCE_COPY } from "@/config/site-copy";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { toggleEffectiveTheme } from "@/lib/ui/appearance";
 
 export interface DayNightToggleProps {
@@ -24,6 +23,7 @@ export function DayNightToggle({
   className = "",
 }: Readonly<DayNightToggleProps>) {
   const { prologue } = useSiteCopy();
+  const appearanceCopy = useExtraCopy("appearance");
   const sizeClass = compact
     ? "h-[44px] w-[44px]"
     : variant === "eyebrow"
@@ -60,7 +60,7 @@ export function DayNightToggle({
           strokeWidth="1.15"
         />
       </svg>
-      <span className="ps-mode-day sr-only">{APPEARANCE_COPY.dayNightSwitchToDark}</span>
+      <span className="ps-mode-day sr-only">{appearanceCopy.dayNightSwitchToDark}</span>
 
       {/* Night active: slender engraved crescent with four-point star */}
       <svg
@@ -76,7 +76,7 @@ export function DayNightToggle({
         <path d="M14.8 4.3A8.2 8.2 0 1 0 19.4 15.5A6.6 6.6 0 1 1 14.8 4.3Z" strokeWidth="1.35" />
         <path d="M17.2 5V8.6M15.4 6.8H19" strokeWidth="1.15" />
       </svg>
-      <span className="ps-mode-night sr-only">{APPEARANCE_COPY.dayNightSwitchToLight}</span>
+      <span className="ps-mode-night sr-only">{appearanceCopy.dayNightSwitchToLight}</span>
     </button>
   );
 }

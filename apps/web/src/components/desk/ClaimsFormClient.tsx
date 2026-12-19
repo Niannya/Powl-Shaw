@@ -1,8 +1,9 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
+import { isCapacitorNative } from "@/lib/ui/native-bridge";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -16,15 +17,14 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
-import { STUDIO_COPY } from "@/config/studio-copy";
 import {
   searchClaimableWorksAction,
   type ClaimPickerWork as ClaimableWork,
 } from "@/app/(editorial)/desk/claims/actions";
 import type { OwnPenName, OwnPenNameClaim } from "@/server/auth/claims";
-import { P2_UI_COPY } from "@/config/site-copy";
-
-const COPY = STUDIO_COPY.claims;
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P2Copy = (typeof EXTENDED_COPY_SOURCES)["p2"];
+type StudioCopy = (typeof EXTENDED_COPY_SOURCES)["studio"];
 
 export interface ClaimsFormClientProps {
   readonly initialQuery: string;
@@ -52,19 +52,20 @@ function claimStatusLabel(status: OwnPenNameClaim["status"]): string {
 
 function mapSubmitClaimError(
   catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
   code: string | undefined,
   retryAfterSeconds: number | null | undefined,
 ): string {
   switch (code) {
     case "claim_exists":
-      return P2_UI_COPY.desk.claimErrorDuplicate;
+      return p2Copy.desk.claimErrorDuplicate;
     case "author_already_claimed":
-      return P2_UI_COPY.desk.claimErrorAlreadyClaimed;
+      return p2Copy.desk.claimErrorAlreadyClaimed;
     case "author_not_claimable":
     case "not_found":
-      return P2_UI_COPY.desk.claimErrorNotClaimable;
+      return p2Copy.desk.claimErrorNotClaimable;
     case "invalid_target":
-      return P2_UI_COPY.desk.claimErrorInvalidTarget;
+      return p2Copy.desk.claimErrorInvalidTarget;
     case "unauthorized":
       return catalog.errors.unauthorized;
     case "rate_limited":
@@ -75,15 +76,15 @@ function mapSubmitClaimError(
         : catalog.errors.rateLimited;
     case "invalid_input":
     case "invalid_json":
-      return P2_UI_COPY.auth.errorInvalidInput;
+      return p2Copy.auth.errorInvalidInput;
     default:
       return catalog.errors.unexpectedErrorDescription;
   }
 }
 
-function workMeta(work: ClaimableWork): string {
+function workMeta(work: ClaimableWork, copy: StudioCopy["claims"]): string {
   const year = work.createdAt.slice(0, 4);
-  return [work.intake ? COPY.received : null, work.byline, work.eventTitle, year]
+  return [work.intake ? copy.received : null, work.byline, work.eventTitle, year]
     .filter((part): part is string => Boolean(part))
     .join(" · ");
 }
@@ -98,6 +99,14 @@ export function ClaimsFormClient({
   initialWorkSlugsById = {},
 }: Readonly<ClaimsFormClientProps>) {
   const catalog = useSiteCopy();
+  const studioCopy = useExtraCopy("studio");
+  const p2Copy = useExtraCopy("p2");
+  const COPY = studioCopy.claims;
+  const isNative = useSyncExternalStore(
+    () => () => {},
+    isCapacitorNative,
+    () => false,
+  );
 
   const router = useRouter();
 
@@ -171,7 +180,7 @@ export function ClaimsFormClient({
         setHasSearched(true);
       } catch {
         if (searchSeqRef.current === seq) {
-          setSearchError(P2_UI_COPY.auth.errorNetwork);
+          setSearchError(p2Copy.auth.errorNetwork);
         }
       } finally {
         if (searchSeqRef.current === seq) {
@@ -179,7 +188,7 @@ export function ClaimsFormClient({
         }
       }
     },
-    [catalog.errors.unauthorized, catalog.errors.unexpectedErrorDescription],
+    [catalog.errors.unauthorized, catalog.errors.unexpectedErrorDescription, p2Copy.auth.errorNetwork],
   );
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -247,7 +256,9 @@ export function ClaimsFormClient({
       };
 
       if (!res.ok || !payload.claimId) {
-        setSubmitError(mapSubmitClaimError(catalog, payload.error, payload.retryAfterSeconds));
+        setSubmitError(
+          mapSubmitClaimError(catalog, p2Copy, payload.error, payload.retryAfterSeconds),
+        );
         return;
       }
 
@@ -265,7 +276,7 @@ export function ClaimsFormClient({
       await refreshOwnClaims();
       router.refresh();
     } catch {
-      setSubmitError(P2_UI_COPY.auth.errorNetwork);
+      setSubmitError(p2Copy.auth.errorNetwork);
     } finally {
       setSubmitting(false);
     }
@@ -295,7 +306,7 @@ export function ClaimsFormClient({
       await refreshOwnClaims();
       router.refresh();
     } catch {
-      setHistoryNotice({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setHistoryNotice({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyRollbackKey(null);
     }
@@ -338,7 +349,7 @@ export function ClaimsFormClient({
       await refreshOwnClaims();
       router.refresh();
     } catch {
-      setHistoryNotice({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setHistoryNotice({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyRollbackKey(null);
     }
@@ -465,12 +476,12 @@ export function ClaimsFormClient({
                             《{work.workTitle}》
                           </span>
                           <span className="mt-1 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {workMeta(work) || "历史作品"} {pending ? COPY.pending : null}
+                            {workMeta(work, COPY) || "历史作品"} {pending ? COPY.pending : null}
                           </span>
                         </span>
                       </button>
                       <Link
-                        target="_blank"
+                        {...(isNative ? {} : { target: "_blank", rel: "noopener noreferrer" })}
                         className="ps-tap-44 inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12px] font-medium underline underline-offset-4"
                         href={`/works/${encodeURIComponent(work.workSlug)}`}
                       >
@@ -564,7 +575,7 @@ export function ClaimsFormClient({
             <div className={penMode === "new" ? "block" : "opacity-80"}>
               <HairlineInput
                 label="新笔名"
-                hint={STUDIO_COPY.penHint}
+                hint={studioCopy.penHint}
                 maxLength={24}
                 value={newPenName}
                 placeholder="例如：夜航船"
@@ -614,7 +625,7 @@ export function ClaimsFormClient({
 
             <HairlineTextarea
               label={catalog.desk.claims.proofNoteLabel}
-              placeholder={P2_UI_COPY.desk.claimsProofPlaceholder}
+              placeholder={p2Copy.desk.claimsProofPlaceholder}
               maxLength={2000}
               rows={3}
               value={proofNote}

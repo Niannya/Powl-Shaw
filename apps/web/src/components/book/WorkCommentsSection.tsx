@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
   useId,
@@ -29,7 +29,7 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
@@ -161,13 +161,7 @@ function commentIndentClass(depth: number): string {
   if (depth <= 1) {
     return "mt-4 mb-0 ml-4 list-none space-y-4 border-l border-[var(--border-hair)] pl-4 sm:ml-6 sm:pl-5";
   }
-  if (depth === 2) {
-    return "mt-3 mb-0 ml-3 list-none space-y-3 border-l border-[var(--border-hair)] pl-3 sm:ml-4 sm:pl-4";
-  }
-  if (depth === 3) {
-    return "mt-3 mb-0 ml-0 list-none space-y-3 border-l border-[var(--border-hair)] pl-3 sm:ml-4 sm:pl-4";
-  }
-  return "mt-3 mb-0 ml-0 list-none space-y-3 border-l border-[var(--border-hair)] pl-3";
+  return "mt-3 mb-0 ml-0 list-none space-y-3 border-l-0 pl-0";
 }
 
 function prefersReducedMotion(): boolean {
@@ -208,7 +202,8 @@ export function WorkCommentsSection({
   const [statusSuccess, setStatusSuccess] = useState<string | null>(null);
 
   const workCopy = catalog.pages.work;
-  const p2WorkCopy = P2_UI_COPY.work;
+  const p2Copy = useExtraCopy("p2");
+  const p2WorkCopy = p2Copy.work;
   const canUseBlindAlias = Boolean(viewerState?.isWorkAuthor && viewerState.blindStageAliasCode);
   const ownAuthors = viewerState?.ownAuthors ?? [];
 
@@ -281,10 +276,10 @@ export function WorkCommentsSection({
       } else if (response.status === 404 || code === "comment_not_found") {
         setStatusError(catalog.errors.notFoundTitle);
       } else {
-        setStatusError(P2_UI_COPY.auth.errorNetwork);
+        setStatusError(p2Copy.auth.errorNetwork);
       }
     } catch {
-      setStatusError(P2_UI_COPY.auth.errorNetwork);
+      setStatusError(p2Copy.auth.errorNetwork);
     }
   };
 
@@ -378,12 +373,12 @@ export function WorkCommentsSection({
       } else if (code === "target_not_found") {
         setStatusError(catalog.errors.notFoundTitle);
       } else if (code === "invalid_input" || code === "invalid_parent" || code === "invalid_json") {
-        setStatusError(P2_UI_COPY.auth.errorInvalidInput);
+        setStatusError(p2Copy.auth.errorInvalidInput);
       } else {
-        setStatusError(P2_UI_COPY.auth.errorNetwork);
+        setStatusError(p2Copy.auth.errorNetwork);
       }
     } catch {
-      setStatusError(P2_UI_COPY.auth.errorNetwork);
+      setStatusError(p2Copy.auth.errorNetwork);
     } finally {
       setSubmitting(false);
     }

@@ -1,12 +1,16 @@
+import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 import { getDatabase } from "@/server/db";
 import { loadAuthorProfile } from "@/server/auth/author-profile";
 import { AuthorProfileClient } from "@/components/editorial/AuthorProfileClient";
-import { PROFILE_COPY } from "@/config/profile-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 
 export const instant = false;
-export const metadata = { title: PROFILE_COPY.title, robots: { index: false, follow: false } };
+export async function generateMetadata(): Promise<Metadata> {
+  const copy = await getResolvedExtraCopyCached("profile");
+  return { title: copy.title, robots: { index: false, follow: false } };
+}
 export default async function AuthorProfilePage({ params }: { params: Promise<{ slug: string }> }) {
   await connection();
   const { slug } = await params;

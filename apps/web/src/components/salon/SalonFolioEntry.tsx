@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { formatSiteCopy } from "@/config/site-copy";
-import { SALON_FOLIOS_COPY } from "@/config/site-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type {
   SalonFolioEntry as SalonFolioEntryDto,
   SalonFolioStatus,
@@ -14,11 +14,14 @@ function folioDate(iso: string): string {
   return match === null ? iso : `${match[1]}·${match[2]}·${match[3]}`;
 }
 
-const STATUS_GLYPH: Record<SalonFolioStatus, string> = {
-  completed: "",
-  serializing: SALON_FOLIOS_COPY.modeSerializing,
-  wip: SALON_FOLIOS_COPY.modeWip,
-};
+function statusLabelFor(
+  status: SalonFolioStatus,
+  foliosCopy: { readonly modeSerializing: string; readonly modeWip: string },
+): string {
+  if (status === "serializing") return foliosCopy.modeSerializing;
+  if (status === "wip") return foliosCopy.modeWip;
+  return "";
+}
 
 interface BylineProps {
   readonly entry: SalonFolioEntryDto;
@@ -29,11 +32,12 @@ interface BylineProps {
  * `/authors/[slug]`；没有归属就保持纯文本。合著超 2 人折叠为「甲、乙 等 N 人」，
  * 折叠态不把整段指向首位作者（那会制造“第二个人主页”）。
  */
-export function FolioByline({ entry }: Readonly<BylineProps>) {
+export async function FolioByline({ entry }: Readonly<BylineProps>) {
   const authors = entry.byline;
   if (authors.length === 0) return null;
 
-  const prefix = formatSiteCopy(SALON_FOLIOS_COPY.authoredByTemplate, { names: "" }).trimEnd();
+  const foliosCopy = await getResolvedExtraCopyCached("folios");
+  const prefix = formatSiteCopy(foliosCopy.authoredByTemplate, { names: "" }).trimEnd();
   const rowClass =
     "inline-flex min-h-[32px] flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]";
 
@@ -55,7 +59,7 @@ export function FolioByline({ entry }: Readonly<BylineProps>) {
       ))}
       {authors.length > 2 ? (
         <span className="ml-1">
-          {formatSiteCopy(SALON_FOLIOS_COPY.coauthorFoldTemplate, {
+          {formatSiteCopy(foliosCopy.coauthorFoldTemplate, {
             names: "",
             total: authors.length,
           }).trim()}
@@ -70,42 +74,44 @@ interface BadgeRowProps {
 }
 
 /** 右置克制的细线标：形态 / 主题词 / 兼发朱砂 / 仅成员。 */
-export function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
-  const statusLabel = STATUS_GLYPH[entry.status];
+export async function FolioBadges({ entry }: Readonly<BadgeRowProps>) {
+  const foliosCopy = await getResolvedExtraCopyCached("folios");
+  const statusLabel = statusLabelFor(entry.status, foliosCopy);
   return (
     <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
       {statusLabel.length > 0 ? (
         <span>
           {entry.status === "serializing" && entry.chapter !== null
-            ? formatSiteCopy(SALON_FOLIOS_COPY.serialTemplate, { chapter: entry.chapter.index })
+            ? formatSiteCopy(foliosCopy.serialTemplate, { chapter: entry.chapter.index })
             : statusLabel}
         </span>
       ) : null}
       {entry.motifTag.length > 0 ? <span>{entry.motifTag}</span> : null}
       {entry.coEvent !== null ? (
         <span className="border-l border-[var(--border-hair)] pl-2.5 text-[var(--zone-accent-ink)]">
-          {formatSiteCopy(SALON_FOLIOS_COPY.coEventTemplate, { title: entry.coEvent.title })}
+          {formatSiteCopy(foliosCopy.coEventTemplate, { title: entry.coEvent.title })}
         </span>
       ) : null}
       {entry.membersOnly ? (
         <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5">
-          {SALON_FOLIOS_COPY.membersOnlyBadge}
+          {foliosCopy.membersOnlyBadge}
         </span>
       ) : null}
     </div>
   );
 }
 
-export function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
+export async function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
+  const foliosCopy = await getResolvedExtraCopyCached("folios");
   const revised =
     entry.updatedAt !== null && entry.updatedAt.slice(0, 10) !== entry.publishedAt.slice(0, 10);
   return (
     <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
-      {formatSiteCopy(SALON_FOLIOS_COPY.firstPublishedTemplate, {
+      {formatSiteCopy(foliosCopy.firstPublishedTemplate, {
         date: folioDate(entry.publishedAt),
       })}
       {revised
-        ? ` · ${formatSiteCopy(SALON_FOLIOS_COPY.revisedTemplate, { date: folioDate(entry.updatedAt ?? "") })}`
+        ? ` · ${formatSiteCopy(foliosCopy.revisedTemplate, { date: folioDate(entry.updatedAt ?? "") })}`
         : null}
     </span>
   );
@@ -115,10 +121,11 @@ export function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
  * 书卷摘录流条目（设计稿 §3.2）：眉行 → 题名 → 连载副行 → 朱雀仿宋摘录 → 落款尾行。
  * 全程零图片、零卡片套娃；条目之间只靠 `divide-y` 的 1px 细线与 28–32px 留白隔断。
  */
-export function SalonFolioEntry({
+export async function SalonFolioEntry({
   entry,
   readAction,
 }: Readonly<{ entry: SalonFolioEntryDto; readAction: string }>) {
+  const foliosCopy = await getResolvedExtraCopyCached("folios");
   const headingId = `folio-entry-${entry.slug}`;
   return (
     <article aria-labelledby={headingId} className="py-7">
@@ -145,7 +152,7 @@ export function SalonFolioEntry({
 
       {entry.chapter !== null ? (
         <p className="mt-1 mb-0 font-[family-name:var(--font-body-serif)] text-[0.82rem] leading-[1.6] text-[var(--ink-muted)]">
-          {formatSiteCopy(SALON_FOLIOS_COPY.serialLatestTemplate, {
+          {formatSiteCopy(foliosCopy.serialLatestTemplate, {
             title: entry.chapter.title,
           })}
         </p>
@@ -160,9 +167,9 @@ export function SalonFolioEntry({
       <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
         {entry.doneCount > 0 || entry.wishCount > 0 ? (
           <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
-            {formatSiteCopy(SALON_FOLIOS_COPY.doneCountTemplate, { count: entry.doneCount })}
+            {formatSiteCopy(foliosCopy.doneCountTemplate, { count: entry.doneCount })}
             <span aria-hidden="true"> · </span>
-            {formatSiteCopy(SALON_FOLIOS_COPY.wishCountTemplate, { count: entry.wishCount })}
+            {formatSiteCopy(foliosCopy.wishCountTemplate, { count: entry.wishCount })}
           </span>
         ) : null}
         <Link

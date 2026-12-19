@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState } from "react";
 import Link from "next/link";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
@@ -9,11 +9,10 @@ import type { SalonThreadsViewDto } from "@powlshaw/contracts";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
-import { collectionCopy as c } from "@/config/collection-copy";
 import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
-import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 
 export interface SalonThreadsClientProps {
   readonly view: SalonThreadsViewDto;
@@ -59,7 +58,8 @@ export function SalonThreadsClient({
   const router = useRouter();
   const salonCopy = catalog.pages.salon;
   const emptyCopy = catalog.empty;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
+  const c = useExtraCopy("collections");
 
   const [composerOpen, setComposerOpen] = useState(false);
 

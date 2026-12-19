@@ -5,9 +5,7 @@
 // Use --bg-sheet, --border-hair, --font-ui, ink tiers, 44px control targets
 // and the existing gap-2 / gap-4 / gap-6 scale. Reserve vermilion for focus.
 
-import { FORM_COPY } from "@/config/form-copy";
-
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type ReactNode, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -53,25 +51,24 @@ import {
 import { CuratorAdvancementPanel } from "./CuratorAdvancementPanel";
 import { CuratorXlsxImportModal } from "./CuratorXlsxImportModal";
 import { DeskAdminShell } from "./DeskAdminShell";
-import { P4_UI_COPY } from "@/config/site-copy";
-import { EVENT_COPY as c } from "@/config/event-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type EventsExtraCopy = (typeof EXTENDED_COPY_SOURCES)["eventsExtra"];
 
-const copy = P4_UI_COPY.curator;
 const grid = "grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2";
-type Filter = keyof typeof c.filters;
+type Filter = keyof EventsExtraCopy["filters"];
 type Tab = "form" | "submit" | "workbook";
 type Track = NonNullable<UpsertEventInput["tracks"]>[number] & { categoryName: string };
-function categoryLabel(key: TrackVariant) {
+function categoryLabel(key: TrackVariant, c: EventsExtraCopy) {
   return customTrackName(key) ?? c.variants[key as BuiltinTrackVariant] ?? "";
 }
-function categoryKey(name: string) {
+function categoryKey(name: string, c: EventsExtraCopy) {
   const label = name.trim();
   return TRACK_VARIANTS.find((key) => c.variants[key] === label) ?? customTrackVariant(label);
 }
 type Judge = NonNullable<UpsertEventInput["judges"]>[number];
 type Feedback = { variant: "success" | "error"; message: string };
 
-type Stage = keyof typeof c.stageLabels;
+type Stage = keyof EventsExtraCopy["stageLabels"];
 const stages: readonly Stage[] = ["prep", "writing", "archived"];
 
 function visibleStage(status: EventStatus): Stage {
@@ -145,7 +142,7 @@ function utc(value: string) {
   return value ? new Date(value + "+08:00").toISOString() : null;
 }
 
-function draft(row?: CuratorEventRecord, clone = false) {
+function draft(c: EventsExtraCopy, row?: CuratorEventRecord, clone = false) {
   return {
     title: clone ? "" : (row?.title ?? ""),
     slug: clone ? "" : (row?.slug ?? ""),
@@ -172,7 +169,7 @@ function draft(row?: CuratorEventRecord, clone = false) {
       ? row.tracks.map((t) => ({
           ...t,
           ...(clone ? { id: undefined } : {}),
-          categoryName: categoryLabel(t.trackVariant),
+          categoryName: categoryLabel(t.trackVariant, c),
         }))
       : [{ slug: "main", name: c.mainTrack, categoryName: c.variants.literary }]) as Track[],
     judges: (clone ? [] : [...(row?.judges ?? [])]) as Judge[],
@@ -195,6 +192,7 @@ function Order({
   count: number;
   onChange: (delta: number) => void;
 }) {
+  const c = useExtraCopy("eventsExtra");
   return (
     <div className="flex flex-wrap gap-2">
       <PaperButton
@@ -243,6 +241,7 @@ function TalkThreadSelector({
   onChange: (nextValue: string) => void;
 }>) {
   const catalog = useSiteCopy();
+  const c = useExtraCopy("eventsExtra");
 
   const matchedOption = salonThreads.some((t) => t.id === value) ? value : "";
 
@@ -281,6 +280,7 @@ export interface CuratorConsoleClientProps {
 
 export function CuratorConsoleClient({ dashboard, detail }: Readonly<CuratorConsoleClientProps>) {
   const catalog = useSiteCopy();
+  const c = useExtraCopy("eventsExtra");
   const [filter, setFilter] = useState<Filter>(detail?.event.takenDownAt ? "deleted" : "all");
   const [search, setSearch] = useState("");
   const events = groupEvents(dashboard.events).filter((event) => {
@@ -372,6 +372,10 @@ function EventEditor({
   detail: CuratorEventDetailData | undefined;
 }) {
   const catalog = useSiteCopy();
+  const c = useExtraCopy("eventsExtra");
+  const p4Copy = useExtraCopy("p4");
+  const copy = p4Copy.curator;
+  const formCopy = useExtraCopy("forms");
 
   const event = detail?.event;
   const router = useRouter();
@@ -379,7 +383,7 @@ function EventEditor({
     (row) => !row.takenDownAt && row.category === "powlshaw_main" && row.editionActive,
   );
   const [form, setForm] = useState(() => {
-    const initial = draft(event);
+    const initial = draft(c, event);
     if (!event && activeEdition) {
       initial.category = "special_event";
       initial.round = "";
@@ -425,7 +429,7 @@ function EventEditor({
   );
   const categories = new Set<string>(Object.values(c.variants));
   for (const row of dashboard.events)
-    for (const track of row.tracks) categories.add(categoryLabel(track.trackVariant));
+    for (const track of row.tracks) categories.add(categoryLabel(track.trackVariant, c));
   for (const t of form.tracks) if (t.categoryName.trim()) categories.add(t.categoryName.trim());
   const rounds = [form.round, ...form.additionalRounds].map((value) => value.trim());
   const usedNames = new Set(
@@ -457,7 +461,7 @@ function EventEditor({
   const [summary, setSummary] = useState("");
   const [savedVersion, setSavedVersion] = useState<number | null>(null);
   if (event && savedVersion !== null && event.version >= savedVersion) {
-    setForm(draft(event));
+    setForm(draft(c, event));
     setStage(visibleStage(event.status));
     setIntake(event.intakeOpen);
     setReviewOpen(event.reviewOpen);
@@ -575,7 +579,7 @@ function EventEditor({
           manifestoMarkdown: form.manifesto,
           tracks: form.tracks.map(({ categoryName, ...track }) => ({
             ...track,
-            trackVariant: categoryKey(categoryName),
+            trackVariant: categoryKey(categoryName, c),
           })),
           judges: form.judges,
         }),
@@ -682,6 +686,7 @@ function EventEditor({
               onChange={(e) => {
                 setForm({
                   ...draft(
+                    c,
                     dashboard.events.find((row) => row.id === e.target.value),
                     true,
                   ),
@@ -807,7 +812,7 @@ function EventEditor({
                     minLength={2}
                     maxLength={80}
                     pattern="[a-z0-9\-]+"
-                    title={FORM_COPY.slug}
+                    title={formCopy.slug}
                     label={c.slug}
                     value={form.slug}
                     onChange={(e) => fields({ slug: e.target.value })}
@@ -1220,7 +1225,7 @@ function EventEditor({
             <HairlineInput
               label={c.deletionPrompt}
               value={titleCheck}
-              error={titleCheck && titleCheck !== event?.title ? FORM_COPY.titleConfirmation : null}
+              error={titleCheck && titleCheck !== event?.title ? formCopy.titleConfirmation : null}
               onChange={(e) => setTitleCheck(e.target.value)}
             />
           </>

@@ -35,13 +35,13 @@ describe("PowlShaw mobile app & PWA contract", () => {
 
   it("maps every V6 paper × day/night state to exact ground hex for native system bars", () => {
     expect(resolvePaperGroundHex("washi", "light")).toBe("#F9F8F5");
-    expect(resolvePaperGroundHex("washi", "dark")).toBe("#141311");
+    expect(resolvePaperGroundHex("washi", "dark")).toBe("#181511");
     expect(resolvePaperGroundHex("porcelain", "light")).toBe("#F6F6F4");
-    expect(resolvePaperGroundHex("porcelain", "dark")).toBe("#131312");
+    expect(resolvePaperGroundHex("porcelain", "dark")).toBe("#161718");
     expect(resolvePaperGroundHex("dawn", "light")).toBe("#F4F6F6");
-    expect(resolvePaperGroundHex("dawn", "dark")).toBe("#121415");
+    expect(resolvePaperGroundHex("dawn", "dark")).toBe("#11171B");
     expect(resolvePaperGroundHex("gallery", "light")).toBe("#FAFAFA");
-    expect(resolvePaperGroundHex("gallery", "dark")).toBe("#111111");
+    expect(resolvePaperGroundHex("gallery", "dark")).toBe("#0E0E0E");
   });
 
   it("handles BOTH synchronous JSExport { remove } handles and Promise handles in addCapacitorListener", async () => {

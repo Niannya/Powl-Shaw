@@ -14,8 +14,8 @@ import {
   RouteHeadingFocus,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { formatSiteCopy } from "@/config/site-copy";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import type {
   BookAnnotationsPageDto,
   BookAnnotationsScope,
@@ -76,7 +76,7 @@ export function ReadingAnnotationsClient({
   const catalog = useSiteCopy();
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [prevQueryProp, setPrevQueryProp] = useState(initialFilters.q);
   const [queryDraft, setQueryDraft] = useState(initialFilters.q);
@@ -354,7 +354,7 @@ export function ReadingAnnotationsClient({
                         </span>
                       ) : null}
                     </div>
-                    <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {item.createdDateLabel}
                     </span>
                   </div>

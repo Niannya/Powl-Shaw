@@ -5,8 +5,8 @@ import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { ReviewJump } from "@/components/reviews/ReviewJump";
 import { ReviewIcon } from "@/components/reviews/ReviewIcons";
 import { ArictiaButton, RouteHeadingFocus } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY } from "@/config/site-copy";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { formatSiteCopy } from "@/config/site-copy";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type { ReviewsIndexItem } from "@/server/reviews/queries";
 
 export const instant = false;
@@ -35,18 +35,16 @@ export async function generateMetadata(): Promise<Metadata> {
   };
 }
 
-const labels = P4_UI_COPY.reviews;
-
 function edition(item: ReviewsIndexItem) {
   return item.displayCode && !titleNamesEdition(item.eventTitle, item.displayCode)
     ? item.displayCode
     : "";
 }
 
-function Counts({ item }: { item: ReviewsIndexItem }) {
+function Counts({ item, metaTemplate }: { item: ReviewsIndexItem; metaTemplate: string }) {
   return (
     <span className="flex flex-wrap items-center gap-x-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-      {formatSiteCopy(labels.overviewMetaTemplate, {
+      {formatSiteCopy(metaTemplate, {
         works: item.workCount,
         reviews: item.reviewCount,
       })}
@@ -54,7 +52,15 @@ function Counts({ item }: { item: ReviewsIndexItem }) {
   );
 }
 
-function ArchiveGroup({ title, items }: { title: string; items: readonly ReviewsIndexItem[] }) {
+function ArchiveGroup({
+  title,
+  items,
+  metaTemplate,
+}: {
+  title: string;
+  items: readonly ReviewsIndexItem[];
+  metaTemplate: string;
+}) {
   if (!items.length) return null;
   return (
     <section className="min-w-0 border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-5 sm:px-6">
@@ -78,7 +84,7 @@ function ArchiveGroup({ title, items }: { title: string; items: readonly Reviews
                   {item.eventTitle}
                 </span>
               </span>
-              <Counts item={item} />
+              <Counts item={item} metaTemplate={metaTemplate} />
             </Link>
           </li>
         ))}
@@ -88,11 +94,13 @@ function ArchiveGroup({ title, items }: { title: string; items: readonly Reviews
 }
 
 export default async function ReviewsOverviewPage() {
-  const [siteCopy, overview] = await Promise.all([
+  const [siteCopy, p4, overview] = await Promise.all([
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p4"),
     loadReviewsOverviewData(),
   ]);
   const copy = siteCopy.pages.reviews;
+  const labels = p4.reviews;
 
   // Live windows are the current period; archived runs are the past. The two
   // groups are decided by `status`, never by "first row", because a quiet current
@@ -191,7 +199,7 @@ export default async function ReviewsOverviewPage() {
                     <span className="ps-work-row-title w-fit max-w-full font-[family-name:var(--font-display-serif)] text-[1.35rem] leading-snug tracking-[0.04em] [overflow-wrap:anywhere] sm:text-[1.55rem]">
                       {item.eventTitle}
                     </span>
-                    <Counts item={item} />
+                    <Counts item={item} metaTemplate={labels.overviewMetaTemplate} />
                   </span>
                 </Link>
                 <ArictiaButton
@@ -226,8 +234,16 @@ export default async function ReviewsOverviewPage() {
               (pastMain.length && pastSpecial.length ? "lg:grid-cols-2" : "")
             }
           >
-            <ArchiveGroup title={copy.groupMainEvents} items={pastMain} />
-            <ArchiveGroup title={copy.groupSpecialEvents} items={pastSpecial} />
+            <ArchiveGroup
+              title={copy.groupMainEvents}
+              items={pastMain}
+              metaTemplate={labels.overviewMetaTemplate}
+            />
+            <ArchiveGroup
+              title={copy.groupSpecialEvents}
+              items={pastSpecial}
+              metaTemplate={labels.overviewMetaTemplate}
+            />
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-y border-[var(--border-hair)] py-5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-secondary)]">

@@ -99,11 +99,11 @@ export function PaperDialog({
         }
         pressedOutsideRef.current = false;
       }}
-      className={`ps-modal-dialog m-auto w-[calc(100vw-2rem)] ${maxWidthClass} border border-[var(--border-hair)] bg-[var(--bg-book-page)] p-0 text-[var(--ink-primary)]`}
+      className={`ps-modal-dialog m-auto max-h-[calc(100dvh-2rem-var(--safe-area-top)-var(--safe-area-bottom))] w-[calc(100vw-2rem)] ${maxWidthClass} overflow-hidden border border-[var(--border-hair)] bg-[var(--bg-book-page)] p-0 text-[var(--ink-primary)]`}
     >
-      <div className="border-t-2 border-[var(--ink-primary)] p-6">
-        <div className="mb-[var(--spacing-h)] flex items-start justify-between gap-4">
-          <div>
+      <div className="flex max-h-[calc(100dvh-2rem-var(--safe-area-top)-var(--safe-area-bottom))] flex-col border-t-2 border-[var(--ink-primary)]">
+        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[var(--border-hair)] px-5 py-4 sm:px-6">
+          <div className="min-w-0">
             {eyebrow ? (
               <p className="m-0 mb-1 font-[family-name:var(--font-ui)] text-[0.75rem] tracking-[0.14em] text-[var(--ink-muted)]">
                 {eyebrow}
@@ -111,7 +111,7 @@ export function PaperDialog({
             ) : null}
             <h1
               id={titleId}
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.25rem] font-normal tracking-[0.03em] text-[var(--ink-primary)]"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[1.15rem] font-normal tracking-[0.03em] text-[var(--ink-primary)] sm:text-[1.25rem]"
             >
               {title}
             </h1>
@@ -121,17 +121,19 @@ export function PaperDialog({
               type="button"
               onClick={() => dialogRef.current?.close()}
               aria-label={catalog.chrome.nav.mobileDrawerClose}
-              className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-end bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.8rem] text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-end bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.8rem] whitespace-nowrap text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
             >
               [ {catalog.chrome.nav.mobileDrawerClose} ]
             </button>
           ) : null}
         </div>
 
-        <div className="text-[0.95rem] text-[var(--ink-secondary)]">{children}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4 text-[0.95rem] text-[var(--ink-secondary)] sm:px-6 sm:py-5">
+          {children}
+        </div>
 
         {footer ? (
-          <div className="mt-[var(--spacing-1)] flex flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] pt-4 font-[family-name:var(--font-ui)] text-[0.82rem]">
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-3 border-t border-[var(--border-hair)] px-5 py-3.5 font-[family-name:var(--font-ui)] text-[0.82rem] sm:px-6">
             {footer}
           </div>
         ) : null}
@@ -145,9 +147,10 @@ export interface PaperDrawerProps {
   onClose: () => void;
   title: string;
   side?: "right" | "left" | "bottom";
-  /** When true, renders as a right-side overlay sheet on `>= 640px` and a `68svh` bottom sheet on `< 640px` (`07 §3.3`). */
+  /** When true, renders as a right-side overlay sheet on `>= 640px` and a bottom sheet on `< 640px` (`07 §3.3`). */
   mobileBottom?: boolean;
   widthClass?: string;
+  bodyClassName?: string;
   children: ReactNode;
 }
 
@@ -162,6 +165,7 @@ export function PaperDrawer({
   side = "right",
   mobileBottom = false,
   widthClass,
+  bodyClassName = "min-h-0 flex-1 overflow-y-auto pr-1 [scrollbar-width:thin]",
   children,
 }: Readonly<PaperDrawerProps>) {
   const catalog = useSiteCopy();
@@ -205,7 +209,7 @@ export function PaperDrawer({
   const resolvedWidth = widthClass ?? "w-[min(20rem,84dvw)]";
   const sheetClass =
     side === "bottom" && !mobileBottom
-      ? "max-h-[82svh] w-full border-t-2 border-t-[var(--ink-primary)]"
+      ? "max-h-[min(70svh,560px)] w-full border-t-2 border-t-[var(--ink-primary)]"
       : side === "left" && !mobileBottom
         ? `h-svh ${resolvedWidth} border-r border-[var(--border-hair)]`
         : `h-svh ${resolvedWidth} border-l border-[var(--border-hair)]`;
@@ -225,12 +229,12 @@ export function PaperDrawer({
     >
       <div
         ref={sheetRef}
-        className={`ps-drawer-sheet flex flex-col overflow-y-auto bg-[var(--bg-book-page)] p-5 ${sheetClass}`}
+        className={`ps-drawer-sheet flex flex-col overflow-hidden bg-[var(--bg-book-page)] p-5 ${sheetClass}`}
       >
-        <div className="mb-4 flex items-center justify-between border-b border-[var(--border-hair)] pb-3">
+        <div className="mb-3 flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-2.5">
           <h1
             id={titleId}
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[1.05rem] font-normal tracking-[0.04em] text-[var(--ink-primary)]"
+            className="m-0 min-w-0 truncate font-[family-name:var(--font-display-serif)] text-[1.05rem] font-normal tracking-[0.04em] text-[var(--ink-primary)]"
           >
             {title}
           </h1>
@@ -238,12 +242,12 @@ export function PaperDrawer({
             type="button"
             autoFocus
             onClick={() => dialogRef.current?.close()}
-            className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.8rem] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+            className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.8rem] whitespace-nowrap text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
           >
             [ {catalog.chrome.nav.mobileDrawerClose} ]
           </button>
         </div>
-        <div className="flex-1">{children}</div>
+        <div className={bodyClassName}>{children}</div>
       </div>
     </dialog>
   );

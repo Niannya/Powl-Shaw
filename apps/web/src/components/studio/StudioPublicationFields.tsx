@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { findHistoricalPenNamesAction } from "@/app/(editorial)/desk/editor/actions";
 import type { StudioInitialData } from "@/app/(editorial)/desk/_data";
-import { STUDIO_COPY as COPY } from "@/config/studio-copy";
-import { P2_UI_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
+import { isCapacitorNative } from "@/lib/ui/native-bridge";
 
 export interface PublicationSettings {
   names: string[];
@@ -15,7 +15,7 @@ export interface PublicationSettings {
 const action =
   "ps-tap-44 inline-flex min-h-[44px] min-w-[44px] items-center justify-center px-2 underline underline-offset-4 hover:text-[var(--ink-primary)]";
 const field =
-  "min-h-[44px] max-w-full min-w-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 text-[var(--ink-primary)]";
+  "min-h-[44px] max-w-full min-w-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 max-sm:text-[16px] text-[var(--ink-primary)]";
 
 export function StudioPublicationFields({
   initialData,
@@ -26,6 +26,13 @@ export function StudioPublicationFields({
   value: PublicationSettings;
   onChange: (settings: PublicationSettings) => void;
 }) {
+  const COPY = useExtraCopy("studio");
+  const p2Copy = useExtraCopy("p2");
+  const isNative = useSyncExternalStore(
+    () => () => {},
+    isCapacitorNative,
+    () => false,
+  );
   const { names, submissions, withdrawEventSlugs } = value;
   const { existingWork: work, events, ownAuthors } = initialData;
   const mutable =
@@ -60,7 +67,7 @@ export function StudioPublicationFields({
   return (
     <>
       <fieldset id="studio-byline" className={group}>
-        <legend className="pr-3 text-[var(--ink-primary)]">{P2_UI_COPY.studio.bylineLabel}</legend>
+        <legend className="pr-3 text-[var(--ink-primary)]">{p2Copy.studio.bylineLabel}</legend>
         {mutable ? (
           <>
             <p>{COPY.penHint}</p>
@@ -122,7 +129,7 @@ export function StudioPublicationFields({
                 {matches.join("、")} · {COPY.historical}
                 <Link
                   href={`/desk/claims?q=${encodeURIComponent(matches[0] ?? "")}`}
-                  target="_blank"
+                  {...(isNative ? {} : { target: "_blank", rel: "noopener noreferrer" })}
                   className={action}
                 >
                   {COPY.claim}
@@ -196,7 +203,7 @@ export function StudioPublicationFields({
                   <select
                     className={field}
                     value={selected.trackSlug}
-                    aria-label={event.title + " · " + P2_UI_COPY.studio.trackLabel}
+                    aria-label={event.title + " · " + p2Copy.studio.trackLabel}
                     onChange={(e) => setTrack(event.slug, e.target.value)}
                   >
                     {event.tracks.map((track) => (

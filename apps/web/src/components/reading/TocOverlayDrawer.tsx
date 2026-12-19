@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import Link from "next/link";
 import type { ReadingTocChapterDto } from "@powlshaw/contracts";
 import {
@@ -12,7 +12,7 @@ import {
   PaperDrawer,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import type { ReadingBookmarkDto } from "@/server/reading/bookmarks";
 import type { ReadingBubbleSearchHitDto, ReadingTextSearchHitDto } from "@/server/reading/search";
 
@@ -76,7 +76,7 @@ export function TocOverlayDrawer({
 }: Readonly<TocOverlayDrawerProps>) {
   const catalog = useSiteCopy();
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const tabBaseId = useId();
   const [activeTab, setActiveTab] = useState<"toc" | "bookmarks" | "search">(initialTab);
@@ -193,7 +193,7 @@ export function TocOverlayDrawer({
       onClose={onClose}
       title={bookTitle}
       side="left"
-      widthClass="w-[min(25rem,90dvw)]"
+      widthClass="w-[min(82dvw,320px)] sm:w-[clamp(264px,38dvw,320px)] lg:w-[320px] xl:w-[340px]"
     >
       <div className="flex flex-col gap-4">
         {/* Sharp V6 3-Tab Strip (`目录 / 书签 / 检索`) */}
@@ -369,7 +369,7 @@ export function TocOverlayDrawer({
                           })}
                           {bm.chapterTitle ? ` · ${bm.chapterTitle}` : ""}
                         </span>
-                        <span className="shrink-0 font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {bm.createdDateLabel}
                         </span>
                       </div>

@@ -2,22 +2,22 @@
 
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/primitives/Icon";
-import { MOBILE_APP_COPY } from "@/config/site-copy";
 import { useClientPathname } from "@/lib/ui/client-pathname";
 import { OPEN_MOBILE_DRAWER_EVENT, triggerNativeHaptic } from "@/lib/ui/native-bridge";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
-interface BottomNavTab {
-  readonly key: string;
-  readonly label: string;
+interface BottomNavTabSpec {
+  readonly key: "home" | "reading" | "reviews" | "salon";
+  readonly labelKey: "tabHome" | "tabReading" | "tabReviews" | "tabSalon";
   readonly href: string;
   readonly icon: IconName;
   readonly matches: (pathname: string) => boolean;
 }
 
-const BOTTOM_NAV_TABS: readonly BottomNavTab[] = [
+const BOTTOM_NAV_TABS: readonly BottomNavTabSpec[] = [
   {
     key: "home",
-    label: MOBILE_APP_COPY.tabHome,
+    labelKey: "tabHome",
     href: "/home",
     icon: "compass",
     matches: (p) =>
@@ -29,21 +29,21 @@ const BOTTOM_NAV_TABS: readonly BottomNavTab[] = [
   },
   {
     key: "reading",
-    label: MOBILE_APP_COPY.tabReading,
+    labelKey: "tabReading",
     href: "/reading",
     icon: "book-open",
     matches: (p) => p === "/reading" || p.startsWith("/reading/"),
   },
   {
     key: "reviews",
-    label: MOBILE_APP_COPY.tabReviews,
+    labelKey: "tabReviews",
     href: "/reviews",
     icon: "feather",
     matches: (p) => p === "/reviews" || p.startsWith("/reviews/"),
   },
   {
     key: "salon",
-    label: MOBILE_APP_COPY.tabSalon,
+    labelKey: "tabSalon",
     href: "/salon",
     icon: "layers",
     matches: (p) => p === "/salon" || p.startsWith("/salon/"),
@@ -58,13 +58,14 @@ const BOTTOM_NAV_TABS: readonly BottomNavTab[] = [
  */
 export function AppBottomNav() {
   const pathname = useClientPathname();
+  const mobileAppCopy = useExtraCopy("mobileApp");
 
   if (pathname === "/desk/editor" || pathname.startsWith("/desk/editor/")) {
     return null;
   }
 
   return (
-    <nav aria-label={MOBILE_APP_COPY.bottomNavAriaLabel} className="ps-app-bottom-nav">
+    <nav aria-label={mobileAppCopy.bottomNavAriaLabel} className="ps-app-bottom-nav">
       <div className="ps-app-bottom-nav__inner">
         {BOTTOM_NAV_TABS.map((tab) => {
           const active = tab.matches(pathname);
@@ -78,7 +79,7 @@ export function AppBottomNav() {
               data-active={active ? "true" : "false"}
             >
               <Icon name={tab.icon} size={17} />
-              <span>{tab.label}</span>
+              <span>{mobileAppCopy[tab.labelKey]}</span>
             </Link>
           );
         })}
@@ -93,7 +94,7 @@ export function AppBottomNav() {
           data-active="false"
         >
           <Icon name="menu" size={17} />
-          <span>{MOBILE_APP_COPY.tabMenu}</span>
+          <span>{mobileAppCopy.tabMenu}</span>
         </button>
       </div>
     </nav>

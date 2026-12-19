@@ -8,13 +8,36 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
 
     private static final String PREFS_NAME = "powlshaw_mobile_prefs";
     private static final String KEY_CUSTOM_HOST = "custom_mirror_host";
+    private static final String PARAM_SAVE_HOST = "ps_save_host";
+    private static final String PARAM_RESET_HOST = "ps_reset_host";
+
+    private static Uri stripHostControlParams(Uri uri) {
+        if (
+            uri.getQueryParameter(PARAM_SAVE_HOST) == null &&
+            uri.getQueryParameter(PARAM_RESET_HOST) == null
+        ) {
+            return uri;
+        }
+        Uri.Builder builder = uri.buildUpon().clearQuery();
+        for (String name : uri.getQueryParameterNames()) {
+            if (PARAM_SAVE_HOST.equals(name) || PARAM_RESET_HOST.equals(name)) {
+                continue;
+            }
+            for (String value : uri.getQueryParameters(name)) {
+                builder.appendQueryParameter(name, value);
+            }
+        }
+        return builder.build();
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -29,6 +52,35 @@ public class MainActivity extends BridgeActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setDomStorageEnabled(true);
 
+        String defaultServerUrl = this.bridge.getServerUrl();
+        Uri defaultServerUri = defaultServerUrl != null ? Uri.parse(defaultServerUrl) : null;
+        final String defaultHost = defaultServerUri != null ? defaultServerUri.getHost() : null;
+
+        getOnBackPressedDispatcher().addCallback(
+            this,
+            new OnBackPressedCallback(true) {
+                @Override
+                public void handleOnBackPressed() {
+                    WebView wv = bridge != null ? bridge.getWebView() : null;
+                    String currentUrl = wv != null ? wv.getUrl() : null;
+                    boolean onOfflinePage =
+                        currentUrl != null &&
+                        currentUrl.startsWith("https://localhost/offline.html");
+                    if (onOfflinePage && (wv == null || !wv.canGoBack())) {
+                        moveTaskToBack(true);
+                        return;
+                    }
+                    // Delegate all other back presses to Capacitor AppPlugin / default handler.
+                    setEnabled(false);
+                    try {
+                        getOnBackPressedDispatcher().onBackPressed();
+                    } finally {
+                        setEnabled(true);
+                    }
+                }
+            }
+        );
+
         this.bridge.setWebViewClient(
             new BridgeWebViewClient(this.bridge) {
                 @Override
@@ -41,22 +93,49 @@ public class MainActivity extends BridgeActivity {
                     String scheme = target.getScheme();
                     String host = target.getHost();
                     String currentUrl = view.getUrl();
+                    boolean isHttp =
+                        "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
+                    boolean fromLocalShell =
+                        currentUrl != null &&
+                        (currentUrl.startsWith("https://localhost/offline.html") ||
+                            currentUrl.startsWith("https://localhost/index.html") ||
+                            "https://localhost/".equals(currentUrl));
 
                     // Keep bundled local offline center always in-app.
                     if ("localhost".equalsIgnoreCase(host)) {
+                        if ("1".equals(target.getQueryParameter(PARAM_RESET_HOST))) {
+                            prefs.edit().remove(KEY_CUSTOM_HOST).apply();
+                        }
                         return false;
                     }
 
-                    // If navigating from our bundled offline center to an explicit HTTPS/HTTP mirror,
-                    // remember that single host so in-app browsing stays inside the WebView.
+                    // Only save/clear custom mirror host when offline.html explicitly signals it,
+                    // preventing external links (e.g. GitHub Releases) from hijacking KEY_CUSTOM_HOST.
                     if (
-                        currentUrl != null &&
-                        currentUrl.startsWith("https://localhost/offline.html") &&
+                        fromLocalShell &&
+                        request.isForMainFrame() &&
                         host != null &&
-                        ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))
+                        isHttp
                     ) {
-                        prefs.edit().putString(KEY_CUSTOM_HOST, host.toLowerCase()).apply();
-                        return false;
+                        boolean wantsSave = "1".equals(target.getQueryParameter(PARAM_SAVE_HOST));
+                        boolean wantsReset = "1".equals(target.getQueryParameter(PARAM_RESET_HOST));
+                        boolean isDefaultHost =
+                            defaultHost != null && defaultHost.equalsIgnoreCase(host);
+
+                        if (wantsReset || isDefaultHost) {
+                            prefs.edit().remove(KEY_CUSTOM_HOST).apply();
+                        } else if (wantsSave) {
+                            prefs
+                                .edit()
+                                .putString(KEY_CUSTOM_HOST, host.toLowerCase(Locale.ROOT))
+                                .apply();
+                        }
+
+                        if (wantsSave || wantsReset) {
+                            Uri cleanTarget = stripHostControlParams(target);
+                            view.loadUrl(cleanTarget.toString());
+                            return true;
+                        }
                     }
 
                     String savedHost = prefs.getString(KEY_CUSTOM_HOST, null);
@@ -64,7 +143,7 @@ public class MainActivity extends BridgeActivity {
                         savedHost != null &&
                         host != null &&
                         savedHost.equalsIgnoreCase(host) &&
-                        ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme))
+                        isHttp
                     ) {
                         return false;
                     }

@@ -1,7 +1,7 @@
 "use client";
 
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Link from "next/link";
@@ -20,7 +20,7 @@ import {
   RouteHeadingFocus,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
 import { useOfflineReadingSync } from "@/lib/ui/use-offline-reading-sync";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
@@ -77,7 +77,7 @@ export function ReadingRoomClient({
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
   const readerBar = catalog.chrome.readerBar;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [workbench, setWorkbench] = useState<ReadingWorkbenchDto>(initialWorkbench);
   const [tocOpen, setTocOpen] = useState<boolean>(false);
@@ -972,7 +972,7 @@ export function ReadingRoomClient({
           >
             <span
               aria-hidden="true"
-              className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-full font-[family-name:var(--font-mono)] text-[11px] tabular-nums transition-colors duration-[150ms] ${
+              className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-full font-[family-name:var(--font-mono)] text-[12px] tabular-nums transition-colors duration-[150ms] ${
                 chapterNotesCount > 0
                   ? "bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)] group-hover:bg-[var(--accent-vermilion)] group-hover:text-[var(--bg-sheet)]"
                   : "border border-dashed border-[var(--border-control)] bg-transparent text-[var(--ink-muted)] group-hover:border-[var(--accent-vermilion)] group-hover:text-[var(--accent-vermilion-ink)]"

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -11,7 +11,7 @@ import {
   type SearchResponseDto,
 } from "@powlshaw/contracts";
 import { Icon, PaperDialog } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 
 export interface SearchModalProps {
   readonly open: boolean;
@@ -39,10 +39,11 @@ function renderExcerptSegments(segments: SearchHitDto["excerptSegments"]) {
 
 export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchModalProps>) {
   const catalog = useSiteCopy();
+  const p3Copy = useExtraCopy("p3");
 
   const router = useRouter();
   const modalCopy = catalog.chrome.searchModal;
-  const p3 = P3_UI_COPY.search;
+  const p3 = p3Copy.search;
   const statusCopy = catalog.chrome.status;
 
   const [query, setQuery] = useState<string>("");
@@ -215,7 +216,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
             onKeyDown={handleKeyDown}
             placeholder={modalCopy.inputPlaceholder}
             aria-label={modalCopy.dialogTitle}
-            className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] focus:outline-none"
+            className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[16px] text-[var(--ink-primary)] focus:outline-none sm:text-[0.95rem]"
           />
           <kbd
             lang="en"

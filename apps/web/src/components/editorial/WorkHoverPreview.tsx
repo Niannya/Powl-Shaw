@@ -9,7 +9,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { P4_UI_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 interface WorkPreviewPayload {
   readonly slug: string;
@@ -115,6 +115,7 @@ export function WorkHoverPreviewScope({
   children,
   className = "",
 }: Readonly<WorkHoverPreviewScopeProps>) {
+  const p4Copy = useExtraCopy("p4");
   const tooltipId = useId();
   const anchorName = `--ps-work-anchor-${tooltipId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const scopeRef = useRef<HTMLDivElement | null>(null);
@@ -324,11 +325,11 @@ export function WorkHoverPreviewScope({
       >
         {preview?.loading ? (
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {P4_UI_COPY.reviews.hoverPreviewLoading}
+            {p4Copy.reviews.hoverPreviewLoading}
           </p>
         ) : preview?.unavailable || !preview?.data ? (
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {P4_UI_COPY.reviews.hoverPreviewSealed}
+            {p4Copy.reviews.hoverPreviewSealed}
           </p>
         ) : (
           <div className="flex flex-col gap-1.5">

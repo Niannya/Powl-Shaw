@@ -5,7 +5,7 @@ import { useState, type ReactNode } from "react";
 import type { BoxDelivery, BoxGroup, BoxPage, BoxSignature } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState } from "@/components/primitives";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { CopyLink, Paging, WorkTitle } from "./box-common";
 import { boxHref, type BoxRoute } from "./box-route";
 import { ArchiveBatch, ManageLetter } from "./AskboxManage";
@@ -31,6 +31,7 @@ function Turn({
   edited?: boolean;
   children: ReactNode;
 }) {
+  const copy = useExtraCopy("askbox");
   const date = new Date(at);
   return (
     <div className={styles.turn}>
@@ -57,6 +58,7 @@ function Turn({
 }
 
 function LetterTitle({ group }: { group: BoxGroup }) {
+  const copy = useExtraCopy("askbox");
   const { event, work, deliveries } = group;
   if (work) return <WorkTitle work={work} />;
   if (event)
@@ -79,6 +81,7 @@ function LetterTitle({ group }: { group: BoxGroup }) {
 }
 
 function LetterLinks({ group, route }: { group: BoxGroup; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const { deliveries, event, work } = group;
   const recipient = deliveries[0]?.recipient;
   const ask = work
@@ -112,6 +115,7 @@ function keyOf(letter: BoxDelivery) {
 }
 
 export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const { groups, viewer } = page;
   const { tab, filter, item } = route;
   const received = tab === "received";

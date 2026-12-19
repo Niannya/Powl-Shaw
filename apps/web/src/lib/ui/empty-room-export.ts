@@ -319,6 +319,24 @@ export async function renderEmptyRoomPostcardCanvas(
 }
 
 /**
+ * Decodes a `data:image/png;base64,...` URL into a `Blob` in-memory without `fetch()`,
+ * avoiding CSP `connect-src 'self'` blocks on Web, Android, and iOS WebViews.
+ */
+export function dataUrlToPngBlob(dataUrl: string): Blob {
+  const commaIndex = dataUrl.indexOf(",");
+  if (commaIndex < 0) {
+    throw new Error("Invalid PNG data URL");
+  }
+  const base64 = dataUrl.slice(commaIndex + 1);
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new Blob([bytes], { type: "image/png" });
+}
+
+/**
  * Generates a downloadable `2x` PNG data URL from an offscreen canvas after `document.fonts.ready`.
  */
 export async function exportEmptyRoomPostcardPngDataUrl(

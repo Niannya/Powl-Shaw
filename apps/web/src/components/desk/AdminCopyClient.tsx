@@ -7,7 +7,7 @@
  * - Tertiary content: Variable placeholder badges (`{count}`), technical key reveal, character counters, legacy archived keys.
  * - Single primary CTA: `<ArictiaButton tone="zone">` ("保存全部修改").
  */
-import { useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, useSyncExternalStore, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,7 +18,7 @@ import {
   type CopyOverrideKey,
   type CopyOverridesMap,
 } from "@powlshaw/contracts";
-import { FORM_COPY } from "@/config/form-copy";
+import { isCapacitorNative } from "@/lib/ui/native-bridge";
 import {
   ALL_COPY_ATLAS_ENTRIES,
   COPY_PAGE_SPECS,
@@ -29,13 +29,8 @@ import {
   type CopyRegionSpec,
   type ExtendedCopyOverridesMap,
 } from "@/config/copy-atlas";
-import {
-  ADMIN_DESK_COPY as admin,
-  P2_UI_COPY,
-  P3_UI_COPY,
-  PROLOGUE_CURATED_EPIGRAPH_POOL,
-} from "@/config/site-copy";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { PROLOGUE_CURATED_EPIGRAPH_POOL } from "@/config/site-copy";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { DeskAdminShell, managementTabs } from "@/components/desk/DeskAdminShell";
 import {
   ArictiaButton,
@@ -131,6 +126,15 @@ export function AdminCopyClient({
   builtInAudioPath,
 }: Readonly<AdminCopyClientProps>) {
   const catalog = useSiteCopy();
+  const formCopy = useExtraCopy("forms");
+  const admin = useExtraCopy("adminDesk");
+  const p2Copy = useExtraCopy("p2");
+  const p3Copy = useExtraCopy("p3");
+  const isNative = useSyncExternalStore(
+    () => () => {},
+    isCapacitorNative,
+    () => false,
+  );
   const router = useRouter();
 
   const [activeTab, setActiveTab] = useState<CopyAdminTabKey>("overrides");
@@ -171,10 +175,10 @@ export function AdminCopyClient({
 
   const normalizedPool = epigraphRows.map((row) => normalizeEpigraphLine(row.text));
   const epigraphIssues = normalizedPool.map((line, index) => {
-    if (!line) return FORM_COPY.required;
-    if (Array.from(line).length > 120) return FORM_COPY.tooLong(120);
+    if (!line) return formCopy.required;
+    if (Array.from(line).length > 120) return formCopy.tooLong(120);
     const first = normalizedPool.indexOf(line);
-    return first === index ? null : FORM_COPY.epigraphRepeat(first + 1);
+    return first === index ? null : formCopy.epigraphRepeat(first + 1);
   });
   const trimmedAudio = audioAssetInput.trim();
   const invalidAudio = Boolean(trimmedAudio && !SAFE_PROLOGUE_AUDIO_KEY_REGEX.test(trimmedAudio));
@@ -340,7 +344,7 @@ export function AdminCopyClient({
       setPendingKeys(new Set(result.data.pendingKeys));
       if (successMsg) setFeedback({ variant: "info", message: successMsg });
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingPending(false);
     }
@@ -383,7 +387,7 @@ export function AdminCopyClient({
       if (trimmed.length > MAX_COPY_OVERRIDE_LENGTH) {
         setFeedback({
           variant: "error",
-          message: `「${key}」${FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH)}`,
+          message: `「${key}」${formCopy.tooLong(MAX_COPY_OVERRIDE_LENGTH)}`,
         });
         return;
       }
@@ -396,7 +400,7 @@ export function AdminCopyClient({
       if (trimmed.length > MAX_COPY_OVERRIDE_LENGTH) {
         setFeedback({
           variant: "error",
-          message: `「${key}」${FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH)}`,
+          message: `「${key}」${formCopy.tooLong(MAX_COPY_OVERRIDE_LENGTH)}`,
         });
         return;
       }
@@ -419,10 +423,10 @@ export function AdminCopyClient({
       setCoreBaseline(result.data.coreOverrides);
       setExtBaseline(result.data.extendedOverrides);
       setDraftMap(buildInitialDraftMap(result.data.coreOverrides, result.data.extendedOverrides));
-      setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.copySavedNotice });
+      setFeedback({ variant: "success", message: p3Copy.adminP3.copySavedNotice });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingOverrides(false);
     }
@@ -477,7 +481,7 @@ export function AdminCopyClient({
 
     setCheckedSettings(true);
     if (normalizedPool.length < 1 || normalizedPool.length > 200) {
-      setFeedback({ variant: "error", message: FORM_COPY.epigraphCount });
+      setFeedback({ variant: "error", message: formCopy.epigraphCount });
       return;
     }
     const issueIndex = epigraphIssues.findIndex(Boolean);
@@ -513,10 +517,10 @@ export function AdminCopyClient({
       );
       setCheckedSettings(false);
       setAudioAssetInput(result.data.audioAssetKey ?? "");
-      setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.epigraphSavedNotice });
+      setFeedback({ variant: "success", message: p3Copy.adminP3.epigraphSavedNotice });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingPrologue(false);
     }
@@ -538,7 +542,7 @@ export function AdminCopyClient({
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
-      <div role="tablist" aria-label={P3_UI_COPY.adminP3.copyPageTitle} className={managementTabs}>
+      <div role="tablist" aria-label={p3Copy.adminP3.copyPageTitle} className={managementTabs}>
         <IndexTab
           active={activeTab === "overrides"}
           count={stats.totalActive}
@@ -626,7 +630,7 @@ export function AdminCopyClient({
                         }`}
                       >
                         <span>{pill.label}</span>
-                        <span className="font-[family-name:var(--font-mono)] text-[11.5px] tabular-nums">
+                        <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
                           {pill.count}
                         </span>
                       </button>
@@ -670,7 +674,7 @@ export function AdminCopyClient({
                       className="inline-flex min-h-[32px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-h-[44px]"
                     >
                       <span>{page.title}</span>
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--accent-vermilion-ink)] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--accent-vermilion-ink)] tabular-nums">
                         {count}
                       </span>
                     </button>
@@ -695,7 +699,7 @@ export function AdminCopyClient({
                   setSelectedRegionId(null);
                   setSearchQuery("");
                 }}
-                className="min-h-[44px] w-full border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-primary)]"
+                className="min-h-[44px] w-full border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[13px] max-sm:text-[16px] font-medium text-[var(--ink-primary)]"
               >
                 {COPY_TIERS.map((tier) => (
                   <optgroup key={tier.id} label={tier.label}>
@@ -728,7 +732,7 @@ export function AdminCopyClient({
                         <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.06em] text-[var(--ink-muted)]">
                           {tier.label}
                         </span>
-                        <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                        <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                           {tierPages.length} 页
                         </span>
                       </div>
@@ -773,7 +777,7 @@ export function AdminCopyClient({
                                     <span className="text-[var(--ink-muted)]">{ps.total}</span>
                                   </span>
                                 </div>
-                                <span className="truncate font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                                <span className="truncate font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                                   {page.route}
                                 </span>
                               </button>
@@ -813,7 +817,7 @@ export function AdminCopyClient({
                         {selectedPage.liveHref ? (
                           <Link
                             href={selectedPage.liveHref}
-                            target="_blank"
+                            {...(isNative ? {} : { target: "_blank", rel: "noopener noreferrer" })}
                             className="inline-flex min-h-[38px] items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] no-underline hover:border-[var(--zone-accent)] hover:text-[var(--zone-accent-ink)] [@media(pointer:coarse)]:min-h-[44px]"
                           >
                             <span>前往真页核对</span>
@@ -850,7 +854,7 @@ export function AdminCopyClient({
                             查看本页全部区域（{selectedPageStats.total}）
                           </button>
                         ) : (
-                          <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                          <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                             共 {selectedPageStats.total} 条 · 已改 {selectedPageStats.customized} ·
                             待改 {selectedPageStats.pending}
                           </span>
@@ -936,7 +940,7 @@ export function AdminCopyClient({
                     message={
                       statusFilter === "pending"
                         ? "当前筛选范围内没有标记为「待修改」的文案。"
-                        : P3_UI_COPY.adminP3.copyNoMatches
+                        : p3Copy.adminP3.copyNoMatches
                     }
                     action={
                       <PaperButton
@@ -1020,7 +1024,7 @@ export function AdminCopyClient({
                                       ) : null}
                                     </div>
                                     {showTechKeys ? (
-                                      <code className="block font-[family-name:var(--font-mono)] text-[11.5px] break-all text-[var(--ink-muted)]">
+                                      <code className="block font-[family-name:var(--font-mono)] text-[12px] break-all text-[var(--ink-muted)]">
                                         {entry.key}
                                       </code>
                                     ) : null}
@@ -1046,8 +1050,8 @@ export function AdminCopyClient({
                                     <button
                                       type="button"
                                       disabled={savingOverrides || !isOverridden}
-                                      title={P3_UI_COPY.adminP3.copyResetSingle}
-                                      aria-label={`${entry.label} · ${P3_UI_COPY.adminP3.copyResetSingle}`}
+                                      title={p3Copy.adminP3.copyResetSingle}
+                                      aria-label={`${entry.label} · ${p3Copy.adminP3.copyResetSingle}`}
                                       onClick={() =>
                                         setDraftMap((prev) => ({ ...prev, [entry.key]: "" }))
                                       }
@@ -1068,7 +1072,7 @@ export function AdminCopyClient({
                                     {entry.placeholders.map((ph) => (
                                       <code
                                         key={ph}
-                                        className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-primary)]"
+                                        className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-primary)]"
                                       >
                                         {`{${ph}}`}
                                       </code>
@@ -1079,7 +1083,7 @@ export function AdminCopyClient({
                                 <div className="mt-2">
                                   {entry.inactive ? (
                                     <p className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] text-[var(--ink-muted)]">
-                                      {P3_UI_COPY.adminP3.copyInactive}
+                                      {p3Copy.adminP3.copyInactive}
                                       {currentDraft ? (
                                         <span className="mt-1 block text-[var(--ink-primary)]">
                                           旧自定义值：{currentDraft}
@@ -1096,7 +1100,7 @@ export function AdminCopyClient({
                                       value={currentDraft}
                                       error={
                                         isTooLong
-                                          ? FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH)
+                                          ? formCopy.tooLong(MAX_COPY_OVERRIDE_LENGTH)
                                           : missingPlaceholders.length > 0
                                             ? `提示：建议保留变量 ${missingPlaceholders.map((p) => `{${p}}`).join("、")}`
                                             : null
@@ -1116,7 +1120,7 @@ export function AdminCopyClient({
                                       value={currentDraft}
                                       error={
                                         isTooLong
-                                          ? FORM_COPY.tooLong(MAX_COPY_OVERRIDE_LENGTH)
+                                          ? formCopy.tooLong(MAX_COPY_OVERRIDE_LENGTH)
                                           : missingPlaceholders.length > 0
                                             ? `提示：建议保留变量 ${missingPlaceholders.map((p) => `{${p}}`).join("、")}`
                                             : null
@@ -1131,7 +1135,7 @@ export function AdminCopyClient({
                                 </div>
 
                                 {!entry.inactive ? (
-                                  <p className="m-0 mt-1 text-right font-[family-name:var(--font-mono)] text-[11px] tabular-nums text-[var(--ink-muted)]">
+                                  <p className="m-0 mt-1 text-right font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
                                     {trimmed.length} / {MAX_COPY_OVERRIDE_LENGTH}
                                   </p>
                                 ) : null}
@@ -1172,7 +1176,7 @@ export function AdminCopyClient({
           />
 
           <StatusNotice variant="info" className="mt-5">
-            {P3_UI_COPY.adminP3.epigraphLeadHint}
+            {p3Copy.adminP3.epigraphLeadHint}
           </StatusNotice>
 
           <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -1181,10 +1185,10 @@ export function AdminCopyClient({
               disabled={epigraphRows.length >= 200}
               onClick={handleAddEpigraph}
             >
-              {P3_UI_COPY.adminP3.epigraphAddAction}
+              {p3Copy.adminP3.epigraphAddAction}
             </PaperButton>
             <PaperButton variant="secondary" onClick={handleLoadCuratedEpigraphs}>
-              {P3_UI_COPY.adminP3.epigraphLoadCuratedAction}
+              {p3Copy.adminP3.epigraphLoadCuratedAction}
             </PaperButton>
           </div>
 
@@ -1274,7 +1278,7 @@ export function AdminCopyClient({
               <ArictiaButton type="submit" tone="zone" disabled={savingPrologue}>
                 {savingPrologue
                   ? catalog.chrome.status.loadingDelayed
-                  : P3_UI_COPY.adminP3.epigraphSaveAction}
+                  : p3Copy.adminP3.epigraphSaveAction}
               </ArictiaButton>
             </div>
           </form>
@@ -1288,9 +1292,9 @@ export function AdminCopyClient({
           <form onSubmit={(e) => void handleSavePrologueSettings(e)} noValidate className="mt-5">
             <HairlineInput
               id="prologue-audio"
-              label={P3_UI_COPY.adminP3.audioKeyLabel}
-              error={checkedSettings && invalidAudio ? FORM_COPY.audioKey : null}
-              placeholder={P3_UI_COPY.adminP3.audioKeyPlaceholder}
+              label={p3Copy.adminP3.audioKeyLabel}
+              error={checkedSettings && invalidAudio ? formCopy.audioKey : null}
+              placeholder={p3Copy.adminP3.audioKeyPlaceholder}
               maxLength={256}
               value={audioAssetInput}
               onChange={(e) => setAudioAssetInput(e.target.value)}
@@ -1300,10 +1304,10 @@ export function AdminCopyClient({
             <div className="mt-4 flex flex-wrap items-center gap-3">
               <PaperButton variant="secondary" onClick={() => setAudioAssetInput(builtInAudioPath)}>
                 <Icon name="music" size={14} />
-                <span>{P3_UI_COPY.adminP3.audioUseBuiltInAction}</span>
+                <span>{p3Copy.adminP3.audioUseBuiltInAction}</span>
               </PaperButton>
               <PaperButton variant="secondary" onClick={() => setAudioAssetInput("")}>
-                {P3_UI_COPY.adminP3.audioClearAction}
+                {p3Copy.adminP3.audioClearAction}
               </PaperButton>
             </div>
 
@@ -1311,7 +1315,7 @@ export function AdminCopyClient({
               <ArictiaButton type="submit" tone="zone" disabled={savingPrologue}>
                 {savingPrologue
                   ? catalog.chrome.status.loadingDelayed
-                  : P3_UI_COPY.adminP3.epigraphSaveAction}
+                  : p3Copy.adminP3.epigraphSaveAction}
               </ArictiaButton>
             </div>
           </form>

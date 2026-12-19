@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
 import { MOBILE_APP_COPY, P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { Icon } from "@/components/primitives/Icon";
@@ -7,6 +8,8 @@ import { Icon } from "@/components/primitives/Icon";
 export interface ColophonProps {
   className?: string;
   colophonCopy?: SiteCopyCatalog["chrome"]["colophon"];
+  p3ColophonCopy?: (typeof EXTENDED_COPY_SOURCES)["p3"]["colophon"];
+  mobileAppCopy?: (typeof EXTENDED_COPY_SOURCES)["mobileApp"];
 }
 
 /*
@@ -17,9 +20,15 @@ export interface ColophonProps {
  *   icon links (Mail, About, RSS, Prologue), `>= 44×44px` on mobile/coarse pointers.
  * - Zero `line1`/`line3`, zero repeated links between upper and lower tiers, zero site-wide work/word totals.
  */
-export function Colophon({ className = "", colophonCopy }: Readonly<ColophonProps>) {
+export function Colophon({
+  className = "",
+  colophonCopy,
+  p3ColophonCopy,
+  mobileAppCopy,
+}: Readonly<ColophonProps>) {
   const colophon = colophonCopy ?? SITE_COPY.chrome.colophon;
-  const p3 = P3_UI_COPY.colophon;
+  const p3 = p3ColophonCopy ?? P3_UI_COPY.colophon;
+  const mobile = mobileAppCopy ?? MOBILE_APP_COPY;
 
   return (
     <footer
@@ -112,11 +121,11 @@ export function Colophon({ className = "", colophonCopy }: Readonly<ColophonProp
               <Icon name="rss" size={16} />
             </Link>
             <a
-              href={MOBILE_APP_COPY.githubReleasesUrl}
+              href={mobile.githubReleasesUrl}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={MOBILE_APP_COPY.updateOpenGithubAction}
-              title={MOBILE_APP_COPY.updateOpenGithubAction}
+              aria-label={mobile.updateOpenGithubAction}
+              title={mobile.updateOpenGithubAction}
               className="ps-icon-action h-[36px] w-[36px] max-sm:h-[44px] max-sm:w-[44px]"
             >
               <Icon name="download" size={16} />

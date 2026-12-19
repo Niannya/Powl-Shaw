@@ -4,7 +4,7 @@ import { BackToTopButton } from "@/components/editorial/BackToTopButton";
 import { Colophon } from "@/components/editorial/Colophon";
 import { EditorialHeader } from "@/components/editorial/EditorialHeader";
 import { EditorialZoneScope } from "@/components/editorial/EditorialZoneScope";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
 import { loadEventNavigation, type EventNavigation } from "./_lib/events-data";
 import { getOptionalServerActor } from "./desk/_data";
@@ -38,8 +38,10 @@ async function AccountHeader({ navigation }: { navigation: EventNavigation }) {
  * - Zero `headers()` / `cookies()` / `usePathname()` calls in layout; reads cached `'use cache'` site copy safely
  */
 export default async function EditorialLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const [siteCopy, navigation] = await Promise.all([
+  const [siteCopy, p3Copy, mobileAppCopy, navigation] = await Promise.all([
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p3"),
+    getResolvedExtraCopyCached("mobileApp"),
     loadEventNavigation(),
   ]);
 
@@ -51,7 +53,11 @@ export default async function EditorialLayout({ children }: Readonly<{ children:
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-[var(--spacing-1)] pb-[var(--spacing-2)] sm:px-6">
         {children}
       </main>
-      <Colophon colophonCopy={siteCopy.chrome.colophon} />
+      <Colophon
+        colophonCopy={siteCopy.chrome.colophon}
+        p3ColophonCopy={p3Copy.colophon}
+        mobileAppCopy={mobileAppCopy}
+      />
       <BackToTopButton />
       <AppBottomNav />
     </EditorialZoneScope>

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import type { BoxPage, BoxPerson } from "@powlshaw/contracts";
 import { ArictiaButton, HairlineSelect, HairlineTextarea } from "@/components/primitives";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { DraftNotice, receiving, useBoxAction, useLetterDraft, type Viewer } from "./box-common";
 import { boxHref, type BoxRoute } from "./box-route";
 import styles from "./askbox.module.css";
@@ -30,6 +30,7 @@ export function AskboxWrite({
   route: BoxRoute;
   viewer: Viewer;
 }) {
+  const copy = useExtraCopy("askbox");
   const { work, person, event } = page;
   const { pending, run, feedback } = useBoxAction(route, viewer);
   const [sent, setSent] = useState(false);
@@ -111,7 +112,7 @@ export function AskboxWrite({
                 <option value="">{copy.chooseRecipient}</option>
                 {available.map((p) => (
                   <option key={p.slug} value={p.slug}>
-                    {label(p)} · {receiving(p)}
+                    {label(p)} · {receiving(p, copy)}
                   </option>
                 ))}
                 {available.length > 1 ? <option value="*">{copy.everyone}</option> : null}

@@ -20,8 +20,7 @@ import {
   PaperButton,
   StatusNotice,
 } from "@/components/primitives";
-import { ADMIN_DESK_COPY as admin, P2_UI_COPY } from "@/config/site-copy";
-import { FORM_COPY } from "@/config/form-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import type {
   AdminAssignableUser,
   AdminPageInfo,
@@ -93,6 +92,7 @@ function CreditControlRow({
   onSuccess,
   onError,
 }: Readonly<CreditControlRowProps>) {
+  const p2Copy = useExtraCopy("p2");
   const [mode, setMode] = useState<"idle" | "rename" | "assign" | "unbind">("idle");
   const [displayNameInput, setDisplayNameInput] = useState(credit.displayName);
   const [unbindNameInput, setUnbindNameInput] = useState("");
@@ -133,7 +133,7 @@ function CreditControlRow({
       setMode("idle");
       onSuccess(successMessage);
     } catch {
-      onError(P2_UI_COPY.auth.errorNetwork);
+      onError(p2Copy.auth.errorNetwork);
     } finally {
       onEndBusy();
     }
@@ -393,6 +393,9 @@ export function AdminWorkManagementPanel({
   takedownActionLabel,
   onFeedback,
 }: Readonly<AdminWorkManagementPanelProps>) {
+  const admin = useExtraCopy("adminDesk");
+  const formCopy = useExtraCopy("forms");
+  const p2Copy = useExtraCopy("p2");
   const router = useRouter();
   const [expandedSlug, setExpandedSlug] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -424,7 +427,7 @@ export function AdminWorkManagementPanel({
       onFeedback({ variant: "success", message: `作品已下架（${trimmed}）。` });
       router.refresh();
     } catch {
-      onFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      onFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setBusyKey(null);
     }
@@ -474,8 +477,8 @@ export function AdminWorkManagementPanel({
             const expanded = expandedSlug === work.slug;
             const visibilityLabel =
               work.visibility === "published"
-                ? P2_UI_COPY.desk.visibilityPublished
-                : P2_UI_COPY.desk.visibilityMembersOnly;
+                ? p2Copy.desk.visibilityPublished
+                : p2Copy.desk.visibilityMembersOnly;
             const creditSummary = work.credits
               .map((c) =>
                 !c.isRevealed
@@ -507,10 +510,10 @@ export function AdminWorkManagementPanel({
                     </div>
                     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                       <span>署名：{creditSummary || "无署名"}</span>
-                      <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)]">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
                         {work.slug}
                       </span>
-                      <span className="font-[family-name:var(--font-mono)] text-[11.5px] text-[var(--ink-muted)] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {formatIsoTimestamp(work.updatedAt)}
                       </span>
                     </div>
@@ -615,9 +618,9 @@ export function AdminWorkManagementPanel({
         <div className="mt-4 flex flex-col gap-4 sm:flex-row sm:items-end">
           <HairlineInput
             label="作品路径"
-            hint={FORM_COPY.takedown}
-            error={manualTakedownSlug && !trimmedManualSlug ? FORM_COPY.spaces : null}
-            placeholder={P2_UI_COPY.admin.takedownSlugPlaceholder}
+            hint={formCopy.takedown}
+            error={manualTakedownSlug && !trimmedManualSlug ? formCopy.spaces : null}
+            placeholder={p2Copy.admin.takedownSlugPlaceholder}
             value={manualTakedownSlug}
             onChange={(e) => setManualTakedownSlug(e.target.value)}
             containerClassName="flex-1"

@@ -5,8 +5,7 @@ import { boxHref } from "@/components/askbox/box-route";
 import type { AskboxItemDto, PublicAccountBadgeDto } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState, Icon } from "@/components/primitives";
-import { P2_UI_COPY, P4_UI_COPY } from "@/config/site-copy";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 
 type WashiAskboxProps = {
   readonly publicItems: readonly (AskboxItemDto & {
@@ -34,8 +33,8 @@ export function WashiAskbox(props: WashiAskboxProps) {
   const { id, publicItems, scopeType } = props;
   const catalog = useSiteCopy();
   const reviewCopy = catalog.pages.reviews;
-  const askCopy = P4_UI_COPY.askbox;
-  const p2Copy = P2_UI_COPY.authorProfile;
+  const askCopy = useExtraCopy("p4").askbox;
+  const p2Copy = useExtraCopy("p2").authorProfile;
   const isEvent = scopeType === "event_talk";
   const title = isEvent ? props.targetEventTitle : props.targetAuthorDisplayName;
   const heading = title
@@ -130,7 +129,7 @@ export function WashiAskbox(props: WashiAskboxProps) {
                       />
                     </span>
                     {item.answeredAt ? (
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
                         {item.answeredAt.slice(0, 10)}
                       </span>
                     ) : null}

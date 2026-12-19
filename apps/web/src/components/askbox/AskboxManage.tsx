@@ -8,7 +8,8 @@ import {
   HairlineTextarea,
   PaperDialog,
 } from "@/components/primitives";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import type { askboxCopy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { DraftNotice, useBoxAction, useLetterDraft, type Viewer } from "./box-common";
 import type { BoxRoute } from "./box-route";
 import styles from "./askbox.module.css";
@@ -29,6 +30,7 @@ export function ArchiveBatch({
   items,
   onDone,
 }: ManageProps & { items: BoxDelivery[] }) {
+  const copy = useExtraCopy("askbox");
   const { pending, run, feedback } = useBoxAction(route, viewer);
   return (
     <>
@@ -52,6 +54,7 @@ function ReplyForm({
   onDone,
   onClose,
 }: ManageProps & { letter: BoxDelivery; onClose: () => void }) {
+  const copy = useExtraCopy("askbox");
   const { answer, answerPens, canPublish, version } = letter;
   const { pending, run, feedback } = useBoxAction(route, viewer);
   const { draft, dirty, edit, clear } = useLetterDraft(
@@ -169,7 +172,7 @@ function ReplyForm({
 }
 
 type SimpleAction = Exclude<BoxOperation, "reply">;
-type Confirmation = keyof typeof copy.confirm;
+type Confirmation = keyof typeof askboxCopy.confirm;
 
 export function ManageLetter({
   viewer,
@@ -177,6 +180,7 @@ export function ManageLetter({
   letter,
   onDone,
 }: ManageProps & { letter: BoxDelivery }) {
+  const copy = useExtraCopy("askbox");
   const { pending, run, feedback } = useBoxAction(route, viewer);
   const [dialog, setConfirm] = useState<{ op: Confirmation; version: number }>();
   const confirm = dialog?.version === letter.version ? dialog.op : undefined;

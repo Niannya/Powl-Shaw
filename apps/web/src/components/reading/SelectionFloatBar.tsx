@@ -1,9 +1,8 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState, type RefObject } from "react";
 import { Icon } from "@/components/primitives";
-import { P5_UI_COPY } from "@/config/site-copy";
 import { extractSelectionAnchor, type CapturedSelectionAnchor } from "@/lib/ui/bubble-anchors";
 
 export interface SelectionFloatBarProps {
@@ -49,7 +48,7 @@ export function SelectionFloatBar({
   clearSignal = 0,
 }: Readonly<SelectionFloatBarProps>) {
   const catalog = useSiteCopy();
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [capturedState, setCapturedState] = useState<{
     readonly anchor: CapturedSelectionAnchor | null;

@@ -1,7 +1,7 @@
 "use client";
 
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import type { AnthologyBundleDto } from "@powlshaw/contracts";
 import { PDFDocument } from "pdf-lib";
@@ -14,7 +14,7 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P3_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { useBinderyBasket } from "@/lib/ui/bindery-basket";
 import { buildAnthologyEpubBlob } from "@/lib/ui/book-anthology-epub";
 import { downloadBlob } from "@/lib/ui/download-blob";
@@ -67,10 +67,12 @@ const PAGEDJS_A5_CSS = `
  */
 export function BinderyPrintClient({ querySlugs }: Readonly<BinderyPrintClientProps>) {
   const catalog = useSiteCopy();
+  const p3Copy = useExtraCopy("p3");
+  const p6Copy = useExtraCopy("p6");
 
   const basket = useBinderyBasket();
-  const p3 = P3_UI_COPY.search;
-  const p6 = P6_UI_COPY.salon;
+  const p3 = p3Copy.search;
+  const p6 = p6Copy.salon;
   const searchCopy = catalog.pages.search;
 
   const targetSlugs = querySlugs.length > 0 ? querySlugs : basket.slugs;

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { RetroPostList } from "@/components/time-machine/RetroPostList";
 import { RetroShell } from "@/components/time-machine/RetroShell";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { getPastHomeFeed } from "@/server/queries/time-machine";
 
 export const instant = false;
@@ -20,24 +20,22 @@ function readSingleParam(value: string | string[] | undefined): string {
 }
 
 export async function generateMetadata({ searchParams }: PastHomePageProps): Promise<Metadata> {
-  const sp = await searchParams;
+  const [sp, tmCopy] = await Promise.all([searchParams, getResolvedExtraCopyCached("timeMachine")]);
   const query = readSingleParam(sp.s).trim();
   return {
-    title: query
-      ? `${TIME_MACHINE_COPY.feed.searchHeadingPrefix}${query}`
-      : TIME_MACHINE_COPY.site.title,
+    title: query ? `${tmCopy.feed.searchHeadingPrefix}${query}` : tmCopy.site.title,
     robots: { index: false, follow: false },
   };
 }
 
 export default async function PastHomePage({ searchParams }: PastHomePageProps) {
-  const sp = await searchParams;
+  const [sp, tmCopy] = await Promise.all([searchParams, getResolvedExtraCopyCached("timeMachine")]);
   const rawPage = Number.parseInt(readSingleParam(sp.page), 10);
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? rawPage : 1;
   const query = readSingleParam(sp.s).trim();
 
   const { sidebar, feed, query: resolvedQuery } = await getPastHomeFeed(page, query);
-  const feedCopy = TIME_MACHINE_COPY.feed;
+  const feedCopy = tmCopy.feed;
 
   return (
     <RetroShell sidebar={sidebar} searchQuery={resolvedQuery}>

@@ -4,7 +4,7 @@ import { collectionDraft, collectionOptions } from "@/server/salon/collections";
 import { requireDeskActor } from "../desk/_data";
 import { CollectionEditor } from "@/components/salon/CollectionEditor";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { collectionCopy as c } from "@/config/collection-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 export async function CollectionPage({
   personal,
   edit,
@@ -16,7 +16,10 @@ export async function CollectionPage({
   const actor = await requireDeskActor(
     base + "/new" + (edit ? "?edit=" + encodeURIComponent(edit) : ""),
   );
-  const { client } = await getDatabase();
+  const [{ client }, c] = await Promise.all([
+    getDatabase(),
+    getResolvedExtraCopyCached("collections"),
+  ]);
   const [options, draft] = await Promise.all([
     collectionOptions(client, actor.id, personal),
     edit ? collectionDraft(client, edit, actor.id, personal) : null,

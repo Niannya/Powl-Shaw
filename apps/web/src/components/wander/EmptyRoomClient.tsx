@@ -1,10 +1,9 @@
 "use client";
 
-import { WANDER_LAYOUT_COPY as copy } from "@/config/wander-copy";
 import { defaultRoomLayout, wrapRoomText, type RoomLayout } from "@/lib/ui/empty-room-layout";
 import { RoomTypesetting } from "./RoomTypesetting";
 import styles from "./RoomTypesetting.module.css";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import {
   useCallback,
   useEffect,
@@ -42,8 +41,9 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { RoomHeading } from "@/components/editorial/RoomHeading";
-import { formatSiteCopy, MOBILE_APP_COPY, P3_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import {
+  dataUrlToPngBlob,
   exportEmptyRoomPostcardPngDataUrl,
   type EmptyRoomExportBlock,
 } from "@/lib/ui/empty-room-export";
@@ -316,8 +316,9 @@ export function EmptyRoomClient({
 }: Readonly<EmptyRoomClientProps>) {
   const catalog = useSiteCopy();
   const wanderCopy = customWanderCopy ?? catalog.pages.wander;
-
-  const p3 = P3_UI_COPY.wander;
+  const copy = useExtraCopy("wanderExtra");
+  const p3 = useExtraCopy("p3").wander;
+  const mobileAppCopy = useExtraCopy("mobileApp");
 
   const fragmentByMatchKey = useMemo(() => {
     const map = new Map<string, WanderFragmentDto>();
@@ -859,16 +860,16 @@ export function EmptyRoomClient({
         showGrid,
       });
       const filename = `powlshaw-empty-room-${Date.now()}.png`;
-      const pngBlob = await (await fetch(dataUrl)).blob();
+      const pngBlob = dataUrlToPngBlob(dataUrl);
       const shareOutcome = await shareOrSaveImageBlob(
         pngBlob,
         filename,
         catalog.pages.wander.title,
       );
       if (shareOutcome === "shared") {
-        setNotice({ variant: "success", text: MOBILE_APP_COPY.shareCardNativeSharedNotice });
+        setNotice({ variant: "success", text: mobileAppCopy.shareCardNativeSharedNotice });
       } else if (shareOutcome === "cancelled") {
-        setNotice({ variant: "info", text: MOBILE_APP_COPY.shareCardNativeCancelledNotice });
+        setNotice({ variant: "info", text: mobileAppCopy.shareCardNativeCancelledNotice });
       } else {
         triggerFileDownload(dataUrl, filename);
         setNotice({ variant: "success", text: p3.exportPngSuccess });
@@ -883,6 +884,8 @@ export function EmptyRoomClient({
     catalog.pages.wander.title,
     blocks,
     links,
+    mobileAppCopy.shareCardNativeCancelledNotice,
+    mobileAppCopy.shareCardNativeSharedNotice,
     p3.exportEmptyNotice,
     p3.exportPngSuccess,
     showGrid,
@@ -1469,7 +1472,7 @@ export function EmptyRoomClient({
   return (
     <div
       data-zone="wander"
-      className={`flex flex-col gap-4 ${primaryBlock ? "pb-[min(44dvh,17rem)]" : "pb-20"} lg:pb-6`}
+      className={`flex flex-col gap-4 ${primaryBlock ? "pb-[calc(44dvh+var(--app-bottom-nav-h,0px)+1rem)]" : "pb-20"} lg:pb-6`}
     >
       <RoomHeading id="wander-page-heading" title={wanderCopy.title} eyebrow={wanderCopy.eyebrow} />
 
@@ -1589,7 +1592,7 @@ export function EmptyRoomClient({
           {primaryBlock && (
             <div
               ref={inspectorRef}
-              className="fixed inset-x-0 bottom-0 z-[125] max-h-[44dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 pb-[calc(0.5rem+env(safe-area-inset-bottom))] lg:static lg:z-auto lg:mt-3 lg:max-h-none lg:shrink-0 lg:border-b lg:border-[var(--border-hair)] lg:px-1 lg:pb-3"
+              className="fixed inset-x-0 bottom-[var(--app-bottom-nav-h,0px)] z-[104] max-h-[44dvh] overflow-y-auto overscroll-contain border-t border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 pb-[calc(0.5rem+max(0px,env(safe-area-inset-bottom)-var(--app-bottom-nav-h,0px)))] lg:static lg:z-auto lg:mt-3 lg:max-h-none lg:shrink-0 lg:border-b lg:border-[var(--border-hair)] lg:px-1 lg:pb-3"
             >
               {renderInspectorControls(primaryBlock)}
             </div>

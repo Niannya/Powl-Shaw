@@ -23,7 +23,7 @@ export async function saveAboutCharterAction(
         ok: false,
         error: {
           code: "forbidden",
-          message: "需要管理员或策展人权限",
+          message: "需要管理员或内容管理权限",
         },
       };
     }

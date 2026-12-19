@@ -1,4 +1,6 @@
-import { WANDER_LAYOUT_COPY as copy } from "@/config/wander-copy";
+"use client";
+
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { RoomLayout } from "@/lib/ui/empty-room-layout";
 import styles from "./RoomTypesetting.module.css";
 
@@ -22,6 +24,7 @@ export function RoomTypesetting({
   onMove: (position: Position) => void;
   onReset: () => void;
 }>) {
+  const copy = useExtraCopy("wanderExtra");
   const values: Fields = { ...layout, x: position.x, y: position.y };
   const alignment = vertical ? copy.vertical : copy.horizontal;
   function slider(field: keyof Fields, label: string, min: number, max: number, unit: string) {

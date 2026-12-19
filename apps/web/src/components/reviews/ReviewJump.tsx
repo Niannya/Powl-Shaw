@@ -2,11 +2,11 @@
 
 import type { ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { P4_UI_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 export function ReviewJump({ children }: { children: ReactNode }) {
   const router = useRouter();
-  const label = P4_UI_COPY.reviews;
+  const label = useExtraCopy("p4").reviews;
   return (
     <form
       className="flex min-w-0 items-stretch gap-3"

@@ -8,7 +8,7 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
-import { MOBILE_APP_COPY, P5_UI_COPY } from "@/config/site-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   clampExcerptText,
   exportExcerptCardPngBlob,
@@ -54,7 +54,8 @@ const STYLE_OPTIONS: ReadonlyArray<{
  * - Supports one-click PNG download & Clipboard API image copy with external `role="status"` live region.
  */
 export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialogProps>) {
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
+  const mobileAppCopy = useExtraCopy("mobileApp");
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [style, setStyle] = useState<ExcerptCardStyle>("washi");
   const [includeNote, setIncludeNote] = useState<boolean>(true);
@@ -148,14 +149,14 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       if (shareOutcome === "shared") {
         setStatusMessage({
           variant: "success",
-          text: MOBILE_APP_COPY.shareCardNativeSharedNotice,
+          text: mobileAppCopy.shareCardNativeSharedNotice,
         });
         return;
       }
       if (shareOutcome === "cancelled") {
         setStatusMessage({
           variant: "info",
-          text: MOBILE_APP_COPY.shareCardNativeCancelledNotice,
+          text: mobileAppCopy.shareCardNativeCancelledNotice,
         });
         return;
       }
@@ -176,26 +177,38 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     }
   };
 
-  const handleCopyImage = async () => {
+  const handleCopyImage = () => {
     const payload = buildInput();
     if (!payload || exporting) return;
     setExporting(true);
     setStatusMessage(null);
+    if (
+      typeof navigator === "undefined" ||
+      !navigator.clipboard?.write ||
+      typeof ClipboardItem === "undefined"
+    ) {
+      setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
+      setExporting(false);
+      return;
+    }
     try {
-      if (
-        typeof navigator === "undefined" ||
-        !navigator.clipboard?.write ||
-        typeof ClipboardItem === "undefined"
-      ) {
-        setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
-        return;
-      }
-      const { blob } = await exportExcerptCardPngBlob(payload);
-      await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
-      setStatusMessage({ variant: "success", text: p5.shareCardCopiedNotice });
+      // Pass a Promise synchronously into ClipboardItem so iOS Safari/WKWebView keeps user gesture activation.
+      const item = new ClipboardItem({
+        "image/png": exportExcerptCardPngBlob(payload).then((r) => r.blob),
+      });
+      void navigator.clipboard
+        .write([item])
+        .then(() => {
+          setStatusMessage({ variant: "success", text: p5.shareCardCopiedNotice });
+        })
+        .catch(() => {
+          setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
+        })
+        .finally(() => {
+          setExporting(false);
+        });
     } catch {
       setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
-    } finally {
       setExporting(false);
     }
   };
@@ -218,7 +231,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
             <canvas
               ref={canvasRef}
               aria-label={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
-              className="max-h-[58vh] w-auto max-w-full border border-[var(--border-hair)]"
+              className="max-h-[40dvh] w-auto max-w-full border border-[var(--border-hair)] sm:max-h-[58vh]"
             />
           </div>
 
@@ -308,7 +321,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 <Icon name={isCapacitorNative() ? "share-2" : "download"} size={14} />
                 <span>
                   {isCapacitorNative()
-                    ? MOBILE_APP_COPY.shareCardNativeAction
+                    ? mobileAppCopy.shareCardNativeAction
                     : p5.shareCardDownloadAction}
                 </span>
               </ArictiaButton>
@@ -316,7 +329,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 type="button"
                 variant="secondary"
                 disabled={exporting}
-                onClick={() => void handleCopyImage()}
+                onClick={handleCopyImage}
               >
                 <Icon name="copy" size={13} />
                 <span>{p5.shareCardCopyImageAction}</span>

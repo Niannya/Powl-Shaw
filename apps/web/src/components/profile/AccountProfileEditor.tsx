@@ -6,8 +6,7 @@ import { useRouter } from "next/navigation";
 import { useRef, useState, type FormEvent } from "react";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 import { Avatar } from "@/components/primitives/Avatar";
-import { P4_UI_COPY } from "@/config/site-copy";
-import { PROFILE_COPY as copy } from "@/config/profile-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   ACCOUNT_AVATAR_ACCEPT,
   ACCOUNT_AVATAR_MAX_BYTES,
@@ -17,6 +16,8 @@ import {
 } from "@/lib/ui/account-profile";
 
 export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) {
+  const copy = useExtraCopy("profile");
+  const p4Copy = useExtraCopy("p4");
   const router = useRouter();
   const [settings, setSettings] = useState(initial);
   const { profile, version, bio, defaultMarkPublic, pens } = settings;
@@ -257,7 +258,7 @@ export function AccountProfileEditor({ initial }: { initial: ProfileSettings }) 
               href={boxHref({ tab: "received", settings: true })}
               className="inline-flex min-h-11 items-center text-sm font-medium text-[var(--accent-vermilion-ink)] underline-offset-[0.2em] hover:underline"
             >
-              {P4_UI_COPY.askbox.settingsAction}
+              {p4Copy.askbox.settingsAction}
             </Link>
           </section>
           <section className={section}>

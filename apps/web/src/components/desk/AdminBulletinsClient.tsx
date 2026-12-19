@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,7 +17,6 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { P2_UI_COPY, P3_UI_COPY } from "@/config/site-copy";
 import { deleteBulletinAction, saveBulletinAction } from "@/server/actions/site-config";
 import { saveAboutCharterAction } from "@/app/(editorial)/desk/admin/bulletins/actions";
 
@@ -87,6 +86,8 @@ export function AdminBulletinsClient({
   initialCharterMd,
 }: Readonly<AdminBulletinsClientProps>) {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
+  const p3Copy = useExtraCopy("p3");
 
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<BulletinsTabKey>("bulletins");
@@ -137,7 +138,7 @@ export function AdminBulletinsClient({
     if (trimmedPublished.length > 0) {
       const parsedMs = Date.parse(trimmedPublished);
       if (!Number.isFinite(parsedMs)) {
-        setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorInvalidInput });
+        setFeedback({ variant: "error", message: p2Copy.auth.errorInvalidInput });
         return;
       }
       publishedAtIso = new Date(parsedMs).toISOString();
@@ -181,10 +182,10 @@ export function AdminBulletinsClient({
       });
 
       resetBulletinForm();
-      setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.bulletinSavedNotice });
+      setFeedback({ variant: "success", message: p3Copy.adminP3.bulletinSavedNotice });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingBulletin(false);
     }
@@ -203,10 +204,10 @@ export function AdminBulletinsClient({
       if (editingId === id) {
         resetBulletinForm();
       }
-      setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.bulletinDeletedNotice });
+      setFeedback({ variant: "success", message: p3Copy.adminP3.bulletinDeletedNotice });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setDeletingId(null);
     }
@@ -225,10 +226,10 @@ export function AdminBulletinsClient({
         return;
       }
       setCharterMd(result.data.markdown);
-      setFeedback({ variant: "success", message: P3_UI_COPY.adminP3.aboutSavedNotice });
+      setFeedback({ variant: "success", message: p3Copy.adminP3.aboutSavedNotice });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingAbout(false);
     }
@@ -245,7 +246,7 @@ export function AdminBulletinsClient({
 
       <div
         role="tablist"
-        aria-label={P3_UI_COPY.adminP3.bulletinsPageTitle}
+        aria-label={p3Copy.adminP3.bulletinsPageTitle}
         className={managementTabs}
       >
         <IndexTab
@@ -253,10 +254,10 @@ export function AdminBulletinsClient({
           count={bulletins.length}
           onClick={() => handleSwitchTab("bulletins")}
         >
-          {P3_UI_COPY.adminP3.bulletinsTabList}
+          {p3Copy.adminP3.bulletinsTabList}
         </IndexTab>
         <IndexTab active={activeTab === "about"} onClick={() => handleSwitchTab("about")}>
-          {P3_UI_COPY.adminP3.bulletinsTabAbout}
+          {p3Copy.adminP3.bulletinsTabAbout}
         </IndexTab>
       </div>
 
@@ -267,18 +268,18 @@ export function AdminBulletinsClient({
       ) : null}
 
       {activeTab === "bulletins" ? (
-        <div role="tabpanel" aria-label={P3_UI_COPY.adminP3.bulletinsTabList} className="space-y-5">
+        <div role="tabpanel" aria-label={p3Copy.adminP3.bulletinsTabList} className="space-y-5">
           <GroupCard
             title={
               editingId
-                ? P3_UI_COPY.adminP3.bulletinEditAction
-                : P3_UI_COPY.adminP3.bulletinNewAction
+                ? p3Copy.adminP3.bulletinEditAction
+                : p3Copy.adminP3.bulletinNewAction
             }
           >
             <form onSubmit={(e) => void handleSaveBulletin(e)} className="space-y-5">
               <div>
                 <HairlineTextarea
-                  label={P3_UI_COPY.adminP3.bulletinBodyLabel}
+                  label={p3Copy.adminP3.bulletinBodyLabel}
                   rows={2}
                   maxLength={BULLETIN_BODY_MAX_CHARS}
                   required
@@ -292,7 +293,7 @@ export function AdminBulletinsClient({
 
               <div>
                 <HairlineTextarea
-                  label={P3_UI_COPY.adminP3.bulletinDetailLabel}
+                  label={p3Copy.adminP3.bulletinDetailLabel}
                   rows={5}
                   maxLength={BULLETIN_DETAIL_MAX_CHARS}
                   value={detailMarkdown}
@@ -311,11 +312,11 @@ export function AdminBulletinsClient({
                     onChange={(e) => setIsPinned(e.target.checked)}
                     className="h-4 w-4 accent-[var(--ink-primary)]"
                   />
-                  <span>{P3_UI_COPY.adminP3.bulletinPinnedLabel}</span>
+                  <span>{p3Copy.adminP3.bulletinPinnedLabel}</span>
                 </label>
 
                 <HairlineInput
-                  label={P3_UI_COPY.adminP3.bulletinPublishedAtLabel}
+                  label={p3Copy.adminP3.bulletinPublishedAtLabel}
                   type="datetime-local"
                   value={publishedAtInput}
                   onChange={(e) => setPublishedAtInput(e.target.value)}
@@ -327,18 +328,18 @@ export function AdminBulletinsClient({
                 <ArictiaButton type="submit" tone="zone" disabled={savingBulletin}>
                   {savingBulletin
                     ? catalog.chrome.status.loadingDelayed
-                    : P3_UI_COPY.adminP3.bulletinSaveAction}
+                    : p3Copy.adminP3.bulletinSaveAction}
                 </ArictiaButton>
                 {editingId ? (
                   <PaperButton variant="secondary" onClick={resetBulletinForm}>
-                    {P3_UI_COPY.adminP3.bulletinCancelEdit}
+                    {p3Copy.adminP3.bulletinCancelEdit}
                   </PaperButton>
                 ) : null}
               </div>
             </form>
           </GroupCard>
 
-          <GroupCard title={P3_UI_COPY.adminP3.bulletinsTabList}>
+          <GroupCard title={p3Copy.adminP3.bulletinsTabList}>
             {bulletins.length === 0 ? (
               <EmptyState message={catalog.empty.homeBulletins} />
             ) : (
@@ -356,7 +357,7 @@ export function AdminBulletinsClient({
                         isEditing ? "border-l-2 border-l-[var(--ink-primary)]" : ""
                       }`}
                     >
-                      <div className="flex flex-wrap items-start justify-between gap-4">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                         <div className="min-w-0 flex-1 space-y-2">
                           <div className="flex flex-wrap items-center gap-2.5">
                             <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
@@ -394,14 +395,14 @@ export function AdminBulletinsClient({
                         <div className="flex flex-wrap items-center gap-2">
                           <PaperButton variant="secondary" onClick={() => handleStartEdit(item)}>
                             <Icon name="pen-line" size={14} />
-                            <span>{P3_UI_COPY.adminP3.bulletinEditAction}</span>
+                            <span>{p3Copy.adminP3.bulletinEditAction}</span>
                           </PaperButton>
                           <DangerConfirmAction
-                            label={P3_UI_COPY.adminP3.bulletinDeleteAction}
-                            confirmTitle={P3_UI_COPY.adminP3.bulletinDeleteAction}
+                            label={p3Copy.adminP3.bulletinDeleteAction}
+                            confirmTitle={p3Copy.adminP3.bulletinDeleteAction}
                             confirmDescription={
                               <>
-                                <p className="m-0">{P3_UI_COPY.adminP3.bulletinDeleteConfirm}</p>
+                                <p className="m-0">{p3Copy.adminP3.bulletinDeleteConfirm}</p>
                                 <p className="m-0 mt-2 font-[family-name:var(--font-body-serif)] text-[0.92rem] text-[var(--ink-secondary)]">
                                   {item.bodyMd}
                                 </p>
@@ -422,14 +423,14 @@ export function AdminBulletinsClient({
       ) : null}
 
       {activeTab === "about" ? (
-        <div role="tabpanel" aria-label={P3_UI_COPY.adminP3.bulletinsTabAbout}>
-          <GroupCard title={P3_UI_COPY.about.pageTitle}>
+        <div role="tabpanel" aria-label={p3Copy.adminP3.bulletinsTabAbout}>
+          <GroupCard title={p3Copy.about.pageTitle}>
             <div className="mb-4 flex justify-end">
               <Link
                 href="/about"
                 className="inline-flex min-h-[40px] ps-tap-44 items-center gap-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline"
               >
-                <span>{P3_UI_COPY.about.pageTitle}</span>
+                <span>{p3Copy.about.pageTitle}</span>
                 <Icon name="arrow-up-right" size={13} />
               </Link>
             </div>
@@ -437,8 +438,8 @@ export function AdminBulletinsClient({
             <form onSubmit={(e) => void handleSaveAboutCharter(e)} className="space-y-4">
               <div>
                 <HairlineTextarea
-                  label={P3_UI_COPY.adminP3.aboutMarkdownLabel}
-                  placeholder={P3_UI_COPY.adminP3.aboutMarkdownPlaceholder}
+                  label={p3Copy.adminP3.aboutMarkdownLabel}
+                  placeholder={p3Copy.adminP3.aboutMarkdownPlaceholder}
                   rows={14}
                   maxLength={ABOUT_MAX_CHARS}
                   value={charterMd}
@@ -452,13 +453,13 @@ export function AdminBulletinsClient({
 
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-5">
                 <PaperButton variant="secondary" onClick={() => setCharterMd("")}>
-                  {P3_UI_COPY.adminP3.aboutClearAction}
+                  {p3Copy.adminP3.aboutClearAction}
                 </PaperButton>
 
                 <ArictiaButton type="submit" tone="zone" disabled={savingAbout}>
                   {savingAbout
                     ? catalog.chrome.status.loadingDelayed
-                    : P3_UI_COPY.adminP3.aboutSaveAction}
+                    : p3Copy.adminP3.aboutSaveAction}
                 </ArictiaButton>
               </div>
             </form>

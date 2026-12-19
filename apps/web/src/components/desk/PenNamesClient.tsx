@@ -3,7 +3,7 @@ import { useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { PenList } from "@/server/works/pen-names";
-import { PROFILE_COPY as copy } from "@/config/profile-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { fieldClass, lineClass } from "@/lib/ui/account-profile";
 import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 
@@ -11,6 +11,7 @@ type Pen = PenList["pens"][number];
 type Target = { action: "merge" | "replace"; pen: string; work?: string; target: string };
 type Operation = Record<string, string | boolean>;
 export function PenNamesClient({ initial }: { initial: PenList }) {
+  const copy = useExtraCopy("profile");
   const [list, setList] = useState(initial);
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +154,7 @@ export function PenNamesClient({ initial }: { initial: PenList }) {
         </Link>
       </p>
       <p
-        className="sticky top-[58px] z-10 min-h-7 bg-[var(--bg-sheet)] text-sm font-medium text-[var(--accent-vermilion-ink)]"
+        className="sticky top-[calc(var(--header-main-h)+var(--safe-area-top))] z-10 min-h-7 bg-[var(--bg-sheet)] text-sm font-medium text-[var(--accent-vermilion-ink)]"
         role="status"
       >
         {busy ? copy.busy : notice}

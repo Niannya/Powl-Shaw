@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type { PastSidebarData } from "@/server/queries/time-machine";
 import { RetroHeaderNav } from "./RetroHeaderNav";
 import { RetroSidebar } from "./RetroSidebar";
@@ -11,12 +11,13 @@ export interface RetroShellProps {
   readonly children: ReactNode;
 }
 
-export function RetroShell({
+export async function RetroShell({
   sidebar,
   activeCategorySlug = null,
   searchQuery = "",
   children,
 }: Readonly<RetroShellProps>) {
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
   return (
     <div className="wp-page-outer">
       <div className="wp-sheet-frame">
@@ -38,7 +39,7 @@ export function RetroShell({
         </div>
 
         <footer className="wp-footer">
-          <p>{TIME_MACHINE_COPY.site.colophon}</p>
+          <p>{tmCopy.site.colophon}</p>
         </footer>
       </div>
     </div>

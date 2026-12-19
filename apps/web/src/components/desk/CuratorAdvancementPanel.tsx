@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -17,8 +17,6 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
-import { EVENT_COPY as c } from "@/config/event-copy";
-import { P4_UI_COPY } from "@/config/site-copy";
 
 export interface CuratorAdvancementPanelProps {
   readonly eventSlug: string;
@@ -56,6 +54,8 @@ export function CuratorAdvancementPanel({
   submissions,
 }: Readonly<CuratorAdvancementPanelProps>) {
   const catalog = useSiteCopy();
+  const c = useExtraCopy("eventsExtra");
+  const p4Copy = useExtraCopy("p4");
 
   const router = useRouter();
   const [draftOverrides, setDraftOverrides] = useState<Record<string, Partial<AdvancementDraft>>>(
@@ -67,7 +67,7 @@ export function CuratorAdvancementPanel({
   const [savedId, setSavedId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
 
-  const copy = P4_UI_COPY.curator;
+  const copy = p4Copy.curator;
 
   const getDraft = (row: CuratorSubmissionRow): AdvancementDraft => {
     const override = draftOverrides[row.submissionId];

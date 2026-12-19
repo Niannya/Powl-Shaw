@@ -50,9 +50,6 @@ const config: CapacitorConfig = {
       insetsHandling: "css",
       style: "DEFAULT",
     },
-    Keyboard: {
-      resizeOnFullScreen: true,
-    },
   },
 };
 

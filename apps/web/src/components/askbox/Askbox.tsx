@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import type { BoxPage } from "@powlshaw/contracts";
 import { ArictiaButton, EmptyState, HairlineInput, IndexTab } from "@/components/primitives";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { CopyLink, useBoxAction, type Viewer } from "./box-common";
 import { boxHref, loginHref, type BoxRoute } from "./box-route";
 import { AskboxLetters } from "./AskboxLetters";
@@ -12,6 +12,7 @@ import { AskboxFind } from "./AskboxFind";
 import styles from "./askbox.module.css";
 
 function Settings({ viewer, route }: { viewer: Viewer; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const { run, pending, feedback } = useBoxAction(route, viewer);
   const [saved, setSaved] = useState(false);
   const { person, version } = viewer;
@@ -75,6 +76,7 @@ function Settings({ viewer, route }: { viewer: Viewer; route: BoxRoute }) {
 }
 
 export function Askbox({ page, route }: { page: BoxPage; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const { viewer } = page;
   const tab = route.tab ?? "public";
   const received = tab === "received";

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useClientPathname } from "@/lib/ui/client-pathname";
 import type { PastCategoryNode } from "@/server/queries/time-machine";
 import { TimeMachineReturnButton } from "./TimeMachineReturnButton";
@@ -38,8 +38,9 @@ export function RetroHeaderNav({
     setMobileOpen(false);
   };
 
-  const navCopy = TIME_MACHINE_COPY.nav;
-  const siteCopy = TIME_MACHINE_COPY.site;
+  const tmCopy = useExtraCopy("timeMachine");
+  const navCopy = tmCopy.nav;
+  const siteCopy = tmCopy.site;
 
   return (
     <header className="wp-masthead">

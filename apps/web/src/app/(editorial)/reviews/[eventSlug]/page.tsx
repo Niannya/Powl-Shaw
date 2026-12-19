@@ -14,8 +14,7 @@ import {
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { DelayedLoadingText, RouteHeadingFocus } from "@/components/primitives";
 import { ReviewWorkspaceClient } from "@/components/reviews/ReviewWorkspaceClient";
-import { P4_UI_COPY } from "@/config/site-copy";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
 import { getEventDto } from "@/server/events/queries";
 
@@ -155,8 +154,9 @@ export default async function ReviewEventPage({
   searchParams: Promise<{ track?: string; work?: string; reveal?: string }>;
 }>) {
   const { eventSlug } = await params;
-  const [siteCopy, eventHeader] = await Promise.all([
+  const [siteCopy, p4, eventHeader] = await Promise.all([
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p4"),
     resolveEventHeaderSafe(eventSlug),
   ]);
 
@@ -198,8 +198,8 @@ export default async function ReviewEventPage({
           className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
         >
           {!eventHeader.editionActive && eventHeader.status === "archived"
-            ? P4_UI_COPY.reviews.backToArchivedVolumeLink
-            : P4_UI_COPY.reviews.backToVolumeLink}
+            ? p4.reviews.backToArchivedVolumeLink
+            : p4.reviews.backToVolumeLink}
         </Link>
       </header>
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`04 §3.2`, `D74`, `D75`):
  * - Primary content: Staggered `<BookTitleBlock />` + isolated `.work-skin-canvas` literary prose folio.
@@ -28,7 +28,7 @@ import {
   type WorkReadingViewDto,
   type WorkTypographyConfigDto,
 } from "@powlshaw/contracts";
-import { formatSiteCopy, P2_UI_COPY, P5_UI_COPY, P6_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import {
   Fleuron,
@@ -95,8 +95,11 @@ export function WorkReadingClient({
   const catalog = useSiteCopy();
 
   const workCopy = catalog.pages.work;
-  const p2Work = P2_UI_COPY.work;
-  const p6Work = P6_UI_COPY.work;
+  const p2Work = useExtraCopy("p2").work;
+  const p5Reading = useExtraCopy("p5").reading;
+  const p6Copy = useExtraCopy("p6");
+  const p6Work = p6Copy.work;
+  const p6Salon = p6Copy.salon;
   const readerBar = catalog.chrome.readerBar;
 
   const isLoggedIn = useAuthCookie();
@@ -114,6 +117,18 @@ export function WorkReadingClient({
   const [pendingWorkAnchor, setPendingWorkAnchor] = useState<CapturedSelectionAnchor | null>(null);
   const [workComposeMode, setWorkComposeMode] = useState<"quote" | "chapter_note">("quote");
   const [savingQuickPrivate, setSavingQuickPrivate] = useState<boolean>(false);
+  const [quickPrivateNotice, setQuickPrivateNotice] = useState<{
+    readonly variant: "success" | "error";
+    readonly text: string;
+  } | null>(null);
+  const quickNoticeTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (quickNoticeTimerRef.current !== null) {
+        window.clearTimeout(quickNoticeTimerRef.current);
+      }
+    };
+  }, []);
   const [pendingNotesAnchor, setPendingNotesAnchor] = useState<CapturedSelectionAnchor | null>(
     null,
   );
@@ -214,12 +229,11 @@ export function WorkReadingClient({
 
   // Register Track 1 bubbles toggle in `(book)` eyebrow ONLY for logged-in members (`07 §3.1`, guest = zero toggle)
   const bookShellOverrides = useMemo(() => {
-    const p5 = P5_UI_COPY.reading;
     const backHref = chapterSlugParam
       ? `/works/${encodeURIComponent(view.work.slug)}`
       : (view.backlinks.volume?.href ?? "/home");
     const bubbleToggleState = (
-      workBubblesEnabled ? p5.workBubblesToggleOn : p5.workBubblesToggleOff
+      workBubblesEnabled ? p5Reading.workBubblesToggleOn : p5Reading.workBubblesToggleOff
     ).split("：")[1];
     return {
       mode: "work" as const,
@@ -237,8 +251,8 @@ export function WorkReadingClient({
       ...(isLoggedIn
         ? {
             notesTrigger: {
-              label: `${p5.quoteDrawerTabLabel} (${workBubbles.filter((b) => !b.isChapterNote).length})`,
-              compactLabel: p5.quoteDrawerTabLabel,
+              label: `${p5Reading.quoteDrawerTabLabel} (${workBubbles.filter((b) => !b.isChapterNote).length})`,
+              compactLabel: p5Reading.quoteDrawerTabLabel,
               onClick: () => {
                 setFocusedBubbleParagraph(null);
                 setWorkComposeMode("quote");
@@ -253,6 +267,9 @@ export function WorkReadingClient({
     chapterSlugParam,
     isLoggedIn,
     offlineSaveSlot,
+    p5Reading.quoteDrawerTabLabel,
+    p5Reading.workBubblesToggleOff,
+    p5Reading.workBubblesToggleOn,
     readerBar.bubblesToggle,
     view.backlinks.volume?.href,
     view.work.slug,
@@ -348,7 +365,7 @@ export function WorkReadingClient({
     if (!pendingNotesAnchor || submittingNoteQuote || !canTransferHighlightToNotes) return;
     const trimmed = notesComment.trim().replace(/\/heimu\{([^}]+)\}/g, "%%$1%%");
     if (!trimmed) {
-      setNoteQuoteError(P6_UI_COPY.salon.errorInvalidInput);
+      setNoteQuoteError(p6Salon.errorInvalidInput);
       return;
     }
     setSubmittingNoteQuote(true);
@@ -375,7 +392,7 @@ export function WorkReadingClient({
       setNotesComment("");
       setNoteQuoteSuccess(true);
     } catch {
-      setNoteQuoteError(P6_UI_COPY.salon.errorOffline);
+      setNoteQuoteError(p6Salon.errorOffline);
     } finally {
       setSubmittingNoteQuote(false);
     }
@@ -384,6 +401,11 @@ export function WorkReadingClient({
   const handleQuickPrivateWorkBubble = async (anchor: CapturedSelectionAnchor) => {
     if (!isLoggedIn || savingQuickPrivate) return;
     setSavingQuickPrivate(true);
+    setQuickPrivateNotice(null);
+    if (quickNoticeTimerRef.current !== null) {
+      window.clearTimeout(quickNoticeTimerRef.current);
+      quickNoticeTimerRef.current = null;
+    }
     try {
       const res = await fetch(`/api/reading/${encodeURIComponent(view.work.slug)}/bubbles`, {
         method: "POST",
@@ -403,12 +425,32 @@ export function WorkReadingClient({
         }),
       });
       if (res.ok) {
+        setQuickPrivateNotice({
+          variant: "success",
+          text: p5Reading.selectionPrivateSavedNotice,
+        });
+        quickNoticeTimerRef.current = window.setTimeout(() => {
+          setQuickPrivateNotice(null);
+          quickNoticeTimerRef.current = null;
+        }, 4000);
         await refreshWorkViewerState();
       } else if (res.status === 429) {
         const errPayload = await res.json().catch(() => null);
         const seconds = parseRetryAfterSeconds(res, errPayload);
-        setNoteQuoteError(formatRetryAfterMessage(seconds));
+        const msg = formatRetryAfterMessage(seconds);
+        setNoteQuoteError(msg);
+        setQuickPrivateNotice({ variant: "error", text: msg });
+      } else {
+        setQuickPrivateNotice({
+          variant: "error",
+          text: catalog.errors.unexpectedErrorDescription,
+        });
       }
+    } catch {
+      setQuickPrivateNotice({
+        variant: "error",
+        text: catalog.errors.serviceUnavailableDescription,
+      });
     } finally {
       setSavingQuickPrivate(false);
     }
@@ -551,7 +593,7 @@ export function WorkReadingClient({
               <button
                 type="button"
                 onClick={() => setWorkStandardPaperOverride(view.work.slug, true)}
-                className="min-h-[36px] cursor-pointer border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline-offset-[0.2em] hover:underline"
+                className="min-h-[36px] cursor-pointer border-0 bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline-offset-[0.2em] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
               >
                 [ {p2Work.standardPaperScopeSingle} ]
               </button>
@@ -560,7 +602,7 @@ export function WorkReadingClient({
                 <button
                   type="button"
                   onClick={() => setWorkStandardPaperOverride(view.work.slug, false)}
-                  className="min-h-[36px] cursor-pointer border-0 bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:underline"
+                  className="min-h-[36px] cursor-pointer border-0 bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
                   [ {readerBar.originalSkin} ]
                 </button>
@@ -697,7 +739,7 @@ export function WorkReadingClient({
         <div className="flex w-full flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-4">
           <div className="flex flex-wrap items-center gap-4">
             {view.updatedStampLabel ? (
-              <span className="border border-[var(--accent-vermilion)] px-2 py-0.5 font-[family-name:var(--font-mono)] text-[11.5px] tracking-[0.06em] text-[var(--accent-vermilion-ink)]">
+              <span className="border border-[var(--accent-vermilion)] px-2 py-0.5 font-[family-name:var(--font-mono)] text-[12px] tracking-[0.06em] text-[var(--accent-vermilion-ink)]">
                 {view.updatedStampLabel}
               </span>
             ) : null}
@@ -840,7 +882,7 @@ export function WorkReadingClient({
               count={entry.count}
               active={workNotesOpen && focusedBubbleParagraph === entry.paragraphIndex}
               ariaLabel={formatSiteCopy(p6Work.bubbleCountLabelTemplate, {
-                paragraph: formatSiteCopy(P5_UI_COPY.reading.quoteParagraphLabelTemplate, {
+                paragraph: formatSiteCopy(p5Reading.quoteParagraphLabelTemplate, {
                   paragraph: entry.paragraphIndex + 1,
                 }),
                 count: entry.count,
@@ -860,7 +902,11 @@ export function WorkReadingClient({
           proseRef={proseRef}
           enabled={true}
           suppressed={
-            workNotesOpen || excerptShareSeed !== null || tocOpen || pendingNotesAnchor !== null
+            workNotesOpen ||
+            excerptShareSeed !== null ||
+            tocOpen ||
+            skinSourceOpen ||
+            pendingNotesAnchor !== null
           }
           showBubbleActions={isLoggedIn && workBubblesEnabled}
           savingQuickPrivate={savingQuickPrivate}
@@ -912,12 +958,34 @@ export function WorkReadingClient({
         />
       ) : null}
 
+      {quickPrivateNotice ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed right-4 bottom-[max(1rem,calc(var(--app-bottom-nav-h,0px)+1rem),var(--safe-area-bottom))] left-4 z-40 mx-auto max-w-[30rem] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]"
+        >
+          <div className="flex items-start gap-2">
+            <StatusNotice variant={quickPrivateNotice.variant} className="flex-1">
+              {quickPrivateNotice.text}
+            </StatusNotice>
+            <button
+              type="button"
+              aria-label={catalog.chrome.nav.mobileDrawerClose}
+              onClick={() => setQuickPrivateNotice(null)}
+              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            >
+              <Icon name="x" size={14} />
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {isLoggedIn && workBubblesEnabled ? (
         <BubbleNotesDrawer
           open={workNotesOpen}
           onClose={() => setWorkNotesOpen(false)}
-          title={P5_UI_COPY.reading.workBubbleDrawerTitle}
-          chapterNoteLabel={P5_UI_COPY.reading.workChapterNoteLabel}
+          title={p5Reading.workBubbleDrawerTitle}
+          chapterNoteLabel={p5Reading.workChapterNoteLabel}
           apiSlug={view.work.slug}
           targetType={workBubbleTargetType}
           targetRef={workBubbleTargetRef}
@@ -963,7 +1031,7 @@ export function WorkReadingClient({
       <PaperDialog
         open={pendingNotesAnchor !== null}
         onClose={() => setPendingNotesAnchor(null)}
-        title={P6_UI_COPY.salon.quoteToNotesDialogTitle}
+        title={p6Salon.quoteToNotesDialogTitle}
       >
         {pendingNotesAnchor ? (
           <div data-zone="salon" className="flex flex-col gap-4">
@@ -976,18 +1044,16 @@ export function WorkReadingClient({
 
             {noteQuoteSuccess ? (
               <div className="flex flex-col gap-3">
-                <StatusNotice variant="success">
-                  {P6_UI_COPY.salon.quoteToNotesSuccess}
-                </StatusNotice>
+                <StatusNotice variant="success">{p6Salon.quoteToNotesSuccess}</StatusNotice>
                 <div className="flex items-center justify-end gap-3">
                   <PaperButton variant="secondary" onClick={() => setPendingNotesAnchor(null)}>
-                    {P6_UI_COPY.salon.cancelAction}
+                    {p6Salon.cancelAction}
                   </PaperButton>
                   <Link
                     href="/salon/notes"
                     className="inline-flex min-h-[38px] items-center border border-[var(--zone-salon-accent)] px-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-salon-ink)] no-underline hover:bg-[var(--bg-whisper)] [@media(pointer:coarse)]:min-h-[44px]"
                   >
-                    {P6_UI_COPY.salon.quoteToNotesOpenLink}
+                    {p6Salon.quoteToNotesOpenLink}
                   </Link>
                 </div>
               </div>
@@ -995,29 +1061,29 @@ export function WorkReadingClient({
               <>
                 <label className="flex flex-col gap-1.5">
                   <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                    {P6_UI_COPY.salon.quoteToNotesCommentLabel}
+                    {p6Salon.quoteToNotesCommentLabel}
                   </span>
                   <textarea
                     value={notesComment}
                     onChange={(e) => setNotesComment(e.target.value)}
                     rows={3}
                     maxLength={4000}
-                    placeholder={P6_UI_COPY.salon.quoteToNotesCommentPlaceholder}
-                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.8] text-[var(--ink-primary)] focus:border-[var(--zone-salon-accent)] focus:outline-none"
+                    placeholder={p6Salon.quoteToNotesCommentPlaceholder}
+                    className="w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.8] text-[var(--ink-primary)] focus:border-[var(--zone-salon-accent)] focus:outline-none max-sm:text-[16px]"
                   />
                 </label>
 
                 {effectiveViewerState && effectiveViewerState.ownAuthors.length > 0 ? (
                   <label className="flex flex-col gap-1">
                     <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                      {P6_UI_COPY.salon.authorIdentityLabel}
+                      {p6Salon.authorIdentityLabel}
                     </span>
                     <select
                       value={notesAuthorSlug}
                       onChange={(e) => setNotesAuthorSlug(e.target.value)}
-                      className="h-[36px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] [@media(pointer:coarse)]:h-[44px]"
+                      className="h-[36px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:h-[44px]"
                     >
-                      <option value="">{P6_UI_COPY.salon.authorIdentityAccount}</option>
+                      <option value="">{p6Salon.authorIdentityAccount}</option>
                       {effectiveViewerState.ownAuthors.map((au) => (
                         <option key={au.slug} value={au.slug}>
                           {au.displayName}
@@ -1033,7 +1099,7 @@ export function WorkReadingClient({
 
                 <div className="flex items-center justify-end gap-2.5">
                   <PaperButton variant="secondary" onClick={() => setPendingNotesAnchor(null)}>
-                    {P6_UI_COPY.salon.cancelAction}
+                    {p6Salon.cancelAction}
                   </PaperButton>
                   <button
                     type="button"
@@ -1042,8 +1108,8 @@ export function WorkReadingClient({
                     className="inline-flex min-h-[38px] cursor-pointer items-center border border-[var(--zone-salon-accent)] bg-transparent px-4 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.08em] text-[var(--zone-salon-ink)] hover:bg-[var(--bg-whisper)] disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px]"
                   >
                     {submittingNoteQuote
-                      ? P6_UI_COPY.salon.submittingAction
-                      : P6_UI_COPY.salon.quoteToNotesSubmitAction}
+                      ? p6Salon.submittingAction
+                      : p6Salon.quoteToNotesSubmitAction}
                   </button>
                 </div>
               </>
@@ -1058,6 +1124,7 @@ export function WorkReadingClient({
         onClose={() => setTocOpen(false)}
         title={p2Work.tocDrawerTitle}
         side="left"
+        widthClass="w-[min(82dvw,320px)] sm:w-[clamp(264px,38dvw,320px)] lg:w-[320px]"
       >
         <ol className="m-0 list-none space-y-1 p-0">
           {view.toc.map((item, idx) => {
@@ -1085,7 +1152,7 @@ export function WorkReadingClient({
                     {item.title}
                   </span>
                   {item.wordCount !== null ? (
-                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {item.wordCount.toLocaleString("en-US")}
                     </span>
                   ) : null}
@@ -1103,6 +1170,7 @@ export function WorkReadingClient({
           onClose={() => setSkinSourceOpen(false)}
           title={workCopy.viewSkinSourceTitle}
           side="right"
+          widthClass="w-[min(82dvw,320px)] sm:w-[clamp(264px,38dvw,320px)] lg:w-[320px]"
         >
           <div className="flex flex-col gap-4">
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">

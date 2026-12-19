@@ -1,9 +1,7 @@
 "use client";
 
-import { FORM_COPY } from "@/config/form-copy";
-
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -20,7 +18,7 @@ import {
   RouteHeadingFocus,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 import type { ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
@@ -174,7 +172,8 @@ export function ReadingEssayEditorClient({
 
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
+  const formCopy = useExtraCopy("forms");
   const draftStorageKey = `ps:reading:essay-draft:${bookSlug}`;
 
   const [title, setTitle] = useState<string>(existingEssay?.title ?? "");
@@ -193,7 +192,7 @@ export function ReadingEssayEditorClient({
   const [bodySource, setBodySource] = useState<string>(() => extractInitialSource(existingEssay));
   const bodyErrorId = useId();
   const [bodyTouched, setBodyTouched] = useState(false);
-  const bodyError = bodyTouched && !bodySource.trim() ? FORM_COPY.essayBody : null;
+  const bodyError = bodyTouched && !bodySource.trim() ? formCopy.essayBody : null;
   const [previewMode, setPreviewMode] = useState<boolean>(false);
   const [highlightFilter, setHighlightFilter] = useState<string>("");
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState<boolean>(false);
@@ -445,7 +444,7 @@ export function ReadingEssayEditorClient({
               ) : null}
 
               <div className="mt-3 flex items-center justify-between gap-2">
-                <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                   {item.createdDateLabel}
                 </span>
                 <button
@@ -564,9 +563,9 @@ export function ReadingEssayEditorClient({
                 </HairlineSelect>
                 {ownAuthors.length === 0 ? (
                   <p className="mt-2 text-sm text-[var(--ink-secondary)]">
-                    {FORM_COPY.essayPen}{" "}
+                    {formCopy.essayPen}{" "}
                     <Link className="underline" href="/desk/pen-names">
-                      {FORM_COPY.addPen}
+                      {formCopy.addPen}
                     </Link>
                   </p>
                 ) : null}

@@ -130,7 +130,7 @@ async function resolveStaffActor(client: LibsqlClient): Promise<ActorContext> {
   }
   const actor = await getSessionActor(client, token);
   if (actor === null || !(await hasGrant(client, actor.id, "content"))) {
-    return fail("forbidden", "需要管理员或策展人权限");
+    return fail("forbidden", "需要管理员或内容管理权限");
   }
   return { ok: true, actor };
 }

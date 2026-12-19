@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 /**
  * Refactoring UI Constraint Brief (`03 §3.2`, `D74`, `D75`):
  * - Primary content: Author Songti masthead + active stateless tab panel (works chronicle / reviews / 28px soft dot-grid reading wall / max-w-[560px] stationery askbox).
@@ -12,12 +12,11 @@ import { useSiteCopy } from "@/lib/ui/site-copy-context";
 import { useEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { Avatar } from "@/components/primitives/Avatar";
-import { PROFILE_COPY as labels } from "@/config/profile-copy";
 import type { AccountHome } from "@/server/auth/author-profile";
 import type { AuthorOwnershipDto } from "@powlshaw/contracts";
 import { WashiAskbox } from "@/components/askbox/WashiAskbox";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
-import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import {
   EmptyState,
   HairlineInput,
@@ -95,9 +94,11 @@ export interface AuthorProfileClientProps {
 
 export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientProps>) {
   const catalog = useSiteCopy();
+  const labels = useExtraCopy("profile");
+  const p2All = useExtraCopy("p2");
 
   const copy = catalog.pages.authorProfile;
-  const p2Copy = P2_UI_COPY.authorProfile;
+  const p2Copy = p2All.authorProfile;
   const emptyCopy = catalog.empty;
   const basket = useBinderyBasket();
 
@@ -222,7 +223,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
       setEditingMemo(false);
       setMemoNotice({ variant: "success", text: p2Copy.memoSavedNotice });
     } catch {
-      setMemoNotice({ variant: "error", text: P2_UI_COPY.auth.errorNetwork });
+      setMemoNotice({ variant: "error", text: p2All.auth.errorNetwork });
     } finally {
       setSavingMemo(false);
     }
@@ -558,7 +559,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     >
                       {statusLabel(selectedMark.readStatus)}
                     </span>
-                    <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                    <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                       {selectedMark.updatedDateLabel}
                     </span>
                   </div>
@@ -590,7 +591,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                     <button
                       type="button"
                       onClick={startEditingMemo}
-                      className="inline-flex min-h-[38px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+                      className="inline-flex min-h-[38px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                     >
                       [ {p2Copy.memoEditAction} ]
                     </button>
@@ -646,9 +647,11 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
               <thead>
                 <tr className="border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                   <th className="py-2 pr-4">{p2Copy.readingWallTableTitle}</th>
-                  <th className="py-2 pr-4">{p2Copy.readingWallTableStatus}</th>
+                  <th className="py-2 pr-4 whitespace-nowrap">{p2Copy.readingWallTableStatus}</th>
                   <th className="py-2 pr-4">{p2Copy.readingWallTableMemo}</th>
-                  <th className="py-2 text-right">{p2Copy.readingWallTableDate}</th>
+                  <th className="py-2 text-right whitespace-nowrap">
+                    {p2Copy.readingWallTableDate}
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[var(--border-hair)]">
@@ -666,7 +669,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                         {mark.title}
                       </Link>
                     </td>
-                    <td className="py-2.5 pr-4 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    <td className="py-2.5 pr-4 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)]">
                       {statusLabel(mark.readStatus)}
                     </td>
                     <td className="py-2.5 pr-4 font-[family-name:var(--font-body-serif)] text-[0.88rem] text-[var(--ink-secondary)]">
@@ -677,7 +680,7 @@ export function AuthorProfileClient({ profile }: Readonly<AuthorProfileClientPro
                       ) : null}
                       {mark.shortMemo}
                     </td>
-                    <td className="py-2.5 text-right font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                    <td className="py-2.5 text-right font-[family-name:var(--font-mono)] text-[12px] whitespace-nowrap text-[var(--ink-muted)] tabular-nums">
                       {mark.updatedDateLabel}
                     </td>
                   </tr>

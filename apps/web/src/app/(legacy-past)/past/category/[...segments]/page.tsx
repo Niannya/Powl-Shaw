@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { RetroPostList } from "@/components/time-machine/RetroPostList";
 import { RetroShell } from "@/components/time-machine/RetroShell";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { tryDecodeURIComponent } from "@/server/http/percent-decode";
 import { getPastCategoryArchive } from "@/server/queries/time-machine";
 
@@ -30,24 +30,31 @@ function readPage(value: string | string[] | undefined): number {
 }
 
 export async function generateMetadata({ params }: PastCategoryPageProps): Promise<Metadata> {
-  const { segments } = await params;
+  const [{ segments }, tmCopy] = await Promise.all([
+    params,
+    getResolvedExtraCopyCached("timeMachine"),
+  ]);
   const decoded = decodeSegments(segments);
   if (!decoded)
     return {
-      title: TIME_MACHINE_COPY.states.notFoundTitle,
+      title: tmCopy.states.notFoundTitle,
       robots: { index: false, follow: false },
     };
   const { view } = await getPastCategoryArchive(decoded, 1);
   return {
     title: view
-      ? `${TIME_MACHINE_COPY.feed.categoryHeadingPrefix}${view.category.name}`
-      : TIME_MACHINE_COPY.states.notFoundTitle,
+      ? `${tmCopy.feed.categoryHeadingPrefix}${view.category.name}`
+      : tmCopy.states.notFoundTitle,
     robots: { index: false, follow: false },
   };
 }
 
 export default async function PastCategoryPage({ params, searchParams }: PastCategoryPageProps) {
-  const [{ segments }, sp] = await Promise.all([params, searchParams]);
+  const [{ segments }, sp, tmCopy] = await Promise.all([
+    params,
+    searchParams,
+    getResolvedExtraCopyCached("timeMachine"),
+  ]);
   const decoded = decodeSegments(segments);
   if (!decoded) notFound();
 
@@ -55,7 +62,7 @@ export default async function PastCategoryPage({ params, searchParams }: PastCat
   const { sidebar, view } = await getPastCategoryArchive(decoded, page);
   if (!view) notFound();
 
-  const feedCopy = TIME_MACHINE_COPY.feed;
+  const feedCopy = tmCopy.feed;
 
   return (
     <RetroShell sidebar={sidebar} activeCategorySlug={view.category.slug}>

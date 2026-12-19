@@ -5,13 +5,14 @@ import Link from "next/link";
 import type { BoxPage, BoxPerson } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { ArictiaButton } from "@/components/primitives";
-import { askboxCopy as copy } from "@/config/askbox-copy";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { CopyLink, Paging, receiving, WorkTitle } from "./box-common";
 import { boxHref, loginHref, type BoxRoute } from "./box-route";
 import { AskboxWrite } from "./AskboxWrite";
 import styles from "./askbox.module.css";
 
 function Person({ person }: { person: BoxPerson }) {
+  const copy = useExtraCopy("askbox");
   return (
     <div className="flex min-w-0 flex-col items-start gap-1">
       <PublicSignature
@@ -22,7 +23,7 @@ function Person({ person }: { person: BoxPerson }) {
         nameClassName="min-w-0 font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.6]"
       />
       <p className={styles.note}>
-        {[person.bylines.join("、"), receiving(person)].filter(Boolean).join(" · ")}
+        {[person.bylines.join("、"), receiving(person, copy)].filter(Boolean).join(" · ")}
       </p>
       {person.intro ? (
         <p className="m-0 text-[0.9rem] text-[var(--ink-secondary)]">{person.intro}</p>
@@ -32,6 +33,7 @@ function Person({ person }: { person: BoxPerson }) {
 }
 
 function FindForm({ route }: { route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const people = route.mode === "person";
   const label = people ? copy.personQuery : copy.workQuery;
   return (
@@ -73,7 +75,7 @@ function FindForm({ route }: { route: BoxRoute }) {
         maxLength={1024}
         required={people}
         pattern={people ? ".*\\S.*" : undefined}
-        className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] ${route.event ? "sm:col-span-2" : ""}`}
+        className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] max-sm:text-[16px] ${route.event ? "sm:col-span-2" : ""}`}
       />
       <ArictiaButton type="submit" tone="zone">
         {copy.find}
@@ -83,6 +85,7 @@ function FindForm({ route }: { route: BoxRoute }) {
 }
 
 function Results({ search, route }: { search: NonNullable<BoxPage["search"]>; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const select = (target: BoxRoute) => boxHref({ ...route, ...target, page: undefined });
   return (
     <section id="box-results" aria-label={copy.results}>
@@ -128,6 +131,7 @@ function Results({ search, route }: { search: NonNullable<BoxPage["search"]>; ro
 }
 
 export function AskboxFind({ page, route }: { page: BoxPage; route: BoxRoute }) {
+  const copy = useExtraCopy("askbox");
   const { work, person, event, search, viewer } = page;
   const selected = work || person || (event && route.talk);
   const blocked = work?.unavailable || (person && !person.enabled ? "disabled" : null);

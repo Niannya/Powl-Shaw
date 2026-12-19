@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type { PastCategoryRef, PastPaginatedFeed } from "@/server/queries/time-machine";
 
 export interface RetroPostListProps {
@@ -56,7 +56,7 @@ function buildPageNumbers(current: number, total: number): Array<number | "ellip
   return out;
 }
 
-export function RetroPostList({
+export async function RetroPostList({
   heading,
   description = null,
   breadcrumbs = [],
@@ -66,7 +66,8 @@ export function RetroPostList({
   emptyMessage,
   showBackToHome = false,
 }: Readonly<RetroPostListProps>) {
-  const copy = TIME_MACHINE_COPY.feed;
+  const tmCopy = await getResolvedExtraCopyCached("timeMachine");
+  const copy = tmCopy.feed;
   const pageNumbers = buildPageNumbers(feed.page, feed.totalPages);
 
   return (
@@ -75,8 +76,8 @@ export function RetroPostList({
 
       <header className="wp-archive-banner">
         {breadcrumbs.length > 0 ? (
-          <nav aria-label={TIME_MACHINE_COPY.post.postedIn} className="wp-breadcrumb">
-            <Link href="/past">{TIME_MACHINE_COPY.post.breadcrumbHome}</Link>
+          <nav aria-label={tmCopy.post.postedIn} className="wp-breadcrumb">
+            <Link href="/past">{tmCopy.post.breadcrumbHome}</Link>
             {breadcrumbs.map((crumb) => (
               <span key={crumb.slug} className="inline-flex items-center gap-1.5">
                 <span aria-hidden="true">»</span>

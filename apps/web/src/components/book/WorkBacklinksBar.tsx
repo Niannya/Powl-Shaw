@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { boxHref } from "@/components/askbox/box-route";
@@ -9,7 +9,7 @@ import type {
   WorkBacklinksDto,
   WorkReadingViewDto,
 } from "@powlshaw/contracts";
-import { P2_UI_COPY, formatSiteCopy } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 import {
   HairlineInput,
   HairlineSelect,
@@ -49,7 +49,8 @@ export function WorkBacklinksBar({
   const catalog = useSiteCopy();
 
   const workCopy = catalog.pages.work;
-  const p2Work = P2_UI_COPY.work;
+  const p2Copy = useExtraCopy("p2");
+  const p2Work = p2Copy.work;
   const basket = useBinderyBasket();
 
   const [salonExpanded, setSalonExpanded] = useState(false);
@@ -161,7 +162,7 @@ export function WorkBacklinksBar({
       }
       setNotice({ variant: "success", text: p2Work.markSavedNotice });
     } catch {
-      setNotice({ variant: "error", text: P2_UI_COPY.auth.errorNetwork });
+      setNotice({ variant: "error", text: p2Copy.auth.errorNetwork });
     } finally {
       setSavingMark(false);
     }
@@ -263,7 +264,7 @@ export function WorkBacklinksBar({
                     className="block px-3.5 py-2.5 text-[var(--ink-secondary)] no-underline transition-colors duration-[120ms] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
                   >
                     <div className="mb-1 flex flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] uppercase text-[var(--ink-muted)]">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] uppercase text-[var(--ink-muted)]">
                         {echo.channel}
                       </span>
                       {echo.title ? (
@@ -272,7 +273,7 @@ export function WorkBacklinksBar({
                         </span>
                       ) : null}
                       <span className="text-[var(--ink-muted)]">· {echo.displayName}</span>
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)] tabular-nums">
+                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
                         {echo.dateLabel}
                       </span>
                     </div>
@@ -379,7 +380,7 @@ export function WorkBacklinksBar({
               {inBasket ? catalog.pages.search.removeFromBasket : workCopy.addToBasketAction}
             </span>
             {basket.count > 0 ? (
-              <span className="font-[family-name:var(--font-mono)] text-[11px] tabular-nums">
+              <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
                 ({basket.count})
               </span>
             ) : null}

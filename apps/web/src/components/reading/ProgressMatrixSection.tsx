@@ -1,10 +1,10 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import { useMemo, useState } from "react";
 import type { ReadingProgressMatrixPrivateDto } from "@powlshaw/contracts";
 import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
 
 export interface ProgressMatrixSectionProps {
   readonly bookSlug: string;
@@ -40,7 +40,7 @@ export function ProgressMatrixSection({
   const catalog = useSiteCopy();
 
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = useExtraCopy("p5").reading;
 
   const [expanded, setExpanded] = useState<boolean>(false);
   const [pendingConfirmChapter, setPendingConfirmChapter] = useState<number | null>(null);

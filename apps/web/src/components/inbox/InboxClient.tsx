@@ -1,6 +1,6 @@
 "use client";
 
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
@@ -25,7 +25,6 @@ import {
   Stamp,
   StatusNotice,
 } from "@/components/primitives";
-import { P2_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 export interface InboxAuthorMeta {
@@ -73,6 +72,8 @@ function formatInboxTimestamp(iso: string): string {
 
 export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<InboxClientProps>) {
   const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
+  const p5Copy = useExtraCopy("p5");
 
   const [filter, setFilter] = useState<"all" | "unread">(initialInbox.filter);
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string | null>(
@@ -148,7 +149,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
         return;
       }
       if (!controller.signal.aborted) {
-        setListError(P2_UI_COPY.auth.errorNetwork);
+        setListError(p2Copy.auth.errorNetwork);
       }
     } finally {
       if (filterAbortRef.current === controller) {
@@ -200,7 +201,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       window.dispatchEvent(new Event("ps-inbox-change"));
     } catch {
       if (!options?.keepalive) {
-        setListError(P2_UI_COPY.auth.errorNetwork);
+        setListError(p2Copy.auth.errorNetwork);
       }
     } finally {
       setMarkingIds((prev) => {
@@ -237,7 +238,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       );
       window.dispatchEvent(new Event("ps-inbox-change"));
     } catch {
-      setListError(P2_UI_COPY.auth.errorNetwork);
+      setListError(p2Copy.auth.errorNetwork);
     } finally {
       setMarkingAll(false);
     }
@@ -287,7 +288,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
         url: `${window.location.origin}/api/inbox/rss/${payload.token}`,
       });
     } catch {
-      setRssError(P2_UI_COPY.auth.errorNetwork);
+      setRssError(p2Copy.auth.errorNetwork);
     } finally {
       setRssBusyKey(null);
     }
@@ -361,7 +362,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
 
             {authorsMeta.length > 0 ? (
               <HairlineSelect
-                label={P5_UI_COPY.inbox.filterAuthorLabel}
+                label={p5Copy.inbox.filterAuthorLabel}
                 value={selectedAuthorSlug ?? ""}
                 onChange={(e) => {
                   const value = e.currentTarget.value.trim();
@@ -370,7 +371,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                 containerClassName="w-full sm:w-[17rem]"
                 className="min-h-[44px]"
               >
-                <option value="">{P5_UI_COPY.inbox.filterAuthorAll}</option>
+                <option value="">{p5Copy.inbox.filterAuthorAll}</option>
                 {authorsMeta.map((author) => (
                   <option key={author.slug} value={author.slug}>
                     {author.displayName}
@@ -396,7 +397,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
         ) : (
           <ul className="m-0 mt-4 list-none space-y-3 p-0">
             {items.map((item) => {
-              const typeLabel = P5_UI_COPY.inbox.typeLabels[item.type];
+              const typeLabel = p5Copy.inbox.typeLabels[item.type];
               const isMarking = markingIds.has(item.notificationRef);
               const safeHref = sanitizeInternalHref(item.targetUrl);
 
@@ -415,10 +416,10 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                         </span>
 
                         {!item.isRead ? (
-                          <Stamp variant="vermilion-ink">{P5_UI_COPY.inbox.unreadBadgeText}</Stamp>
+                          <Stamp variant="vermilion-ink">{p5Copy.inbox.unreadBadgeText}</Stamp>
                         ) : (
                           <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {P5_UI_COPY.inbox.readBadgeText}
+                            {p5Copy.inbox.readBadgeText}
                           </span>
                         )}
 
@@ -455,7 +456,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                           busy={isMarking}
                           onClick={() => void handleMarkSingleRead(item.notificationRef)}
                         >
-                          {P5_UI_COPY.inbox.markReadAction}
+                          {p5Copy.inbox.markReadAction}
                         </PaperButton>
                       ) : null}
 
@@ -468,7 +469,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                         }}
                         className="inline-flex min-h-[44px] items-center gap-1 px-2 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-primary)] no-underline underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline"
                       >
-                        <span>{P5_UI_COPY.inbox.openTargetAction}</span>
+                        <span>{p5Copy.inbox.openTargetAction}</span>
                       </Link>
                     </div>
                   </div>
@@ -482,14 +483,14 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
       <PaperDrawer
         open={rssDrawerOpen}
         onClose={() => setRssDrawerOpen(false)}
-        title={P5_UI_COPY.inbox.rssDrawerTitle}
+        title={p5Copy.inbox.rssDrawerTitle}
         side="right"
         widthClass="w-[min(28rem,92dvw)]"
       >
         <div className="flex flex-col gap-5">
           {rssError ? <StatusNotice variant="error">{rssError}</StatusNotice> : null}
           {rssCopied ? (
-            <StatusNotice variant="success">{P5_UI_COPY.inbox.rssCopiedNotice}</StatusNotice>
+            <StatusNotice variant="success">{p5Copy.inbox.rssCopiedNotice}</StatusNotice>
           ) : null}
 
           {revealedSecret ? (
@@ -509,7 +510,7 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                   onClick={() => void handleCopyRssUrl(revealedSecret.url)}
                 >
                   <Icon name="copy" size={14} />
-                  <span>{P5_UI_COPY.inbox.rssCopyUrlAction}</span>
+                  <span>{p5Copy.inbox.rssCopyUrlAction}</span>
                 </PaperButton>
               </div>
             </div>
@@ -530,16 +531,16 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                 <Icon name="key-round" size={14} />
                 <span>
                   {hasAccountRssToken
-                    ? P5_UI_COPY.inbox.rssStatusConfigured
-                    : P5_UI_COPY.inbox.rssStatusUnset}
+                    ? p5Copy.inbox.rssStatusConfigured
+                    : p5Copy.inbox.rssStatusUnset}
                 </span>
               </span>
 
               {hasAccountRssToken ? (
                 <DangerConfirmAction
                   label={catalog.pages.inbox.rssResetDanger}
-                  confirmTitle={P5_UI_COPY.inbox.rssResetConfirmTitle}
-                  confirmDescription={P5_UI_COPY.inbox.rssResetConfirmDesc}
+                  confirmTitle={p5Copy.inbox.rssResetConfirmTitle}
+                  confirmDescription={p5Copy.inbox.rssResetConfirmDesc}
                   confirmActionLabel={catalog.pages.inbox.rssResetDanger}
                   disabled={rssBusyKey !== null}
                   onConfirm={() => handleRotateRssToken(null, "账号级通知订阅")}
@@ -585,8 +586,8 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
 
                       <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                         {author.hasRssToken
-                          ? P5_UI_COPY.inbox.rssStatusConfigured
-                          : P5_UI_COPY.inbox.rssStatusUnset}
+                          ? p5Copy.inbox.rssStatusConfigured
+                          : p5Copy.inbox.rssStatusUnset}
                       </span>
                     </div>
 
@@ -594,8 +595,8 @@ export function InboxClient({ initialInbox, initialAuthors, actor }: Readonly<In
                       {author.hasRssToken ? (
                         <DangerConfirmAction
                           label={catalog.pages.inbox.rssResetDanger}
-                          confirmTitle={P5_UI_COPY.inbox.rssResetConfirmTitle}
-                          confirmDescription={P5_UI_COPY.inbox.rssResetConfirmDesc}
+                          confirmTitle={p5Copy.inbox.rssResetConfirmTitle}
+                          confirmDescription={p5Copy.inbox.rssResetConfirmDesc}
                           confirmActionLabel={catalog.pages.inbox.rssResetDanger}
                           disabled={rssBusyKey !== null}
                           onConfirm={() => handleRotateRssToken(author.slug, author.displayName)}

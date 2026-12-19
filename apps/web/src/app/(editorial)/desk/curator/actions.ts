@@ -87,10 +87,10 @@ function validateWorkbookCommitRow(
     typeof raw.judgeDisplayName === "string" ? raw.judgeDisplayName.trim() : "";
   const newBodyMarkdown = typeof raw.newBodyMarkdown === "string" ? raw.newBodyMarkdown.trim() : "";
   if (reviewRef.length === 0 || reviewRef.length > 128) {
-    return { ok: false, message: "无效的评议编号（reviewRef）。" };
+    return { ok: false, message: "无效的评议编号。" };
   }
   if (trackSlug.length === 0 || trackSlug.length > 128) {
-    return { ok: false, message: "缺少有效赛道标识（trackSlug）。" };
+    return { ok: false, message: "缺少有效赛道标识。" };
   }
   if (judgeDisplayName.length === 0 || judgeDisplayName.length > REVIEW_DISPLAY_NAME_MAX_LENGTH) {
     return { ok: false, message: `评议署名须为 1–${REVIEW_DISPLAY_NAME_MAX_LENGTH} 字。` };
@@ -104,7 +104,7 @@ function validateWorkbookCommitRow(
     raw.passVote !== "fail" &&
     raw.passVote !== "abstain"
   ) {
-    return { ok: false, message: "无效的通过票枚举值。" };
+    return { ok: false, message: "无效的评审投票选项。" };
   }
   if (!Number.isInteger(raw.version) || raw.version < 1) {
     return { ok: false, message: "无效的评议版本号。" };

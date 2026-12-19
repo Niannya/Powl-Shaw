@@ -1,5 +1,4 @@
 "use client";
-import { REVIEW_RENEWAL_COPY as renewal } from "@/config/site-copy";
 
 /**
  * Refactoring UI Workflow B Constraint Brief (`06 §3.1`, `D71`, `D72`, `D75`):
@@ -26,7 +25,9 @@ import {
   PaperButton,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P4_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
+import { isCapacitorNative } from "@/lib/ui/native-bridge";
+import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { formatRetryAfterMessage } from "@/lib/ui/rate-limit-notice";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 import {
@@ -95,6 +96,8 @@ function getOfflineSnapshot(): boolean {
   return !window.navigator.onLine;
 }
 
+const subscribeNoop = () => () => {};
+
 export function ReviewComposerPanel({
   eventSlug,
   trackSlug,
@@ -111,7 +114,9 @@ export function ReviewComposerPanel({
   siteCopy = SITE_COPY,
 }: Readonly<ReviewComposerPanelProps>) {
   const revCopy = siteCopy.pages.reviews;
-  const p4 = P4_UI_COPY.reviews;
+  const p4 = useExtraCopy("p4").reviews;
+  const renewal = useExtraCopy("reviewsRenewal");
+  const isNative = useSyncExternalStore(subscribeNoop, isCapacitorNative, () => false);
   const aliasPool = p4.freeAliasInspirationPool;
 
   const defaultWorkSlug = isTeaRoomTrack
@@ -632,8 +637,8 @@ export function ReviewComposerPanel({
               </h3>
               <Link
                 href={`/works/${encodeURIComponent(selectedWorkSlug)}`}
-                target="_blank"
-                rel="noopener noreferrer"
+                target={isNative ? undefined : "_blank"}
+                rel={isNative ? undefined : "noopener noreferrer"}
                 className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:underline lg:min-h-[36px]"
               >
                 {p4.openFullWorkLink}

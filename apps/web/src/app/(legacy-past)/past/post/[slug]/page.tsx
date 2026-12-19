@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { RetroPostArticle } from "@/components/time-machine/RetroPostArticle";
 import { RetroShell } from "@/components/time-machine/RetroShell";
-import { TIME_MACHINE_COPY } from "@/config/time-machine-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { tryDecodeURIComponent } from "@/server/http/percent-decode";
 import { getPastPostDetail } from "@/server/queries/time-machine";
 
@@ -20,17 +20,17 @@ function readChapter(value: string | string[] | undefined): string | undefined {
 }
 
 export async function generateMetadata({ params }: PastPostPageProps): Promise<Metadata> {
-  const { slug } = await params;
+  const [{ slug }, tmCopy] = await Promise.all([params, getResolvedExtraCopyCached("timeMachine")]);
   const decoded = tryDecodeURIComponent(slug);
   if (!decoded) {
     return {
-      title: TIME_MACHINE_COPY.states.notFoundTitle,
+      title: tmCopy.states.notFoundTitle,
       robots: { index: false, follow: false },
     };
   }
   const { post } = await getPastPostDetail(decoded);
   return {
-    title: post ? post.title : TIME_MACHINE_COPY.states.notFoundTitle,
+    title: post ? post.title : tmCopy.states.notFoundTitle,
     robots: { index: false, follow: false },
   };
 }

@@ -5,8 +5,8 @@ import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { ArictiaButton, EmptyState, Icon, RouteHeadingFocus, Stamp } from "@/components/primitives";
-import { formatSiteCopy, P5_UI_COPY } from "@/config/site-copy";
-import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
+import { formatSiteCopy } from "@/config/site-copy";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
 import { getDatabase } from "@/server/db";
 import { loadReadingEssayDetail } from "@/server/reading/essays";
@@ -34,8 +34,9 @@ export default async function ReadingEssayDetailPage(props: {
 }) {
   await connection();
   const { slug, essayId } = await props.params;
-  const [catalog, actor, handle] = await Promise.all([
+  const [catalog, p5Copy, actor, handle] = await Promise.all([
     getResolvedSiteCopyCached(),
+    getResolvedExtraCopyCached("p5"),
     getOptionalServerActor(),
     getDatabase(),
   ]);
@@ -46,7 +47,7 @@ export default async function ReadingEssayDetailPage(props: {
   }
 
   const readingCopy = catalog.pages.reading;
-  const p5 = P5_UI_COPY.reading;
+  const p5 = p5Copy.reading;
 
   if (detail.kind === "login_required") {
     return (

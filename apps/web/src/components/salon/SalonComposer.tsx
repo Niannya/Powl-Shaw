@@ -1,5 +1,5 @@
 "use client";
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 
 import {
   useCallback,
@@ -83,8 +83,11 @@ async function fetchWorkMentionHits(
   return (data.groups?.works ?? []).slice(0, MAX_MENTION_HITS);
 }
 
-export function mapSalonError(code: string, retryAfterSeconds?: number | null): string {
-  const p6 = P6_UI_COPY.salon;
+export function mapSalonError(
+  code: string,
+  retryAfterSeconds?: number | null,
+  p6: (typeof P6_UI_COPY)["salon"] = P6_UI_COPY.salon,
+): string {
   if (code === "unauthorized") return p6.errorUnauthorized;
   if (code === "edit_window_expired") return p6.errorEditExpired;
   if (code === "rate_limited") {
@@ -133,9 +136,8 @@ export function SalonComposer({
 }: Readonly<SalonComposerProps>) {
   const router = useRouter();
   const salon = useSiteCopy().pages.salon;
-  const publishLabel =
-    channel === "notes" ? salon.publishNoteAction : P6_UI_COPY.salon.submitThreadAction;
-  const p6 = P6_UI_COPY.salon;
+  const p6 = useExtraCopy("p6").salon;
+  const publishLabel = channel === "notes" ? salon.publishNoteAction : p6.submitThreadAction;
 
   const inlineListboxId = useId();
   const toolbarListboxId = useId();
@@ -208,7 +210,7 @@ export function SalonComposer({
       .then((res) => {
         if (cancelled) return;
         if (!res.ok) {
-          setError(mapSalonError(res.code, res.retryAfterSeconds));
+          setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
           setDraftState({ postId: editPostId, remainingMinutes: null, expired: true });
           return;
         }
@@ -238,7 +240,7 @@ export function SalonComposer({
     return () => {
       cancelled = true;
     };
-  }, [editPostId, needsDraftLoad, p6.errorGeneric, p6.errorOffline]);
+  }, [editPostId, needsDraftLoad, p6]);
 
   // Debounced `@work` search inside textarea
   useEffect(() => {
@@ -512,7 +514,7 @@ export function SalonComposer({
           if (res.code === "rate_limited") {
             startCooldown(res.retryAfterSeconds ?? 30);
           }
-          setError(mapSalonError(res.code, res.retryAfterSeconds));
+          setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
           if (res.code === "edit_window_expired") {
             setSubmitExpired(true);
           }
@@ -534,7 +536,7 @@ export function SalonComposer({
           if (res.code === "rate_limited") {
             startCooldown(res.retryAfterSeconds ?? 30);
           }
-          setError(mapSalonError(res.code, res.retryAfterSeconds));
+          setError(mapSalonError(res.code, res.retryAfterSeconds, p6));
           return;
         }
         setTitle("");
@@ -608,7 +610,7 @@ export function SalonComposer({
             maxLength={120}
             required
             placeholder={p6.threadTitlePlaceholder}
-            className="w-full border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+            className="w-full border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px]"
           />
         </div>
       ) : null}
@@ -683,7 +685,7 @@ export function SalonComposer({
                 aria-label="关联作品"
                 aria-autocomplete="list"
                 aria-controls={toolbarListboxId}
-                className="min-h-[34px] min-w-0 flex-1 border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none [@media(pointer:coarse)]:min-h-[44px]"
+                className="min-h-[34px] min-w-0 flex-1 border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none max-sm:text-[16px] [@media(pointer:coarse)]:min-h-[44px]"
               />
               <button
                 type="button"
@@ -785,7 +787,7 @@ export function SalonComposer({
           required
           aria-controls={inlineOpen ? inlineListboxId : undefined}
           placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
-          className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 ${
+          className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] ${
             channel === "notes"
               ? "font-[family-name:var(--font-marginalia)]"
               : "font-[family-name:var(--font-body-serif)]"
@@ -883,7 +885,7 @@ export function SalonComposer({
               setVisibility(e.target.value as "public" | "members_only");
               setSuccessMessage(null);
             }}
-            className="min-h-[34px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-1.5 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px]"
+            className="min-h-[34px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-1.5 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] [@media(pointer:coarse)]:min-h-[44px]"
           >
             <option value="public">{p6.visibilityPublic}</option>
             <option value="members_only">{p6.visibilityMembersOnly}</option>
@@ -898,7 +900,7 @@ export function SalonComposer({
                 setAuthorSlug(e.target.value);
                 setSuccessMessage(null);
               }}
-              className="min-h-[34px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-1.5 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px]"
+              className="min-h-[34px] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-1.5 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] [@media(pointer:coarse)]:min-h-[44px]"
             >
               <option value="">{p6.authorIdentityAccount}</option>
               {ownAuthors.map((author) => (

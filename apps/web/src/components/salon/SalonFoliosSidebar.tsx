@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 
-import { SALON_FOLIOS_COPY } from "@/config/site-copy";
+import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import { salonFoliosHref } from "@/components/salon/salon-folios-href";
 import type { SalonFolioMotif, SalonFoliosEcho, SalonFoliosQuery } from "@/server/salon/folios";
 
@@ -26,12 +26,17 @@ function SectionHeading({ id, children }: Readonly<{ id: string; children: strin
  * 右侧轻量编目边栏（设计稿 §3.3）：只保留「主题词索引」与「近期展厅回声」两块纯排印面板。
  * 无标签 / 无回声时整块不渲染（`refactoring-ui §8.4`：不显示空筛选装置）。
  */
-export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoliosSidebarProps>) {
+export async function SalonFoliosSidebar({
+  motifs,
+  echoes,
+  query,
+}: Readonly<SalonFoliosSidebarProps>) {
   if (motifs.length === 0 && echoes.length === 0) return null;
+  const foliosCopy = await getResolvedExtraCopyCached("folios");
 
   return (
     <aside
-      aria-label={SALON_FOLIOS_COPY.filterLegend}
+      aria-label={foliosCopy.filterLegend}
       className="flex min-w-0 flex-col gap-6 lg:col-span-3"
     >
       {motifs.length > 0 ? (
@@ -39,9 +44,7 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
           aria-labelledby="folio-motifs-heading"
           className="flex flex-col gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] p-5"
         >
-          <SectionHeading id="folio-motifs-heading">
-            {SALON_FOLIOS_COPY.motifHeading}
-          </SectionHeading>
+          <SectionHeading id="folio-motifs-heading">{foliosCopy.motifHeading}</SectionHeading>
           <ul className="m-0 flex list-none flex-wrap gap-x-3 gap-y-1.5 p-0">
             {motifs.map((motif) => {
               const active = query.motif === motif.tag;
@@ -73,7 +76,7 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
           aria-labelledby="folio-echoes-heading"
           className="flex flex-col gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] p-5"
         >
-          <SectionHeading id="folio-echoes-heading">{SALON_FOLIOS_COPY.echoHeading}</SectionHeading>
+          <SectionHeading id="folio-echoes-heading">{foliosCopy.echoHeading}</SectionHeading>
           <ul className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
             {echoes.map((echo) => (
               <li
@@ -83,7 +86,7 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
                 <div className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                   <PublicSignature
                     avatarSize={32}
-                    name={echo.displayName || SALON_FOLIOS_COPY.readerFallback}
+                    name={echo.displayName || foliosCopy.readerFallback}
                     publicProfile={echo.badge}
                   />
                 </div>
@@ -92,7 +95,7 @@ export function SalonFoliosSidebar({ motifs, echoes, query }: Readonly<SalonFoli
                   className="ps-work-row ps-folio-title group mt-2 flex min-h-[24px] flex-col gap-1.5 no-underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
                   <span className="ps-work-row-title w-fit max-w-full font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                    {SALON_FOLIOS_COPY.echoOnWorkTemplate.replace("{title}", echo.workTitle)}
+                    {foliosCopy.echoOnWorkTemplate.replace("{title}", echo.workTitle)}
                   </span>
                   <span className="line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.82rem] leading-[1.62] text-[var(--ink-secondary)] group-hover:text-[var(--ink-primary)]">
                     {echo.excerpt}

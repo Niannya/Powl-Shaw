@@ -1,8 +1,6 @@
 "use client";
 
-import { FORM_COPY } from "@/config/form-copy";
-
-import { useSiteCopy } from "@/lib/ui/site-copy-context";
+import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
@@ -22,7 +20,10 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { formatSiteCopy, P2_UI_COPY, P3_UI_COPY, P5_UI_COPY } from "@/config/site-copy";
+import { formatSiteCopy } from "@/config/site-copy";
+import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
+type P2Copy = (typeof EXTENDED_COPY_SOURCES)["p2"];
+type P5Copy = (typeof EXTENDED_COPY_SOURCES)["p5"];
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 export interface AdminReadingBookItem {
@@ -177,6 +178,8 @@ interface AdminChapterRow {
 
 function resolveApiErrorMessage(
   catalog: SiteCopyCatalog,
+  p2Copy: P2Copy,
+  p5Copy: P5Copy,
   status: number,
   errorCode?: string,
   detail?: string,
@@ -187,16 +190,16 @@ function resolveApiErrorMessage(
   }
   if (errorCode === "forbidden" || errorCode === "book_taken_down" || status === 403) {
     return errorCode === "book_taken_down"
-      ? P5_UI_COPY.adminReading.takenDownReadonlyNotice
+      ? p5Copy.adminReading.takenDownReadonlyNotice
       : catalog.errors.forbiddenTitle;
   }
   if (errorCode === "not_found" || errorCode === "target_not_found" || status === 404) {
     return catalog.errors.notFoundTitle;
   }
-  if (errorCode === "slug_taken") return P5_UI_COPY.adminReading.slugTaken;
-  if (errorCode === "target_mismatch") return P5_UI_COPY.adminReading.uploadTargetMismatchError;
+  if (errorCode === "slug_taken") return p5Copy.adminReading.slugTaken;
+  if (errorCode === "target_mismatch") return p5Copy.adminReading.uploadTargetMismatchError;
   if (errorCode === "book_already_has_chapters") {
-    return P5_UI_COPY.adminReading.uploadAlreadyHasChaptersError;
+    return p5Copy.adminReading.uploadAlreadyHasChaptersError;
   }
   if (status === 409) {
     return catalog.errors.versionConflict;
@@ -211,8 +214,8 @@ function resolveApiErrorMessage(
     status === 400
   ) {
     return detail
-      ? `${P2_UI_COPY.auth.errorInvalidInput}（${detail}）`
-      : P2_UI_COPY.auth.errorInvalidInput;
+      ? `${p2Copy.auth.errorInvalidInput}（${detail}）`
+      : p2Copy.auth.errorInvalidInput;
   }
   if (status >= 500) {
     return `${catalog.errors.serviceUnavailableTitle}：${catalog.errors.serviceUnavailableDescription}`;
@@ -222,6 +225,7 @@ function resolveApiErrorMessage(
 
 function formatStatusLabel(
   catalog: SiteCopyCatalog,
+  p5Copy: P5Copy,
   status: AdminReadingBookItem["status"],
 ): string {
   switch (status) {
@@ -232,23 +236,27 @@ function formatStatusLabel(
     case "concluded":
       return catalog.pages.reading.statusConcluded;
     case "taken_down":
-      return P5_UI_COPY.adminReading.takedownStatusBadge;
+      return p5Copy.adminReading.takedownStatusBadge;
   }
 }
 
-function formatCopyrightBasisLabel(basis: CopyrightBasis): string {
+function formatCopyrightBasisLabel(basis: CopyrightBasis, p5Copy: P5Copy): string {
   switch (basis) {
     case "public_domain":
-      return P5_UI_COPY.adminReading.copyrightPublicDomain;
+      return p5Copy.adminReading.copyrightPublicDomain;
     case "licensed":
-      return P5_UI_COPY.adminReading.copyrightLicensed;
+      return p5Copy.adminReading.copyrightLicensed;
     case "club_internal_study":
-      return P5_UI_COPY.adminReading.copyrightClubInternal;
+      return p5Copy.adminReading.copyrightClubInternal;
   }
 }
 
 export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadingClientProps>) {
   const catalog = useSiteCopy();
+  const formCopy = useExtraCopy("forms");
+  const p2Copy = useExtraCopy("p2");
+  const p3Copy = useExtraCopy("p3");
+  const p5Copy = useExtraCopy("p5");
 
   const router = useRouter();
   const fileInputId = useId();
@@ -344,7 +352,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
   };
 
   async function changeDeleted(book: AdminReadingBookItem) {
-    if (!book.deletedAt && !window.confirm(P5_UI_COPY.adminReading.deleteHint)) return;
+    if (!book.deletedAt && !window.confirm(p5Copy.adminReading.deleteHint)) return;
     setSavingBook(true);
     try {
       const res = await fetch("/api/admin/reading", {
@@ -356,7 +364,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errBody = (await res.json().catch(() => ({}))) as { error?: string };
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(catalog, res.status, errBody.error),
+          message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, res.status, errBody.error),
         });
         return;
       }
@@ -367,9 +375,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       if (selectedBookId === book.id) {
         setSelectedBookId(null);
       }
-      setFeedback({ variant: "success", message: P5_UI_COPY.adminReading.saved });
+      setFeedback({ variant: "success", message: p5Copy.adminReading.saved });
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingBook(false);
     }
@@ -386,7 +394,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         setChaptersList([]);
         setChapterFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(catalog, res.status),
+          message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, res.status),
         });
         return;
       }
@@ -395,7 +403,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       setChaptersList(rows);
       setChapterTitleDrafts(Object.fromEntries(rows.map((r) => [r.id, r.title])));
     } catch {
-      setChapterFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setChapterFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setChaptersLoading(false);
     }
@@ -427,8 +435,8 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           variant: "error",
           message:
             data.error === "chapter_has_bubbles"
-              ? P5_UI_COPY.adminReading.chaptersHasBubblesError
-              : resolveApiErrorMessage(catalog, res.status, data.error),
+              ? p5Copy.adminReading.chaptersHasBubblesError
+              : resolveApiErrorMessage(catalog, p2Copy, p5Copy, res.status, data.error),
         });
         return;
       }
@@ -438,11 +446,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       await refreshBooksFromApi();
       setChapterFeedback({
         variant: "success",
-        message: P5_UI_COPY.adminReading.chaptersSavedNotice,
+        message: p5Copy.adminReading.chaptersSavedNotice,
       });
       router.refresh();
     } catch {
-      setChapterFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setChapterFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setChapterBusyId(null);
     }
@@ -548,7 +556,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         if (!Number.isFinite(parsedMs)) {
           setFeedback({
             variant: "error",
-            message: P5_UI_COPY.adminReading.invalidDueDateError,
+            message: p5Copy.adminReading.invalidDueDateError,
           });
           return;
         }
@@ -587,7 +595,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errBody = (await response.json().catch(() => ({}))) as { error?: string };
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(catalog, response.status, errBody.error),
+          message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, response.status, errBody.error),
         });
         return;
       }
@@ -605,11 +613,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       }
       setFeedback({
         variant: "success",
-        message: P5_UI_COPY.adminReading.bookSavedNotice,
+        message: p5Copy.adminReading.bookSavedNotice,
       });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       if (mountedRef.current) {
         setSavingBook(false);
@@ -640,14 +648,14 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     if (!expectedMime) {
       setUploadFeedback({
         variant: "error",
-        message: P5_UI_COPY.adminReading.uploadOnlyEpubError,
+        message: p5Copy.adminReading.uploadOnlyEpubError,
       });
       return;
     }
 
     setUploading(true);
     setUploadFeedback(null);
-    setUploadStage(P5_UI_COPY.adminReading.uploadStagePresign);
+    setUploadStage(p5Copy.adminReading.uploadStagePresign);
 
     try {
       const presignRes = await fetch("/api/desk/uploads/presign", {
@@ -677,8 +685,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         }
         setUploadFeedback({
           variant: "error",
-          message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+          message: `${p5Copy.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
             catalog,
+            p2Copy,
+            p5Copy,
             presignRes.status,
             errPayload.error,
             errPayload.message,
@@ -694,7 +704,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       };
 
       if (!mountedRef.current) return;
-      setUploadStage(P5_UI_COPY.adminReading.uploadStagePutting);
+      setUploadStage(p5Copy.adminReading.uploadStagePutting);
 
       const putRes = await fetch(uploadUrl, {
         method: "PUT",
@@ -705,13 +715,13 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       if (!putRes.ok) {
         setUploadFeedback({
           variant: "error",
-          message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}HTTP ${putRes.status}`,
+          message: `${p5Copy.adminReading.uploadFailedPrefix}HTTP ${putRes.status}`,
         });
         return;
       }
 
       if (!mountedRef.current) return;
-      setUploadStage(P5_UI_COPY.adminReading.uploadStageProcessing);
+      setUploadStage(p5Copy.adminReading.uploadStageProcessing);
 
       const commitRes = await fetch("/api/desk/uploads/commit", {
         method: "POST",
@@ -723,8 +733,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errPayload = (await commitRes.json().catch(() => ({}))) as { error?: string };
         setUploadFeedback({
           variant: "error",
-          message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+          message: `${p5Copy.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
             catalog,
+            p2Copy,
+            p5Copy,
             commitRes.status,
             errPayload.error,
           )}`,
@@ -743,8 +755,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           const errPayload = (await pollRes.json().catch(() => ({}))) as { error?: string };
           setUploadFeedback({
             variant: "error",
-            message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
+            message: `${p5Copy.adminReading.uploadFailedPrefix}${resolveApiErrorMessage(
               catalog,
+              p2Copy,
+              p5Copy,
               pollRes.status,
               errPayload.error,
             )}`,
@@ -773,7 +787,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
             }
             setUploadFeedback({
               variant: "success",
-              message: formatSiteCopy(P5_UI_COPY.adminReading.uploadSuccessTemplate, { chapters }),
+              message: formatSiteCopy(p5Copy.adminReading.uploadSuccessTemplate, { chapters }),
             });
           }
           router.refresh();
@@ -787,11 +801,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           }
           setUploadFeedback({
             variant: "error",
-            message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${
+            message: `${p5Copy.adminReading.uploadFailedPrefix}${
               errText.includes("book_already_has_chapters")
-                ? P5_UI_COPY.adminReading.uploadAlreadyHasChaptersError
+                ? p5Copy.adminReading.uploadAlreadyHasChaptersError
                 : errText.includes("target_mismatch")
-                  ? P5_UI_COPY.adminReading.uploadTargetMismatchError
+                  ? p5Copy.adminReading.uploadTargetMismatchError
                   : errText || catalog.errors.unexpectedErrorDescription
             }`,
           });
@@ -809,7 +823,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       if (mountedRef.current) {
         setUploadFeedback({
           variant: "error",
-          message: `${P5_UI_COPY.adminReading.uploadFailedPrefix}${P2_UI_COPY.auth.errorNetwork}`,
+          message: `${p5Copy.adminReading.uploadFailedPrefix}${p2Copy.auth.errorNetwork}`,
         });
       }
     } finally {
@@ -826,14 +840,14 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       setTargetSelectTouched(true);
       setUploadFeedback({
         variant: "error",
-        message: P5_UI_COPY.adminReading.uploadTargetRequiredError,
+        message: p5Copy.adminReading.uploadTargetRequiredError,
       });
       return;
     }
     if (!selectedFile) {
       setUploadFeedback({
         variant: "error",
-        message: P5_UI_COPY.adminReading.uploadSelectFileLabel,
+        message: p5Copy.adminReading.uploadSelectFileLabel,
       });
       fileInputRef.current?.focus();
       return;
@@ -841,7 +855,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     if (!resolveExpectedMime(selectedFile.name)) {
       setUploadFeedback({
         variant: "error",
-        message: P5_UI_COPY.adminReading.uploadOnlyEpubError,
+        message: p5Copy.adminReading.uploadOnlyEpubError,
       });
       return;
     }
@@ -887,7 +901,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         const errBody = (await response.json().catch(() => ({}))) as { error?: string };
         setFeedback({
           variant: "error",
-          message: resolveApiErrorMessage(catalog, response.status, errBody.error),
+          message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, response.status, errBody.error),
         });
         return;
       }
@@ -913,11 +927,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       setTakedownConfirmSlug("");
       setFeedback({
         variant: "success",
-        message: P5_UI_COPY.adminReading.takedownSuccessNotice,
+        message: p5Copy.adminReading.takedownSuccessNotice,
       });
       router.refresh();
     } catch {
-      setFeedback({ variant: "error", message: P2_UI_COPY.auth.errorNetwork });
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       if (mountedRef.current) {
         setTakedownSubmitting(false);
@@ -959,7 +973,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
             }
           }}
         >
-          {P5_UI_COPY.adminReading.chaptersTabLabel}
+          {p5Copy.adminReading.chaptersTabLabel}
         </IndexTab>
       </div>
 
@@ -974,11 +988,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           <div>
             {/* Section 1: Books Registry */}
             <SectionRule
-              eyebrow={P5_UI_COPY.adminReading.booksListHeading}
+              eyebrow={p5Copy.adminReading.booksListHeading}
               spacingTop="none"
               trailing={
                 <PaperButton variant="secondary" onClick={handleStartNewBook}>
-                  {P5_UI_COPY.adminReading.newBookAction}
+                  {p5Copy.adminReading.newBookAction}
                 </PaperButton>
               }
             />
@@ -992,9 +1006,9 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                     const isTakenDown = book.status === "taken_down";
                     const isSelected = selectedBookId === book.id;
                     const statusLabel = book.deletedAt
-                      ? P5_UI_COPY.adminReading.deleted
-                      : formatStatusLabel(catalog, book.status);
-                    const copyrightLabel = formatCopyrightBasisLabel(book.copyrightBasis);
+                      ? p5Copy.adminReading.deleted
+                      : formatStatusLabel(catalog, p5Copy, book.status);
+                    const copyrightLabel = formatCopyrightBasisLabel(book.copyrightBasis, p5Copy);
 
                     return (
                       <li
@@ -1005,7 +1019,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                             : ""
                         }`.trim()}
                       >
-                        <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0 flex-1 space-y-1.5">
                             <div className="flex flex-wrap items-center gap-2.5">
                               <span className="font-[family-name:var(--font-display-serif)] text-[1.05rem] text-[var(--ink-primary)]">
@@ -1034,7 +1048,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               <span>{book.bookAuthor}</span>
                               <span>{copyrightLabel}</span>
                               <span>
-                                {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                                {formatSiteCopy(p5Copy.reading.chaptersCountTemplate, {
                                   count: book.totalChapters,
                                 })}
                               </span>
@@ -1050,64 +1064,66 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
                             {isTakenDown && !book.deletedAt ? (
                               <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                                {P5_UI_COPY.adminReading.takenDownReadonlyNotice}
+                                {p5Copy.adminReading.takenDownReadonlyNotice}
                               </p>
                             ) : null}
                           </div>
 
-                          {!book.deletedAt ? (
-                            <div className="flex flex-wrap items-center gap-2">
-                              <button
-                                type="button"
-                                className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-                                data-tone="core"
-                                onClick={() => handleSelectBook(book, "edit")}
-                              >
-                                {isTakenDown
-                                  ? P5_UI_COPY.adminReading.edit
-                                  : P3_UI_COPY.adminP3.bulletinEditAction}
-                              </button>
-                              {!isTakenDown ? (
+                          <div className="flex shrink-0 flex-wrap items-center gap-2">
+                            {!book.deletedAt ? (
+                              <>
                                 <button
                                   type="button"
                                   className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                                   data-tone="core"
-                                  onClick={() => handleSelectBook(book, "upload")}
+                                  onClick={() => handleSelectBook(book, "edit")}
                                 >
-                                  {P5_UI_COPY.adminReading.uploadActionShort}
+                                  {isTakenDown
+                                    ? p5Copy.adminReading.edit
+                                    : p3Copy.adminP3.bulletinEditAction}
                                 </button>
-                              ) : null}
-                              {!isTakenDown && book.totalChapters > 0 ? (
-                                <button
-                                  type="button"
-                                  className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
-                                  data-tone="core"
-                                  onClick={() => handleSelectBook(book, "chapters")}
-                                >
-                                  {P5_UI_COPY.adminReading.chaptersActionShort}
-                                </button>
-                              ) : null}
-                              {!isTakenDown && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenTakedownDialog(book)}
-                                  className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium tracking-[0.02em] text-[var(--accent-vermilion-ink)] underline decoration-1 underline-offset-[0.2em] hover:decoration-2"
-                                >
-                                  {catalog.desk.admin.readingEmergencyTakedownDanger}
-                                </button>
-                              )}
-                            </div>
-                          ) : null}
-                          <ArictiaButton
-                            type="button"
-                            tone="secondary"
-                            disabled={savingBook}
-                            onClick={() => void changeDeleted(book)}
-                          >
-                            {book.deletedAt
-                              ? P5_UI_COPY.adminReading.restore
-                              : P5_UI_COPY.adminReading.deleteAction}
-                          </ArictiaButton>
+                                {!isTakenDown ? (
+                                  <button
+                                    type="button"
+                                    className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+                                    data-tone="core"
+                                    onClick={() => handleSelectBook(book, "upload")}
+                                  >
+                                    {p5Copy.adminReading.uploadActionShort}
+                                  </button>
+                                ) : null}
+                                {!isTakenDown && book.totalChapters > 0 ? (
+                                  <button
+                                    type="button"
+                                    className="ps-btn-bookmark font-[family-name:var(--font-ui)] text-[12px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
+                                    data-tone="core"
+                                    onClick={() => handleSelectBook(book, "chapters")}
+                                  >
+                                    {p5Copy.adminReading.chaptersActionShort}
+                                  </button>
+                                ) : null}
+                                {!isTakenDown && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenTakedownDialog(book)}
+                                    className="inline-flex min-h-[44px] cursor-pointer items-center bg-transparent px-2 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium tracking-[0.02em] text-[var(--accent-vermilion-ink)] underline decoration-1 underline-offset-[0.2em] hover:decoration-2"
+                                  >
+                                    {catalog.desk.admin.readingEmergencyTakedownDanger}
+                                  </button>
+                                )}
+                              </>
+                            ) : null}
+                            <ArictiaButton
+                              type="button"
+                              tone="secondary"
+                              disabled={savingBook}
+                              onClick={() => void changeDeleted(book)}
+                            >
+                              {book.deletedAt
+                                ? p5Copy.adminReading.restore
+                                : p5Copy.adminReading.deleteAction}
+                            </ArictiaButton>
+                          </div>
                         </div>
                       </li>
                     );
@@ -1122,17 +1138,17 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           <>
             {/* Section 2: Create / Edit Book Form */}
             <SectionRule
-              eyebrow={P5_UI_COPY.adminReading.createBookHeading}
+              eyebrow={p5Copy.adminReading.createBookHeading}
               trailing={
                 editingSlug ? (
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
-                      {formatSiteCopy(P5_UI_COPY.adminReading.editingBadgeTemplate, {
+                      {formatSiteCopy(p5Copy.adminReading.editingBadgeTemplate, {
                         slug: editingSlug,
                       })}
                     </span>
                     <PaperButton variant="secondary" onClick={handleStartNewBook}>
-                      {P5_UI_COPY.adminReading.newBookAction}
+                      {p5Copy.adminReading.newBookAction}
                     </PaperButton>
                   </div>
                 ) : null
@@ -1145,10 +1161,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
             >
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <HairlineInput
-                  label={P5_UI_COPY.adminReading.slugLabel}
+                  label={p5Copy.adminReading.slugLabel}
                   required
                   minLength={2}
-                  title={FORM_COPY.slug}
+                  title={formCopy.slug}
                   pattern="[a-z0-9\-]{2,80}"
                   disabled={Boolean(editingSlug)}
                   maxLength={80}
@@ -1157,7 +1173,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   className="font-[family-name:var(--font-mono)]"
                 />
                 <HairlineInput
-                  label={P5_UI_COPY.adminReading.titleLabel}
+                  label={p5Copy.adminReading.titleLabel}
                   required
                   maxLength={200}
                   value={titleInput}
@@ -1167,21 +1183,21 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
                 <HairlineInput
-                  label={P5_UI_COPY.adminReading.bookAuthorLabel}
+                  label={p5Copy.adminReading.bookAuthorLabel}
                   required
                   maxLength={120}
                   value={bookAuthorInput}
                   onChange={(e) => setBookAuthorInput(e.target.value)}
                 />
                 <HairlineSelect
-                  label={P5_UI_COPY.adminReading.statusLabel}
+                  label={p5Copy.adminReading.statusLabel}
                   value={statusInput}
                   onChange={(e) => setStatusInput(e.target.value as EditableStatus)}
                 >
                   {editingSlug &&
                     books.find((b) => b.slug === editingSlug)?.status === "taken_down" && (
                       <option value="taken_down">
-                        {P5_UI_COPY.adminReading.takedownStatusBadge}
+                        {p5Copy.adminReading.takedownStatusBadge}
                       </option>
                     )}
                   <option value="recruiting">{catalog.pages.reading.statusRecruiting}</option>
@@ -1189,35 +1205,35 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   <option value="concluded">{catalog.pages.reading.statusConcluded}</option>
                 </HairlineSelect>
                 <HairlineSelect
-                  label={P5_UI_COPY.adminReading.accessModeLabel}
+                  label={p5Copy.adminReading.accessModeLabel}
                   value={accessModeInput}
                   onChange={(e) => setAccessModeInput(e.target.value as AccessMode)}
                 >
                   <option value="enrolled_only">
-                    {P5_UI_COPY.adminReading.accessEnrolledOnly}
+                    {p5Copy.adminReading.accessEnrolledOnly}
                   </option>
                   <option value="concluded_members_readonly">
-                    {P5_UI_COPY.adminReading.accessConcludedReadonly}
+                    {p5Copy.adminReading.accessConcludedReadonly}
                   </option>
                 </HairlineSelect>
               </div>
 
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <HairlineSelect
-                  label={P5_UI_COPY.adminReading.copyrightBasisLabel}
+                  label={p5Copy.adminReading.copyrightBasisLabel}
                   value={copyrightBasisInput}
                   onChange={(e) => setCopyrightBasisInput(e.target.value as CopyrightBasis)}
                 >
                   <option value="public_domain">
-                    {P5_UI_COPY.adminReading.copyrightPublicDomain}
+                    {p5Copy.adminReading.copyrightPublicDomain}
                   </option>
-                  <option value="licensed">{P5_UI_COPY.adminReading.copyrightLicensed}</option>
+                  <option value="licensed">{p5Copy.adminReading.copyrightLicensed}</option>
                   <option value="club_internal_study">
-                    {P5_UI_COPY.adminReading.copyrightClubInternal}
+                    {p5Copy.adminReading.copyrightClubInternal}
                   </option>
                 </HairlineSelect>
                 <HairlineTextarea
-                  label={P5_UI_COPY.adminReading.copyrightNoteLabel}
+                  label={p5Copy.adminReading.copyrightNoteLabel}
                   rows={2}
                   maxLength={500}
                   value={copyrightNoteInput}
@@ -1226,7 +1242,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               </div>
 
               <HairlineTextarea
-                label={P5_UI_COPY.adminReading.introLabel}
+                label={p5Copy.adminReading.introLabel}
                 rows={4}
                 maxLength={10000}
                 value={introInput}
@@ -1237,10 +1253,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               <div className="border-t border-[var(--border-hair)] pt-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                   <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.04em] text-[var(--ink-primary)]">
-                    {P5_UI_COPY.adminReading.scheduleHeading}
+                    {p5Copy.adminReading.scheduleHeading}
                   </span>
                   <PaperButton variant="secondary" onClick={handleAddScheduleRow}>
-                    {P5_UI_COPY.adminReading.scheduleAddWeekAction}
+                    {p5Copy.adminReading.scheduleAddWeekAction}
                   </PaperButton>
                 </div>
 
@@ -1264,14 +1280,14 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         />
                         <HairlineInput
                           label="本周领读主题"
-                          placeholder={P5_UI_COPY.adminReading.scheduleWeekLabelPlaceholder}
+                          placeholder={p5Copy.adminReading.scheduleWeekLabelPlaceholder}
                           value={row.label}
                           onChange={(e) =>
                             handleUpdateScheduleRow(row.rowKey, { label: e.target.value })
                           }
                         />
                         <HairlineInput
-                          label={P5_UI_COPY.adminReading.scheduleTargetChapterLabel}
+                          label={p5Copy.adminReading.scheduleTargetChapterLabel}
                           type="number"
                           required
                           min={1}
@@ -1286,7 +1302,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         <HairlineInput
                           type="datetime-local"
                           step="1"
-                          label={P5_UI_COPY.adminReading.due}
+                          label={p5Copy.adminReading.due}
                           value={row.dueAt ?? ""}
                           onChange={(e) =>
                             handleUpdateScheduleRow(row.rowKey, { dueAt: e.target.value })
@@ -1294,7 +1310,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         />
                         <button
                           type="button"
-                          aria-label={P3_UI_COPY.adminP3.bulletinDeleteAction}
+                          aria-label={p3Copy.adminP3.bulletinDeleteAction}
                           onClick={() => handleRemoveScheduleRow(row.rowKey)}
                           className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-transparent text-[var(--ink-primary)] transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
                         >
@@ -1309,8 +1325,8 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <ArictiaButton type="submit" tone="zone" disabled={savingBook}>
                   {savingBook
-                    ? P5_UI_COPY.adminReading.savingBook
-                    : P5_UI_COPY.adminReading.saveBookAction}
+                    ? p5Copy.adminReading.savingBook
+                    : p5Copy.adminReading.saveBookAction}
                 </ArictiaButton>
                 {uploadableSelectedBook ? (
                   <PaperButton
@@ -1320,7 +1336,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                       setUploadFeedback(null);
                     }}
                   >
-                    {P5_UI_COPY.adminReading.uploadGoTabAction}
+                    {p5Copy.adminReading.uploadGoTabAction}
                   </PaperButton>
                 ) : null}
               </div>
@@ -1333,17 +1349,17 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
             {/* Section 3: Streaming Upload & Split Panel */}
             {uploadableBooks.length === 0 ? (
               <EmptyState
-                message={P5_UI_COPY.adminReading.uploadNoBooksEmpty}
+                message={p5Copy.adminReading.uploadNoBooksEmpty}
                 action={
                   <PaperButton variant="secondary" onClick={handleStartNewBook}>
-                    {P5_UI_COPY.adminReading.newBookAction}
+                    {p5Copy.adminReading.newBookAction}
                   </PaperButton>
                 }
               />
             ) : (
               <>
                 <SectionRule
-                  eyebrow={P5_UI_COPY.adminReading.uploadHeading}
+                  eyebrow={p5Copy.adminReading.uploadHeading}
                   trailing={
                     uploadableSelectedBook ? (
                       <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
@@ -1355,17 +1371,17 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
                 <div className="mt-5 space-y-4 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-5">
                   <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
-                    {P5_UI_COPY.adminReading.uploadHint}
+                    {p5Copy.adminReading.uploadHint}
                   </p>
 
                   <HairlineSelect
-                    label={P5_UI_COPY.adminReading.uploadTargetSelectLabel}
+                    label={p5Copy.adminReading.uploadTargetSelectLabel}
                     required
                     disabled={uploading}
                     value={uploadableSelectedBook?.id ?? ""}
                     error={
                       targetSelectTouched && !uploadableSelectedBook
-                        ? P5_UI_COPY.adminReading.uploadTargetRequiredError
+                        ? p5Copy.adminReading.uploadTargetRequiredError
                         : null
                     }
                     onChange={(e) => {
@@ -1377,16 +1393,16 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                     }}
                   >
                     <option value="" disabled>
-                      {P5_UI_COPY.adminReading.uploadTargetPlaceholder}
+                      {p5Copy.adminReading.uploadTargetPlaceholder}
                     </option>
                     {uploadableBooks.map((book) => (
                       <option key={book.id} value={book.id}>
                         《{book.title}》（{book.slug} ·{" "}
                         {book.totalChapters > 0
-                          ? formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                          ? formatSiteCopy(p5Copy.reading.chaptersCountTemplate, {
                               count: book.totalChapters,
                             })
-                          : P5_UI_COPY.reading.bookPendingUploadNotice.slice(0, 8)}
+                          : p5Copy.reading.bookPendingUploadNotice.slice(0, 8)}
                         ）
                       </option>
                     ))}
@@ -1405,7 +1421,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           {uploadableSelectedBook.slug}
                         </span>
                         <span>
-                          {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                          {formatSiteCopy(p5Copy.reading.chaptersCountTemplate, {
                             count: uploadableSelectedBook.totalChapters,
                           })}
                         </span>
@@ -1413,7 +1429,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
                       {uploadableSelectedBook.totalChapters > 0 ? (
                         <StatusNotice variant="info">
-                          {formatSiteCopy(P5_UI_COPY.adminReading.uploadOverwriteWarningTemplate, {
+                          {formatSiteCopy(p5Copy.adminReading.uploadOverwriteWarningTemplate, {
                             title: uploadableSelectedBook.title,
                             slug: uploadableSelectedBook.slug,
                             chapters: uploadableSelectedBook.totalChapters,
@@ -1426,7 +1442,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           htmlFor={fileInputId}
                           className="block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]"
                         >
-                          {P5_UI_COPY.adminReading.uploadSelectFileLabel}
+                          {p5Copy.adminReading.uploadSelectFileLabel}
                         </label>
                         <input
                           ref={fileInputRef}
@@ -1435,7 +1451,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           required
                           aria-invalid={uploadFeedback?.variant === "error" && !selectedFile}
                           aria-describedby={uploadFeedback ? `${fileInputId}-feedback` : undefined}
-                          accept=".epub,.txt,.md,.markdown,application/epub+zip,text/plain,text/markdown"
+                          accept=".epub,.txt,.md,.markdown,application/epub+zip,text/plain,text/markdown,application/octet-stream"
                           disabled={uploading}
                           onChange={handleFileSelected}
                           className="min-h-[44px] w-full cursor-pointer border-b border-[var(--border-control)] py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] file:mr-3 file:min-h-[36px] file:cursor-pointer file:border file:border-[var(--ink-primary)] file:bg-transparent file:px-3 file:py-1 file:font-[family-name:var(--font-ui)] file:text-[12px] file:font-medium file:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)]"
@@ -1465,7 +1481,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           <span>
                             {uploading && uploadStage
                               ? uploadStage
-                              : P5_UI_COPY.adminReading.uploadStartAction}
+                              : p5Copy.adminReading.uploadStartAction}
                           </span>
                         </ArictiaButton>
                         {uploadableSelectedBook.totalChapters > 0 ? (
@@ -1477,7 +1493,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               void loadBookChapters(uploadableSelectedBook.slug);
                             }}
                           >
-                            {P5_UI_COPY.adminReading.chaptersUploadDoneGoCheck}
+                            {p5Copy.adminReading.chaptersUploadDoneGoCheck}
                           </PaperButton>
                         ) : null}
                       </div>
@@ -1492,13 +1508,13 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         {subTab === "chapters" ? (
           <div className="space-y-5">
             <SectionRule
-              eyebrow={P5_UI_COPY.adminReading.chaptersHeading}
+              eyebrow={p5Copy.adminReading.chaptersHeading}
               spacingTop="none"
               trailing={
                 uploadableSelectedBook ? (
                   <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                     《{uploadableSelectedBook.title}》 ·{" "}
-                    {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                    {formatSiteCopy(p5Copy.reading.chaptersCountTemplate, {
                       count: chaptersList.length,
                     })}
                   </span>
@@ -1506,10 +1522,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               }
             />
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.65] text-[var(--ink-secondary)]">
-              {P5_UI_COPY.adminReading.chaptersHint}
+              {p5Copy.adminReading.chaptersHint}
             </p>
             <HairlineSelect
-              label={P5_UI_COPY.adminReading.uploadTargetSelectLabel}
+              label={p5Copy.adminReading.uploadTargetSelectLabel}
               value={uploadableSelectedBook?.id ?? ""}
               onChange={(e) => {
                 const nextId = e.target.value || null;
@@ -1522,11 +1538,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 }
               }}
             >
-              <option value="">{P5_UI_COPY.adminReading.uploadTargetPlaceholder}</option>
+              <option value="">{p5Copy.adminReading.uploadTargetPlaceholder}</option>
               {uploadableBooks.map((book) => (
                 <option key={book.id} value={book.id}>
                   《{book.title}》（{book.slug} ·{" "}
-                  {formatSiteCopy(P5_UI_COPY.reading.chaptersCountTemplate, {
+                  {formatSiteCopy(p5Copy.reading.chaptersCountTemplate, {
                     count: book.totalChapters,
                   })}
                   ）
@@ -1542,10 +1558,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
             {!uploadableSelectedBook ? null : chaptersLoading ? (
               <p className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-                {P5_UI_COPY.adminReading.chaptersLoading}
+                {p5Copy.adminReading.chaptersLoading}
               </p>
             ) : chaptersList.length === 0 ? (
-              <EmptyState message={P5_UI_COPY.adminReading.chaptersEmpty} />
+              <EmptyState message={p5Copy.adminReading.chaptersEmpty} />
             ) : (
               <ol className="m-0 list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] p-0">
                 {chaptersList.map((ch, idx) => {
@@ -1560,7 +1576,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                         </span>
                         <div className="min-w-0 flex-1">
                           <HairlineInput
-                            label={formatSiteCopy(P5_UI_COPY.reading.matrixChapterColTemplate, {
+                            label={formatSiteCopy(p5Copy.reading.matrixChapterColTemplate, {
                               chapter: ch.chapterIndex,
                             })}
                             value={titleVal}
@@ -1586,7 +1602,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               })
                             }
                           >
-                            {P5_UI_COPY.adminReading.chaptersSaveTitleAction}
+                            {p5Copy.adminReading.chaptersSaveTitleAction}
                           </PaperButton>
                           <PaperButton
                             variant="secondary"
@@ -1599,7 +1615,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               })
                             }
                           >
-                            {P5_UI_COPY.adminReading.chaptersMoveUpAction}
+                            {p5Copy.adminReading.chaptersMoveUpAction}
                           </PaperButton>
                           <PaperButton
                             variant="secondary"
@@ -1612,7 +1628,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               })
                             }
                           >
-                            {P5_UI_COPY.adminReading.chaptersMoveDownAction}
+                            {p5Copy.adminReading.chaptersMoveDownAction}
                           </PaperButton>
                           {idx > 0 ? (
                             <PaperButton
@@ -1625,7 +1641,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                                 })
                               }
                             >
-                              {P5_UI_COPY.adminReading.chaptersMergePrevAction}
+                              {p5Copy.adminReading.chaptersMergePrevAction}
                             </PaperButton>
                           ) : null}
                           <PaperButton
@@ -1642,14 +1658,14 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                               }
                             }}
                           >
-                            {P5_UI_COPY.adminReading.chaptersDeleteAction}
+                            {p5Copy.adminReading.chaptersDeleteAction}
                           </PaperButton>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-3 pl-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] sm:pl-7">
                         <span>{ch.wordCount.toLocaleString("en-US")} 字</span>
                         <span>
-                          {formatSiteCopy(P5_UI_COPY.reading.tocBubblesCountTemplate, {
+                          {formatSiteCopy(p5Copy.reading.tocBubblesCountTemplate, {
                             count: ch.bubbleCount,
                           })}
                         </span>
@@ -1677,7 +1693,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
             setOverwriteConfirmSlug("");
           }
         }}
-        title={P5_UI_COPY.adminReading.uploadOverwriteDialogTitle}
+        title={p5Copy.adminReading.uploadOverwriteDialogTitle}
         {...(overwriteConfirmTarget ? { eyebrow: overwriteConfirmTarget.book.slug } : {})}
         closedBy={uploading ? "none" : "closerequest"}
         footer={
@@ -1693,7 +1709,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               data-tone="core"
               className="ps-action-btn min-h-[44px] px-4 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium"
             >
-              {P5_UI_COPY.reading.matrixForwardCancelAction}
+              {p5Copy.reading.matrixForwardCancelAction}
             </button>
             <PaperButton
               variant="secondary"
@@ -1702,7 +1718,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               onClick={() => void handleConfirmOverwriteUpload()}
               className="text-[var(--ink-primary)]"
             >
-              {P5_UI_COPY.adminReading.uploadOverwriteConfirmButton}
+              {p5Copy.adminReading.uploadOverwriteConfirmButton}
             </PaperButton>
           </>
         }
@@ -1710,7 +1726,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         {overwriteConfirmTarget ? (
           <div className="space-y-4">
             <p className="m-0 leading-[1.8]">
-              {formatSiteCopy(P5_UI_COPY.adminReading.uploadOverwriteConfirmHintTemplate, {
+              {formatSiteCopy(p5Copy.adminReading.uploadOverwriteConfirmHintTemplate, {
                 fileName: overwriteConfirmTarget.file.name,
                 title: overwriteConfirmTarget.book.title,
                 slug: overwriteConfirmTarget.book.slug,
@@ -1718,12 +1734,12 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               })}
             </p>
             <HairlineInput
-              label={P5_UI_COPY.adminReading.slugLabel}
-              placeholder={P5_UI_COPY.adminReading.takedownConfirmInputPlaceholder}
+              label={p5Copy.adminReading.slugLabel}
+              placeholder={p5Copy.adminReading.takedownConfirmInputPlaceholder}
               value={overwriteConfirmSlug}
               error={
                 overwriteConfirmSlug && !overwriteSlugMatchesConfirm
-                  ? FORM_COPY.bookConfirmation
+                  ? formCopy.bookConfirmation
                   : null
               }
               disabled={uploading}
@@ -1759,7 +1775,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               data-tone="core"
               className="ps-action-btn min-h-[44px] px-4 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium"
             >
-              {P5_UI_COPY.reading.matrixForwardCancelAction}
+              {p5Copy.reading.matrixForwardCancelAction}
             </button>
             <PaperButton
               variant="secondary"
@@ -1768,7 +1784,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               onClick={() => void handleConfirmTakedown()}
               className="text-[var(--ink-primary)]"
             >
-              {P5_UI_COPY.adminReading.takedownConfirmButton}
+              {p5Copy.adminReading.takedownConfirmButton}
             </PaperButton>
           </>
         }
@@ -1776,15 +1792,15 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         {takedownTarget ? (
           <div className="space-y-4">
             <p className="m-0 leading-[1.8]">
-              {formatSiteCopy(P5_UI_COPY.adminReading.takedownConfirmHintTemplate, {
+              {formatSiteCopy(p5Copy.adminReading.takedownConfirmHintTemplate, {
                 slug: takedownTarget.slug,
               })}
             </p>
             <HairlineInput
-              label={P5_UI_COPY.adminReading.slugLabel}
-              placeholder={P5_UI_COPY.adminReading.takedownConfirmInputPlaceholder}
+              label={p5Copy.adminReading.slugLabel}
+              placeholder={p5Copy.adminReading.takedownConfirmInputPlaceholder}
               value={takedownConfirmSlug}
-              error={takedownConfirmSlug && !slugMatchesConfirm ? FORM_COPY.bookConfirmation : null}
+              error={takedownConfirmSlug && !slugMatchesConfirm ? formCopy.bookConfirmation : null}
               disabled={takedownSubmitting}
               onChange={(e) => setTakedownConfirmSlug(e.target.value)}
               className="font-[family-name:var(--font-mono)]"
