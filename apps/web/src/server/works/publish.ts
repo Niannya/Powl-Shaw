@@ -15,7 +15,17 @@ import {
   type WorkVisibility,
 } from "@powlshaw/contracts";
 
-import { countWorkskinWords, sanitizeWorkDocument } from "../../lib/server/workskin-sandbox.ts";
+import { clearChapterDocuments } from "../search/documents.ts";
+import {
+  draftDocument,
+  readChapterDraft,
+  readDraftNotes,
+} from "../../components/studio/draft-document.ts";
+import {
+  countWorkskinWords,
+  sanitizeWorkDocument,
+  sanitizeWorkHtml,
+} from "../../lib/server/workskin-sandbox.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { manuscriptAccess } from "./manuscript-access.ts";
 import { scheduleSearchReindex } from "../events/reveal-drain.ts";
@@ -51,6 +61,9 @@ export interface PublishWorkPayload {
   readonly subtitleHook: string;
   readonly motifTag: string;
   readonly structureMode: "single" | "multi_chapter";
+  readonly privateDraftDocJson?: string | undefined;
+  readonly sidenotesJson?: string | undefined;
+  readonly bgm?: import("@powlshaw/contracts").PublicWorkBgmDto | null | undefined;
   readonly chapters?: readonly PublishWorkChapterPayload[] | undefined;
   readonly contentDocJson: string | null;
   readonly contentHtml: string;
@@ -99,6 +112,7 @@ interface ExistingWork {
   readonly version: number;
   readonly initialPublishedAt: string | null;
   readonly sidenotesJson: string;
+  readonly bgmJson: string | null;
   readonly allowRobotsIndex: boolean;
   readonly sharedCss: boolean;
   readonly rawCss: string;
@@ -141,7 +155,6 @@ interface PublishDatabaseInput {
   readonly contentHtml: string;
   readonly compiledCss: string;
   readonly wordCount: number;
-  readonly tocJson: string;
   readonly preparedChapters: readonly PreparedChapter[] | null;
   readonly cssWarnings: readonly CssSandboxWarningDto[];
   readonly now: Date | undefined;
@@ -161,7 +174,7 @@ function isPublishedLike(visibility: WorkVisibility): boolean {
 
 async function loadExistingWork(client: Executor, workId: string): Promise<ExistingWork | null> {
   const result = await client.execute({
-    sql: `SELECT id, slug, visibility, version, initial_published_at, sidenotes_json,
+    sql: `SELECT id, slug, visibility, version, initial_published_at, sidenotes_json,bgm_meta_json,
                  folio_listed, folio_status, raw_custom_css, compiled_scoped_css, allow_robots_index, structure_mode,
                  CASE WHEN json_valid(typography_config_json)
                    THEN json_extract(typography_config_json,'$.shareCustomCssSource') ELSE 0 END AS shared_css
@@ -178,6 +191,7 @@ async function loadExistingWork(client: Executor, workId: string): Promise<Exist
     initialPublishedAt:
       row["initial_published_at"] === null ? null : readString(row["initial_published_at"]),
     sidenotesJson: readString(row["sidenotes_json"]),
+    bgmJson: row["bgm_meta_json"] === null ? null : readString(row["bgm_meta_json"]),
     rawCss: readString(row["raw_custom_css"]),
     compiledCss: readString(row["compiled_scoped_css"]),
     sharedCss: readNumber(row["shared_css"]) === 1,
@@ -245,6 +259,16 @@ async function resolveTargetSlug(
   return { ok: false, failure: worksWriteFailure("slug_taken", 409) };
 }
 
+function safeNotes(raw: string, slug: string) {
+  return JSON.stringify(
+    (readDraftNotes(raw) ?? []).map(({ id, index, label, contentHtml }) => ({
+      id,
+      index,
+      label,
+      contentHtml: sanitizeWorkHtml(contentHtml, slug).html,
+    })),
+  );
+}
 async function publishIntoDatabase(
   client: LibsqlClient,
   input: PublishDatabaseInput,
@@ -304,29 +328,130 @@ async function publishIntoDatabase(
       if (!("credits" in bylines)) return bylines;
       const effectiveSlugs = bylines.credits.map((c) => c.slug);
 
-      if (input.payload.structureMode === "multi_chapter") {
-        if (input.preparedChapters !== null) {
-          if (input.payload.visibility !== "draft") {
-            const liveChapterCount = input.preparedChapters.filter((ch) =>
-              input.payload.visibility === "members_only"
-                ? ch.visibility === "published" || ch.visibility === "members_only"
-                : ch.visibility === "published",
-            ).length;
-            if (liveChapterCount === 0) {
-              return worksWriteFailure("chapters_required", 400);
-            }
-          }
-        } else if (input.payload.visibility !== "draft") {
-          if (current === null) return worksWriteFailure("chapters_required", 400);
-          const chapterResult = await tx.execute({
-            sql: `SELECT COUNT(*) AS count FROM work_chapters
-                   WHERE work_id = ? AND visibility IN ('published', 'members_only')`,
-            args: [input.workId],
-          });
-          if (readNumber(chapterResult.rows[0]?.["count"]) === 0) {
-            return worksWriteFailure("chapters_required", 400);
-          }
+      // A partial editor submission is a patch. Only a complete chapter list
+      // can reorder the book, and only its owner can delete missing chapters.
+      const multi = input.payload.structureMode === "multi_chapter";
+      const privateDraft = readChapterDraft(input.payload.privateDraftDocJson);
+      if (
+        input.payload.privateDraftDocJson !== undefined &&
+        (!privateDraft ||
+          input.payload.visibility !== "draft" ||
+          privateDraft.structureMode !== input.payload.structureMode ||
+          (multi && privateDraft.chapters.length !== input.preparedChapters?.length))
+      )
+        return worksWriteFailure("invalid_input", 400);
+      const previous =
+        multi && current
+          ? (
+              await tx.execute({
+                sql: "SELECT id, slug, title, sort_order, word_count, visibility FROM work_chapters WHERE work_id = ? ORDER BY sort_order, id",
+                args: [input.workId],
+              })
+            ).rows.map((row) => ({
+              id: readString(row["id"]),
+              slug: readString(row["slug"]),
+              title: readString(row["title"]),
+              sortOrder: readNumber(row["sort_order"]),
+              wordCount: readNumber(row["word_count"]),
+              visibility: readString(row["visibility"]),
+            }))
+          : [];
+      const existingById = new Map(previous.map((ch) => [ch.id, ch]));
+      const submitted = input.preparedChapters ?? [];
+      const incomingIds = new Set<string>();
+      for (const { incomingId, visibility } of submitted) {
+        if (
+          editor &&
+          (!incomingId ||
+            !existingById.has(incomingId) ||
+            existingById.get(incomingId)?.visibility === "draft" ||
+            visibility !== existingById.get(incomingId)?.visibility)
+        )
+          return worksWriteFailure("forbidden", 403);
+        if (!incomingId) continue;
+        if (incomingIds.has(incomingId)) return worksWriteFailure("invalid_input", 400);
+        incomingIds.add(incomingId);
+      }
+      const omitted = previous.filter((ch) => !incomingIds.has(ch.id));
+      const retained = editor || !input.preparedChapters ? omitted : [];
+      let nextOrder = (previous.at(-1)?.sortOrder ?? -1) + 1;
+      const usedSlugs = new Set(previous.map((ch) => ch.slug));
+      const changes = submitted.map((ch) => {
+        const existing = ch.incomingId ? existingById.get(ch.incomingId) : undefined;
+        const sortOrder = retained.length ? (existing?.sortOrder ?? nextOrder++) : ch.sortOrder;
+        if (existing) return { ...ch, sortOrder, slug: existing.slug };
+        const baseSlug =
+          ch.requestedSlug && /^[a-z0-9-]+$/u.test(ch.requestedSlug)
+            ? ch.requestedSlug
+            : `chapter-${sortOrder + 1}`;
+        let slug = baseSlug;
+        let suffix = 2;
+        while (usedSlugs.has(slug)) {
+          slug = `${baseSlug}-${suffix++}`;
         }
+        usedSlugs.add(slug);
+        return { ...ch, sortOrder, slug };
+      });
+      const finalChapters = [...changes, ...retained].sort((a, b) => a.sortOrder - b.sortOrder);
+      if (
+        multi &&
+        input.payload.visibility !== "draft" &&
+        !finalChapters.some(
+          (ch) =>
+            ch.visibility === "published" ||
+            (input.payload.visibility === "members_only" && ch.visibility === "members_only"),
+        )
+      ) {
+        return worksWriteFailure("chapters_required", 400);
+      }
+      const finalVisibility = seal ? "submitted_sealed" : input.payload.visibility;
+      const live = finalChapters.filter(
+        (ch) =>
+          ch.visibility === "published" ||
+          ((finalVisibility === "members_only" || finalVisibility === "draft") &&
+            ch.visibility === "members_only"),
+      );
+      const tocJson = JSON.stringify(
+        live.map((ch) => ({
+          id: `toc-${ch.slug}`,
+          chapterSlug: ch.slug,
+          title: ch.title,
+          level: 1,
+          wordCount: ch.wordCount,
+        })),
+      );
+      const counted = live.length ? live : finalChapters;
+      const wordCount = counted.length
+        ? counted.reduce((n, ch) => n + ch.wordCount, 0)
+        : input.wordCount;
+      const first = counted[0];
+      let contentHtml = input.contentHtml;
+      let contentDocJson = multi ? null : input.payload.contentDocJson;
+      let sidenotesJson = multi
+        ? "[]"
+        : input.payload.sidenotesJson === undefined
+          ? (current?.sidenotesJson ?? "[]")
+          : safeNotes(input.payload.sidenotesJson, input.workSlug);
+      const bgmJson =
+        input.payload.bgm === undefined
+          ? (current?.bgmJson ?? null)
+          : input.payload.bgm
+            ? JSON.stringify(input.payload.bgm)
+            : null;
+      if (first && "id" in first) {
+        // Read only the preserved opening, never all chapter bodies.
+        const opening = await tx.execute({
+          sql: "SELECT content_html,content_doc_json,sidenotes_json FROM work_chapters WHERE work_id = ? AND id = ?",
+          args: [input.workId, first.id],
+        });
+        contentHtml = readString(opening.rows[0]?.["content_html"]);
+        const doc = opening.rows[0]?.["content_doc_json"];
+        contentDocJson = typeof doc === "string" ? doc : null;
+        sidenotesJson = readString(opening.rows[0]?.["sidenotes_json"]) || "[]";
+      } else if (first) {
+        contentHtml = first.contentHtml;
+        contentDocJson = first.contentDocJson;
+        sidenotesJson = first.sidenotesJson;
       }
 
       const submissions = await planSubmissions(
@@ -335,11 +460,11 @@ async function publishIntoDatabase(
         input.actorId,
         input.payload,
         seal || existingCredits.some((c) => c.hidden),
+        actorIsOwner,
       );
       if (!("events" in submissions)) return submissions;
       const isFirstEventSubmission = submissions.add.length > 0;
       const { events, assignedOutOfComp } = submissions;
-      const finalVisibility = seal ? "submitted_sealed" : input.payload.visibility;
       const rawCss =
         editor && current && !current.sharedCss ? current.rawCss : input.payload.rawCustomCss;
       const compiledCss =
@@ -353,7 +478,7 @@ async function publishIntoDatabase(
           ? { ...input.payload.typographyConfig, shareCustomCssSource: current.sharedCss }
           : input.payload.typographyConfig,
       );
-      const sidenotesJson = current?.sidenotesJson ?? "[]";
+
       const folioListed = actorIsOwner
         ? (input.payload.folioListed ?? current?.folioListed ?? true)
         : (current?.folioListed ?? false);
@@ -372,7 +497,7 @@ async function publishIntoDatabase(
                    visibility, allow_robots_index, needs_search_reindex, version,
                    initial_published_at, content_updated_at, created_at,
                    folio_listed, folio_status, draft_owner_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, '[]', NULL,
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]', NULL,
                         ?, ?, 1, 1, ?, ?, ?, ?, ?, ?)`,
           args: [
             input.workId,
@@ -381,16 +506,17 @@ async function publishIntoDatabase(
             input.payload.subtitleHook,
             input.payload.motifTag,
             input.payload.structureMode,
-            input.tocJson,
-            input.contentHtml,
-            input.payload.contentDocJson,
+            tocJson,
+            contentHtml,
+            contentDocJson,
             sidenotesJson,
-            input.wordCount,
+            wordCount,
             input.payload.layoutPreset,
             typographyJson,
             rawCss,
             compiledCss,
             input.payload.colorSchemePolicy,
+            bgmJson,
             finalVisibility,
             robots ? 1 : 0,
             initialPublishedAt,
@@ -408,7 +534,7 @@ async function publishIntoDatabase(
                        structure_mode = ?, toc_json = ?, content_html = ?, content_doc_json = ?,
                        sidenotes_json = ?, word_count = ?, layout_preset = ?,
                        typography_config_json = ?, raw_custom_css = ?, compiled_scoped_css = ?,
-                       color_scheme_policy = ?, visibility = ?, allow_robots_index = ?,
+                       color_scheme_policy = ?, bgm_meta_json=?,visibility = ?, allow_robots_index = ?,
                        needs_search_reindex = 1, version = ?, initial_published_at = ?,
                        content_updated_at = ?, folio_listed = ?, folio_status = ?, draft_owner_user_id = ?
                  WHERE id = ? AND version = ?`,
@@ -418,16 +544,17 @@ async function publishIntoDatabase(
             input.payload.subtitleHook,
             input.payload.motifTag,
             input.payload.structureMode,
-            input.tocJson,
-            input.contentHtml,
-            input.payload.contentDocJson,
+            tocJson,
+            contentHtml,
+            contentDocJson,
             sidenotesJson,
-            input.wordCount,
+            wordCount,
             input.payload.layoutPreset,
             typographyJson,
             rawCss,
             compiledCss,
             input.payload.colorSchemePolicy,
+            bgmJson,
             finalVisibility,
             robots ? 1 : 0,
             nextVersion,
@@ -455,47 +582,16 @@ async function publishIntoDatabase(
             readonly visibility: "draft" | "published" | "members_only";
           }>
         | undefined;
-      if (input.payload.structureMode === "multi_chapter" && input.preparedChapters !== null) {
-        const existingChRows = await tx.execute({
-          sql: "SELECT id, slug, title, word_count, visibility FROM work_chapters WHERE work_id = ? ORDER BY sort_order ASC, id ASC",
-          args: [input.workId],
-        });
-        const existingById = new Map(
-          existingChRows.rows.map((r) => [readString(r["id"]), readString(r["slug"])]),
-        );
-        const existingMetaById = new Map(
-          existingChRows.rows.map((r) => [
-            readString(r["id"]),
-            {
-              slug: readString(r["slug"]),
-              title: readString(r["title"]),
-              wordCount: Number(r["word_count"] ?? 0),
-              visibility: readString(r["visibility"]),
-            },
-          ]),
-        );
-        const usedSlugs = new Set<string>();
-        const keptIds: string[] = [];
-        persistedChapters = [];
-        const tocEntries: Array<{
-          id: string;
-          chapterSlug: string;
-          title: string;
-          level: number;
-          wordCount: number;
-        }> = [];
-
-        for (const ch of input.preparedChapters) {
-          const matchedSlug = ch.incomingId ? existingById.get(ch.incomingId) : undefined;
+      if (multi) {
+        if (input.preparedChapters) persistedChapters = [];
+        for (const ch of changes) {
           const chapterVis: "draft" | "published" | "members_only" =
             finalVisibility === "draft"
               ? ch.visibility
               : finalVisibility === "members_only" && ch.visibility === "published"
                 ? "members_only"
                 : ch.visibility;
-          if (matchedSlug !== undefined && ch.incomingId) {
-            usedSlugs.add(matchedSlug);
-            keptIds.push(ch.incomingId);
+          if (ch.incomingId && existingById.has(ch.incomingId)) {
             await tx.execute({
               sql: `UPDATE work_chapters
                        SET title = ?, sort_order = ?, content_html = ?, content_doc_json = ?,
@@ -515,36 +611,15 @@ async function publishIntoDatabase(
                 input.workId,
               ],
             });
-            persistedChapters.push({
+            persistedChapters?.push({
               id: ch.incomingId,
-              slug: matchedSlug,
+              slug: ch.slug,
               title: ch.title,
               sortOrder: ch.sortOrder,
               visibility: chapterVis,
             });
-            if (chapterVis !== "draft") {
-              tocEntries.push({
-                id: `toc-${matchedSlug}`,
-                chapterSlug: matchedSlug,
-                title: ch.title,
-                level: 1,
-                wordCount: ch.wordCount,
-              });
-            }
           } else {
             const chapterId = randomUUID();
-            const baseSlug =
-              ch.requestedSlug && /^[a-z0-9-]+$/u.test(ch.requestedSlug)
-                ? ch.requestedSlug
-                : `chapter-${ch.sortOrder + 1}`;
-            let finalSlug = baseSlug;
-            let suffix = 2;
-            while (usedSlugs.has(finalSlug) || [...existingById.values()].includes(finalSlug)) {
-              finalSlug = `${baseSlug}-${suffix}`;
-              suffix += 1;
-            }
-            usedSlugs.add(finalSlug);
-            keptIds.push(chapterId);
             await tx.execute({
               sql: `INSERT INTO work_chapters
                       (id, work_id, slug, title, sort_order, content_html, content_doc_json,
@@ -553,7 +628,7 @@ async function publishIntoDatabase(
               args: [
                 chapterId,
                 input.workId,
-                finalSlug,
+                ch.slug,
                 ch.title,
                 ch.sortOrder,
                 ch.contentHtml,
@@ -565,26 +640,17 @@ async function publishIntoDatabase(
                 nowIso,
               ],
             });
-            persistedChapters.push({
+            persistedChapters?.push({
               id: chapterId,
-              slug: finalSlug,
+              slug: ch.slug,
               title: ch.title,
               sortOrder: ch.sortOrder,
               visibility: chapterVis,
             });
-            if (chapterVis !== "draft") {
-              tocEntries.push({
-                id: `toc-${finalSlug}`,
-                chapterSlug: finalSlug,
-                title: ch.title,
-                level: 1,
-                wordCount: ch.wordCount,
-              });
-            }
           }
         }
 
-        const removedIds = [...existingById.keys()].filter((id) => !keptIds.includes(id));
+        const removedIds = input.preparedChapters ? omitted.map((ch) => ch.id) : [];
         if (removedIds.length > 0 && actorIsOwner) {
           const placeholders = removedIds.map(() => "?").join(", ");
           await tx.execute({
@@ -603,27 +669,11 @@ async function publishIntoDatabase(
             sql: `DELETE FROM work_chapters WHERE work_id = ? AND id IN (${placeholders})`,
             args: [input.workId, ...removedIds],
           });
-        } else if (removedIds.length > 0 && !actorIsOwner) {
-          // Non-owner editors cannot delete chapters; keep untouched chapters in toc_json so DB and TOC stay aligned.
-          for (const preservedId of removedIds) {
-            const preserved = existingMetaById.get(preservedId);
-            if (preserved && preserved.visibility !== "draft") {
-              tocEntries.push({
-                id: `toc-${preserved.slug}`,
-                chapterSlug: preserved.slug,
-                title: preserved.title,
-                level: 1,
-                wordCount: preserved.wordCount,
-              });
-            }
-          }
         }
-        await tx.execute({
-          sql: "UPDATE works SET toc_json = ? WHERE id = ?",
-          args: [JSON.stringify(tocEntries), input.workId],
-        });
       }
 
+      if (!multi && current?.structureMode === "multi_chapter")
+        await clearChapterDocuments(tx, input.workId);
       await applyBylines(tx, input.workId, existingCredits, bylines, nowIso);
       await applySubmissions(tx, input.workId, submissions, nowIso);
 
@@ -639,12 +689,12 @@ async function publishIntoDatabase(
           input.workId,
           input.actorId,
           input.payload.title,
-          input.contentHtml,
+          contentHtml,
           rawCss,
           compiledCss,
           sidenotesJson,
           typographyJson,
-          input.payload.contentDocJson,
+          contentDocJson,
           input.payload.isMilestone ? 1 : 0,
           input.payload.changeNote,
           nowIso,
@@ -672,6 +722,40 @@ async function publishIntoDatabase(
         args: [input.workId, input.actorId],
       });
 
+      // Commit both editing modes with the new IDs before the browser clears its recovery key.
+      if (privateDraft) {
+        const chapters = privateDraft.chapters.map((ch, i) => ({
+          ...ch,
+          ...persistedChapters?.[i],
+        }));
+        const index = privateDraft.chapters.findIndex(
+          (ch) => ch.id === privateDraft.activeChapterId,
+        );
+        const doc = draftDocument(
+          chapters,
+          chapters[index]?.id ?? null,
+          privateDraft.active.contentHtml,
+          privateDraft.active.contentDocJson,
+          privateDraft.structureMode,
+          privateDraft.single,
+          privateDraft.active.sidenotes,
+          privateDraft.bgm,
+        );
+        await tx.execute({
+          sql: "INSERT INTO work_drafts (id,work_id,chapter_id,editor_user_id,draft_title,draft_doc_json,draft_raw_css,draft_sidenotes_json,base_version,updated_at) VALUES (?,?,NULL,?,?,?,?,?,?,?)",
+          args: [
+            randomUUID(),
+            input.workId,
+            input.actorId,
+            input.payload.title,
+            doc,
+            rawCss,
+            JSON.stringify(privateDraft.active.sidenotes ?? []),
+            nextVersion,
+            nowIso,
+          ],
+        });
+      }
       // The invalidation intent commits atomically with the work mutation.
       const pendingTags = await queueWorkWriteTagsInTransaction(
         tx,
@@ -768,8 +852,7 @@ export async function publishWork(
       },
     );
     let preparedChapters: PreparedChapter[] | null = null;
-    let effectiveContentHtml = sanitized.html;
-    let effectiveWordCount = countWorkskinWords(sanitized.html);
+
     if (
       payload.structureMode === "multi_chapter" &&
       payload.chapters &&
@@ -791,15 +874,11 @@ export async function publishWork(
           sortOrder: idx,
           contentHtml: chSanitized.html,
           contentDocJson: ch.contentDocJson,
-          sidenotesJson: ch.sidenotesJson ?? "[]",
+          sidenotesJson: safeNotes(ch.sidenotesJson ?? "[]", targetSlug),
           wordCount: countWorkskinWords(chSanitized.html),
           visibility: ch.visibility,
         };
       });
-      const liveChapters = preparedChapters.filter((ch) => ch.visibility !== "draft");
-      const countedChapters = liveChapters.length > 0 ? liveChapters : preparedChapters;
-      effectiveWordCount = countedChapters.reduce((sum, ch) => sum + ch.wordCount, 0);
-      effectiveContentHtml = countedChapters[0]?.contentHtml ?? sanitized.html;
     }
     return {
       actorId: params.actorId,
@@ -807,10 +886,9 @@ export async function publishWork(
       workSlug: targetSlug,
       existing,
       payload,
-      contentHtml: effectiveContentHtml,
+      contentHtml: sanitized.html,
       compiledCss: sanitized.css,
-      wordCount: effectiveWordCount,
-      tocJson: "[]",
+      wordCount: countWorkskinWords(sanitized.html),
       preparedChapters,
       cssWarnings: sanitized.warnings,
       now: params.now,

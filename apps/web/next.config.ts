@@ -72,6 +72,30 @@ const config: NextConfig = {
         source: "/" + directory + "/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }],
       })),
+      ...[
+        "favicon.ico",
+        "favicon.svg",
+        "apple-touch-icon.png",
+        "brand-mark.svg",
+        "manifest.webmanifest",
+      ].map((asset) => ({
+        source: "/" + asset,
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=86400, s-maxage=604800, stale-while-revalidate=604800",
+          },
+        ],
+      })),
+      ...["offline-shell.html", "offline-shell.js"].map((asset) => ({
+        source: "/" + asset,
+        headers: [
+          {
+            key: "Cache-Control",
+            value: "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400",
+          },
+        ],
+      })),
       {
         source: "/sw.js",
         headers: [

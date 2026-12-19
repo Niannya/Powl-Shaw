@@ -284,313 +284,315 @@ export function SearchDirectoryClient({
 
       {/* Top Search Form + View/Sort Controls */}
       <search>
-      <form onSubmit={handleApplySubmit} className="flex flex-col gap-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="flex flex-1 items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]">
-            <Icon name="search" size={16} className="text-[var(--ink-muted)]" />
-            <input
-              type="search"
-              value={draft.query}
-              onChange={(e) => setDraft((prev) => ({ ...prev, query: e.target.value }))}
-              placeholder={searchCopy.queryPlaceholder}
-              aria-label={searchCopy.title}
-              className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] text-[var(--ink-primary)] focus:outline-none max-sm:text-[16px]"
-            />
+        <form onSubmit={handleApplySubmit} className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+            <div className="flex flex-1 items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]">
+              <Icon name="search" size={16} className="text-[var(--ink-muted)]" />
+              <input
+                type="search"
+                value={draft.query}
+                onChange={(e) => setDraft((prev) => ({ ...prev, query: e.target.value }))}
+                placeholder={searchCopy.queryPlaceholder}
+                aria-label={searchCopy.title}
+                className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] text-[var(--ink-primary)] focus:outline-none max-sm:text-[16px]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <ArictiaButton type="submit" tone="zone">
+                {p3.applyAction}
+              </ArictiaButton>
+              <PaperButton variant="secondary" onClick={() => setFiltersOpen((prev) => !prev)}>
+                <Icon name="sliders-horizontal" size={14} />
+                <span>
+                  {searchCopy.includeFilterLabel} / {searchCopy.excludeFilterLabel}
+                </span>
+              </PaperButton>
+              <PaperButton variant="secondary" onClick={handleResetFilters}>
+                {searchCopy.resetFilters}
+              </PaperButton>
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <ArictiaButton type="submit" tone="zone">
-              {p3.applyAction}
-            </ArictiaButton>
-            <PaperButton variant="secondary" onClick={() => setFiltersOpen((prev) => !prev)}>
-              <Icon name="sliders-horizontal" size={14} />
-              <span>
-                {searchCopy.includeFilterLabel} / {searchCopy.excludeFilterLabel}
-              </span>
-            </PaperButton>
-            <PaperButton variant="secondary" onClick={handleResetFilters}>
-              {searchCopy.resetFilters}
-            </PaperButton>
+          {/* AO3 Multi-Dimensional Include / Exclude Filter Drawer (collapsible on mobile, always accessible) */}
+          <div
+            className={`grid grid-cols-1 gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-4 lg:grid-cols-2 ${
+              filtersOpen ? "grid" : "hidden lg:grid"
+            }`}
+          >
+            {/* Column 1: Include Conditions */}
+            <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
+              <legend className="mb-1 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-primary)]">
+                {searchCopy.includeFilterLabel}
+              </legend>
+
+              {/* Editions & Categories */}
+              <div className="flex flex-col gap-1.5">
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  {p3.editionsHeading} / {p3.categoriesHeading}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    ["powlshaw_main", "special_event"] as const satisfies readonly EventCategory[]
+                  ).map((cat) => {
+                    const active = draft.eventCategories.includes(cat);
+                    return (
+                      <button
+                        key={cat}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            eventCategories: toggleValue(prev.eventCategories, cat),
+                          }))
+                        }
+                        className={`min-h-[32px] cursor-pointer border px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
+                          active
+                            ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                            : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {cat === "powlshaw_main" ? p3.categoryMain : p3.categorySpecial}
+                      </button>
+                    );
+                  })}
+                  {directory.facets.editions.map((ed) => {
+                    const active = draft.editions.includes(ed);
+                    return (
+                      <button
+                        key={ed}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            editions: toggleValue(prev.editions, ed),
+                          }))
+                        }
+                        className={`min-h-[32px] cursor-pointer border px-2 font-[family-name:var(--font-mono)] text-[12px] tabular-nums max-sm:min-h-[44px] ${
+                          active
+                            ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                            : "border-[var(--border-hair)] bg-[var(--bg-page)] text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        {String(ed).padStart(2, "0")}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Include Tracks */}
+              <div className="flex flex-col gap-1.5">
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  {p3.tracksHeading}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {categories.map((track) => {
+                    const active = draft.includeTracks.includes(track);
+                    return (
+                      <button
+                        key={track}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            includeTracks: toggleValue(prev.includeTracks, track),
+                          }))
+                        }
+                        className={`min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
+                          active
+                            ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                            : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
+                        }`}
+                      >
+                        {customTrackName(track) ?? trackLabels[track]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Include Author & Motif Tag (`标签`) */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    {p3.authorsHeading}
+                  </span>
+                  <select
+                    value={draft.includeAuthorSlugs[0] ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        includeAuthorSlugs: e.target.value ? [e.target.value] : [],
+                      }))
+                    }
+                    className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
+                  >
+                    <option value="">{p3.allOption}</option>
+                    {directory.facets.authors.map((au) => (
+                      <option key={au.slug} value={au.slug}>
+                        {formatVisibleDisplayName(au.displayName)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    {searchCopy.motifTagFilterLabel}
+                  </span>
+                  <select
+                    value={draft.includeMotifTags[0] ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        includeMotifTags: e.target.value ? [e.target.value] : [],
+                      }))
+                    }
+                    className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
+                  >
+                    <option value="">{p3.allOption}</option>
+                    {directory.facets.motifTags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+            </fieldset>
+
+            {/* Column 2: Exclude Conditions & Word Count Range */}
+            <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
+              <legend className="mb-1 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--accent-vermilion-ink)]">
+                {searchCopy.excludeFilterLabel}
+              </legend>
+
+              {/* Exclude Tracks */}
+              <div className="flex flex-col gap-1.5">
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  {p3.tracksHeading}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {categories.map((track) => {
+                    const active = draft.excludeTracks.includes(track);
+                    return (
+                      <button
+                        key={track}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() =>
+                          setDraft((prev) => ({
+                            ...prev,
+                            excludeTracks: toggleValue(prev.excludeTracks, track),
+                          }))
+                        }
+                        className={`min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
+                          active
+                            ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] line-through"
+                            : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)]"
+                        }`}
+                      >
+                        {customTrackName(track) ?? trackLabels[track]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Exclude Author (`NOT EXISTS` blind-safe) & Exclude Tag */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    {p3.authorsHeading}
+                  </span>
+                  <select
+                    value={draft.excludeAuthorSlugs[0] ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        excludeAuthorSlugs: e.target.value ? [e.target.value] : [],
+                      }))
+                    }
+                    className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
+                  >
+                    <option value="">{p3.allOption}</option>
+                    {directory.facets.authors.map((au) => (
+                      <option key={au.slug} value={au.slug}>
+                        {formatVisibleDisplayName(au.displayName)}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                    {searchCopy.motifTagFilterLabel}
+                  </span>
+                  <select
+                    value={draft.excludeMotifTags[0] ?? ""}
+                    onChange={(e) =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        excludeMotifTags: e.target.value ? [e.target.value] : [],
+                      }))
+                    }
+                    className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
+                  >
+                    <option value="">{p3.allOption}</option>
+                    {directory.facets.motifTags.map((tag) => (
+                      <option key={tag} value={tag}>
+                        {tag}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              {/* Word Count Bounds */}
+              <div className="flex flex-col gap-1">
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                  {p3.wordRangeHeading}
+                </span>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    value={draft.minWords ?? ""}
+                    placeholder={p3.minWordsPlaceholder}
+                    onChange={(e) => {
+                      const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
+                      setDraft((prev) => ({
+                        ...prev,
+                        minWords:
+                          parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
+                      }));
+                    }}
+                    className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={draft.maxWords ?? ""}
+                    placeholder={p3.maxWordsPlaceholder}
+                    onChange={(e) => {
+                      const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
+                      setDraft((prev) => ({
+                        ...prev,
+                        maxWords:
+                          parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
+                      }));
+                    }}
+                    className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
+                  />
+                </div>
+              </div>
+            </fieldset>
           </div>
-        </div>
-
-        {/* AO3 Multi-Dimensional Include / Exclude Filter Drawer (collapsible on mobile, always accessible) */}
-        <div
-          className={`grid grid-cols-1 gap-4 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-4 lg:grid-cols-2 ${
-            filtersOpen ? "grid" : "hidden lg:grid"
-          }`}
-        >
-          {/* Column 1: Include Conditions */}
-          <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-            <legend className="mb-1 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--ink-primary)]">
-              {searchCopy.includeFilterLabel}
-            </legend>
-
-            {/* Editions & Categories */}
-            <div className="flex flex-col gap-1.5">
-              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                {p3.editionsHeading} / {p3.categoriesHeading}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {(
-                  ["powlshaw_main", "special_event"] as const satisfies readonly EventCategory[]
-                ).map((cat) => {
-                  const active = draft.eventCategories.includes(cat);
-                  return (
-                    <button
-                      key={cat}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          eventCategories: toggleValue(prev.eventCategories, cat),
-                        }))
-                      }
-                      className={`min-h-[32px] cursor-pointer border px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
-                        active
-                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                          : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {cat === "powlshaw_main" ? p3.categoryMain : p3.categorySpecial}
-                    </button>
-                  );
-                })}
-                {directory.facets.editions.map((ed) => {
-                  const active = draft.editions.includes(ed);
-                  return (
-                    <button
-                      key={ed}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          editions: toggleValue(prev.editions, ed),
-                        }))
-                      }
-                      className={`min-h-[32px] cursor-pointer border px-2 font-[family-name:var(--font-mono)] text-[12px] tabular-nums max-sm:min-h-[44px] ${
-                        active
-                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                          : "border-[var(--border-hair)] bg-[var(--bg-page)] text-[var(--ink-secondary)]"
-                      }`}
-                    >
-                      {String(ed).padStart(2, "0")}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Include Tracks */}
-            <div className="flex flex-col gap-1.5">
-              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                {p3.tracksHeading}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {categories.map((track) => {
-                  const active = draft.includeTracks.includes(track);
-                  return (
-                    <button
-                      key={track}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          includeTracks: toggleValue(prev.includeTracks, track),
-                        }))
-                      }
-                      className={`min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
-                        active
-                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                          : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-subtle-strong)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
-                      }`}
-                    >
-                      {customTrackName(track) ?? trackLabels[track]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Include Author & Motif Tag (`标签`) */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {p3.authorsHeading}
-                </span>
-                <select
-                  value={draft.includeAuthorSlugs[0] ?? ""}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      includeAuthorSlugs: e.target.value ? [e.target.value] : [],
-                    }))
-                  }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
-                >
-                  <option value="">{p3.allOption}</option>
-                  {directory.facets.authors.map((au) => (
-                    <option key={au.slug} value={au.slug}>
-                      {formatVisibleDisplayName(au.displayName)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {searchCopy.motifTagFilterLabel}
-                </span>
-                <select
-                  value={draft.includeMotifTags[0] ?? ""}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      includeMotifTags: e.target.value ? [e.target.value] : [],
-                    }))
-                  }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
-                >
-                  <option value="">{p3.allOption}</option>
-                  {directory.facets.motifTags.map((tag) => (
-                    <option key={tag} value={tag}>
-                      {tag}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-          </fieldset>
-
-          {/* Column 2: Exclude Conditions & Word Count Range */}
-          <fieldset className="m-0 flex flex-col gap-3 border-0 p-0">
-            <legend className="mb-1 border-b border-[var(--border-hair)] pb-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.1em] text-[var(--accent-vermilion-ink)]">
-              {searchCopy.excludeFilterLabel}
-            </legend>
-
-            {/* Exclude Tracks */}
-            <div className="flex flex-col gap-1.5">
-              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                {p3.tracksHeading}
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {categories.map((track) => {
-                  const active = draft.excludeTracks.includes(track);
-                  return (
-                    <button
-                      key={track}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        setDraft((prev) => ({
-                          ...prev,
-                          excludeTracks: toggleValue(prev.excludeTracks, track),
-                        }))
-                      }
-                      className={`min-h-[32px] cursor-pointer border px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium max-sm:min-h-[44px] ${
-                        active
-                          ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)] line-through"
-                          : "border-[var(--border-control)] bg-transparent text-[var(--ink-secondary)]"
-                      }`}
-                    >
-                      {customTrackName(track) ?? trackLabels[track]}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
-            {/* Exclude Author (`NOT EXISTS` blind-safe) & Exclude Tag */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <label className="flex flex-col gap-1">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {p3.authorsHeading}
-                </span>
-                <select
-                  value={draft.excludeAuthorSlugs[0] ?? ""}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      excludeAuthorSlugs: e.target.value ? [e.target.value] : [],
-                    }))
-                  }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
-                >
-                  <option value="">{p3.allOption}</option>
-                  {directory.facets.authors.map((au) => (
-                    <option key={au.slug} value={au.slug}>
-                      {formatVisibleDisplayName(au.displayName)}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1">
-                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                  {searchCopy.motifTagFilterLabel}
-                </span>
-                <select
-                  value={draft.excludeMotifTags[0] ?? ""}
-                  onChange={(e) =>
-                    setDraft((prev) => ({
-                      ...prev,
-                      excludeMotifTags: e.target.value ? [e.target.value] : [],
-                    }))
-                  }
-                  className="border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 py-2 font-[family-name:var(--font-ui)] text-[12px] leading-[1.35] font-medium text-[var(--ink-primary)] max-sm:text-[16px] [@media(pointer:coarse)]:py-2.5"
-                >
-                  <option value="">{p3.allOption}</option>
-                  {directory.facets.motifTags.map((tag) => (
-                    <option key={tag} value={tag}>
-                      {tag}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-
-            {/* Word Count Bounds */}
-            <div className="flex flex-col gap-1">
-              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                {p3.wordRangeHeading}
-              </span>
-              <div className="grid grid-cols-2 gap-2">
-                <input
-                  type="number"
-                  min={0}
-                  value={draft.minWords ?? ""}
-                  placeholder={p3.minWordsPlaceholder}
-                  onChange={(e) => {
-                    const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
-                    setDraft((prev) => ({
-                      ...prev,
-                      minWords: parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
-                    }));
-                  }}
-                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
-                />
-                <input
-                  type="number"
-                  min={0}
-                  value={draft.maxWords ?? ""}
-                  placeholder={p3.maxWordsPlaceholder}
-                  onChange={(e) => {
-                    const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
-                    setDraft((prev) => ({
-                      ...prev,
-                      maxWords: parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
-                    }));
-                  }}
-                  className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
-                />
-              </div>
-            </div>
-          </fieldset>
-        </div>
-      </form>
+        </form>
       </search>
 
       {directory.hasIncludeExcludeConflict ? (

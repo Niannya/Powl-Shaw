@@ -68,6 +68,8 @@ export interface ReviewComposerPanelProps {
   readonly pendingCitations: readonly ReviewDraftCitation[];
   readonly onRemoveCitation: (index: number) => void;
   readonly editingSeed?: ComposerEditingSeed | null;
+  /** Opaque per-account draft scope (`P0-07`). */
+  readonly accountScope?: string | null;
   readonly onClose: () => void;
   readonly onSubmitted: (workSlug: string | null) => void;
   readonly siteCopy?: SiteCopyCatalog;
@@ -109,6 +111,7 @@ export function ReviewComposerPanel({
   pendingCitations,
   onRemoveCitation,
   editingSeed = null,
+  accountScope = null,
   onClose,
   onSubmitted,
   siteCopy = SITE_COPY,
@@ -139,7 +142,9 @@ export function ReviewComposerPanel({
   const [notice, setNotice] = useState<{ variant: "success" | "error"; text: string } | null>(null);
   const { cooldownSeconds, startCooldown } = useRetryCooldown();
 
-  const draftKey = buildReviewDraftKey(eventSlug, trackSlug, selectedWorkSlug);
+  const draftKey = accountScope
+    ? buildReviewDraftKey(eventSlug, trackSlug, selectedWorkSlug, accountScope)
+    : null;
   const hydratedDraftKeyRef = useRef<string | null>(null);
 
   const activeWork = workOptions.find((w) => w.slug === selectedWorkSlug) ?? null;
@@ -148,9 +153,9 @@ export function ReviewComposerPanel({
     !editingSeed && enablePassTicket && !isTeaRoomTrack && selectedWorkSlug !== null && !isSelfWork;
   const netWords = countNetWords(bodyMarkdown);
 
-  // Load local draft on target switch (skip when editing an existing server review)
+  // Load local draft on target switch (skip when editing an existing server review or lacking account scope)
   useEffect(() => {
-    if (editingSeed) return;
+    if (editingSeed || !draftKey) return;
     let active = true;
     hydratedDraftKeyRef.current = null;
     void loadReviewDraft(draftKey).then((saved) => {
@@ -178,7 +183,7 @@ export function ReviewComposerPanel({
 
   // Debounced local autosave
   useEffect(() => {
-    if (editingSeed || hydratedDraftKeyRef.current !== draftKey) return;
+    if (editingSeed || !draftKey || hydratedDraftKeyRef.current !== draftKey) return;
     if (bodyMarkdown.trim().length === 0 && judgeDisplayName.trim().length === 0) return;
     const timer = window.setTimeout(() => {
       void saveReviewDraft({
@@ -332,7 +337,7 @@ export function ReviewComposerPanel({
         return;
       }
 
-      if (!editingSeed) {
+      if (!editingSeed && draftKey) {
         await clearReviewDraft(draftKey);
       }
       setBodyMarkdown("");

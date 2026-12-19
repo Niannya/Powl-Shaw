@@ -33,29 +33,51 @@ export interface SeedUserInput {
   resetExpiresAt?: string | null;
   inboxRssTokenHash?: string | null;
   isActive?: 0 | 1;
+  profileNickname?: string;
   createdAt?: string;
 }
 
 export async function seedUser(client: LibsqlClient, input: SeedUserInput = {}): Promise<string> {
   const id = input.id ?? randomUUID();
+  const hasNickname = typeof input.profileNickname === "string";
   await client.execute({
-    sql: `INSERT INTO users
+    sql: hasNickname
+      ? `INSERT INTO users
+            (id, username, password_hash, role, status, require_pre_review, reset_token_hash,
+             reset_expires_at, inbox_rss_token_hash, is_active, profile_nickname, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      : `INSERT INTO users
             (id, username, password_hash, role, status, require_pre_review, reset_token_hash,
              reset_expires_at, inbox_rss_token_hash, is_active, created_at)
           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    args: [
-      id,
-      input.username ?? `user-${id.slice(0, 8)}`,
-      input.passwordHash ?? "scrypt-placeholder",
-      input.role ?? "member",
-      input.status ?? "active",
-      input.requirePreReview ?? 0,
-      input.resetTokenHash ?? null,
-      input.resetExpiresAt ?? null,
-      input.inboxRssTokenHash ?? null,
-      input.isActive ?? 1,
-      input.createdAt ?? P2_NOW,
-    ],
+    args: hasNickname
+      ? [
+          id,
+          input.username ?? `user-${id.slice(0, 8)}`,
+          input.passwordHash ?? "scrypt-placeholder",
+          input.role ?? "member",
+          input.status ?? "active",
+          input.requirePreReview ?? 0,
+          input.resetTokenHash ?? null,
+          input.resetExpiresAt ?? null,
+          input.inboxRssTokenHash ?? null,
+          input.isActive ?? 1,
+          input.profileNickname!,
+          input.createdAt ?? P2_NOW,
+        ]
+      : [
+          id,
+          input.username ?? `user-${id.slice(0, 8)}`,
+          input.passwordHash ?? "scrypt-placeholder",
+          input.role ?? "member",
+          input.status ?? "active",
+          input.requirePreReview ?? 0,
+          input.resetTokenHash ?? null,
+          input.resetExpiresAt ?? null,
+          input.inboxRssTokenHash ?? null,
+          input.isActive ?? 1,
+          input.createdAt ?? P2_NOW,
+        ],
   });
   return id;
 }

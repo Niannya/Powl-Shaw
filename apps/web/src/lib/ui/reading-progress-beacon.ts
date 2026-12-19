@@ -8,7 +8,10 @@
  *   safe out-of-order delivery.
  */
 
-const PENDING_QUEUE_KEY = "ps:reading:pending-progress";
+import { getClientAccountScope } from "./auth-cookie";
+
+const LEGACY_PENDING_QUEUE_KEY = "ps:reading:pending-progress";
+const SCOPED_QUEUE_PREFIX = "ps:reading:pending-progress:v2:";
 
 export interface ReadingProgressPayload {
   readonly bookSlug: string;
@@ -18,6 +21,8 @@ export interface ReadingProgressPayload {
   readonly replaceCompleted?: boolean | undefined;
   readonly spoilerLockEnabled?: boolean | undefined;
   readonly clientRecordedAt: string;
+  /** Opaque per-account client scope (`P1-06`). Never sent to server; prevents cross-account replay. */
+  readonly accountScope?: string | null | undefined;
 }
 
 type FetchLaterFn = (
@@ -25,10 +30,29 @@ type FetchLaterFn = (
   init?: RequestInit & { activateAfter?: number },
 ) => { readonly activated: boolean };
 
-function readPendingQueue(): Record<string, ReadingProgressPayload> {
-  if (typeof window === "undefined") return {};
+function resolveQueueScope(explicitScope?: string | null): string | null {
+  if (typeof explicitScope === "string" && explicitScope.length > 0) return explicitScope;
+  return getClientAccountScope();
+}
+
+function queueStorageKey(scope: string): string {
+  return `${SCOPED_QUEUE_PREFIX}${scope}`;
+}
+
+function dropLegacyOwnerlessQueue(): void {
+  if (typeof window === "undefined") return;
   try {
-    const raw = window.localStorage.getItem(PENDING_QUEUE_KEY);
+    window.localStorage.removeItem(LEGACY_PENDING_QUEUE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function readPendingQueue(scope: string | null): Record<string, ReadingProgressPayload> {
+  if (typeof window === "undefined" || !scope) return {};
+  dropLegacyOwnerlessQueue();
+  try {
+    const raw = window.localStorage.getItem(queueStorageKey(scope));
     if (!raw) return {};
     const parsed = JSON.parse(raw) as unknown;
     if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
@@ -38,29 +62,54 @@ function readPendingQueue(): Record<string, ReadingProgressPayload> {
   }
 }
 
-function writePendingQueue(queue: Record<string, ReadingProgressPayload>): void {
-  if (typeof window === "undefined") return;
+function writePendingQueue(
+  scope: string | null,
+  queue: Record<string, ReadingProgressPayload>,
+): void {
+  if (typeof window === "undefined" || !scope) return;
   try {
     const keys = Object.keys(queue);
     if (keys.length === 0) {
-      window.localStorage.removeItem(PENDING_QUEUE_KEY);
+      window.localStorage.removeItem(queueStorageKey(scope));
     } else {
-      window.localStorage.setItem(PENDING_QUEUE_KEY, JSON.stringify(queue));
+      window.localStorage.setItem(queueStorageKey(scope), JSON.stringify(queue));
     }
   } catch {
     // Ignore storage quota errors
   }
 }
 
+export function clearPendingReadingProgress(explicitScope?: string | null): void {
+  if (typeof window === "undefined") return;
+  dropLegacyOwnerlessQueue();
+  try {
+    if (explicitScope) {
+      window.localStorage.removeItem(queueStorageKey(explicitScope));
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(SCOPED_QUEUE_PREFIX)) keysToRemove.push(k);
+    }
+    for (const k of keysToRemove) window.localStorage.removeItem(k);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function enqueuePendingProgress(payload: ReadingProgressPayload): void {
-  const queue = readPendingQueue();
+  const scope = resolveQueueScope(payload.accountScope);
+  if (!scope) return;
+  const queue = readPendingQueue(scope);
   const prev = queue[payload.bookSlug];
+  const scopedPayload: ReadingProgressPayload = { ...payload, accountScope: scope };
   if (prev && payload.replaceCompleted !== true) {
     const mergedCompleted = Array.from(
       new Set([...prev.completedChapterIndices, ...payload.completedChapterIndices]),
     ).sort((a, b) => a - b);
     queue[payload.bookSlug] = {
-      ...payload,
+      ...scopedPayload,
       lastChapterIndex: Math.max(prev.lastChapterIndex, payload.lastChapterIndex),
       lastScrollParagraph:
         payload.lastChapterIndex >= prev.lastChapterIndex
@@ -69,9 +118,14 @@ export function enqueuePendingProgress(payload: ReadingProgressPayload): void {
       completedChapterIndices: mergedCompleted,
     };
   } else {
-    queue[payload.bookSlug] = payload;
+    queue[payload.bookSlug] = scopedPayload;
   }
-  writePendingQueue(queue);
+  writePendingQueue(scope, queue);
+}
+
+function wirePayload(payload: ReadingProgressPayload): ReadingProgressPayload {
+  const scope = resolveQueueScope(payload.accountScope);
+  return scope ? { ...payload, accountScope: scope } : payload;
 }
 
 export async function postReadingProgress(payload: ReadingProgressPayload): Promise<{
@@ -83,13 +137,16 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
     readonly spoilerLockEnabled: boolean;
   };
 }> {
+  const scope = resolveQueueScope(payload.accountScope);
   const url = `/api/reading/${encodeURIComponent(payload.bookSlug)}/progress`;
   try {
-    const res = await fetch(url, {
+    const progressInit: RequestInit & { priority?: "high" | "low" | "auto" } = {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(payload),
-    });
+      body: JSON.stringify(wirePayload(payload)),
+      priority: "low",
+    };
+    const res = await fetch(url, progressInit);
     if (!res.ok) {
       if (res.status >= 500) enqueuePendingProgress(payload);
       return { ok: false };
@@ -100,10 +157,10 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
       completedChapterIndices: number[];
       spoilerLockEnabled: boolean;
     };
-    const queue = readPendingQueue();
+    const queue = readPendingQueue(scope);
     if (queue[payload.bookSlug]) {
       delete queue[payload.bookSlug];
-      writePendingQueue(queue);
+      writePendingQueue(scope, queue);
     }
     return { ok: true, data };
   } catch {
@@ -112,24 +169,30 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
   }
 }
 
-export async function flushPendingReadingProgress(): Promise<void> {
+export async function flushPendingReadingProgress(explicitScope?: string | null): Promise<void> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return;
-  const queue = readPendingQueue();
+  const scope = resolveQueueScope(explicitScope);
+  if (!scope) {
+    dropLegacyOwnerlessQueue();
+    return;
+  }
+  const queue = readPendingQueue(scope);
   const entries = Object.values(queue);
   for (const payload of entries) {
-    await postReadingProgress(payload);
+    if (payload.accountScope && payload.accountScope !== scope) continue;
+    await postReadingProgress({ ...payload, accountScope: scope });
   }
 }
 
 /**
  * Unload/background beacon flush (`07 §4 R3`):
  * Dispatches synchronously on `visibilitychange` (`hidden`) or `pagehide` via `navigator.sendBeacon`
- * (or `fetchLater` when supported), falling back to `localStorage` queue when offline.
+ * (or `fetchLater` when supported), falling back to account-scoped `localStorage` queue when offline.
  */
 export function sendReadingProgressBeacon(payload: ReadingProgressPayload): boolean {
   if (typeof window === "undefined") return false;
   const url = `/api/reading/${encodeURIComponent(payload.bookSlug)}/progress`;
-  const serialized = JSON.stringify(payload);
+  const serialized = JSON.stringify(wirePayload(payload));
 
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
     enqueuePendingProgress(payload);

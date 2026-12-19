@@ -81,7 +81,7 @@ async function event(
     reviewDeadlineAt: options.reviewDeadline ?? LATER,
   });
   await db.execute({
-    sql: "UPDATE events SET writing_deadline_at = ?, capabilities_config_json = ? WHERE id = ?",
+    sql: "UPDATE events SET enable_pass_ticket = 1, writing_deadline_at = ?, capabilities_config_json = ? WHERE id = ?",
     args: [
       fixture.clock,
       JSON.stringify({ visibilityMode: options.anonymous ? "stage_anonymous" : "public_signed" }),

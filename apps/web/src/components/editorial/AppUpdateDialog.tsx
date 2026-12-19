@@ -7,37 +7,17 @@ import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { EffectiveTheme, PaperKey } from "@/lib/ui/appearance";
 import {
   CHECK_APP_UPDATE_EVENT,
-  getNativeAppVersion,
   getNativePlatform,
   isCapacitorNative,
   openExternalUrlNatively,
 } from "@/lib/ui/native-bridge";
 import type { AppVersionPayload } from "@/app/api/app/version/route";
 
-const LAST_CHECK_KEY = "ps-app-update-last-check";
-const IGNORED_VERSION_KEY = "ps-app-update-ignored";
-const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
-
-function compareSemver(a: string, b: string): number {
-  const parse = (raw: string) => {
-    const clean = raw.trim().replace(/^v/, "");
-    const dashIdx = clean.indexOf("-");
-    const core = dashIdx >= 0 ? clean.slice(0, dashIdx) : clean;
-    const pre = dashIdx >= 0 ? clean.slice(dashIdx + 1) : "";
-    const parts = core.split(".").map((n) => Number.parseInt(n, 10) || 0);
-    return { parts, pre };
-  };
-  const pa = parse(a);
-  const pb = parse(b);
-  for (let i = 0; i < 3; i += 1) {
-    const diff = (pa.parts[i] ?? 0) - (pb.parts[i] ?? 0);
-    if (diff !== 0) return diff;
-  }
-  // Stable release > prerelease of same core version
-  if (!pa.pre && pb.pre) return 1;
-  if (pa.pre && !pb.pre) return -1;
-  return pa.pre.localeCompare(pb.pre);
-}
+import {
+  compareSemver,
+  createAppUpdateCheck,
+  IGNORED_VERSION_KEY,
+} from "@/lib/ui/app-update-check";
 
 export interface AppUpdateDialogProps {
   readonly paper: PaperKey;
@@ -63,83 +43,17 @@ export function AppUpdateDialog({
   }, [mobileAppCopy]);
   const [release, setRelease] = useState<AppVersionPayload | null>(null);
   const [currentVersion, setCurrentVersion] = useState<string | null>(null);
-  const inFlightRef = useRef<boolean>(false);
 
   useEffect(() => {
-    let cancelled = false;
-
-    const checkUpdate = async (manual: boolean) => {
-      if (inFlightRef.current) return;
-      const native = isCapacitorNative();
-      if (!manual && !native) return;
-
-      if (!manual) {
-        try {
-          const lastCheck = Number(window.localStorage.getItem(LAST_CHECK_KEY) ?? "0");
-          if (Number.isFinite(lastCheck) && Date.now() - lastCheck < CHECK_INTERVAL_MS) {
-            return;
-          }
-        } catch {
-          // Proceed on restricted storage
-        }
-      }
-
-      if (manual) {
-        onNotify(mobileAppCopyRef.current.updateCheckingStatus);
-      }
-
-      inFlightRef.current = true;
-      try {
-        const installed = native ? await getNativeAppVersion() : null;
-        // If native version cannot be probed reliably, skip silent auto-nag to avoid infinite loop.
-        if (!manual && native && !installed) return;
-        const url = manual ? `/api/app/version?fresh=1&_t=${Date.now()}` : "/api/app/version";
-        const res = await fetch(url, { cache: "no-store" });
-        if (!res.ok || cancelled) {
-          if (manual) onNotify(mobileAppCopyRef.current.updateErrorStatus);
-          return;
-        }
-        const payload = (await res.json()) as AppVersionPayload;
-        try {
-          window.localStorage.setItem(LAST_CHECK_KEY, String(Date.now()));
-        } catch {
-          // Ignore storage error
-        }
-        if (cancelled) return;
-
-        if (!native || !installed) {
-          // Web manual check or unknown native version opens release info directly without fake version diff.
-          setCurrentVersion(null);
-          setRelease(payload);
-          return;
-        }
-
-        if (compareSemver(payload.latestVersion, installed) <= 0) {
-          if (manual) {
-            onNotify(mobileAppCopyRef.current.updateLatestStatus);
-            setCurrentVersion(installed);
-            setRelease(payload);
-          }
-          return;
-        }
-
-        if (!manual) {
-          try {
-            const ignored = window.localStorage.getItem(IGNORED_VERSION_KEY);
-            if (ignored === payload.latestVersion) return;
-          } catch {
-            // Ignore
-          }
-        }
-
+    const controller = new AbortController();
+    const checkUpdate = createAppUpdateCheck(
+      (status) => onNotify(mobileAppCopyRef.current[status]),
+      (payload, installed) => {
         setCurrentVersion(installed);
         setRelease(payload);
-      } catch {
-        if (manual) onNotify(mobileAppCopyRef.current.updateErrorStatus);
-      } finally {
-        inFlightRef.current = false;
-      }
-    };
+      },
+      controller.signal,
+    );
 
     const timer = window.setTimeout(() => {
       void checkUpdate(false);
@@ -151,7 +65,7 @@ export function AppUpdateDialog({
     window.addEventListener(CHECK_APP_UPDATE_EVENT, onManualCheck);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       window.clearTimeout(timer);
       window.removeEventListener(CHECK_APP_UPDATE_EVENT, onManualCheck);
     };
@@ -163,15 +77,26 @@ export function AppUpdateDialog({
     (platform === "web" &&
       typeof navigator !== "undefined" &&
       /Android/i.test(navigator.userAgent));
+  const isIos =
+    platform === "ios" ||
+    (platform === "web" &&
+      typeof navigator !== "undefined" &&
+      /iPhone|iPad|iPod/i.test(navigator.userAgent));
   const isNative = isCapacitorNative();
+  const androidTarget = release?.directAndroidApkUrl ?? release?.androidApkUrl ?? null;
+  const iosTarget = release?.directIosIpaUrl ?? release?.iosIpaUrl ?? null;
+  const primaryDownloadUrl = isAndroid ? androidTarget : isIos ? iosTarget : androidTarget;
+  const secondaryDirectUrl = !isAndroid && !isIos ? iosTarget : null;
 
   const openUrl = (url: string) => {
+    const absoluteUrl =
+      typeof window !== "undefined" ? new URL(url, window.location.origin).href : url;
     if (isNative) {
-      void openExternalUrlNatively(url, paper, effectiveTheme).then((opened) => {
-        if (!opened) window.open(url, "_blank", "noopener,noreferrer");
+      void openExternalUrlNatively(absoluteUrl, paper, effectiveTheme).then((opened) => {
+        if (!opened) window.open(absoluteUrl, "_blank", "noopener,noreferrer");
       });
     } else {
-      window.open(url, "_blank", "noopener,noreferrer");
+      window.open(absoluteUrl, "_blank", "noopener,noreferrer");
     }
   };
 
@@ -216,7 +141,7 @@ export function AppUpdateDialog({
           </div>
 
           {release.notesSummary.length > 0 ? (
-            <ul className="m-0 list-disc space-y-1.5 pl-5 font-[family-name:var(--font-body-serif)] text-[0.9rem] font-normal leading-[1.65] text-[var(--ink-primary)]">
+            <ul className="m-0 max-h-[34vh] list-disc space-y-1.5 overflow-y-auto pr-1.5 pl-5 font-[family-name:var(--font-body-serif)] text-[0.9rem] font-normal leading-[1.65] text-[var(--ink-primary)]">
               {release.notesSummary.map((line, idx) => (
                 <li key={idx}>{line}</li>
               ))}
@@ -224,26 +149,39 @@ export function AppUpdateDialog({
           ) : null}
 
           <p className="m-0 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] p-3 leading-[1.65] text-[var(--ink-secondary)]">
-            {isAndroid ? mobileAppCopy.updateDialogAndroidHint : mobileAppCopy.updateDialogIosHint}
+            {isAndroid
+              ? mobileAppCopy.updateDialogAndroidHint
+              : isIos
+                ? mobileAppCopy.updateDialogIosHint
+                : mobileAppCopy.updateDialogDesktopHint}
           </p>
 
           <div className="flex flex-col gap-2.5 pt-1">
             <ArictiaButton
               type="button"
               tone="zone"
-              onClick={() => {
-                const targetUrl =
-                  isAndroid && release.androidApkUrl ? release.androidApkUrl : release.releaseUrl;
-                openUrl(targetUrl);
-              }}
+              onClick={() => openUrl(primaryDownloadUrl ?? release.releaseUrl)}
             >
-              <Icon name={isAndroid ? "download" : "arrow-up-right"} size={14} />
+              <Icon name={primaryDownloadUrl ? "download" : "arrow-up-right"} size={14} />
               <span>
-                {isAndroid
-                  ? mobileAppCopy.updateDialogDownloadAndroid
-                  : mobileAppCopy.updateDialogOpenReleaseIos}
+                {!primaryDownloadUrl
+                  ? mobileAppCopy.updateDialogOpenReleaseIos
+                  : isIos
+                    ? mobileAppCopy.updateDialogDownloadIos
+                    : mobileAppCopy.updateDialogDownloadAndroid}
               </span>
             </ArictiaButton>
+
+            {secondaryDirectUrl ? (
+              <PaperButton
+                type="button"
+                variant="secondary"
+                onClick={() => openUrl(secondaryDirectUrl)}
+              >
+                <Icon name="download" size={13} />
+                <span>{mobileAppCopy.updateDialogDownloadIos}</span>
+              </PaperButton>
+            ) : null}
 
             <div className="grid grid-cols-2 gap-2">
               <PaperButton

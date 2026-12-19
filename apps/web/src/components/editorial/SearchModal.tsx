@@ -173,8 +173,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
       if (event.nativeEvent.isComposing) return;
       event.preventDefault();
       const trimmed = query.trim();
-      const responseMatchesCurrentQuery =
-        response !== null && response.query.trim() === trimmed;
+      const responseMatchesCurrentQuery = response !== null && response.query.trim() === trimmed;
       const active =
         responseMatchesCurrentQuery && activeIndex >= 0 ? flatEntries[activeIndex] : null;
       if (active) {

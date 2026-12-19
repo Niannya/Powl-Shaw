@@ -70,6 +70,7 @@ describe("sealed work search projection", () => {
   it("indexes a sealed work and its chapters by stage alias only through the cron drain", async () => {
     const authorId = await seedAuthor(client, { slug: "pen-alias" });
     const workId = await seedWork(client, {
+      structureMode: "multi_chapter",
       title: "真实标题",
       contentHtml: "<p>绝密正文甲</p>",
       visibility: "submitted_sealed",
@@ -119,6 +120,7 @@ describe("sealed work search projection", () => {
 describe("work chapter documents through the real cron drain", () => {
   it("rebuilds chapter docs with work + chapter title once the work is published", async () => {
     const workId = await seedWork(client, {
+      structureMode: "multi_chapter",
       title: "海上",
       contentHtml: "<p>题为作品</p>",
       visibility: "published",
@@ -144,7 +146,11 @@ describe("work chapter documents through the real cron drain", () => {
   });
 
   it("narrows chapter docs to members_only with the chapter visibility", async () => {
-    const workId = await seedWork(client, { visibility: "members_only", needsSearchReindex: 1 });
+    const workId = await seedWork(client, {
+      structureMode: "multi_chapter",
+      visibility: "members_only",
+      needsSearchReindex: 1,
+    });
     const chapterId = await seedChapter(client, { workId, visibility: "members_only" });
     await reindexPendingWorks(client, { now: new Date(P2_NOW) });
     expect((await readDocument("work_chapter", chapterId))?.["visibility_scope"]).toBe(
@@ -157,6 +163,7 @@ describe("withdraw removes work and chapter documents in the transaction", () =>
   it("deletes both docs instead of waiting for the cron drain", async () => {
     const owner = await seedOwner();
     const workId = await seedWork(client, {
+      structureMode: "multi_chapter",
       visibility: "published",
       initialPublishedAt: P2_NOW,
       needsSearchReindex: 1,

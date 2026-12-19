@@ -40,6 +40,7 @@ export type ClaimErrorCode =
   | "author_already_claimed"
   | "invalid_target"
   | "claim_not_pending"
+  | "ambiguous_credit"
   | "claim_not_approved"
   | "already_reverted"
   | "rate_limited";
@@ -125,8 +126,32 @@ export interface ClaimProofMeta {
 
 export type ClaimMode = "legacy" | "work_first";
 
-const CLAIM_META_PREFIX = /^\[PS_CLAIM_V1:(legacy|work_first):([^\]\n]*)\]\n?/u;
+const CLAIM_META_PREFIX = /^\[PS_CLAIM_V1:(legacy|work_first):([^:\]\n]*)(?::([^\]\n]*))?\]\n?/u;
 const STRUCTURED_NOTE_PREFIX = /^\[(?:PS_CLAIM_V1|PEN_NAME):/u;
+
+interface ClaimTransfer {
+  creditId: string;
+  originalAuthorId: string;
+  targetAuthorId: string;
+}
+function readTransfer(note: string, workId: string): ClaimTransfer | null | undefined {
+  const encoded = CLAIM_META_PREFIX.exec(note)?.[3];
+  if (encoded === undefined) return undefined;
+  try {
+    const ledger = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
+    const entry = Object.hasOwn(ledger, workId) ? ledger[workId] : null;
+    if (
+      entry &&
+      [entry.creditId, entry.originalAuthorId, entry.targetAuthorId].every(
+        (id) => typeof id === "string" && id.length > 0,
+      )
+    )
+      return entry;
+  } catch {
+    /* Malformed approval metadata must never fall back to another credit. */
+  }
+  return null;
+}
 
 function escapeClaimNote(note: string): string {
   return STRUCTURED_NOTE_PREFIX.test(note) ? `\\${note}` : note;
@@ -656,6 +681,7 @@ export async function approvePenNameClaim(
     const claimMode =
       parseClaimMode(claim.proofNote) ??
       (claim.targetWorkIds.length === 0 ? "legacy" : "work_first");
+    const transfers = new Map<string, ClaimTransfer>();
     let targetAuthorId = claim.authorId;
     let targetAuthorSlug = claim.authorSlug;
     let targetAuthorDisplayName = claim.authorDisplayName;
@@ -786,6 +812,11 @@ export async function approvePenNameClaim(
               args: [chosen.creditId],
             });
           } else {
+            transfers.set(workId, {
+              creditId: chosen.creditId,
+              originalAuthorId: chosen.authorId,
+              targetAuthorId,
+            });
             await tx.execute({
               sql: "UPDATE work_authors SET author_id = ? WHERE id = ?",
               args: [targetAuthorId, chosen.creditId],
@@ -839,12 +870,20 @@ export async function approvePenNameClaim(
         : claim.targetWorkIds;
     await tx.execute({
       sql: `UPDATE pen_name_claims
-               SET status = 'approved', reviewed_by_id = ?, reviewed_at = ?, target_work_ids_json = ?
+               SET status = 'approved', reviewed_by_id = ?, reviewed_at = ?, target_work_ids_json = ?,proof_note=?
              WHERE id = ?`,
       args: [
         input.reviewerId,
         input.now.toISOString(),
         JSON.stringify(rollbackableWorkIds),
+        claimMode === "legacy"
+          ? claim.proofNote
+          : "[PS_CLAIM_V1:work_first:" +
+            encodeURIComponent(proofMeta.penName ?? "") +
+            ":" +
+            Buffer.from(JSON.stringify(Object.fromEntries(transfers))).toString("base64url") +
+            "]\n" +
+            escapeClaimNote(proofMeta.note),
         claim.claimId,
       ],
     });
@@ -880,12 +919,7 @@ export async function approvePenNameClaim(
                     WHERE value IN (SELECT value FROM json_each(?))
                  )
                )`,
-      args: [
-        claim.claimId,
-        claimMode,
-        claim.authorId,
-        JSON.stringify(claim.targetWorkIds),
-      ],
+      args: [claim.claimId, claimMode, claim.authorId, JSON.stringify(claim.targetWorkIds)],
     });
     const affectedUserIds: string[] = [claim.userId];
     for (const row of otherPending.rows) {
@@ -1191,16 +1225,27 @@ export async function rollbackClaimedWork(
       return failure("forbidden", 403);
     }
 
+    const transfer = readTransfer(claim.proofNote, input.workId);
+    if (
+      transfer === null ||
+      (!transfer && rollbackMode === "work_first" && claim.targetWorkIds.length !== 1)
+    )
+      return failure("ambiguous_credit", 409);
+    const originalAuthorId = transfer?.originalAuthorId ?? claim.authorId;
     const creditRes = await tx.execute({
       sql: `SELECT wa.id AS credit_id, wa.author_id AS author_id, wa.is_revealed AS is_revealed,
                    a.slug AS author_slug, a.display_name AS display_name
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
              WHERE wa.work_id = ? AND a.claimed_by_user_id = ?
-             ORDER BY wa.sort_order ASC, wa.id ASC
-             LIMIT 1`,
-      args: [input.workId, claim.userId],
+             ${transfer ? "AND wa.id = ? AND wa.author_id = ?" : ""}`,
+      args: [
+        input.workId,
+        claim.userId,
+        ...(transfer ? [transfer.creditId, transfer.targetAuthorId] : []),
+      ],
     });
+    if (creditRes.rows.length > 1) return failure("ambiguous_credit", 409);
     const creditRow = creditRes.rows[0] as RowRecord | undefined;
     if (!creditRow) return failure("already_reverted", 409);
     if (readNumber(creditRow, "is_revealed") !== 1) return failure("forbidden", 403);
@@ -1213,7 +1258,7 @@ export async function rollbackClaimedWork(
     // otherwise create a fresh unclaimed claimable author preserving the historical display name.
     const sourceAuthorRes = await tx.execute({
       sql: `SELECT id, slug, display_name, claimed_by_user_id FROM authors WHERE id = ? LIMIT 1`,
-      args: [claim.authorId],
+      args: [originalAuthorId],
     });
     const sourceAuthorRow = sourceAuthorRes.rows[0] as RowRecord | undefined;
     const sourceUnclaimed =
@@ -1223,7 +1268,7 @@ export async function rollbackClaimedWork(
       ? (
           await tx.execute({
             sql: "SELECT 1 FROM work_authors WHERE work_id = ? AND author_id = ? LIMIT 1",
-            args: [input.workId, claim.authorId],
+            args: [input.workId, originalAuthorId],
           })
         ).rows.length > 0
       : false;
@@ -1231,7 +1276,7 @@ export async function rollbackClaimedWork(
     let restoredAuthorId: string;
     let restoredAuthorSlug: string;
     if (sourceUnclaimed && !sourceAlreadyOnWork) {
-      restoredAuthorId = claim.authorId;
+      restoredAuthorId = originalAuthorId;
       restoredAuthorSlug = readString(sourceAuthorRow, "slug");
       await tx.execute({
         sql: "UPDATE authors SET is_claimable = 1 WHERE id = ? AND claimed_by_user_id IS NULL",
@@ -1239,7 +1284,10 @@ export async function rollbackClaimedWork(
       });
     } else {
       const fresh = await createUnclaimedAuthor(tx, {
-        displayName: claim.authorDisplayName || readString(creditRow, "display_name") || "佚名",
+        displayName:
+          (sourceAuthorRow && readString(sourceAuthorRow, "display_name")) ||
+          readString(creditRow, "display_name") ||
+          "佚名",
         now: input.now,
       });
       restoredAuthorId = fresh.id;
@@ -1348,11 +1396,11 @@ export async function listOwnClaims(
     return { record, normalizedStatus, targetWorkIds };
   });
 
-  const heldWorkIds = new Set<string>();
+  const heldWorkIds = new Map<string, Map<string, string>>();
   if (approvedWorkIds.size > 0) {
     const ids = [...approvedWorkIds];
     const heldRes = await client.execute({
-      sql: `SELECT DISTINCT wa.work_id AS work_id
+      sql: `SELECT wa.work_id AS work_id,wa.id,wa.author_id
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
              WHERE wa.work_id IN (${placeholders(ids.length)})
@@ -1362,7 +1410,9 @@ export async function listOwnClaims(
     });
     for (const row of heldRes.rows) {
       const wid = readString(row as RowRecord, "work_id");
-      if (wid) heldWorkIds.add(wid);
+      const held = heldWorkIds.get(wid) ?? new Map<string, string>();
+      held.set(String(row["id"]), String(row["author_id"]));
+      heldWorkIds.set(wid, held);
     }
   }
 
@@ -1371,7 +1421,14 @@ export async function listOwnClaims(
     const proof = parseClaimProofMeta(rawProof);
     const mode = parseClaimMode(rawProof) ?? (targetWorkIds.length === 0 ? "legacy" : "work_first");
     const activeWorkIds =
-      normalizedStatus === "approved" ? targetWorkIds.filter((id) => heldWorkIds.has(id)) : [];
+      normalizedStatus === "approved"
+        ? targetWorkIds.filter((id) => {
+            const entry = readTransfer(rawProof, id);
+            return entry
+              ? heldWorkIds.get(id)?.get(entry.creditId) === entry.targetAuthorId
+              : entry !== null && heldWorkIds.has(id);
+          })
+        : [];
     const canRollbackLegacyPen =
       normalizedStatus === "approved" &&
       mode === "legacy" &&

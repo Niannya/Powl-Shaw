@@ -45,11 +45,7 @@ function formatPickerOption(
   );
   const bylineSuffix =
     extraBylines.length > 0 ? `（${bylinesPrefix}${extraBylines.slice(0, 3).join("、")}）` : "";
-  const statusSuffix = person.self
-    ? ` · ${ownLabel}`
-    : !person.enabled
-      ? ` · ${pausedLabel}`
-      : "";
+  const statusSuffix = person.self ? ` · ${ownLabel}` : !person.enabled ? ` · ${pausedLabel}` : "";
   return `${person.nickname}${bylineSuffix}${statusSuffix}`;
 }
 

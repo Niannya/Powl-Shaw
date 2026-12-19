@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { MOBILE_APP_COPY } from "@/config/site-copy";
 import type { BookShellActionSlot } from "@/lib/ui/book-shell-context";
 import { triggerNativeHaptic } from "@/lib/ui/native-bridge";
@@ -19,11 +19,19 @@ import {
 export function useOfflineReadingSync(
   input: OfflineReadingSaveInput | null,
 ): BookShellActionSlot | undefined {
-  const [pinned, setPinned] = useState(false);
-  const [saving, setSaving] = useState(false);
-
   const key = input?.key ?? null;
+  const request = useRef(0);
+  const [state, setState] = useState<{
+    key: string;
+    pinned: boolean;
+    status: "idle" | "saving" | "error";
+  } | null>(null);
+  const pinned = state?.key === key && state.pinned;
+  const saving = state?.key === key && state.status === "saving";
+  const failed = state?.key === key && state.status === "error";
   const kind = input?.kind ?? "work";
+  const accessScope = input?.accessScope;
+  const ownerScope = input?.ownerScope;
   const title = input?.title ?? "";
   const subtitle = input?.subtitle ?? null;
   const authorLabel = input?.authorLabel ?? "";
@@ -33,10 +41,13 @@ export function useOfflineReadingSync(
 
   useEffect(() => {
     if (!key || contentHtml.trim().length === 0) return;
+    const id = ++request.current;
     let cancelled = false;
     const payload: OfflineReadingSaveInput = {
       key,
       kind,
+      ...(accessScope ? { accessScope } : {}),
+      ...(ownerScope !== undefined ? { ownerScope } : {}),
       title,
       subtitle,
       authorLabel,
@@ -45,27 +56,40 @@ export function useOfflineReadingSync(
       contentHtml,
     };
     void (async () => {
-      const existing = await readOfflineReadingEntry(key);
-      if (!cancelled && existing) {
-        setPinned(existing.pinned);
-      }
+      const existing = await readOfflineReadingEntry(key, ownerScope);
+      if (cancelled || id !== request.current) return;
+      setState({ key, pinned: existing?.pinned ?? false, status: "idle" });
       const saved = await upsertOfflineReadingEntry(payload, { mode: "auto" });
-      if (!cancelled && saved) {
-        setPinned(saved.pinned);
+      if (!cancelled && id === request.current && saved) {
+        setState({ key, pinned: saved.pinned, status: "idle" });
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [authorLabel, contentHtml, href, key, kind, subtitle, title, wordCount]);
+  }, [
+    accessScope,
+    authorLabel,
+    contentHtml,
+    href,
+    key,
+    kind,
+    ownerScope,
+    subtitle,
+    title,
+    wordCount,
+  ]);
 
   const handleTogglePin = useCallback(() => {
     if (!key || contentHtml.trim().length === 0 || saving) return;
-    setSaving(true);
+    const id = ++request.current;
+    setState({ key, pinned, status: "saving" });
     triggerNativeHaptic("light");
     const payload: OfflineReadingSaveInput = {
       key,
       kind,
+      ...(accessScope ? { accessScope } : {}),
+      ...(ownerScope !== undefined ? { ownerScope } : {}),
       title,
       subtitle,
       authorLabel,
@@ -74,26 +98,43 @@ export function useOfflineReadingSync(
       contentHtml,
     };
     void upsertOfflineReadingEntry(payload, { mode: pinned ? "unpin" : "pin" })
+      .catch(() => null)
       .then((result) => {
-        if (result) {
-          setPinned(result.pinned);
+        if (id === request.current) {
+          setState({ key, pinned: result?.pinned ?? pinned, status: result ? "idle" : "error" });
         }
-      })
-      .finally(() => {
-        setSaving(false);
       });
-  }, [authorLabel, contentHtml, href, key, kind, pinned, saving, subtitle, title, wordCount]);
+  }, [
+    accessScope,
+    authorLabel,
+    contentHtml,
+    href,
+    key,
+    kind,
+    ownerScope,
+    pinned,
+    saving,
+    subtitle,
+    title,
+    wordCount,
+  ]);
 
   return useMemo(() => {
     if (!key || contentHtml.trim().length === 0) return undefined;
     return {
-      label: pinned ? MOBILE_APP_COPY.offlineSavedAction : MOBILE_APP_COPY.offlineSaveAction,
-      compactLabel: pinned
-        ? MOBILE_APP_COPY.offlineSavedCompact
-        : MOBILE_APP_COPY.offlineSaveCompact,
+      label: failed
+        ? MOBILE_APP_COPY.offlineRetryAction
+        : pinned
+          ? MOBILE_APP_COPY.offlineSavedAction
+          : MOBILE_APP_COPY.offlineSaveAction,
+      compactLabel: failed
+        ? MOBILE_APP_COPY.offlineRetryAction
+        : pinned
+          ? MOBILE_APP_COPY.offlineSavedCompact
+          : MOBILE_APP_COPY.offlineSaveCompact,
       pressed: pinned,
       disabled: saving,
       onClick: handleTogglePin,
     };
-  }, [contentHtml, handleTogglePin, key, pinned, saving]);
+  }, [contentHtml, failed, handleTogglePin, key, pinned, saving]);
 }

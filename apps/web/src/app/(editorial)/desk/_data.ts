@@ -1,3 +1,4 @@
+import type { StudioChapterRecord } from "@/components/studio/draft-document";
 import "server-only";
 
 import { cookies } from "next/headers";
@@ -179,43 +180,61 @@ export async function loadDeskOverviewData(
     }
   }
 
-  const works: DeskWorkSummary[] = await Promise.all(
-    worksRes.rows.map(async (row) => {
-      const id = str(row, "id");
-      const canSelfWithdraw =
-        Date.parse(str(row, "initial_published_at")) >=
-          Date.now() - WORK_SELF_WITHDRAW_WINDOW_MINUTES * 60_000 &&
-        (await canSelfWithdrawWork(client, id, actor.id));
-      const owner =
-        ownerClaimedByWork.get(id) === actor.id ||
-        (row["visibility"] === "draft" && row["draft_owner_user_id"] === actor.id);
-      const visibility = str(row, "visibility") as WorkVisibility;
-      const totalCredits = creditCountByWork.get(id) ?? 0;
-      const revealedCredits = revealedCountByWork.get(id) ?? 0;
-      return {
-        id,
-        slug: str(row, "slug"),
-        title: str(row, "title"),
-        motifTag: str(row, "motif_tag"),
-        visibility: str(row, "visibility") as WorkVisibility,
-        structureMode: str(row, "structure_mode") === "multi_chapter" ? "multi_chapter" : "single",
-        layoutPreset: (str(row, "layout_preset") || "classic_book") as WorkLayout,
-        wordCount: num(row, "word_count"),
-        version: num(row, "version") || 1,
-        updatedAt: str(row, "updated_at"),
-        initialPublishedAt: nullableStr(row, "initial_published_at"),
-        canSelfWithdraw,
-        isOwner: owner,
-        authorNames: authorNamesByWork.get(id) ?? [],
-        canReleaseBody: visibility === "submitted_sealed" && owner,
-        canRevealBylines:
-          visibility === "published" &&
-          totalCredits > revealedCredits &&
-          owner &&
-          !foreignCredits.has(id),
-      };
-    }),
+  const cutoff = Date.now() - WORK_SELF_WITHDRAW_WINDOW_MINUTES * 60_000;
+  const recent = worksRes.rows
+    .filter(
+      (row) =>
+        (row["visibility"] === "published" || row["visibility"] === "members_only") &&
+        Date.parse(str(row, "initial_published_at")) >= cutoff &&
+        ownerClaimedByWork.get(str(row, "id")) === actor.id,
+    )
+    .map((row) => str(row, "id"));
+  // Every review of this manuscript already implies a submission, including withdrawn entries.
+  const withdrawable = new Set(
+    recent.length
+      ? (
+          await client.execute({
+            sql: `SELECT value AS id FROM json_each(?) AS candidate
+ WHERE NOT EXISTS (SELECT 1 FROM event_submissions WHERE work_id=candidate.value)
+ AND NOT EXISTS (SELECT 1 FROM comments WHERE work_id=candidate.value AND deleted_at IS NULL)
+ AND NOT EXISTS (SELECT 1 FROM work_marks WHERE target_type='work' AND target_id=candidate.value)`,
+            args: [JSON.stringify(recent)],
+          })
+        ).rows.map((row) => str(row, "id"))
+      : [],
   );
+  const works: DeskWorkSummary[] = worksRes.rows.map((row) => {
+    const id = str(row, "id");
+    const canSelfWithdraw = withdrawable.has(id);
+    const owner =
+      ownerClaimedByWork.get(id) === actor.id ||
+      (row["visibility"] === "draft" && row["draft_owner_user_id"] === actor.id);
+    const visibility = str(row, "visibility") as WorkVisibility;
+    const totalCredits = creditCountByWork.get(id) ?? 0;
+    const revealedCredits = revealedCountByWork.get(id) ?? 0;
+    return {
+      id,
+      slug: str(row, "slug"),
+      title: str(row, "title"),
+      motifTag: str(row, "motif_tag"),
+      visibility: str(row, "visibility") as WorkVisibility,
+      structureMode: str(row, "structure_mode") === "multi_chapter" ? "multi_chapter" : "single",
+      layoutPreset: (str(row, "layout_preset") || "classic_book") as WorkLayout,
+      wordCount: num(row, "word_count"),
+      version: num(row, "version") || 1,
+      updatedAt: str(row, "updated_at"),
+      initialPublishedAt: nullableStr(row, "initial_published_at"),
+      canSelfWithdraw,
+      isOwner: owner,
+      authorNames: authorNamesByWork.get(id) ?? [],
+      canReleaseBody: visibility === "submitted_sealed" && owner,
+      canRevealBylines:
+        visibility === "published" &&
+        totalCredits > revealedCredits &&
+        owner &&
+        !foreignCredits.has(id),
+    };
+  });
 
   return { actor, authors, works, claims };
 }
@@ -225,17 +244,6 @@ export interface StudioEventOption {
   readonly title: string;
   readonly status: string;
   readonly tracks: readonly { readonly slug: string; readonly name: string }[];
-}
-
-export interface StudioChapterRecord {
-  readonly id: string;
-  readonly slug: string;
-  readonly title: string;
-  readonly sortOrder: number;
-  readonly contentHtml: string;
-  readonly contentDocJson: string | null;
-  readonly sidenotes: readonly PublicWorkSidenoteDto[];
-  readonly visibility: string;
 }
 
 export interface StudioRevisionRecord {
@@ -433,9 +441,9 @@ export async function loadStudioInitialData(
       client.execute({
         sql: `SELECT id, slug, title, sort_order, content_html, content_doc_json, sidenotes_json, visibility
                 FROM work_chapters
-               WHERE work_id = ? AND (?=1 OR visibility='published')
+               WHERE work_id = ? AND (?=1 OR (visibility IN ('published','members_only') AND ?='multi_chapter'))
                ORDER BY sort_order ASC, id ASC`,
-        args: [workId, owned ? 1 : 0],
+        args: [workId, owned ? 1 : 0, str(workRow, "structure_mode")],
       }),
       client.execute({
         sql: `SELECT chapter_id, base_version, draft_title, draft_doc_json, draft_raw_css, draft_sidenotes_json, updated_at
@@ -474,7 +482,8 @@ export async function loadStudioInitialData(
   }
 
   const hiddenCredits = creditsRes.rows.some((row) => num(row, "is_revealed") === 0);
-  const cssVisible = owned || typographyConfig.shareCustomCssSource;
+  const privateRoot = !owned && workRow["structure_mode"] === "multi_chapter";
+  const cssVisible = owned || (!hiddenCredits && typographyConfig.shareCustomCssSource);
   const visibility = (str(workRow, "visibility") || "draft") as WorkVisibility;
   const slugLocked =
     nullableStr(workRow, "initial_published_at") !== null ||
@@ -494,8 +503,8 @@ export async function loadStudioInitialData(
       motifTag: str(workRow, "motif_tag"),
       structureMode:
         str(workRow, "structure_mode") === "multi_chapter" ? "multi_chapter" : "single",
-      contentHtml: str(workRow, "content_html"),
-      contentDocJson: nullableStr(workRow, "content_doc_json"),
+      contentHtml: privateRoot ? "" : str(workRow, "content_html"),
+      contentDocJson: privateRoot ? null : nullableStr(workRow, "content_doc_json"),
       rawCustomCss: cssVisible ? str(workRow, "raw_custom_css") : "",
       layoutPreset: (str(workRow, "layout_preset") || "classic_book") as WorkLayout,
       typographyConfig,
@@ -510,14 +519,14 @@ export async function loadStudioInitialData(
         .map((row) => str(row, "slug")),
       hiddenCredits,
       otherCredits: creditsRes.rows.filter((row) => row["claimed_by_user_id"] !== actor.id).length,
-      sidenotes: parseSidenotes(str(workRow, "sidenotes_json")),
+      sidenotes: privateRoot ? [] : parseSidenotes(str(workRow, "sidenotes_json")),
       bgm: parseBgm(nullableStr(workRow, "bgm_meta_json")),
       submissions: subRes.rows.map((row) => ({
         eventSlug: str(row, "event_slug"),
         eventTitle: str(row, "event_title"),
         trackSlug: str(row, "track_slug"),
         trackName: str(row, "track_name"),
-        canWithdraw: !hiddenCredits && acceptsSubmissions(row),
+        canWithdraw: owned && !hiddenCredits && acceptsSubmissions(row),
       })),
       isOwner: owned,
       folioListed: num(workRow, "folio_listed") === 1,

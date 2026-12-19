@@ -57,9 +57,9 @@ export default async function EventSlugPage({
     notFound();
   }
 
-  // `/events/:slug` is an archive permalink now; a live event always lives at
-  // the current-period URL so the archive index never shows an in-progress run.
-  if (bundle.volume.event.status !== "archived") {
+  // `/events/:slug` is an archive permalink now; a live event (or an archived
+  // earlier round of an in-progress D91 multi-round series) lives at `/events/current`.
+  if (bundle.editionActive || bundle.volume.event.status !== "archived") {
     redirect(`/events/current?${new URLSearchParams({ e: bundle.volume.event.slug })}`);
   }
 

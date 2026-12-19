@@ -1,4 +1,9 @@
-# 03 成员身份、13 暴露面隔离马甲、个人主页与站内信箱（V6.0）
+# 03 成员身份、13 暴露面隔离马甲、个人主页与站内信箱（V6.0+）
+
+> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
+> - **统一主页与跨账号本地隔离**：贯彻 `D80` 单账号 `/authors/<主页名>` + 月窗双环圆头像特许；`POST /api/auth/{login,register}` 返回不可逆 `accountScope`（`opaqueAccountScope(userId)`），客户端登录/注册与登出实时同步并清理本地草稿、进度队列与受限离线书架条目。
+> - **笔名治理、隐形字符与精确认领回滚**：`text-validation.ts` 阻断 `U+3164`/`U+2800`/`U+200B`/控制符/Bidi 覆写（兼容合法 Emoji 昵称）；`mergePens()` 精准降级 `[PS_CLAIM_V1:legacy:...]` 为 `work_first`；`approvePenNameClaim` 逐篇记录 transfer ledger 映射支持多篇跨笔名认领精确回滚。
+> - **通知、RSS 与检索隐私**：收件箱与个人/单笔名 RSS 仅保留经目标表 `author_id`/`judge_display_name` 确证的署名，其余命中 `users.username` 的历史记录统一脱敏为 `'成员'`（防跨账号误关联与登录名泄露）；共读下架同步隐藏收件箱与未读数中的气泡摘要；全站活跃用户主页零公开作品亦可按昵称/主页名/笔名检出且绝不检索 `username`。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
 

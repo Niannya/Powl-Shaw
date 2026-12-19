@@ -55,6 +55,8 @@ export interface ReadingEssayEditorClientProps {
   readonly existingEssay: EssayWorkspaceExisting | null;
   readonly existingEssays?: readonly EssayWorkspaceExisting[];
   readonly myHighlights: readonly EssayWorkspaceHighlight[];
+  /** Stable opaque per-account client storage scope (`P0-07`). */
+  readonly accountScope?: string | null;
 }
 
 function escapeHtml(text: string): string {
@@ -160,6 +162,7 @@ export function ReadingEssayEditorClient({
   existingEssay,
   existingEssays,
   myHighlights,
+  accountScope = null,
 }: Readonly<ReadingEssayEditorClientProps>) {
   const essaysByAuthor = useMemo(() => {
     const map = new Map<string, EssayWorkspaceExisting>();
@@ -174,12 +177,17 @@ export function ReadingEssayEditorClient({
   const readingCopy = catalog.pages.reading;
   const p5 = useExtraCopy("p5").reading;
   const formCopy = useExtraCopy("forms");
-  const draftStorageKey = `ps:reading:essay-draft:${bookSlug}`;
 
   const [title, setTitle] = useState<string>(existingEssay?.title ?? "");
   const [authorSlug, setAuthorSlug] = useState<string>(
     existingEssay?.authorSlug ?? ownAuthors[0]?.slug ?? "",
   );
+  const activeExistingEssay = essaysByAuthor.get(authorSlug) ?? null;
+  // Isolate local draft by opaque account scope and author pen name (`P0-07`).
+  const draftStorageKey = accountScope
+    ? `ps:reading:essay-draft:v2:${accountScope}:${bookSlug}:${authorSlug || "self"}`
+    : null;
+  const [hydratedDraftKey, setHydratedDraftKey] = useState<string | null>(null);
   const [visibility, setVisibility] = useState<"public" | "members_only">(
     existingEssay?.visibility ?? "public",
   );
@@ -206,55 +214,76 @@ export function ReadingEssayEditorClient({
 
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
-  // Restore local offline draft if present and newer than empty state (deferred after hydration)
+  // Restore local offline draft if present and newer than server state (`P0-07`, `P2-06`).
+  // Defer autosave until hydration completes so stale server state cannot overwrite local edits.
   useEffect(() => {
-    if (existingEssay) return;
+    if (!draftStorageKey) return;
     let cancelled = false;
     void Promise.resolve().then(() => {
       if (cancelled) return;
       try {
         const raw = window.localStorage.getItem(draftStorageKey);
-        if (!raw) return;
-        const saved = JSON.parse(raw) as {
-          title?: string;
-          bodySource?: string;
-          visibility?: "public" | "members_only";
-        };
-        if (
-          (typeof saved.title === "string" && saved.title.trim().length > 0) ||
-          (typeof saved.bodySource === "string" && saved.bodySource.trim().length > 0)
-        ) {
-          if (typeof saved.title === "string") setTitle(saved.title);
-          if (typeof saved.bodySource === "string") setBodySource(saved.bodySource);
-          if (saved.visibility === "public" || saved.visibility === "members_only") {
-            setVisibility(saved.visibility);
+        if (raw) {
+          const saved = JSON.parse(raw) as {
+            title?: string;
+            bodySource?: string;
+            visibility?: "public" | "members_only";
+            updatedAt?: string;
+          };
+          const savedTitle = typeof saved.title === "string" ? saved.title : "";
+          const savedBody = typeof saved.bodySource === "string" ? saved.bodySource : "";
+          const hasDraftContent = savedTitle.trim().length > 0 || savedBody.trim().length > 0;
+          const serverSource = activeExistingEssay ? extractInitialSource(activeExistingEssay) : "";
+          const differsFromServer =
+            !activeExistingEssay ||
+            savedTitle !== activeExistingEssay.title ||
+            savedBody !== serverSource;
+          const serverStamp = activeExistingEssay?.updatedDateLabel ?? "";
+          const savedStamp = typeof saved.updatedAt === "string" ? saved.updatedAt : "";
+          const newerThanServer =
+            !activeExistingEssay ||
+            (savedStamp.length > 0 && savedStamp.slice(0, 10) >= serverStamp);
+          if (hasDraftContent && differsFromServer && newerThanServer) {
+            setTitle(savedTitle);
+            setBodySource(savedBody);
+            if (saved.visibility === "public" || saved.visibility === "members_only") {
+              setVisibility(saved.visibility);
+            }
+            setRestoredDraft(true);
           }
-          setRestoredDraft(true);
         }
       } catch {
         // Ignore storage access failures
+      } finally {
+        if (!cancelled) setHydratedDraftKey(draftStorageKey);
       }
     });
     return () => {
       cancelled = true;
     };
-  }, [draftStorageKey, existingEssay]);
+  }, [activeExistingEssay, draftStorageKey]);
 
-  // Persist local draft defensively on edits
+  // Persist local draft defensively on edits (only after initial recovery check finishes)
   useEffect(() => {
+    if (!draftStorageKey || hydratedDraftKey !== draftStorageKey) return;
     if (!title && !bodySource) return;
     const handle = window.setTimeout(() => {
       try {
         window.localStorage.setItem(
           draftStorageKey,
-          JSON.stringify({ title, bodySource, visibility }),
+          JSON.stringify({
+            title,
+            bodySource,
+            visibility,
+            updatedAt: new Date().toISOString(),
+          }),
         );
       } catch {
         // Ignore storage quota errors
       }
     }, 600);
     return () => window.clearTimeout(handle);
-  }, [bodySource, draftStorageKey, title, visibility]);
+  }, [bodySource, draftStorageKey, hydratedDraftKey, title, visibility]);
 
   const compiledHtml = useMemo(() => essaySourceToHtml(bodySource), [bodySource]);
   const quotedWordsCount = useMemo(() => countBlockquoteNetWords(compiledHtml), [compiledHtml]);
@@ -358,7 +387,7 @@ export function ReadingEssayEditorClient({
       }
 
       try {
-        window.localStorage.removeItem(draftStorageKey);
+        if (draftStorageKey) window.localStorage.removeItem(draftStorageKey);
       } catch {
         // Ignore storage cleanup error
       }

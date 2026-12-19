@@ -45,7 +45,7 @@ import { PublicSignature, projectedProfileSlug } from "@/components/editorial/Pu
 import { BubbleNotesDrawer } from "@/components/reading/BubbleNotesDrawer";
 import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/ExcerptShareDialog";
 import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
-import { useAuthCookie } from "@/lib/ui/auth-cookie";
+import { syncClientAccountScope, useAuthCookie } from "@/lib/ui/auth-cookie";
 import { useRegisterBookShellOverrides } from "@/lib/ui/book-shell-context";
 import { useOfflineReadingSync } from "@/lib/ui/use-offline-reading-sync";
 import {
@@ -85,12 +85,18 @@ export interface WorkReadingClientProps {
   canQuoteToPublicNotes?: boolean;
   /** Staff/author direct edit link rendered beside the bindery basket button at work footer. */
   editWorkHref?: string | null;
+  /** True when the rendered work or active chapter is member-restricted (`P1-08`). */
+  isMemberRestrictedWork?: boolean;
+  /** Opaque per-account client storage scope when signed in. */
+  viewerAccountScope?: string | null;
 }
 
 export function WorkReadingClient({
   view,
   canQuoteToPublicNotes = false,
   editWorkHref = null,
+  isMemberRestrictedWork = false,
+  viewerAccountScope = null,
 }: Readonly<WorkReadingClientProps>) {
   const catalog = useSiteCopy();
 
@@ -152,9 +158,14 @@ export function WorkReadingClient({
 
   const chapterSlugParam = view.currentChapter?.slug ?? null;
 
+  useEffect(() => {
+    if (viewerAccountScope) syncClientAccountScope(viewerAccountScope);
+  }, [viewerAccountScope]);
+
   const offlinePayload = useMemo(() => {
     const html = view.reading.contentHtml;
     if (!html || html.trim().length === 0) return null;
+    if (isMemberRestrictedWork && !viewerAccountScope) return null;
     const authorLabel =
       view.bylines.kind === "signed"
         ? view.bylines.authors.map((a) => a.displayName).join(" · ")
@@ -167,6 +178,8 @@ export function WorkReadingClient({
         ? `work:${view.work.slug}:${chapterSlugParam}`
         : `work:${view.work.slug}`,
       kind: "work" as const,
+      accessScope: isMemberRestrictedWork ? ("member" as const) : ("public" as const),
+      ownerScope: isMemberRestrictedWork ? viewerAccountScope : null,
       title: view.work.title,
       subtitle: view.currentChapter?.title ?? null,
       authorLabel,
@@ -176,12 +189,14 @@ export function WorkReadingClient({
     };
   }, [
     chapterSlugParam,
+    isMemberRestrictedWork,
     view.bylines,
     view.currentChapter?.title,
     view.reading.contentHtml,
     view.work.slug,
     view.work.title,
     view.work.wordCount,
+    viewerAccountScope,
   ]);
   const offlineSaveSlot = useOfflineReadingSync(offlinePayload);
 

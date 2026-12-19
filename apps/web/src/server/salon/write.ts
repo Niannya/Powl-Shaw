@@ -138,6 +138,19 @@ function searchWriter(writer: SalonReader): Parameters<typeof rebuildSalonPostSe
   return writer as unknown as Parameters<typeof rebuildSalonPostSearchDocument>[0];
 }
 
+async function loadActorPublicNickname(
+  tx: Pick<LibsqlClient, "execute">,
+  userId: string,
+): Promise<string> {
+  const res = await tx.execute({
+    sql: "SELECT profile_nickname FROM users WHERE id = ? LIMIT 1",
+    args: [userId],
+  });
+  const raw = res.rows[0]?.["profile_nickname"];
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  return trimmed.length > 0 ? trimmed : "成员";
+}
+
 function str(value: unknown): string {
   return typeof value === "string" ? value : String(value ?? "");
 }
@@ -315,7 +328,7 @@ export async function createSalonPost(
     }
 
     let authorId: string | null = null;
-    let displayName = params.actor.username;
+    let displayName = await loadActorPublicNickname(tx, params.actor.id);
     if (input.authorSlug !== null) {
       const owned = await requireReferencedOwnedAuthor(
         tx,
@@ -521,7 +534,9 @@ export async function updateSalonPost(
     const keepByline =
       input.authorSlug === null && input.quoteSource === undefined && sourceRefJson !== null;
     let authorId = keepByline && typeof row["author_id"] === "string" ? row["author_id"] : null;
-    let displayName = (keepByline ? str(row["display_name"]).trim() : "") || actor.username;
+    let displayName =
+      (keepByline ? str(row["display_name"]).trim() : "") ||
+      (await loadActorPublicNickname(tx, actor.id));
     let lookup: AuthorLookup | null = null;
     if (input.authorSlug !== null) lookup = { slug: input.authorSlug };
     else if (publicPost && authorId !== null) lookup = { id: authorId };
@@ -720,6 +735,7 @@ export async function createSalonReply(
       if (parentCheck.rows.length === 0) return fail(400, "invalid_input");
     }
 
+    const replyDisplayName = await loadActorPublicNickname(tx, params.actor.id);
     await tx.execute({
       sql: `INSERT INTO salon_replies
               (id, post_id, parent_reply_id, user_id, author_id, display_name, content_html, created_at)
@@ -729,7 +745,7 @@ export async function createSalonReply(
         params.postId,
         input.parentReplyId,
         params.actor.id,
-        params.actor.username,
+        replyDisplayName,
         body.html,
         createdAt,
       ],
@@ -744,7 +760,7 @@ export async function createSalonReply(
       postId: params.postId,
       parentReplyId: input.parentReplyId,
       replyUserId: params.actor.id,
-      replyDisplayName: params.actor.username,
+      replyDisplayName,
       replyHtml: body.html,
       now,
     });

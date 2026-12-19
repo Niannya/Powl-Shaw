@@ -33,6 +33,8 @@ export default async function WorkChapterPage({
       view={bundle.view}
       canQuoteToPublicNotes={bundle.canQuoteToPublicNotes}
       editWorkHref={bundle.editWorkHref}
+      isMemberRestrictedWork={bundle.isMemberRestrictedWork}
+      viewerAccountScope={bundle.viewerAccountScope}
     />
   );
 }

@@ -70,6 +70,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
             href={href}
             as="font"
             type="font/woff2"
+            fetchPriority={href.includes("Newsreader") ? "low" : undefined}
             crossOrigin="anonymous"
           />
         ))}

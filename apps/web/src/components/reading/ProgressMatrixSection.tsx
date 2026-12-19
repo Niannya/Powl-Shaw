@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import type { ReadingProgressMatrixPrivateDto } from "@powlshaw/contracts";
 import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primitives";
 import { formatSiteCopy } from "@/config/site-copy";
+import { getClientAccountScope } from "@/lib/ui/auth-cookie";
 
 export interface ProgressMatrixSectionProps {
   readonly bookSlug: string;
@@ -12,6 +13,7 @@ export interface ProgressMatrixSectionProps {
   readonly enrolledMemberCount: number;
   readonly isLoggedIn: boolean;
   readonly actorUsername: string | null;
+  readonly accountScope?: string | null;
   readonly myEnrolledAuthorSlug: string | null;
   readonly matrix: ReadingProgressMatrixPrivateDto | null;
   readonly onMatrixUpdated: (next: ReadingProgressMatrixPrivateDto) => void;
@@ -32,6 +34,7 @@ export function ProgressMatrixSection({
   enrolledMemberCount,
   isLoggedIn,
   actorUsername,
+  accountScope = null,
   myEnrolledAuthorSlug,
   matrix,
   onMatrixUpdated,
@@ -58,17 +61,24 @@ export function ProgressMatrixSection({
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
 
-  const toggleChapter = async (targetChapter: number) => {
+  const toggleChapter = async (targetChapter: number, forwardFill = false) => {
     if (!myEnrollment || !matrix || saving) return;
     setSaving(true);
     setNotice(null);
     const doneSet = new Set(myEnrollment.completedChapterIndices);
     const wasDone = doneSet.has(targetChapter);
-    const nextCompleted = wasDone
-      ? [...doneSet].filter((chapter) => chapter !== targetChapter)
-      : [...doneSet, targetChapter].sort((a, b) => a - b);
-    // Keep `lastChapterIndex` monotonic when checking earlier chapters so reading frontier never
-    // regresses and re-locks unlocked chapters; when unchecking, only adjust if unchecking the frontier itself.
+    let nextCompleted: number[];
+    if (wasDone) {
+      nextCompleted = [...doneSet].filter((chapter) => chapter !== targetChapter);
+    } else if (forwardFill) {
+      for (let ch = 1; ch <= targetChapter; ch += 1) doneSet.add(ch);
+      nextCompleted = [...doneSet].sort((a, b) => a - b);
+    } else {
+      nextCompleted = [...doneSet, targetChapter].sort((a, b) => a - b);
+    }
+    // Checking / forward-filling uses monotonic incremental merge (`replaceCompleted: false`) so
+    // an older tab can never rewind another device's further progress; unchecking uses explicit replace
+    // guarded by `recorded_at >= updated_at` on the server.
     const maxCompleted = nextCompleted.length > 0 ? Math.max(...nextCompleted) : 1;
     const nextLastChapter = wasDone
       ? targetChapter === myEnrollment.lastChapterIndex
@@ -77,15 +87,20 @@ export function ProgressMatrixSection({
       : Math.max(myEnrollment.lastChapterIndex, maxCompleted, 1);
 
     try {
+      const effectiveAccountScope = accountScope ?? getClientAccountScope();
       const response = await fetch(`/api/reading/${encodeURIComponent(bookSlug)}/progress`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           bookSlug,
+          ...(effectiveAccountScope ? { accountScope: effectiveAccountScope } : {}),
           lastChapterIndex: nextLastChapter,
-          lastScrollParagraph: 0,
+          lastScrollParagraph:
+            nextLastChapter === myEnrollment.lastChapterIndex
+              ? myEnrollment.lastScrollParagraph
+              : 0,
           completedChapterIndices: nextCompleted,
-          replaceCompleted: true,
+          replaceCompleted: wasDone,
           clientRecordedAt: new Date().toISOString(),
         }),
       });
@@ -262,11 +277,14 @@ export function ProgressMatrixSection({
                 <tbody>
                   {matrix.memberProgressRows.map((row, rowIndex) => {
                     const isSelf =
-                      (myEnrolledAuthorSlug !== null && row.authorSlug === myEnrolledAuthorSlug) ||
-                      (myEnrolledAuthorSlug === null &&
-                        row.authorSlug === null &&
-                        actorUsername !== null &&
-                        row.displayName === actorUsername);
+                      typeof row.isSelf === "boolean"
+                        ? row.isSelf
+                        : (myEnrolledAuthorSlug !== null &&
+                            row.authorSlug === myEnrolledAuthorSlug) ||
+                          (myEnrolledAuthorSlug === null &&
+                            row.authorSlug === null &&
+                            actorUsername !== null &&
+                            row.displayName === actorUsername);
                     const doneSet = new Set(
                       isSelf ? myEnrollment.completedChapterIndices : row.completedChapterIndices,
                     );
@@ -375,7 +393,7 @@ export function ProgressMatrixSection({
               disabled={saving}
               onClick={() => {
                 if (pendingConfirmChapter !== null) {
-                  void toggleChapter(pendingConfirmChapter);
+                  void toggleChapter(pendingConfirmChapter, true);
                 }
               }}
             >

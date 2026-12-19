@@ -16,6 +16,7 @@ import { DelayedLoadingText, RouteHeadingFocus } from "@/components/primitives";
 import { ReviewWorkspaceClient } from "@/components/reviews/ReviewWorkspaceClient";
 import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
+import { opaqueAccountScope } from "@/server/auth/session";
 import { getEventDto } from "@/server/events/queries";
 
 export const instant = false;
@@ -136,6 +137,7 @@ async function ReviewEventServerBody({
       initialBundle={bundle}
       initialWorkSlug={initialWorkSlug}
       pinnedGroup={bundle.pinnedGroup}
+      accountScope={actor ? opaqueAccountScope(actor.id) : null}
       siteCopy={siteCopy}
     />
   );

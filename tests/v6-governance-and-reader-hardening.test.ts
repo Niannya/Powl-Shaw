@@ -213,6 +213,44 @@ describe("V6 governance & reader hardening", () => {
       expect(allowed.ok).toBe(true);
     });
 
+    it("preserves the resume paragraph on reorder and clears it if the chapter disappears", async () => {
+      const f = await seedCoReadingFixture();
+      await handle.client.execute({
+        sql: "UPDATE reading_enrollments SET last_scroll_paragraph=1 WHERE book_id=?",
+        args: [f.bookId],
+      });
+      const progress = async () =>
+        (
+          await handle.client.execute({
+            sql: "SELECT last_chapter_index,last_scroll_paragraph,completed_chapters_json FROM reading_enrollments WHERE book_id=?",
+            args: [f.bookId],
+          })
+        ).rows[0];
+      expect(
+        await mutateAdminReadingChapter(handle.client, f.admin, "mirror-test", {
+          action: "move",
+          direction: "down",
+          chapterId: f.ch1,
+        }),
+      ).toMatchObject({ ok: true });
+      expect(await progress()).toMatchObject({
+        last_chapter_index: 2,
+        last_scroll_paragraph: 1,
+        completed_chapters_json: "[2]",
+      });
+      expect(
+        await mutateAdminReadingChapter(handle.client, f.admin, "mirror-test", {
+          action: "delete",
+          chapterId: f.ch1,
+        }),
+      ).toMatchObject({ ok: true });
+      expect(await progress()).toMatchObject({
+        last_chapter_index: 1,
+        last_scroll_paragraph: 0,
+        completed_chapters_json: "[]",
+      });
+    });
+
     it("enforces bookmark auth, spoiler lock, atomic upsert, cross-user isolation, and chapter merge sync", async () => {
       const f = await seedCoReadingFixture();
       // Guest -> 401; non-enrolled -> 403
@@ -299,14 +337,36 @@ describe("V6 governance & reader hardening", () => {
         expect(annotations.data.items[0]?.cleverCount).toBe(0);
       }
 
-      // Admin merges chapter 2 into chapter 1: bookmark & bubble migrate to ch1 with shifted paragraph_index = 3
-      // (2 existing paragraphs in ch1 + 1 inserted <h3> chapter heading block)
+      // Only the two outer blocks and the inserted h2 count in the reader.
+      await handle.client.execute({
+        sql: "UPDATE reading_chapters SET sanitized_html=? WHERE id=?",
+        args: [
+          `<blockquote title="a > b"><p>引用</p><p>多段<br/>引用</p></blockquote>
+        <div data-bubble-ui="true"><p>界面</p></div>
+        <ul><li><p>列表</p><ul><li><p>子项</p></li></ul><p>末段</p></li></ul>`,
+          f.ch1,
+        ],
+      });
+      await handle.client.execute({
+        sql: "UPDATE reading_enrollments SET last_chapter_index=2,last_scroll_paragraph=0 WHERE book_id=?",
+        args: [f.bookId],
+      });
       const merge = await mutateAdminReadingChapter(handle.client, f.admin, "mirror-test", {
         action: "merge_prev",
         chapterId: f.ch2,
       });
       expect(merge.ok).toBe(true);
 
+      const mergedBody = await handle.client.execute({
+        sql: "SELECT sanitized_html FROM reading_chapters WHERE id=?",
+        args: [f.ch1],
+      });
+      expect(mergedBody.rows[0]?.["sanitized_html"]).not.toContain("界面");
+      const resumed = await handle.client.execute({
+        sql: "SELECT last_chapter_index,last_scroll_paragraph FROM reading_enrollments WHERE book_id=?",
+        args: [f.bookId],
+      });
+      expect(resumed.rows[0]).toMatchObject({ last_chapter_index: 1, last_scroll_paragraph: 3 });
       const migratedBm = await handle.client.execute({
         sql: "SELECT chapter_id, chapter_index, paragraph_index FROM reading_bookmarks WHERE id = ?",
         args: [ch2BmId],

@@ -26,7 +26,16 @@ export async function planSubmissions(
   actorId: string,
   payload: PublishWorkPayload,
   anonymous: boolean,
+  actorIsOwner: boolean,
 ): Promise<SubmissionPlan | WorksWriteFailure> {
+  if (
+    !actorIsOwner &&
+    (payload.eventSlug ||
+      payload.trackSlug ||
+      payload.submissions?.length ||
+      payload.withdrawEventSlugs?.length)
+  )
+    return worksWriteFailure("forbidden", 403);
   const plan: SubmissionPlan = { events: [], add: [], withdraw: [], assignedOutOfComp: false };
   const previous = await tx.execute({
     sql: `SELECT es.id, es.advancement_status, e.id AS event_id, e.slug, e.intake_open, e.status,

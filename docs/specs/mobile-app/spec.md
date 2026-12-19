@@ -1,6 +1,6 @@
-Status: approved (2026-12-18 · 2026-12-19 同步至 app-v0.2.4)
+Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
 
-# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1–v0.2.4）
+# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1–v0.2.5）
 
 > 本规格基于与主创逐项确认的 8 项产品与工程决策（`/grill-me`）以及 V6.0+ 现网基线（`AGENTS.md`、`docs/superpowers/specs/v6/02-design-system.md`、`D76–D91`）制定，并严格遵循 `modern-web-guidance`（`form-factor-adaptation`、`navbar`）、Android 15/16 Edge-to-Edge & Predictive Back 规范、Apple HIG / iOS 隐私清单（`PrivacyInfo.xcprivacy`）规范。
 
@@ -144,3 +144,20 @@ Status: approved (2026-12-18 · 2026-12-19 同步至 app-v0.2.4)
 - **`v0.2.4`（独立主域名 `powlshaw.com` 迁移与无感覆盖升级）**：
   - 默认线上地址全面切换至 `https://powlshaw.com`（接入 Cloudflare `Full (strict)` 国内免代理直连），`allowNavigation` 与 `NativeAppBridge` 对等放行 `www.powlshaw.com`；
   - 原生离线中心 `getActiveServerUrl()` 自动识别并清理历史默认地址 `https://powlshaw.vercel.app`，确保老版本覆盖升级后免手动重置直接连通新主站。
+
+---
+
+## 7. `v0.2.5` 国内直连专项优化、跨账号离线隔离与发版门禁加固（2026-12-20）
+
+- **同源国内直连安装包下载通道（免代理更新）**：
+  - 新增 `GET/HEAD /api/app/download/[tag]/[platform]`（共用 `apps/web/src/lib/server/app-release.ts`）：仅接受 `latest`（307 跳至带标签不可变路径）或严格 `^app-v\d+\.\d+\.\d+$` 与 `android | ios`，强校官方 GitHub Release 资产 URL 与二进制 MIME 白名单，支持 `Range` / `206` 断点续传（带 `Content-Range` 校验与 `Vary: Range`），仅对完整 `200` 二进制下发边缘不可变缓存（`s-maxage=604800, immutable`），异常统一 `502 + no-store`；
+  - `GET /api/app/version` 增补 `directAndroidApkUrl` / `directIosIpaUrl`（非刷新成功响应附 `s-maxage=60, stale-while-revalidate=300`），并发检查去重且双失败明确返回 `fallback` 不续期旧缓存、不触发 24h 节流；
+  - `AppUpdateDialog`（含页脚 `Colophon` `<AppDownloadIconTrigger>` 与目录抽屉触发）默认优先走破晓国内直连通道下载 APK/IPA（桌面浏览器同时展示 Android + iOS 直连按钮），保留 GitHub Releases 备用入口，并将自动更新检查降为低优先级（`priority: "low"`）加超时保护。
+- **零库轻量连通探测与原生离线中心升级**：
+  - 新增零数据库查询的 `GET/HEAD /api/ping`（仅对 Capacitor 本地壳源 `https://localhost` 与 `capacitor://localhost` 反射 CORS）；`proxy.ts` matcher 放行 `/api/ping`、`/api/app/download`、`/audio`、`/brand-mark.svg`、`/offline-shell.*`，`next.config.ts` 为 manifest/图标/离线壳补齐边缘缓存头；
+  - `apps/mobile/scripts/build-shell.mjs` 重构离线中心：改用真 CORS `/api/ping` 校验 HTTP 200（阻断 `no-cors` 误把 502/503/522/524 当畅通导致的死循环）、安全保留 `?from=` 原阅读页路径（防 `//` 协议相对开放重定向并二次校验 `origin`）、映射 Android/iOS 国内网络错误码（DNS/超时/连接重置/TLS）、联网恢复自动轻探，并内置国内直连下载新版按钮；
+  - `apps/mobile/capacitor.config.ts` 将 `SplashScreen.launchShowDuration` 调优为 `3000ms`（首帧渲染即由 `NativeAppBridge` / `offline.html` 立即隐退），消除国内弱网冷启时的短暂白屏；`NativeAppBridge` 改探 `/api/ping` 并在路由加载超 4.5s 时展示克制纸面慢网提示与 `/offline` 入口。
+- **跨账号离线隔离、原子安装 SW `v4` 与双端发布门禁**：
+  - 离线书架（Web IndexedDB + 原生 `Directory.Data/offline-library/session.json`）、离线进度队列与草稿统一按不可逆 `opaqueAccountScope` 强隔离，登录/注册/登出实时同步并清理受限条目，原生端精确识别 `OS-PLUG-FILE-0008` 并在读错时停止覆盖且提供重试；
+  - PWA `/sw.js` 升级至 `v4`：严守零 `/api/`、零动态 HTML 缓存红线，新增 `/audio/` 缓存、提升上限至 260、淘汰策略优先保留 `/fonts/` 防止核心中文字体被 FIFO 驱逐，并在 `install` 阶段强制要求 `/offline-shell.html` 与 `/offline-shell.js`（零内联脚本满足严格 CSP）同时缓存成功才允许 `skipWaiting()`；
+  - `.github/workflows/mobile-release.yml` 强制 Android 正式签名校验、`platform=all` 双端成功门禁与 `POWLSHAW_VERSION_NAME` 壳版本一致，统一共享发布说明 `apps/web/src/config/mobile-releases/0.2.5.json`。

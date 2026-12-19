@@ -187,9 +187,15 @@ async function loadTargetBubbles(
         args: bookChapter ? [...gateArgs, CHAPTER_NOTE_PARAGRAPH_INDEX] : gateArgs,
       },
       {
-        sql: `SELECT r.bubble_id, r.user_id, r.display_name, r.kind
+        sql: `SELECT r.bubble_id, r.user_id,
+                     CASE
+                       WHEN r.display_name = u.username THEN COALESCE(NULLIF(trim(u.profile_nickname), ''), '共读成员')
+                       ELSE r.display_name
+                     END AS display_name,
+                     r.kind
               FROM margin_bubbles m ${readableBubbles}
               JOIN margin_bubble_reactions r ON r.bubble_id = m.id
+              LEFT JOIN users u ON u.id = r.user_id
              WHERE ${visibility}
              ORDER BY r.created_at ASC, r.id ASC`,
         args: gateArgs,
@@ -557,34 +563,69 @@ export async function loadAllBookBubblesPage(
     (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
   if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
 
+  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
+  const frontier = enrollment?.last_chapter_index ?? 0;
+  const scope = options.scope ?? "all";
+  const member = options.member?.trim() ?? "";
+  const qLower = options.q?.trim().toLowerCase() ?? "";
+  const rawChFilter = options.chapterIndex ?? null;
+  // Ignore chapter filter targeting a spoiler-locked future chapter to prevent bubble-count probing.
+  const chFilter =
+    rawChFilter !== null && (!spoilerOn || rawChFilter <= frontier) ? rawChFilter : null;
+
+  const extraWhere: string[] = [];
+  const extraArgs: Array<string | number> = [];
+  if (scope === "mine") {
+    extraWhere.push("m.user_id = ?");
+    extraArgs.push(actorId);
+  } else if (scope === "quotes") {
+    extraWhere.push("m.paragraph_index <> ?");
+    extraArgs.push(CHAPTER_NOTE_PARAGRAPH_INDEX);
+  } else if (scope === "chapter_note") {
+    extraWhere.push("m.paragraph_index = ?");
+    extraArgs.push(CHAPTER_NOTE_PARAGRAPH_INDEX);
+  }
+  if (chFilter !== null) {
+    extraWhere.push("c.chapter_index = ?");
+    extraArgs.push(chFilter);
+  }
+  const extraWhereSql = extraWhere.length > 0 ? ` AND ${extraWhere.join(" AND ")}` : "";
+
   const [bubbleRes, chapterRes] = await client.batch(
     [
       {
-        sql: `SELECT m.id, m.user_id, m.author_id, m.display_name, m.paragraph_index,
-                     m.visibility, m.quote_exact, m.note_text, m.created_at,
-                     c.chapter_index, c.title AS chapter_title,
+        sql: `WITH scoped_bubbles AS (
+                SELECT m.id, m.user_id, m.author_id, m.display_name, m.paragraph_index,
+                       m.visibility, m.quote_exact, m.note_text, m.created_at,
+                       c.chapter_index, c.title AS chapter_title
+                  FROM margin_bubbles m
+                  JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+                 WHERE c.book_id = ?
+                   AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
+                   AND m.note_text <> ?
+                   ${extraWhereSql}
+              )
+              SELECT sb.*,
                      COALESCE(rx.agree_cnt, 0) AS agree_cnt,
                      COALESCE(rx.clever_cnt, 0) AS clever_cnt,
                      COALESCE(rp.replies_cnt, 0) AS replies_cnt
-                FROM margin_bubbles m
-                JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+                FROM scoped_bubbles sb
                 LEFT JOIN (
-                  SELECT bubble_id,
-                         SUM(CASE WHEN kind = 'agree' THEN 1 ELSE 0 END) AS agree_cnt,
-                         SUM(CASE WHEN kind = 'clever' THEN 1 ELSE 0 END) AS clever_cnt
-                    FROM margin_bubble_reactions
-                   GROUP BY bubble_id
-                ) rx ON rx.bubble_id = m.id
+                  SELECT r.bubble_id,
+                         SUM(CASE WHEN r.kind = 'agree' THEN 1 ELSE 0 END) AS agree_cnt,
+                         SUM(CASE WHEN r.kind = 'clever' THEN 1 ELSE 0 END) AS clever_cnt
+                    FROM margin_bubble_reactions r
+                    JOIN scoped_bubbles sb2 ON sb2.id = r.bubble_id
+                   GROUP BY r.bubble_id
+                ) rx ON rx.bubble_id = sb.id
                 LEFT JOIN (
-                  SELECT bubble_id, COUNT(*) AS replies_cnt
-                    FROM margin_bubble_replies
-                   GROUP BY bubble_id
-                ) rp ON rp.bubble_id = m.id
-               WHERE c.book_id = ?
-                 AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
-                 AND m.note_text <> ?
-               ORDER BY m.created_at DESC, m.id DESC`,
-        args: [book.id, actorId, WITHDRAWN_BUBBLE_PLACEHOLDER],
+                  SELECT p.bubble_id, COUNT(*) AS replies_cnt
+                    FROM margin_bubble_replies p
+                    JOIN scoped_bubbles sb3 ON sb3.id = p.bubble_id
+                   GROUP BY p.bubble_id
+                ) rp ON rp.bubble_id = sb.id
+               ORDER BY sb.created_at DESC, sb.id DESC`,
+        args: [book.id, actorId, WITHDRAWN_BUBBLE_PLACEHOLDER, ...extraArgs],
       },
       {
         sql: `SELECT chapter_index, title FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index ASC`,
@@ -593,9 +634,6 @@ export async function loadAllBookBubblesPage(
     ],
     "read",
   );
-
-  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
-  const frontier = enrollment?.last_chapter_index ?? 0;
 
   const rawRows = bubbleRes?.rows ?? [];
   const badges = await loadPublicBadgesForRows(
@@ -645,19 +683,7 @@ export async function loadAllBookBubblesPage(
     };
   });
 
-  const scope = options.scope ?? "all";
-  const member = options.member?.trim() ?? "";
-  const qLower = options.q?.trim().toLowerCase() ?? "";
-  const rawChFilter = options.chapterIndex ?? null;
-  // Ignore chapter filter targeting a spoiler-locked future chapter to prevent bubble-count probing.
-  const chFilter =
-    rawChFilter !== null && (!spoilerOn || rawChFilter <= frontier) ? rawChFilter : null;
-
   let filtered = allItems.filter((item) => {
-    if (scope === "mine" && !item.isMine) return false;
-    if (scope === "quotes" && item.isChapterNote) return false;
-    if (scope === "chapter_note" && !item.isChapterNote) return false;
-    if (chFilter !== null && item.chapterIndex !== chFilter) return false;
     if (member && (item.isSpoilerFolded || item.displayName !== member)) return false;
     if (qLower) {
       // Never match against folded spoiler text to prevent oracle leaks!

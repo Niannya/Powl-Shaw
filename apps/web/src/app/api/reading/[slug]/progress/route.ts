@@ -8,6 +8,7 @@
 import { syncReadingProgressInputSchema } from "@powlshaw/contracts";
 
 import { getDatabase } from "../../../../../server/db";
+import { opaqueAccountScope } from "../../../../../server/auth/session";
 import { authenticateRequest } from "../../../../../server/auth/session-store";
 import { privateJson } from "../../../../../server/http/private-response";
 import { syncReadingProgress } from "../../../../../server/reading/enroll";
@@ -32,9 +33,17 @@ export async function POST(
   if (!actor) return privateJson({ error: "unauthorized" }, 401);
 
   const body = await readBody(request);
-  const parsed = syncReadingProgressInputSchema.safeParse(
-    body !== null && typeof body === "object" ? { ...(body as object), bookSlug: slug } : body,
-  );
+  if (body === null || typeof body !== "object") {
+    return privateJson({ error: "invalid_input" }, 400);
+  }
+  const { accountScope: claimed, ...rest } = body as Record<string, unknown>;
+  if (typeof claimed !== "string" || claimed !== opaqueAccountScope(actor.id)) {
+    return privateJson({ error: "account_mismatch" }, 409);
+  }
+  const parsed = syncReadingProgressInputSchema.safeParse({
+    ...rest,
+    bookSlug: slug,
+  });
   if (!parsed.success) return privateJson({ error: "invalid_input" }, 400);
 
   const result = await syncReadingProgress(handle.client, actor.id, parsed.data);

@@ -234,10 +234,7 @@ async function gateWorks(
     }
     return forbidden("work_unpublished");
   }
-  if (visibility === "members_only") {
-    if (actor) return pass(actor, "work_members_only");
-    return forbidden("work_members_only_guest");
-  }
+  if (visibility === "members_only" && !actor) return forbidden("work_members_only_guest");
   if (visibility === "submitted_sealed") {
     if (!actor) return forbidden("work_sealed_guest");
     if (await isWorkAuthor(client, workId, actor.id)) return pass(actor, "work_sealed_author");
@@ -256,6 +253,8 @@ async function gateWorks(
       args: [workId, chapterSlug],
     });
     const chapter = chapters.rows[0];
+    if (chapter?.["visibility"] === "members_only" && actor)
+      return pass(actor, "chapter_members_only");
     if (chapter && chapter["visibility"] !== "published") {
       if (actor && (actor.role === "admin" || (await isWorkAuthor(client, workId, actor.id)))) {
         return pass(actor, "chapter_author");
@@ -263,7 +262,7 @@ async function gateWorks(
       return forbidden("chapter_unpublished");
     }
   }
-  return pass(actor, "work_public");
+  return pass(actor, visibility === "members_only" ? "work_members_only" : "work_public");
 }
 
 /**

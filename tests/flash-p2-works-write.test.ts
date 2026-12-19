@@ -164,6 +164,191 @@ function routeContext<T extends Record<string, string>>(params: T): { params: Pr
 }
 
 describe("works drafts", () => {
+  it("anchors even a leftover private row to the live version", async () => {
+    const owner = await seedOwner();
+    const workId = await seedWork(handle.client, { version: 1 });
+    await seedWorkAuthor(handle.client, { workId, authorId: owner.authorId, role: "owner" });
+    const save = (baseVersion: number) =>
+      saveWorkDraft(handle.client, {
+        actorId: owner.userId,
+        workId,
+        baseVersion,
+        chapterId: null,
+        draftTitle: "稿" + baseVersion,
+        draftDocJson: null,
+        draftSidenotesJson: "[]",
+        draftRawCss: "",
+      });
+    expect((await save(1)).ok).toBe(true);
+    await handle.client.execute("UPDATE works SET version=2");
+    expect(await save(1)).toMatchObject({ ok: false, currentVersion: 2 });
+    expect(await save(2)).toMatchObject({ ok: true, baseVersion: 2 });
+  });
+
+  it("projects one public opening and purges chapter FTS when switching to single", async () => {
+    const { rebuildWorkChapterSearchDocument } =
+      await import("../apps/web/src/server/search/documents");
+    const { reindexPendingWorks } = await import("../apps/web/src/server/events/cron");
+    const { searchPublicGroups } = await import("../apps/web/src/server/queries/search");
+    const owner = await seedOwner();
+    const chapters = (["members_only", "published", "draft"] as const).map((visibility, i) => ({
+      visibility,
+      title: "章" + i,
+      contentHtml: "<p>独章标记" + i + "</p>",
+      contentDocJson: JSON.stringify({ i }),
+    }));
+    const created = await publishWork(handle.client, {
+      actorId: owner.userId,
+      existingWorkId: null,
+      payload: publishPayload([owner.slug], {
+        structureMode: "multi_chapter",
+        chapters,
+        contentDocJson: "private",
+      }),
+    });
+    if (!created.ok) throw Error(created.code);
+    const { workId } = created;
+    expect.soft(await workRow(workId)).toMatchObject({
+      content_html: chapters[1]!.contentHtml,
+      content_doc_json: chapters[1]!.contentDocJson,
+    });
+    const id = created.result.chapters![1]!.id;
+    const rebuild = () => rebuildWorkChapterSearchDocument(handle.client, id, P2_NOW);
+    await rebuild();
+    const docs = () =>
+      single(
+        handle.client,
+        "SELECT rowid FROM search_documents WHERE doc_type='work_chapter' AND entity_id=?",
+        [id],
+      );
+    const doc = await docs();
+    expect(doc).toBeTruthy();
+    await handle.client.execute("UPDATE works SET structure_mode='single'");
+    expect
+      .soft((await searchPublicGroups(handle.client, null, "独章标记", 8)).works)
+      .toHaveLength(0);
+    await handle.client.execute("UPDATE works SET structure_mode='multi_chapter'");
+    expect(
+      (
+        await publishWork(handle.client, {
+          actorId: owner.userId,
+          existingWorkId: workId,
+          payload: publishPayload([owner.slug], { expectedVersion: 1 }),
+        })
+      ).ok,
+    ).toBe(true);
+    expect.soft(await docs()).toBeUndefined();
+    expect
+      .soft(
+        await single(handle.client, "SELECT rowid FROM search_documents_fts WHERE rowid=?", [
+          Number(doc?.["rowid"]),
+        ]),
+      )
+      .toBeUndefined();
+    await rebuild();
+    expect.soft(await docs()).toBeUndefined();
+    await reindexPendingWorks(handle.client);
+    expect(await docs()).toBeUndefined();
+    expect(await countRows(handle.client, "work_chapters", "work_id=?", [workId])).toBe(3);
+  });
+  it("rejects every ordinary submission mutation by an authorized non-owner", async () => {
+    const owner = await seedOwner();
+    const actorId = await seedUser(handle.client, { role: "admin" });
+    const workId = await seedWork(handle.client, { visibility: "published" });
+    await seedWorkAuthor(handle.client, { workId, authorId: owner.authorId, role: "owner" });
+    const eventId = await seedEvent(handle.client, { slug: "ordinary" });
+    await seedTrack(handle.client, { eventId, slug: "one" });
+    for (const change of [
+      { eventSlug: "ordinary", trackSlug: "one" },
+      { submissions: [{ eventSlug: "ordinary", trackSlug: "one" }] },
+      { withdrawEventSlugs: ["ordinary"] },
+    ]) {
+      expect
+        .soft(
+          await publishWork(handle.client, {
+            actorId,
+            existingWorkId: workId,
+            payload: publishPayload([owner.slug], change),
+          }),
+        )
+        .toMatchObject({ ok: false, code: "forbidden" });
+    }
+    expect(await countRows(handle.client, "event_submissions")).toBe(0);
+  });
+  it("persists notes, music and the complete private first save with permanent chapter ids", async () => {
+    const { draftDocument, readChapterDraft } =
+      await import("../apps/web/src/components/studio/draft-document");
+    const { publishWorkInputSchema } = await import("@powlshaw/contracts");
+    const owner = await seedOwner();
+    const bgm = { title: "曲", artist: "歌手", lyricQuote: "歌词" };
+    const sidenotes = [{ id: "n", label: "注", index: 1, contentHtml: "原注" }];
+    const singleBody = { contentHtml: "单篇", contentDocJson: null, sidenotes };
+    const chapter = {
+      id: "local-ch-1",
+      slug: "one",
+      title: "一",
+      sortOrder: 0,
+      visibility: "draft" as const,
+      contentHtml: "第一章",
+      contentDocJson: null,
+      sidenotes,
+    };
+    const privateDraftDocJson = draftDocument(
+      [chapter],
+      chapter.id,
+      chapter.contentHtml,
+      null,
+      "multi_chapter",
+      singleBody,
+      sidenotes,
+      bgm,
+    );
+    const payload = publishWorkInputSchema.parse({
+      ...publishPayload([], {
+        structureMode: "multi_chapter",
+        visibility: "draft",
+        chapters: [{ ...chapter, sidenotesJson: JSON.stringify(sidenotes) }],
+      }),
+      privateDraftDocJson,
+      bgm,
+    });
+    const created = await publishWork(handle.client, {
+      actorId: owner.userId,
+      existingWorkId: null,
+      payload,
+    });
+    if (!created.ok) throw Error(created.code);
+    const id = created.result.chapters![0]!.id;
+    const privateRow = await single(
+      handle.client,
+      "SELECT draft_doc_json FROM work_drafts WHERE work_id=?",
+      [created.workId],
+    );
+    expect.soft(readChapterDraft(String(privateRow?.["draft_doc_json"]))).toMatchObject({
+      single: singleBody,
+      bgm,
+      activeChapterId: id,
+      chapters: [{ id, sidenotes }],
+    });
+    const next = publishWorkInputSchema.parse({
+      ...publishPayload([owner.slug], { expectedVersion: 1 }),
+      sidenotesJson: JSON.stringify(sidenotes),
+      bgm,
+    });
+    expect(
+      (
+        await publishWork(handle.client, {
+          actorId: owner.userId,
+          existingWorkId: created.workId,
+          payload: next,
+        })
+      ).ok,
+    ).toBe(true);
+    const row = await workRow(created.workId);
+    expect.soft(JSON.parse(String(row["sidenotes_json"]))).toEqual(sidenotes);
+    expect(JSON.parse(String(row["bgm_meta_json"]))).toEqual(bgm);
+  });
+
   it("creates a whole-work draft anchored to works.version", async () => {
     const owner = await seedOwner();
     const workId = await seedWork(handle.client, { visibility: "draft", version: 4 });
@@ -496,6 +681,94 @@ describe("works publish", () => {
       now: NOW,
     });
     expect(outcome).toMatchObject({ ok: false, code: "invalid_input", status: 400 });
+  });
+
+  it("summarizes the complete ordered work when an editor submits only the middle chapter", async () => {
+    const owner = await seedOwner();
+    const editor = await seedUser(handle.client, { role: "admin", username: "staff-editor" });
+    const chapter = (title: string, text: string) => ({
+      title,
+      contentHtml: "<p>" + text + "</p>",
+      contentDocJson: null,
+      visibility: "published" as const,
+    });
+    const created = await publishWork(handle.client, {
+      actorId: owner.userId,
+      existingWorkId: null,
+      payload: publishPayload([owner.slug], {
+        structureMode: "multi_chapter",
+        chapters: [
+          chapter("甲", "首篇"),
+          chapter("乙", "旧文"),
+          chapter("丙", "末篇段"),
+          { ...chapter("丁", "未发表"), visibility: "draft" },
+        ],
+      }),
+    });
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const original = created.result.chapters!;
+    const edited = await publishWork(handle.client, {
+      actorId: editor,
+      existingWorkId: created.workId,
+      payload: publishPayload([owner.slug], {
+        structureMode: "multi_chapter",
+        expectedVersion: created.result.version,
+        chapters: [{ ...chapter("新版乙", "新的文稿"), id: original[1]!.id }],
+      }),
+    });
+    expect(edited.ok).toBe(true);
+    const work = (
+      await handle.client.execute({
+        sql: "SELECT word_count,toc_json,content_html FROM works WHERE id=?",
+        args: [created.workId],
+      })
+    ).rows[0]!;
+    expect(work["word_count"]).toBe(9);
+    expect(work["content_html"]).toContain("首篇");
+    expect(JSON.parse(String(work["toc_json"]))).toMatchObject([
+      { title: "甲", chapterSlug: original[0]!.slug, wordCount: 2 },
+      { title: "新版乙", chapterSlug: original[1]!.slug, wordCount: 4 },
+      { title: "丙", chapterSlug: original[2]!.slug, wordCount: 3 },
+    ]);
+    const chapters = await handle.client.execute({
+      sql: "SELECT id,slug,sort_order FROM work_chapters WHERE work_id=? ORDER BY sort_order",
+      args: [created.workId],
+    });
+    expect(chapters.rows).toMatchObject(
+      original.map(({ id, slug }, sort_order) => ({ id, slug, sort_order })),
+    );
+  });
+
+  it("rejects duplicate chapter IDs before writing a mismatched TOC or word count", async () => {
+    const owner = await seedOwner();
+    const workId = await seedWork(handle.client, {
+      visibility: "published",
+      structureMode: "multi_chapter",
+    });
+    await seedWorkAuthor(handle.client, { workId, authorId: owner.authorId, role: "owner" });
+    const id = await seedChapter(handle.client, { workId, visibility: "published" });
+    const chapter = {
+      id,
+      title: "甲",
+      contentHtml: "<p>正文</p>",
+      contentDocJson: null,
+      visibility: "published" as const,
+    };
+    const outcome = await publishWork(handle.client, {
+      actorId: owner.userId,
+      existingWorkId: workId,
+      payload: publishPayload([owner.slug], {
+        structureMode: "multi_chapter",
+        chapters: [chapter, chapter],
+      }),
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "invalid_input", status: 400 });
+    const original = await handle.client.execute({
+      sql: "SELECT version FROM works WHERE id=?",
+      args: [workId],
+    });
+    expect(original.rows[0]?.["version"]).toBe(1);
   });
 
   it("requires a published chapter in multi_chapter mode (new and existing)", async () => {

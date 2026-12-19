@@ -1,4 +1,6 @@
 import { notificationAccess } from "../askbox/policy";
+import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../reading/bubbles.ts";
+import { READING_GATE_SQL } from "../reading/permissions.ts";
 /**
  * P5.4 — 03 §3.3/§4 R4 private inbox and per-author RSS token management.
  *
@@ -12,6 +14,28 @@ import { generateInboxRssToken } from "../auth/tokens.ts";
 import type { InboxPageViewDto, InboxSummaryDto, NotificationRow } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
+
+const INBOX_BUBBLE_ACCESS_SQL = `(
+  n.target_type <> 'bubble'
+  OR EXISTS (
+    SELECT 1 FROM margin_bubbles mb
+     WHERE mb.id = n.target_id
+       AND mb.note_text <> '${WITHDRAWN_BUBBLE_PLACEHOLDER}'
+       AND (
+         mb.target_type <> 'book_chapter'
+         OR EXISTS (
+           SELECT 1 FROM reading_chapters ch
+           JOIN reading_books b ON b.id = ch.book_id
+           LEFT JOIN reading_enrollments enr
+             ON enr.book_id = b.id AND enr.user_id = n.recipient_user_id
+          WHERE ch.id = mb.target_id
+            AND b.status <> 'taken_down'
+            AND b.deleted_at IS NULL
+            AND (${READING_GATE_SQL} OR (enr.id IS NULL AND mb.user_id = n.recipient_user_id))
+         )
+       )
+  )
+)`;
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -34,7 +58,7 @@ function numberValue(value: unknown): number {
 export async function loadInboxSummary(client: Reader, actorId: string): Promise<InboxSummaryDto> {
   const result = await client.execute({
     sql: `SELECT COUNT(*) AS total FROM notifications n
-           WHERE ${notificationAccess()} AND recipient_user_id = ? AND read_at IS NULL`,
+           WHERE ${notificationAccess()} AND ${INBOX_BUBBLE_ACCESS_SQL} AND recipient_user_id = ? AND read_at IS NULL`,
     args: [actorId],
   });
   return { unreadCount: numberValue(result.rows[0]?.["total"]) };
@@ -69,11 +93,47 @@ export async function loadInboxPage(
       args: [actorId],
     }),
     client.execute({
-      sql: `SELECT n.id, n.type, n.actor_display, n.target_type, n.target_url, n.excerpt,
+      sql: `SELECT n.id, n.type,
+                   CASE
+                     WHEN EXISTS (SELECT 1 FROM users actor_u WHERE actor_u.username = n.actor_display)
+                      AND NOT (
+                        (n.target_type = 'comment' AND EXISTS (
+                          SELECT 1 FROM comments c
+                           WHERE c.id = n.target_id AND c.author_id IS NOT NULL AND c.display_name = n.actor_display
+                        ))
+                        OR (n.target_type = 'review' AND (
+                          EXISTS (
+                            SELECT 1 FROM reviews r
+                             WHERE r.id = n.target_id AND r.judge_display_name = n.actor_display
+                          )
+                          OR EXISTS (
+                            SELECT 1 FROM review_postscripts rp
+                             WHERE rp.review_id = n.target_id AND rp.author_id IS NOT NULL AND rp.display_alias = n.actor_display
+                          )
+                        ))
+                        OR (n.target_type = 'salon_post' AND (
+                          EXISTS (
+                            SELECT 1 FROM salon_posts sp
+                             WHERE sp.id = n.target_id AND sp.author_id IS NOT NULL AND sp.display_name = n.actor_display
+                          )
+                          OR EXISTS (
+                            SELECT 1 FROM salon_replies sr
+                             WHERE sr.post_id = n.target_id AND sr.author_id IS NOT NULL AND sr.display_name = n.actor_display
+                          )
+                        ))
+                        OR (n.target_type = 'bubble' AND EXISTS (
+                          SELECT 1 FROM margin_bubbles mb
+                           WHERE mb.id = n.target_id AND mb.author_id IS NOT NULL AND mb.display_name = n.actor_display
+                        ))
+                      )
+                     THEN '成员'
+                     ELSE n.actor_display
+                   END AS actor_display,
+                   n.target_type, n.target_url, n.excerpt,
                    n.created_at, n.read_at, a.slug AS author_slug, a.display_name AS author_display_name
             FROM notifications n
             LEFT JOIN authors a ON a.id = n.recipient_author_id
-           WHERE n.recipient_user_id = ? AND ${notificationAccess()}
+           WHERE n.recipient_user_id = ? AND ${notificationAccess()} AND ${INBOX_BUBBLE_ACCESS_SQL}
              AND (? = 'all' OR n.read_at IS NULL)
              AND (? IS NULL OR n.recipient_author_id = ?)
            ORDER BY n.created_at DESC, n.id DESC

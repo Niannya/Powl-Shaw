@@ -3,9 +3,7 @@
  *
  * Drafts are private per-editor rows that never touch the live `works` body or
  * `works.version`. The optimistic lock compares the client's `baseVersion`
- * against the editor's own draft (`work_drafts.base_version`) or, on the first
- * save, against `works.version`; a stale writer gets a 409 with the current
- * version and never overwrites the newer draft.
+ * against works.version, including when an older private row remains.
  *
  * The two partial unique indexes from the V6 schema are authoritative:
  *   - `uniq_work_drafts_single`  (work_id, editor_user_id) WHERE chapter_id IS NULL
@@ -169,7 +167,7 @@ async function updateDraft(
     sql: `UPDATE work_drafts
              SET draft_title = ?, draft_doc_json = ?, draft_raw_css = ?,
                  draft_sidenotes_json = ?, base_version = ?, updated_at = ?
-           WHERE id = ? AND base_version = ? AND updated_at = ?`,
+           WHERE id = ? AND base_version = ? AND updated_at = ? AND EXISTS (SELECT 1 FROM works w WHERE w.id=work_drafts.work_id AND w.version=?)`,
     args: [
       input.draftTitle,
       input.draftDocJson,
@@ -180,6 +178,7 @@ async function updateDraft(
       draftId,
       expectedBaseVersion,
       expectedUpdatedAt,
+      nextBaseVersion,
     ],
   });
   return result.rowsAffected === 1;
@@ -223,7 +222,7 @@ export async function saveWorkDraft(
   }
 
   const existing = await findDraft(client, work.id, input.actorId, input.chapterId);
-  const currentVersion = existing === null ? work.version : existing.base_version;
+  const currentVersion = work.version;
   if (input.baseVersion !== currentVersion) {
     return worksWriteFailure("version_conflict", 409, currentVersion);
   }
@@ -240,19 +239,22 @@ export async function saveWorkDraft(
       updatedAt,
     );
     if (!updated) {
-      const winner = await findDraft(client, work.id, input.actorId, input.chapterId);
-      return worksWriteFailure("version_conflict", 409, winner?.base_version ?? work.version);
+      return worksWriteFailure(
+        "version_conflict",
+        409,
+        (await loadWorkDraftTarget(client, work.id))?.version ?? work.version,
+      );
     }
     return { ok: true, draftId: existing.id, baseVersion: work.version, updatedAt };
   }
 
   const draftId = randomUUID();
   try {
-    await client.execute({
+    const inserted = await client.execute({
       sql: `INSERT INTO work_drafts
               (id, work_id, chapter_id, editor_user_id, draft_title, draft_doc_json,
                draft_raw_css, draft_sidenotes_json, base_version, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM works WHERE id=? AND version=?)`,
       args: [
         draftId,
         work.id,
@@ -264,8 +266,16 @@ export async function saveWorkDraft(
         input.draftSidenotesJson,
         work.version,
         updatedAt,
+        work.id,
+        work.version,
       ],
     });
+    if (!inserted.rowsAffected)
+      return worksWriteFailure(
+        "version_conflict",
+        409,
+        (await loadWorkDraftTarget(client, work.id))?.version ?? work.version,
+      );
     return { ok: true, draftId, baseVersion: work.version, updatedAt };
   } catch (error) {
     if (!isUniqueViolation(error, "work_drafts")) throw error;
@@ -284,8 +294,11 @@ export async function saveWorkDraft(
       updatedAt,
     );
     if (!updated) {
-      const latest = await findDraft(client, work.id, input.actorId, input.chapterId);
-      return worksWriteFailure("version_conflict", 409, latest?.base_version ?? work.version);
+      return worksWriteFailure(
+        "version_conflict",
+        409,
+        (await loadWorkDraftTarget(client, work.id))?.version ?? work.version,
+      );
     }
     return { ok: true, draftId: winner.id, baseVersion: work.version, updatedAt };
   }

@@ -376,44 +376,52 @@ export async function getEventVolumeView(
   const eventIds = currentRound ? [eventRow.id] : await loadEditionEventIds(client, eventRow);
   const eventIdSql = eventIds.map(() => "?").join(", ");
 
-  const sourceEventResult = await client.execute({
-    sql: `SELECT * FROM events WHERE id IN (${eventIdSql})`,
-    args: eventIds,
-  });
+  const isSingleEvent = eventIds.length === 1 && eventIds[0] === eventRow.id;
+  const [sourceEventResult, submissions, eventCounts, wheelItems] = await Promise.all([
+    isSingleEvent
+      ? Promise.resolve(null)
+      : client.execute({
+          sql: `SELECT * FROM events WHERE id IN (${eventIdSql})`,
+          args: eventIds,
+        }),
+    client.execute({
+      sql: `WITH dedup AS (
+              SELECT w.*, es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
+                     src.sort_order AS round_order, src.created_at AS round_created_at,
+                     et.sort_order AS track_order,
+                     et.slug AS track_slug, et.name AS track_name,
+                     et.track_variant AS track_variant,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY COALESCE(NULLIF(trim(src.round_code), ''), src.id), w.id, et.slug
+                       ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
+                     ) AS dedup_rank
+                FROM event_submissions es
+                JOIN works w ON w.id = es.work_id
+                JOIN events src ON src.id=es.event_id
+                JOIN event_tracks et ON et.id = es.track_id
+               WHERE es.event_id IN (${eventIdSql})
+                 AND w.visibility IN ('published', 'members_only')
+                 AND (? IS NULL OR et.slug = ?)
+            )
+            SELECT * FROM dedup
+             WHERE dedup_rank = 1
+             ORDER BY round_order ASC, round_created_at ASC, track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
+      args: [...eventIds, options.trackSlug ?? null, options.trackSlug ?? null],
+    }),
+    loadEventCountsById(client, eventIds),
+    getCycleWheelItems(client),
+  ]);
   const sourceEvents = new Map<string, EventRow>();
-  for (const row of sourceEventResult.rows) {
-    sourceEvents.set(String(row["id"]), row as unknown as EventRow);
+  if (sourceEventResult !== null) {
+    for (const row of sourceEventResult.rows) {
+      sourceEvents.set(String(row["id"]), row as unknown as EventRow);
+    }
   }
   sourceEvents.set(eventRow.id, eventRow);
   const blindByEvent = new Map<string, boolean>();
   for (const [eventId, sourceEvent] of sourceEvents) {
     blindByEvent.set(eventId, isBlindEvent(sourceEvent, nowIso));
   }
-
-  const submissions = await client.execute({
-    sql: `WITH dedup AS (
-            SELECT w.*, es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
-                   src.sort_order AS round_order, src.created_at AS round_created_at,
-                   et.sort_order AS track_order,
-                   et.slug AS track_slug, et.name AS track_name,
-                   et.track_variant AS track_variant,
-                   ROW_NUMBER() OVER (
-                     PARTITION BY COALESCE(NULLIF(trim(src.round_code), ''), src.id), w.id, et.slug
-                     ORDER BY es.advancement_status='withdrawn',et.sort_order ASC, et.slug ASC, es.sort_order ASC
-                   ) AS dedup_rank
-              FROM event_submissions es
-              JOIN works w ON w.id = es.work_id
-              JOIN events src ON src.id=es.event_id
-              JOIN event_tracks et ON et.id = es.track_id
-             WHERE es.event_id IN (${eventIdSql})
-               AND w.visibility IN ('published', 'members_only')
-               AND (? IS NULL OR et.slug = ?)
-          )
-          SELECT * FROM dedup
-           WHERE dedup_rank = 1
-           ORDER BY round_order ASC, round_created_at ASC, track_order ASC, track_slug ASC, initial_published_at ASC, id ASC`,
-    args: [...eventIds, options.trackSlug ?? null, options.trackSlug ?? null],
-  });
   const workIds = submissions.rows.map((row) => String(row["id"]));
   const credits = await loadWorkCreditsByWorkIds(client, workIds);
 
@@ -551,7 +559,6 @@ export async function getEventVolumeView(
   const sections: EventVolumeSectionDto[] = [...sectionsByKey.values()].map(
     ({ header, entries }) => ({ ...header, entries }),
   );
-  const eventCounts = await loadEventCountsById(client, eventIds);
   const reviewCount = eventIds.reduce(
     (total, eventId) => total + (eventCounts.get(eventId)?.reviewCount ?? 0),
     0,
@@ -563,7 +570,7 @@ export async function getEventVolumeView(
           title: formatRoundDisplayTitle(eventRow.title, eventRow.round_code),
         }
       : toEventDto(eventRow),
-    wheelItems: await getCycleWheelItems(client),
+    wheelItems,
     keywords: [...keywords],
     sections,
     reviewsHref:

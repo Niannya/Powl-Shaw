@@ -83,9 +83,15 @@ async function setup(
   options: { bookStatus?: "active" | "concluded"; accessMode?: string } = {},
 ): Promise<Fixture> {
   const { client: db } = await createP2Database();
-  const ownerId = await seedUser(db, { username: "bubble-owner" });
-  const readerId = await seedUser(db, { username: "bubble-reader" });
-  const outsiderId = await seedUser(db, { username: "bubble-outsider" });
+  const ownerId = await seedUser(db, { username: "bubble-owner", profileNickname: "bubble-owner" });
+  const readerId = await seedUser(db, {
+    username: "bubble-reader",
+    profileNickname: "bubble-reader",
+  });
+  const outsiderId = await seedUser(db, {
+    username: "bubble-outsider",
+    profileNickname: "bubble-outsider",
+  });
   const authorId = await seedAuthor(db, {
     slug: "bubble-pen",
     displayName: "笔名·林",

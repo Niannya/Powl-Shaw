@@ -5,7 +5,7 @@ import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { CACHE_TAGS, isCacheTag, type WorkReadingViewDto } from "@powlshaw/contracts";
 import { getDatabase } from "@/server/db";
-import { getSessionActor, SESSION_COOKIE } from "@/server/auth/session";
+import { getSessionActor, opaqueAccountScope, SESSION_COOKIE } from "@/server/auth/session";
 import { tryDecodeURIComponent } from "@/server/http/percent-decode";
 import { canEditManuscript } from "@/server/works/manuscript-access";
 import { loadWorkReadingView } from "@/server/works/reading";
@@ -55,12 +55,20 @@ export interface WorkReadingPageBundle {
   readonly canQuoteToPublicNotes: boolean;
   /** Non-null only for signed-in authors or staff (`moderation`/event planner) permitted to edit this work. */
   readonly editWorkHref: string | null;
+  /** True when the rendered work or active chapter is not publicly readable (`P1-08`). */
+  readonly isMemberRestrictedWork: boolean;
+  /** Stable opaque per-account client scope when signed in (`null` for guests). */
+  readonly viewerAccountScope: string | null;
 }
 
 async function resolveWorkMetaForViewer(
   slug: string,
   chapterSlug?: string,
-): Promise<{ readonly workId: string | null; readonly publicAndRevealed: boolean }> {
+): Promise<{
+  readonly workId: string | null;
+  readonly publicAndRevealed: boolean;
+  readonly isPublicReadable: boolean;
+}> {
   const handle = await getDatabase();
   const workRes = await handle.client.execute({
     sql: `SELECT w.id, w.visibility,
@@ -73,21 +81,28 @@ async function resolveWorkMetaForViewer(
     args: [slug],
   });
   const row = workRes.rows[0];
-  if (!row) return { workId: null, publicAndRevealed: false };
+  if (!row) return { workId: null, publicAndRevealed: false, isPublicReadable: false };
   const workId = String(row["id"] ?? "");
-  if (String(row["visibility"] ?? "") !== "published" || Number(row["all_revealed"] ?? 0) !== 1) {
-    return { workId: workId || null, publicAndRevealed: false };
+  const workIsPublished = String(row["visibility"] ?? "") === "published";
+  const allRevealed = Number(row["all_revealed"] ?? 0) === 1;
+  if (!chapterSlug) {
+    return {
+      workId: workId || null,
+      publicAndRevealed: workIsPublished && allRevealed,
+      isPublicReadable: workIsPublished,
+    };
   }
-  if (!chapterSlug) return { workId: workId || null, publicAndRevealed: true };
 
   const chRes = await handle.client.execute({
     sql: `SELECT visibility FROM work_chapters WHERE work_id = ? AND slug = ? LIMIT 1`,
     args: [workId, chapterSlug],
   });
   const chRow = chRes.rows[0];
+  const chapterIsPublished = Boolean(chRow && String(chRow["visibility"] ?? "") === "published");
   return {
     workId: workId || null,
-    publicAndRevealed: Boolean(chRow && String(chRow["visibility"] ?? "") === "published"),
+    publicAndRevealed: workIsPublished && allRevealed && chapterIsPublished,
+    isPublicReadable: workIsPublished && chapterIsPublished,
   };
 }
 
@@ -107,24 +122,35 @@ export async function resolveWorkReadingPageBundle(
   if (!token) {
     const view = await resolveCachedPublicWorkViewSafe(slug, chapterSlug);
     if (!view) return null;
-    return { view, canQuoteToPublicNotes: view.bylines.kind === "signed", editWorkHref: null };
+    return {
+      view,
+      canQuoteToPublicNotes: view.bylines.kind === "signed",
+      editWorkHref: null,
+      isMemberRestrictedWork: false,
+      viewerAccountScope: null,
+    };
   }
   const handle = await getDatabase();
   const actor = await getSessionActor(handle.client, token);
   if (!actor) {
     const view = await resolveCachedPublicWorkViewSafe(slug, chapterSlug);
     if (!view) return null;
-    return { view, canQuoteToPublicNotes: view.bylines.kind === "signed", editWorkHref: null };
+    return {
+      view,
+      canQuoteToPublicNotes: view.bylines.kind === "signed",
+      editWorkHref: null,
+      isMemberRestrictedWork: false,
+      viewerAccountScope: null,
+    };
   }
-  const [view, meta] = await Promise.all([
-    loadWorkReadingView(handle.client, {
-      slug,
-      viewer: { id: actor.id, status: actor.status },
-      ...(chapterSlug ? { chapterSlug } : {}),
-    }),
-    resolveWorkMetaForViewer(slug, chapterSlug),
-  ]);
+  const view = await loadWorkReadingView(handle.client, {
+    slug,
+    viewer: { id: actor.id, status: actor.status },
+    ...(chapterSlug ? { chapterSlug } : {}),
+  });
   if (!view) return null;
+  const effectiveChapterSlug = chapterSlug ?? view.currentChapter?.slug;
+  const meta = await resolveWorkMetaForViewer(slug, effectiveChapterSlug);
   const canEdit = meta.workId
     ? await canEditManuscript(handle.client, meta.workId, actor.id)
     : false;
@@ -132,6 +158,8 @@ export async function resolveWorkReadingPageBundle(
     view,
     canQuoteToPublicNotes: meta.publicAndRevealed && view.bylines.kind === "signed",
     editWorkHref: canEdit && meta.workId ? `/desk/editor/${encodeURIComponent(meta.workId)}` : null,
+    isMemberRestrictedWork: !meta.isPublicReadable,
+    viewerAccountScope: opaqueAccountScope(actor.id),
   };
 }
 

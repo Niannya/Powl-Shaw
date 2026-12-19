@@ -25,8 +25,10 @@ import {
   useAppearanceState,
   V6_PAPERS,
 } from "@/lib/ui/appearance";
-import { useAuthCookie } from "@/lib/ui/auth-cookie";
-import { clearOfflineReadingEntries } from "@/lib/ui/offline-cache";
+import { clearClientAccountScope, useAuthCookie } from "@/lib/ui/auth-cookie";
+import { clearOfflineReadingEntries, syncNativeOfflineSessionScope } from "@/lib/ui/offline-cache";
+import { clearPendingReadingProgress } from "@/lib/ui/reading-progress-beacon";
+import { clearReviewDraftsOnLogout } from "@/lib/ui/review-draft-idb";
 import { useClientPathname } from "@/lib/ui/client-pathname";
 import { CHECK_APP_UPDATE_EVENT, OPEN_MOBILE_DRAWER_EVENT } from "@/lib/ui/native-bridge";
 import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
@@ -126,7 +128,23 @@ export function EditorialHeader({
       router.refresh();
     } finally {
       setLiveUnreadCount(null);
-      await clearOfflineReadingEntries("reading").catch(() => {});
+      clearClientAccountScope();
+      clearPendingReadingProgress();
+      try {
+        const essayDraftKeys: string[] = [];
+        for (let i = 0; i < window.localStorage.length; i += 1) {
+          const k = window.localStorage.key(i);
+          if (k && k.startsWith("ps:reading:essay-draft:")) essayDraftKeys.push(k);
+        }
+        for (const k of essayDraftKeys) window.localStorage.removeItem(k);
+      } catch {
+        // Ignore storage restrictions
+      }
+      await Promise.allSettled([
+        syncNativeOfflineSessionScope(null),
+        clearOfflineReadingEntries("restricted"),
+        clearReviewDraftsOnLogout(),
+      ]);
       setLoggingOut(false);
     }
   };
@@ -197,12 +215,14 @@ export function EditorialHeader({
       activeController?.abort();
       const controller = new AbortController();
       activeController = controller;
-      void fetch("/api/private/inbox/summary", {
+      const summaryInit: RequestInit & { priority?: "high" | "low" | "auto" } = {
         method: "GET",
         credentials: "same-origin",
         cache: "no-store",
         signal: controller.signal,
-      })
+        priority: "low",
+      };
+      void fetch("/api/private/inbox/summary", summaryInit)
         .then(async (res) => {
           if (!res.ok || disposed) return;
           const data = (await res.json().catch(() => null)) as {

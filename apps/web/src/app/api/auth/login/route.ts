@@ -9,6 +9,7 @@ import { NextResponse } from "next/server";
 import { getDatabase } from "../../../../server/db";
 import { login } from "../../../../server/auth/identity";
 import { applySessionCookies } from "../../../../server/auth/session-store";
+import { opaqueAccountScope } from "../../../../server/auth/session";
 import { clientIpFromHeaders, hashIp } from "../../../../server/auth/tokens";
 import { privateJson, withPrivateNoStore } from "../../../../server/http/private-response";
 
@@ -33,7 +34,10 @@ export async function POST(request: Request): Promise<Response> {
         });
   }
 
-  const response = NextResponse.json({ ok: true }, { status: 200, headers: withPrivateNoStore() });
+  const response = NextResponse.json(
+    { ok: true, accountScope: opaqueAccountScope(result.actor.id) },
+    { status: 200, headers: withPrivateNoStore() },
+  );
   applySessionCookies(response, result.session.token, result.session.expiresAt);
   return response;
 }

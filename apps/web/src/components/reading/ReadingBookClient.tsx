@@ -18,6 +18,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { formatSiteCopy } from "@/config/site-copy";
+import { syncClientAccountScope } from "@/lib/ui/auth-cookie";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
@@ -64,6 +65,11 @@ export function ReadingBookClient({
   const [matrix, setMatrix] = useState<ReadingProgressMatrixPrivateDto | null>(
     privateContext.matrix,
   );
+  useEffect(() => {
+    if (privateContext.actorAccountScope) {
+      syncClientAccountScope(privateContext.actorAccountScope);
+    }
+  }, [privateContext.actorAccountScope]);
   const [myAuthorSlug, setMyAuthorSlug] = useState<string | null>(
     privateContext.myEnrolledAuthorSlug,
   );
@@ -310,9 +316,14 @@ export function ReadingBookClient({
         enrolledMemberCount={overview.enrolledMemberCount}
         isLoggedIn={privateContext.isLoggedIn}
         actorUsername={privateContext.actorUsername}
+        accountScope={privateContext.actorAccountScope ?? null}
         myEnrolledAuthorSlug={myAuthorSlug}
         matrix={matrix}
-        onMatrixUpdated={setMatrix}
+        onMatrixUpdated={(nextMatrix) => {
+          setMatrix(nextMatrix);
+          setRevealedBubbles({});
+          router.refresh();
+        }}
         onOpenEnroll={() => setEnrollOpen(true)}
       />
 
@@ -352,10 +363,12 @@ export function ReadingBookClient({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {privateContext.recentBubbles.map((item) => {
               const revealed = revealedBubbles[item.bubbleRef] ?? null;
-              const isFolded = item.isSpoilerFolded && revealed === null;
+              const liveSpoilerFolded =
+                item.isSpoilerFolded || (spoilerLockOn && item.chapterIndex > currentChapterIndex);
+              const isFolded = liveSpoilerFolded && revealed === null;
               const quoteText = revealed ? revealed.quoteExact : (item.quoteExact ?? "");
               const noteText = revealed ? revealed.noteText : (item.noteText ?? "");
-              const canJumpChapter = !item.isSpoilerFolded || !spoilerLockOn;
+              const canJumpChapter = !liveSpoilerFolded || !spoilerLockOn;
               const chapterLabel = `第 ${item.chapterIndex} 章${item.chapterTitle ? ` · ${item.chapterTitle}` : ""}`;
 
               return (

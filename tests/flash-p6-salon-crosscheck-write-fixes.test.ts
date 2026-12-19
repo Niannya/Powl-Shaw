@@ -63,9 +63,9 @@ interface Fixture {
 
 async function setup(): Promise<Fixture> {
   const { client: db } = await createP2Database();
-  const ownerId = await seedUser(db, { username: "沙龙主笔" });
-  const otherId = await seedUser(db, { username: "路人甲" });
-  const thirdId = await seedUser(db, { username: "第三位" });
+  const ownerId = await seedUser(db, { username: "沙龙主笔", profileNickname: "沙龙主笔" });
+  const otherId = await seedUser(db, { username: "路人甲", profileNickname: "路人甲" });
+  const thirdId = await seedUser(db, { username: "第三位", profileNickname: "第三位" });
 
   const ownerAuthorId = await seedAuthor(db, {
     slug: "pen-owner",
@@ -565,7 +565,10 @@ describe("F2 回复删除的通知清理：歧义跳过、精确匹配、无注�
   });
 
   it("F2-4 清理条件全部参数绑定：恶意 actor_display 不扩大删除面", async () => {
-    const hostileId = await seedUser(f.db, { username: "x' OR 1=1 --" });
+    const hostileId = await seedUser(f.db, {
+      username: "x' OR 1=1 --",
+      profileNickname: "x' OR 1=1 --",
+    });
     const hostile = actor(hostileId, "x' OR 1=1 --");
 
     const created = await createSalonPost(f.db, {

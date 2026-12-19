@@ -308,9 +308,9 @@ export async function loadReadingProgressMatrixView(
             JOIN users u ON u.id = enr.user_id
             LEFT JOIN authors a ON a.id = enr.author_id
            WHERE enr.book_id = ?
-           ORDER BY enr.last_chapter_index DESC, enr.enrolled_at ASC
+           ORDER BY (enr.user_id = ?) DESC, enr.last_chapter_index DESC, enr.enrolled_at ASC
            LIMIT 200`,
-    args: [book.id],
+    args: [book.id, actorId],
   });
 
   type ProgressRow = ReadingProgressMatrixPrivateDto["memberProgressRows"][number] & {
@@ -325,6 +325,7 @@ export async function loadReadingProgressMatrixView(
     progressRows.push({
       displayName: formatVisibleDisplayName(authorName ?? nickname, "共读成员"),
       authorSlug,
+      isSelf: enrollment.user_id === actorId,
       completedChapterIndices: parseCompletedIndices(enrollment.completed_chapters_json),
       lastChapterIndex: enrollment.last_chapter_index,
     });

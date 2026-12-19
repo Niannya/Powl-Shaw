@@ -69,9 +69,9 @@ interface Fixture {
 
 async function setup(): Promise<Fixture> {
   const { client: db } = await createP2Database();
-  const ownerId = await seedUser(db, { username: "沙龙主笔" });
-  const otherId = await seedUser(db, { username: "路人甲" });
-  const adminId = await seedUser(db, { username: "站长", role: "admin" });
+  const ownerId = await seedUser(db, { username: "沙龙主笔", profileNickname: "沙龙主笔" });
+  const otherId = await seedUser(db, { username: "路人甲", profileNickname: "路人甲" });
+  const adminId = await seedUser(db, { username: "站长", profileNickname: "站长", role: "admin" });
 
   await seedAuthor(db, {
     slug: "pen-owner",

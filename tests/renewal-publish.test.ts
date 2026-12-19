@@ -446,6 +446,10 @@ describe("independent event submissions", () => {
   it("keeps withdrawn A readable, accepts independent votes on B and restores A", async () => {
     const { client } = handle;
     const { owner, workId, eventId, trackId, submissionId } = await seedBoundWork();
+    await client.execute({
+      sql: "UPDATE events SET enable_pass_ticket=1 WHERE id=?",
+      args: [eventId],
+    });
     const second = await seedTrack(client, { eventId, slug: "prose" });
     const reviewerUserId = await seedUser(client, {});
     const firstReview = await seedReview(client, {

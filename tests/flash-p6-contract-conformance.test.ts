@@ -220,7 +220,7 @@ afterEach(async () => {
 });
 
 async function seedActor(username = `member-${randomUUID().slice(0, 8)}`): Promise<SessionActor> {
-  const id = await seedUser(handle.client, { username });
+  const id = await seedUser(handle.client, { username, profileNickname: username });
   return { id, username, role: "member", status: "active" };
 }
 

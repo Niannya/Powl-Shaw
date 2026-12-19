@@ -1007,6 +1007,8 @@ export interface ReadingProgressMatrixPrivateDto {
     readonly authorSlug: string | null;
     /** Omitted unless this pen links publicly to an active account. */
     readonly authorProfileSlug?: string;
+    /** True strictly for the signed-in viewer's own enrollment row (`P1-16`). */
+    readonly isSelf?: boolean;
     readonly completedChapterIndices: readonly number[];
     readonly lastChapterIndex: number;
   }[];

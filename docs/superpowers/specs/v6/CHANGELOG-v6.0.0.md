@@ -1,5 +1,7 @@
 # 破晓（PowlShaw）规格修订日志：V5.10.1 → V6.0
 
+> **现行演进入口指针（2026-12-20）**：本文件记录 2026-12-05 V6.0 初版立项重构日志。自 `D76–D91` 至现网 `https://powlshaw.com` 及 `v0.2.5`（含国内直连优化、53 表治理与跨端客户端）的最新有效基线与变更清单，请直接查阅根目录 [`AGENTS.md`](../../../../AGENTS.md)、[`CHANGELOG.md`](../../../../CHANGELOG.md)、总纲 [`00-master.md`](./00-master.md) 及移动端规格 [`docs/specs/mobile-app/spec.md`](../../../specs/mobile-app/spec.md)。
+
 > 修订日期：2026-12-05 ｜ 范围：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（全套 11 篇终审定稿）
 > 基线对照：`docs/superpowers/specs/v5/`（V5.10.1 保留只读归档）
 > 性质：保留 V5.10.1 全部安全/盲审/防剧透/灾备工程底盘，对治理体系、色彩与字体、控件动效及全站核心交互进行全面开放化升级重构。

@@ -69,22 +69,22 @@ describe("sitewide audit regressions", () => {
     await db.client.close();
   });
 
-  it("ranks exact single-char title 《鬼》 first above newer body matches in both full-text and directory search", async () => {
-    const ghostId = await seedWork(db.client, {
-      slug: "legacy-9-ghost",
-      title: "鬼",
+  it("ranks exact single-char title 《栎》 first above newer body matches in both full-text and directory search", async () => {
+    const exactTitleId = await seedWork(db.client, {
+      slug: "fixture-exact",
+      title: "栎",
       visibility: "published",
       initialPublishedAt: "2025-01-01T00:00:00.000Z",
     });
-    await indexWorkDoc(db, 1, ghostId, "鬼", "第九届破晓正文。");
+    await indexWorkDoc(db, 1, exactTitleId, "栎", "合成样本甲。");
 
-    const realGhostId = await seedWork(db.client, {
-      slug: "legacy-10-real-ghost",
-      title: "实鬼",
+    const relatedTitleId = await seedWork(db.client, {
+      slug: "fixture-related",
+      title: "栎树",
       visibility: "published",
       initialPublishedAt: "2026-01-01T00:00:00.000Z",
     });
-    await indexWorkDoc(db, 2, realGhostId, "实鬼", "第十届破晓正文。");
+    await indexWorkDoc(db, 2, relatedTitleId, "栎树", "合成样本乙。");
 
     for (let i = 0; i < 12; i += 1) {
       const newerId = await seedWork(db.client, {
@@ -93,66 +93,74 @@ describe("sitewide audit regressions", () => {
         visibility: "published",
         initialPublishedAt: `2026-06-${String(i + 1).padStart(2, "0")}T00:00:00.000Z`,
       });
-      await indexWorkDoc(db, 10 + i, newerId, `较新作品 ${i}`, `这里正文顺口提了一句见鬼的话 ${i}。`);
+      await indexWorkDoc(db, 10 + i, newerId, `较新作品 ${i}`, `样本正文提及栎树 ${i}。`);
     }
 
-    const groups = await searchPublicGroups(db.client, null, "鬼", 8);
+    const groups = await searchPublicGroups(db.client, null, "栎", 8);
     expect(groups.works.length).toBe(8);
-    expect(groups.works[0]?.title).toBe("鬼");
-    expect(groups.works[1]?.title).toBe("实鬼");
+    expect(groups.works[0]?.title).toBe("栎");
+    expect(groups.works[1]?.title).toBe("栎树");
 
-    const dir = await searchDirectoryWorks(db.client, parseSearchFilter({ q: "鬼" }));
+    const dir = await searchDirectoryWorks(db.client, parseSearchFilter({ q: "栎" }));
     expect(dir.totalCount).toBe(14);
-    expect(dir.groups[0]?.items[0]?.title).toBe("鬼");
-    expect(dir.groups[0]?.items[1]?.title).toBe("实鬼");
+    expect(dir.groups[0]?.items[0]?.title).toBe("栎");
+    expect(dir.groups[0]?.items[1]?.title).toBe("栎树");
 
-    const askboxHits = await searchAskboxWorks(db.client, null, { q: "鬼" });
-    expect(askboxHits[0]?.work.title).toBe("鬼");
+    const askboxHits = await searchAskboxWorks(db.client, null, { q: "栎" });
+    expect(askboxHits[0]?.work.title).toBe("栎");
   });
 
   it("finds active user homepages by nickname, homepage slug, or pen name even with 0 published works, without exposing login username", async () => {
-    const noWorkUser = await seedUser(db.client, { username: "secret_login_1" });
+    const noWorkUser = await seedUser(db.client, { username: "login-fixture-a" });
     await db.client.execute({
-      sql: "UPDATE users SET public_profile_slug = 'circlavis', profile_nickname = '巴别鱼' WHERE id = ?",
+      sql: "UPDATE users SET public_profile_slug = 'fixture-profile-a', profile_nickname = '示例读者甲' WHERE id = ?",
       args: [noWorkUser],
     });
 
-    const renamedUser = await seedUser(db.client, { username: "secret_login_2" });
+    const renamedUser = await seedUser(db.client, { username: "login-fixture-b" });
     await db.client.execute({
-      sql: "UPDATE users SET public_profile_slug = 'jellyfish', profile_nickname = '果冻🐟️' WHERE id = ?",
+      sql: "UPDATE users SET public_profile_slug = 'fixture-profile-b', profile_nickname = '示例乙🌦️' WHERE id = ?",
       args: [renamedUser],
     });
     const penId = await seedAuthor(db.client, {
-      slug: "jellyfish-pen",
-      displayName: "水母",
+      slug: "fixture-pen-b",
+      displayName: "测试署名乙",
       claimedByUserId: renamedUser,
     });
-    const workId = await seedWork(db.client, { slug: "w-jelly", title: "深海", visibility: "published" });
+    const workId = await seedWork(db.client, {
+      slug: "fixture-work-b",
+      title: "合成样章",
+      visibility: "published",
+    });
     await seedWorkAuthor(db.client, { workId, authorId: penId });
 
-    const byNick = await searchPublicGroups(db.client, null, "巴别鱼");
+    const byNick = await searchPublicGroups(db.client, null, "示例读者甲");
     expect(byNick.authors).toHaveLength(1);
-    expect(byNick.authors[0]?.href).toBe("/authors/circlavis");
+    expect(byNick.authors[0]?.href).toBe("/authors/fixture-profile-a");
 
-    const bySlug = await searchPublicGroups(db.client, null, "circlavis");
-    expect(bySlug.authors[0]?.href).toBe("/authors/circlavis");
+    const bySlug = await searchPublicGroups(db.client, null, "fixture-profile-a");
+    expect(bySlug.authors[0]?.href).toBe("/authors/fixture-profile-a");
 
-    const byEmojiNick = await searchPublicGroups(db.client, null, "果冻");
-    expect(byEmojiNick.authors.some((a) => a.href === "/authors/jellyfish")).toBe(true);
+    const byEmojiNick = await searchPublicGroups(db.client, null, "示例乙");
+    expect(byEmojiNick.authors.some((a) => a.href === "/authors/fixture-profile-b")).toBe(true);
 
-    const byPen = await searchPublicGroups(db.client, null, "水母");
-    expect(byPen.authors.some((a) => a.href === "/authors/jellyfish" && a.title === "水母")).toBe(true);
+    const byPen = await searchPublicGroups(db.client, null, "测试署名乙");
+    expect(
+      byPen.authors.some(
+        (a) => a.href === "/authors/fixture-profile-b" && a.title === "测试署名乙",
+      ),
+    ).toBe(true);
 
-    const byPrivateLogin = await searchPublicGroups(db.client, null, "secret_login_1");
+    const byPrivateLogin = await searchPublicGroups(db.client, null, "login-fixture-a");
     expect(byPrivateLogin.authors).toEqual([]);
 
-    // Full-width CJK punctuation (like `破晓小姐（伪）` in prod) must match raw & NFKC queries,
+    // Full-width CJK punctuation must match raw & NFKC queries,
     // malformed JSON profile columns must not break search, and unrevealed blind-review pens must NOT leak.
-    const adminLike = await seedUser(db.client, { username: "secret_admin_login" });
+    const adminLike = await seedUser(db.client, { username: "login-fixture-c" });
     await db.client.execute({
       sql: `UPDATE users
-               SET public_profile_slug = 'pawlshaw749',
-                   profile_nickname = '破晓小姐（伪）',
+               SET public_profile_slug = 'fixture-profile-c',
+                   profile_nickname = '样例（丙）',
                    profile_hidden_author_ids_json = '{bad-json',
                    profile_merged_slugs_json = '{bad-json'
              WHERE id = ?`,
@@ -171,9 +179,9 @@ describe("sitewide audit regressions", () => {
     });
     await seedWorkAuthor(db.client, { workId: blindWork, authorId: blindPen, isRevealed: 0 });
 
-    const byFullWidth = await searchPublicGroups(db.client, null, "破晓小姐（伪）");
+    const byFullWidth = await searchPublicGroups(db.client, null, "样例（丙）");
     expect(byFullWidth.authors).toHaveLength(1);
-    expect(byFullWidth.authors[0]?.href).toBe("/authors/pawlshaw749");
+    expect(byFullWidth.authors[0]?.href).toBe("/authors/fixture-profile-c");
     expect(byFullWidth.authors[0]?.subtitleMeta ?? "").not.toContain("盲审秘密马甲");
     const byBlindPen = await searchPublicGroups(db.client, null, "盲审秘密马甲");
     expect(byBlindPen.authors).toEqual([]);
@@ -211,7 +219,7 @@ describe("sitewide audit regressions", () => {
       ).toBe(false);
     }
 
-    for (const valid of ["小锅米线", "果冻🐟️", "🍄", "Tunning Nephrite", "破晓小姐（伪）"]) {
+    for (const valid of ["样例署名", "示例乙🌦️", "🌱", "Sample Name", "样例（丙）"]) {
       expect(isValidDisplayName(valid, 24)).toBe(true);
       expect(penNameSchema.safeParse(valid).success).toBe(true);
     }
@@ -299,7 +307,14 @@ describe("sitewide audit regressions", () => {
         },
         {
           name: "authors",
-          rows: [{ id: "a1", display_name: "甲", claimed_by_user_id: "u1", inbox_rss_token_hash: "arss" }],
+          rows: [
+            {
+              id: "a1",
+              display_name: "甲",
+              claimed_by_user_id: "u1",
+              inbox_rss_token_hash: "arss",
+            },
+          ],
         },
         { name: "work_drafts", rows: [{ id: "d1", draft_title: "秘密草稿" }] },
         { name: "notifications", rows: [{ id: "n1", target_type: "work" }] },

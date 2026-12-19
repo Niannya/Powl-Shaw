@@ -1,8 +1,8 @@
 # 08 展厅（`FOLIOS / NOTES / THREADS`）与实验室静态总厅（`/lab`）（V6.0+）
 
-> **2026-12-16 现网对齐（`D83`、`D90`、`a801388`）**：
-> - **展厅实态（`/salon`）**：原「讨论室」已更名为「展厅」，首栏为 **`FOLIOS`**（`/salon/folios`，含个人合集展示 `/salon/folios/collections`、编排个人合集 `/salon/folios/new`、筛选/搜索/排序/摘要与目录视图、标签与近期评论侧栏，入口按钮 `发布作品` 直达 `/desk/editor?source=folios` 并完整支持长篇分章 `D90`），其下 `NOTES` 与 `THREADS`（含书单 `/salon/threads/new`）纵向堆叠。
-> - **多级回复（`a801388`）**：`NOTES` 与 `THREADS` 均已支持多级树形回复。
+> **2026-12-20 现网与 `v0.2.5` 加固同步（`D83`、`D90`、`a801388`）**：
+> - **展厅实态与多级回复（`/salon`）**：原「讨论室」已更名为「展厅」，首栏为 **`FOLIOS`**（`/salon/folios`，含个人合集 `/salon/folios/collections`、编排合集 `/salon/folios/new`、筛选与作品流，发布直达 `/desk/editor?source=folios` 并支持 `D90` 长篇分章），其下 `NOTES` 与 `THREADS` 纵向堆叠；`NOTES`/`THREADS` 均支持多级树形回复，缓存刷新统一 `{ expire: 0 }` 并同步失效 `salon:folios`。
+> - **隐私隔离、共读摘句门禁与性能（`v0.2.5`）**：展厅发帖/回复统一使用 `profile_nickname`（严禁暴露 `username`），同时精准保留盲审未揭面与 D22 受限摘句的阶段代号；`parseBookChapterQuoteRef` 显式阻断失效或畸形 `book_chapter` 引用，展厅全站检索同步接入共读来源门禁并精准区分盲引与普通旧摘句；批量合并共读摘句查询消除 N+1（10 条摘句耗时 `-64.5%`）。
 > - **实验室（`/lab`）**：顶栏提供 6 项锚点下拉菜单（定位 `/lab#lab-*`），页内仍严格维持不可点击静态编目，无 `/lab/*` 子路由（`D73` 不变）。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。

@@ -163,11 +163,7 @@ async function mergePens(tx: Executor, from: string, to: string) {
         sql: `UPDATE pen_name_claims
                  SET target_work_ids_json = ?, proof_note = ?
                WHERE id = ?`,
-        args: [
-          JSON.stringify(mergedIds),
-          nextNote,
-          String(lc["id"]),
-        ],
+        args: [JSON.stringify(mergedIds), nextNote, String(lc["id"])],
       });
     }
   }

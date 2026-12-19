@@ -227,6 +227,50 @@ describe("getReviewEventView", () => {
     expect(view!.tracks.find((track) => track.slug === "main")!.workCount).toBe(1);
   });
 
+  it("projects both directions of tea-room citations, postscripts and seconds", async () => {
+    const f = await fixture();
+    await f.db.execute("UPDATE review_postscripts SET review_id='review-tea'");
+    await f.db.execute(
+      "INSERT INTO review_seconds SELECT 'review-tea',id,created_at FROM event_judges",
+    );
+    await f.db.execute(
+      "INSERT INTO review_citations SELECT 'reverse','review-free','review-tea','反向引用','','',0,created_at FROM reviews WHERE id='review-free'",
+    );
+    const view = await getReviewEventView(f.db, { eventSlug: "review-event", trackSlug: "tea" });
+    expect(view?.teaRoomReviews[0]).toMatchObject({
+      outgoingCitations: [
+        {
+          targetJudgeDisplayName: "夜航船",
+          targetWorkSlug: "work-visible",
+          targetWorkTitle: "可见作品",
+        },
+      ],
+      incomingCitations: [{ fromReviewRef: "review-free" }],
+      postscripts: [{ postscript: { contentText: "感谢评议。" } }],
+      seconds: [{ judgeDisplayName: "绑定评委" }],
+    });
+  });
+  it("uses the target review signature and work when citing across works", async () => {
+    const f = await fixture();
+    const workId = await seedWork(f.db, { slug: "source", title: "来源", visibility: "published" });
+    await seedWorkAuthor(f.db, { workId, authorId: "author-owner" });
+    const submissionId = await seedSubmission(f.db, {
+      eventId: f.eventId,
+      trackId: f.trackId,
+      workId,
+    });
+    const source = await seedReview(f.db, { eventId: f.eventId, trackId: f.trackId, submissionId });
+    await f.db.execute({ sql: "UPDATE review_citations SET from_review_id=?", args: [source] });
+    const view = await getReviewEventView(f.db, { eventSlug: "review-event", trackSlug: "main" });
+    const quote = view?.workGroups.flatMap((g) => g.reviews).find((r) => r.reviewRef === source)
+      ?.outgoingCitations[0];
+    expect(quote).toMatchObject({
+      targetReviewRef: "review-free",
+      targetJudgeDisplayName: "夜航船",
+      targetWorkSlug: "work-visible",
+      targetWorkTitle: "可见作品",
+    });
+  });
   it("keeps tea-room reviews out of the work groups", async () => {
     const f = await fixture();
     const view = await getReviewEventView(f.db, {

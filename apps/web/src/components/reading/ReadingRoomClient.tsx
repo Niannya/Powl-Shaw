@@ -32,6 +32,7 @@ import {
   type CapturedSelectionAnchor,
   type ReboundChapterBubbles,
 } from "@/lib/ui/bubble-anchors";
+import { syncClientAccountScope } from "@/lib/ui/auth-cookie";
 import {
   flushPendingReadingProgress,
   postReadingProgress,
@@ -51,6 +52,8 @@ export interface ReadingRoomClientProps {
   readonly ownAuthors: readonly PublicAuthorLinkDto[];
   /** Pen name chosen when enrolling in this book (or `null` for account default). */
   readonly defaultAuthorSlug?: string | null;
+  /** Opaque per-account client storage scope (`P1-06`, `P1-08`). */
+  readonly accountScope?: string | null;
 }
 
 interface DropHostEntry {
@@ -71,6 +74,7 @@ export function ReadingRoomClient({
   initialWorkbench,
   ownAuthors,
   defaultAuthorSlug = null,
+  accountScope = null,
 }: Readonly<ReadingRoomClientProps>) {
   const catalog = useSiteCopy();
 
@@ -173,12 +177,18 @@ export function ReadingRoomClient({
     return currentIdx;
   }, []);
 
+  useEffect(() => {
+    if (accountScope) syncClientAccountScope(accountScope);
+  }, [accountScope]);
+
   const offlineChapterPayload = useMemo(() => {
     const html = currentChapter.sanitizedHtml;
-    if (!html || html.trim().length === 0) return null;
+    if (!html || html.trim().length === 0 || !accountScope) return null;
     return {
       key: `reading:${book.slug}:${currentChapter.chapterIndex}`,
       kind: "reading" as const,
+      accessScope: "member" as const,
+      ownerScope: accountScope,
       title: book.title,
       subtitle: currentChapter.title,
       authorLabel: book.bookAuthor,
@@ -187,6 +197,7 @@ export function ReadingRoomClient({
       contentHtml: html,
     };
   }, [
+    accountScope,
     book.bookAuthor,
     book.slug,
     book.title,
@@ -214,6 +225,7 @@ export function ReadingRoomClient({
   const buildProgressPayload = useCallback(
     (overrides?: {
       readonly lastChapterIndex?: number;
+      readonly lastScrollParagraph?: number;
       readonly completedChapterIndices?: readonly number[];
       readonly spoilerLockEnabled?: boolean;
     }): ReadingProgressPayload => {
@@ -229,16 +241,18 @@ export function ReadingRoomClient({
       return {
         bookSlug: book.slug,
         lastChapterIndex: safeChapter,
-        lastScrollParagraph: scrollParagraphRef.current,
+        lastScrollParagraph: overrides?.lastScrollParagraph ?? scrollParagraphRef.current,
         completedChapterIndices:
           overrides?.completedChapterIndices ?? viewerEnrollment.completedChapterIndices,
         ...(overrides?.spoilerLockEnabled !== undefined
           ? { spoilerLockEnabled: overrides.spoilerLockEnabled }
           : {}),
         clientRecordedAt: new Date().toISOString(),
+        accountScope,
       };
     },
     [
+      accountScope,
       book.slug,
       book.totalChapters,
       currentChapter.chapterIndex,
@@ -246,16 +260,16 @@ export function ReadingRoomClient({
     ],
   );
 
-  // Flush offline progress queue on mount and online reconnection
+  // Flush offline progress queue on mount and online reconnection (strictly scoped to current account)
   useEffect(() => {
-    if (!viewerEnrollment.isEnrolled) return;
-    void flushPendingReadingProgress();
+    if (!viewerEnrollment.isEnrolled || !accountScope) return;
+    void flushPendingReadingProgress(accountScope);
     const handleOnline = () => {
-      void flushPendingReadingProgress();
+      void flushPendingReadingProgress(accountScope);
     };
     window.addEventListener("online", handleOnline);
     return () => window.removeEventListener("online", handleOnline);
-  }, [viewerEnrollment.isEnrolled]);
+  }, [accountScope, viewerEnrollment.isEnrolled]);
 
   // Track live viewport paragraph for all readers (bookmarks) + throttled 3.5s progress heartbeat for enrolled readers (`07 §4 R3`)
   useEffect(() => {
@@ -396,6 +410,8 @@ export function ReadingRoomClient({
       const outcome = await postReadingProgress(
         buildProgressPayload({
           lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
+          lastScrollParagraph:
+            nextChapterIndex > viewerEnrollment.lastChapterIndex ? 0 : scrollParagraphRef.current,
           completedChapterIndices: mergedCompleted,
         }),
       );
@@ -584,12 +600,17 @@ export function ReadingRoomClient({
 
   useEffect(() => {
     const rawP = new URLSearchParams(window.location.search).get("p");
-    if (rawP === null) return;
-    const pIdx = Number(rawP);
-    if (!Number.isInteger(pIdx) || pIdx < 0) return;
-    const timer = window.setTimeout(() => scrollToParagraph(pIdx), 220);
-    return () => window.clearTimeout(timer);
-  }, [currentChapter.chapterIndex, scrollToParagraph]);
+    if (rawP !== null) {
+      const pIdx = Number(rawP);
+      if (!Number.isInteger(pIdx) || pIdx < 0) return;
+      const timer = window.setTimeout(() => scrollToParagraph(pIdx), 220);
+      return () => window.clearTimeout(timer);
+    }
+    if (initialParagraphForChapter > 0 && !window.location.hash) {
+      const timer = window.setTimeout(() => scrollToParagraph(initialParagraphForChapter), 220);
+      return () => window.clearTimeout(timer);
+    }
+  }, [currentChapter.chapterIndex, initialParagraphForChapter, scrollToParagraph]);
 
   const currentParagraphBookmark = useMemo(
     () =>

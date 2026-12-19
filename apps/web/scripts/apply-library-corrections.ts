@@ -205,9 +205,7 @@ async function placeOriginals(
     for (const workSlug of slugs) {
       const current = submissions.get(workSlug);
       if (!current || current.length === 0) {
-        const workRow = (
-          await rows("SELECT id FROM works WHERE slug = ? LIMIT 1", [workSlug])
-        )[0];
+        const workRow = (await rows("SELECT id FROM works WHERE slug = ? LIMIT 1", [workSlug]))[0];
         if (!workRow) {
           problems.push(`placement: work ${workSlug} missing`);
           continue;

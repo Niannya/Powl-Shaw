@@ -305,6 +305,12 @@ export function sanitizeEpubHtml(input: string): string {
       "head",
     ],
     transformTags: {
+      // Don't turn an excluded reader control into prose by stripping its
+      // marker on re-sanitization. Template is discarded with its children.
+      "*": (tagName, attribs) => ({
+        tagName: attribs["data-bubble-ui"] === "true" ? "template" : tagName,
+        attribs,
+      }),
       a: (tagName, attribs) => {
         const next: Record<string, string> = {};
         if (attribs["dir"]) next["dir"] = attribs["dir"];

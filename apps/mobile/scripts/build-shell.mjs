@@ -551,12 +551,19 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
         <div class="field-group ui-font" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.65rem;">
           <span style="font-size:12px;color:var(--ink-muted);">客户端壳版本 v${escapeAttr(appVersion)}</span>
-          <a id="github-releases-link" href="https://github.com/Tzimtzum414/PowlShaw/releases/latest" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:44px;">前往 GitHub 检查更新 →</a>
+          <div class="btn-row">
+            <a id="direct-download-link" href="${escapeAttr(serverUrl)}/api/app/download/latest/android" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:44px;">直连下载新版</a>
+            <a id="github-releases-link" href="https://github.com/Tzimtzum414/PowlShaw/releases/latest" target="_blank" rel="noopener noreferrer" class="btn" style="text-decoration:none;display:inline-flex;align-items:center;min-height:44px;">GitHub 备用 →</a>
+          </div>
         </div>
       </section>
 
       <section id="panel-library" class="hidden">
         <div id="library-list-view">
+          <div id="library-error" class="card hidden">
+            <p role="alert" class="ui-font">暂时无法读取离线书架，请重试。</p>
+            <button type="button" id="library-retry" class="btn">重试</button>
+          </div>
           <div id="library-empty" class="card hidden">
             <h1>离线书架暂无内容</h1>
             <p class="ui-font">联网阅读任意公开作品或已解锁共读章节后会自动留存近期记录；也可在阅读页点击「离线保存」永久留存，彻底断网时即可在此继续阅读。</p>
@@ -750,20 +757,59 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           return DEFAULT_URL;
         }
 
-        var githubLink = document.getElementById("github-releases-link");
-        if (githubLink) {
-          githubLink.addEventListener("click", function (ev) {
+        var isIosShell = /iPhone|iPad|iPod/i.test(navigator.userAgent || "") ||
+          (window.Capacitor && typeof window.Capacitor.getPlatform === "function" && window.Capacitor.getPlatform() === "ios");
+        var directDownloadLink = document.getElementById("direct-download-link");
+        function syncDirectDownloadHref() {
+          if (!directDownloadLink) return;
+          directDownloadLink.href = getActiveServerUrl() + "/api/app/download/latest/" + (isIosShell ? "ios" : "android");
+          directDownloadLink.textContent = isIosShell ? "直连下载 iOS 版" : "直连下载 Android 版";
+        }
+        syncDirectDownloadHref();
+
+        function wireExternalLink(el) {
+          if (!el) return;
+          el.addEventListener("click", function (ev) {
             var browserPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
             if (browserPlugin && typeof browserPlugin.open === "function") {
               ev.preventDefault();
-              browserPlugin.open({ url: githubLink.href }).catch(function () {
-                window.open(githubLink.href, "_blank", "noopener,noreferrer");
+              browserPlugin.open({ url: el.href }).catch(function () {
+                window.open(el.href, "_blank", "noopener,noreferrer");
               });
             }
           });
         }
+        wireExternalLink(directDownloadLink);
+        wireExternalLink(document.getElementById("github-releases-link"));
 
         if (serverInput) serverInput.value = getActiveServerUrl();
+
+        function resolveReturnUrl(targetOrigin) {
+          var fallback = new URL("/home", targetOrigin);
+          try {
+            var fromRaw = new URLSearchParams(window.location.search).get("from");
+            if (!fromRaw) return fallback;
+            var parsed = new URL(fromRaw);
+            if (parsed.origin !== targetOrigin) return fallback;
+            if (!parsed.pathname || parsed.pathname.indexOf("//") === 0) return fallback;
+            if (parsed.pathname === "/offline.html" || parsed.pathname === "/index.html") {
+              return fallback;
+            }
+            return parsed;
+          } catch (e) {
+            return fallback;
+          }
+        }
+
+        function explainNetCode(code) {
+          var c = String(code || "").trim();
+          if (c === "-1009") return "设备当前处于无网络或飞行模式。";
+          if (c === "-2" || c === "-1003") return "域名 DNS 解析失败，可能是当前运营商 DNS 抖动，可切换 Wi-Fi / 4G-5G 或开启系统加密 DNS 后重试。";
+          if (c === "-8" || c === "-1001") return "连接超时，当前线路波动较大，请点击重试或稍后再试。";
+          if (c === "-6" || c === "-1004" || c === "-1005") return "网络握手中断或被重置，可切换 Wi-Fi / 移动数据后重试，或配置备用镜像地址。";
+          if (c === "-11" || c === "-1200") return "HTTPS 安全握手异常，请检查系统时间是否准确或网络是否劫持证书。";
+          return "底层网络连接失败（代码 " + (c || "NET") + "），可切换 Wi-Fi / 流量后重试，或在下方填写备用镜像域名。";
+        }
 
         function explainDiagnostics() {
           var params = new URLSearchParams(window.location.search);
@@ -771,20 +817,27 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           var code = params.get("code");
           var activeUrl = getActiveServerUrl();
           var online = navigator.onLine !== false;
+          var returnUrl = resolveReturnUrl(activeUrl);
           var lines = [];
-          lines.push("目标地址：" + activeUrl);
-          lines.push("系统网络：" + (online ? "已接入网络（但目标站点暂时不可达）" : "离线（未检测到可用网络）"));
+          lines.push(
+            "目标地址：" +
+              activeUrl +
+              (returnUrl.pathname !== "/home" || returnUrl.search || returnUrl.hash
+                ? "（重连后将返回原阅读页）"
+                : "")
+          );
+          lines.push("系统网络：" + (online ? "已接入网络（正在等待主站响应）" : "离线（未检测到可用网络）"));
           if (reason === "net") {
             var isLegacyVercel = /\.vercel\.app$/i.test((new URL(activeUrl)).hostname);
             lines.push(
               isLegacyVercel
-                ? "错误详情：底层网络连接失败（代码 " + (code || "NET") + "）。旧版 vercel.app 在中国大陆直连易受阻，请点击下方「恢复默认地址」切回直连主站 " + DEFAULT_URL + "。"
-                : "错误详情：底层网络连接失败（代码 " + (code || "NET") + "）。请检查本地网络或切换 Wi-Fi / 流量后重试，亦可在下方切换备用镜像域名或先进入「离线书架」。"
+                ? "错误详情：旧版 vercel.app 在中国大陆直连易受阻，请点击下方「恢复默认地址」切回直连主站 " + DEFAULT_URL + "。"
+                : "错误详情：" + explainNetCode(code)
             );
           } else if (reason === "http") {
             lines.push("错误详情：上游服务网关暂时繁忙（HTTP " + (code || "503") + "），请稍后点击重试。");
           } else {
-            lines.push("提示：您可以直接点击「测速诊断」确认线路连通性，或打开「离线书架」阅读已缓存篇目。");
+            lines.push("提示：您可以直接点击「测速诊断」确认直连延迟，或打开「离线书架」阅读已缓存篇目。");
           }
           if (diagEl) {
             diagEl.textContent = "";
@@ -799,30 +852,58 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
         function probeReachability(origin, timeoutMs) {
           var start = Date.now();
-          return new Promise(function (resolve) {
-            var done = false;
-            var timer = setTimeout(function () {
-              if (done) return;
-              done = true;
-              resolve({ ok: false, reason: "timeout", ms: Date.now() - start });
-            }, timeoutMs || 7000);
-
-            fetch(origin + "/api/health?t=" + Date.now(), {
-              method: "GET",
-              mode: "no-cors",
-              cache: "no-store"
-            }).then(function () {
-              if (done) return;
-              done = true;
-              clearTimeout(timer);
-              resolve({ ok: true, ms: Date.now() - start });
-            }).catch(function (err) {
-              if (done) return;
-              done = true;
-              clearTimeout(timer);
-              resolve({ ok: false, reason: (err && err.message) || "network_error", ms: Date.now() - start });
+          var limit = timeoutMs || 7000;
+          function fetchWithTimeout(url, mode) {
+            return new Promise(function (resolve, reject) {
+              var settled = false;
+              var timer = setTimeout(function () {
+                if (settled) return;
+                settled = true;
+                reject(new Error("timeout"));
+              }, limit);
+              fetch(url, { method: "GET", mode: mode, cache: "no-store" })
+                .then(function (res) {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(timer);
+                  resolve(res);
+                })
+                .catch(function (err) {
+                  if (settled) return;
+                  settled = true;
+                  clearTimeout(timer);
+                  reject(err);
+                });
             });
-          });
+          }
+
+          return fetchWithTimeout(origin + "/api/ping?t=" + Date.now(), "cors")
+            .then(function (res) {
+              if (res && res.ok) {
+                return { ok: true, ms: Date.now() - start, status: res.status };
+              }
+              return { ok: false, reason: "http_" + (res ? res.status : "err"), ms: Date.now() - start };
+            })
+            .catch(function (err) {
+              if (err && err.message === "timeout") {
+                return { ok: false, reason: "timeout", ms: Date.now() - start };
+              }
+              // Custom reverse-proxy mirrors without /api/ping CORS headers still fall back to /api/health.
+              if (origin !== DEFAULT_URL) {
+                return fetchWithTimeout(origin + "/api/health?t=" + Date.now(), "no-cors")
+                  .then(function () {
+                    return { ok: true, ms: Date.now() - start };
+                  })
+                  .catch(function (fallbackErr) {
+                    return {
+                      ok: false,
+                      reason: (fallbackErr && fallbackErr.message) || "network_error",
+                      ms: Date.now() - start
+                    };
+                  });
+              }
+              return { ok: false, reason: (err && err.message) || "network_error", ms: Date.now() - start };
+            });
         }
 
         var busy = false;
@@ -832,7 +913,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           busy = true;
           if (retryBtn) { retryBtn.disabled = true; retryBtn.textContent = "正在连接…"; }
           if (probeBtn) probeBtn.disabled = true;
-          setStatus("正在探测 " + origin + " 的连通性（最长 7 秒）…");
+          setStatus("正在探测 " + origin + " 的直连延迟（最长 7 秒）…");
 
           probeReachability(origin, 7000).then(function (res) {
             busy = false;
@@ -840,24 +921,29 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             if (probeBtn) probeBtn.disabled = false;
 
             if (res.ok) {
-              setStatus("线路畅通（耗时 " + res.ms + "ms）" + (autoNavigate ? "，正在进入破晓…" : "。"), "ok");
+              setStatus("直连线路畅通（延迟 " + res.ms + "ms）" + (autoNavigate ? "，正在进入破晓…" : "。"), "ok");
               if (autoNavigate) {
                 var effectiveAction = hostAction || pendingHostAction;
-                var targetUrl = origin + "/home";
+                var targetUrlObj = resolveReturnUrl(origin);
                 if (effectiveAction === "save") {
-                  targetUrl += "?ps_save_host=1";
+                  targetUrlObj.searchParams.set("ps_save_host", "1");
                 } else if (effectiveAction === "reset") {
-                  targetUrl += "?ps_reset_host=1";
+                  targetUrlObj.searchParams.set("ps_reset_host", "1");
+                }
+                if (targetUrlObj.origin !== origin) {
+                  targetUrlObj = new URL("/home", origin);
                 }
                 pendingHostAction = null;
                 setTimeout(function () {
-                  window.location.replace(targetUrl);
-                }, 180);
+                  window.location.replace(targetUrlObj.toString());
+                }, 150);
               }
             } else {
               var msg = res.reason === "timeout"
-                ? "连接超时（" + res.ms + "ms）：当前网络无法直达 " + origin + "。请检查代理或切换镜像地址，或先在「离线书架」阅读。"
-                : "连接失败（" + res.reason + "）：请检查网络后重试，或进入「离线书架」。";
+                ? "连接超时（" + res.ms + "ms）：当前网络未能直达 " + origin + "。建议切换 Wi-Fi / 流量后重试，或先在「离线书架」阅读。"
+                : String(res.reason || "").indexOf("http_") === 0
+                  ? "上游网关暂时异常（HTTP " + String(res.reason).slice(5) + "，耗时 " + res.ms + "ms）：请稍后重试或先阅读离线书架。"
+                  : "连接失败（" + res.reason + "）：请检查网络后重试，或进入「离线书架」。";
               setStatus(msg, "err");
             }
           });
@@ -882,6 +968,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             }
             try { localStorage.setItem(STORAGE_URL_KEY, next); } catch (e) {}
             if (serverInput) serverInput.value = next;
+            syncDirectDownloadHref();
             var hostAction = next === DEFAULT_URL ? "reset" : "save";
             pendingHostAction = hostAction;
             explainDiagnostics();
@@ -893,6 +980,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             try { localStorage.removeItem(STORAGE_URL_KEY); } catch (e) {}
             pendingHostAction = "reset";
             if (serverInput) serverInput.value = DEFAULT_URL;
+            syncDirectDownloadHref();
             explainDiagnostics();
             setStatus("已恢复默认地址：" + DEFAULT_URL, "ok");
           });
@@ -919,20 +1007,56 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         if (fontDecBtn) fontDecBtn.addEventListener("click", function () { applyFontSize(fontSizePx - 1); });
         if (fontIncBtn) fontIncBtn.addEventListener("click", function () { applyFontSize(fontSizePx + 1); });
 
+        var libErrorEl = document.getElementById("library-error");
+        document.getElementById("library-retry").addEventListener("click", loadNativeOfflineLibrary);
         function readNativeJson(path) {
           var fs = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Filesystem;
           if (!fs || typeof fs.readFile !== "function") return Promise.resolve(null);
-          return Promise.resolve(fs.readFile({ path: path, directory: "DATA", encoding: "utf8" }))
+          return Promise.resolve().then(function () { return fs.readFile({ path: path, directory: "DATA", encoding: "utf8" }); })
             .then(function (res) {
               if (!res || typeof res.data !== "string") return null;
               return JSON.parse(res.data);
             })
-            .catch(function () { return null; });
+            .catch(function (error) {
+              var detail = error && (error.code ? error : error.error);
+              return path === "offline-library/index.json" && detail && detail.code === "OS-PLUG-FILE-0008" ? {items: []} : null;
+            });
         }
 
+        function readNativeSessionScope() {
+          return readNativeJson("offline-library/session.json").then(function (doc) {
+            return doc && typeof doc.activeScope === "string" && /^[a-f0-9]{16}$/.test(doc.activeScope)
+              ? doc.activeScope
+              : null;
+          });
+        }
+
+        function isOfflineItemVisible(item, activeScope) {
+          var restricted = item.accessScope !== "public";
+          if (!restricted) return true;
+          return Boolean(activeScope && item.ownerScope === activeScope);
+        }
+
+        var libraryRequest = 0;
         function loadNativeOfflineLibrary() {
-          readNativeJson("offline-library/index.json").then(function (index) {
-            var items = (index && Array.isArray(index.items)) ? index.items : [];
+          var request = ++libraryRequest;
+          Promise.all([
+            readNativeJson("offline-library/index.json"),
+            readNativeSessionScope(),
+          ]).then(function (pair) {
+            var index = pair[0];
+            var activeScope = pair[1];
+            if (request !== libraryRequest) return;
+            if (!index || !Array.isArray(index.items) || !index.items.every(function(item) { return item && typeof item.key === "string" && typeof item.filePath === "string"; })) {
+              libEmptyEl.classList.add("hidden");
+              libErrorEl.classList.remove("hidden");
+              if (libCountEl) libCountEl.textContent = "—";
+              return;
+            }
+            libErrorEl.classList.add("hidden");
+            var items = index.items.filter(function (item) {
+              return isOfflineItemVisible(item, activeScope);
+            });
             if (libCountEl) libCountEl.textContent = String(items.length);
             if (!libListEl || !libEmptyEl) return;
             libListEl.innerHTML = "";
@@ -966,8 +1090,13 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
               btn.appendChild(metaDiv);
               btn.addEventListener("click", function () {
                 if (!item.filePath) return;
-                readNativeJson(item.filePath).then(function (doc) {
-                  if (!doc) return;
+                Promise.all([
+                  readNativeJson(item.filePath),
+                  readNativeSessionScope(),
+                ]).then(function (pair) {
+                  var doc = pair[0];
+                  var liveScope = pair[1];
+                  if (!doc || !isOfflineItemVisible(doc, liveScope)) return;
                   readerMetaEl.textContent = (doc.kind === "reading" ? "共读章节" : "原创作品") + (doc.authorLabel ? " · " + doc.authorLabel : "");
                   readerTitleEl.textContent = doc.title || "";
                   readerSubtitleEl.textContent = doc.subtitle || "";
@@ -992,7 +1121,12 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
         window.addEventListener("online", function () {
           explainDiagnostics();
-          setStatus("检测到网络已恢复，点击「重新连接并进入」即可返回破晓。", "ok");
+          setStatus("检测到网络已恢复，正在自动确认主站直连状态…");
+          setTimeout(function () {
+            if (!busy && navigator.onLine !== false) {
+              connectTo(getActiveServerUrl(), MODE === "boot");
+            }
+          }, 600);
         });
 
         // Hide native splash screen safely if still visible.
@@ -1017,11 +1151,8 @@ async function main() {
   const serverUrl = resolveServerUrl();
   const pkg = JSON.parse(await readFile(resolve(mobileRoot, "package.json"), "utf8"));
   const envVersion = (process.env.POWLSHAW_VERSION_NAME ?? "").trim().replace(/^v/i, "");
-  const appVersion = /^\d+\.\d+\.\d+$/.test(envVersion)
-    ? envVersion
-    : typeof pkg.version === "string"
-      ? pkg.version
-      : "0.2.4";
+  const appVersion = envVersion || pkg.version;
+  if (!/^\d+\.\d+\.\d+$/.test(appVersion)) throw new Error("Invalid app version");
   const brandMarkSvg = (await readFile(brandSvgPath, "utf8"))
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();

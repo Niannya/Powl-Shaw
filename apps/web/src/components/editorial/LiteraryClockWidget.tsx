@@ -14,7 +14,10 @@ let clockMemo: { hhmm: string; promise: Promise<readonly LiteraryClockQuoteDto[]
 function loadClockQuotes(hhmm: string): Promise<readonly LiteraryClockQuoteDto[]> {
   if (clockMemo?.hhmm === hhmm) return clockMemo.promise;
   const promise = (async () => {
-    const res = await fetch(`/api/literary-clock?hhmm=${encodeURIComponent(hhmm)}`);
+    const clockInit: RequestInit & { priority?: "high" | "low" | "auto" } = {
+      priority: "low",
+    };
+    const res = await fetch(`/api/literary-clock?hhmm=${encodeURIComponent(hhmm)}`, clockInit);
     if (!res.ok) return [] as readonly LiteraryClockQuoteDto[];
     const payload = (await res.json()) as { quotes?: readonly LiteraryClockQuoteDto[] };
     return payload.quotes ?? ([] as readonly LiteraryClockQuoteDto[]);

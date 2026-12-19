@@ -1,4 +1,10 @@
-# 01 平台底座与云端基础设施（V6.0）
+# 01 平台底座与云端基础设施（V6.0+）
+
+> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
+> - **独立主域与 Cloudflare 代理安全**：主站运行于 `https://powlshaw.com`（`www.powlshaw.com` 308 跳转），经 Cloudflare `Full (strict)` 代理实现中国大陆免代理直连并关闭边缘 HTML 改写；`server/auth/tokens.ts` 内置 `isCloudflareProxyIp()` 官方 IPv4/IPv6 回源 CIDR 校验，防直连伪造 `cf-connecting-ip`。
+> - **53 表架构（迁移 `0000`–`0011`）**：在原 50 表基础上新增 `user_grants`（`D78`）、`reading_bookmarks`（`0010`）、`admin_audit_logs`（`0011`），全库共 **53 张表**（45 活跃 + 8 张 `D73` 休眠表）；双 worktree 阶段已退役，统一 `main` 单主线协作。
+> - **国内直连与弱网基础端点**：新增零库只读探测 `GET/HEAD /api/ping`（严格仅对 Capacitor 壳源 `https://localhost` 与 `capacitor://localhost` 反射 CORS，供原生离线中心做真 HTTP 200 校验）；新增 `GET /api/app/version`（并发去重 + `releases.atom` 兜底 + 边缘 SWR）与 `GET/HEAD /api/app/download/[tag]/[platform]`（校验官方 GitHub Release 资产、白名单二进制 MIME、支持 `Range`/`206` 断点续传与完整 `200` 边缘不可变缓存）；`proxy.ts` matcher 放行 `/audio`、`/brand-mark.svg`、`/offline-shell.*`、`/api/ping`、`/api/app/download`；`next.config.ts` 为 manifest/图标/离线壳补充显式 CDN 缓存头；`/sw.js`（`v4`）优先保活 `/fonts/`、原子预缓存 `/offline-shell.{html,js}` 且严守零 `/api/`、零动态 HTML 红线。
+> - **跨账号隔离、隐形字符与灾备护栏**：新增 `packages/contracts/src/text-validation.ts` 全局拦截不可见/控制/Bidi 覆写字符；新增不可逆 `opaqueAccountScope` 统一隔离客户端离线与草稿存储；`server/backup/bundle.ts` 深化主权归档脱敏（剥离 `work_drafts`、限流/邀请/通知/上传任务表、重置与 RSS 令牌、`users.askbox_author_id`、私有 `work_marks`、`private_self` 气泡及子记录、匿名评论 `user_id`、`review_postscripts.author_id` 等），并在 `restoreDisasterBundle` 中新增「目标库 52 张非 FTS 表为空校验（拒覆非空库且校验前不删媒体目录）+ 逐表清表防触发器冲突」双护栏。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
 

@@ -33,6 +33,7 @@ import {
 } from "../apps/web/src/server/reading/queries";
 import { GET as overviewRoute } from "../apps/web/src/app/api/reading/[slug]/overview/route";
 import { POST as enrollRoute } from "../apps/web/src/app/api/reading/[slug]/enroll/route";
+import { opaqueAccountScope } from "../apps/web/src/server/auth/session";
 import { POST as progressRoute } from "../apps/web/src/app/api/reading/[slug]/progress/route";
 import { GET as matrixRoute } from "../apps/web/src/app/api/reading/[slug]/matrix/route";
 import { GET as workbenchRoute } from "../apps/web/src/app/api/reading/[slug]/workbench/route";
@@ -754,6 +755,7 @@ describe("reading API routes", () => {
       method: "POST",
       headers: { ...headers, "content-type": "text/plain;charset=UTF-8" },
       body: JSON.stringify({
+        accountScope: opaqueAccountScope(member.userId),
         lastChapterIndex: 2,
         lastScrollParagraph: 12,
         completedChapterIndices: [1],
@@ -763,6 +765,17 @@ describe("reading API routes", () => {
     expect(response.status).toBe(200);
     const payload = (await response.json()) as { lastChapterIndex: number };
     expect(payload.lastChapterIndex).toBe(2);
+
+    const missingScope = new Request(`${BASE}/api/reading/${book.slug}/progress`, {
+      method: "POST",
+      headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({
+        lastChapterIndex: 3,
+        lastScrollParagraph: 0,
+        completedChapterIndices: [1, 2],
+      }),
+    });
+    expect((await progressRoute(missingScope, routeContext({ slug: book.slug }))).status).toBe(409);
   });
 
   it("serves the overview publicly and the matrix privately", async () => {

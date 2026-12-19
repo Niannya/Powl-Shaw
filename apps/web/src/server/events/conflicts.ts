@@ -60,6 +60,23 @@ export async function isAdminEngagedWithWork(
   return result.rows.length > 0;
 }
 
+/** Batch equivalent of the direct-event and parent check above. */
+export async function conflictedWorkIds(tx: Executor, workIds: readonly string[], userId: string) {
+  if (!workIds.length) return new Set<string>();
+  const rows = await tx.execute({
+    sql: `WITH engaged(id) AS (
+SELECT event_id FROM event_judges WHERE user_id=?
+UNION SELECT es.event_id FROM event_submissions es JOIN work_authors wa ON wa.work_id=es.work_id JOIN authors a ON a.id=wa.author_id WHERE a.claimed_by_user_id=? AND es.advancement_status<>'withdrawn'
+UNION SELECT event_id FROM reviews WHERE reviewer_user_id=? AND deleted_at IS NULL
+)
+SELECT DISTINCT w.id FROM works w JOIN event_submissions es ON es.work_id=w.id JOIN events e ON e.id=es.event_id
+WHERE w.id IN (SELECT value FROM json_each(?)) AND ${LEGACY_PROTECTED}
+AND (e.id IN (SELECT id FROM engaged) OR e.parent_event_id IN (SELECT id FROM engaged))`,
+    args: [userId, userId, userId, JSON.stringify(workIds)],
+  });
+  return new Set(rows.rows.map((row) => String(row["id"])));
+}
+
 export async function hasNeutralTrustee(tx: Executor, eventId: string): Promise<boolean> {
   const result = await tx.execute({
     sql: `${engagedUsers(EVENT_SCOPE)}

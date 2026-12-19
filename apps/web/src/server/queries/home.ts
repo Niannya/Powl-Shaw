@@ -326,18 +326,12 @@ async function loadRecentWorks(client: LibsqlClient): Promise<WorkIndexItemDto[]
     args: [RECENT_WORK_LIMIT],
   });
   const works = result.rows.map((row) => toWorkRow(row as RowRecord));
-  const creditsByWork = await loadWorkCreditsByWorkIds(
-    client,
-    works.map((work) => work.id),
-  );
-  const events = await loadLatestEventsByWorkIds(
-    client,
-    works.map((work) => work.id),
-  );
-  const tagsByWork = await loadPublicWorkTags(
-    client,
-    works.map((work) => work.id),
-  );
+  const workIds = works.map((work) => work.id);
+  const [creditsByWork, events, tagsByWork] = await Promise.all([
+    loadWorkCreditsByWorkIds(client, workIds),
+    loadLatestEventsByWorkIds(client, workIds),
+    loadPublicWorkTags(client, workIds),
+  ]);
   return mapRecentWorks(works, creditsByWork, events, tagsByWork);
 }
 
@@ -407,9 +401,12 @@ async function loadBulletins(
 }
 
 async function loadCover(client: LibsqlClient, nowMs: number): Promise<HomeCoverViewDto> {
-  const featuredId = await loadFeaturedEventId(client);
+  const [featuredId, latestMain] = await Promise.all([
+    loadFeaturedEventId(client),
+    loadLatestMainEvent(client),
+  ]);
   let event = featuredId === null ? null : await loadEventById(client, featuredId);
-  event ??= await loadLatestMainEvent(client);
+  event ??= latestMain;
   event ??= await loadLatestEvent(client);
   if (event === null) return buildOffseasonCover(nowMs);
   const keywords = await loadCoverKeywords(client, event.id);

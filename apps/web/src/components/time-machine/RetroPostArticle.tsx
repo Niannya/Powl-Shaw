@@ -122,7 +122,12 @@ export async function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail
             {post.galleryImages.map((img) => (
               <figure key={img.fileName} className="my-4">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={img.src} alt={`${post.title} · ${img.fileName}`} loading="lazy" />
+                <img
+                  src={img.src}
+                  alt={`${post.title} · ${img.fileName}`}
+                  loading="lazy"
+                  decoding="async"
+                />
               </figure>
             ))}
           </div>

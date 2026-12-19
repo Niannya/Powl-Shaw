@@ -1,4 +1,9 @@
-# 02 视觉设计系统、字体工程与共享组件（V6.0）
+# 02 视觉设计系统、字体工程与共享组件（V6.0+）
+
+> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
+> - **网页底色 × 阅读纸色独立解耦与 776 项对比度门禁**：网页四案底色统一命名对齐现网（浅色 `暖白 / 浅米 / 冷白 / 纯白` × 深色 `暖灰 / 深灰 / 冷灰 / 纯黑`），并与阅读页 10 套独立低眩光护眼纸色（`[data-reading-surface="true"]`，浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄` × 深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`，昼夜独立持久化并同步至原生离线阅读器）完全解耦；`verify-tokens-contrast.mjs` 升至 **776 项** WCAG 对比度与 Layer 0 静态审计。
+> - **阅读交互与文案全覆盖**：`BookShellFrame` 顶栏精简可锁隐、`[ ⋯ ]` 抽屉重构为桌面紧凑浮层与手机双列底抽屉、`SelectionFloatBar` 升级顶层 `popover="manual"`、`BubbleNotesDrawer` 单模切换（划线/整章）、`TocOverlayDrawer` 升级三标签（目录/书签/防剧透检索）；全站 23 组扩展文案接入 `/desk/admin/copy` 实时覆盖；`D80` 特许月窗双环圆头像用于账号主页与顶栏菜单。
+> - **Modern Web Guidance 与国内弱网排印优化**：次要拉丁预加载字体 `Newsreader` 设置 `fetchPriority="low"` 优先保障中文字体核心分片；后台轮询与预取请求标记 `priority: "low"`；`NativeAppBridge` 在路由加载超 4.5s 时呈现克制纸面慢网提示与 `/offline` 入口；图集与主标题补齐 `decoding="async"` 与 `text-balance`。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
 

@@ -200,7 +200,7 @@ export async function confirmReviewDeepLinkTarget(input: {
 export async function loadReviewEventPageBundle(options: {
   readonly eventSlug: string;
   readonly trackSlug?: string | undefined;
-  /** Deep-linked work from `?work=`; only fetched when it sits past the first batch. */
+  /** Deep links are resolved within the full workGroups projection. */
   readonly initialWorkSlug?: string | undefined;
   readonly actor: { readonly id: string; readonly role: "member" | "curator" | "admin" } | null;
 }): Promise<ReviewEventPageBundle | null> {
@@ -218,93 +218,38 @@ export async function loadReviewEventPageBundle(options: {
 
   if (!view) return null;
 
-  const activeTrackSlug = view.activeTrackSlug;
-
-  // Count total eligible works in the active track & fetch viewer auxiliary metadata
-  const [trackTotalRes, askboxItems, viewerAux] = await Promise.all([
-    activeTrackSlug
-      ? client.execute({
-          sql: `SELECT COUNT(*) AS n
-                  FROM event_submissions es
-                  JOIN events e ON e.id = es.event_id
-                  JOIN event_tracks et ON et.id = es.track_id
-                  JOIN works w ON w.id = es.work_id
-                 WHERE e.slug = ? AND et.slug = ?
-                   AND es.advancement_status <> 'withdrawn'
-                   AND w.visibility = 'published'
-                   AND NOT EXISTS (
-                     SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-                   )`,
-          args: [options.eventSlug, activeTrackSlug],
-        })
-      : Promise.resolve({ rows: [{ n: view.workGroups.length }] }),
+  const [planner, askboxItems, viewerAux] = await Promise.all([
+    options.actor ? canPlanEvents(client, options.actor.id) : false,
     loadEventPublicAskbox(client, options.eventSlug, options.actor ? "member" : "guest"),
     options.actor
-      ? Promise.all([
-          client.execute({
-            sql: "SELECT slug, display_name FROM authors WHERE claimed_by_user_id = ? ORDER BY created_at ASC",
-            args: [options.actor.id],
-          }),
-          client.execute({
-            sql: `SELECT DISTINCT w.slug
-                    FROM reviews r
-                    JOIN events e ON e.id = r.event_id
-                    JOIN event_submissions es ON es.id = r.submission_id AND es.event_id=r.event_id AND es.track_id=r.track_id
-                    JOIN event_tracks t ON t.id=es.track_id
-                    JOIN works w ON w.id = es.work_id
-                   WHERE e.slug = ? AND t.slug=? AND r.reviewer_user_id = ? AND r.deleted_at IS NULL`,
-            args: [options.eventSlug, activeTrackSlug, options.actor.id],
-          }),
-        ])
-      : Promise.resolve(null),
+      ? client.execute({
+          sql: "SELECT slug, display_name FROM authors WHERE claimed_by_user_id = ? ORDER BY created_at ASC",
+          args: [options.actor.id],
+        })
+      : null,
   ]);
 
-  const totalWorksInTrack = Math.max(
-    view.workGroups.length,
-    Number(trackTotalRes.rows[0]?.["n"] ?? view.workGroups.length),
-  );
-
   const viewerOwnAuthors = viewerAux
-    ? viewerAux[0].rows.map((r) => ({
+    ? viewerAux.rows.map((r) => ({
         slug: String(r["slug"] ?? ""),
         displayName: String(r["display_name"] ?? ""),
       }))
     : [];
 
-  const viewerReviewedWorkSlugs = viewerAux
-    ? viewerAux[1].rows.map((r) => String(r["slug"] ?? "")).filter(Boolean)
-    : [];
+  const authored = new Set(view.viewerState?.myAuthoredReviewRefs);
+  const viewerReviewedWorkSlugs = view.workGroups.flatMap((group) =>
+    group.work.kind === "work" && group.reviews.some((r) => authored.has(r.reviewRef))
+      ? [group.work.workSlug]
+      : [],
+  );
 
-  // Deep link beyond the continuous first batch: fetch that single eligible target
-  // only. Ordinary visits and in-batch targets cost no extra query.
-  const initialWorkSlug = options.initialWorkSlug;
-  const needsPinnedTarget =
-    initialWorkSlug !== undefined &&
-    initialWorkSlug.length > 0 &&
-    activeTrackSlug !== undefined &&
-    !view.workGroups.some(
-      (group) => group.work.kind === "work" && group.work.workSlug === initialWorkSlug,
-    );
-  const pinnedGroup = needsPinnedTarget
-    ? (
-        await loadPaginatedReviewWorkGroups({
-          eventSlug: options.eventSlug,
-          trackSlug: activeTrackSlug,
-          offset: 0,
-          targetWorkSlug: initialWorkSlug,
-          targetOnly: true,
-          viewerIsActive: view.viewerState !== null,
-          ...(options.actor ? { actorId: options.actor.id } : {}),
-        })
-      ).targetGroup
-    : null;
-
+  // The core projection contains every eligible work, including deep links.
   return {
     view,
-    totalWorksInTrack,
-    hasMoreGroups: totalWorksInTrack > view.workGroups.length,
-    pinnedGroup,
-    canPlanEvents: options.actor ? await canPlanEvents(client, options.actor.id) : false,
+    totalWorksInTrack: view.workGroups.length,
+    hasMoreGroups: false,
+    pinnedGroup: null,
+    canPlanEvents: planner,
     viewerOwnAuthors,
     viewerReviewedWorkSlugs,
     askboxItems,

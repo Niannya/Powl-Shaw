@@ -208,9 +208,11 @@ export function WorkHoverPreviewScope({
           data: null,
         });
 
-        void fetch(`/api/works/${encodeURIComponent(slug)}/preview`, {
+        const previewInit: RequestInit & { priority?: "high" | "low" | "auto" } = {
           signal: controller.signal,
-        })
+          priority: "low",
+        };
+        void fetch(`/api/works/${encodeURIComponent(slug)}/preview`, previewInit)
           .then(async (res) => {
             if (!res.ok) return null;
             const json: unknown = await res.json();

@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-  cacheTag,
-  DISALLOWED_NAME_CHAR_RE,
-  isValidDisplayName,
-  z,
-} from "@powlshaw/contracts";
+import { cacheTag, DISALLOWED_NAME_CHAR_RE, isValidDisplayName, z } from "@powlshaw/contracts";
 import type { PublicAccountProfileDto } from "@powlshaw/contracts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import {

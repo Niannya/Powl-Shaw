@@ -459,6 +459,53 @@ export function ReviewBookReader({
     });
   }, [activeGroup, focusedReviewRef, teaRoomReviews]);
 
+  function teaRoomDetails(review: ReviewEntryViewDto) {
+    return (
+      <>
+        {review.outgoingCitations.map((quote) => (
+          <blockquote
+            key={quote.citationRef}
+            className="my-2 border-l-2 border-[var(--border-control)] pl-3 text-[var(--ink-secondary)]"
+          >
+            {quote.citation.kind === "removed" ? (
+              quote.citation.label
+            ) : (
+              <>
+                {quote.targetWorkTitle && "《" + quote.targetWorkTitle + "》"}
+                {quote.targetJudgeDisplayName}「{quote.citation.quotedExcerpt}」
+              </>
+            )}
+          </blockquote>
+        ))}
+        {review.incomingCitations.map((quote) => (
+          <p key={quote.citationRef} className="my-2 text-[var(--ink-secondary)]">
+            <Icon name="quote" size={12} /> {quote.fromJudgeDisplayName}「{quote.quotedExcerpt}」
+          </p>
+        ))}
+        {review.seconds.length > 0 && (
+          <p className="my-2 text-[var(--ink-muted)]">
+            {formatSiteCopy(p4.secondCountTemplate, { count: review.seconds.length })} ·{" "}
+            {review.seconds.map((second) => second.judgeDisplayName).join("、")}
+          </p>
+        )}
+        {review.postscripts.map((note) => (
+          <p
+            key={note.postscriptRef}
+            className="my-2 border-l border-[var(--border-control)] pl-3 text-[var(--ink-secondary)]"
+          >
+            <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium">
+              {note.postscript.displayAlias}{" "}
+              {note.replyToDisplayAlias &&
+                formatSiteCopy(p4.readerPostscriptReplyToTemplate, {
+                  name: note.replyToDisplayAlias,
+                })}
+            </span>{" "}
+            {note.postscript.contentText}
+          </p>
+        ))}
+      </>
+    );
+  }
   const isSelfActiveWork =
     activeWorkSlug !== null && Boolean(viewerState?.mySelfWorkSlugs.includes(activeWorkSlug));
   const withdrawn = activeGroup?.work.kind === "work" && activeGroup.work.withdrawn;
@@ -630,6 +677,7 @@ export function ReviewBookReader({
                           className="ps-prose mt-1 inline-block w-fit max-w-[92%] border-l-2 border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.85] text-[var(--ink-secondary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}
                         />
+                        {teaRoomDetails(review)}
                       </article>
                     ))}
                   </div>
@@ -802,12 +850,23 @@ export function ReviewBookReader({
                                     type="button"
                                     onClick={() => {
                                       if (cit.targetReviewRef && cit.citation.kind === "quote") {
-                                        handleHighlightCitation(cit.targetReviewRef, cit.citation);
+                                        if (
+                                          cit.targetWorkSlug &&
+                                          cit.targetWorkSlug !== activeWorkSlug &&
+                                          onSelectReview
+                                        )
+                                          onSelectReview(cit.targetWorkSlug, cit.targetReviewRef);
+                                        else
+                                          handleHighlightCitation(
+                                            cit.targetReviewRef,
+                                            cit.citation,
+                                          );
                                       }
                                     }}
                                     className="cursor-pointer border-0 bg-transparent p-0 text-left font-[family-name:var(--font-body-serif)] text-[0.86rem] text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)]"
                                   >
-                                    「{cit.citation.quotedExcerpt}」
+                                    {cit.targetWorkTitle && "《" + cit.targetWorkTitle + "》"}
+                                    {cit.targetJudgeDisplayName}「{cit.citation.quotedExcerpt}」
                                   </button>
                                 )}
                               </div>
@@ -1174,7 +1233,11 @@ export function ReviewBookReader({
                   </h3>
                   <div className="flex flex-col gap-4">
                     {teaRoomReviews.map((review) => (
-                      <article key={review.reviewRef} className="py-4 first:pt-1">
+                      <article
+                        key={review.reviewRef}
+                        id={`review-${review.reviewRef}`}
+                        className="py-4 first:pt-1"
+                      >
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
                           <span className="text-[var(--ink-secondary)]">
                             <PublicSignature
@@ -1191,6 +1254,7 @@ export function ReviewBookReader({
                           className="ps-prose mt-1 inline-block w-fit max-w-[92%] border-l-2 border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.85] text-[var(--ink-secondary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}
                         />
+                        {teaRoomDetails(review)}
                       </article>
                     ))}
                   </div>

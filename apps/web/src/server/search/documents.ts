@@ -49,6 +49,18 @@ function textValue(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** Keep dormant chapter rows for the author, but remove both index layers. */
+export async function clearChapterDocuments(writer: SearchDocumentWriter, workId: string) {
+  const filter =
+    "doc_type='work_chapter' AND (related_work_id=? OR entity_id IN (SELECT id FROM work_chapters WHERE work_id=?))";
+  const args = [workId, workId];
+  await writer.execute({
+    sql: `DELETE FROM search_documents_fts WHERE rowid IN (SELECT rowid FROM search_documents WHERE ${filter})`,
+    args,
+  });
+  await writer.execute({ sql: `DELETE FROM search_documents WHERE ${filter}`, args });
+}
+
 /** Deletes both the document row and its FTS row; a no-op is fine. */
 export async function deleteSearchDocument(
   writer: SearchDocumentWriter,
@@ -257,7 +269,7 @@ export async function rebuildWorkChapterSearchDocument(
                      AND stage_alias_code <> ''
                    ORDER BY sort_order ASC, id ASC LIMIT 1) AS stage_alias
             FROM work_chapters c
-            LEFT JOIN works w ON w.id = c.work_id
+            JOIN works w ON w.id = c.work_id AND w.structure_mode = 'multi_chapter'
            WHERE c.id = ?
            LIMIT 1`,
     args: [chapterId],
@@ -307,7 +319,7 @@ export async function rebuildWorkChapterSearchDocument(
       docType: "work_chapter",
       entityId: chapter.id,
       relatedWorkId: chapter.work_id,
-      visibilityScope: scope,
+      visibilityScope: workVisibility === "members_only" ? "members_only" : scope,
       isSpoilerZone: false,
       titleText: `${textValue(chapter.work_title)} ${textValue(chapter.title)}`,
       bodyPlain: searchBodyText(textValue(chapter.content_html)),
@@ -412,6 +424,7 @@ interface EssayRow {
   readonly content_html: string | null;
   readonly visibility: string | null;
   readonly has_spoiler_warning: number | null;
+  readonly max_spoiler_chapter_index: number | null;
   readonly book_id: string | null;
   readonly book_title: string | null;
   readonly book_status: string | null;
@@ -426,6 +439,7 @@ export async function rebuildEssaySearchDocument(
 ): Promise<void> {
   const result = await writer.execute({
     sql: `SELECT e.id, e.title, e.content_html, e.visibility, e.has_spoiler_warning,
+                 e.max_spoiler_chapter_index,
                  b.id AS book_id, b.title AS book_title, b.status AS book_status,
                  b.taken_down_at AS book_taken_down_at
             FROM reading_essays e
@@ -452,6 +466,7 @@ export async function rebuildEssaySearchDocument(
       entityId: essay.id,
       relatedWorkId: null,
       visibilityScope: scope,
+      // Keep permanent warning separate from dynamic chapter-progress spoiler lock (`P2-3`).
       isSpoilerZone: numberValue(essay.has_spoiler_warning) === 1,
       titleText: `${textValue(essay.book_title)} ${textValue(essay.title)}`,
       bodyPlain: searchBodyText(textValue(essay.content_html)),

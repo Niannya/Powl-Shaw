@@ -981,7 +981,9 @@ async function searchPublishedWorkIds(
                      )) AS revealed_authors,
                  (SELECT group_concat(wc.title || ' ' || wc.content_html, ' ')
                     FROM work_chapters wc
-                   WHERE wc.work_id = w.id AND wc.visibility = 'published') AS chapters_html
+                   WHERE w.structure_mode = 'multi_chapter'
+                     AND wc.work_id = w.id
+                     AND wc.visibility = 'published') AS chapters_html
             FROM works w
            WHERE w.visibility = 'published'
              AND (
@@ -989,7 +991,7 @@ async function searchPublishedWorkIds(
                OR w.title LIKE ? ESCAPE '\\'
                OR w.subtitle_hook LIKE ? ESCAPE '\\'
                OR w.content_html LIKE ? ESCAPE '\\'
-               OR EXISTS (
+               OR (w.structure_mode = 'multi_chapter' AND EXISTS (
                  SELECT 1 FROM work_chapters wc
                   WHERE wc.work_id = w.id
                     AND wc.visibility = 'published'
@@ -998,7 +1000,7 @@ async function searchPublishedWorkIds(
                       OR wc.title LIKE ? ESCAPE '\\'
                       OR wc.content_html LIKE ? ESCAPE '\\'
                     )
-               )
+               ))
                OR EXISTS (
                  SELECT 1 FROM work_authors wa
                  JOIN authors a ON a.id = wa.author_id
@@ -1418,13 +1420,9 @@ export async function getPastSidebar(): Promise<PastSidebarData> {
   return getPastSidebarCached();
 }
 
-async function getPastHomeFeedCached(
-  page: number,
-  query: string,
-): Promise<{
+async function getPastHomeIndexCached(): Promise<{
   readonly sidebar: PastSidebarData;
-  readonly feed: PastPaginatedFeed;
-  readonly query: string;
+  readonly posts: readonly PastPostSummary[];
 }> {
   "use cache";
   cacheLife("minutes");
@@ -1436,12 +1434,28 @@ async function getPastHomeFeedCached(
     CACHE_TAGS.salon("folios"),
   );
   const handle = await getDatabase();
-  return loadPastHomeFeed(handle.client, { page, query });
+  const snapshot = await loadPastSnapshot(handle.client);
+  return {
+    sidebar: snapshot.sidebar,
+    posts: snapshot.orderedPosts.map((item) => item.summary),
+  };
 }
 
 export async function getPastHomeFeed(page = 1, query = "") {
   await connection();
-  return getPastHomeFeedCached(page, query);
+  const trimmed = query.trim();
+  const index = await getPastHomeIndexCached();
+  let items = index.posts;
+  if (trimmed.length > 0) {
+    const handle = await getDatabase();
+    const matchedIds = await searchPublishedWorkIds(handle.client, trimmed);
+    items = items.filter((post) => matchedIds.has(post.id));
+  }
+  return {
+    sidebar: index.sidebar,
+    feed: paginatePosts(items, page),
+    query: trimmed,
+  };
 }
 
 async function getPastCategoryArchiveCached(

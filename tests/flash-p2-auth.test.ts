@@ -139,7 +139,10 @@ describe("POST /api/auth/register", () => {
     );
 
     expect(response.status).toBe(201);
-    expect(await jsonBody(response)).toEqual({ ok: true });
+    expect(await jsonBody(response)).toEqual({
+      ok: true,
+      accountScope: expect.stringMatching(/^[a-f0-9]{16}$/),
+    });
     expect(response.headers.get("location")).toBeNull();
 
     const sessionCookie = cookieNamed(response, "ps_session");
@@ -246,7 +249,10 @@ describe("POST /api/auth/login", () => {
     const response = await loginRoute(jsonRequest(url("/api/auth/login"), loginBody()));
 
     expect(response.status).toBe(200);
-    expect(await jsonBody(response)).toEqual({ ok: true });
+    expect(await jsonBody(response)).toEqual({
+      ok: true,
+      accountScope: expect.stringMatching(/^[a-f0-9]{16}$/),
+    });
     expect(cookieNamed(response, "ps_session")).toContain("HttpOnly");
     expect(cookieNamed(response, "ps_logged_in")).toContain("ps_logged_in=1");
     expect(response.headers.get("cache-control")).toContain("no-store");

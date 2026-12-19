@@ -75,7 +75,43 @@ export async function renderInboxRss(client: Reader, token: string): Promise<str
 
   // Unenrolled readers retain notices on their own historical notes only.
   const result = await client.execute({
-    sql: `SELECT n.id, n.actor_display, n.target_url, n.excerpt, n.created_at
+    sql: `SELECT n.id,
+                 CASE
+                   WHEN EXISTS (SELECT 1 FROM users actor_u WHERE actor_u.username = n.actor_display)
+                    AND NOT (
+                      (n.target_type = 'comment' AND EXISTS (
+                        SELECT 1 FROM comments c
+                         WHERE c.id = n.target_id AND c.author_id IS NOT NULL AND c.display_name = n.actor_display
+                      ))
+                      OR (n.target_type = 'review' AND (
+                        EXISTS (
+                          SELECT 1 FROM reviews r
+                           WHERE r.id = n.target_id AND r.judge_display_name = n.actor_display
+                        )
+                        OR EXISTS (
+                          SELECT 1 FROM review_postscripts rp
+                           WHERE rp.review_id = n.target_id AND rp.author_id IS NOT NULL AND rp.display_alias = n.actor_display
+                        )
+                      ))
+                      OR (n.target_type = 'salon_post' AND (
+                        EXISTS (
+                          SELECT 1 FROM salon_posts sp
+                           WHERE sp.id = n.target_id AND sp.author_id IS NOT NULL AND sp.display_name = n.actor_display
+                        )
+                        OR EXISTS (
+                          SELECT 1 FROM salon_replies sr
+                           WHERE sr.post_id = n.target_id AND sr.author_id IS NOT NULL AND sr.display_name = n.actor_display
+                        )
+                      ))
+                      OR (n.target_type = 'bubble' AND EXISTS (
+                        SELECT 1 FROM margin_bubbles mb
+                         WHERE mb.id = n.target_id AND mb.author_id IS NOT NULL AND mb.display_name = n.actor_display
+                      ))
+                    )
+                   THEN '成员'
+                   ELSE n.actor_display
+                 END AS actor_display,
+                 n.target_url, n.excerpt, n.created_at
           FROM notifications n
            LEFT JOIN authors recipient ON recipient.id = n.recipient_author_id
          WHERE n.recipient_user_id = ?

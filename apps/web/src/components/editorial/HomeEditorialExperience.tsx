@@ -187,7 +187,7 @@ export function HomeEditorialExperience({
               <h1
                 id="home-issue-title"
                 tabIndex={-1}
-                className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,2.8vw,2.25rem)] leading-[1.3] font-normal tracking-[0.03em] text-[var(--ink-primary)] outline-none"
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,2.8vw,2.25rem)] leading-[1.3] font-normal tracking-[0.03em] text-balance text-[var(--ink-primary)] outline-none"
               >
                 {coverTitle}
               </h1>

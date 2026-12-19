@@ -140,6 +140,7 @@ function NativeAppBridgeInner() {
   const [offlineDismissed, setOfflineDismissed] = useState(false);
   const [recheckingNet, setRecheckingNet] = useState(false);
   const [navPendingFromRoute, setNavPendingFromRoute] = useState<string | null>(null);
+  const [navSlow, setNavSlow] = useState(false);
   const navLoading = navPendingFromRoute !== null && navPendingFromRoute === routeKey;
 
   const paperRef = useRef(paper);
@@ -149,6 +150,7 @@ function NativeAppBridgeInner() {
   const lastBackPressRef = useRef(0);
   const toastTimerRef = useRef<number | null>(null);
   const navTimerRef = useRef<number | null>(null);
+  const navSlowTimerRef = useRef<number | null>(null);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -170,11 +172,15 @@ function NativeAppBridgeInner() {
     pathnameRef.current = pathname;
   }, [pathname]);
 
-  // Cancel fallback timeout once the route commits.
+  // Cancel fallback & slow-network timers once the route commits.
   useEffect(() => {
     if (navTimerRef.current !== null) {
       window.clearTimeout(navTimerRef.current);
       navTimerRef.current = null;
+    }
+    if (navSlowTimerRef.current !== null) {
+      window.clearTimeout(navSlowTimerRef.current);
+      navSlowTimerRef.current = null;
     }
   }, [routeKey]);
 
@@ -326,13 +332,22 @@ function NativeAppBridgeInner() {
       if (nextRoute === currentRoute) return;
 
       setNavPendingFromRoute(currentRoute);
+      setNavSlow(false);
       if (navTimerRef.current !== null) {
         window.clearTimeout(navTimerRef.current);
       }
+      if (navSlowTimerRef.current !== null) {
+        window.clearTimeout(navSlowTimerRef.current);
+      }
+      navSlowTimerRef.current = window.setTimeout(() => {
+        setNavSlow(true);
+        navSlowTimerRef.current = null;
+      }, 4500);
       navTimerRef.current = window.setTimeout(() => {
         setNavPendingFromRoute(null);
+        setNavSlow(false);
         navTimerRef.current = null;
-      }, 12000);
+      }, 18000);
     };
 
     document.addEventListener("click", onClick);
@@ -341,6 +356,10 @@ function NativeAppBridgeInner() {
       if (navTimerRef.current !== null) {
         window.clearTimeout(navTimerRef.current);
         navTimerRef.current = null;
+      }
+      if (navSlowTimerRef.current !== null) {
+        window.clearTimeout(navSlowTimerRef.current);
+        navSlowTimerRef.current = null;
       }
     };
   }, []);
@@ -525,11 +544,18 @@ function NativeAppBridgeInner() {
     if (recheckingNet) return;
     setRecheckingNet(true);
     try {
-      const res = await fetch("/api/health", {
+      let res = await fetch("/api/ping", {
         method: "GET",
         cache: "no-store",
         signal: AbortSignal.timeout(6000),
       });
+      if (res.status === 404) {
+        res = await fetch("/api/health", {
+          method: "GET",
+          cache: "no-store",
+          signal: AbortSignal.timeout(6000),
+        });
+      }
       if (res.ok) {
         wasOfflineRef.current = false;
         setIsOffline(false);
@@ -558,6 +584,41 @@ function NativeAppBridgeInner() {
     <>
       {navLoading ? (
         <progress className="ps-nav-progress" aria-label={mobileAppCopy.routeLoadingLabel} />
+      ) : null}
+
+      {navLoading && navSlow && !isOffline ? (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-x-0 z-[var(--z-offline-banner,145)] flex justify-center px-4"
+          style={{
+            bottom: "calc(var(--app-bottom-nav-h, 0px) + var(--safe-area-bottom) + 1rem)",
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-3 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] shadow-[var(--shadow-popover)]">
+            <span>{mobileAppCopy.routeLoadingSlowHint}</span>
+            <Link
+              href="/offline"
+              onClick={() => {
+                setNavPendingFromRoute(null);
+                setNavSlow(false);
+              }}
+              className="inline-flex min-h-[32px] items-center text-[var(--accent-vermilion-ink)] underline underline-offset-4 [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              {mobileAppCopy.offlineShelfTitle}
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setNavPendingFromRoute(null);
+                setNavSlow(false);
+              }}
+              className="inline-flex min-h-[32px] cursor-pointer items-center border-0 bg-transparent px-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px]"
+            >
+              {mobileAppCopy.routeLoadingDismissAction}
+            </button>
+          </div>
+        </div>
       ) : null}
 
       {isOffline && !offlineDismissed ? (

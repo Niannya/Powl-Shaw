@@ -366,10 +366,26 @@ export async function writeNativeDataUtf8(path: string, content: string): Promis
   }
 }
 
-export async function readNativeDataUtf8(path: string): Promise<string | null> {
-  if (!isCapacitorNative()) return null;
+// @capacitor/filesystem 8 reports code 0008 on both Android and iOS.
+// An unreadable index is not an empty, first-install library.
+function isMissingNativeFile(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  // The native bridge unwraps result.error into a CapacitorException.
+  // Only trust the exact plugin code, never a localized message or a generic I/O error.
+  const detail = "code" in error ? error : "error" in error ? error.error : null;
+  return (
+    !!detail &&
+    typeof detail === "object" &&
+    "code" in detail &&
+    detail.code === "OS-PLUG-FILE-0008"
+  );
+}
+
+/** null for a missing file, undefined for all other read failures. */
+export async function readNativeDataUtf8(path: string): Promise<string | null | undefined> {
+  if (!isCapacitorNative()) return undefined;
   const fs = getCapacitor()?.Plugins?.Filesystem;
-  if (!fs?.readFile) return null;
+  if (!fs?.readFile) return undefined;
   try {
     const res = await Promise.resolve(
       fs.readFile({
@@ -378,20 +394,21 @@ export async function readNativeDataUtf8(path: string): Promise<string | null> {
         encoding: "utf8",
       }),
     );
-    return typeof res?.data === "string" ? res.data : null;
-  } catch {
-    return null;
+    return typeof res?.data === "string" ? res.data : undefined;
+  } catch (error) {
+    return isMissingNativeFile(error) ? null : undefined;
   }
 }
 
-export async function deleteNativeDataFile(path: string): Promise<void> {
-  if (!isCapacitorNative()) return;
+export async function deleteNativeDataFile(path: string): Promise<boolean> {
+  if (!isCapacitorNative()) return false;
   const fs = getCapacitor()?.Plugins?.Filesystem;
-  if (!fs?.deleteFile) return;
+  if (!fs?.deleteFile) return false;
   try {
     await Promise.resolve(fs.deleteFile({ path, directory: "DATA" }));
-  } catch {
-    // Ignore missing file
+    return true;
+  } catch (error) {
+    return isMissingNativeFile(error);
   }
 }
 

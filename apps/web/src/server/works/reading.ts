@@ -176,22 +176,6 @@ function projectAttachments(raw: string): readonly {
   return attachments;
 }
 
-async function loadChapters(client: LibsqlClient, workId: string): Promise<WorkChapterRow[]> {
-  const result = await client.execute({
-    sql: `SELECT *
-            FROM work_chapters
-           WHERE work_id = ?
-           ORDER BY sort_order ASC, slug ASC`,
-    args: [workId],
-  });
-  return result.rows.map(toChapterRow);
-}
-
-function chapterVisibleTo(chapter: WorkChapterRow, viewer: WorksViewer | null): boolean {
-  if (chapter.visibility === "published") return true;
-  return chapter.visibility === "members_only" && isActiveViewer(viewer);
-}
-
 interface ChapterSelection {
   readonly toc: readonly WorkTocItemDto[];
   readonly currentChapter: WorkReadingViewDto["currentChapter"];
@@ -199,17 +183,22 @@ interface ChapterSelection {
   readonly currentChapterRow: WorkChapterRow | null;
 }
 
-function selectChapters(
-  chapters: readonly WorkChapterRow[],
+async function loadToc(
+  client: LibsqlClient,
+  work: WorkRow,
   requestedSlug: string | undefined,
   viewer: WorksViewer | null,
-): ChapterSelection {
-  const visible = chapters
-    .filter((chapter) => chapterVisibleTo(chapter, viewer))
-    .sort((left, right) => {
-      if (left.sort_order !== right.sort_order) return left.sort_order - right.sort_order;
-      return left.slug < right.slug ? -1 : 1;
-    });
+): Promise<ChapterSelection> {
+  const empty = { toc: [], currentChapter: null, currentChapterRow: null };
+  if (work.structure_mode !== "multi_chapter") return empty;
+  const scope = isActiveViewer(viewer)
+    ? "visibility IN ('published','members_only')"
+    : "visibility = 'published'";
+  const result = await client.execute({
+    sql: `SELECT id,slug,title,sort_order,word_count,visibility FROM work_chapters WHERE work_id = ? AND ${scope} ORDER BY sort_order ASC, slug ASC`,
+    args: [work.id],
+  });
+  const visible = result.rows.map(toChapterRow);
   const toc: WorkTocItemDto[] = visible.map((chapter) => ({
     id: `toc-${chapter.slug}`,
     chapterSlug: chapter.slug,
@@ -223,6 +212,11 @@ function selectChapters(
       : visible.find((chapter) => chapter.slug === requestedSlug);
   const current = requested ?? visible[0];
   if (current === undefined) return { toc, currentChapter: null, currentChapterRow: null };
+  const body = await client.execute({
+    sql: `SELECT content_html,content_doc_json,sidenotes_json FROM work_chapters WHERE id = ? AND work_id = ? AND ${scope}`,
+    args: [current.id, work.id],
+  });
+  if (!body.rows[0]) return empty;
   const index = visible.indexOf(current);
   const previous = index > 0 ? visible[index - 1] : undefined;
   const next = index >= 0 ? visible[index + 1] : undefined;
@@ -234,21 +228,8 @@ function selectChapters(
       prevChapterSlug: previous?.slug ?? null,
       nextChapterSlug: next?.slug ?? null,
     },
-    currentChapterRow: current,
+    currentChapterRow: toChapterRow({ ...current, work_id: work.id, ...body.rows[0] }),
   };
-}
-
-async function loadToc(
-  client: LibsqlClient,
-  work: WorkRow,
-  requestedSlug: string | undefined,
-  viewer: WorksViewer | null,
-): Promise<ChapterSelection> {
-  if (work.structure_mode !== "multi_chapter") {
-    return { toc: [], currentChapter: null, currentChapterRow: null };
-  }
-  const chapters = await loadChapters(client, work.id);
-  return selectChapters(chapters, requestedSlug, viewer);
 }
 
 interface MarkSummary {
@@ -537,7 +518,10 @@ export async function loadWorkReadingView(
   // is projected through a gate-satisfied clone (the shared projector otherwise
   // hard-gates on `visibility === "published"`).
   const selected = chapter.currentChapterRow;
-  let reading = workReading;
+  let reading =
+    work.structure_mode === "multi_chapter"
+      ? { ...workReading, contentHtml: "", sidenotes: [] }
+      : workReading;
   if (selected !== null) {
     const gateSatisfied: WorkChapterRow =
       selected.visibility === "published" ? selected : { ...selected, visibility: "published" };

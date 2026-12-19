@@ -277,10 +277,12 @@ export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, read
       "reset_token_hash",
       "reset_expires_at",
       "inbox_rss_token_hash",
+      "askbox_author_id",
     ]),
     events: Object.freeze(["management_members_json"]),
     works: Object.freeze(["draft_owner_user_id"]),
     authors: Object.freeze(["claimed_by_user_id", "inbox_rss_token_hash"]),
+    review_postscripts: Object.freeze(["user_id", "author_id"]),
     reviews: Object.freeze(["reviewer_user_id", "last_editor_id", "edit_history_json"]),
     event_match_votes: Object.freeze(["voter_user_id"]),
     // Operator identity and retry bookkeeping belong only in disaster recovery.
@@ -306,11 +308,70 @@ export interface SovereignArchive {
  * media rows and the identity columns that must never leave the vault.
  */
 export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): SovereignArchive {
+  const works = dump.tables.find((t) => t.name === "works")?.rows ?? [];
+  const publicIds = new Set(
+    works.filter((row) => row["visibility"] === "published").map((row) => row["id"]),
+  );
+  const chapterParents = new Set(
+    works
+      .filter((row) => publicIds.has(row["id"]) && row["structure_mode"] !== "single")
+      .map((row) => row["id"]),
+  );
+  const hidden = new Set(
+    dump.tables
+      .find((t) => t.name === "work_authors")
+      ?.rows.filter((row) => row["is_revealed"] !== 1)
+      .map((row) => row["work_id"]),
+  );
+  const sharedBubbleIds = new Set(
+    dump.tables
+      .find((t) => t.name === "margin_bubbles")
+      ?.rows.filter((row) => row["visibility"] === "co_reading_shared")
+      .map((row) => row["id"]),
+  );
   const strippedTables = new Set<string>(SOVEREIGN_STRIPPED_TABLES);
   const tables: TableDump[] = [];
   for (const table of dump.tables) {
     if (strippedTables.has(table.name)) continue;
     let rows = table.rows;
+    // A revision has no historical visibility flag. Even a public work may have draft snapshots.
+    if (
+      table.name === "work_revisions" ||
+      table.name === "pen_name_claims" ||
+      table.name === "upload_jobs"
+    )
+      rows = [];
+    if (table.name === "works")
+      rows = rows
+        .filter((row) => publicIds.has(row["id"]))
+        .map((row) => {
+          const copy = { ...row };
+          let shared = false;
+          try {
+            shared =
+              JSON.parse(String(row["typography_config_json"]))?.shareCustomCssSource === true;
+          } catch {
+            /* Missing or malformed means private. */
+          }
+          if (!shared || hidden.has(row["id"])) delete copy["raw_custom_css"];
+          // Historical book roots could be copies of the focused private chapter.
+          if (row["structure_mode"] === "multi_chapter") {
+            delete copy["content_doc_json"];
+            delete copy["content_html"];
+            delete copy["toc_json"];
+            delete copy["sidenotes_json"];
+          }
+          return copy;
+        });
+    if (table.name === "work_authors")
+      rows = rows.filter((row) => publicIds.has(row["work_id"]) && !hidden.has(row["work_id"]));
+    if (table.name === "work_chapters")
+      rows = rows.filter(
+        (row) => chapterParents.has(row["work_id"]) && row["visibility"] === "published",
+      );
+    if (table.name === "search_documents")
+      rows = rows.filter((row) => row["doc_type"] !== "work" && row["doc_type"] !== "work_chapter");
+    if (table.name === "search_documents_fts") rows = [];
     if (table.name === "askbox_mutes") rows = [];
     if (table.name === "askbox_items") {
       const allowed = new Set(dump.publicAskboxIds);
@@ -331,11 +392,24 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
           answered_at: row["answered_at"],
         }));
     }
+    if (table.name === "work_marks") {
+      rows = rows.filter((row) => row["is_public"] === 1);
+    }
+    if (table.name === "comments") {
+      rows = rows.map((row) =>
+        row["is_work_author_anon"] === 1 ? { ...row, user_id: null } : row,
+      );
+    }
     if (table.name === "margin_bubbles") {
-      rows = rows.filter((row) => row["visibility"] === "co_reading_shared");
+      rows = rows.filter((row) => sharedBubbleIds.has(row["id"]));
+    }
+    if (table.name === "margin_bubble_replies" || table.name === "margin_bubble_reactions") {
+      rows = rows.filter((row) => sharedBubbleIds.has(row["bubble_id"]));
     }
     if (table.name === "media_assets") {
-      rows = rows.filter((row) => row["owner_type"] !== "private_drawer");
+      rows = rows.filter(
+        (row) => row["owner_type"] !== "private_drawer" && row["scope"] !== "draft_only",
+      );
     }
     const removed = SOVEREIGN_STRIPPED_COLUMNS[table.name];
     if (removed && removed.length > 0) {
@@ -872,9 +946,6 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   if (dump.tables.length !== TABLE_NAMES.length)
     errors.push(`table count mismatch: ${dump.tables.length}`);
 
-  if (input.cleanMediaDir) await rm(mediaDir, { recursive: true, force: true });
-  await mkdir(mediaDir, { recursive: true });
-
   const handle = await createDatabase({ url: input.databaseUrl });
   const client = handle.client;
   const counts: Record<string, number> = {};
@@ -882,11 +953,33 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   let ftsAvailable = false;
   try {
     await migrate(client);
+    for (const tableName of TABLE_NAMES) {
+      if (tableName === "search_documents_fts") continue;
+      const existing = await client.execute(`SELECT 1 FROM ${quoteIdentifier(tableName)} LIMIT 1`);
+      if (existing.rows.length > 0) {
+        return {
+          ok: false,
+          tables: {},
+          expectedTables: TABLE_NAMES.length,
+          fkViolations: 0,
+          mediaVerified: 0,
+          mediaFailed: [],
+          ftsAvailable: false,
+          errors: [`refusing to restore into non-empty target database (${tableName})`],
+        };
+      }
+    }
     await client.execute("PRAGMA foreign_keys = OFF");
     for (const table of dump.tables) {
       if (!TABLE_SET.has(table.name)) {
         errors.push(`unknown table in dump: ${table.name}`);
         continue;
+      }
+      const isFts = table.name === "search_documents_fts";
+      // Clear trigger-seeded derived rows (e.g. curator default user_grants inserted on users restore)
+      // before replaying the exact snapshot rows so restores never hit UNIQUE conflicts or resurrect revoked grants.
+      if (!isFts) {
+        await client.execute(`DELETE FROM ${quoteIdentifier(table.name)}`);
       }
       if (table.rows.length === 0) {
         counts[table.name] = 0;
@@ -894,7 +987,6 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
       }
       const first = table.rows[0] ?? {};
       const columns = Object.keys(first).filter((column) => column !== "__rowid");
-      const isFts = table.name === "search_documents_fts";
       const columnSql = columns.map(quoteIdentifier).join(", ");
       const placeholders = columns.map(() => "?").join(", ");
       const sql = isFts
@@ -947,6 +1039,23 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   } finally {
     client.close();
   }
+
+  if (errors.length > 0) {
+    return {
+      ok: false,
+      tables: counts,
+      expectedTables: TABLE_NAMES.length,
+      fkViolations,
+      mediaVerified: 0,
+      mediaFailed: [],
+      ftsAvailable,
+      errors,
+    };
+  }
+
+  // Only mutate the target media directory after the target database was confirmed empty and restored without errors.
+  if (input.cleanMediaDir) await rm(mediaDir, { recursive: true, force: true });
+  await mkdir(mediaDir, { recursive: true });
 
   let mediaVerified = 0;
   const mediaFailed: string[] = [];

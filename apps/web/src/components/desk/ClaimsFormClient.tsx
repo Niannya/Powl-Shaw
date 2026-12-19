@@ -254,7 +254,9 @@ export function ClaimsFormClient({
       return;
     }
     if (penMode === "new" && !isValidDisplayName(newPenName, PEN_NAME_MAX_CHARS)) {
-      setSubmitError(`笔名须为 1–${PEN_NAME_MAX_CHARS} 个可见字符，不能仅为空格、空白填充符或控制字符。`);
+      setSubmitError(
+        `笔名须为 1–${PEN_NAME_MAX_CHARS} 个可见字符，不能仅为空格、空白填充符或控制字符。`,
+      );
       return;
     }
 

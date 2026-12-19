@@ -14,8 +14,8 @@ import { canManageEvent, canPlanEvents, listManageableEventIds } from "@/server/
 import type { SessionActor } from "@/server/auth/session";
 import { getDatabase } from "@/server/db";
 import { readEventLifecycle, eventAllowsIntake } from "@/server/events/lifecycle";
-import { isAdminEngagedWithEvent, isAdminEngagedWithWork } from "@/server/events/conflicts";
-import { canEditManuscript } from "@/server/works/manuscript-access";
+import { isAdminEngagedWithEvent, conflictedWorkIds } from "@/server/events/conflicts";
+import { manuscriptAccessForWorks } from "@/server/works/manuscript-access";
 
 export interface CuratorTrackSummary {
   readonly id: string;
@@ -438,22 +438,19 @@ export async function loadCuratorEventDetailData(
     }
   }
 
-  const editableByWork = new Map<string, boolean>();
-  const conflicted = new Set<string>();
-  await Promise.all(
-    [...new Set(workIds)].map(async (workId) => {
-      const stats = creditStats.get(workId);
-      if (
-        (visibilityByWork.get(workId) === "submitted_sealed" ||
-          (stats && stats.total > stats.revealed)) &&
-        (await isAdminEngagedWithWork(client, workId, actor.id))
-      ) {
-        conflicted.add(workId);
-        return;
-      }
-      editableByWork.set(workId, await canEditManuscript(client, workId, actor.id));
-    }),
-  );
+  const [access, conflicted] = await Promise.all([
+    manuscriptAccessForWorks(client, workIds, actor.id),
+    conflictedWorkIds(
+      client,
+      workIds.filter((id) => {
+        const stats = creditStats.get(id);
+        return (
+          visibilityByWork.get(id) === "submitted_sealed" || (stats && stats.total > stats.revealed)
+        );
+      }),
+      actor.id,
+    ),
+  ]);
   const submissions: CuratorSubmissionRow[] = subRes.rows
     .filter((r) => !conflicted.has(String(r["work_id"])))
     .map((r) => {
@@ -483,7 +480,7 @@ export async function loadCuratorEventDetailData(
         failVotes: Number(r["fail_votes"] ?? 0),
         abstainVotes: Number(r["abstain_votes"] ?? 0),
         reviewCount: Number(r["review_count"] ?? 0),
-        canEdit: editableByWork.get(workId) ?? false,
+        canEdit: access.has(workId),
         workVersion: Number(r["work_version"] ?? 0),
         canReleaseBody: visibility === "submitted_sealed",
         canRevealBylines: visibility === "published" && stats.total > stats.revealed,

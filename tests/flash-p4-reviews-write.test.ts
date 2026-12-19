@@ -43,6 +43,7 @@ async function setup(): Promise<Fixture> {
     status: "review",
     reviewDeadlineAt: "2027-01-01T00:00:00.000Z",
   });
+  await db.execute({ sql: "UPDATE events SET enable_pass_ticket=1 WHERE id=?", args: [eventId] });
   const trackId = await seedTrack(db, { eventId, slug: "literary", name: "文学" });
   const authorId = await seedAuthor(db, {
     slug: "author-p4",
@@ -86,6 +87,30 @@ async function count(db: Db, sql: string, args: unknown[] = []): Promise<number>
 }
 
 describe("upsertReview — free signature", () => {
+  it("rejects a new vote when disabled, and keeps the original vote on later edits", async () => {
+    const f = await setup();
+    await f.db.execute("UPDATE events SET enable_pass_ticket=0");
+    expect(await upsertReview(f.db, f.actor, input({ passVote: "pass" }), NOW)).toMatchObject({
+      ok: false,
+      code: "invalid_input",
+    });
+    expect(await count(f.db, "SELECT COUNT(*) FROM reviews")).toBe(0);
+    await f.db.execute("UPDATE events SET enable_pass_ticket=1");
+    const first = await upsertReview(f.db, f.actor, input({ passVote: "fail" }), NOW);
+    if (!first.ok) throw Error(first.code);
+    await f.db.execute("UPDATE events SET enable_pass_ticket=0");
+    expect(
+      await upsertReview(
+        f.db,
+        f.actor,
+        input({ reviewRef: first.reviewId, expectedVersion: 1, passVote: "fail" }),
+        NOW,
+      ),
+    ).toMatchObject({ ok: true });
+    expect((await f.db.execute("SELECT pass_vote FROM reviews")).rows[0]?.["pass_vote"]).toBe(
+      "fail",
+    );
+  });
   it("stores a free alias without judge_id but with the silent reviewer key", async () => {
     const f = await setup();
     const result = await upsertReview(f.db, f.actor, input(), NOW);

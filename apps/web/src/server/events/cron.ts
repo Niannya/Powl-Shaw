@@ -4,6 +4,7 @@ import { cacheTag, type CacheTag } from "@powlshaw/contracts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import {
+  clearChapterDocuments,
   rebuildWorkChapterSearchDocument,
   rebuildWorkSearchDocument,
 } from "../search/documents.ts";
@@ -37,6 +38,7 @@ function numberValue(value: unknown): number {
 }
 
 interface ReindexWorkRow {
+  readonly structure_mode: string;
   readonly id: string;
   readonly slug: string;
 }
@@ -52,7 +54,7 @@ export async function reindexPendingWorksInTransaction(
   limit: number,
 ): Promise<{ reindexedWorks: number; cacheTags: string[] }> {
   const stale = await tx.execute({
-    sql: `SELECT w.id, w.slug
+    sql: `SELECT w.id, w.slug,w.structure_mode
             FROM works w
            WHERE w.needs_search_reindex = 1
            ORDER BY w.content_updated_at ASC
@@ -67,12 +69,15 @@ export async function reindexPendingWorksInTransaction(
     // Chapters follow their parent: the same stale bit rebuilds (or deletes) each
     // chapter document so a reveal/narrow/withdraw never leaves a chapter title or
     // body behind that the work row no longer allows.
-    const chapters = await tx.execute({
-      sql: "SELECT id FROM work_chapters WHERE work_id = ?",
-      args: [work.id],
-    });
-    for (const chapter of chapters.rows) {
-      await rebuildWorkChapterSearchDocument(tx, String(chapter["id"]), nowIso);
+    if (work.structure_mode !== "multi_chapter") await clearChapterDocuments(tx, work.id);
+    else {
+      const chapters = await tx.execute({
+        sql: "SELECT id FROM work_chapters WHERE work_id = ?",
+        args: [work.id],
+      });
+      for (const chapter of chapters.rows) {
+        await rebuildWorkChapterSearchDocument(tx, String(chapter["id"]), nowIso);
+      }
     }
     await tx.execute({
       sql: "UPDATE works SET needs_search_reindex = 0 WHERE id = ?",

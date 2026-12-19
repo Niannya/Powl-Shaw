@@ -153,9 +153,13 @@ interface World {
  * 6 public notes + 8 free threads (older) + 4 posts created through the real API.
  */
 async function bootstrapWorld(): Promise<World> {
-  const adminId = await seedUser(db.client, { username: "admin", role: "admin" });
-  const ownerId = await seedUser(db.client, { username: "owner" });
-  const memberId = await seedUser(db.client, { username: "member" });
+  const adminId = await seedUser(db.client, {
+    username: "admin",
+    profileNickname: "admin",
+    role: "admin",
+  });
+  const ownerId = await seedUser(db.client, { username: "owner", profileNickname: "owner" });
+  const memberId = await seedUser(db.client, { username: "member", profileNickname: "member" });
   const ownerAuthorSlug = `p6-owner-${randomUUID().slice(0, 6)}`;
   const ownerAuthorId = await seedAuthor(db.client, {
     slug: ownerAuthorSlug,

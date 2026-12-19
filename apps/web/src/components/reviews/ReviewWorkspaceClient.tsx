@@ -25,6 +25,8 @@ export interface ReviewWorkspaceClientProps {
   readonly initialWorkSlug?: string | undefined;
   /** Deep-linked target that sits past the continuous first batch. */
   readonly pinnedGroup?: ReviewWorkGroupDto | null;
+  /** Stable opaque per-account client scope for offline draft isolation (`P0-07`). */
+  readonly accountScope?: string | null;
   readonly siteCopy?: SiteCopyCatalog;
 }
 
@@ -46,6 +48,7 @@ export function ReviewWorkspaceClient({
   initialBundle,
   initialWorkSlug,
   pinnedGroup,
+  accountScope = null,
   siteCopy = SITE_COPY,
 }: Readonly<ReviewWorkspaceClientProps>) {
   const router = useRouter();
@@ -304,8 +307,8 @@ export function ReviewWorkspaceClient({
         </div>
       )}
 
-      {/* Member-Only In-Place Wide Stationery Composer (slides out above content) */}
-      {canMemberWrite && composerOpen && view.viewerState ? (
+      {/* Member-Only In-Place Wide Stationery Composer (slides out above content; staff may edit existing reviews when closed) */}
+      {(canMemberWrite || editingSeed !== null) && composerOpen && view.viewerState ? (
         <ReviewComposerPanel
           key={editingSeed?.reviewRef ?? `new:${selectedWorkSlug ?? "tea"}`}
           eventSlug={editingSeed?.eventSlug ?? view.event.slug}
@@ -321,6 +324,7 @@ export function ReviewWorkspaceClient({
             setPendingCitations((prev) => prev.filter((_, i) => i !== idx))
           }
           editingSeed={editingSeed}
+          accountScope={accountScope}
           onClose={() => {
             setComposerOpen(false);
             setEditingSeed(null);

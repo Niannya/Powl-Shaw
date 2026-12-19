@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { ReadingEssayEditorClient } from "@/components/reading/ReadingEssayEditorClient";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { getDatabase } from "@/server/db";
+import { opaqueAccountScope } from "@/server/auth/session";
 import { loadMyBookEssayWorkspace } from "@/server/reading/essays";
 import { loadReadingBookOverviewSafe, loadViewerAuthors } from "../../../_data";
 
@@ -45,6 +46,7 @@ export default async function NewReadingEssayPage(props: { params: Promise<{ slu
       existingEssay={workspace.myEssays[0] ?? null}
       existingEssays={workspace.myEssays}
       myHighlights={workspace.myHighlights}
+      accountScope={opaqueAccountScope(actor.id)}
     />
   );
 }

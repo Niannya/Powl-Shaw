@@ -1,4 +1,9 @@
-# 09 门廊扉页、季刊首页、空房间、全站检索与合订本工坊（V6.0）
+# 09 门廊扉页、季刊首页、空房间、全站检索、时光机与合订本工坊（V6.0+）
+
+> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
+> - **全站检索深度重构与目录联动**：`search.ts` 全分组补齐标题精准/前缀/包含分级权重、作品按 `w.id` SQL 去重、`/search` 每组上限升至 24、全角标点原值+NFKC 双匹配与 `_s_` 哨兵过滤；活跃用户主页零公开作品亦可搜（绝不查 `username`）；`search-directory.ts` 正式消费 `?q=` 并校验 `multi_chapter`（并行化后耗时 `-43.0%`）；文学时钟重挖至 381 篇 / 905 条全时段语料。
+> - **时光机 `/past` 只读复古档案**：新增 `(legacy-past)` 路由组呈现 2017–2021 复古 WordPress 档案与编年跃迁视图；采用无参 `getPastHomeIndexCached()` 防止高基数 `?s=`/`?page=` 缓存放大，并补齐图集 `decoding="async"` 与首页主标题 `text-balance`。
+> - **离线书架、页脚直连下载与空房间修复**：新增 `/offline` 双轨离线书架与零内联脚本 `/offline-shell.html`+`/offline-shell.js` 断网兜底；页脚 `Colophon` 下载图标改由 `<AppDownloadIconTrigger>` 唤起支持国内直连 APK/IPA 下载的 `AppUpdateDialog`；修复空房间 `#room=` 分享链接预览响应解包问题。
 
 > 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
 

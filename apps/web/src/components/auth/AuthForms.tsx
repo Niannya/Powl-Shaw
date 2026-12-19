@@ -12,6 +12,7 @@ import {
   Icon,
   StatusNotice,
 } from "@/components/primitives";
+import { clearClientAccountScope, syncClientAccountScope } from "@/lib/ui/auth-cookie";
 import { formatRetryAfterMessage, parseRetryAfterSeconds } from "@/lib/ui/rate-limit-notice";
 
 const USERNAME_RE = /^[a-z0-9_-]{2,32}$/;
@@ -197,11 +198,14 @@ export function LoginForm({ nextPath }: Readonly<LoginFormProps>) {
       });
       const payload = (await response.json().catch(() => null)) as {
         ok?: boolean;
+        accountScope?: string;
         error?: string;
         retryAfterSeconds?: number;
       } | null;
 
       if (response.ok && payload?.ok) {
+        clearClientAccountScope();
+        syncClientAccountScope(payload.accountScope);
         setFormSuccess(p2Copy.auth.loginSuccessNotice);
         window.dispatchEvent(new Event("ps-auth-change"));
         router.push(resolveTargetNext());
@@ -368,11 +372,14 @@ export function RegisterForm() {
       });
       const payload = (await response.json().catch(() => null)) as {
         ok?: boolean;
+        accountScope?: string;
         error?: string;
         retryAfterSeconds?: number;
       } | null;
 
       if (response.ok && payload?.ok) {
+        clearClientAccountScope();
+        syncClientAccountScope(payload.accountScope);
         setFormSuccess(p2Copy.auth.registerSuccessNotice);
         window.dispatchEvent(new Event("ps-auth-change"));
         router.push("/desk");

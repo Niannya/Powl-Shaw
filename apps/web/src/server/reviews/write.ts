@@ -120,6 +120,7 @@ interface EventRef {
   readonly slug: string;
   readonly status: string;
   readonly intake_open: number | null;
+  readonly enable_pass_ticket: number;
   readonly review_open: number | null;
   readonly taken_down_at: string | null;
 }
@@ -129,7 +130,7 @@ async function loadEvent(
   slug: string,
 ): Promise<EventRef | null> {
   const result = await tx.execute({
-    sql: `SELECT id, slug, status, intake_open, review_open, taken_down_at
+    sql: `SELECT id, slug, status, intake_open, review_open,enable_pass_ticket, taken_down_at
             FROM events WHERE slug = ? LIMIT 1`,
     args: [slug],
   });
@@ -140,6 +141,7 @@ async function loadEvent(
     slug: s(row["slug"]),
     status: s(row["status"]),
     intake_open: row["intake_open"] === null ? null : Number(row["intake_open"]),
+    enable_pass_ticket: Number(row["enable_pass_ticket"]),
     review_open: row["review_open"] === null ? null : Number(row["review_open"]),
     taken_down_at: typeof row["taken_down_at"] === "string" ? row["taken_down_at"] : null,
   };
@@ -324,6 +326,9 @@ export async function upsertReview(
     if (input.workSlug !== null && input.workSlug !== undefined && submission === null) {
       return reviewWriteFailure("not_found", 404, { reason: "work" });
     }
+    if (!isEditingExisting && input.passVote != null && event.enable_pass_ticket !== 1) {
+      return reviewWriteFailure("invalid_input", 400, { reason: "pass_ticket_disabled" });
+    }
     if (!input.reviewRef && submission !== null && submission.isSelf && input.passVote !== null) {
       return reviewWriteFailure("self_vote", 403);
     }
@@ -356,6 +361,13 @@ export async function upsertReview(
         return reviewWriteFailure("version_conflict", 409, {
           currentVersion: existing.version,
         });
+      }
+      if (
+        input.passVote != null &&
+        event.enable_pass_ticket !== 1 &&
+        existing.pass_vote !== input.passVote
+      ) {
+        return reviewWriteFailure("invalid_input", 400, { reason: "pass_ticket_disabled" });
       }
     } else {
       const duplicate = await tx.execute({

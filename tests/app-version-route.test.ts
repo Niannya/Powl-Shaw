@@ -10,6 +10,7 @@ vi.mock("next/server", async (importOriginal) => {
 
 describe("GET /api/app/version", () => {
   afterEach(() => {
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
     vi.resetModules();
   });
@@ -117,6 +118,77 @@ describe("GET /api/app/version", () => {
     expect(json["notesSummary"]).toEqual(["根治巨型 Logo：移除启动图主题背景", "实时同步更新日志"]);
   });
 
+  it("shares concurrent automatic checks but manual refresh retrieves the latest version", async () => {
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json([{ tag_name: "app-v0.2.5", name: "App", body: "", assets: [] }]),
+      );
+    const { GET } = await import("../apps/web/src/app/api/app/version/route");
+    await Promise.all(Array.from({ length: 20 }, () => GET()));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await GET(new Request("https://example.test/api/app/version?fresh=1"));
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not renew an expired success on upstream failure or cache the failure", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json([{ tag_name: "app-v0.2.6" }]))
+      .mockRejectedValue(new Error("offline"));
+    const { GET } = await import("../apps/web/src/app/api/app/version/route");
+    expect(await (await GET()).json()).toMatchObject({ source: "github" });
+    now.mockReturnValue(32000);
+    const failed = await GET();
+    expect(await failed.json()).toMatchObject({ source: "fallback" });
+    expect(failed.headers.get("cache-control")).toContain("no-store");
+    fetchMock.mockResolvedValueOnce(Response.json([{ tag_name: "app-v0.2.7" }]));
+    expect(await (await GET()).json()).toMatchObject({ source: "github", latestVersion: "0.2.7" });
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it.each(["fallback", "github"] as const)(
+    "promotes an automatic check to manual feedback on %s",
+    async (source) => {
+      const { createAppUpdateCheck } = await import("../apps/web/src/lib/ui/app-update-check");
+      const setItem = vi.fn();
+      vi.stubGlobal("window", {
+        Capacitor: {
+          isNativePlatform: () => true,
+          Plugins: { App: { getInfo: async () => ({ version: "0.2.5" }) } },
+        },
+        localStorage: { getItem: () => null, setItem },
+      });
+      let finish!: (response: Response) => void;
+      let begin!: () => void;
+      const response = new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+      const started = new Promise<void>((resolve) => {
+        begin = resolve;
+      });
+      const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+        begin();
+        return response;
+      });
+      const notify = vi.fn();
+      const open = vi.fn();
+      const check = createAppUpdateCheck(notify, open, new AbortController().signal);
+      const auto = check(false);
+      await started;
+      const manual = check(true);
+      expect(notify).toHaveBeenCalledWith("updateCheckingStatus");
+      finish(Response.json({ source, latestVersion: "0.2.5" }));
+      await Promise.all([auto, manual]);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(notify).toHaveBeenLastCalledWith(
+        source === "fallback" ? "updateErrorStatus" : "updateLatestStatus",
+      );
+      expect(setItem).toHaveBeenCalledTimes(source === "fallback" ? 0 : 1);
+    },
+  );
+
   it("returns clean fallback payload pointing to /releases/latest when both API and Atom fail", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
     const { GET } = await import("../apps/web/src/app/api/app/version/route");
@@ -124,7 +196,8 @@ describe("GET /api/app/version", () => {
     expect(response.status).toBe(200);
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
-    expect(json["latestVersion"]).toBe("0.2.4");
+    expect(json["latestVersion"]).toBe("0.2.5");
+    expect(json["notesSummary"]).toEqual(expect.arrayContaining([expect.stringContaining("离线")]));
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });
 });

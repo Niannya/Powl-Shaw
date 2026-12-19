@@ -6,6 +6,7 @@ import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { EmptyState, Icon, PaperButton, StatusNotice } from "@/components/primitives";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
+import { syncClientAccountScope, useAccountScope } from "@/lib/ui/auth-cookie";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   clearOfflineReadingEntries,
@@ -45,10 +46,19 @@ function formatCachedDate(timestamp: number): string {
  * Local Offline Reading Shelf & Self-Contained Prose Reader (`/offline`).
  * Reads strictly from device IndexedDB / Capacitor Filesystem (zero server queries, works completely offline).
  */
-export function OfflineShelfClient() {
+export function OfflineShelfClient({
+  accountScope = null,
+}: Readonly<{ accountScope?: string | null }> = {}) {
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const clientScope = useAccountScope();
+  const effectiveScope = accountScope ?? clientScope;
+  useEffect(() => {
+    if (accountScope) syncClientAccountScope(accountScope);
+  }, [accountScope]);
   const [entries, setEntries] = useState<readonly OfflineReadingMeta[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const autoCache = useSyncExternalStore(
     subscribeOfflineSettings,
     isOfflineAutoCacheEnabled,
@@ -59,43 +69,58 @@ export function OfflineShelfClient() {
   const { fontStepIndex, activeFontSizePx } = useReaderPrefs(null);
 
   useEffect(() => {
-    let cancelled = false;
+    let generation = 0;
     const loadEntries = () => {
-      void listOfflineReadingEntries().then((items) => {
-        if (!cancelled) {
-          setEntries(items);
+      const request = ++generation;
+      void listOfflineReadingEntries(effectiveScope).then((items) => {
+        if (request === generation) {
+          setLoadFailed(items === null);
+          if (items) setEntries(items);
           setLoaded(true);
         }
       });
     };
     loadEntries();
     window.addEventListener(OFFLINE_CHANGE_EVENT, loadEntries);
+    window.addEventListener("ps-auth-change", loadEntries);
     return () => {
-      cancelled = true;
+      generation++;
       window.removeEventListener(OFFLINE_CHANGE_EVENT, loadEntries);
+      window.removeEventListener("ps-auth-change", loadEntries);
     };
-  }, []);
+  }, [effectiveScope, reload]);
 
   const handleOpenEntry = async (key: string) => {
-    const full = await readOfflineReadingEntry(key);
+    const full = await readOfflineReadingEntry(key, effectiveScope);
     if (full) {
       setActiveEntry(full);
       window.scrollTo({ top: 0, behavior: "auto" });
+    } else {
+      setNotice(mobileAppCopy.offlineFailureNotice);
     }
   };
 
   const handleTogglePin = async (meta: OfflineReadingMeta) => {
-    const full = await readOfflineReadingEntry(meta.key);
-    if (!full) return;
-    await upsertOfflineReadingEntry(full, { mode: full.pinned ? "unpin" : "pin" });
-    setNotice(full.pinned ? mobileAppCopy.offlineUnsavedNotice : mobileAppCopy.offlineSavedNotice);
+    const full = await readOfflineReadingEntry(meta.key, effectiveScope);
+    const result =
+      full && (await upsertOfflineReadingEntry(full, { mode: meta.pinned ? "unpin" : "pin" }));
+    setNotice(
+      !result
+        ? mobileAppCopy.offlineFailureNotice
+        : result.pinned
+          ? mobileAppCopy.offlineSavedNotice
+          : mobileAppCopy.offlineUnsavedNotice,
+    );
   };
 
   const handleRemove = async (key: string) => {
-    await removeOfflineReadingEntry(key);
-    if (activeEntry?.key === key) {
-      setActiveEntry(null);
-    }
+    const removed = await removeOfflineReadingEntry(key);
+    setNotice(removed ? null : mobileAppCopy.offlineFailureNotice);
+  };
+
+  const handleClear = async (scope: "recent" | "all") => {
+    const cleared = await clearOfflineReadingEntries(scope);
+    setNotice(cleared ? null : mobileAppCopy.offlineFailureNotice);
   };
 
   const pinnedEntries = entries.filter((item) => item.pinned);
@@ -212,16 +237,12 @@ export function OfflineShelfClient() {
               <PaperButton
                 type="button"
                 variant="secondary"
-                onClick={() => void clearOfflineReadingEntries("recent")}
+                onClick={() => void handleClear("recent")}
               >
                 {mobileAppCopy.offlineClearRecentAction}
               </PaperButton>
             ) : null}
-            <PaperButton
-              type="button"
-              variant="secondary"
-              onClick={() => void clearOfflineReadingEntries("all")}
-            >
+            <PaperButton type="button" variant="secondary" onClick={() => void handleClear("all")}>
               {mobileAppCopy.offlineClearAllAction}
             </PaperButton>
           </div>
@@ -230,11 +251,24 @@ export function OfflineShelfClient() {
 
       {notice ? (
         <div role="status" aria-live="polite">
-          <StatusNotice variant="success">{notice}</StatusNotice>
+          <StatusNotice
+            variant={notice === mobileAppCopy.offlineFailureNotice ? "error" : "success"}
+          >
+            {notice}
+          </StatusNotice>
         </div>
       ) : null}
 
-      {loaded && entries.length === 0 ? (
+      {loadFailed ? (
+        <div className="flex flex-wrap items-center gap-3">
+          <div role="alert">
+            <StatusNotice variant="error">{mobileAppCopy.offlineShelfReadError}</StatusNotice>
+          </div>
+          <PaperButton type="button" variant="secondary" onClick={() => setReload((n) => n + 1)}>
+            {mobileAppCopy.offlineRetryAction}
+          </PaperButton>
+        </div>
+      ) : loaded && entries.length === 0 ? (
         <EmptyState
           eyebrow={mobileAppCopy.offlineShelfEyebrow}
           message={mobileAppCopy.offlineEmptyTitle}

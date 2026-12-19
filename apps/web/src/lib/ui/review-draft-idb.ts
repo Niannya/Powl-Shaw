@@ -32,8 +32,10 @@ export function buildReviewDraftKey(
   eventSlug: string,
   trackSlug: string,
   workSlug: string | null,
+  accountScope: string | null = null,
 ): string {
-  return `${eventSlug}::${trackSlug}::${workSlug ?? "__tea_room__"}`;
+  const scopePrefix = accountScope ? `acct:${accountScope}::` : "";
+  return `${scopePrefix}${eventSlug}::${trackSlug}::${workSlug ?? "__tea_room__"}`;
 }
 
 function openDraftDb(): Promise<IDBDatabase | null> {
@@ -116,6 +118,45 @@ export async function clearReviewDraft(key: string): Promise<void> {
         resolve();
       };
       tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+    } catch {
+      db.close();
+      resolve();
+    }
+  });
+}
+
+/** Clears review drafts belonging to the signed-out account (plus legacy ownerless drafts). */
+export async function clearReviewDraftsOnLogout(accountScope?: string | null): Promise<void> {
+  const db = await openDraftDb();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(STORE_NAME, "readwrite");
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAllKeys();
+      req.onsuccess = () => {
+        const keys = Array.isArray(req.result) ? req.result : [];
+        for (const rawKey of keys) {
+          if (typeof rawKey !== "string") continue;
+          const isLegacyOwnerless = !rawKey.startsWith("acct:");
+          const matchesScope = accountScope ? rawKey.startsWith(`acct:${accountScope}::`) : true;
+          if (isLegacyOwnerless || matchesScope) {
+            store.delete(rawKey);
+          }
+        }
+      };
+      tx.oncomplete = () => {
+        db.close();
+        resolve();
+      };
+      tx.onerror = () => {
+        db.close();
+        resolve();
+      };
+      tx.onabort = () => {
         db.close();
         resolve();
       };

@@ -356,6 +356,30 @@ describe("P2 works read — loadWorkReadingView", () => {
     return { workId, authorId, authorUserId };
   }
 
+  it("retrieves only visible metadata and the requested body", async () => {
+    const { workId } = await seedMultiChapter(handle.client);
+    await seedChapter(handle.client, {
+      workId,
+      slug: "never",
+      visibility: "draft",
+      contentHtml: "private",
+    });
+    const spy = vi.spyOn(handle.client, "execute");
+    await loadView(handle.client, "read-multi", null, "ch-one");
+    const queries = spy.mock.calls.flatMap(([stmt]: [unknown, ...unknown[]]) =>
+      stmt &&
+      typeof stmt === "object" &&
+      "sql" in stmt &&
+      /FROM work_chapters/i.test(String(stmt.sql))
+        ? [String(stmt.sql)]
+        : [],
+    );
+    spy.mockRestore();
+    expect(queries).toHaveLength(2);
+    expect(queries[0]).not.toMatch(/SELECT \*|content_html|content_doc_json|sidenotes_json/i);
+    expect(queries[0]).toMatch(/WHERE[^]*visibility/i);
+    expect(queries[1]).toMatch(/content_html[^]*WHERE[^]*\bid = \?[^]*visibility/i);
+  });
   it("gives guests only the published TOC and the first published chapter", async () => {
     const client = handle.client;
     await seedMultiChapter(client);

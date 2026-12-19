@@ -18,6 +18,14 @@ export function hashSessionToken(token: string): string {
   return createHash("sha256").update(token).digest("hex");
 }
 
+/**
+ * Stable, irreversible, opaque per-account client storage scope (`P0-07`, `P1-06`, `P1-08`).
+ * Never reveals `userId`, `username`, or `reviewer_user_id`.
+ */
+export function opaqueAccountScope(userId: string): string {
+  return createHash("sha256").update(`ps-account-scope-v1:${userId}`).digest("hex").slice(0, 16);
+}
+
 export function readCookie(header: string | null, name: string): string | null {
   if (!header) return null;
   for (const part of header.split(";")) {

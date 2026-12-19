@@ -39,7 +39,6 @@ import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { SessionActor } from "../auth/session.ts";
 import { getDatabase } from "../db/index.ts";
-import { readingGateSql } from "../reading/permissions.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
 import { loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
@@ -166,23 +165,28 @@ interface BookChapterQuoteRef {
   readonly chapterIndex: number;
 }
 
-function parseBookChapterQuoteRef(raw: string | null): BookChapterQuoteRef | null {
-  if (typeof raw !== "string" || raw.length === 0) return null;
+type ParsedBookChapterQuoteRef =
+  | { readonly kind: "none" }
+  | { readonly kind: "invalid" }
+  | { readonly kind: "valid"; readonly ref: BookChapterQuoteRef };
+
+function parseBookChapterQuoteRef(raw: string | null): ParsedBookChapterQuoteRef {
+  if (typeof raw !== "string" || raw.length === 0) return { kind: "none" };
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
-    if (parsed["targetType"] !== "book_chapter") return null;
+    if (parsed["targetType"] !== "book_chapter") return { kind: "none" };
     const chapterIndex = Number(parsed["chapterIndex"]);
-    if (!Number.isInteger(chapterIndex) || chapterIndex < 1) return null;
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 1) return { kind: "invalid" };
     const bookId =
       typeof parsed["bookId"] === "string" && parsed["bookId"].length > 0 ? parsed["bookId"] : null;
     const bookSlug =
       typeof parsed["bookSlug"] === "string" && parsed["bookSlug"].length > 0
         ? parsed["bookSlug"]
         : null;
-    if (bookId === null && bookSlug === null) return null;
-    return { bookId, bookSlug, chapterIndex };
+    if (bookId === null && bookSlug === null) return { kind: "invalid" };
+    return { kind: "valid", ref: { bookId, bookSlug, chapterIndex } };
   } catch {
-    return null;
+    return /book_chapter/i.test(raw) ? { kind: "invalid" } : { kind: "none" };
   }
 }
 
@@ -200,8 +204,12 @@ async function loadBlockedBookQuotePostIds(
   const blocked = new Set<string>();
   const refs: Array<{ postId: string; ref: BookChapterQuoteRef }> = [];
   for (const row of rows) {
-    const ref = parseBookChapterQuoteRef(row.source_ref_json);
-    if (ref !== null) refs.push({ postId: row.id, ref });
+    const parsed = parseBookChapterQuoteRef(row.source_ref_json);
+    if (parsed.kind === "invalid") {
+      blocked.add(row.id);
+    } else if (parsed.kind === "valid") {
+      refs.push({ postId: row.id, ref: parsed.ref });
+    }
   }
   if (refs.length === 0) return blocked;
   if (viewer === null) {
@@ -209,19 +217,85 @@ async function loadBlockedBookQuotePostIds(
     return blocked;
   }
 
-  for (const item of refs) {
-    const byId = item.ref.bookId !== null;
+  const bookIds = [
+    ...new Set(
+      refs
+        .map((item) => item.ref.bookId)
+        .filter((id): id is string => id !== null && id.length > 0),
+    ),
+  ];
+  const bookSlugs = [
+    ...new Set(
+      refs
+        .filter((item) => item.ref.bookId === null && item.ref.bookSlug !== null)
+        .map((item) => item.ref.bookSlug!),
+    ),
+  ];
+
+  interface BookGateState {
+    readonly status: string;
+    readonly accessMode: string;
+    readonly enrolled: boolean;
+    readonly spoilerLockEnabled: number;
+    readonly lastChapterIndex: number;
+  }
+
+  const stateById = new Map<string, BookGateState>();
+  const stateBySlug = new Map<string, BookGateState>();
+  const clauses: string[] = [];
+  const args: (string | number)[] = [viewer.id];
+  if (bookIds.length > 0) {
+    clauses.push(`b.id IN (${placeholders(bookIds.length)})`);
+    args.push(...bookIds);
+  }
+  if (bookSlugs.length > 0) {
+    clauses.push(`b.slug IN (${placeholders(bookSlugs.length)})`);
+    args.push(...bookSlugs);
+  }
+  if (clauses.length > 0) {
     const res = await client.execute({
-      sql: `SELECT b.status,
-                   ${readingGateSql("?")} AS can_read
+      sql: `SELECT b.id AS id,
+                   b.slug AS slug,
+                   b.status AS status,
+                   b.access_mode AS access_mode,
+                   enr.id AS enr_id,
+                   enr.spoiler_lock_enabled AS spoiler_lock_enabled,
+                   enr.last_chapter_index AS last_chapter_index
               FROM reading_books b
               LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-             WHERE b.deleted_at IS NULL AND ${byId ? "b.id = ?" : "b.slug = ?"}
-             LIMIT 1`,
-      args: [item.ref.chapterIndex, viewer.id, byId ? item.ref.bookId : item.ref.bookSlug],
+             WHERE b.deleted_at IS NULL AND (${clauses.join(" OR ")})`,
+      args,
     });
-    const r = res.rows[0] as RowRecord | undefined;
-    if (!r || readString(r, "status") === "taken_down" || readNumber(r, "can_read") !== 1) {
+    for (const row of res.rows) {
+      const record = row as RowRecord;
+      const state: BookGateState = {
+        status: readString(record, "status"),
+        accessMode: readString(record, "access_mode"),
+        enrolled: record["enr_id"] !== null && record["enr_id"] !== undefined,
+        spoilerLockEnabled: readNumber(record, "spoiler_lock_enabled"),
+        lastChapterIndex: readNumber(record, "last_chapter_index"),
+      };
+      stateById.set(readString(record, "id"), state);
+      stateBySlug.set(readString(record, "slug"), state);
+    }
+  }
+
+  for (const item of refs) {
+    const state =
+      item.ref.bookId !== null
+        ? stateById.get(item.ref.bookId)
+        : item.ref.bookSlug !== null
+          ? stateBySlug.get(item.ref.bookSlug)
+          : undefined;
+    const canRead =
+      state !== undefined &&
+      state.status !== "taken_down" &&
+      ((!state.enrolled &&
+        state.status === "concluded" &&
+        state.accessMode === "concluded_members_readonly") ||
+        (state.enrolled &&
+          (state.spoilerLockEnabled === 0 || item.ref.chapterIndex <= state.lastChapterIndex)));
+    if (!canRead) {
       blocked.add(item.postId);
     }
   }
@@ -388,7 +462,10 @@ async function loadRepliesForPosts(
       ? `${numberedCte}
          SELECT cur.*,
                 parent.floor_number AS parent_floor_number,
-                COALESCE(pu.profile_nickname, parent.display_name) AS parent_display_name
+                CASE
+                  WHEN parent.author_id IS NOT NULL THEN parent.display_name
+                  ELSE COALESCE(pu.profile_nickname, parent.display_name)
+                END AS parent_display_name
            FROM numbered cur
            LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
            LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'
@@ -398,7 +475,10 @@ async function loadRepliesForPosts(
       : `${numberedCte}
          SELECT cur.*,
                 parent.floor_number AS parent_floor_number,
-                COALESCE(pu.profile_nickname, parent.display_name) AS parent_display_name
+                CASE
+                  WHEN parent.author_id IS NOT NULL THEN parent.display_name
+                  ELSE COALESCE(pu.profile_nickname, parent.display_name)
+                END AS parent_display_name
            FROM numbered cur
            LEFT JOIN numbered parent ON parent.id = cur.parent_reply_id AND parent.post_id = cur.post_id
            LEFT JOIN users pu ON parent.author_id IS NULL AND pu.id = parent.user_id AND pu.is_active = 1 AND pu.status = 'active'

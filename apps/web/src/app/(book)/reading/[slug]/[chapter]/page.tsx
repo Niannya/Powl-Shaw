@@ -9,6 +9,7 @@ import { ReadingRoomClient } from "@/components/reading/ReadingRoomClient";
 import { requireDeskActor } from "@/app/(editorial)/desk/_data";
 import { loadMyEnrolledAuthorSlug, loadViewerAuthors } from "@/app/(editorial)/reading/_data";
 import { getDatabase } from "@/server/db";
+import { opaqueAccountScope } from "@/server/auth/session";
 import { loadReadingWorkbench } from "@/server/reading/workbench";
 
 export const instant = false;
@@ -91,6 +92,7 @@ export default async function ReadingChapterRoomPage(props: {
       initialWorkbench={result.workbench}
       ownAuthors={ownAuthors.map((a) => ({ slug: a.slug, displayName: a.displayName }))}
       defaultAuthorSlug={myEnrolledAuthorSlug}
+      accountScope={opaqueAccountScope(actor.id)}
     />
   );
 }

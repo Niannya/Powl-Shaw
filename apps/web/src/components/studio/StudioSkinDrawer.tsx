@@ -536,6 +536,7 @@ export function StudioSkinDrawer({
                         </span>
                         <button
                           type="button"
+                          aria-label={`删除原注 ${idx + 1}`}
                           onClick={() =>
                             onSidenotesChange(sidenotes.filter((item) => item.id !== note.id))
                           }

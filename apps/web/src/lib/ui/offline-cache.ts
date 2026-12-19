@@ -1,6 +1,12 @@
 "use client";
 
-import { deleteNativeDataFile, readNativeDataUtf8, writeNativeDataUtf8 } from "./native-bridge";
+import { getClientAccountScope } from "./auth-cookie";
+import {
+  isCapacitorNative,
+  deleteNativeDataFile,
+  readNativeDataUtf8,
+  writeNativeDataUtf8,
+} from "./native-bridge";
 
 export const OFFLINE_DB_NAME = "powlshaw-offline-reading-v1";
 export const OFFLINE_STORE_NAME = "entries";
@@ -10,10 +16,24 @@ export const OFFLINE_CHANGE_EVENT = "ps-offline-cache-change";
 
 const NATIVE_LIBRARY_DIR = "offline-library";
 const NATIVE_INDEX_PATH = `${NATIVE_LIBRARY_DIR}/index.json`;
+const NATIVE_SESSION_PATH = `${NATIVE_LIBRARY_DIR}/session.json`;
+
+/** Syncs the active opaque account scope into native Data storage so `offline.html` can gate member items. */
+export async function syncNativeOfflineSessionScope(scope: string | null): Promise<void> {
+  if (!isCapacitorNative()) return;
+  if (scope) {
+    await writeNativeDataUtf8(NATIVE_SESSION_PATH, JSON.stringify({ activeScope: scope }));
+  } else {
+    await deleteNativeDataFile(NATIVE_SESSION_PATH);
+  }
+}
 
 export interface OfflineReadingMeta {
   readonly key: string;
   readonly kind: "work" | "reading";
+  /** `"member"` entries (co-reading & members-only works) are isolated per signed-in account (`P1-08`). */
+  readonly accessScope?: "public" | "member";
+  readonly ownerScope?: string | null;
   readonly title: string;
   readonly subtitle: string | null;
   readonly authorLabel: string;
@@ -31,6 +51,8 @@ export interface OfflineReadingEntry extends OfflineReadingMeta {
 export interface OfflineReadingSaveInput {
   readonly key: string;
   readonly kind: "work" | "reading";
+  readonly accessScope?: "public" | "member";
+  readonly ownerScope?: string | null;
   readonly title: string;
   readonly subtitle?: string | null;
   readonly authorLabel: string;
@@ -46,10 +68,28 @@ function safeNativeFilename(key: string): string {
   return `${NATIVE_LIBRARY_DIR}/items/${encoded.slice(0, 120)}.json`;
 }
 
+function isRestrictedEntry(entry: Pick<OfflineReadingMeta, "kind" | "accessScope">): boolean {
+  // Conservative default (`P1-A`): untagged pre-v0.2.5 cached entries stay hidden until re-authorized.
+  return entry.accessScope !== "public";
+}
+
+function isVisibleToViewer(
+  entry: Pick<OfflineReadingMeta, "kind" | "accessScope" | "ownerScope">,
+  viewerScope: string | null,
+): boolean {
+  if (!isRestrictedEntry(entry)) return true;
+  if (!viewerScope) return false;
+  // Entries explicitly tagged with an ownerScope require an exact match; legacy untagged reading entries
+  // written before v0.2.5 are hidden once signed out and never cross-exposed to another account.
+  return typeof entry.ownerScope === "string" && entry.ownerScope === viewerScope;
+}
+
 function toMeta(entry: OfflineReadingMeta): OfflineReadingMeta {
   return {
     key: entry.key,
     kind: entry.kind,
+    ...(entry.accessScope ? { accessScope: entry.accessScope } : {}),
+    ...(entry.ownerScope !== undefined ? { ownerScope: entry.ownerScope } : {}),
     title: entry.title,
     subtitle: entry.subtitle,
     authorLabel: entry.authorLabel,
@@ -107,16 +147,16 @@ function openOfflineDb(): Promise<IDBDatabase | null> {
   });
 }
 
-async function idbGetAll(db: IDBDatabase): Promise<OfflineReadingEntry[]> {
+async function idbGetAll(db: IDBDatabase): Promise<OfflineReadingEntry[] | null> {
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(OFFLINE_STORE_NAME, "readonly");
       const req = tx.objectStore(OFFLINE_STORE_NAME).getAll();
       req.onsuccess = () =>
-        resolve(Array.isArray(req.result) ? (req.result as OfflineReadingEntry[]) : []);
-      req.onerror = () => resolve([]);
+        resolve(Array.isArray(req.result) ? (req.result as OfflineReadingEntry[]) : null);
+      req.onerror = () => resolve(null);
     } catch {
-      resolve([]);
+      resolve(null);
     }
   });
 }
@@ -140,15 +180,15 @@ async function idbPut(db: IDBDatabase, entry: OfflineReadingEntry): Promise<bool
       const tx = db.transaction(OFFLINE_STORE_NAME, "readwrite");
       tx.objectStore(OFFLINE_STORE_NAME).put(entry);
       tx.oncomplete = () => resolve(true);
-      tx.onerror = () => resolve(false);
+      tx.onerror = tx.onabort = () => resolve(false);
     } catch {
       resolve(false);
     }
   });
 }
 
-async function idbDeleteKeys(db: IDBDatabase, keys: readonly string[]): Promise<void> {
-  if (keys.length === 0) return;
+async function idbDeleteKeys(db: IDBDatabase, keys: readonly string[]): Promise<boolean> {
+  if (keys.length === 0) return true;
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(OFFLINE_STORE_NAME, "readwrite");
@@ -156,36 +196,111 @@ async function idbDeleteKeys(db: IDBDatabase, keys: readonly string[]): Promise<
       for (const key of keys) {
         store.delete(key);
       }
-      tx.oncomplete = () => resolve();
-      tx.onerror = () => resolve();
+      tx.oncomplete = () => resolve(true);
+      tx.onerror = tx.onabort = () => resolve(false);
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
 
-async function syncNativeMirror(
-  allEntries: readonly OfflineReadingMeta[],
-  writtenEntry?: OfflineReadingEntry,
-  removedKeys: readonly string[] = [],
-): Promise<void> {
-  if (writtenEntry) {
-    await writeNativeDataUtf8(safeNativeFilename(writtenEntry.key), JSON.stringify(writtenEntry));
+// An automatic refresh, manual pin, or sign-out can arrive while a write is in flight.
+// Keep the entire read/modify/write sequence in order, including native index updates.
+let writes = Promise.resolve();
+function enqueueWrite<T>(task: () => Promise<T>): Promise<T> {
+  const result = writes.then(task);
+  writes = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+async function readNativeIndex(): Promise<OfflineReadingMeta[] | null> {
+  const raw = await readNativeDataUtf8(NATIVE_INDEX_PATH);
+  if (raw === null) return [];
+  if (raw === undefined) return null;
+  try {
+    const parsed = JSON.parse(raw) as { items?: OfflineReadingMeta[] };
+    return Array.isArray(parsed.items) &&
+      parsed.items.every(
+        (item) =>
+          typeof item?.key === "string" &&
+          item.key.length > 0 &&
+          typeof item.pinned === "boolean" &&
+          (item.kind === "reading" || item.kind === "work") &&
+          typeof item.title === "string" &&
+          typeof item.href === "string" &&
+          Number.isFinite(item.updatedAt),
+      )
+      ? parsed.items
+      : null;
+  } catch {
+    return null;
   }
-  for (const key of removedKeys) {
-    await deleteNativeDataFile(safeNativeFilename(key));
-  }
+}
+
+function withinLimit(items: readonly OfflineReadingMeta[]): OfflineReadingMeta[] {
+  let recent = 0;
+  return sortOfflineEntries(items).filter(
+    (item) => item.pinned || ++recent <= OFFLINE_MAX_RECENT_ITEMS,
+  );
+}
+
+function writeNativeIndex(entries: readonly OfflineReadingMeta[]): Promise<boolean> {
   const indexPayload = {
     version: 1,
     updatedAt: Date.now(),
-    items: allEntries
-      .map((entry) => ({
-        ...toMeta(entry),
-        filePath: safeNativeFilename(entry.key),
-      }))
-      .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
+    items: entries.map((entry) => ({
+      ...toMeta(entry),
+      filePath: safeNativeFilename(entry.key),
+    })),
   };
-  await writeNativeDataUtf8(NATIVE_INDEX_PATH, JSON.stringify(indexPayload));
+  return writeNativeDataUtf8(NATIVE_INDEX_PATH, JSON.stringify(indexPayload));
+}
+
+async function syncNativeMirror(
+  before: readonly OfflineReadingMeta[],
+  after: readonly OfflineReadingMeta[],
+  writtenEntry: OfflineReadingEntry,
+): Promise<boolean> {
+  const path = safeNativeFilename(writtenEntry.key);
+  if (before.some((item) => item.key !== writtenEntry.key && safeNativeFilename(item.key) === path))
+    return false;
+  const previous = await readNativeDataUtf8(path);
+  if (previous === undefined || !(await writeNativeDataUtf8(path, JSON.stringify(writtenEntry))))
+    return false;
+  // Commit the addition before evicting anything. Keep evictions indexed
+  // until their files are gone, even if a second index write fails.
+  const retained = new Set(after.map((item) => item.key));
+  const evicted = before.filter((item) => !retained.has(item.key));
+  if (!(await writeNativeIndex([...after, ...evicted]))) {
+    if (previous !== null) await writeNativeDataUtf8(path, previous);
+    else await deleteNativeDataFile(path);
+    return false;
+  }
+  if (evicted.length)
+    await removeNativeEntries([...after, ...evicted], (item) => !retained.has(item.key));
+  return true;
+}
+
+async function removeNativeEntries(
+  items: readonly OfflineReadingMeta[],
+  shouldRemove: (item: OfflineReadingMeta) => boolean,
+) {
+  const remaining: OfflineReadingMeta[] = [];
+  let complete = true;
+  for (const item of items) {
+    if (!shouldRemove(item)) remaining.push(item);
+    else if (!(await deleteNativeDataFile(safeNativeFilename(item.key)))) {
+      remaining.push(item);
+      complete = false;
+    }
+  }
+  // A failed commit leaves the old index visible. Retrying a missing file
+  // is idempotent on both native platforms.
+  if (remaining.length !== items.length && !(await writeNativeIndex(remaining))) return false;
+  return complete;
 }
 
 export function sortOfflineEntries<T extends OfflineReadingMeta>(items: readonly T[]): T[] {
@@ -195,178 +310,169 @@ export function sortOfflineEntries<T extends OfflineReadingMeta>(items: readonly
   });
 }
 
-export async function listOfflineReadingEntries(): Promise<OfflineReadingMeta[]> {
+export async function listOfflineReadingEntries(
+  explicitViewerScope?: string | null,
+): Promise<OfflineReadingMeta[] | null> {
+  const viewerScope =
+    explicitViewerScope !== undefined ? explicitViewerScope : getClientAccountScope();
+  const nativeRows = isCapacitorNative() ? await readNativeIndex() : [];
+  if (!nativeRows) return null;
+  const byKey = new Map(nativeRows.map((item) => [item.key, toMeta(item)]));
   const db = await openOfflineDb();
   if (db) {
     try {
       const rows = await idbGetAll(db);
-      return sortOfflineEntries(rows.map(toMeta));
+      if (!rows) return null;
+      for (const row of rows) byKey.set(row.key, toMeta(row));
     } finally {
       db.close();
     }
   }
-
-  // Fallback to native Capacitor Filesystem index if IndexedDB is unavailable.
-  const raw = await readNativeDataUtf8(NATIVE_INDEX_PATH);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw) as { items?: OfflineReadingMeta[] };
-    return Array.isArray(parsed.items) ? sortOfflineEntries(parsed.items) : [];
-  } catch {
-    return [];
-  }
+  return sortOfflineEntries(
+    [...byKey.values()].filter((item) => isVisibleToViewer(item, viewerScope)),
+  );
 }
 
-export async function readOfflineReadingEntry(key: string): Promise<OfflineReadingEntry | null> {
+export async function readOfflineReadingEntry(
+  key: string,
+  explicitViewerScope?: string | null,
+): Promise<OfflineReadingEntry | null> {
+  const viewerScope =
+    explicitViewerScope !== undefined ? explicitViewerScope : getClientAccountScope();
   const db = await openOfflineDb();
   if (db) {
     try {
       const hit = await idbGet(db, key);
-      if (hit) return hit;
+      if (hit) return isVisibleToViewer(hit, viewerScope) ? hit : null;
     } finally {
       db.close();
     }
   }
 
+  if (!isCapacitorNative() || !(await readNativeIndex())?.some((item) => item.key === key))
+    return null;
   const raw = await readNativeDataUtf8(safeNativeFilename(key));
   if (!raw) return null;
   try {
-    return JSON.parse(raw) as OfflineReadingEntry;
+    const entry = JSON.parse(raw) as OfflineReadingEntry;
+    return entry.key === key && isVisibleToViewer(entry, viewerScope) ? entry : null;
   } catch {
     return null;
   }
 }
 
-export async function upsertOfflineReadingEntry(
+export function upsertOfflineReadingEntry(
   input: OfflineReadingSaveInput,
   options: { readonly mode: "auto" | "pin" | "unpin" },
 ): Promise<OfflineReadingEntry | null> {
-  if (!input.contentHtml || input.contentHtml.trim().length === 0) {
-    return null;
-  }
-  if (options.mode === "auto" && !isOfflineAutoCacheEnabled()) {
-    // Still refresh an already pinned entry so the reader keeps the latest text.
-    const existing = await readOfflineReadingEntry(input.key);
-    if (!existing?.pinned) return null;
-  }
-
-  const db = await openOfflineDb();
-  const now = Date.now();
-  let existing: OfflineReadingEntry | null = null;
-  let allBefore: OfflineReadingEntry[] = [];
-
-  if (db) {
-    existing = await idbGet(db, input.key);
-  } else {
-    existing = await readOfflineReadingEntry(input.key);
-  }
-
-  const nextPinned =
-    options.mode === "pin" ? true : options.mode === "unpin" ? false : Boolean(existing?.pinned);
-
-  const entry: OfflineReadingEntry = {
-    key: input.key,
-    kind: input.kind,
-    title: input.title,
-    subtitle: input.subtitle ?? null,
-    authorLabel: input.authorLabel,
-    href: input.href,
-    wordCount: input.wordCount,
-    pinned: nextPinned,
-    savedAt: existing?.savedAt ?? now,
-    updatedAt: now,
-    contentHtml: input.contentHtml,
-  };
-
-  let evictedKeys: string[] = [];
-  if (db) {
+  return enqueueWrite(async () => {
+    if (!input.contentHtml.trim()) return null;
+    const accessScope: "public" | "member" =
+      input.accessScope ?? (input.kind === "reading" ? "member" : "public");
+    const ownerScope =
+      accessScope === "member" ? (input.ownerScope ?? getClientAccountScope()) : null;
+    // Never write a member-restricted work or co-reading chapter without a verified account scope (`P1-08`).
+    if (accessScope === "member" && !ownerScope) return null;
+    const db = await openOfflineDb();
+    const native = isCapacitorNative();
+    if (!db && !native) return null;
     try {
-      const putOk = await idbPut(db, entry);
-      if (!putOk) return null;
-      allBefore = await idbGetAll(db);
-      const unpinned = allBefore
-        .filter((item) => !item.pinned)
-        .sort((a, b) => b.updatedAt - a.updatedAt);
-      if (unpinned.length > OFFLINE_MAX_RECENT_ITEMS) {
-        evictedKeys = unpinned.slice(OFFLINE_MAX_RECENT_ITEMS).map((item) => item.key);
-        await idbDeleteKeys(db, evictedKeys);
+      const nativeRows = native ? await readNativeIndex() : [];
+      if (!nativeRows) return null;
+      const previous = db ? await idbGet(db, input.key) : null;
+      const existing = previous ?? nativeRows.find((item) => item.key === input.key);
+      if (options.mode === "auto" && !isOfflineAutoCacheEnabled() && !existing?.pinned) return null;
+      const now = Date.now();
+      const entry: OfflineReadingEntry = {
+        ...input,
+        accessScope,
+        ownerScope,
+        subtitle: input.subtitle ?? null,
+        pinned: options.mode === "auto" ? Boolean(existing?.pinned) : options.mode === "pin",
+        savedAt: existing?.savedAt ?? now,
+        updatedAt: now,
+      };
+      if (db && !(await idbPut(db, entry))) return null;
+
+      if (native) {
+        if (accessScope === "member" && ownerScope) {
+          await writeNativeDataUtf8(
+            NATIVE_SESSION_PATH,
+            JSON.stringify({ activeScope: ownerScope }),
+          );
+        }
+        const next = withinLimit([
+          toMeta(entry),
+          ...nativeRows.filter((item) => item.key !== entry.key),
+        ]);
+        if (!(await syncNativeMirror(nativeRows, next, entry))) {
+          if (db) {
+            if (previous) await idbPut(db, previous);
+            else await idbDeleteKeys(db, [entry.key]);
+          }
+          return null;
+        }
       }
-      const remaining = allBefore.filter((item) => !evictedKeys.includes(item.key));
-      await syncNativeMirror(remaining, entry, evictedKeys);
+      if (db && !entry.pinned) {
+        const all = (await idbGetAll(db)) ?? [];
+        const retained = new Set(
+          withinLimit([entry, ...all.filter((i) => i.key !== entry.key)]).map((i) => i.key),
+        );
+        await idbDeleteKeys(
+          db,
+          all.filter((i) => !retained.has(i.key)).map((i) => i.key),
+        );
+      }
+      notifyOfflineChanged();
+      return entry;
     } finally {
-      db.close();
+      db?.close();
     }
-  } else {
-    const existingMeta = await listOfflineReadingEntries();
-    const merged: OfflineReadingMeta[] = [
-      ...existingMeta.filter((item) => item.key !== entry.key),
-      toMeta(entry),
-    ];
-    await syncNativeMirror(merged, entry, []);
-  }
-
-  notifyOfflineChanged();
-  return entry;
+  });
 }
 
-export async function removeOfflineReadingEntry(key: string): Promise<void> {
-  const db = await openOfflineDb();
-  let remaining: OfflineReadingMeta[] = [];
-  if (db) {
+function removeMatching(shouldRemove: (item: OfflineReadingMeta) => boolean): Promise<boolean> {
+  return enqueueWrite(async () => {
+    const db = await openOfflineDb();
+    const native = isCapacitorNative();
+    const idbMissingInNative = !db && native && typeof indexedDB !== "undefined";
     try {
-      await idbDeleteKeys(db, [key]);
-      remaining = await idbGetAll(db);
+      const items = native ? await readNativeIndex() : [];
+      if (!items || (!db && !native)) return false;
+      // A failed IDB transaction must not unlist the native copy.
+      if (db) {
+        const rows = await idbGetAll(db);
+        if (
+          !rows ||
+          !(await idbDeleteKeys(
+            db,
+            rows.filter(shouldRemove).map((item) => item.key),
+          ))
+        )
+          return false;
+      }
+      const nativeOk = native ? await removeNativeEntries(items, shouldRemove) : true;
+      // When IDB failed to open on native, native cleanup still completes (`Neon #2`), while
+      // returning false alerts callers that the IDB mirror could not be verified.
+      return nativeOk && !idbMissingInNative;
     } finally {
-      db.close();
+      db?.close();
+      notifyOfflineChanged();
     }
-  } else {
-    const existingMeta = await listOfflineReadingEntries();
-    remaining = existingMeta.filter((item) => item.key !== key);
-  }
-  await syncNativeMirror(remaining, undefined, [key]);
-  notifyOfflineChanged();
+  });
 }
 
-export async function clearOfflineReadingEntries(
-  scope: "recent" | "reading" | "all",
-): Promise<void> {
-  const db = await openOfflineDb();
-  let removedKeys: string[] = [];
-  let remaining: OfflineReadingEntry[] = [];
-  const shouldRemove = (item: OfflineReadingMeta): boolean => {
+export function removeOfflineReadingEntry(key: string): Promise<boolean> {
+  return removeMatching((item) => item.key === key);
+}
+
+export function clearOfflineReadingEntries(
+  scope: "recent" | "reading" | "restricted" | "all",
+): Promise<boolean> {
+  return removeMatching((item) => {
     if (scope === "all") return true;
+    if (scope === "restricted") return isRestrictedEntry(item);
     if (scope === "reading") return item.kind === "reading";
     return !item.pinned;
-  };
-  if (db) {
-    try {
-      const all = await idbGetAll(db);
-      const targets = all.filter(shouldRemove);
-      removedKeys = targets.map((item) => item.key);
-      await idbDeleteKeys(db, removedKeys);
-      remaining = all.filter((item) => !shouldRemove(item));
-    } finally {
-      db.close();
-    }
-  } else {
-    const raw = await readNativeDataUtf8(NATIVE_INDEX_PATH);
-    if (raw) {
-      try {
-        const parsed = JSON.parse(raw) as { items?: OfflineReadingMeta[] };
-        const items = Array.isArray(parsed.items) ? parsed.items : [];
-        removedKeys = items.filter(shouldRemove).map((item) => item.key);
-        const keptMeta = items.filter((item) => !shouldRemove(item));
-        const loaded: OfflineReadingEntry[] = [];
-        for (const meta of keptMeta) {
-          const entry = await readOfflineReadingEntry(meta.key);
-          if (entry) loaded.push(entry);
-        }
-        remaining = loaded;
-      } catch {
-        // Ignore malformed native index
-      }
-    }
-  }
-  await syncNativeMirror(remaining, undefined, removedKeys);
-  notifyOfflineChanged();
+  });
 }

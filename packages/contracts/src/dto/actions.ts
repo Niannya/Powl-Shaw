@@ -13,11 +13,7 @@ import {
   WORK_VISIBILITIES,
 } from "../constants.ts";
 import { copyOverridesSchema, prologueAudioAssetKeySchema } from "../site-settings.ts";
-import {
-  DISALLOWED_NAME_CHAR_RE,
-  hasVisibleText,
-  isValidDisplayName,
-} from "../text-validation.ts";
+import { DISALLOWED_NAME_CHAR_RE, hasVisibleText, isValidDisplayName } from "../text-validation.ts";
 import {
   eventCapabilitiesConfigSchema,
   workTypographyConfigSchema,
@@ -141,7 +137,10 @@ export const submitPenNameClaimInputSchema = z
       .trim()
       .min(1)
       .max(64)
-      .refine((v) => !DISALLOWED_NAME_CHAR_RE.test(v) && hasVisibleText(v), "Invalid target author slug")
+      .refine(
+        (v) => !DISALLOWED_NAME_CHAR_RE.test(v) && hasVisibleText(v),
+        "Invalid target author slug",
+      )
       .optional(),
     proofNote: z.string().trim().max(2000).optional().default(""),
   })
@@ -212,11 +211,22 @@ export const publishWorkInputSchema = z
       .regex(/^[a-z0-9-]+$/)
       .refine((value) => !ulidPattern.test(value), "Work slug cannot be a raw ULID")
       .optional(),
-    title: z.string().trim().min(1).max(200).refine(hasVisibleText, "Title must contain visible text"),
+    title: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      .refine(hasVisibleText, "Title must contain visible text"),
     subtitleHook: z.string().trim().max(240).default(""),
     /** V6 optional author-authored motif tag (`<= 16` chars, `04 §5`, `D69`). */
     motifTag: z.string().trim().max(WORK_MOTIF_TAG_MAX_LENGTH).default(""),
     structureMode: z.enum(["single", "multi_chapter"]).default("single"),
+    privateDraftDocJson: z.string().optional(),
+    sidenotesJson: z.string().optional(),
+    bgm: z
+      .object({ title: z.string(), artist: z.string(), lyricQuote: z.string() })
+      .nullable()
+      .optional(),
     chapters: z.array(publishWorkChapterInputSchema).max(200).optional(),
     contentDocJson: z.string().nullable(),
     contentHtml: z.string(),

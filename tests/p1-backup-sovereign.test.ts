@@ -104,6 +104,69 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     expect(dump.tables[2]?.rows[0]?.["intake_operator_user_id"]).toBe("operator");
   });
 
+  it("keeps drafts, private snapshots, claim evidence and hidden identities in disaster recovery only", () => {
+    const open = {
+      visibility: "published",
+      typography_config_json: '{"shareCustomCssSource":true}',
+    };
+    const dump: DatabaseDump = {
+      formatVersion: 1,
+      capturedAt: now,
+      tables: [
+        {
+          name: "work_chapters",
+          rows: [
+            { work_id: "d", visibility: "published", content_html: "secret parent" },
+            { work_id: "o", visibility: "published", content_html: "secret dormant" },
+            { work_id: "p", visibility: "draft", content_html: "secret chapter" },
+            { work_id: "p", visibility: "published", content_html: "chapter" },
+          ],
+        },
+        {
+          name: "works",
+          rows: [
+            { id: "d", visibility: "draft", content_html: "secret draft" },
+            { id: "p", visibility: "published", raw_custom_css: "secret css" },
+            { id: "b", ...open, raw_custom_css: "secret blind" },
+            { id: "o", structure_mode: "single", ...open, raw_custom_css: "shared" },
+          ],
+        },
+        {
+          name: "work_authors",
+          rows: [
+            { work_id: "d", is_revealed: 1, coauthor_postscript_md: "secret draft postscript" },
+            { work_id: "b", is_revealed: 0, author_id: "secret identity" },
+            { work_id: "o", is_revealed: 1 },
+          ],
+        },
+        {
+          name: "work_revisions",
+          rows: [
+            { work_id: "p", snapshot_html: "secret old draft", editor_user_id: "secret editor" },
+            { work_id: "d", snapshot_raw_custom_css: "secret snapshot" },
+          ],
+        },
+        { name: "review_postscripts", rows: [{ review_id: "r", user_id: "secret user" }] },
+        { name: "pen_name_claims", rows: [{ proof_note: "secret proof" }] },
+        {
+          name: "media_assets",
+          rows: [
+            { owner_type: "work", owner_id: "d", scope: "draft_only", file_name: "secret image" },
+          ],
+        },
+      ],
+    };
+    const original = structuredClone(dump);
+    const result = sanitizeSovereignDump(dump, "20261220");
+    expect(JSON.stringify(result)).not.toContain("secret");
+    expect(JSON.stringify(result)).toContain("shared");
+    expect(result.tables[0]?.rows).toEqual([
+      { work_id: "p", visibility: "published", content_html: "chapter" },
+    ]);
+    expect(result.tables[1]?.rows).toHaveLength(3);
+    expect(dump).toEqual(original);
+  });
+
   describe("against a migrated database", () => {
     let handle: DatabaseHandle;
     let root: string;

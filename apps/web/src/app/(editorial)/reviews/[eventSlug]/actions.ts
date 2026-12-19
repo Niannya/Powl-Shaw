@@ -1,5 +1,7 @@
 "use server";
 
+import { loadReviewEvent, ELIGIBLE_REVIEW_PREDICATE_SQL } from "@/server/reviews/queries";
+import { loadEditionEventIds } from "@/server/events/queries";
 import { cookies } from "next/headers";
 import {
   createReviewPostscriptInputSchema,
@@ -303,21 +305,13 @@ export async function exportReaderWorkbookAction(
 ): Promise<ActionResult<{ readonly fileName: string; readonly base64: string }>> {
   const siteCopy = await getResolvedSiteCopyCached();
   try {
-    const { actor, client } = await resolveOptionalSession();
-    const evRes = await client.execute({
-      sql: "SELECT id, slug, title FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
-      args: [eventSlug],
-    });
-    const ev = evRes.rows[0];
-    if (!ev) {
+    const { client } = await resolveOptionalSession();
+    const ev = await loadReviewEvent(client, eventSlug);
+    if (!ev || ev.taken_down_at != null) {
       return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
     }
-    const eventId = String(ev["id"]);
-    const eventTitle = String(ev["title"]);
-
-    const visibilityFilter = actor
-      ? "w.visibility IN ('published', 'members_only')"
-      : "w.visibility = 'published'";
+    const ids = await loadEditionEventIds(client, ev);
+    const eventTitle = ev.title;
     const rowsRes = await client.execute({
       sql: `SELECT r.id, COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
                    r.version, r.created_at,
@@ -329,57 +323,45 @@ export async function exportReaderWorkbookAction(
               JOIN event_tracks et ON et.id = r.track_id
               LEFT JOIN event_submissions es ON es.id = r.submission_id
               LEFT JOIN works w ON w.id = es.work_id
-             WHERE r.event_id = ?
-               AND r.deleted_at IS NULL
-               AND (? IS NULL OR et.slug = ?)
-               AND (r.submission_id IS NULL OR (
-                 es.advancement_status <> 'withdrawn'
-                 AND ${visibilityFilter}
-                 AND NOT EXISTS (
-                   SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-                 )
-               ))
-             ORDER BY et.sort_order ASC, r.created_at ASC, r.id ASC
-             LIMIT 2500`,
-      args: [eventId, trackSlug ?? null, trackSlug ?? null],
+             WHERE r.event_id IN (SELECT value FROM json_each(?))
+               AND r.deleted_at IS NULL AND (? IS NULL OR et.slug = ?)
+               AND ${ELIGIBLE_REVIEW_PREDICATE_SQL}
+             ORDER BY et.sort_order ASC, r.created_at ASC, r.id ASC`,
+      args: [JSON.stringify(ids), trackSlug ?? null, trackSlug ?? null],
     });
 
     const reviewIds = rowsRes.rows.map((r) => String(r["id"]));
     const citByReview = new Map<string, ReviewWorkbookCitation[]>();
     const psByReview = new Map<string, ReviewWorkbookPostscript[]>();
 
-    if (reviewIds.length > 0 && reviewIds.length <= 2500) {
-      const targetVisibilityFilter = actor
-        ? "tw.visibility IN ('published', 'members_only')"
-        : "tw.visibility = 'published'";
+    if (reviewIds.length > 0) {
       const [citRes, psRes] = await Promise.all([
         client.execute({
           sql: `SELECT c.from_review_id, c.quoted_excerpt,
-                       tr.judge_display_name AS target_judge,
+                       COALESCE(tu.profile_nickname,tr.judge_display_name) AS target_judge,
                        tw.title AS target_work_title
                   FROM review_citations c
                   JOIN reviews fr ON fr.id = c.from_review_id
-                  JOIN reviews tr ON tr.id = c.to_review_id
+                  JOIN reviews tr ON tr.id = c.to_review_id AND tr.event_id=fr.event_id
+                  JOIN event_tracks tet ON tet.id = tr.track_id AND tet.event_id = tr.event_id
+                  LEFT JOIN users tu ON tr.as_self=1 AND tu.id=tr.reviewer_user_id AND tu.status='active' AND tu.is_active=1
                   LEFT JOIN event_submissions tes ON tes.id = tr.submission_id
                   LEFT JOIN works tw ON tw.id = tes.work_id
-                 WHERE fr.event_id = ? AND fr.deleted_at IS NULL
-                   AND tr.deleted_at IS NULL
+                 WHERE fr.id IN (SELECT value FROM json_each(?)) AND fr.deleted_at IS NULL AND tr.deleted_at IS NULL
                    AND (tr.submission_id IS NULL OR (
-                     tes.advancement_status <> 'withdrawn'
-                     AND ${targetVisibilityFilter}
-                     AND NOT EXISTS (
-                       SELECT 1 FROM work_authors wa WHERE wa.work_id = tw.id AND wa.is_revealed <> 1
-                     )
+                     tes.event_id = tr.event_id AND tes.track_id = tr.track_id AND tw.visibility='published'
+                     AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id)
+                     AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id AND wa.is_revealed<>1)
                    ))`,
-          args: [eventId],
+          args: [JSON.stringify(reviewIds)],
         }),
         client.execute({
           sql: `SELECT p.review_id, p.display_alias, p.content_text
                   FROM review_postscripts p
                   JOIN reviews r ON r.id = p.review_id
-                 WHERE r.event_id = ? AND r.deleted_at IS NULL
+                 WHERE r.id IN (SELECT value FROM json_each(?)) AND r.deleted_at IS NULL
                  ORDER BY p.created_at ASC`,
-          args: [eventId],
+          args: [JSON.stringify(reviewIds)],
         }),
       ]);
 

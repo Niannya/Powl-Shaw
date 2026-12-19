@@ -325,6 +325,21 @@ describe("first-byte gate matrix (fixture-driven)", () => {
       });
     },
   );
+  it("distinguishes members chapters and private drafts on both public and members books", async () => {
+    await client.execute(
+      "INSERT INTO work_chapters (id, work_id, slug, title, visibility, created_at, updated_at) SELECT 'member-ch', 'w-pub', 'member-ch',title,'members_only',created_at,updated_at FROM work_chapters WHERE id='ch-pub'",
+    );
+    await client.execute(
+      "INSERT INTO work_chapters (id, work_id, slug, title, visibility, created_at, updated_at) SELECT 'private-ch', 'w-members', 'private-ch',title,'draft',created_at,updated_at FROM work_chapters WHERE id='ch-pub'",
+    );
+    const gate = (pathname: string, sessionToken: string | null) =>
+      evaluateGate({ client, pathname, sessionToken, nowSeconds: NOW });
+    expect(await gate("/works/w-pub/member-ch", null)).toMatchObject({ status: 403 });
+    expect(await gate("/works/w-pub/member-ch", TOKENS.member!)).toMatchObject({ kind: "pass" });
+    expect(await gate("/works/w-members/private-ch", TOKENS.member!)).toMatchObject({
+      status: 403,
+    });
+  });
   for (const testCase of fixture.cases) {
     it(testCase.name, async () => {
       const actor = testCase.actor;

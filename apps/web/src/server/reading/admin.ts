@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import sanitizeHtml from "sanitize-html";
 
 import { cacheTag, type ReadingScheduleWeekDto } from "@powlshaw/contracts";
 import { epubWordCount, sanitizeEpubHtml } from "../../lib/server/epub-splitter.ts";
@@ -357,15 +358,155 @@ export async function listAdminReadingChapters(
 }
 
 function countHtmlProseBlocks(html: string): number {
-  const matches = html.match(/<(?:p|blockquote|li|h2|h3|pre)(?=[\s>])/giu);
-  return matches ? matches.length : 0;
+  // Use the same HTML parser as EPUB import. Each frame inherits exclusion
+  // from bubble controls and outer prose blocks (collectProseParagraphs).
+  const excluded: boolean[] = [];
+  let count = 0;
+  sanitizeHtml(html, {
+    parser: { recognizeSelfClosing: true },
+    onOpenTag(name, attrs) {
+      const skip = excluded.at(-1) || attrs["data-bubble-ui"] === "true";
+      const block = /^(?:p|blockquote|li|h2|h3|pre)$/u.test(name);
+      if (!skip && block) count++;
+      excluded.push(skip || block);
+    },
+    onCloseTag() {
+      excluded.pop();
+    },
+  });
+  return count;
+}
+
+async function remapEnrollmentsAndEssaysAndNotifications(
+  tx: Reader,
+  bookId: string,
+  bookSlug: string,
+  activeTotalChapters: number,
+  newIndexByOld: ReadonlyMap<number, number>,
+  chapterNewIndexById: ReadonlyMap<string, number>,
+): Promise<void> {
+  await tx.execute({
+    sql: "UPDATE reading_books SET total_chapters = ? WHERE id = ?",
+    args: [activeTotalChapters, bookId],
+  });
+  for (const [chapterId, nextIndex] of chapterNewIndexById.entries()) {
+    await tx.execute({
+      sql: `UPDATE notifications
+               SET target_url = ?
+             WHERE target_type = 'bubble'
+               AND target_id IN (
+                 SELECT id FROM margin_bubbles
+                  WHERE target_type = 'book_chapter' AND target_id = ?
+               )`,
+      args: [`/reading/${bookSlug}/${nextIndex}`, chapterId],
+    });
+  }
+  const enrRows = await tx.execute({
+    sql: "SELECT id, last_chapter_index, last_scroll_paragraph, completed_chapters_json FROM reading_enrollments WHERE book_id = ?",
+    args: [bookId],
+  });
+  for (const row of enrRows.rows) {
+    const oldLast = Number(row["last_chapter_index"] ?? 1);
+    const mappedLast = newIndexByOld.get(oldLast);
+    let nextLast = oldLast;
+    if (activeTotalChapters === 0) {
+      nextLast = 1;
+    } else if (mappedLast !== undefined) {
+      nextLast = Math.min(Math.max(1, mappedLast), activeTotalChapters);
+    } else {
+      let fallback = 1;
+      for (const [oldIdx, newIdx] of newIndexByOld.entries()) {
+        if (oldIdx < oldLast && newIdx > fallback) fallback = newIdx;
+      }
+      nextLast = Math.min(Math.max(1, fallback), activeTotalChapters);
+    }
+
+    const oldParagraph = Number(row["last_scroll_paragraph"] ?? 0);
+    const nextParagraph = mappedLast === undefined ? 0 : oldParagraph;
+    const completed = parseCompletedIndices(String(row["completed_chapters_json"] ?? "[]"));
+    const remapped = new Set<number>();
+    for (const ch of completed) {
+      const mapped = newIndexByOld.get(ch);
+      if (mapped !== undefined) {
+        remapped.add(mapped);
+      }
+    }
+    const nextJson = JSON.stringify([...remapped].sort((a, b) => a - b));
+    if (
+      nextJson !== String(row["completed_chapters_json"] ?? "[]") ||
+      nextLast !== oldLast ||
+      nextParagraph !== oldParagraph
+    ) {
+      await tx.execute({
+        sql: "UPDATE reading_enrollments SET last_chapter_index = ?, last_scroll_paragraph = ?, completed_chapters_json = ? WHERE id = ?",
+        args: [nextLast, nextParagraph, nextJson, String(row["id"])],
+      });
+    }
+  }
+  const essayRows = await tx.execute({
+    sql: `SELECT id, max_spoiler_chapter_index FROM reading_essays
+           WHERE book_id = ? AND max_spoiler_chapter_index IS NOT NULL`,
+    args: [bookId],
+  });
+  for (const row of essayRows.rows) {
+    const oldMax = Number(row["max_spoiler_chapter_index"]);
+    const mapped = newIndexByOld.get(oldMax);
+    const nextMax =
+      activeTotalChapters === 0
+        ? null
+        : mapped !== undefined
+          ? Math.min(Math.max(1, mapped), activeTotalChapters)
+          : Math.min(Math.max(1, oldMax), activeTotalChapters);
+    if (nextMax !== oldMax) {
+      await tx.execute({
+        sql: "UPDATE reading_essays SET max_spoiler_chapter_index = ? WHERE id = ?",
+        args: [nextMax, String(row["id"])],
+      });
+    }
+  }
+  // Keep salon co-reading quote snapshots aligned with chapter swaps/merges/deletes (`P1-E`)
+  // so reordered chapters never expose a higher chapter to readers with lower progress.
+  const quotePosts = await tx.execute({
+    sql: `SELECT id, source_ref_json FROM salon_posts
+           WHERE source_ref_json IS NOT NULL
+             AND json_valid(source_ref_json)
+             AND json_extract(source_ref_json, '$.targetType') = 'book_chapter'
+             AND (
+               CAST(json_extract(source_ref_json, '$.bookId') AS TEXT) = ?
+               OR CAST(json_extract(source_ref_json, '$.bookSlug') AS TEXT) = ?
+             )`,
+    args: [bookId, bookSlug],
+  });
+  for (const row of quotePosts.rows) {
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = JSON.parse(String(row["source_ref_json"])) as Record<string, unknown>;
+    } catch {
+      // Malformed snapshot stays untouched and blocked by the gate.
+      continue;
+    }
+    const oldCh = Number(parsed["chapterIndex"]);
+    if (!Number.isInteger(oldCh) || oldCh < 1) continue;
+    const mapped = newIndexByOld.get(oldCh);
+    const nextCh = mapped !== undefined ? mapped : 0;
+    if (nextCh !== oldCh) {
+      parsed["chapterIndex"] = nextCh;
+      await tx.execute({
+        sql: "UPDATE salon_posts SET source_ref_json = ? WHERE id = ?",
+        args: [JSON.stringify(parsed), String(row["id"])],
+      });
+    }
+  }
 }
 
 async function compactChapterIndices(
   tx: Reader,
   bookId: string,
+  bookSlug: string,
   orderedIds: readonly string[],
   oldIndexById: ReadonlyMap<string, number>,
+  activeChapterIds: ReadonlySet<string>,
+  mergedTargetOldToSurvivorOld?: ReadonlyMap<number, number>,
 ): Promise<void> {
   // Shift all chapter_index values negative first so UNIQUE(book_id, chapter_index) never collides.
   await tx.execute({
@@ -379,6 +520,7 @@ async function compactChapterIndices(
     args: [bookId],
   });
   const newIndexByOld = new Map<number, number>();
+  const chapterNewIndexById = new Map<string, number>();
   for (let i = 0; i < orderedIds.length; i += 1) {
     const id = orderedIds[i]!;
     const nextIndex = i + 1;
@@ -393,6 +535,7 @@ async function compactChapterIndices(
     const oldIndex = oldIndexById.get(id);
     if (oldIndex !== undefined) {
       newIndexByOld.set(oldIndex, nextIndex);
+      chapterNewIndexById.set(id, nextIndex);
       await tx.execute({
         sql: `UPDATE media_assets
                  SET chapter_index = ?
@@ -401,68 +544,97 @@ async function compactChapterIndices(
       });
     }
   }
-  await tx.execute({
-    sql: "UPDATE reading_books SET total_chapters = ? WHERE id = ?",
-    args: [orderedIds.length, bookId],
-  });
-  const enrRows = await tx.execute({
-    sql: "SELECT id, last_chapter_index, completed_chapters_json FROM reading_enrollments WHERE book_id = ?",
-    args: [bookId],
-  });
-  for (const row of enrRows.rows) {
-    const oldLast = Number(row["last_chapter_index"] ?? 1);
-    const mappedLast = newIndexByOld.get(oldLast);
-    let nextLast = oldLast;
-    if (orderedIds.length === 0) {
-      nextLast = 1;
-    } else if (mappedLast !== undefined) {
-      nextLast = mappedLast;
-    } else {
-      // Chapter at oldLast was deleted/merged: map to nearest surviving chapter <= oldLast (or clamp).
-      let fallback = 1;
-      for (const [oldIdx, newIdx] of newIndexByOld.entries()) {
-        if (oldIdx < oldLast && newIdx > fallback) fallback = newIdx;
+  if (mergedTargetOldToSurvivorOld) {
+    for (const [mergedOldIdx, survivorOldIdx] of mergedTargetOldToSurvivorOld) {
+      const survivorNewIdx = newIndexByOld.get(survivorOldIdx);
+      if (survivorNewIdx !== undefined) {
+        newIndexByOld.set(mergedOldIdx, survivorNewIdx);
       }
-      nextLast = Math.min(Math.max(1, fallback), orderedIds.length);
     }
+  }
+  const activeCount = orderedIds.filter((id) => activeChapterIds.has(id)).length;
+  await remapEnrollmentsAndEssaysAndNotifications(
+    tx,
+    bookId,
+    bookSlug,
+    activeCount,
+    newIndexByOld,
+    chapterNewIndexById,
+  );
+}
 
-    const completed = parseCompletedIndices(String(row["completed_chapters_json"] ?? "[]"));
-    const remapped = new Set<number>();
-    for (const ch of completed) {
-      const mapped = newIndexByOld.get(ch);
-      if (mapped !== undefined) {
-        remapped.add(mapped);
-      }
-    }
-    const nextJson = JSON.stringify([...remapped].sort((a, b) => a - b));
-    if (nextJson !== String(row["completed_chapters_json"] ?? "[]") || nextLast !== oldLast) {
-      await tx.execute({
-        sql: "UPDATE reading_enrollments SET last_chapter_index = ?, completed_chapters_json = ? WHERE id = ?",
-        args: [nextLast, nextJson, String(row["id"])],
-      });
-    }
-  }
-  const essayRows = await tx.execute({
-    sql: `SELECT id, max_spoiler_chapter_index FROM reading_essays
-           WHERE book_id = ? AND max_spoiler_chapter_index IS NOT NULL`,
-    args: [bookId],
+/** O(1) adjacent swap (`PERF-03`): updates only the two affected chapters instead of rewriting the whole book. */
+async function swapAdjacentChapters(
+  tx: Reader,
+  bookId: string,
+  bookSlug: string,
+  first: { readonly id: string; readonly chapterIndex: number },
+  second: { readonly id: string; readonly chapterIndex: number },
+  activeTotalChapters: number,
+  allOldIndices: readonly number[],
+): Promise<void> {
+  const tempA = -first.chapterIndex - 100000;
+  const tempB = -second.chapterIndex - 100000;
+  await tx.execute({
+    sql: "UPDATE reading_chapters SET chapter_index = ? WHERE id = ?",
+    args: [tempA, first.id],
   });
-  for (const row of essayRows.rows) {
-    const oldMax = Number(row["max_spoiler_chapter_index"]);
-    const mapped = newIndexByOld.get(oldMax);
-    const nextMax =
-      orderedIds.length === 0
-        ? null
-        : mapped !== undefined
-          ? mapped
-          : Math.min(Math.max(1, oldMax), orderedIds.length);
-    if (nextMax !== oldMax) {
-      await tx.execute({
-        sql: "UPDATE reading_essays SET max_spoiler_chapter_index = ? WHERE id = ?",
-        args: [nextMax, String(row["id"])],
-      });
-    }
+  await tx.execute({
+    sql: "UPDATE reading_chapters SET chapter_index = ? WHERE id = ?",
+    args: [first.chapterIndex, second.id],
+  });
+  await tx.execute({
+    sql: "UPDATE reading_chapters SET chapter_index = ? WHERE id = ?",
+    args: [second.chapterIndex, first.id],
+  });
+  await tx.execute({
+    sql: "UPDATE reading_bookmarks SET chapter_index = ? WHERE chapter_id = ?",
+    args: [second.chapterIndex, first.id],
+  });
+  await tx.execute({
+    sql: "UPDATE reading_bookmarks SET chapter_index = ? WHERE chapter_id = ?",
+    args: [first.chapterIndex, second.id],
+  });
+  await tx.execute({
+    sql: `UPDATE media_assets SET chapter_index = ?
+           WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+    args: [tempA, bookId, first.chapterIndex],
+  });
+  await tx.execute({
+    sql: `UPDATE media_assets SET chapter_index = ?
+           WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+    args: [tempB, bookId, second.chapterIndex],
+  });
+  await tx.execute({
+    sql: `UPDATE media_assets SET chapter_index = ?
+           WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+    args: [second.chapterIndex, bookId, tempA],
+  });
+  await tx.execute({
+    sql: `UPDATE media_assets SET chapter_index = ?
+           WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?`,
+    args: [first.chapterIndex, bookId, tempB],
+  });
+
+  const newIndexByOld = new Map<number, number>();
+  for (const idx of allOldIndices) {
+    newIndexByOld.set(idx, idx);
   }
+  newIndexByOld.set(first.chapterIndex, second.chapterIndex);
+  newIndexByOld.set(second.chapterIndex, first.chapterIndex);
+
+  const chapterNewIndexById = new Map<string, number>([
+    [first.id, second.chapterIndex],
+    [second.id, first.chapterIndex],
+  ]);
+  await remapEnrollmentsAndEssaysAndNotifications(
+    tx,
+    bookId,
+    bookSlug,
+    activeTotalChapters,
+    newIndexByOld,
+    chapterNewIndexById,
+  );
 }
 
 export async function mutateAdminReadingChapter(
@@ -480,7 +652,7 @@ export async function mutateAdminReadingChapter(
       return { ok: false, code: "forbidden", status: 403 } as const;
     }
     const bookRes = await tx.execute({
-      sql: "SELECT id, slug, status, deleted_at FROM reading_books WHERE slug = ? LIMIT 1",
+      sql: "SELECT id, slug, status, total_chapters, deleted_at FROM reading_books WHERE slug = ? LIMIT 1",
       args: [bookSlug],
     });
     const book = bookRes.rows[0];
@@ -491,6 +663,7 @@ export async function mutateAdminReadingChapter(
       return { ok: false, code: "book_taken_down", status: 403 } as const;
     }
     const bookId = String(book["id"]);
+    const currentTotalChapters = Number(book["total_chapters"] ?? 0);
     const chaptersRes = await tx.execute({
       sql: `SELECT id, chapter_index, title, sanitized_html, word_count
               FROM reading_chapters
@@ -505,6 +678,19 @@ export async function mutateAdminReadingChapter(
       sanitizedHtml: String(r["sanitized_html"] ?? ""),
       wordCount: Number(r["word_count"] ?? 0),
     }));
+    const activeChapterIds = new Set(
+      rows
+        .filter(
+          (r) =>
+            !(
+              currentTotalChapters > 0 &&
+              r.chapterIndex > currentTotalChapters &&
+              r.sanitizedHtml === "" &&
+              r.wordCount === 0
+            ),
+        )
+        .map((r) => r.id),
+    );
     const targetIdx = rows.findIndex((r) => r.id === op.chapterId);
     if (targetIdx < 0) return { ok: false, code: "not_found", status: 404 } as const;
     const target = rows[targetIdx]!;
@@ -554,7 +740,14 @@ export async function mutateAdminReadingChapter(
         args: [target.id],
       });
       const remaining = rows.filter((r) => r.id !== target.id).map((r) => r.id);
-      await compactChapterIndices(tx, bookId, remaining, oldIndexById);
+      await compactChapterIndices(
+        tx,
+        bookId,
+        String(book["slug"]),
+        remaining,
+        oldIndexById,
+        activeChapterIds,
+      );
     } else if (op.action === "merge_prev") {
       if (targetIdx === 0) {
         return { ok: false, code: "invalid_input", status: 400 } as const;
@@ -581,6 +774,12 @@ export async function mutateAdminReadingChapter(
                      paragraph_index = CASE WHEN paragraph_index >= 0 THEN paragraph_index + ? ELSE paragraph_index END
                WHERE target_type = 'book_chapter' AND target_id = ?`,
         args: [prev.id, paraOffset, target.id],
+      });
+      await tx.execute({
+        sql: `UPDATE reading_enrollments
+                 SET last_chapter_index = ?, last_scroll_paragraph = last_scroll_paragraph + ?
+               WHERE book_id = ? AND last_chapter_index = ?`,
+        args: [prev.chapterIndex, paraOffset, bookId, target.chapterIndex],
       });
       const bmRows = await tx.execute({
         sql: "SELECT id, user_id, paragraph_index FROM reading_bookmarks WHERE chapter_id = ?",
@@ -622,21 +821,37 @@ export async function mutateAdminReadingChapter(
         args: [target.id],
       });
       const remaining = rows.filter((r) => r.id !== target.id).map((r) => r.id);
-      await compactChapterIndices(tx, bookId, remaining, oldIndexById);
+      await compactChapterIndices(
+        tx,
+        bookId,
+        String(book["slug"]),
+        remaining,
+        oldIndexById,
+        activeChapterIds,
+        new Map([[target.chapterIndex, prev.chapterIndex]]),
+      );
       await rebuildBookChapterSearchDocument(tx, prev.id, nowIso);
     } else if (op.action === "move") {
       const swapIdx = op.direction === "up" ? targetIdx - 1 : targetIdx + 1;
       if (swapIdx < 0 || swapIdx >= rows.length) {
         return { ok: false, code: "invalid_input", status: 400 } as const;
       }
-      const ordered = rows.map((r) => r.id);
-      const tmp = ordered[targetIdx]!;
-      const swapped = ordered[swapIdx]!;
-      ordered[targetIdx] = swapped;
-      ordered[swapIdx] = tmp;
-      await compactChapterIndices(tx, bookId, ordered, oldIndexById);
-      await rebuildBookChapterSearchDocument(tx, tmp, nowIso);
-      await rebuildBookChapterSearchDocument(tx, swapped, nowIso);
+      const first = rows[targetIdx]!;
+      const second = rows[swapIdx]!;
+      if (activeChapterIds.has(first.id) !== activeChapterIds.has(second.id)) {
+        return { ok: false, code: "invalid_input", status: 400 } as const;
+      }
+      await swapAdjacentChapters(
+        tx,
+        bookId,
+        String(book["slug"]),
+        first,
+        second,
+        activeChapterIds.size,
+        rows.map((r) => r.chapterIndex),
+      );
+      await rebuildBookChapterSearchDocument(tx, first.id, nowIso);
+      await rebuildBookChapterSearchDocument(tx, second.id, nowIso);
     } else {
       return { ok: false, code: "invalid_input", status: 400 } as const;
     }
@@ -654,10 +869,15 @@ export async function mutateAdminReadingChapter(
       cacheTag.searchFacets(),
     ]);
     const refreshed = (await listAdminReadingChapters(tx, bookSlug)) ?? [];
+    const totalRes = await tx.execute({
+      sql: "SELECT total_chapters FROM reading_books WHERE id = ? LIMIT 1",
+      args: [bookId],
+    });
+    const finalTotalChapters = Number(totalRes.rows[0]?.["total_chapters"] ?? refreshed.length);
     return {
       ok: true as const,
       bookSlug: String(book["slug"]),
-      totalChapters: refreshed.length,
+      totalChapters: finalTotalChapters,
       chapters: refreshed,
     };
   });

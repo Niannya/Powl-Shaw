@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { loadAuthorProfile } from "../apps/web/src/server/auth/author-profile";
 import {
+  rollbackClaimedWork,
   approvePenNameClaim,
   formatClaimProofNote,
   listClaimableWorks,
@@ -202,6 +203,61 @@ describe("work-first claims · submission and approval", () => {
       expect.arrayContaining([`author:${approved.authorSlug}`, "work:alpha", "work:beta", "home"]),
     );
   });
+
+  it.each([true, false])(
+    "rolls back the exact second historical credit or refuses ambiguous old evidence (mapped=%s)",
+    async (mapped) => {
+      const actorId = await seedUser(db.client, { username: "writer" });
+      const reviewerId = await seedUser(db.client, { username: "staff", role: "admin" });
+      const a = await seedAuthor(db.client, { slug: "old-a", displayName: "甲" });
+      const b = await seedAuthor(db.client, { slug: "old-b", displayName: "乙" });
+      await credited("first", "一", a);
+      const workId = await credited("second", "二", b);
+      const now = new Date(P2_NOW);
+      const claim = await submitPenNameClaim(db.client, {
+        userId: actorId,
+        now,
+        rawInput: {
+          targetWorkSlugs: ["first", "second"],
+          preferredPenName: "新名",
+          proofNote: "两篇旧稿都是我的",
+        },
+      });
+      if (!claim.ok) throw Error(claim.code);
+      const { claimId } = claim;
+      expect(await approvePenNameClaim(db.client, { claimId, reviewerId, now })).toMatchObject({
+        ok: true,
+      });
+      expect((await listOwnClaims(db.client, actorId))[0]?.proofNote).toBe("两篇旧稿都是我的");
+      const other = await seedAuthor(db.client, {
+        slug: "another",
+        displayName: "另",
+        claimedByUserId: actorId,
+      });
+      await seedWorkAuthor(db.client, { workId, authorId: other, sortOrder: 2 });
+      if (!mapped)
+        await db.client.execute({
+          sql: "UPDATE pen_name_claims SET proof_note=? WHERE id=?",
+          args: [formatClaimProofNote("新名", "旧记录"), claimId],
+        });
+      const rollback = () => rollbackClaimedWork(db.client, { claimId, workId, actorId, now });
+      expect(await rollback()).toMatchObject(
+        mapped
+          ? { ok: true, restoredAuthorSlug: "old-b" }
+          : { ok: false, code: "ambiguous_credit" },
+      );
+      if (mapped) expect(await rollback()).toMatchObject({ ok: false, code: "already_reverted" });
+      const ids = (
+        await db.client.execute({
+          sql: "SELECT author_id FROM work_authors WHERE work_id=?",
+          args: [workId],
+        })
+      ).rows.map((r) => r["author_id"]);
+      expect(ids).toContain(other);
+      expect(ids.includes(b)).toBe(mapped);
+      expect(ids).not.toContain(a);
+    },
+  );
 
   it("reuses an existing pen name owned by the same account", async () => {
     const claimant = await seedUser(db.client, { username: "claimant" });
@@ -485,11 +541,11 @@ describe("work-first claims · submission and approval", () => {
   });
 
   it("never attaches emptied 佚名 source authors on work-first claims and exposes clean claim history", async () => {
-    const claimant = await seedUser(db.client, { username: "teresa" });
+    const claimant = await seedUser(db.client, { username: "fixture-claimant" });
     const reviewer = await seedUser(db.client, { username: "admin-reviewer", role: "admin" });
     const existingPen = await seedAuthor(db.client, {
-      slug: "pen-yeye",
-      displayName: "夜叶",
+      slug: "fixture-pen-a",
+      displayName: "合成笔名甲",
       claimedByUserId: claimant,
       isClaimable: 0,
       createdAt: isoAt(-2000),
@@ -503,17 +559,21 @@ describe("work-first claims · submission and approval", () => {
 
     const c1 = await submitPenNameClaim(db.client, {
       userId: claimant,
-      rawInput: { targetWorkSlugs: ["work-1"], preferredPenName: "夜叶", proofNote: "" },
+      rawInput: { targetWorkSlugs: ["work-1"], preferredPenName: "合成笔名甲", proofNote: "" },
       now: new Date(P2_NOW),
     });
     const c2 = await submitPenNameClaim(db.client, {
       userId: claimant,
-      rawInput: { targetWorkSlugs: ["work-2"], preferredPenName: "夜叶", proofNote: "" },
+      rawInput: { targetWorkSlugs: ["work-2"], preferredPenName: "合成笔名甲", proofNote: "" },
       now: new Date(P2_NOW),
     });
     const c3 = await submitPenNameClaim(db.client, {
       userId: claimant,
-      rawInput: { targetWorkSlugs: ["work-3"], preferredPenName: "夜叶", proofNote: "我爱摆动" },
+      rawInput: {
+        targetWorkSlugs: ["work-3"],
+        preferredPenName: "合成笔名甲",
+        proofNote: "我爱摆动",
+      },
       now: new Date(P2_NOW),
     });
     expect(c1.ok && c2.ok && c3.ok).toBe(true);
@@ -529,9 +589,9 @@ describe("work-first claims · submission and approval", () => {
     }
 
     const ownPens = await listOwnPenNames(db.client, claimant);
-    expect(ownPens).toEqual([{ slug: "pen-yeye", displayName: "夜叶" }]);
+    expect(ownPens).toEqual([{ slug: "fixture-pen-a", displayName: "合成笔名甲" }]);
     const managed = await listPenNames(db.client, claimant);
-    expect(managed?.pens.map((p) => p.name)).toEqual(["夜叶"]);
+    expect(managed?.pens.map((p) => p.name)).toEqual(["合成笔名甲"]);
     expect(managed?.pens[0]?.works.map((w) => w.slug).sort()).toEqual([
       "work-1",
       "work-2",
@@ -557,7 +617,7 @@ describe("work-first claims · submission and approval", () => {
     const history = await listOwnClaims(db.client, claimant);
     expect(history).toHaveLength(3);
     for (const item of history) {
-      expect(item.preferredPenName).toBe("夜叶");
+      expect(item.preferredPenName).toBe("合成笔名甲");
       expect(item.proofNote).not.toContain("PS_CLAIM_V1");
     }
     expect(history.map((item) => item.proofNote).sort()).toEqual(["", "", "我爱摆动"]);

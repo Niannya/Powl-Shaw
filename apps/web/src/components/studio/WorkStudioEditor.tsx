@@ -22,7 +22,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { EditorContent, useEditor, type Editor } from "@tiptap/react";
+import { EditorContent, getHTMLFromFragment, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import {
   EXPERIMENTAL_BLOCK_TYPES,
@@ -52,11 +52,7 @@ import {
   PaperSchemePopover,
   StatusNotice,
 } from "@/components/primitives";
-import type {
-  StudioChapterRecord,
-  StudioInitialData,
-  StudioRevisionRecord,
-} from "@/app/(editorial)/desk/_data";
+import type { StudioInitialData, StudioRevisionRecord } from "@/app/(editorial)/desk/_data";
 import { importDocxAction, previewWorkskinCssAction } from "@/app/(editorial)/desk/editor/actions";
 import {
   clearLocalStudioDraft,
@@ -64,6 +60,15 @@ import {
   saveLocalStudioDraft,
   type LocalStudioDraftRecord,
 } from "@/lib/ui/studio-idb";
+import {
+  DraftSaveQueue,
+  draftDocument,
+  canPublishChapters,
+  newestStudioDraft,
+  readDraftNotes,
+  readChapterDraft,
+  type StudioChapterRecord,
+} from "./draft-document";
 import { StudioSkinDrawer, type StudioDrawerTab } from "./StudioSkinDrawer";
 import {
   ArchiveCardNode,
@@ -110,17 +115,22 @@ type LocalPublicationDraft = LocalStudioDraftRecord & {
   readonly baseVersion?: number;
 };
 
-function restoreDraftContent(editor: Editor, rawDoc: string | null | undefined) {
+function parseDraftContent(editor: Editor, rawDoc: string | null | undefined) {
   if (!rawDoc) return false;
   try {
     const doc = editor.schema.nodeFromJSON(JSON.parse(rawDoc));
     if (doc.type !== editor.schema.topNodeType) return false;
     doc.check();
-    return editor.commands.setContent(doc, { emitUpdate: false });
+    return doc;
   } catch {
     // Older drafts may use unsupported nodes. Preserve the current body.
     return false;
   }
+}
+
+function restoreDraftContent(editor: Editor, rawDoc: string | null | undefined) {
+  const doc = parseDraftContent(editor, rawDoc);
+  return !!doc && editor.commands.setContent(doc, { emitUpdate: false });
 }
 
 export interface WorkStudioEditorProps {
@@ -146,13 +156,26 @@ export function WorkStudioEditor({
   const studioCopy = p2Copy.studio;
   const deskCopy = p2Copy.desk;
 
-  const firstChapterId =
-    existing?.structureMode === "multi_chapter" ? (existing.chapters[0]?.id ?? null) : null;
-  const initialDraft = existing?.drafts.find(
-    (draft) => draft.chapterId === firstChapterId && draft.baseVersion === existing.version,
+  const wholeDraft = existing?.drafts.find(
+    (d) => d.chapterId === null && d.baseVersion === existing.version,
   );
-  const visitedChapters = useRef(new Set([firstChapterId]));
-
+  const [restored] = useState(() =>
+    readChapterDraft(wholeDraft?.draftDocJson, existing?.chapters, existing?.contentHtml ?? ""),
+  );
+  const available = restored?.chapters ?? existing?.chapters ?? [];
+  const initialDraft = existing
+    ? newestStudioDraft(
+        existing.drafts,
+        existing.version,
+        available.map((ch) => ch.id),
+      )
+    : undefined;
+  const legacyActive = initialDraft?.chapterId ?? null;
+  const firstChapterId =
+    legacyActive ??
+    restored?.activeChapterId ??
+    (existing?.structureMode === "multi_chapter" ? (existing.chapters[0]?.id ?? null) : null);
+  const opening = available.find((ch) => ch.id === firstChapterId);
   const [workId, setWorkId] = useState<string | null>(existing?.id ?? null);
   const [version, setVersion] = useState<number>(existing?.version ?? 1);
   const [slug, setSlug] = useState<string>(existing?.slug ?? "");
@@ -161,10 +184,13 @@ export function WorkStudioEditor({
   const [subtitleHook, setSubtitleHook] = useState<string>(existing?.subtitleHook ?? "");
   const [motifTag, setMotifTag] = useState<string>(existing?.motifTag ?? "");
   const [structureMode, setStructureMode] = useState<"single" | "multi_chapter">(
-    existing?.structureMode ?? "single",
+    legacyActive
+      ? "multi_chapter"
+      : (restored?.structureMode ?? existing?.structureMode ?? "single"),
   );
-  const [chapters, setChapters] = useState<StudioChapterRecord[]>(() =>
-    existing?.chapters ? [...existing.chapters] : [],
+  const [singleBody, setSingleBody] = useState(restored?.single ?? null);
+  const [chapters, setChapters] = useState<StudioChapterRecord[]>(
+    () => restored?.chapters ?? [...(existing?.chapters ?? [])],
   );
   const [activeChapterId, setActiveChapterId] = useState<string | null>(firstChapterId);
   const [layoutPreset, setLayoutPreset] = useState<WorkLayout>(
@@ -222,10 +248,16 @@ export function WorkStudioEditor({
   const [cssChecking, setCssChecking] = useState<boolean>(false);
 
   const [sidenotes, setSidenotes] = useState<readonly PublicWorkSidenoteDto[]>(
-    existing?.sidenotes ?? [],
+    (legacyActive
+      ? readDraftNotes(initialDraft?.draftSidenotesJson)
+      : restored?.active.sidenotes) ??
+      (structureMode === "multi_chapter"
+        ? opening?.sidenotes
+        : (readDraftNotes(initialDraft?.draftSidenotesJson) ?? existing?.sidenotes)) ??
+      [],
   );
   const [bgm, setBgm] = useState<PublicWorkBgmDto>(
-    existing?.bgm ?? { title: "", artist: "", lyricQuote: "" },
+    restored?.bgm ?? existing?.bgm ?? { title: "", artist: "", lyricQuote: "" },
   );
 
   const [viewMode, setViewMode] = useState<"zen" | "split">("zen");
@@ -270,9 +302,13 @@ export function WorkStudioEditor({
   const [draggingFile, setDraggingFile] = useState<boolean>(false);
 
   const [contentHtml, setContentHtml] = useState<string>(
-    existing?.structureMode === "multi_chapter"
-      ? (existing.chapters[0]?.contentHtml ?? existing.contentHtml ?? "")
-      : (existing?.contentHtml ?? ""),
+    legacyActive
+      ? (opening?.contentHtml ?? "")
+      : restored
+        ? restored.active.contentHtml
+        : existing?.structureMode === "multi_chapter"
+          ? (existing.chapters[0]?.contentHtml ?? existing.contentHtml ?? "")
+          : (existing?.contentHtml ?? ""),
   );
 
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "offline" | "conflict">(
@@ -290,7 +326,13 @@ export function WorkStudioEditor({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const dirtyRef = useRef<boolean>(false);
+  const [draftQueue] = useState(() => new DraftSaveQueue());
+  const markDirty = useCallback(() => {
+    draftQueue.edit();
+    setSaveState("idle");
+    setPendingLocalDraft(null);
+    setFeedback((current) => (current?.text === editorCopy.autosaveSavedHint ? null : current));
+  }, [draftQueue, editorCopy.autosaveSavedHint]);
   const slashMenuOpenRef = useRef<boolean>(false);
   const slashIndexRef = useRef<number>(0);
   const slashMenuContainerRef = useRef<HTMLDivElement | null>(null);
@@ -298,7 +340,7 @@ export function WorkStudioEditor({
     ((type: (typeof EXPERIMENTAL_BLOCK_TYPES)[number]) => void) | null
   >(null);
   const cssRequestIdRef = useRef<number>(0);
-  const idbKey = `${initialData.actor.id}:${workId ?? "new"}:${activeChapterId ?? "root"}`;
+  const idbKey = `${initialData.actor.id}:${workId ?? "new"}:root`;
   const localSnapshot = useCallback(
     (docJson: string | null): LocalPublicationDraft => ({
       key: idbKey,
@@ -307,7 +349,16 @@ export function WorkStudioEditor({
       subtitleHook,
       motifTag,
       contentHtml,
-      contentDocJson: docJson,
+      contentDocJson: draftDocument(
+        chapters,
+        activeChapterId,
+        contentHtml,
+        docJson,
+        structureMode,
+        singleBody,
+        sidenotes,
+        bgm,
+      ),
       rawCustomCss,
       sidenotesJson: JSON.stringify(sidenotes),
       updatedAt: new Date().toISOString(),
@@ -315,6 +366,10 @@ export function WorkStudioEditor({
     }),
     [
       idbKey,
+      structureMode,
+      singleBody,
+      chapters,
+      activeChapterId,
       version,
       title,
       subtitleHook,
@@ -322,6 +377,7 @@ export function WorkStudioEditor({
       contentHtml,
       rawCustomCss,
       sidenotes,
+      bgm,
       settings,
     ],
   );
@@ -397,10 +453,44 @@ export function WorkStudioEditor({
       },
     },
     onCreate: ({ editor: ed }) => {
-      if (restoreDraftContent(ed, initialDraft?.draftDocJson)) setContentHtml(ed.getHTML());
+      const restoredDoc = restoreDraftContent(
+        ed,
+        legacyActive
+          ? initialDraft?.draftDocJson
+          : (restored?.active.contentDocJson ??
+              (!restored ? initialDraft?.draftDocJson : undefined)),
+      );
+      if (restoredDoc || restored) setContentHtml(ed.getHTML());
+      // A pre-upgrade per-chapter draft may belong to a chapter the author never
+      // opens before the first whole-work save. Carry it forward as well.
+      if (existing && available.length && existing.drafts.length) {
+        const preceding = new Map(
+          existing.drafts
+            .filter(
+              (d) =>
+                d.baseVersion === existing.version &&
+                d.chapterId &&
+                (!restored || d.updatedAt > (wholeDraft?.updatedAt ?? "")),
+            )
+            .map((d) => [d.chapterId, d]),
+        );
+        const merged = available.map((ch) => {
+          const legacy = preceding.get(ch.id);
+          const raw = legacy?.draftDocJson;
+          const doc = parseDraftContent(ed, raw);
+          if (!doc || !raw) return ch;
+          return {
+            ...ch,
+            contentDocJson: raw,
+            sidenotes: readDraftNotes(legacy?.draftSidenotesJson) ?? ch.sidenotes,
+            contentHtml: getHTMLFromFragment(doc.content, ed.schema),
+          };
+        });
+        setChapters(merged);
+      }
     },
     onUpdate: ({ editor: ed }) => {
-      dirtyRef.current = true;
+      markDirty();
       const html = ed.getHTML();
       setContentHtml(html);
       const currentText = ed.state.selection.$from.parent.textContent;
@@ -435,13 +525,13 @@ export function WorkStudioEditor({
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return;
+      if (!draftQueue.dirty) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, []);
+  }, [draftQueue]);
 
   // Sync online/offline feedback (`ui-states`)
   useEffect(() => {
@@ -460,22 +550,40 @@ export function WorkStudioEditor({
     };
   }, []);
 
-  // Check IndexedDB for newer local recovery draft on mount/key switch
+  // Before v0.2.5 each chapter had its own recovery key. Offer the newer
+  // chapter draft on first visit, without replaying it over a whole-work edit.
+  const legacyKey =
+    structureMode === "multi_chapter" &&
+    activeChapterId &&
+    existing?.chapters.some((ch) => ch.id === activeChapterId)
+      ? `${initialData.actor.id}:${workId}:${activeChapterId}`
+      : null;
+  const checkedRoot = useRef<string | null>(null);
+  const legacyChecked = useRef(new Set<string>());
+
   useEffect(() => {
     let active = true;
-    void loadLocalStudioDraft(idbKey).then((rec) => {
-      if (!active || !rec) return;
+    const checkRoot = checkedRoot.current !== idbKey;
+    const checkLegacy = legacyKey && !legacyChecked.current.has(legacyKey);
+    if (!checkRoot && !checkLegacy) return;
+    void Promise.all([
+      loadLocalStudioDraft(idbKey),
+      checkLegacy ? loadLocalStudioDraft(legacyKey) : null,
+    ]).then(([root, legacy]) => {
+      if (!active) return;
+      checkedRoot.current = idbKey;
+      if (legacyKey) legacyChecked.current.add(legacyKey);
+      const newerLegacy = legacy && (!root || legacy.updatedAt > root.updatedAt);
+      const rec = newerLegacy ? legacy : checkRoot ? root : null;
+      if (!rec || draftQueue.dirty) return;
       const serverStamp =
-        existing?.drafts.find((draft) => draft.chapterId === activeChapterId)?.updatedAt ?? "";
+        rec === legacy && !restored
+          ? (existing?.drafts.find((d) => d.chapterId === activeChapterId)?.updatedAt ?? "")
+          : (initialDraft?.updatedAt ?? "");
       const { settings: saved, baseVersion } = rec as LocalPublicationDraft;
       // Keep only choices still available on the same work revision. A
       // withdrawal must be confirmed afresh after reopening a manuscript.
-      if (
-        saved &&
-        (baseVersion === undefined || baseVersion === version) &&
-        !dirtyRef.current &&
-        !fixedCredits
-      ) {
+      if (saved && (baseVersion === undefined || baseVersion === version) && !fixedCredits) {
         setSettings({
           ...saved,
           submissions: saved.submissions.filter(
@@ -490,8 +598,11 @@ export function WorkStudioEditor({
         });
       }
       if (
-        rec.contentHtml &&
-        rec.contentHtml !== contentHtml &&
+        ((rec.contentHtml && rec.contentHtml !== contentHtml) ||
+          (rec === root &&
+            readChapterDraft(rec.contentDocJson, existing?.chapters, rec.contentHtml) &&
+            rec.contentDocJson !== initialDraft?.draftDocJson)) &&
+        (baseVersion === undefined || baseVersion === version) &&
         (!serverStamp || rec.updatedAt > serverStamp)
       ) {
         setPendingLocalDraft(rec);
@@ -502,7 +613,7 @@ export function WorkStudioEditor({
     };
     // Run only when draft key switches
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idbKey]);
+  }, [idbKey, legacyKey]);
 
   const runCssPreviewCheck = useCallback(async () => {
     const reqId = cssRequestIdRef.current + 1;
@@ -540,73 +651,105 @@ export function WorkStudioEditor({
     return () => window.clearTimeout(timer);
   }, [runCssPreviewCheck]);
 
-  // Dual-Layer Auto-Save: Layer 1 IndexedDB (1.2s) + Layer 2 Server `work_drafts` (2.8s)
-  useEffect(() => {
-    if (!dirtyRef.current) return;
-    const localTimer = window.setTimeout(() => {
-      const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
-      void saveLocalStudioDraft(localSnapshot(docJson));
-    }, 1200);
+  const reportLocalFailure = useCallback(() => {
+    setSaveState("idle");
+    setFeedback({ variant: "error", text: catalog.errors.unexpectedErrorTitle });
+  }, [catalog.errors.unexpectedErrorTitle]);
 
-    const serverTimer = window.setTimeout(() => {
-      if (!workId || isOffline) return;
-      void (async () => {
-        setSaveState("saving");
-        try {
-          const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
-          const res = await fetch(`/api/desk/works/${encodeURIComponent(workId)}/draft`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              workId,
-              chapterId: activeChapterId,
-              baseVersion: version,
-              draftTitle: title,
-              draftDocJson: docJson,
-              draftRawCss: rawCustomCss,
-              draftSidenotesJson: JSON.stringify(sidenotes),
-            }),
-          });
-          if (res.status === 409) {
-            setSaveState("conflict");
-            setFeedback({ variant: "error", text: catalog.errors.versionConflict });
-            return;
-          }
-          if (res.ok) {
-            dirtyRef.current = false;
+  const saveDraft = useCallback(
+    async (manual: boolean) => {
+      if (!workId || publishing || !editor) return;
+      const snapshot = localSnapshot(JSON.stringify(editor.getJSON()));
+      if (manual)
+        void saveLocalStudioDraft(snapshot).then((ok) => {
+          if (!ok && isOffline) reportLocalFailure();
+        });
+      setSaveState("saving");
+      try {
+        await draftQueue.save(
+          async () => {
+            const response = await fetch(
+              "/api/desk/works/" + encodeURIComponent(workId) + "/draft",
+              {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  workId,
+                  chapterId: null,
+                  baseVersion: version,
+                  draftTitle: snapshot.title,
+                  draftDocJson: snapshot.contentDocJson,
+                  draftRawCss: snapshot.rawCustomCss,
+                  draftSidenotesJson: snapshot.sidenotesJson,
+                }),
+              },
+            );
+            if (!response.ok) throw response;
+            const result = await response.json().catch(() => null);
+            if (result?.ok !== true) throw response;
+          },
+          () => {
             setSaveState("saved");
-          }
-        } catch {
+            if (manual) setFeedback({ variant: "success", text: editorCopy.autosaveSavedHint });
+          },
+        );
+      } catch (error) {
+        if (error instanceof Response) {
+          const conflict = error.status === 409;
+          setSaveState(conflict ? "conflict" : "idle");
+          setFeedback({
+            variant: "error",
+            text: conflict
+              ? catalog.errors.versionConflict
+              : error.status === 429
+                ? formatRetryAfterMessage(
+                    parseRetryAfterSeconds(error, await error.json().catch(() => null)),
+                  )
+                : catalog.errors.unexpectedErrorTitle,
+          });
+        } else {
           setSaveState("offline");
+          setFeedback({ variant: "error", text: p2Copy.auth.errorNetwork });
         }
-      })();
-    }, 2800);
+      }
+    },
+    [
+      workId,
+      publishing,
+      editor,
+      localSnapshot,
+      isOffline,
+      reportLocalFailure,
+      draftQueue,
+      version,
+      editorCopy.autosaveSavedHint,
+      catalog.errors,
+      p2Copy.auth.errorNetwork,
+    ],
+  );
 
+  // One actor/work recovery key preserves the complete chapter order through reloads.
+  useEffect(() => {
+    if (!draftQueue.dirty || !editor || publishing) return;
+    const localTimer = window.setTimeout(() => {
+      void saveLocalStudioDraft(localSnapshot(JSON.stringify(editor.getJSON()))).then((ok) => {
+        if (!ok && draftQueue.dirty) reportLocalFailure();
+        else if (isOffline) setSaveState("offline");
+      });
+    }, 1200);
+    const serverTimer = window.setTimeout(() => {
+      if (!isOffline && draftQueue.dirty) void saveDraft(false);
+    }, 2800);
     return () => {
       window.clearTimeout(localTimer);
       window.clearTimeout(serverTimer);
     };
-  }, [
-    catalog.errors.versionConflict,
-    idbKey,
-    localSnapshot,
-    workId,
-    activeChapterId,
-    version,
-    title,
-    subtitleHook,
-    motifTag,
-    contentHtml,
-    rawCustomCss,
-    sidenotes,
-    isOffline,
-    editor,
-  ]);
+  }, [draftQueue, editor, publishing, localSnapshot, reportLocalFailure, isOffline, saveDraft]);
 
   const insertExperimentalBlock = useCallback(
     (blockType: ExperimentalBlockType) => {
       if (!editor) return;
-      dirtyRef.current = true;
+      markDirty();
       setSlashMenuOpen(false);
 
       // Remove leading `/` typed to trigger slash menu
@@ -710,7 +853,7 @@ export function WorkStudioEditor({
         }
       }
     },
-    [editor, sidenotes.length],
+    [editor, sidenotes.length, markDirty],
   );
 
   useEffect(() => {
@@ -724,7 +867,7 @@ export function WorkStudioEditor({
       if (lower.endsWith(".md") || lower.endsWith(".txt")) {
         const text = await file.text();
         const html = convertMarkdownToStudioHtml(text);
-        dirtyRef.current = true;
+        markDirty();
         editor.commands.setContent(html || "<p></p>");
         setContentHtml(editor.getHTML());
         if (!title.trim()) {
@@ -741,7 +884,7 @@ export function WorkStudioEditor({
           setFeedback({ variant: "error", text: `导入 .docx 失败，请检查文件后重试。` });
           return;
         }
-        dirtyRef.current = true;
+        markDirty();
         editor.commands.setContent(res.html || "<p></p>");
         setContentHtml(editor.getHTML());
         if (!title.trim()) {
@@ -758,7 +901,7 @@ export function WorkStudioEditor({
       }
       setFeedback({ variant: "error", text: "目前支持拖入 .docx、.md 或 .txt 文稿。" });
     },
-    [editor, title],
+    [editor, title, markDirty, setTitle],
   );
 
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
@@ -841,7 +984,7 @@ export function WorkStudioEditor({
         if (job.status === "committed") {
           const src = job.publicUrl || job.mediaPath;
           if (src && purpose === "work_image" && editor) {
-            dirtyRef.current = true;
+            markDirty();
             editor
               .chain()
               .focus()
@@ -868,44 +1011,10 @@ export function WorkStudioEditor({
   };
 
   const handleSaveDraftManual = async () => {
-    const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
-    await saveLocalStudioDraft(localSnapshot(docJson));
-    if (!workId) {
-      // Create initial draft row on server via publish(visibility: "draft")
-      await handlePublish("draft");
-      return;
-    }
-
-    setSaveState("saving");
-    try {
-      const res = await fetch(`/api/desk/works/${encodeURIComponent(workId)}/draft`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          workId,
-          chapterId: activeChapterId,
-          baseVersion: version,
-          draftTitle: title,
-          draftDocJson: docJson,
-          draftRawCss: rawCustomCss,
-          draftSidenotesJson: JSON.stringify(sidenotes),
-        }),
-      });
-      if (res.status === 409) {
-        setSaveState("conflict");
-        setFeedback({ variant: "error", text: catalog.errors.versionConflict });
-        return;
-      }
-      if (!res.ok) {
-        setFeedback({ variant: "error", text: catalog.errors.unexpectedErrorTitle });
-        return;
-      }
-      setSaveState("saved");
-      setFeedback({ variant: "success", text: editorCopy.autosaveSavedHint });
-    } catch {
-      setSaveState("offline");
-      setFeedback({ variant: "info", text: catalog.chrome.status.offlineBanner });
-    }
+    if (workId) return saveDraft(true);
+    if (!editor) return;
+    await saveLocalStudioDraft(localSnapshot(JSON.stringify(editor.getJSON())));
+    await handlePublish("draft");
   };
 
   const handlePublish = async (overrideVisibility?: WorkVisibility) => {
@@ -925,6 +1034,7 @@ export function WorkStudioEditor({
     setPublishing(true);
     setFeedback(null);
     try {
+      await draftQueue.drain();
       const docJson = editor ? JSON.stringify(editor.getJSON()) : null;
       const html = editor ? editor.getHTML() : contentHtml;
 
@@ -941,32 +1051,15 @@ export function WorkStudioEditor({
           }>
         | undefined;
       if (structureMode === "multi_chapter") {
-        const flushed: StudioChapterRecord[] =
-          chapters.length > 0
-            ? chapters.map((ch) =>
-                ch.id === activeChapterId
-                  ? { ...ch, contentHtml: html, contentDocJson: docJson }
-                  : ch,
-              )
-            : [
-                {
-                  id: `local-ch-${Date.now().toString(36)}`,
-                  slug: "chapter-1",
-                  title: "第 1 章",
-                  sortOrder: 0,
-                  contentHtml: html,
-                  contentDocJson: docJson,
-                  sidenotes: [],
-                  visibility: draft ? "draft" : "published",
-                },
-              ];
-        if (!draft && !flushed.some((ch) => ch.visibility !== "draft")) {
-          // Promote first chapter automatically when publishing if every chapter was still marked draft.
-          flushed[0] = {
-            ...flushed[0]!,
-            visibility: targetVisibility === "members_only" ? "members_only" : "published",
-          };
+        if (!canPublishChapters(chapters, targetVisibility) || !chapters.length) {
+          setFeedback({ variant: "error", text: COPY.errors["chapters_required"]! });
+          return;
         }
+        const flushed = chapters.map((ch) =>
+          ch.id === activeChapterId
+            ? { ...ch, contentHtml: html, contentDocJson: docJson, sidenotes }
+            : ch,
+        );
         setChapters(flushed);
         if (!activeChapterId && flushed[0]) setActiveChapterId(flushed[0].id);
         chaptersPayload = flushed.map((ch, idx) => ({
@@ -996,6 +1089,22 @@ export function WorkStudioEditor({
         motifTag: motifTag.trim(),
         structureMode,
         ...(chaptersPayload ? { chapters: chaptersPayload } : {}),
+        ...(draft
+          ? {
+              privateDraftDocJson: draftDocument(
+                chapters,
+                activeChapterId,
+                html,
+                docJson,
+                structureMode,
+                singleBody,
+                sidenotes,
+                bgm,
+              ),
+            }
+          : {}),
+        sidenotesJson: JSON.stringify(sidenotes),
+        bgm,
         contentDocJson: docJson,
         contentHtml: html,
         rawCustomCss,
@@ -1074,7 +1183,7 @@ export function WorkStudioEditor({
       const nextVersion = body.version ?? version + 1;
       const nextVis = body.visibility ?? targetVisibility;
 
-      dirtyRef.current = false;
+      draftQueue.reset();
       setWorkId(nextId ?? null);
       setSlug(nextSlug);
       setVersion(nextVersion);
@@ -1085,6 +1194,8 @@ export function WorkStudioEditor({
       if (body.cssWarnings) {
         setCssWarnings(body.cssWarnings);
       }
+      let savedChapters = chapters;
+      let savedActive = activeChapterId;
       if (body.chapters && body.chapters.length > 0) {
         const activeIdx = chapters.findIndex((c) => c.id === activeChapterId);
         const syncedChapters: StudioChapterRecord[] = body.chapters.map((savedCh, idx) => {
@@ -1096,20 +1207,33 @@ export function WorkStudioEditor({
             sortOrder: savedCh.sortOrder,
             contentHtml: prev?.id === activeChapterId ? html : (prev?.contentHtml ?? ""),
             contentDocJson: prev?.id === activeChapterId ? docJson : (prev?.contentDocJson ?? null),
-            sidenotes: prev?.sidenotes ?? [],
+            sidenotes: prev?.id === activeChapterId ? sidenotes : (prev?.sidenotes ?? []),
             visibility: savedCh.visibility,
           };
         });
         setChapters(syncedChapters);
         const nextActive = syncedChapters[Math.max(0, activeIdx)] ?? syncedChapters[0] ?? null;
+        savedChapters = syncedChapters;
+        savedActive = nextActive?.id ?? null;
         if (nextActive) setActiveChapterId(nextActive.id);
       }
       setChangeNote("");
       setIsMilestone(false);
       if (draft && nextId) {
-        const nextKey = `${initialData.actor.id}:${nextId}:${activeChapterId ?? "root"}`;
+        const nextKey = `${initialData.actor.id}:${nextId}:root`;
         const transferred = await saveLocalStudioDraft({
           ...localSnapshot(docJson),
+          contentHtml: html,
+          contentDocJson: draftDocument(
+            savedChapters,
+            savedActive,
+            html,
+            docJson,
+            structureMode,
+            singleBody,
+            sidenotes,
+            bgm,
+          ),
           key: nextKey,
           baseVersion: nextVersion,
         } as LocalPublicationDraft);
@@ -1160,7 +1284,7 @@ export function WorkStudioEditor({
 
   const handleRollbackRevision = (rev: StudioRevisionRecord) => {
     if (!editor) return;
-    dirtyRef.current = true;
+    markDirty();
     editor.commands.setContent(rev.snapshotHtml || "<p></p>");
     setContentHtml(rev.snapshotHtml);
     setRawCustomCss(rev.snapshotRawCss);
@@ -1179,7 +1303,7 @@ export function WorkStudioEditor({
       setChapters((prev) =>
         prev.map((ch) =>
           ch.id === activeChapterId
-            ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow }
+            ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow, sidenotes }
             : ch,
         ),
       );
@@ -1187,16 +1311,10 @@ export function WorkStudioEditor({
     const target = chapters.find((ch) => ch.id === chapterId);
     if (!target) return;
     setActiveChapterId(chapterId);
-    const draft = existing?.drafts.find(
-      (d) => d.chapterId === chapterId && d.baseVersion === version,
-    );
-    if (
-      visitedChapters.current.has(chapterId) ||
-      !restoreDraftContent(editor, draft?.draftDocJson)
-    ) {
+    setSidenotes(target.sidenotes);
+    if (!restoreDraftContent(editor, target.contentDocJson)) {
       editor.commands.setContent(target.contentHtml || "<p></p>", { emitUpdate: false });
     }
-    visitedChapters.current.add(chapterId);
     setContentHtml(editor.getHTML());
   };
 
@@ -1208,7 +1326,7 @@ export function WorkStudioEditor({
     if (!moved) return;
     copy.splice(nextIdx, 0, moved);
     setChapters(copy.map((ch, idx) => ({ ...ch, sortOrder: idx })));
-    dirtyRef.current = true;
+    markDirty();
   };
 
   const addLocalChapter = () => {
@@ -1229,16 +1347,16 @@ export function WorkStudioEditor({
     setChapters((prev) => [
       ...prev.map((ch) =>
         ch.id === activeChapterId
-          ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow }
+          ? { ...ch, contentHtml: currentHtmlNow, contentDocJson: currentDocNow, sidenotes }
           : ch,
       ),
       newCh,
     ]);
-    visitedChapters.current.add(newCh.id);
     setActiveChapterId(newCh.id);
+    setSidenotes([]);
     editor?.commands.setContent("<p></p>");
     setContentHtml("<p></p>");
-    dirtyRef.current = true;
+    markDirty();
   };
 
   const deleteLocalChapter = (chapterId: string) => {
@@ -1252,31 +1370,49 @@ export function WorkStudioEditor({
     if (activeChapterId === chapterId) {
       const next = remaining[Math.max(0, idx - 1)] ?? remaining[0] ?? null;
       setActiveChapterId(next?.id ?? null);
+      setSidenotes(next?.sidenotes ?? []);
       if (next && editor) {
         editor.commands.setContent(next.contentHtml || "<p></p>", { emitUpdate: false });
-        setContentHtml(next.contentHtml || "<p></p>");
+        setContentHtml(editor.getHTML());
       }
     }
-    dirtyRef.current = true;
+    markDirty();
   };
 
   const handleStructureModeChange = (nextMode: "single" | "multi_chapter") => {
-    dirtyRef.current = true;
+    if (!editor || nextMode === structureMode) return;
+    const body = {
+      sidenotes,
+      contentHtml: editor.getHTML(),
+      contentDocJson: JSON.stringify(editor.getJSON()),
+    };
+    const target =
+      nextMode === "single"
+        ? singleBody
+        : (chapters.find((ch) => ch.id === activeChapterId) ?? chapters[0]);
+    if (structureMode === "multi_chapter") {
+      setChapters(chapters.map((ch) => (ch.id === activeChapterId ? { ...ch, ...body } : ch)));
+    } else {
+      setSingleBody(body);
+      setActiveChapterId(activeChapterId ?? chapters[0]?.id ?? null);
+    }
+    if (target) {
+      setSidenotes(target.sidenotes ?? []);
+      if (!restoreDraftContent(editor, target.contentDocJson))
+        editor.commands.setContent(target.contentHtml || "<p></p>", { emitUpdate: false });
+      setContentHtml(editor.getHTML());
+    }
+    markDirty();
     setStructureMode(nextMode);
     if (nextMode === "multi_chapter" && chapters.length === 0) {
-      const currentHtmlNow = editor ? editor.getHTML() : contentHtml;
-      const currentDocNow = editor ? JSON.stringify(editor.getJSON()) : null;
       const firstCh: StudioChapterRecord = {
         id: `local-ch-${Date.now().toString(36)}-1`,
         slug: "chapter-1",
         title: "第 1 章",
         sortOrder: 0,
-        contentHtml: currentHtmlNow || "<p></p>",
-        contentDocJson: currentDocNow,
-        sidenotes: [],
+        ...body,
         visibility: "published",
       };
-      visitedChapters.current.add(firstCh.id);
       setChapters([firstCh]);
       setActiveChapterId(firstCh.id);
     }
@@ -1308,12 +1444,12 @@ export function WorkStudioEditor({
     onTabChange: setDrawerTab,
     layoutPreset,
     onLayoutPresetChange: (preset: WorkLayout) => {
-      dirtyRef.current = true;
+      markDirty();
       setLayoutPreset(preset);
     },
     rawCustomCss,
     onRawCustomCssChange: (css: string) => {
-      dirtyRef.current = true;
+      markDirty();
       setRawCustomCss(css);
     },
     cssWarnings,
@@ -1322,16 +1458,19 @@ export function WorkStudioEditor({
     colorSchemePolicy,
     typography,
     onTypographyChange: (next: WorkTypographyConfigDto) => {
-      dirtyRef.current = true;
+      markDirty();
       setTypography(next);
     },
     sidenotes,
     onSidenotesChange: (next: readonly PublicWorkSidenoteDto[]) => {
-      dirtyRef.current = true;
+      markDirty();
       setSidenotes(next);
     },
     bgm,
-    onBgmChange: setBgm,
+    onBgmChange: (next: PublicWorkBgmDto) => {
+      markDirty();
+      setBgm(next);
+    },
     uploadingAttachment,
     uploadNotice,
     onUploadAttachment: (file: File, strat: "auto" | "dim" | "no-dim" | "paperize") =>
@@ -1344,6 +1483,7 @@ export function WorkStudioEditor({
 
   return (
     <div
+      inert={publishing}
       className="flex min-h-dvh flex-col bg-[var(--bg-page)]"
       style={{ "--studio-header-h": `${studioHeaderHeight}px` } as CSSProperties}
     >
@@ -1464,7 +1604,7 @@ export function WorkStudioEditor({
 
             <PaperButton
               variant="secondary"
-              disabled={publishing}
+              disabled={publishing || !editor || saveState === "saving"}
               onClick={() => void handleSaveDraftManual()}
             >
               {editorCopy.saveDraftAction}
@@ -1473,7 +1613,7 @@ export function WorkStudioEditor({
             <ArictiaButton
               type="button"
               tone="zone"
-              disabled={publishing}
+              disabled={publishing || !editor}
               onClick={() => void handlePublish()}
             >
               {publishing
@@ -1494,7 +1634,8 @@ export function WorkStudioEditor({
         {onlineRestoredNotice ? (
           <StatusNotice variant="success">{catalog.chrome.status.onlineRestored}</StatusNotice>
         ) : null}
-        {pendingLocalDraft ? (
+        {pendingLocalDraft &&
+        (pendingLocalDraft.key === idbKey || pendingLocalDraft.key === legacyKey) ? (
           <StatusNotice variant="info">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <span>{studioCopy.draftRestoreBanner}</span>
@@ -1502,12 +1643,38 @@ export function WorkStudioEditor({
                 <PaperButton
                   variant="secondary"
                   onClick={() => {
+                    if (!editor) return;
                     setTitle(pendingLocalDraft.title);
                     setSubtitleHook(pendingLocalDraft.subtitleHook);
                     setMotifTag(pendingLocalDraft.motifTag);
                     setRawCustomCss(pendingLocalDraft.rawCustomCss);
-                    editor?.commands.setContent(pendingLocalDraft.contentHtml || "<p></p>");
-                    setContentHtml(pendingLocalDraft.contentHtml);
+                    const recovered =
+                      pendingLocalDraft.key === idbKey
+                        ? readChapterDraft(
+                            pendingLocalDraft.contentDocJson,
+                            chapters,
+                            pendingLocalDraft.contentHtml,
+                          )
+                        : null;
+                    if (recovered) {
+                      setStructureMode(recovered.structureMode);
+                      setSingleBody(recovered.single);
+                      setActiveChapterId(recovered.activeChapterId);
+                      setChapters(recovered.chapters);
+                    }
+                    setSidenotes(
+                      recovered?.active.sidenotes ??
+                        readDraftNotes(pendingLocalDraft.sidenotesJson) ??
+                        [],
+                    );
+                    if (recovered?.bgm) setBgm(recovered.bgm);
+                    const body = recovered?.active ?? pendingLocalDraft;
+                    if (!restoreDraftContent(editor, body.contentDocJson))
+                      editor.commands.setContent(body.contentHtml || "<p></p>", {
+                        emitUpdate: false,
+                      });
+                    markDirty();
+                    setContentHtml(editor.getHTML());
                     setPendingLocalDraft(null);
                   }}
                 >
@@ -1516,7 +1683,7 @@ export function WorkStudioEditor({
                 <PaperButton
                   variant="secondary"
                   onClick={() => {
-                    void clearLocalStudioDraft(idbKey);
+                    void clearLocalStudioDraft(pendingLocalDraft.key);
                     setPendingLocalDraft(null);
                   }}
                 >
@@ -1556,6 +1723,7 @@ export function WorkStudioEditor({
               </h2>
               <button
                 type="button"
+                disabled={!isOwner}
                 onClick={addLocalChapter}
                 className="inline-flex min-h-[36px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] hover:underline"
               >
@@ -1606,7 +1774,7 @@ export function WorkStudioEditor({
                       >
                         <Icon name="arrow-down" size={12} />
                       </button>
-                      {chapters.length > 1 ? (
+                      {isOwner && chapters.length > 1 ? (
                         <button
                           type="button"
                           aria-label="删除章节"
@@ -1659,7 +1827,7 @@ export function WorkStudioEditor({
                 type="text"
                 value={title}
                 onChange={(e) => {
-                  dirtyRef.current = true;
+                  markDirty();
                   setTitle(e.target.value);
                 }}
                 placeholder={studioCopy.titlePlaceholder}
@@ -1672,7 +1840,7 @@ export function WorkStudioEditor({
                 value={subtitleHook}
                 maxLength={240}
                 onChange={(e) => {
-                  dirtyRef.current = true;
+                  markDirty();
                   setSubtitleHook(e.target.value);
                 }}
                 placeholder={studioCopy.subtitlePlaceholder}
@@ -1700,7 +1868,7 @@ export function WorkStudioEditor({
                     maxLength={WORK_MOTIF_TAG_MAX_LENGTH}
                     value={motifTag}
                     onChange={(e) => {
-                      dirtyRef.current = true;
+                      markDirty();
                       setMotifTag(e.target.value);
                     }}
                     placeholder={editorCopy.motifTagPlaceholder}
@@ -1777,7 +1945,7 @@ export function WorkStudioEditor({
                     initialData={initialData}
                     value={settings}
                     onChange={(next) => {
-                      dirtyRef.current = true;
+                      markDirty();
                       setSettings(next);
                     }}
                   />
@@ -1908,7 +2076,7 @@ export function WorkStudioEditor({
                         >
                           <Icon name="arrow-down" size={13} />
                         </button>
-                        {chapters.length > 1 ? (
+                        {isOwner && chapters.length > 1 ? (
                           <button
                             type="button"
                             aria-label="删除章节"
@@ -1924,7 +2092,12 @@ export function WorkStudioEditor({
                         ) : null}
                       </div>
                     ))}
-                    <PaperButton type="button" variant="secondary" onClick={addLocalChapter}>
+                    <PaperButton
+                      type="button"
+                      variant="secondary"
+                      disabled={!isOwner}
+                      onClick={addLocalChapter}
+                    >
                       {studioCopy.addChapterAction}
                     </PaperButton>
                   </div>
@@ -1939,7 +2112,7 @@ export function WorkStudioEditor({
                         maxLength={200}
                         onChange={(e) => {
                           const nextTitle = e.target.value;
-                          dirtyRef.current = true;
+                          markDirty();
                           setChapters((prev) =>
                             prev.map((ch) =>
                               ch.id === activeChapter.id ? { ...ch, title: nextTitle } : ch,
@@ -1952,15 +2125,16 @@ export function WorkStudioEditor({
                     <div className="min-w-[130px]">
                       <HairlineSelect
                         label="本章状态"
-                        value={activeChapter.visibility === "draft" ? "draft" : "published"}
+                        disabled={!isOwner}
+                        value={activeChapter.visibility}
                         onChange={(e) => {
                           const nextVis =
                             e.target.value === "draft"
                               ? ("draft" as const)
-                              : visibility === "members_only"
+                              : e.target.value === "members_only" || visibility === "members_only"
                                 ? ("members_only" as const)
                                 : ("published" as const);
-                          dirtyRef.current = true;
+                          markDirty();
                           setChapters((prev) =>
                             prev.map((ch) =>
                               ch.id === activeChapter.id ? { ...ch, visibility: nextVis } : ch,
@@ -1969,6 +2143,7 @@ export function WorkStudioEditor({
                         }}
                       >
                         <option value="published">随作品公开</option>
+                        <option value="members_only">{deskCopy.visibilityMembersOnly}</option>
                         <option value="draft">暂存草稿</option>
                       </HairlineSelect>
                     </div>

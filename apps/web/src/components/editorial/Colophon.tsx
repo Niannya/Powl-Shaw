@@ -2,6 +2,7 @@ import Link from "next/link";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
 import { MOBILE_APP_COPY, P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
+import { AppDownloadIconTrigger } from "@/components/editorial/AppDownloadIconTrigger";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { Icon } from "@/components/primitives/Icon";
 
@@ -120,16 +121,7 @@ export function Colophon({
             >
               <Icon name="rss" size={16} />
             </Link>
-            <a
-              href={mobile.githubReleasesUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-label={mobile.updateOpenGithubAction}
-              title={mobile.updateOpenGithubAction}
-              className="ps-icon-action h-[36px] w-[36px] max-sm:h-[44px] max-sm:w-[44px]"
-            >
-              <Icon name="download" size={16} />
-            </a>
+            <AppDownloadIconTrigger ariaLabel={mobile.updateCheckAction} />
             <Link
               href="/"
               aria-label={colophon.backToPrologue}

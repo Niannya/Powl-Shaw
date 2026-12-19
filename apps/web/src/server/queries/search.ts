@@ -450,7 +450,7 @@ async function searchWorksGroup(
                 ON w.id = CASE WHEN sd.doc_type = 'work' THEN sd.entity_id ELSE wc.work_id END
              WHERE sd.doc_type IN ('work', 'work_chapter')
                AND ${workScopes}
-               AND (sd.doc_type = 'work' OR ${chapterScopes})
+               AND (sd.doc_type = 'work' OR (w.structure_mode='multi_chapter' AND ${chapterScopes}))
                AND ${documentVisibilityClause(actor)}
                AND ${match.sql}
           ),
@@ -890,9 +890,11 @@ async function searchEssaysGroup(
   const rows = await runDocumentGroup(client, raw, ["e.title", "b.title"], limit, (match) => ({
     sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  e.title AS essay_title, e.visibility AS essay_visibility,
-                 e.has_spoiler_warning,
+                 e.has_spoiler_warning, e.max_spoiler_chapter_index,
                  b.slug AS book_slug, b.title AS book_title,
                  a.display_name AS author_display,
+                 enr.spoiler_lock_enabled AS enr_spoiler_lock,
+                 enr.last_chapter_index AS enr_last_chapter,
                  CASE
                    WHEN LOWER(e.title) = LOWER(?) THEN 0
                    WHEN LOWER(e.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
@@ -903,14 +905,16 @@ async function searchEssaysGroup(
             JOIN reading_essays e ON e.id = sd.entity_id
             JOIN reading_books b ON b.id = e.book_id
             LEFT JOIN authors a ON a.id = e.author_id
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
            WHERE sd.doc_type = 'essay'
              AND b.status <> 'taken_down'
+             AND b.deleted_at IS NULL
              AND ${essayScope}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
            ORDER BY match_rank ASC, e.created_at DESC, e.id ASC
            LIMIT ?`,
-    args: [normalized, pattern, pattern, ...match.args, limit],
+    args: [normalized, pattern, pattern, actor?.id ?? "", ...match.args, limit],
   }));
 
   return finalizeHits(
@@ -918,20 +922,40 @@ async function searchEssaysGroup(
       const title = readString(row, "essay_title");
       const bookTitle = readString(row, "book_title");
       const author = readNullableString(row, "author_display");
+      const maxSpoilerCh =
+        row["max_spoiler_chapter_index"] === null || row["max_spoiler_chapter_index"] === undefined
+          ? null
+          : readNumber(row, "max_spoiler_chapter_index");
+      const hasChapterSpoiler = maxSpoilerCh !== null && maxSpoilerCh > 0;
+      const spoilerUnlockedForActor =
+        actor !== null &&
+        row["enr_last_chapter"] !== null &&
+        row["enr_last_chapter"] !== undefined &&
+        (readNumber(row, "enr_spoiler_lock") === 0 ||
+          (maxSpoilerCh !== null && readNumber(row, "enr_last_chapter") >= maxSpoilerCh));
+      const isSpoilerZone =
+        readNumber(row, "has_spoiler_warning") === 1 ||
+        (hasChapterSpoiler && !spoilerUnlockedForActor) ||
+        (!hasChapterSpoiler && readNumber(row, "is_spoiler_zone") === 1);
       return {
         group: "essays",
         title,
         href: `/reading/${readString(row, "book_slug")}/essays/${readString(row, "entity_id")}`,
         subtitleMeta: [bookTitle, author].filter((value) => value !== null).join(" · ") || null,
         trackVariant: null,
-        isSpoilerZone:
-          readNumber(row, "is_spoiler_zone") === 1 || readNumber(row, "has_spoiler_warning") === 1,
-        excerptSegments: toExcerptSegments(readString(row, "plain_excerpt_text"), raw, title),
+        isSpoilerZone,
+        excerptSegments: isSpoilerZone
+          ? []
+          : toExcerptSegments(readString(row, "plain_excerpt_text"), raw, title),
       };
     }),
     limit,
   );
 }
+
+const SALON_BOOK_QUOTE_GATE = readingGateSql(
+  "CAST(json_extract(p.source_ref_json, '$.chapterIndex') AS INTEGER)",
+);
 
 async function searchSalonGroup(
   client: LibsqlClient,
@@ -941,34 +965,72 @@ async function searchSalonGroup(
 ): Promise<SearchHitDto[]> {
   const salonScope =
     actor === null ? "p.visibility = 'public'" : "p.visibility IN ('public', 'members_only')";
+  const bookQuoteGateSql =
+    actor === null
+      ? `NOT (p.source_ref_json IS NOT NULL AND json_valid(p.source_ref_json) AND json_extract(p.source_ref_json, '$.targetType') = 'book_chapter')`
+      : `(
+          p.source_ref_json IS NULL
+          OR NOT json_valid(p.source_ref_json)
+          OR json_extract(p.source_ref_json, '$.targetType') <> 'book_chapter'
+          OR EXISTS (
+            SELECT 1 FROM reading_books b
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
+             WHERE b.deleted_at IS NULL
+               AND (
+                 (json_extract(p.source_ref_json, '$.bookId') IS NOT NULL AND b.id = CAST(json_extract(p.source_ref_json, '$.bookId') AS TEXT))
+                 OR (json_extract(p.source_ref_json, '$.bookId') IS NULL AND b.slug = CAST(json_extract(p.source_ref_json, '$.bookSlug') AS TEXT))
+               )
+               AND CAST(json_extract(p.source_ref_json, '$.chapterIndex') AS INTEGER) >= 1
+               AND ${SALON_BOOK_QUOTE_GATE}
+          )
+        )`;
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
-  const rows = await runDocumentGroup(
-    client,
-    raw,
-    ["p.title", "COALESCE(NULLIF(u.profile_nickname,''),p.display_name)"],
-    limit,
-    (match) => ({
-      sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
-                 p.channel, p.title AS post_title, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name,
+  const isBlindSalonQuoteSql = `(
+    (p.source_work_id IS NOT NULL AND EXISTS (
+      SELECT 1 FROM work_authors wa WHERE wa.work_id = p.source_work_id AND wa.is_revealed = 0
+    ))
+    OR (
+      p.source_ref_json IS NOT NULL
+      AND json_valid(p.source_ref_json)
+      AND COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 1
+    )
+  )`;
+  const displayExpr = `CASE WHEN p.author_id IS NOT NULL OR ${isBlindSalonQuoteSql} THEN p.display_name ELSE COALESCE(NULLIF(trim(u.profile_nickname), ''), '成员') END`;
+  const rows = await runDocumentGroup(client, raw, ["p.title", displayExpr], limit, (match) => ({
+    sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
+                 p.channel, p.title AS post_title,
+                 ${displayExpr} AS display_name,
                  CASE
                    WHEN p.title IS NOT NULL AND LOWER(p.title) = LOWER(?) THEN 0
                    WHEN p.title IS NOT NULL AND LOWER(p.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
-                   WHEN LOWER(COALESCE(NULLIF(u.profile_nickname,''),p.display_name,'')) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                   WHEN LOWER(${displayExpr}) LIKE LOWER(?) ESCAPE '\\' THEN 2
                    ELSE 3
                  END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN salon_posts p ON p.id = sd.entity_id AND p.deleted_at IS NULL
-            LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
+            LEFT JOIN users u
+              ON p.author_id IS NULL
+             AND NOT ${isBlindSalonQuoteSql}
+             AND p.user_id = u.id
+             AND u.status = 'active'
+             AND u.is_active = 1
            WHERE sd.doc_type = 'salon'
              AND ${salonScope}
+             AND ${bookQuoteGateSql}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
            ORDER BY match_rank ASC, p.last_activity_at DESC, p.id ASC
            LIMIT ?`,
-      args: [normalized, pattern, pattern, ...match.args, limit],
-    }),
-  );
+    args: [
+      normalized,
+      pattern,
+      pattern,
+      ...(actor === null ? [] : [actor.id]),
+      ...match.args,
+      limit,
+    ],
+  }));
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -1126,7 +1188,7 @@ export async function searchMyBubbles(
                (mb.target_type = 'work' AND w.visibility IN ('published', 'members_only'))
                OR (mb.target_type = 'work_chapter'
                    AND wc.visibility IN ('published', 'members_only')
-                   AND w2.visibility IN ('published', 'members_only'))
+                   AND w2.structure_mode='multi_chapter' AND w2.visibility IN ('published', 'members_only'))
                OR (mb.target_type = 'book_chapter'
                    AND b.status <> 'taken_down'
                    AND ${BOOK_CHAPTER_GATE})

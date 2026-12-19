@@ -4,12 +4,42 @@
 
 ---
 
-## [2026-12-20] 全站检索系统重构、提问箱作者下拉选择、隐形字符防线与全仓安全/体验修复
+## v0.2.5（2026-12-20）
+
+本版汇合三轮系统遍历排查、双模型交叉红队审查修复与**中国大陆直连网站/APP 体验专项优化**。网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.5.json)，更新接口的内置说明和 GitHub Release 从同一文件读取。
+
+### 国内直连网站与 APP 弱网体验专项优化
+
+- **同源国内直连安装包下载通道（免代理更新）**：新增 `GET/HEAD /api/app/download/[tag]/[platform]`（与 `/api/app/version` 共用 `apps/web/src/lib/server/app-release.ts`），严格校验官方 GitHub Release 资产路径、文件名与二进制 MIME 白名单，支持 `Range` / `206` 断点续传（带 `Content-Range` 校验与 `Vary: Range`）及完整 `200` 二进制边缘不可变缓存（`s-maxage=604800, immutable`），异常统一 `502 + no-store`；`AppUpdateDialog`（含页脚 `Colophon` `<AppDownloadIconTrigger>` 与移动抽屉）默认走破晓国内直连通道下载 APK/IPA（桌面同时呈现 Android + iOS 直连按钮），并保留 GitHub Releases 备用入口。
+- **零库连通探测、边缘缓存与前端弱网调度**：新增零数据库查询的 `GET/HEAD /api/ping`（仅对 Capacitor 壳源 `https://localhost` / `capacitor://localhost` 反射 CORS）；`proxy.ts` matcher 放行 `/audio`、`/brand-mark.svg`、`/offline-shell.*`、`/api/ping`、`/api/app/download`；`next.config.ts` 为 manifest、图标与离线壳补齐显式边缘缓存头；`/api/app/version` 缓存态附 `s-maxage=60, stale-while-revalidate=300`；遵循 Modern Web Guidance 为次要拉丁字体 `Newsreader` 标记 `fetchPriority="low"`，为后台更新/未读数/文学时钟/悬停预览/进度同步标记 `priority: "low"` 加超时护栏；`NativeAppBridge` 改探 `/api/ping` 并在路由加载超 4.5s 时呈现克制纸面慢网提示与 `/offline` 快捷入口。
+- **APP 离线中心与冷启体验升级**：`apps/mobile/scripts/build-shell.mjs` 改用真 CORS `/api/ping` 校验 HTTP 200（阻断 `no-cors` 误判 502/503/522/524 引发死循环）、安全保留 `?from=` 原阅读页（防 `//` 协议相对开放重定向并二次校验 `origin`）、细分 Android/iOS 国内常见网络错误码（DNS/超时/重置/TLS）提示、联网恢复自动轻探并内置国内直连下载按钮；`capacitor.config.ts` 将 `SplashScreen.launchShowDuration` 调优至 `3000ms` 消除国内弱网冷启白屏。
+
+### 隐私防线、主权归档与权限隔离
+
+- **主权公开归档深度脱敏与灾备恢复非空库护栏**：`sanitizeSovereignDump` 彻底过滤草稿作品/草稿章节/未揭面署名、清空 `work_revisions`/`pen_name_claims`/`upload_jobs` 导出行，剥离未授权 `raw_custom_css`、`review_postscripts.{user_id,author_id}`、`users.askbox_author_id`、私有 `work_marks`、`private_self` 气泡的子回复/反应及匿名作者评论的 `user_id`；`restoreDisasterBundle` 恢复前先校验 52 张非 FTS 表全空（拒覆非空库且校验通过前绝不清理目标媒体目录），随后逐表清表消除 `users` 触发器插入默认 `user_grants` 导致的 `UNIQUE` 冲突。
+- **跨账号本地存储强隔离**：新增不可逆单向 `opaqueAccountScope`（零暴露登录名与内部 ID），`POST /api/auth/{login,register}` 同步返回并在登录/注册/登出时即时刷新/清场，统一隔离评议草稿（IndexedDB）、共读书评草稿（按账号 × 笔名，并修复已有线上书评的时间戳恢复）、共读离线进度队列（`POST /api/reading/[slug]/progress` 强制校验作用域，缺省或错账号返 409）以及会员作品/共读离线书架条目（含原生 `offline-library/session.json`）。
+- **消除原始登录名泄露与权限越界**：展厅帖子/回复与共读气泡回复/「妙批/同感」反应统一使用 `profile_nickname`；收件箱与个人/单笔名 RSS 仅保留经目标表 `author_id`/`judge_display_name` 确证的署名，其余命中 `users.username` 的历史记录统一脱敏为 `'成员'`（杜绝跨账号误关联）；非作者编辑前台严格禁止增改或撤回普通投稿；Proxy 代理层允许活跃成员直访 `members_only` 章节 URL（草稿章节继续严格隔离）；共读下架后收件箱列表与未读计数同步隐藏历史气泡回复摘要。
+- **多篇跨历史笔名认领精确回滚**：`approvePenNameClaim` 逐篇记录 `creditId` / 原 `authorId` / 目标 `authorId` 映射，逐篇回滚精确恢复对应历史署名，杜绝跨笔名认领回滚张冠李戴，对历史歧义申请安全返回 `ambiguous_credit`。
+
+### 创作台、长篇分章与评议系统
+
+- **长篇分章安全与双模式草稿闭环**：公开分章作品根正文/JSON/原注统一仅取自公开首章（杜绝会员章或私人草稿章正文泄露进摘要、检索或非作者编辑器）；取消全草稿章发布时静默提升首章的逻辑；新建稿首次保存草稿同步落盘完整 `ps-chapters-v2` 双模式草稿与本地恢复迁移；修复旧版本私有草稿阻塞新版保存及静默升版问题；补齐单篇/分章原注与 BGM（曲名/歌手/歌词摘录）持久化；非作者编辑会员书加载可见会员章并禁止追加重复首章；分章切回单篇同步清理旧章节检索文档并校验 `structure_mode = 'multi_chapter'`。
+- **评议与多轮活动完整性**：D91 合并评议卷的读者 `.xlsx` 导出与「我未评」筛选统一复用 `loadEditionEventIds()` 涵盖全轮次并解除 2,500 条静默截断；活动关闭通过票（`enable_pass_ticket = 0`）时服务端于新建与编辑评议事务双拦截新票/改票；修复 `review_open = 0` 或归档后编务无法打开既有评议编辑面板；补全茶水间评议的引用/附议/附言挂接及跨作品评议引用的目标作品投影；修复进行中 D91 多轮常规活动已归档前期轮次永久链接跳回 `/events/current`。
+
+### 共读进度、检索防剧透与性能深化
+
+- **共读矩阵、合章与检索防剧透**：合并章节改用 HTML 标签栈统计最外层段落并剥离气泡控件，精确迁移续读、书签与批注；旧共读矩阵延迟提交受 `recorded_at >= updated_at` 保护不再回退新设备进度，顺推采用增量 `1..N` 并集；矩阵服务端直接返回 `isSelf` 并确保本人行入选；跨章推进清零新章段号、无 `?p=` 时自动续读滚动、矩阵调低进度后同步重折遮最新批注；展厅全站检索强制复用共读来源门禁，书评搜索纳入 `max_spoiler_chapter_index` 并在服务端剥离剧透摘要；章节调序/合并同步更新气泡回复通知链接并排除历史空章对 `total_chapters` 的干扰。
+- **全仓高频查询与前端性能实测优化**：消除展厅共读摘句 N+1（10 条摘句 SQL `15→6`、15ms RTT 耗时 `-64.5%`）、并行化检索目录（`-43.0%`）、活动卷（`-45.1%`）与首页回源查询；策划台 100 篇稿件权限查询由 ~213 次降至 ≤25 次，工作台撤回资格由 ~76 次降至 ≤6 次，共读相邻调序改 O(1) 原地交换，批注总览聚合限定当前书目，长篇阅读按需只加载当前章正文，评议卷消除无效深链接二次整卷查询，时光机 `/past` 改用无参索引缓存消除高基数 `?s=`/`?page=` 缓存放大；补齐时光机图集 `decoding="async"` 与首页主标题 `text-balance`。
+
+### Android、iOS、PWA 与构建发布
+
+- **离线书架与 PWA 断网壳**：首次安装正确识别 `OS-PLUG-FILE-0008`，索引损坏或读取异常时提示重试并停止覆盖；双存储删除失败保留可重试项，修复原生端 IndexedDB 不可用时删缓存阻断；升级 `/sw.js`（`v4`）优先保活 `/fonts/`、缓存 `/audio/`、新增公开静态零内联脚本 `/offline-shell.html` + `/offline-shell.js`（安装阶段强制核心双文件原子预缓存成功才激活，严守零 `/api/` 与零动态 HTML 缓存红线）。
+- **检查更新与双端发布流水线**：自动检查期间手动点击检查实时升格反馈；GitHub API 与 Atom 双失败明确返回 `fallback`，不续期旧缓存、不触发 24h 节流；预览和正式包离线壳统一跟随原生 `POWLSHAW_VERSION_NAME`；`mobile-release.yml` 强制 Android 正式签名校验及 `platform=all` 双端成功门禁，杜绝同标签重跑旧产物掩盖构建失败。
 
 ### 全站检索系统深度重构与各检索页修复
 
-- **修复单字与标题作品被正文匹配挤出结果（如搜索「鬼」缺少第 9 届破晓《鬼》）**：重构 `apps/web/src/server/queries/search.ts`——为作品、评议、书评、展厅与共读章节全部补齐「精准标题 → 前缀标题 → 标题包含 → 章节/作者 → 摘要/正文」相关性分级排序；作品分组在 SQL 层按 `w.id` `ROW_NUMBER()` 去重后再 `LIMIT`（防止多章长篇独占槽位），并放宽署名子查询以显示已全员揭面的历史未认领作者；`/search` 全页每组上限提升至 `24` 条；下层作品目录（`search-directory.ts`）正式接入 `?q=` 关键词过滤与标题优先排序。
-- **修复活跃用户主页漏检与全角标点失配**：`searchAuthorsGroup` 接入 `users` 活跃主页检索（支持按 `profile_nickname`、`public_profile_slug`、`profile_merged_slugs_json` 与公开简介查找，不再要求必须有公开作品，同时严格不查私密登录 `username`、不泄露未揭面盲审笔名，并对 JSON 列加 `json_valid()` 守卫），并与已认领笔名智能合并去重；保留原始全角标点与 NFKC 双匹配（解决 `破晓小姐（伪）` 等全角名称检索失配）；修复 FTS5 `buildSearchMatchExpression` 将单句内 `_s_` 哨兵误输出为独立 `MATCH` 项导致全库误命中的 P0 缺陷。
+- **修复单字与标题作品被正文匹配挤出结果**：重构 `apps/web/src/server/queries/search.ts`——为作品、评议、书评、展厅与共读章节全部补齐「精准标题 → 前缀标题 → 标题包含 → 章节/作者 → 摘要/正文」相关性分级排序；作品分组在 SQL 层按 `w.id` `ROW_NUMBER()` 去重后再 `LIMIT`（防止多章长篇独占槽位），并放宽署名子查询以显示已全员揭面的历史未认领作者；`/search` 全页每组上限提升至 `24` 条；下层作品目录（`search-directory.ts`）正式接入 `?q=` 关键词过滤与标题优先排序。
+- **修复活跃用户主页漏检与全角标点失配**：`searchAuthorsGroup` 接入 `users` 活跃主页检索（支持按 `profile_nickname`、`public_profile_slug`、`profile_merged_slugs_json` 与公开简介查找，不再要求必须有公开作品，同时严格不查私密登录 `username`、不泄露未揭面盲审笔名，并对 JSON 列加 `json_valid()` 守卫），并与已认领笔名智能合并去重；保留原始全角标点与 NFKC 双匹配（解决 `样例（丙）` 等全角名称检索失配）；修复 FTS5 `buildSearchMatchExpression` 将单句内 `_s_` 哨兵误输出为独立 `MATCH` 项导致全库误命中的 P0 缺陷。
 - **检索界面与全站辅助搜索补齐**：`/search`（`SearchDirectoryClient`）补齐结果副标题 `subtitleMeta`、剧透折遮开关、`directory.filter` 导航同步与字数区间 `NaN` 防护；`SearchModal` 修复 180ms 防抖期回车/方向键误跳转陈旧结果并补 IME 组合态守卫；共读内检索（`reading/search.ts` & `TocOverlayDrawer`）改查实时 `users.profile_nickname`（消除旧昵称侧信道）、补 `total_chapters` 守卫、修复 16 次匹配后截断与切书卡死加载态，并支持气泡 `?p=<idx>#bubble-<ref>` 直达；修复展厅/合集/时光机清除筛选后输入框残留、时光机防匹配 HTML 标签源码并加 `LIMIT 500` 有界查询，以及后台成员搜索空态文案区分。
 
 ### 提问箱找人页「直接选择作者」下拉选单
@@ -18,15 +48,15 @@
 
 ### 全站隐形/空白填充符防线与笔名认领安全修复
 
-- **新增共享可见文本校验（`packages/contracts/src/text-validation.ts`）**：统一封堵普通空格、全角空格、韩文隐形填充符（`U+3164`）、盲文空白（`U+2800`）、零宽字符（`U+200B` 等）、控制符与双向覆写（Bidi RLO）绕过，同时完整兼容合法 Emoji 昵称（如 `果冻🐟️`），接入全部笔名、认领（`claims.ts` / `ClaimsFormClient`）、代收稿（`intake.ts`）、个人资料（`account-profile.ts`）、自由署名评议与正文 Schema；为历史存量隐形署名提供安全可见回退标签（`空白署名`）。
+- **新增共享可见文本校验（`packages/contracts/src/text-validation.ts`）**：统一封堵普通空格、全角空格、韩文隐形填充符（`U+3164`）、盲文空白（`U+2800`）、零宽字符（`U+200B` 等）、控制符与双向覆写（Bidi RLO）绕过，同时完整兼容合法 Emoji 昵称（如 `示例乙🌦️`），接入全部笔名、认领（`claims.ts` / `ClaimsFormClient`）、代收稿（`intake.ts`）、个人资料（`account-profile.ts`）、自由署名评议与正文 Schema；为历史存量隐形署名提供安全可见回退标签（`空白署名`）。
 - **修复笔名合并后历史认领未降级 P0 缺陷**：修正 `apps/web/src/server/works/pen-names.ts` `mergePens()` 中不匹配的正则，将 `[PS_CLAIM_V1:legacy:...]` 准确改写为 `[PS_CLAIM_V1:work_first:...]`，杜绝后续 `rollback_legacy` 剥夺目标笔名归属权；同步收紧 `approvePenNameClaim` 并发认领驳回匹配。
 
 ### 全仓安全、缓存、前端交互与移动端/CI 加固
 
 - **隐私与后端治理修复**：`backup/bundle.ts` 主权公开归档剥离 `work_drafts`、`auth_rate_limits`、`action_rate_limits`、`invite_codes`、`notifications`、密码重置与 RSS 令牌哈希及 `private_self` 私密笔记；`reading/queries.ts` 共读进度矩阵改用 `profile_nickname`（不再暴露登录名 `username`）；`reviews/write.ts` 评议附言校验 `wa.is_revealed = 1` 及全员揭面；`api/admin/works/[slug]/authors/route.ts` 对齐 `moderation`/`members` 权限；`api/reading/[slug]/recent-bubbles` 补单条剧透揭示限流；`reading/bookmarks.ts` 200 条上限事务化防 TOCTOU；`works/publish.ts` 删章同步清 FTS 与非作者目录保同步；`salon/actions.ts` 缓存失效统一改为 `{ expire: 0 }` 并刷新 `salon:folios`；`reading/admin.ts` 修复删章/合并/调序进度映射、合并标题转义与 FTS 重建；`events/queries.ts` 盲审多轮排序保轮次序并防御性屏蔽晋级签；`events/cron.ts` 排除已归档活动提醒；修复 `scripts/apply-library-corrections.ts` `event_submissions` SQL 错参。
 - **前端交互修复**：修复 `EmptyRoomClient` `#room=` 分享链接预览响应解包 P0 缺陷、`WorkStudioEditor` 斜杠菜单闭包/`Enter` 插入/外点与 44px 移动关闭/`beforeunload` 防丢稿与 CSS 预览竞态、`PaperDrawer`/`PaperDialog` 拖选误关、`WorkHoverPreview` 切换账号清缓存与滚动残留、`SelectionFloatBar` 异步 `toggle` 竞态、`BubbleNotesDrawer` 默认账号选择与 ARIA 键盘导航、`ExcerptShareDialog` 原生判定水合、`EditorialHeader` 登出未读清零与离线清共读缓存、`ReviewSilkCanvas` 弹窗 `Escape` 穿透及错误页过早硬刷新。
-- **移动端离线与 CI/运维加固**：`.github/workflows/mobile-release.yml` 消除输入脚本/算术注入并收敛全局权限为 `contents: read`；`offline-cache.ts` 校验写入失败并修复无 IndexedDB 时清空原生 `index.json`；`OfflineShelfClient` 校验相对跳转路径；`/api/app/version` Atom 回退移除未校验下载 URL；`apps/mobile/scripts/build-shell.mjs` 补 `localStorage` 容错、CSP、暗黑阅读纸色 CSS 优先级并同步重建 `android`/`ios` 离线壳资产；`MainActivity.java` 增离线错误页防死循环保护；修复 `disaster-backup.yml` 尾斜杠与成都冷备 `README.md` 文件属主标志。
-- **归档文档**：全仓遍历与修复证据详见 [sitewide-audit-2026-12-20/report.md](docs/specs/sitewide-audit-2026-12-20/report.md)，新增回归测试 `tests/sitewide-audit-regressions.test.ts`（全仓共 145 测试文件 / 2,434 条用例通过）。
+- **移动端离线与 CI/运维加固**：`.github/workflows/mobile-release.yml` 消除输入脚本/算术注入并收敛全局权限为 `contents: read`；`offline-cache.ts` 校验写入失败并修复无 IndexedDB 时清空原生 `index.json`；`OfflineShelfClient` 校验相对跳转路径；`/api/app/version` Atom 回退移除未校验下载 URL；`apps/mobile/scripts/build-shell.mjs` 补 `localStorage` 容错、CSP、暗黑阅读纸色 CSS 优先级，由双端同步脚本重建离线壳；`MainActivity.java` 增离线错误页防死循环保护；修复 `disaster-backup.yml` 尾斜杠与成都冷备 `README.md` 文件属主标志。
+- **归档文档**：全仓遍历与修复证据详见 [sitewide-audit-2026-12-20/report.md](docs/specs/sitewide-audit-2026-12-20/report.md)，新增回归测试 `tests/sitewide-audit-regressions.test.ts`（首轮记录为 145 个测试文件、2,434 条用例通过）。
 
 ---
 

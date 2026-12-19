@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-20 移动端与网页修订及国内直连基线（`v0.2.5`）
+
+- **国内直连网站与 APP 弱网专项优化**：新增同源流式安装包下载通道 `GET/HEAD /api/app/download/[tag]/[platform]`（与 `/api/app/version` 共用 `apps/web/src/lib/server/app-release.ts`，白名单二进制 MIME、支持 `Range`/`206` 续传与完整 `200` 边缘不可变缓存，`AppUpdateDialog` 与页脚 `Colophon` 默认免代理直下并保留 GitHub 备用）；新增零库只读探测 `GET/HEAD /api/ping`（严格仅对 Capacitor 本地壳源 `https://localhost` 与 `capacitor://localhost` 反射 CORS）；`proxy.ts` matcher 放行静态 `/audio`、`/brand-mark.svg`、`/offline-shell.*` 与 `/api/ping`、`/api/app/download`；`next.config.ts` 补齐 manifest/图标/离线壳边缘缓存头；遵循 Modern Web Guidance 为次要拉丁预加载字体设 `fetchPriority="low"`、后台请求设 `priority: "low"`、`NativeAppBridge` 改探 `/api/ping` 并加 4.5s 慢网纸面提示；原生离线中心改用真 CORS `/api/ping` 阻断 502 死循环、保留 `?from=` 原阅读页（防 `//` 开放重定向并二次校验 `origin`）、细分国内网络错误码诊断；`capacitor.config.ts` 调整 `SplashScreen` 为 `3000ms` 过渡减少弱网冷启白屏。
+- **创作、归档、认领与隐私加固**：D90 私有整书草稿与本地恢复统一采用 `ps-chapters-v2`（含单篇/分章双模式与原注/BGM 持久化），公开分章根正文与 JSON 严守仅取公开首章并阻断全草稿章静默公开；多篇跨笔名认领按篇记录 transfer ledger 精确回滚；主权归档全面剥离草稿/修订/认领证明/私密标记/匿名作者身份与私密气泡子记录，灾备恢复新增非空目标库校验（拒覆非空库且校验前不删媒体目录）与逐表清表防触发器冲突；登录/注册同步返回 `opaqueAccountScope`，统一隔离评议/书评草稿、共读进度接口（强制 409 作用域校验）与会员离线条目并登出清理；展厅/共读改用 `profile_nickname`，通知/RSS 仅保留经目标表 `author_id`/`judge_display_name` 确证的署名、其余命中 `username` 一律脱敏为 `'成员'`。
+- **评议、共读与高频性能优化**：D91 合并评议卷读者 `.xlsx` 导出与「我未评」统一复用 `loadEditionEventIds()`，关票开关在新建/编辑评议双拦截，编务可于暂停/归档后编辑既有评议；合章按 HTML 标签栈统计最外层段落并映射摘句章号与通知 URL（不吞库异常），矩阵保存加 `recorded_at >= updated_at` 守卫并由服务端直出 `isSelf`；消除展厅共读摘句、策划台、工作台、长篇阅读、评议卷与共读相邻调序等 10 处查询/缓存瓶颈（含 `/past` 无参索引缓存）。
+- **离线书架、PWA 与双端发布**：原生书架严格识别 `OS-PLUG-FILE-0008`，读取异常停止覆盖并支持重试，删除保留失败可重试态；`/sw.js` 升级至 `v4`（严守零 `/api/` 与零动态 HTML 缓存、优先保活 `/fonts/`、缓存 `/audio/`，安装阶段强制 `/offline-shell.html` 与 `/offline-shell.js` 零内联脚本原子预缓存成功才激活）；网页与 Android / iOS 共用 `apps/web/src/config/mobile-releases/0.2.5.json`，同步离线壳与原生构建版本号，双端发布要求本轮双端成功且通过 Android 正式签名校验。
+
 ## 2026-12-20 全仓系统排查修复基线（检索重构 · 提问箱作者下拉 · 隐形字符防线 · 安全/离线加固）
 
 - **全站检索与 `/askbox` 增强**：`search.ts` 补齐标题精准/前缀/包含分级权重、作品按 `w.id` SQL 去重、活跃用户主页全覆盖检索（零公开作品可搜、不查 `username`、严守盲审笔名隔离与 `json_valid()`）、全角标点原值+NFKC 双匹配与 `_s_` 哨兵过滤；`search-directory.ts` 正式消费 `?q=`；`/askbox?mode=person` 新增 `peopleDirectory` 下拉选择提问作者（详见 `docs/specs/sitewide-audit-2026-12-20/report.md`）。
@@ -18,7 +25,7 @@
 - **独立主域名与 Cloudflare 代理安全**：主站正式切换至 `https://powlshaw.com`（`www.powlshaw.com` 308 跳转），经 Cloudflare `Full (strict)` 实现中国大陆免代理直连并关闭边缘 HTML 改写；`apps/web/src/server/auth/tokens.ts` 新增 `isCloudflareProxyIp()`，在 `VERCEL=1` 下仅当平台对端 IP 落入 Cloudflare 官方 IPv4/IPv6 回源 CIDR 时解包 `cf-connecting-ip`，严防直连伪造头。
 - **53 表架构与安全治理加固（迁移 `0010`–`0011`）**：全库升级为 **53 张表**（**45 活跃** + 8 张 `D73` 休眠表），新增 `reading_bookmarks`（跨设备共读书签，200 条/书上限）与 `admin_audit_logs`（后台治理审计日志，主权公开归档剥离）；同步落地 `sanitize-html` EPUB 净化、SVG/ZIP64 上传拦截、草稿/盲审上传隔离、256-bit 可吊销个人通知 RSS 与全站写接口限流。
 - **网页底色与阅读纸色独立解耦 + 全站文案打通**：恢复全局四案网页底色（浅色 `暖白 / 浅米 / 冷白 / 纯白`；深色 `暖灰 / 深灰 / 冷灰 / 纯黑`）与阅读页 10 套独立纸色（浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄`；深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`）独立控制，`verify-tokens-contrast.mjs` 对比度审计升至 **776 项**；全站 23 组扩展文案接入 `/desk/admin/copy` 实时覆盖；`BookShellFrame` 顶栏精简可锁隐、抽屉跨屏重构、`SelectionFloatBar` 升级顶层 `popover="manual"`、`BubbleNotesDrawer` 单模切换（划线/整章）、`TocOverlayDrawer` 升级三标签（目录/书签/防剧透检索）；文学时钟重挖至 381 篇 / 905 条全时段均衡语料。
-- **时光机 `/past` 与跨端客户端 `apps/mobile`（`v0.2.4`）**：新增 `(legacy-past)` 只读复古 WordPress 档案路由组（`/past/**`）；新增 `apps/mobile` Capacitor 8.7.1 Android/iOS 容器（默认直连 `https://powlshaw.com`、自动迁移旧 `vercel.app` 缓存配置）、`/offline` 双轨离线书架、公开静态资源 `/sw.js` (`v2`) 与 `/api/app/version` 实时更新检测。
+- **时光机 `/past` 与跨端客户端 `apps/mobile`（当时为 `v0.2.4`，当前构建版本 `v0.2.5`）**：新增 `(legacy-past)` 只读复古 WordPress 档案路由组（`/past/**`）；新增 `apps/mobile` Capacitor 8.7.1 Android/iOS 容器（默认直连 `https://powlshaw.com`、自动迁移旧 `vercel.app` 缓存配置）、`/offline` 双轨离线书架、公开静态资源 `/sw.js` (`v2`) 与 `/api/app/version` 实时更新检测。
 
 ## 2026-12-16 现网基线对齐与优先修订（`D87–D91`）
 以当前线上网站（`powlshaw.com`）呈现的界面与功能为后续所有修复、优化与新增功能的基础。本节与 `D76–D86` 覆盖后文所有历史冲突条款：

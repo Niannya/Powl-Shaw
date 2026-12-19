@@ -19,6 +19,7 @@ import { randomUUID } from "node:crypto";
 import {
   cacheTag,
   CHAPTER_NOTE_PARAGRAPH_INDEX,
+  formatVisibleDisplayName,
   type CacheTag,
   type CreateMarginBubbleInput,
   type ToggleBubbleReactionInput,
@@ -139,7 +140,7 @@ function n(value: unknown): number {
 
 interface ActorRow {
   readonly id: string;
-  readonly username: string;
+  readonly profileNickname: string;
   readonly status: string;
   readonly is_active: number;
 }
@@ -151,7 +152,7 @@ interface ActorRow {
  */
 async function loadActiveActor(tx: Reader, actorId: string): Promise<ActorRow | null> {
   const result = await tx.execute({
-    sql: "SELECT id, username, status, is_active FROM users WHERE id = ? LIMIT 1",
+    sql: "SELECT id, profile_nickname, status, is_active FROM users WHERE id = ? LIMIT 1",
     args: [actorId],
   });
   const row = result.rows[0];
@@ -159,7 +160,10 @@ async function loadActiveActor(tx: Reader, actorId: string): Promise<ActorRow | 
   if (s(row["status"]) !== "active" || n(row["is_active"]) !== 1) return null;
   return {
     id: s(row["id"]),
-    username: s(row["username"]),
+    profileNickname: formatVisibleDisplayName(
+      row["profile_nickname"] === null ? null : s(row["profile_nickname"]),
+      "共读成员",
+    ),
     status: s(row["status"]),
     is_active: n(row["is_active"]),
   };
@@ -167,7 +171,7 @@ async function loadActiveActor(tx: Reader, actorId: string): Promise<ActorRow | 
 
 /**
  * Resolves the optional pen name. The actor must own the author row; the
- * display name shown to co-readers is the pen name, never the raw username.
+ * display name shown to co-readers is the pen name or public nickname, never the raw username.
  */
 async function resolvePenName(
   tx: Reader,
@@ -177,7 +181,7 @@ async function resolvePenName(
 ): Promise<{ ok: true; authorId: string | null; displayName: string } | BubbleWriteFailure> {
   const authorRef = authorSlug ?? enrollmentAuthorId;
   if (authorRef === null) {
-    return { ok: true, authorId: null, displayName: actor.username };
+    return { ok: true, authorId: null, displayName: actor.profileNickname };
   }
   const result = await tx.execute({
     sql: `SELECT id, display_name FROM authors WHERE ${authorSlug === null ? "id" : "slug"} = ? AND claimed_by_user_id = ? LIMIT 1`,

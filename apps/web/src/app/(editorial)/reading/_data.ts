@@ -19,7 +19,7 @@ import {
   type PublicReadingBookListItemDto,
 } from "@/server/reading/queries";
 import { findReadingBookBySlug } from "@/server/reading/permissions";
-import type { SessionActor } from "@/server/auth/session";
+import { opaqueAccountScope, type SessionActor } from "@/server/auth/session";
 
 export interface ViewerAuthorOption {
   readonly slug: string;
@@ -30,6 +30,7 @@ export interface ViewerAuthorOption {
 export interface ReadingBookPrivateContext {
   readonly isLoggedIn: boolean;
   readonly actorUsername: string | null;
+  readonly actorAccountScope?: string | null;
   readonly ownAuthors: readonly ViewerAuthorOption[];
   readonly myEnrolledAuthorSlug: string | null;
   readonly matrix: ReadingProgressMatrixPrivateDto | null;
@@ -183,6 +184,7 @@ export async function loadReadingBookPrivateContext(
     return {
       isLoggedIn: false,
       actorUsername: null,
+      actorAccountScope: null,
       ownAuthors: [],
       myEnrolledAuthorSlug: null,
       matrix: null,
@@ -208,6 +210,7 @@ export async function loadReadingBookPrivateContext(
   return {
     isLoggedIn: true,
     actorUsername: actor.username,
+    actorAccountScope: opaqueAccountScope(actor.id),
     ownAuthors,
     myEnrolledAuthorSlug: typeof rawSlug === "string" && rawSlug.length > 0 ? rawSlug : null,
     matrix,

@@ -207,7 +207,7 @@ function buildQueryClause(
       SELECT 1
         FROM search_documents sd
        WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
          AND ${docScopes}
          AND sd.rowid IN (SELECT rowid FROM search_documents_fts WHERE search_documents_fts MATCH ?)
     )`;
@@ -220,7 +220,7 @@ function buildQueryClause(
       SELECT 1
         FROM search_documents sd
        WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
          AND ${docScopes}
          AND (
            sd.plain_excerpt_text LIKE ? ESCAPE '\\'
@@ -238,7 +238,7 @@ function buildQueryClause(
       SELECT 1
         FROM search_documents sd
        WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
-              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id AND w.structure_mode = 'multi_chapter'))
          AND ${docScopes}
          AND (
            sd.plain_excerpt_text LIKE ? ESCAPE '\\'
@@ -261,11 +261,11 @@ function buildQueryClause(
       OR w.title LIKE ? ESCAPE '\\'
       OR w.subtitle_hook LIKE ? ESCAPE '\\'
       OR w.motif_tag LIKE ? ESCAPE '\\'
-      OR EXISTS (
+      OR (w.structure_mode = 'multi_chapter' AND EXISTS (
         SELECT 1 FROM work_chapters wc
          WHERE wc.work_id = w.id AND ${chapterScopes}
            AND (wc.title LIKE ? ESCAPE '\\' OR wc.title LIKE ? ESCAPE '\\')
-      )
+      ))
       OR EXISTS (
         SELECT 1 FROM work_authors wa
         JOIN authors a ON a.id = wa.author_id
@@ -664,21 +664,24 @@ export async function searchDirectoryWorks(
   const runPaged = async (useFts: boolean) => {
     const where = buildWhere(filter, audience, useFts);
     const whereSql = where.clauses.join("\n   AND ");
-    const countResult = await client.execute({
-      sql: `SELECT COUNT(*) AS total FROM works w WHERE ${whereSql}`,
-      args: [...where.args],
-    });
-    const pageResult = await client.execute({
-      sql: `SELECT w.*
-              FROM works w
-             WHERE ${whereSql}
-             ORDER BY ${order.sql}
-             LIMIT ? OFFSET ?`,
-      args: [...where.args, ...order.args, SEARCH_DIRECTORY_PAGE_SIZE, offset],
-    });
+    const [countResult, pageResult] = await Promise.all([
+      client.execute({
+        sql: `SELECT COUNT(*) AS total FROM works w WHERE ${whereSql}`,
+        args: [...where.args],
+      }),
+      client.execute({
+        sql: `SELECT w.*
+                FROM works w
+               WHERE ${whereSql}
+               ORDER BY ${order.sql}
+               LIMIT ? OFFSET ?`,
+        args: [...where.args, ...order.args, SEARCH_DIRECTORY_PAGE_SIZE, offset],
+      }),
+    ]);
     return { countResult, pageResult };
   };
 
+  const facetsPromise = loadFacets(client, audience);
   let countResult;
   let pageResult;
   try {
@@ -693,10 +696,11 @@ export async function searchDirectoryWorks(
   const totalCount = Number(countResult.rows[0]?.["total"] ?? 0);
   const works = pageResult.rows.map((row) => toWorkRow(row as RowRecord));
   const workIds = works.map((work) => work.id);
-  const [creditsByWork, events, publicTags] = await Promise.all([
+  const [creditsByWork, events, publicTags, facets] = await Promise.all([
     loadWorkCreditsByWorkIds(client, workIds),
     loadWorkEventFacets(client, workIds),
     loadPublicWorkTags(client, workIds),
+    facetsPromise,
   ]);
   const items: WorkIndexItemDto[] = [];
   for (const [index, work] of works.entries()) {
@@ -715,7 +719,6 @@ export async function searchDirectoryWorks(
     (filter.includeAuthorSlugs.length > 0 && filter.excludeAuthorSlugs.length > 0) ||
     (filter.includeTags.length > 0 && filter.excludeTags.length > 0) ||
     (filter.includeMotifTags.length > 0 && filter.excludeMotifTags.length > 0);
-  const facets = await loadFacets(client, audience);
   return {
     filter,
     hasIncludeExcludeConflict,
