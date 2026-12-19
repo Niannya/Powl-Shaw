@@ -11,9 +11,9 @@ on:
         required: false
         default: ""
       server_url:
-        description: "Override online PowlShaw origin (default: https://powlshaw.vercel.app)"
+        description: "Override online PowlShaw origin (default: https://powlshaw.com)"
         required: false
-        default: "https://powlshaw.vercel.app"
+        default: "https://powlshaw.com"
       platform:
         description: "Target platform(s) to build"
         type: choice
@@ -44,7 +44,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  POWLSHAW_APP_URL: ${{ github.event.inputs.server_url || 'https://powlshaw.vercel.app' }}
+  POWLSHAW_APP_URL: ${{ github.event.inputs.server_url || 'https://powlshaw.com' }}
 
 jobs:
   prepare:
@@ -328,11 +328,10 @@ jobs:
           - **Android 签名状态**：$( [[ "${ANDROID_SIGNED}" == "true" || -f "release-assets/PowlShaw-v${VERSION}-android-release.apk" ]] && echo "正式 Release Keystore 签名（支持后续版本无缝覆盖升级）" || echo "调试签名预览版" )
 
           ### 核心更新亮点（v${VERSION}）
-          - **根治 Android 巨型 Logo 遮挡与下拉菜单异常**：移除启动主题 \`android:background=@drawable/splash\`，彻底解决文本选词浮窗与 \`<select>\` 下拉项被启动图撑高遮挡的问题；补齐日/夜主题色并修复 \`Keyboard\` 与 \`SystemBars\` 冲突。
-          - **全站文案后台全量打通与纸色直白重命名**：修复 18 组扩展文案后台保存不生效的断链问题，补齐阅读纸色/排印样句、移动端与时光机文案编辑；清理 AI 装饰性文艺文案（扉页默认池统一回退为《抽取库》），阅读纸色与深色四案网页底色均完成直白命名、标签补齐与克制色度微调。
-          - **阅读页抽屉跨屏重构与移动端深度体验优化**：电脑/平板 \`[ ⋯ ]\` 改为顶栏锚定紧凑浮层（告别占满大半屏），手机端优化为双列紧凑底抽屉；修复后台 3 处卡片 1 字挤压、5 处嵌套回复无限缩进、触屏顶栏按钮碰撞、软键盘遮挡批注提交、空房间 PNG 导出被 CSP 拦截、iOS 输入框自动放大及顶底栏重复「目录」按钮。
-          - **iOS 原生壳完善与构建稳定挂载**：为 iOS \`SceneDelegate\` 补齐动态深浅底色、\`-999\` 取消容错、\`502–504\` 离线页切换与自定义镜像代理；修复离线页反射 XSS、返回键防卡死与自定义镜像域名串写；工作流默认使用 \`macos-15-intel\` 并增加 \`macos-15\` 自动回退，确保双端安装包稳定挂载。
-          - **实时检查更新与静态资源缓存加固**：重构 \`/api/app/version\`（支持 \`?fresh=1\` 即时拉取最新 Release、精准提取更新亮点并内置免限流 \`releases.atom\` 实时兜底），直连最新 Release 页面；Service Worker 升至 \`powlshaw-static-v2\` 并支持非哈希资源后台更新。
+          - **独立主域名 \`powlshaw.com\` 国内直连上线**：客户端默认连接地址由 \`powlshaw.vercel.app\` 正式切换至 \`https://powlshaw.com\`（全链路严格 HTTPS + Cloudflare 边缘代理），中国大陆用户可免代理直接访问。
+          - **老版本覆盖升级无感自动迁移**：原生离线中心自动识别并清理历史默认地址 \`https://powlshaw.vercel.app\`，覆盖升级后无需手动重置即直连新主站，并优化断网诊断提示文案。
+          - **\`www.powlshaw.com\` 留内平滑跳转**：Capacitor 导航白名单（\`allowNavigation\`）与站内 \`NativeAppBridge\` 均兼容主域与 \`www.\` 对等域名，应用内点开 \`www.powlshaw.com\` 链接不再误跳系统浏览器。
+          - **Cloudflare 代理真实 IP 限流与安全加固**：服务端认证限流仅在平台认证对端 IP 命中 Cloudflare 官方 IPv4/IPv6 回源网段时解包 \`cf-connecting-ip\`，消除边缘节点共享限流桶隐患并严防直连伪造头；完成 R2 上传新域 CORS 放行与边缘 HTML 零改写配置。
 
           ### 下载与安装说明
 

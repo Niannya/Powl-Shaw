@@ -7,7 +7,8 @@ const repoRoot = resolve(mobileRoot, "..", "..");
 const distDir = resolve(mobileRoot, "dist");
 const brandSvgPath = resolve(repoRoot, "apps", "web", "public", "brand-mark.svg");
 
-const DEFAULT_SERVER_URL = "https://powlshaw.vercel.app";
+const DEFAULT_SERVER_URL = "https://powlshaw.com";
+const LEGACY_DEFAULT_URLS = ["https://powlshaw.vercel.app"];
 
 function resolveServerUrl() {
   const raw = (process.env.POWLSHAW_APP_URL ?? DEFAULT_SERVER_URL).trim();
@@ -569,6 +570,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           { key: "obsidian", label: "纯黑", hex: "#151514" }
         ];
         var DEFAULT_URL = document.body.getAttribute("data-default-server") || "${DEFAULT_SERVER_URL}";
+        var LEGACY_DEFAULT_URLS = ${JSON.stringify(LEGACY_DEFAULT_URLS)};
         var MODE = document.body.getAttribute("data-mode") || "offline";
 
         var statusEl = document.getElementById("status");
@@ -695,7 +697,16 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           try {
             var stored = localStorage.getItem(STORAGE_URL_KEY);
             var valid = normalizeUrl(stored);
-            if (valid) return valid;
+            if (valid) {
+              if (
+                LEGACY_DEFAULT_URLS.indexOf(valid) !== -1 &&
+                LEGACY_DEFAULT_URLS.indexOf(DEFAULT_URL) === -1
+              ) {
+                localStorage.removeItem(STORAGE_URL_KEY);
+                return DEFAULT_URL;
+              }
+              return valid;
+            }
           } catch (e) {}
           return DEFAULT_URL;
         }
@@ -725,7 +736,12 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           lines.push("目标地址：" + activeUrl);
           lines.push("系统网络：" + (online ? "已接入网络（但目标站点暂时不可达）" : "离线（未检测到可用网络）"));
           if (reason === "net") {
-            lines.push("错误详情：底层网络连接失败（代码 " + (code || "NET") + "）。若您位于中国大陆访问 vercel.app，请开启代理或在下方切换可直连镜像域名。");
+            var isLegacyVercel = /\.vercel\.app$/i.test((new URL(activeUrl)).hostname);
+            lines.push(
+              isLegacyVercel
+                ? "错误详情：底层网络连接失败（代码 " + (code || "NET") + "）。旧版 vercel.app 在中国大陆直连易受阻，请点击下方「恢复默认地址」切回直连主站 " + DEFAULT_URL + "。"
+                : "错误详情：底层网络连接失败（代码 " + (code || "NET") + "）。请检查本地网络或切换 Wi-Fi / 流量后重试，亦可在下方切换备用镜像域名或先进入「离线书架」。"
+            );
           } else if (reason === "http") {
             lines.push("错误详情：上游服务网关暂时繁忙（HTTP " + (code || "503") + "），请稍后点击重试。");
           } else {
@@ -961,7 +977,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 async function main() {
   const serverUrl = resolveServerUrl();
   const pkg = JSON.parse(await readFile(resolve(mobileRoot, "package.json"), "utf8"));
-  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.3";
+  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.4";
   const brandMarkSvg = (await readFile(brandSvgPath, "utf8"))
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();

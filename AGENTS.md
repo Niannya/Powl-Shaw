@@ -1,13 +1,13 @@
 # PowlShaw（破晓）仓库工程契约与现网演进基线（V6.0+）
 
-> 规格真相源：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**以现网 `https://powlshaw.vercel.app` 实态与 `D76–D91` 修订为最新有效基线**）。
+> 规格真相源：`docs/superpowers/specs/v6/00-master.md` 至 `10-legacy-migration.md`（**以现网 `https://powlshaw.com` 实态与 `D76–D91` 修订为最新有效基线**）。
 > 延后禁建备忘：`docs/superpowers/specs/v6/deferred/lab-deferred.md` 与 `docs/superpowers/specs/v6/deferred/v6.1-roadmap.md`（**未拍板前禁止实现**）。
 > 历史基线归档：`docs/superpowers/specs/v5/`（V5.10.1）及旧 P1–P7 三模型阶段剧本（`docs/handoff/{OPERATOR-RUNBOOK,DS41FLASH-EXECUTION-SPEC,SOL62-EXECUTION-SPEC,tasks-flash-*}`）**仅作只读历史对照**。
 
 ---
 
 ## 2026-12-16 现网基线对齐与优先修订（`D87–D91`）
-以当前线上网站（`powlshaw.vercel.app`）呈现的界面与功能为后续所有修复、优化与新增功能的基础。本节与 `D76–D86` 覆盖后文所有历史冲突条款：
+以当前线上网站（`powlshaw.com`）呈现的界面与功能为后续所有修复、优化与新增功能的基础。本节与 `D76–D86` 覆盖后文所有历史冲突条款：
 
 - **工作流退役与主线单一演进**：P1–P7 双 worktree（`powlshaw-core` / `powlshaw-ui`）初建阶段已完结退役。后续全栈修复与功能演进**统一在主仓 `main` 分支单线协作并执行 `pnpm verify` + `pnpm build` 双门禁**，不再强制物理目录双树隔离。
 - **现网导航与交互实态**：

@@ -35,9 +35,9 @@ interface GitHubReleaseItem {
 }
 
 const FALLBACK_PAYLOAD: AppVersionPayload = {
-  latestVersion: "0.2.3",
-  tagName: "app-v0.2.3",
-  title: "破晓 PowlShaw App v0.2.3",
+  latestVersion: "0.2.4",
+  tagName: "app-v0.2.4",
+  title: "破晓 PowlShaw App v0.2.4",
   notesSummary: [],
   releaseUrl: LATEST_RELEASE_PAGE_URL,
   androidApkUrl: null,

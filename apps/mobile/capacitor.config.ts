@@ -1,6 +1,6 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
-const DEFAULT_SERVER_URL = "https://powlshaw.vercel.app";
+const DEFAULT_SERVER_URL = "https://powlshaw.com";
 
 function resolveServerOrigin(): URL {
   const raw = (process.env["POWLSHAW_APP_URL"] ?? DEFAULT_SERVER_URL).trim();
@@ -9,6 +9,17 @@ function resolveServerOrigin(): URL {
     throw new Error(`Unsupported POWLSHAW_APP_URL protocol: ${parsed.protocol}`);
   }
   return parsed;
+}
+
+function buildAllowNavigation(hostname: string): string[] {
+  const normalized = hostname.toLowerCase();
+  const hosts = new Set<string>([normalized]);
+  if (normalized.startsWith("www.")) {
+    hosts.add(normalized.slice(4));
+  } else if (normalized.includes(".") && !/^\d+(?:\.\d+){3}$/.test(normalized)) {
+    hosts.add(`www.${normalized}`);
+  }
+  return Array.from(hosts);
 }
 
 const serverOrigin = resolveServerOrigin();
@@ -25,7 +36,7 @@ const config: CapacitorConfig = {
     cleartext: serverOrigin.protocol === "http:",
     androidScheme: "https",
     iosScheme: "capacitor",
-    allowNavigation: [serverOrigin.hostname],
+    allowNavigation: buildAllowNavigation(serverOrigin.hostname),
   },
   android: {
     allowMixedContent: false,

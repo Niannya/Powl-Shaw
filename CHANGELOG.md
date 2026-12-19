@@ -4,6 +4,24 @@
 
 ---
 
+## [2026-12-19] 独立主域名 `powlshaw.com` 国内直连上线、Cloudflare 代理加固与 `app-v0.2.4`
+
+### 独立主域名切换与免备案国内直连基础设施
+
+- **主域名正式切换至 `https://powlshaw.com`**：完成 `powlshaw.com`（主域）与 `www.powlshaw.com`（`308` 永久重定向至裸域）在 Vercel 的绑定与源站证书签发，更新生产环境变量 `NEXT_PUBLIC_SITE_URL=https://powlshaw.com`，全站 `robots.txt`、`sitemap.xml` 与 RSS（`/feed.xml`）均输出规范新域名。
+- **Cloudflare 边缘代理与零改写安全配置**：启用 Cloudflare `Full (strict)` 全链路严格加密代理实现中国大陆免代理直连；关闭 Cloudflare 默认的电子邮件混淆（Email Address Obfuscation）与 Web Analytics 脚本注入，消除与破晓严格每请求 CSP `nonce` 及 React 19 水合的冲突；同步为生产 R2 桶（`powlshaw-staging`、`powlshaw-media`）补充 `https://powlshaw.com` CORS 授权，确保传图与附件上传畅通。
+
+### 服务端代理安全与真实访客 IP 限流修复
+
+- **修复 Cloudflare 代理下共享边缘节点限流桶隐患**：在 `apps/web/src/server/auth/tokens.ts` 中新增 `isCloudflareProxyIp()`（内置 Cloudflare 官方 15 个 IPv4 与 7 个 IPv6 回源 CIDR 网段）。在平台可信前提下（`VERCEL=1`），仅当平台覆写的对端 IP（`x-vercel-forwarded-for` / `x-real-ip`）真实落入 Cloudflare 官方网段时，才解包并校验 `cf-connecting-ip` 提取真实用户 IP；直连 `powlshaw.vercel.app` 伪造 `cf-connecting-ip` 仍被彻底忽略（配套补齐 `tests/r3c-malformed-and-guards.test.ts` 红队回归测试）。
+
+### 移动客户端主域名迁移与覆盖升级优化（`app-v0.2.4`）
+
+- **全端默认地址切换与 `www` 对等留内跳转**：将 `apps/mobile/capacitor.config.ts`、`apps/mobile/scripts/build-shell.mjs` 与 `.github/workflows/mobile-release.yml` 默认站点统一改为 `https://powlshaw.com`；Capacitor `allowNavigation` 与站内 `NativeAppBridge` 同步支持主域与 `www.powlshaw.com` 对等放行，避免应用内跳转 `www` 时误弹外部系统浏览器。
+- **老版本覆盖升级自动迁移**：原生离线中心 `getActiveServerUrl()` 自动识别并清理历史默认地址 `https://powlshaw.vercel.app`，老版用户覆盖安装后无需手动重置即自动直连 `https://powlshaw.com`，并升级断网诊断文案；同步将 `apps/mobile/package.json` 与 `/api/app/version` 回退版本升至 `0.2.4`。
+
+---
+
 ## [2026-12-19] 全站文案系统打通、阅读抽屉重构、移动端与双端客户端深度优化（`app-v0.2.3`）
 
 ### 全站文案后台补齐、运行时断链修复与纸色直白重命名

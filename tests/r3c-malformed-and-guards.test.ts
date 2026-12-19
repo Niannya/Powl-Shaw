@@ -20,6 +20,7 @@ import {
   UNTRUSTED_IP_HASH,
   clientIpFromHeaders,
   hashIp,
+  isCloudflareProxyIp,
   isPlatformClientIpTrusted,
 } from "../apps/web/src/server/auth/tokens";
 import {
@@ -115,6 +116,67 @@ describe("M14 — platform IP headers are trusted only on the platform", () => {
     ).toBe("203.0.113.7");
     expect(clientIpFromHeaders(new Headers({ "x-real-ip": "2001:DB8::1" }))).toBe("2001:db8::1");
     expect(clientIpFromHeaders(new Headers({ "x-forwarded-for": "203.0.113.55" }))).toBe("unknown");
+  });
+
+  it("unwraps cf-connecting-ip only when the platform peer IP belongs to Cloudflare", () => {
+    vi.stubEnv("VERCEL", "1");
+    expect(isCloudflareProxyIp("172.70.114.23")).toBe(true);
+    expect(isCloudflareProxyIp("104.24.12.8")).toBe(true);
+    expect(isCloudflareProxyIp("2606:4700:4700::1111")).toBe(true);
+    expect(isCloudflareProxyIp("::ffff:172.70.114.23")).toBe(true);
+    expect(isCloudflareProxyIp("203.0.113.7")).toBe(false);
+    expect(isCloudflareProxyIp("2001:db8::1")).toBe(false);
+
+    // Legitimate Cloudflare proxy hop (IPv4 & IPv6): unwrap real visitor IP.
+    expect(
+      clientIpFromHeaders(
+        new Headers({
+          "x-vercel-forwarded-for": "172.70.114.23",
+          "cf-connecting-ip": "198.51.100.42",
+        }),
+      ),
+    ).toBe("198.51.100.42");
+    expect(
+      clientIpFromHeaders(
+        new Headers({
+          "x-vercel-forwarded-for": "2606:4700:3030::6815:1001",
+          "cf-connecting-ip": "2001:DB8::99",
+        }),
+      ),
+    ).toBe("2001:db8::99");
+
+    // Malformed cf-connecting-ip falls back safely to the attested peer IP.
+    expect(
+      clientIpFromHeaders(
+        new Headers({
+          "x-vercel-forwarded-for": "172.70.114.23",
+          "cf-connecting-ip": "not-an-ip",
+        }),
+      ),
+    ).toBe("172.70.114.23");
+
+    // Direct-to-Vercel attacker spoofing cf-connecting-ip is ignored.
+    expect(
+      clientIpFromHeaders(
+        new Headers({
+          "x-vercel-forwarded-for": "203.0.113.7",
+          "cf-connecting-ip": "198.51.100.99",
+        }),
+      ),
+    ).toBe("203.0.113.7");
+
+    // Off-platform: even a forged Cloudflare peer IP + cf-connecting-ip stays untrusted.
+    vi.unstubAllEnvs();
+    delete process.env.VERCEL;
+    delete process.env.PS_TRUST_PROXY_IP;
+    expect(
+      clientIpFromHeaders(
+        new Headers({
+          "x-vercel-forwarded-for": "172.70.114.23",
+          "cf-connecting-ip": "198.51.100.42",
+        }),
+      ),
+    ).toBe(UNTRUSTED_CLIENT_IP);
   });
 
   it("keeps the wider untrusted backstop while the per-account layer still pins", async () => {

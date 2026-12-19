@@ -124,7 +124,7 @@ describe("GET /api/app/version", () => {
     expect(response.status).toBe(200);
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
-    expect(json["latestVersion"]).toBe("0.2.3");
+    expect(json["latestVersion"]).toBe("0.2.4");
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });
 });

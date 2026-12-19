@@ -68,6 +68,13 @@ function isInsideNestedScrollOrEditable(target: EventTarget | null): boolean {
   return false;
 }
 
+function isEquivalentSiteOrigin(target: URL, current: Location): boolean {
+  if (target.origin === current.origin) return true;
+  if (target.protocol !== current.protocol || target.port !== current.port) return false;
+  const stripWww = (host: string) => host.toLowerCase().replace(/^www\./, "");
+  return stripWww(target.hostname) === stripWww(current.hostname);
+}
+
 function isRootExitRoute(pathname: string): boolean {
   return pathname === "/" || pathname === "/home";
 }
@@ -299,7 +306,7 @@ function NativeAppBridgeInner() {
       if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return;
 
       // External URL inside native Capacitor WebView → open in SFSafariViewController / Custom Tabs.
-      if (parsed.origin !== window.location.origin) {
+      if (!isEquivalentSiteOrigin(parsed, window.location)) {
         if (!isCapacitorNative()) return;
         event.preventDefault();
         void openExternalUrlNatively(parsed.href, paperRef.current, themeRef.current).then(

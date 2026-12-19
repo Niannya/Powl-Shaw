@@ -136,11 +136,35 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(mobileConfig.webDir).toBe("dist");
     expect(mobileConfig.appendUserAgent).toContain("PowlShawApp/");
     expect(mobileConfig.server?.errorPath).toBe("offline.html");
-    expect(mobileConfig.server?.url).toMatch(/^https?:\/\//);
+    expect(mobileConfig.server?.url).toBe("https://powlshaw.com");
+    expect(mobileConfig.server?.allowNavigation).toEqual(
+      expect.arrayContaining(["powlshaw.com", "www.powlshaw.com"]),
+    );
     expect(mobileConfig.ios?.contentInset).toBe("never");
   });
 
   it("keeps native Android/iOS project safeguards and upgraded offline center intact", () => {
+    const mobileWorkflow = readFileSync(
+      resolve(repoRoot, ".github/workflows/mobile-release.yml"),
+      "utf8",
+    );
+    expect(mobileWorkflow).toContain('default: "https://powlshaw.com"');
+    expect(mobileWorkflow).toContain("|| 'https://powlshaw.com'");
+
+    for (const syncedConfigPath of [
+      resolve(repoRoot, "apps/mobile/android/app/src/main/assets/capacitor.config.json"),
+      resolve(repoRoot, "apps/mobile/ios/App/App/capacitor.config.json"),
+    ]) {
+      if (!existsSync(syncedConfigPath)) continue;
+      const synced = JSON.parse(readFileSync(syncedConfigPath, "utf8")) as {
+        server?: { url?: string; allowNavigation?: string[] };
+      };
+      expect(synced.server?.url).toBe("https://powlshaw.com");
+      expect(synced.server?.allowNavigation).toEqual(
+        expect.arrayContaining(["powlshaw.com", "www.powlshaw.com"]),
+      );
+    }
+
     const androidManifest = readFileSync(
       resolve(repoRoot, "apps/mobile/android/app/src/main/AndroidManifest.xml"),
       "utf8",
@@ -173,6 +197,8 @@ describe("PowlShaw mobile app & PWA contract", () => {
       resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs"),
       "utf8",
     );
+    expect(offlineShellGenerator).toContain('DEFAULT_SERVER_URL = "https://powlshaw.com"');
+    expect(offlineShellGenerator).toContain("LEGACY_DEFAULT_URLS");
     expect(offlineShellGenerator).toContain("probeReachability");
     expect(offlineShellGenerator).toContain("offline-library/index.json");
     expect(offlineShellGenerator).toContain("ps-mobile-server-url");
