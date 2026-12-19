@@ -638,9 +638,7 @@ export function WorkStudioEditor({
               content: [
                 {
                   type: "paragraph",
-                  content: [
-                    { type: "text", text: "排版示例段落，可配合样式设置调整字距与留白。" },
-                  ],
+                  content: [{ type: "text", text: "排版示例段落，可配合样式设置调整字距与留白。" }],
                 },
               ],
             })

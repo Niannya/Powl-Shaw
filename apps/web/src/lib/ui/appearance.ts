@@ -60,10 +60,7 @@ export const READING_NIGHT_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingNig
 ];
 
 export type DarkPaperLabelKey =
-  | "paperWashiDark"
-  | "paperPorcelainDark"
-  | "paperDawnDark"
-  | "paperGalleryDark";
+  "paperWashiDark" | "paperPorcelainDark" | "paperDawnDark" | "paperGalleryDark";
 
 export interface V6PaperOption {
   readonly key: PaperKey;

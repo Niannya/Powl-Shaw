@@ -213,9 +213,7 @@ function resolveApiErrorMessage(
     errorCode === "invalid_request" ||
     status === 400
   ) {
-    return detail
-      ? `${p2Copy.auth.errorInvalidInput}（${detail}）`
-      : p2Copy.auth.errorInvalidInput;
+    return detail ? `${p2Copy.auth.errorInvalidInput}（${detail}）` : p2Copy.auth.errorInvalidInput;
   }
   if (status >= 500) {
     return `${catalog.errors.serviceUnavailableTitle}：${catalog.errors.serviceUnavailableDescription}`;
@@ -1196,9 +1194,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 >
                   {editingSlug &&
                     books.find((b) => b.slug === editingSlug)?.status === "taken_down" && (
-                      <option value="taken_down">
-                        {p5Copy.adminReading.takedownStatusBadge}
-                      </option>
+                      <option value="taken_down">{p5Copy.adminReading.takedownStatusBadge}</option>
                     )}
                   <option value="recruiting">{catalog.pages.reading.statusRecruiting}</option>
                   <option value="active">{catalog.pages.reading.statusActive}</option>
@@ -1209,9 +1205,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   value={accessModeInput}
                   onChange={(e) => setAccessModeInput(e.target.value as AccessMode)}
                 >
-                  <option value="enrolled_only">
-                    {p5Copy.adminReading.accessEnrolledOnly}
-                  </option>
+                  <option value="enrolled_only">{p5Copy.adminReading.accessEnrolledOnly}</option>
                   <option value="concluded_members_readonly">
                     {p5Copy.adminReading.accessConcludedReadonly}
                   </option>
@@ -1224,9 +1218,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                   value={copyrightBasisInput}
                   onChange={(e) => setCopyrightBasisInput(e.target.value as CopyrightBasis)}
                 >
-                  <option value="public_domain">
-                    {p5Copy.adminReading.copyrightPublicDomain}
-                  </option>
+                  <option value="public_domain">{p5Copy.adminReading.copyrightPublicDomain}</option>
                   <option value="licensed">{p5Copy.adminReading.copyrightLicensed}</option>
                   <option value="club_internal_study">
                     {p5Copy.adminReading.copyrightClubInternal}
@@ -1324,9 +1316,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <ArictiaButton type="submit" tone="zone" disabled={savingBook}>
-                  {savingBook
-                    ? p5Copy.adminReading.savingBook
-                    : p5Copy.adminReading.saveBookAction}
+                  {savingBook ? p5Copy.adminReading.savingBook : p5Copy.adminReading.saveBookAction}
                 </ArictiaButton>
                 {uploadableSelectedBook ? (
                   <PaperButton

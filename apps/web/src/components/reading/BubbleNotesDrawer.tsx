@@ -853,9 +853,7 @@ export function BubbleNotesDrawer({
                   <HairlineSelect
                     label={p5.composerVisibilityLabel}
                     containerClassName={
-                      ownAuthors.length > 0
-                        ? "[&>label]:sr-only"
-                        : "col-span-2 [&>label]:sr-only"
+                      ownAuthors.length > 0 ? "[&>label]:sr-only" : "col-span-2 [&>label]:sr-only"
                     }
                     className="min-h-[38px] max-sm:min-h-[44px] max-sm:text-[16px]"
                     value={visibility}

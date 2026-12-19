@@ -991,9 +991,7 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                               confirmTitle={p2Copy.admin.userDeactivateConfirmTitle}
                               confirmDescription={
                                 <>
-                                  <p className="m-0">
-                                    {p2Copy.admin.userDeactivateConfirmDesc}
-                                  </p>
+                                  <p className="m-0">{p2Copy.admin.userDeactivateConfirmDesc}</p>
                                   <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                                     {catalog.pages.auth.usernameLabel}：{user.username}
                                   </p>

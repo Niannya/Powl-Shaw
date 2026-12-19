@@ -3,7 +3,14 @@
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { isCapacitorNative } from "@/lib/ui/native-bridge";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import {
+  useCallback,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+} from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -188,7 +195,11 @@ export function ClaimsFormClient({
         }
       }
     },
-    [catalog.errors.unauthorized, catalog.errors.unexpectedErrorDescription, p2Copy.auth.errorNetwork],
+    [
+      catalog.errors.unauthorized,
+      catalog.errors.unexpectedErrorDescription,
+      p2Copy.auth.errorNetwork,
+    ],
   );
 
   const handleSearchSubmit = (event: FormEvent<HTMLFormElement>) => {

@@ -79,7 +79,7 @@ function cleanBulletText(raw: string): string {
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 160);
+    .slice(0, 240);
 }
 
 function extractSummaryLines(body: string): readonly string[] {
@@ -138,7 +138,7 @@ function extractSummaryLinesFromAtomHtml(rawContent: string): readonly string[] 
   const liRe = /<li[^>]*>([\s\S]*?)<\/li>/gi;
   let m: RegExpExecArray | null;
   while ((m = liRe.exec(scope)) !== null) {
-    const text = stripHtmlTags(m[1] ?? "").slice(0, 160);
+    const text = stripHtmlTags(m[1] ?? "").slice(0, 240);
     if (!text || METADATA_BULLET_RE.test(text)) continue;
     bullets.push(text);
     if (bullets.length >= 8) break;

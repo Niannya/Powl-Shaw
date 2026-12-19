@@ -290,8 +290,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   const p5 = p5Copy.reading;
   const isPinnedHiddenVisual = pinnedHidden && !toolsDrawerOpen && !desktopToolsOpen;
   const isRetractedVisual =
-    isPinnedHiddenVisual ||
-    (retracted && !toolsDrawerOpen && !desktopToolsOpen && !headerHasFocus);
+    isPinnedHiddenVisual || (retracted && !toolsDrawerOpen && !desktopToolsOpen && !headerHasFocus);
   const mobileEscapeVisible = isRetractedVisual && !pinnedHidden;
 
   useEffect(() => {
@@ -658,10 +657,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 }`}
               >
                 <span className="inline-flex items-center gap-1.5">
-                  <Icon
-                    name={overrides.offlineSave.pressed ? "bookmark" : "download"}
-                    size={13}
-                  />
+                  <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
                   <span>{overrides.offlineSave.label}</span>
                 </span>
               </button>
@@ -863,10 +859,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
                 }`}
               >
-                <Icon
-                  name={overrides.offlineSave.pressed ? "bookmark" : "download"}
-                  size={13}
-                />
+                <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
                 <span className="truncate">{overrides.offlineSave.label}</span>
               </button>
             ) : null}
@@ -961,8 +954,12 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               <div className="flex items-center justify-between text-[var(--ink-muted)]">
                 <span>{readingPaperCopy.leadingSectionTitle}</span>
                 <span className="font-[family-name:var(--font-mono)] tabular-nums">
-                  {(READING_LEADING_OPTIONS.find((item) => item.key === readingLeading) ??
-                    READING_LEADING_OPTIONS[1]!).ratio}
+                  {
+                    (
+                      READING_LEADING_OPTIONS.find((item) => item.key === readingLeading) ??
+                      READING_LEADING_OPTIONS[1]!
+                    ).ratio
+                  }
                 </span>
               </div>
               <div className="grid grid-cols-3 gap-1">
@@ -1090,9 +1087,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                <span className="text-[var(--ink-muted)]">
-                  {readingPaperCopy.pageSectionTitle}
-                </span>
+                <span className="text-[var(--ink-muted)]">{readingPaperCopy.pageSectionTitle}</span>
                 {activePagePaperLabel ? (
                   <span className="text-[var(--ink-secondary)]">{activePagePaperLabel}</span>
                 ) : null}

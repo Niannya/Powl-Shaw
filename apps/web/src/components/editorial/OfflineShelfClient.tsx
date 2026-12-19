@@ -88,9 +88,7 @@ export function OfflineShelfClient() {
     const full = await readOfflineReadingEntry(meta.key);
     if (!full) return;
     await upsertOfflineReadingEntry(full, { mode: full.pinned ? "unpin" : "pin" });
-    setNotice(
-      full.pinned ? mobileAppCopy.offlineUnsavedNotice : mobileAppCopy.offlineSavedNotice,
-    );
+    setNotice(full.pinned ? mobileAppCopy.offlineUnsavedNotice : mobileAppCopy.offlineSavedNotice);
   };
 
   const handleRemove = async (key: string) => {

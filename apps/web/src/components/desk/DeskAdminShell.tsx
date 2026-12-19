@@ -180,13 +180,10 @@ export function DeskAdminShell({
     catalog.chrome.topbar.accountMenuManage,
     copy,
   ).filter(({ id, group }) => {
-      if (group === "personal" || role === "admin") return true;
-      if (id === "admin") return grants.includes("members") || grants.includes("moderation");
-      return grants.includes(
-        id === "curator" ? "events" : id === "reading" ? "reading" : "content",
-      );
-    },
-  );
+    if (group === "personal" || role === "admin") return true;
+    if (id === "admin") return grants.includes("members") || grants.includes("moderation");
+    return grants.includes(id === "curator" ? "events" : id === "reading" ? "reading" : "content");
+  });
 
   const personalItems = visibleItems.filter((item) => item.group === "personal");
   const manageItems = visibleItems.filter((item) => item.group !== "personal");

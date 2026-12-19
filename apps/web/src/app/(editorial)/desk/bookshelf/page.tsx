@@ -3,10 +3,7 @@ import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ArictiaButton, EmptyState, Icon } from "@/components/primitives";
-import {
-  getResolvedExtraCopyCached,
-  getResolvedSiteCopyCached,
-} from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { formatSiteCopy } from "@/config/site-copy";
 import { getDatabase } from "@/server/db";
 import {

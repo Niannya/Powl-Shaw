@@ -244,11 +244,7 @@ export function AdminBulletinsClient({
     >
       <RouteHeadingFocus targetId="desk-shell-heading" />
 
-      <div
-        role="tablist"
-        aria-label={p3Copy.adminP3.bulletinsPageTitle}
-        className={managementTabs}
-      >
+      <div role="tablist" aria-label={p3Copy.adminP3.bulletinsPageTitle} className={managementTabs}>
         <IndexTab
           active={activeTab === "bulletins"}
           count={bulletins.length}
@@ -270,11 +266,7 @@ export function AdminBulletinsClient({
       {activeTab === "bulletins" ? (
         <div role="tabpanel" aria-label={p3Copy.adminP3.bulletinsTabList} className="space-y-5">
           <GroupCard
-            title={
-              editingId
-                ? p3Copy.adminP3.bulletinEditAction
-                : p3Copy.adminP3.bulletinNewAction
-            }
+            title={editingId ? p3Copy.adminP3.bulletinEditAction : p3Copy.adminP3.bulletinNewAction}
           >
             <form onSubmit={(e) => void handleSaveBulletin(e)} className="space-y-5">
               <div>
