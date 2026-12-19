@@ -27,7 +27,7 @@ jobs:
       # `next build` prerenders routes that query `works` / `salon_posts`, so a
       # clean checkout needs the P1 schema before it can build. `db-fk-check
       # --url` applies the migrations to the local file (idempotent, ledger
-      # tracked) and then asserts the 50-table / FTS5 / FK invariants.
+      # tracked) and then asserts the 53-table / FTS5 / FK invariants.
       - name: Prepare local database for prerendering
         run: node scripts/db-fk-check.mjs --url "file:${{ github.workspace }}/.local-data/local.db" --keep
       - run: pnpm build

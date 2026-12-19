@@ -18,7 +18,12 @@
 ### 移动客户端主域名迁移与覆盖升级优化（`app-v0.2.4`）
 
 - **全端默认地址切换与 `www` 对等留内跳转**：将 `apps/mobile/capacitor.config.ts`、`apps/mobile/scripts/build-shell.mjs` 与 `.github/workflows/mobile-release.yml` 默认站点统一改为 `https://powlshaw.com`；Capacitor `allowNavigation` 与站内 `NativeAppBridge` 同步支持主域与 `www.powlshaw.com` 对等放行，避免应用内跳转 `www` 时误弹外部系统浏览器。
-- **老版本覆盖升级自动迁移**：原生离线中心 `getActiveServerUrl()` 自动识别并清理历史默认地址 `https://powlshaw.vercel.app`，老版用户覆盖安装后无需手动重置即自动直连 `https://powlshaw.com`，并升级断网诊断文案；同步将 `apps/mobile/package.json` 与 `/api/app/version` 回退版本升至 `0.2.4`。
+- **老版本覆盖升级自动迁移**：原生离线中心 `getActiveServerUrl()` 自动识别并清理历史默认地址 `https://powlshaw.vercel.app`，老版用户覆盖安装后无需手动重置即自动直连 `https://powlshaw.com`，并升级断网诊断文案；同步将 `apps/mobile/package.json` 与 `/api/app/version` 回退版本升至 `0.2.4`（并在 `b7ef97d` 扩展版本更新摘要截断上限、补齐 Prettier 格式检查）。
+
+### GitHub 仓库主页与工程记录同步
+
+- **GitHub 仓库元信息更新**：将仓库主页地址由旧 `https://powlshaw.vercel.app` 切换至 `https://powlshaw.com`，同步刷新仓库简介覆盖双轨共读、独立提问箱、时光机与离线跨端客户端能力。
+- **全仓文档基线纠偏**：同步更新 `README.md`、`AGENTS.md`、`docs/specs/mobile-app/spec.md`、`docs/superpowers/specs/v6/00-master.md`、`docs/agents/domain.md` 与 CI 注释，统一修正过时的 `51 表` → **`53 表（45 活跃 + 8 休眠）`**、`576 项` → **`776 项`**对比度审计、旧网页/阅读纸色命名、旧 `powlshaw.vercel.app` 默认地址、旧 `macos-latest` iOS 节点描述与 `/lab` 6 项实态，并补齐 `app-v0.2.1–v0.2.4` 规格与摘要记录。
 
 ---
 

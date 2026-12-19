@@ -1,6 +1,6 @@
-Status: approved (2026-12-18)
+Status: approved (2026-12-18 · 2026-12-19 同步至 app-v0.2.4)
 
-# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1）
+# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1–v0.2.4）
 
 > 本规格基于与主创逐项确认的 8 项产品与工程决策（`/grill-me`）以及 V6.0+ 现网基线（`AGENTS.md`、`docs/superpowers/specs/v6/02-design-system.md`、`D76–D91`）制定，并严格遵循 `modern-web-guidance`（`form-factor-adaptation`、`navbar`）、Android 15/16 Edge-to-Edge & Predictive Back 规范、Apple HIG / iOS 隐私清单（`PrivacyInfo.xcprivacy`）规范。
 
@@ -11,22 +11,22 @@ Status: approved (2026-12-18)
 - **应用标识**：
   - 应用名：`破晓`（英文 / 国际化展示：`PowlShaw`）
   - 包名（Android `applicationId` / iOS `CFBundleIdentifier`）：`com.powlshaw.app`
-  - 线上主服务地址：默认 `https://powlshaw.vercel.app`，构建与 CI 均支持通过 `POWLSHAW_APP_URL` 环境变量覆盖为自定义生产域名。
+  - 线上主服务地址：默认 `https://powlshaw.com`（原 `v0.1.0–v0.2.3` 默认 `https://powlshaw.vercel.app`，自 `v0.2.4` 起切换并自动清理旧缓存配置），构建与 CI 均支持通过 `POWLSHAW_APP_URL` 环境变量覆盖为自定义生产域名，且与 `www.powlshaw.com` 对等留内跳转。
 - **封装架构**：
   - 采用 **Capacitor 8.7.1 + 官方 v8 插件集**（位于本仓 `apps/mobile/`）作为原生容器：
-    - 线上实时加载生产站点（100% 复用 Next.js 16.4.5 SSR、Server Actions、`proxy.ts` 同源鉴权、51 表 Turso DB、Cloudflare R2 与 D76–D91 全量能力，零后端/数据库改造、零第三方云账号）；
+    - 线上实时加载生产站点（100% 复用 Next.js 16.4.5 SSR、Server Actions、`proxy.ts` 同源鉴权、53 表 Turso DB、Cloudflare R2 与 D76–D91 全量能力，零后端/数据库改造、零第三方云账号）；
     - 同源直连保持 `ps_session`（`SameSite=Lax; HttpOnly; Secure`）与 `requestOriginDecision` 天然一致，不引入跨源 Cookie 丢失；
     - `apps/mobile/dist/` 内置纯素纸风格的**本地启动与离线/弱网重试兜底页**（作为 Capacitor `webDir` 与 Android/iOS `errorPath` / 启动兜底），断网时不再呈现系统白屏或生硬错误页。
   - 选用 **Capacitor 8.7.1**（而非 9.x）的工程原因：
     1. 原生自带核心 `SystemBars` 与 Android 15/16 Edge-to-Edge `--safe-area-inset-*` 注入（含 8.6.1+ 键盘安全区修正）；
     2. iOS 默认采用 **Swift Package Manager (SPM)**（规避 CocoaPods trunk 只读退场风险），同时最低支持 **iOS 15.0+** 且兼容 Xcode 16/26/27；
-    3. Android 使用成熟的 AGP 8 / JDK 21 工具链，在 GitHub Actions `ubuntu-latest` 与 `macos-latest` 上编译稳定。
+    3. Android 使用成熟的 AGP 8 / JDK 21 工具链，在 GitHub Actions `ubuntu-latest` 与 `macos-15-intel`（含 `macos-15` 兜底）上编译稳定。
 - **分发格式与 PWA 兜底**：
-  - **Android**：GitHub Actions（`ubuntu-latest`）编译正式签名 Release `.apk`（使用写入 GitHub Secrets 的专用 Release Keystore，支持后续无缝覆盖升级；未配置 Secrets 时自动降级输出可直装 `-debug.apk`）；
-  - **iOS**：GitHub Actions（`macos-latest`）通过 SPM + `xcodebuild` 编译未签名 `.ipa`（供 AltStore / SideStore / Sideloadly / TrollStore / LiveContainer 侧载），并预留 iOS 证书/描述文件 Secrets 入口以便日后一键切换正式签名；
+  - **Android**：GitHub Actions（`ubuntu-latest`）编译正式签名 Release `.apk` 与 `.aab`（使用写入 GitHub Secrets 的专用 Release Keystore，支持后续无缝覆盖升级；未配置 Secrets 时自动降级输出可直装 `-debug.apk`）；
+  - **iOS**：GitHub Actions（默认 `macos-15-intel`，失败自动回退 `macos-15`）通过 SPM + `xcodebuild` 编译未签名 `.ipa`（供 AltStore / SideStore / Sideloadly / TrollStore / LiveContainer 侧载），支持 `workflow_dispatch` 按 `platform=ios` 单独补传并自动合并既有 Release 产物与校验和，并预留 iOS 证书/描述文件 Secrets 入口以便日后一键切换正式签名；
   - **Web / 普通 iOS 兜底**：`apps/web` 同步补全标准 Web App Manifest（`/manifest.webmanifest`）、Apple Web App 元标签与全尺寸品牌图标，普通 iOS 用户可通过 Safari「添加到主屏幕」以独立模式使用。
 - **严格隔离与不变量**：
-  - 零数据库 Schema 变动（51 表与 `db:fk-check` 保持不变）；
+  - 移动端容器自身零数据库 Schema 变动（与主站 53 表及 `db:fk-check` 保持一致）；
   - 零 CSP 弱化（不向 `apps/web` 添加任何 `'unsafe-inline'`，不改写冻结内联脚本哈希）；
   - 零违背 V6 Layer 0–2（正文 `>= 4.5:1`、控件 `>= 3.0:1`、夜间 `#9E3E37` 禁作交互边框、全 `color-mix(in oklab, ...)`、零裸 `lucide-react`、零硬编码界面文案、零 `md:`/`768px` 断点、`D73` 实验室零越界）。
 
@@ -38,7 +38,7 @@ Status: approved (2026-12-18)
 
 1. `apps/web/src/app/layout.tsx` 导出 Next.js 16 静态 `viewport: Viewport`：
    - `width: "device-width"`, `initialScale: 1`, `viewportFit: "cover"`, `interactiveWidget: "resizes-content"`；
-   - `themeColor` 双态数组：`light` → `#F9F8F5`（宣白月晕），`dark` → `#141311`（夜墨砚）；
+   - `themeColor` 双态数组：`light` → `#F9F8F5`（默认暖白浅底），`dark` → `#141311`（默认深底）；
    - `metadata` 补全 `applicationName`、`appleWebApp: { capable: true, title: "破晓", statusBarStyle: "default" }`、`manifest: "/manifest.webmanifest"` 与 `/brand/icon-192.png`、`/brand/icon-512.png`。
 2. `apps/web/src/app/manifest.ts`：
    - 声明 `name: "破晓 · PowlShaw"`、`short_name: "破晓"`、`start_url: "/home"`、`scope: "/"`、`display: "standalone"`、`background_color: "#F9F8F5"`、`theme_color: "#F9F8F5"`、`lang: "zh-CN"`、`icons`（192/512 any + 512 maskable）。
@@ -79,7 +79,7 @@ Status: approved (2026-12-18)
 
 - **目录布局**：
   - `apps/mobile/package.json`：锁定 `@capacitor/core@8.7.1`、`@capacitor/cli@8.7.1`、`@capacitor/android@8.7.1`、`@capacitor/ios@8.7.1` 及官方 v8 插件（`app`、`browser`、`filesystem`、`haptics`、`keyboard`、`network`、`share`、`splash-screen`、`status-bar`）。
-  - `apps/mobile/capacitor.config.ts`：读取 `POWLSHAW_APP_URL`（默认 `https://powlshaw.vercel.app`），配置 `appId: "com.powlshaw.app"`、`appName: "破晓"`、`webDir: "dist"`、`appendUserAgent: "PowlShawApp/1"`、`server.errorPath: "offline.html"`、`server.allowNavigation`、以及 `SplashScreen` / `SystemBars` / `Keyboard` 参数。
+  - `apps/mobile/capacitor.config.ts`：读取 `POWLSHAW_APP_URL`（默认 `https://powlshaw.com`），配置 `appId: "com.powlshaw.app"`、`appName: "破晓"`、`webDir: "dist"`、`appendUserAgent: "PowlShawApp/1"`、`server.errorPath: "offline.html"`、`server.allowNavigation`（含 `powlshaw.com` 与 `www.powlshaw.com` 对等放行）、以及 `SplashScreen` / `SystemBars` / `Keyboard` 参数（已移除与 `SystemBars` 冲突的 `Keyboard.resizeOnFullScreen`）。
   - `apps/mobile/www/` + `apps/mobile/scripts/build-shell.mjs`：生成 `dist/index.html`（冷启动素纸过场）与 `dist/offline.html`（破晓素纸风格离线/弱网诊断与一键重连页，完整支持昼夜自动切换，零外链字体/脚本依赖）。
   - `apps/mobile/scripts/generate-assets.mjs`：使用仓库已安装的 `sharp`，基于 `apps/web/public/brand-mark.svg` 一次性生成：
     - Web/PWA 图标：`apps/web/public/brand/icon-192.png`、`icon-512.png`、`icon-maskable-512.png`，并刷新 `apps/web/public/apple-touch-icon.png`（180×180）；
@@ -96,7 +96,7 @@ Status: approved (2026-12-18)
   - 通过 `gh secret set` 写入仓库 Secrets：`ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`；
   - `apps/mobile/android/app/build.gradle` 读取环境变量配置 `signingConfigs.release`；未配置 Secrets 时工作流自动降级构建可直装 `assembleDebug` 并在 Release 说明中标明。
 - **iOS 构建策略**：
-  - `macos-latest` Runner 自动检测 Xcode 并以 SPM 解析依赖，`xcodebuild archive` 编译无签名归档（`CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""`），封装标准 `Payload/App.app` → `PowlShaw-<version>-ios-unsigned.ipa`；
+  - 默认采用 `macos-15-intel` Runner（并配 `build-ios-fallback` 自动回退 `macos-15`，规避 `macos-latest` 队列拥堵），通过 SPM 解析依赖并用 `xcodebuild archive` 编译无签名归档（`CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=""`），封装标准 `Payload/App.app` → `PowlShaw-<version>-ios-unsigned.ipa`；
   - 若未来配置了 `IOS_CERTIFICATE_P12_BASE64` 与 `IOS_PROVISIONING_PROFILE_BASE64` Secrets，工作流预留分支可直接导出正式签名 `.ipa`。
 - **工作流 `.github/workflows/mobile-release.yml`**：
   - 触发方式：推送 `app-v*` 标签（如 `app-v0.1.0`）或手动 `workflow_dispatch`（支持自定义版本与 `server_url` 覆盖）；
@@ -127,3 +127,20 @@ Status: approved (2026-12-18)
 - **弱网优化**：
   - `apps/web/public/sw.js` 严格仅缓存公开静态资源（`/fonts/*`、`/_next/static/*`、`/brand/*`、`/plates/*`、`/textures/*` 及 manifest），零缓存任何动态 HTML、私密 API 与 `Set-Cookie` 响应；
   - 全局挂载 `2px` 朱砂语义化 `<progress>` 路由加载进度丝线与非阻塞网络状态横幅。
+
+---
+
+## 6. `v0.2.1–v0.2.4` 现网演进记录（2026-12-18 – 2026-12-19）
+
+- **`v0.2.1`（独立阅读纸色同步）**：`apps/mobile/scripts/build-shell.mjs` 原生离线阅读器同步接入 5 昼 + 5 夜独立阅读纸色选择条，与主站阅读器共享昼夜独立持久化偏好键。
+- **`v0.2.2`（在线检查更新与低眩光色板对齐）**：
+  - 新增 `GET /api/app/version`、`AppUpdateDialog` 与 `getNativeAppVersion()`，在目录抽屉、页脚 `Colophon` 与原生离线中心提供实时检查更新与 GitHub Releases 入口；
+  - 离线阅读器同步对齐方案 A 低眩光 10 套护眼纸色；登出时自动清理本地共读离线缓存（`kind === "reading"`）。
+- **`v0.2.3`（双端原生壳深度精修、SW `v2` 与实时 Release 检测）**：
+  - **Android**：移除 `styles.xml` 中 `AppTheme.NoActionBarLaunch` 的 `android:background="@drawable/splash"`，彻底根治系统选词浮窗与 `<select>` 下拉项继承启动图背景问题；补齐 `colors.xml` 主题色、移除与 `SystemBars` 冲突的 `Keyboard.resizeOnFullScreen`，并加固 `MainActivity` 返回键与自定义镜像持久化；
+  - **iOS**：`SceneDelegate.swift` 补齐动态深浅底色、`-999` 取消容错、502–504 网关离线切换与自定义镜像代理；
+  - **离线中心与 SW `v2`**：修复 `offline.html` 反射型 XSS；PWA `sw.js` 升至 `v2` 并为非哈希静态资源启用后台更新；
+  - **版本接口与发布流水线**：`GET /api/app/version` 支持 `?fresh=1` 绕过缓存、Semver 选最新正式版、更长更新亮点摘要与免限流 `releases.atom` 实时兜底；`mobile-release.yml` 切换至 `macos-15-intel` + `macos-15` 兜底与分平台合并上传。
+- **`v0.2.4`（独立主域名 `powlshaw.com` 迁移与无感覆盖升级）**：
+  - 默认线上地址全面切换至 `https://powlshaw.com`（接入 Cloudflare `Full (strict)` 国内免代理直连），`allowNavigation` 与 `NativeAppBridge` 对等放行 `www.powlshaw.com`；
+  - 原生离线中心 `getActiveServerUrl()` 自动识别并清理历史默认地址 `https://powlshaw.vercel.app`，确保老版本覆盖升级后免手动重置直接连通新主站。

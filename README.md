@@ -11,20 +11,20 @@
 
 ## 项目当前进度（截至 2026-12-19）
 
-> P1–P7 初建期双 `git worktree` 阶段已全面完结退役；站点已在 Vercel + Turso + Cloudflare R2 正式上线运行，当前在 `main` 单主线持续推进 V6.0+ 现网演进（`D76–D91`）与跨端移动端体验打磨。
+> P1–P7 初建期双 `git worktree` 阶段已全面完结退役；站点已正式启用独立主域名 `https://powlshaw.com`（Vercel + Cloudflare `Full (strict)` 国内免代理直连 + Turso 53 表 + Cloudflare R2），当前在 `main` 单主线持续推进 V6.0+ 现网演进（`D76–D91` 及后续增量）与跨端移动端体验打磨。
 
-| 模块                         | 状态               | 核心能力与当前进展                                                                                                                                                                                                                                                                 |
-| ---------------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **门廊、季刊首页与视觉系统** | 已上线             | 四案可切换素纸（宣白 / 瓷白 / 破晓玉 / 极白）× 夜墨砚、5 色区白名单、自托管中文分片字体与标点挤压、`58px` 单层轻透顶栏、文学时钟与门廊随机短句                                                                                                                                     |
-| **正赛与多轮常规活动**       | 已上线             | 活动五态切换、收稿/评议开关全局生效、自定义赛道分类、当期转轮（`CycleWheel`）与五色倒悬东京塔、多轮常规活动（如 `PawlkMon Go`）合并归档及晋级 `<Stamp>` 标示                                                                                                                       |
-| **作品阅读与长篇创作台**     | 已上线             | TipTap 编辑器、FOLIOS 长篇分章一体化创作与发布、8+2 种装帧皮肤与 CSS 沙盒、自由笔名与一稿多投、盲审隔离与逐篇公开/揭名、合订本打印工坊（`/bindery/print`）                                                                                                                         |
-| **评议系统与独立提问箱**     | 已上线             | 风羽线轴 + 曙绛丝线（`SilkLayer`）、自由署名评议强隔离（`reviewer_user_id` 零暴露）、`.xlsx` 双向互导、独立账号级提问箱（`/askbox`）与投递隐私控制                                                                                                                                 |
-| **双轨共读与书摘分享**       | 已上线             | 共读总厅多本并行、后台 `.epub` / `.txt` / `.md` 流式拆章与章节校对、超进度服务端防剧透、多级气泡/评论回复树、微信读书风格 4 套破晓版式书摘图导出                                                                                                                                   |
-| **展厅、空房间与时光机**     | 已上线             | `/salon`（`FOLIOS` 个人与编排合集、`NOTES`、`THREADS` 书单）、`/wander` 空房间排印明信片与 `.canvas` 导出、`/past` 2017–2021 复古 WordPress 档案时光机                                                                                                                             |
-| **工作台、权限与文案治理**   | 已上线             | `/desk` 细分作品/书架/笔名/认领（含撤销）/代收稿、不可降级超管 + 细粒度 `user_grants` 授权、后台可视化全站文案图谱（`/desk/admin/copy`）                                                                                                                                           |
-| **Android / iOS 移动客户端** | 已上线（`v0.2.4`） | Capacitor 8.7.1 原生容器（直连 `https://powlshaw.com`、Android 15/16 Edge-to-Edge & 预测性返回、iOS 15+ SPM & 边缘右滑返回）、APP/PWA 专属底部导览栏、实时版本检查更新、书摘图/明信片原生分享存相册、双轨离线阅读缓存与离线书架、静态资源 Service Worker `v2` 与可切换线路离线中心 |
-| **安全、检索与加密灾备**     | 已上线             | `proxy.ts` 首字节门禁与真 `403` 重写、每请求 CSP Nonce + 静态哈希、FTS5 全文 + 单字/纯符号字面检索、R2 私有桶 + 每日 `age` 全密文灾备与冷备校验                                                                                                                                    |
-| **实验室（`/lab`）**         | 延后编目（`D73`）  | 仅保留 6 项静态编目展厅与 8 张休眠表结构，待正式立项拍板后再启实施                                                                                                                                                                                                                 |
+| 模块                         | 状态               | 核心能力与当前进展                                                                                                                                                                                                                                                                                                                |
+| ---------------------------- | ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **门廊、季刊首页与视觉系统** | 已上线             | 网页四案底色（浅色 `暖白 / 浅米 / 冷白 / 纯白`；深色 `暖灰 / 深灰 / 冷灰 / 纯黑`）与阅读页 10 套独立护眼纸色（浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄`；深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`）解耦、5 色区白名单、自托管中文分片字体与标点挤压、`58px` 单层轻透顶栏、381 篇 / 905 条全时段文学时钟与《抽取库》12 句门廊随机短句 |
+| **正赛与多轮常规活动**       | 已上线             | 活动五态切换、收稿/评议开关全局生效、自定义赛道分类、当期转轮（`CycleWheel`）与五色倒悬东京塔、多轮常规活动（如 `PawlkMon Go`）合并归档及晋级 `<Stamp>` 标示                                                                                                                                                                      |
+| **作品阅读与长篇创作台**     | 已上线             | TipTap 编辑器（含移动端折叠章节栏与手机/平板预览切换）、FOLIOS 长篇分章一体化创作与发布、可锁隐阅读顶栏与跨屏重构 `[ ⋯ ]` 抽屉、顶层 `popover="manual"` 划词浮条、8+2 种装帧皮肤与 CSS 沙盒、自由笔名与一稿多投、盲审隔离与逐篇公开/揭名、合订本打印工坊（`/bindery/print`）                                                      |
+| **评议系统与独立提问箱**     | 已上线             | 风羽线轴 + 曙绛丝线（`SilkLayer`）、自由署名评议强隔离（`reviewer_user_id` 零暴露）、`.xlsx` 双向互导、独立账号级提问箱（`/askbox`）与投递隐私控制                                                                                                                                                                                |
+| **双轨共读与书摘分享**       | 已上线             | 共读总厅多本并行、后台 `.epub` / `.txt` / `.md` 流式拆章（`sanitize-html` HTML5 净化与 SVG/ZIP64 防护）与章节校对、跨设备共读书签（`reading_bookmarks`）、书内防剧透检索与「目录 / 书签 / 检索」三标签抽屉、单模划线/整章批注抽屉与章尾水滴、多级回复树、微信读书风格 4 套破晓版式书摘图导出                                      |
+| **展厅、空房间与时光机**     | 已上线             | `/salon`（`FOLIOS` 个人与编排合集、`NOTES`、`THREADS` 书单）、`/wander` 空房间排印明信片与 `.canvas` 导出、`/past` 2017–2021 复古 WordPress 档案时光机（B1 四叶扇、编年拨盘过渡与 R1 纸页复古主题）                                                                                                                               |
+| **工作台、权限与文案治理**   | 已上线             | `/desk` 细分作品/书架/笔名/认领（含撤销）/代收稿、不可降级超管 + 细粒度 `user_grants` 授权、23 组扩展文案全量打通的后台可视化文案图谱（`/desk/admin/copy`）、后台操作审计日志（`admin_audit_logs`）与 256-bit 可吊销个人通知 RSS                                                                                                  |
+| **Android / iOS 移动客户端** | 已上线（`v0.2.4`） | Capacitor 8.7.1 原生容器（直连 `https://powlshaw.com`、老版覆盖升级自动迁移旧 `vercel.app` 配置、Android 15/16 Edge-to-Edge & 预测性返回、iOS 15+ SPM & 边缘右滑返回）、APP/PWA 专属底部导览栏、`/api/app/version` 实时更新弹窗、书摘图/明信片原生分享存相册、同步 10 套阅读纸色的双轨离线书架与原生离线中心、静态资源 SW `v2`    |
+| **安全、检索与加密灾备**     | 已上线             | Cloudflare `Full (strict)` 国内免代理直连与官方回源 CIDR 校验防伪造 `cf-connecting-ip`、`proxy.ts` 首字节门禁与真 `403` 重写、每请求 CSP Nonce + 静态哈希、FTS5 全文 + 单字/纯符号字面检索、R2 私有桶 + 每日 `age` 全密文灾备与冷备校验                                                                                           |
+| **实验室（`/lab`）**         | 延后编目（`D73`）  | 仅保留 6 项静态编目展厅（5 项待上线 + 1 项策划中）与 8 张休眠表结构，待正式立项拍板后再启实施                                                                                                                                                                                                                                     |
 
 ---
 
@@ -35,10 +35,11 @@
   - 修复 Cloudflare 代理下 `clientIpFromHeaders` 共享边缘节点限流桶隐患：仅当平台对端 IP 命中 Cloudflare 官方回源 CIDR 时解包 `cf-connecting-ip`，严防直连伪造头。
   - 移动客户端升至 `v0.2.4`：默认地址切换至 `https://powlshaw.com`，支持老版本覆盖升级自动迁移旧 `vercel.app` 缓存配置与 `www.powlshaw.com` 留内跳转。
 - **2026-12-19 · 全站文案打通、阅读抽屉重构与双端客户端精修（`app-v0.2.3`）**
-  - 23 组扩展文案全量接入运行时与后台文案图谱；重构阅读页 `[ ⋯ ]` 抽屉为桌面紧凑浮层与手机双列底抽屉；根治 Android 启动图背景泄漏、补齐 iOS 原生壳容错并重构 `/api/app/version` 实时更新检测。
+  - 23 组扩展文案全量接入运行时与后台文案图谱；阅读纸色与四案深色网页底色直白重命名并微调深色色差；重构阅读页 `[ ⋯ ]` 抽屉为桌面紧凑浮层与手机双列底抽屉；根治 Android 启动图背景泄漏、补齐 iOS 原生壳容错、升级 SW `v2` 并重构 `/api/app/version` 实时更新检测（含 `releases.atom` 兜底与 `macos-15-intel` / `macos-15` 双节点 iOS 出包）。
 - **2026-12-19 · 阅读纸色独立解耦、共读体验重构与 53 表治理加固（`app-v0.2.2`）**
-  - 恢复网页底色与阅读纸色独立控制（5 昼 + 5 夜护眼色板）、精简可锁隐阅读顶栏、新增跨设备共读书签与防剧透检索、引入 `admin_audit_logs` 后台审计日志。
-
+  - 恢复网页底色与阅读纸色独立控制（5 昼 + 5 夜低眩光护眼色板）、精简可锁隐阅读顶栏与单模「划线 / 整章」批注抽屉、升级顶层 `popover="manual"` 划词浮条、新增跨设备共读书签（`reading_bookmarks`）与防剧透检索、引入 `admin_audit_logs` 后台审计日志（全库升至 53 表）、完成第 8 届破晓交换写作补遗与全站安全治理加固，并上线 APP 自动检查更新弹窗。
+- **2026-12-18 · 阅读独立纸色体系、文学时钟全库重构与 `app-v0.2.1`**
+  - 为作品阅读页、共读室、`/offline` 与原生离线中心上线昼/夜各 5 套独立阅读纸色（独立昼夜持久化并接入预渲染防闪烁脚本）；全库重挖 381 篇公开作品 / 905 条全时段均衡语料并重构三级按时匹配引擎，彻底消除文学时钟跨时段错配。
 - **2026-12-18 · 移动客户端 `v0.2.0` 与网络/离线体验重构**
   - 修复真机 Capacitor 原生监听句柄（同步对象 `{ remove }`）导致 `RootLayout` 触发 `global-error.tsx` 死循环及按钮无反馈的 P0 崩溃，为 `NativeAppBridge` 加装独立错误边界。
   - 全面升级 `global-error.tsx` / `error.tsx` 与原生离线中心（`offline.html`）：支持实时连通测速与按钮加载反馈、硬刷新兜底、自定义 HTTPS 镜像地址切换与 Android `MainActivity` 精准错误处理（不再误拦 403/404 业务页）。
@@ -58,10 +59,10 @@
 ## 核心技术架构
 
 - **Web 主应用（`apps/web`）**：Node.js 24 LTS、Next.js 16.4.5+（App Router + `cacheComponents` / `'use cache'` + `proxy.ts` + 每请求 CSP Nonce）、React 19.3+、Tailwind CSS v4（`@theme inline` + `in oklab`）
-- **数据与检索（`packages/db`）**：Turso Cloud (`libSQL`) + Drizzle ORM（**51 张表**：43 活跃 + 8 张 `D73` 休眠表）+ FTS5 全文检索
-- **存储与灾备**：Cloudflare R2 三私有桶（`staging` / `media` / `backups`）+ 每日 `age` + Ed25519 加密 CAS 灾备
-- **移动端容器（`apps/mobile`）**：Capacitor 8.7.1 + Android SDK 36（Edge-to-Edge / Predictive Back）+ iOS 15+ Swift Package Manager + 双轨 IndexedDB/Filesystem 离线书架 + 静态资源 Service Worker
-- **质量门禁**：TypeScript 5.9、ESLint 9（`--max-warnings 0`）、Prettier 3、Vitest 4、Playwright、`verify-tokens-contrast.mjs`（576 项 WCAG 对比度与 Layer 0 静态审计）、`phase0-csp.mjs`
+- **数据与检索（`packages/db`）**：Turso Cloud (`libSQL`) + Drizzle ORM（**53 张表**：45 活跃 + 8 张 `D73` 休眠表，迁移至 `0011_admin_audit_logs.sql`）+ FTS5 全文检索
+- **网络接入、存储与灾备**：Cloudflare `Full (strict)` 国内免代理直连 + Cloudflare R2 三私有桶（`staging` / `media` / `backups`）+ 每日 `age` + Ed25519 加密 CAS 灾备
+- **移动端容器（`apps/mobile`）**：Capacitor 8.7.1 + Android SDK 36（Edge-to-Edge / Predictive Back）+ iOS 15+ Swift Package Manager + 双轨 IndexedDB/Filesystem 离线书架 + 静态资源 Service Worker `v2`
+- **质量门禁**：TypeScript 5.9、ESLint 9（`--max-warnings 0`）、Prettier 3、Vitest 4、Playwright、`verify-tokens-contrast.mjs`（**776 项** WCAG 对比度与 Layer 0 静态审计）、`phase0-csp.mjs`
 
 ---
 
@@ -69,13 +70,13 @@
 
 ```text
 apps/
-  web/          # Next.js 16 主应用（门廊 / 外刊 / 内书阅读 / 离线书架 / API / SW）
+  web/          # Next.js 16 主应用（门廊 / 外刊 / 内书阅读 / 时光机 / 离线书架 / API / SW）
   mobile/       # Capacitor 8.7.1 跨端原生容器（Android / iOS SPM / 离线中心 / 图标启动屏脚本）
 packages/
-  contracts/    # 共享契约（51 表行类型、DTO、Zod Schema、cacheTag 与文案键白名单）
-  db/           # Drizzle Schema（51 表）、libSQL 客户端、迁移与 FTS5 辅助
+  contracts/    # 共享契约（53 表行类型、DTO、Zod Schema、cacheTag 与文案键白名单）
+  db/           # Drizzle Schema（53 表）、libSQL 客户端、迁移（0000–0011）与 FTS5 辅助
 docs/
-  specs/        # 移动端等演进规格文档（如 docs/specs/mobile-app/spec.md）
+  specs/        # 专项演进规格文档（mobile-app/spec.md、time-machine/design.md）
   superpowers/  # V6.0 冻结规格（v6/）与只读历史基线（v5/）
 scripts/        # 仓库级校验脚本（db-fk-check.mjs 等）
 tests/          # Vitest 单元测试、CSP/403 契约测试与红队回归套件
@@ -86,7 +87,7 @@ tools/          # 字体/纹理资产管线与历史档案离线迁移工具
 
 ## 常用开发与发布命令
 
-前置要求：Node.js 24 LTS、pnpm 11.19。
+前置要求：Node.js 24 LTS、pnpm 11.19.0。
 
 ```bash
 # 安装全部工作区依赖
@@ -95,7 +96,7 @@ pnpm install
 # 启动本地 Web 开发服务器（http://localhost:3000）
 pnpm dev
 
-# 全仓双门禁（格式化 + Lint + 类型检查 + Vitest + 51 表 FK 检查 + 生产构建）
+# 全仓双门禁（格式化 + Lint + 类型检查 + Vitest + 53 表 FK 检查 + 生产构建）
 pnpm verify && pnpm build
 
 # V6 Layer 0 对比度与静态红线扫描
@@ -110,7 +111,7 @@ pnpm --filter @powlshaw/mobile assets:generate
 
 ### 移动客户端发版与安装
 
-- 推送 `app-v*` 标签（如 `git tag -a app-v0.2.0 -m "v0.2.0" && git push origin app-v0.2.0`）或在 GitHub Actions 手动运行 `Mobile App Release (Android & iOS)`，将自动在云端编译并发布 Android 正式签名 `.apk`/`.aab`、iOS 未签名 `.ipa` 及 `SHA256SUMS.txt` 至 [GitHub Releases](https://github.com/Tzimtzum414/PowlShaw/releases)。
+- 推送 `app-v*` 标签（如 `git tag -a app-v0.2.5 -m "v0.2.5" && git push origin app-v0.2.5`）或在 GitHub Actions 手动运行 `Mobile App Release (Android & iOS)`（支持 `all / android / ios` 独立补传与产物合并，iOS 默认 `macos-15-intel` 并带 `macos-15` 自动兜底），将自动在云端编译并发布 Android 正式签名 `.apk`/`.aab`、iOS 未签名 `.ipa` 及 `SHA256SUMS.txt` 至 [GitHub Releases](https://github.com/Tzimtzum414/PowlShaw/releases)。
 - **Android**：下载 Release 中的 `*-android-release.apk` 直接安装。
 - **iOS**：下载 `*-ios-unsigned.ipa` 通过 AltStore / SideStore / Sideloadly / TrollStore / LiveContainer 侧载安装；普通 iOS 用户也可使用 Safari 访问线上站点后点击「添加到主屏幕」，以独立全屏 PWA 形态使用同款底部导览与离线书架。
 
@@ -118,7 +119,8 @@ pnpm --filter @powlshaw/mobile assets:generate
 
 ## 核心规格索引
 
-- 现网工程红线与 `D76–D91` 修订：[`AGENTS.md`](AGENTS.md)
+- 现网工程红线与 `D76–D91` 及 2026-12-19 演进基线：[`AGENTS.md`](AGENTS.md)
 - 移动端封装、离线阅读与弱网架构规格：[`docs/specs/mobile-app/spec.md`](docs/specs/mobile-app/spec.md)
+- 「时间机器 · 破晓旧站」交互与架构设计方案：[`docs/specs/time-machine/design.md`](docs/specs/time-machine/design.md)
 - V6.0 全站设计规格总目录：[`docs/superpowers/specs/v6/00-master.md`](docs/superpowers/specs/v6/00-master.md)（`00`–`10` 与 [`CHANGELOG-v6.0.0.md`](docs/superpowers/specs/v6/CHANGELOG-v6.0.0.md)）
 - 历史 V5.10.1 基线（只读归档）：[`docs/superpowers/specs/v5/`](docs/superpowers/specs/v5/)

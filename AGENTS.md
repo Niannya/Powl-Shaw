@@ -6,6 +6,15 @@
 
 ---
 
+## 2026-12-19 现网增量基线同步（主域直连 · 53 表治理 · 阅读器解耦 · 时光机与跨端客户端）
+
+以下演进已合入 `main` 并在线上 `https://powlshaw.com` 生效，覆盖后文旧版基线中的表数量、对比度项数与域名/导航表述：
+
+- **独立主域名与 Cloudflare 代理安全**：主站正式切换至 `https://powlshaw.com`（`www.powlshaw.com` 308 跳转），经 Cloudflare `Full (strict)` 实现中国大陆免代理直连并关闭边缘 HTML 改写；`apps/web/src/server/auth/tokens.ts` 新增 `isCloudflareProxyIp()`，在 `VERCEL=1` 下仅当平台对端 IP 落入 Cloudflare 官方 IPv4/IPv6 回源 CIDR 时解包 `cf-connecting-ip`，严防直连伪造头。
+- **53 表架构与安全治理加固（迁移 `0010`–`0011`）**：全库升级为 **53 张表**（**45 活跃** + 8 张 `D73` 休眠表），新增 `reading_bookmarks`（跨设备共读书签，200 条/书上限）与 `admin_audit_logs`（后台治理审计日志，主权公开归档剥离）；同步落地 `sanitize-html` EPUB 净化、SVG/ZIP64 上传拦截、草稿/盲审上传隔离、256-bit 可吊销个人通知 RSS 与全站写接口限流。
+- **网页底色与阅读纸色独立解耦 + 全站文案打通**：恢复全局四案网页底色（浅色 `暖白 / 浅米 / 冷白 / 纯白`；深色 `暖灰 / 深灰 / 冷灰 / 纯黑`）与阅读页 10 套独立纸色（浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄`；深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`）独立控制，`verify-tokens-contrast.mjs` 对比度审计升至 **776 项**；全站 23 组扩展文案接入 `/desk/admin/copy` 实时覆盖；`BookShellFrame` 顶栏精简可锁隐、抽屉跨屏重构、`SelectionFloatBar` 升级顶层 `popover="manual"`、`BubbleNotesDrawer` 单模切换（划线/整章）、`TocOverlayDrawer` 升级三标签（目录/书签/防剧透检索）；文学时钟重挖至 381 篇 / 905 条全时段均衡语料。
+- **时光机 `/past` 与跨端客户端 `apps/mobile`（`v0.2.4`）**：新增 `(legacy-past)` 只读复古 WordPress 档案路由组（`/past/**`）；新增 `apps/mobile` Capacitor 8.7.1 Android/iOS 容器（默认直连 `https://powlshaw.com`、自动迁移旧 `vercel.app` 缓存配置）、`/offline` 双轨离线书架、公开静态资源 `/sw.js` (`v2`) 与 `/api/app/version` 实时更新检测。
+
 ## 2026-12-16 现网基线对齐与优先修订（`D87–D91`）
 以当前线上网站（`powlshaw.com`）呈现的界面与功能为后续所有修复、优化与新增功能的基础。本节与 `D76–D86` 覆盖后文所有历史冲突条款：
 
@@ -14,7 +23,7 @@
   - 顶栏为 `58px` 单层轻透顶栏：左区品牌 `破晓 POWLSHAW EST. 2017` + 6 主频道（`正赛` / `活动` / `共读` / `实验室`〔含 6 项锚点下拉，页内条目不可点击〕/ `评议` / `展厅`）+ 细竖线 + 独立入口 **`空房间`**（`/wander`）与 **`提问箱`**（`/askbox`，`D86`）；右区为独立无框图标组（`返扉页` / `检索` / `素纸切换` / `昼夜切换`）+ 登录态「消息」与月窗圆头像菜单（`D80` 特许）。
   - 展厅（`/salon`）以 `FOLIOS`（`/salon/folios`，含个人合集 `/salon/folios/collections`、编排合集 `/salon/folios/new`）为首栏，`NOTES` 与 `THREADS`（含书单 `/salon/threads/new`）纵向堆叠。
   - 全站评论、共读气泡、展厅回复与评议附言均已解除物理单层限制，支持多级回复树（`a801388`）；工作台细分 `/desk/works`、`/desk/bookshelf`、`/desk/pen-names`、`/desk/claims`（含认领撤销）、`/desk/admin/copy`（可视化文案图谱）。
-  - 运行时动态 HTML 页面统一采用 `connection()` + 每请求 CSP nonce + 内层 `'use cache'` 数据缓存（`export const instant = false`），取代早期 D66 纯静态哈希壳假设；数据库共 **51 表**（43 活跃 + 8 休眠，含 `user_grants`）。
+  - 运行时动态 HTML 页面统一采用 `connection()` + 每请求 CSP nonce + 内层 `'use cache'` 数据缓存（`export const instant = false`），取代早期 D66 纯静态哈希壳假设；数据库共 **53 表**（45 活跃 + 8 休眠，含 `user_grants`、`reading_bookmarks`、`admin_audit_logs`）。
 - **D87（共读总厅多本并行、书目自动拆章与后台章节校对）**：`/reading` 主栏并列展示全部「共读中（`active`）」与「报名中（`recruiting`）」书目，仅「已结营（`concluded`）」归入「往期共读」；后台 `/desk/admin/reading` 支持 `.epub` / `.txt` / `.md` 流式拆章（严格拒收 PDF 与 SVG；重构 EPUB 嵌套 NCX/NAV 目录解析、HTML5 安全闭合与标签平衡切分、自动过滤 `nav`/`linear="no"` 空白与目录页；TXT/MD 自动探测 UTF-8/UTF-16/GB18030 并按章标题拆分），并内置「章节校对与管理」面板（改章名、上/下调序、并入上一章、无批注删章）。
 - **D88（书摘图片分享 + 共读书目页最新批注）**：共读阅读室（`/reading/[slug]/[chapter]`）与原创作品阅读页（`/works/[slug]*`）均在划词浮条与气泡便笺卡提供微信读书风格「生成书摘图」弹窗（4 套破晓版式：素纸刊页 / 朱砂批笺 / 墨砚夜读 / 竖排诗笺，2× DPR Canvas 导出高清 PNG 与剪贴板复制图片；共读书摘单卡上限 400 字，盲审未揭面稿严禁泄露真名与链接）；`/reading/[slug]` 书目页向已报名成员及结营只读成员展示最新 6–8 条同读共享批注/划线，超进度章节按服务端防剧透折遮（初始 HTML 零正文泄露）并支持单条按需点击展开。
 - **D89（活动收稿与评议开关全局生效 + 当期投稿入口）**：`events.intake_open` 与 `events.review_open` 在普通前台投稿与写评入口对**所有账号（含管理员/策划者）**严格生效（策划者仍可通过后台 `/desk/curator/[slug]/intake` 代收稿，并保留对既有评议的编辑/删除权限）；当期正赛/活动页（`/powlshaw/current`、`/events/current`）在 `intakeOpen === true` 时展示主操作钮「前往投稿」直达 `/desk/editor?event=<slug>` 自动预选本场活动，并清晰标示收稿/评议开关状态。
@@ -26,7 +35,7 @@
 
 - **D76** 活动与共读。活动五态任意切换，收稿独立于阶段和截止，删除只隐藏活动、评议、活动问答和出处，恢复保留原状态。保留作品自身可见性。共读下架可恢复，软删除另记。写作与评议截止只提醒编务及对应作者或评委、写评人。
 - **D77** 新投稿不再盲审、迟交转外场或自动揭面，取消同僚评议折叠。存量盲稿保留 D48、D54 的隔离与利益冲突保护。作者、超管或策划者分别确认逐篇公开正文及揭名，合著成员不得单独替他人揭名。作品永久地址规则不变。
-- **D78** 现有 admin 均为不可降级的超级管理员。仅超管授撤 events、reading、content、members、moderation 权限。curator 初始获 events、content。策划者管理全部活动，可跨阶段修订参赛稿正文、排版及写改删评议，保留作者、投票归属与修订记录。增 user_grants，51 表含 43 活跃及原 8 休眠。
+- **D78** 现有 admin 均为不可降级的超级管理员。仅超管授撤 events、reading、content、members、moderation 权限。curator 初始获 events、content。策划者管理全部活动，可跨阶段修订参赛稿正文、排版及写改删评议，保留作者、投票归属与修订记录。增 user_grants，彼时 51 表含 43 活跃及原 8 休眠（现已随 `0010`/`0011` 扩展至 53 表：45 活跃 + 8 休眠）。
 - **D79** 本人自由笔名 1–24 字，每篇 1–12 个。撞名不认领他人署名。支持一稿多投和逐场撤回，草稿不产生投稿。
 - **D80** 每账号一个 /authors/<主页名>。所有已认领笔名含原隔离笔名关联账号头像及主页，隐藏只改变主页陈列。本人发言实时昵称，笔名保留署名。月窗双环圆头像是圆形头像禁令的特许。匿名和私人内容仍隔离。
 - **D81** 代收稿按批处理、逐篇排版，上传者不是作者。批内同名合并，空名每篇独立。按篇认领，不可自批。
@@ -53,10 +62,11 @@
 
 > **注（2026-12-16 退役说明）**：原 P1–P7 双 `git worktree`（`powlshaw-core` / `powlshaw-ui`）物理写权隔离已于首期完工后退役。现网维护与功能迭代统一在主仓 `main` 分支全栈推进，修改契约、数据库、服务端逻辑或 UI 均须同提交跑通 `pnpm verify` 与 `pnpm build`。下表保留核心目录分工供快速导航：
 
-- **共享契约与数据库**：`packages/contracts/**`（51 表行类型、V6 DTO、Zod Schema、`cacheTag`、纯算法）、`packages/db/**`（51 张表 Drizzle Schema〔43 活跃 + 8 张 D73 休眠表〕与迁移）
+- **共享契约与数据库**：`packages/contracts/**`（53 表行类型、V6 DTO、Zod Schema、`cacheTag`、纯算法）、`packages/db/**`（53 张表 Drizzle Schema〔45 活跃 + 8 张 D73 休眠表〕与迁移 `0000`–`0011`）
 - **服务端与路由接口**：`apps/web/src/server/**`、`apps/web/src/lib/server/**`、`apps/web/src/app/api/**`、`apps/web/src/proxy.ts`
-- **前端路由、组件、样式与词典**：`apps/web/src/app/(prologue|editorial|book|bindery)/**`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy,event-copy,studio-copy,zone-tokens}.ts`
-- **测试、运维脚本与规格文档**：`tests/**`、`apps/web/scripts/**`、`docs/superpowers/specs/v6/**`、`docs/handoff/**`
+- **前端路由、组件、样式与词典**：`apps/web/src/app/(prologue|editorial|book|bindery|legacy-past)/**`、`apps/web/src/components/**`、`apps/web/src/styles/**`、`apps/web/src/lib/ui/**`、`apps/web/src/config/{site-copy,event-copy,studio-copy,zone-tokens}.ts`
+- **跨端移动客户端**：`apps/mobile/**`（Capacitor 8.7.1 原生容器、Android/iOS 工程、离线中心构建脚本与图标启动屏管线）
+- **测试、运维脚本与规格文档**：`tests/**`、`apps/web/scripts/**`、`docs/specs/**`、`docs/superpowers/specs/v6/**`、`docs/handoff/**`
 
 ---
 
@@ -77,14 +87,14 @@
    - 共读四入口（章节页、插图、气泡、全站检索）统一复用 `reading_books.status <> 'taken_down'` + `07` 双分支防剧透 SQL（绝不用 `concluded_members_readonly` 短路已报名慢读成员）；
    - `margin_bubbles.target_type` 覆盖 `'work' | 'work_chapter' | 'book_chapter'`，整章总批统一复用零迁移哨兵 `paragraph_index = -1`（`CHAPTER_NOTE_PARAGRAPH_INDEX`，`rebindTextAnchor` 显式跳过且同样受防剧透与 `taken_down` 阻断）。
 5. **`D73` 实验室全栈延后与 8 张休眠表硬边界**：
-   - `/lab` 仅建不可点击的 7 项静态编目总厅（世界观共创、危机合约、交换写作、接龙写作、文学地图、BP 对决 `待上线` + `pawlkmon go` `策划中`），**严禁建 `/lab/*` 子路由、`/api/media/lore/*`、`_lore-teaser` 或注册 `lore.mode`**；
+   - `/lab` 仅建不可点击的静态编目总厅（现网呈现 6 项：世界观共创、危机合约、交换写作、接龙写作、文学地图 `待上线` + `PawlkMon Go` `策划中`；词典保留 `BP 对决` 键位未启用），**严禁建 `/lab/*` 子路由、`/api/media/lore/*`、`_lore-teaser` 或注册 `lore.mode`**；
    - `lore_*` 4 表与 `event_participations` / `rule_snapshots` / `event_match_groups` / `event_match_votes` 4 表仅在 Schema 中休眠保留（V6.0 零读写入口）；`events.capabilities_config_json` 服务端保存时仅允许显隐控制、线下关键词展示与可选创作谈纪要帖 `talkSummaryThreadId`，拒绝一切延后实验维度。
 6. **Cron、检索、缓存与文案一致性**：
    - `GET /api/internal/cron/events-tick`（`GET` + `CRON_SECRET`）；通知清理并入 `POST /api/internal/cleanup-expired`（受当日 R2 只读备份验校门闩保护 + `LIMIT 500` 分批）；
    - 揭面使用 `works.needs_search_reindex = 1` + `after()` 分批回写 `search_documents_fts` + Cron 兜底；FTS5 跨句哨兵统一 `_s_`，单字/纯符号查询走转义参数化 LIKE 真实 SQL 路径；`cacheTag` 严格对齐 `01` V6 注册表；UI 文案统一收口于 `apps/web/src/config/site-copy.ts`。
 7. **V6 三层白名单策展治理（取代 V5 审美黑名单，D68 / D74）**：
    - **Layer 0（CI/红队刚性底线）**：正文对比度 `>= 4.5:1`、大字/状态图形/`--border-control` `>= 3.0:1`（夜间 `#9E3E37` 仅限静态纯装饰丝框，严禁作交互边框或激活状态图形且由 `verify-tokens-contrast.mjs` 静态拦截，状态图形取 `#CC6258`；所有半透明状态底色与纸晕统一收口于 `tokens.css` 并经 `culori` alpha 合成对比度校验）；凡 `<= 13px` 含中文辅助控制标签强制 `>= 12px` + `--font-ui 500`；全站 `color-mix()` 锁死 `in oklab`；快照词级 Diff 强制 `<del>` 删除线 + `<ins>` 底划线形色双编码；严禁 `font-weight: 800`、严禁业务代码裸引 `lucide-react`（须走 `<Icon />` 覆写 `1.35px square/miter`）、严禁 `768px` 孤立断点与 `/\b(?:max-)?md:/` 失效前缀、严禁 SaaS 实心大红按钮/彩色圆头像/系统彩色 Emoji 图标；盲审期及作者未勾选 `shareCustomCssSource` 时严禁下发 `raw_custom_css` 源码（防 CSS 注释掉马），盲审前后邻篇严禁按投稿时间排序；`pointer: coarse` 热区 `>= 44×44px`；`prefers-reduced-motion: reduce` 动效清零；`CLS <= 0.01`；
-   - **Layer 1（默认素纸骨相）**：四案可切换素纸（`washi / porcelain / dawn / gallery`）+ `#FFFFFF` 纯白书页浮阶 + `"Noto Serif SC"` 首位衬线栈 + `ArictiaButton`（门廊 `/` 双门保留 `GateFrameButton` 错位双框与 `❖` 旋转 `45°`）+ `58px` 单层顶栏；
+   - **Layer 1（默认素纸骨相）**：网页四案可切换素纸（`washi / porcelain / dawn / gallery`，浅色 `暖白 / 浅米 / 冷白 / 纯白` × 深色 `暖灰 / 深灰 / 冷灰 / 纯黑`）+ 阅读页独立 10 套护眼纸色（`[data-reading-surface="true"]`）+ `#FFFFFF` 纯白书页浮阶 + `"Noto Serif SC"` 首位衬线栈 + `ArictiaButton`（门廊 `/` 双门保留 `GateFrameButton` 错位双框与 `❖` 旋转 `45°`）+ `58px` 单层顶栏；
    - **Layer 2（白名单实验舱）**：所有分区覆盖必须集中登记于 `apps/web/src/config/zone-tokens.ts` 的 5 色区（`core / prologue / salon / wander / works`），越界覆盖构建拦截。
 
 ---
