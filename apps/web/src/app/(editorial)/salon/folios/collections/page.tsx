@@ -114,6 +114,7 @@ export default async function FolioCollectionsDirectoryPage({
         className="flex flex-wrap items-end gap-3 border-y border-[var(--border-hair)] bg-[var(--bg-whisper)] px-4 py-3"
       >
         <HairlineInput
+          key={query}
           type="search"
           name="q"
           maxLength={80}

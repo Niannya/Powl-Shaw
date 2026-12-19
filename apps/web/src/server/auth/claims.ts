@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import {
   cacheTag,
+  formatVisibleDisplayName,
   submitPenNameClaimInputSchema,
   type AuthorRow,
   type CacheTag,
@@ -145,8 +146,9 @@ export function parseClaimProofMeta(proofNote: string): ClaimProofMeta {
   } catch {
     decoded = "";
   }
+  const cleanedPenName = formatVisibleDisplayName(decoded, "");
   return {
-    penName: decoded.trim() || null,
+    penName: cleanedPenName.length > 0 ? cleanedPenName : null,
     note: restoreClaimNote(proofNote.slice(match[0].length)),
   };
 }
@@ -871,13 +873,17 @@ export async function approvePenNameClaim(
     const otherPending = await tx.execute({
       sql: `SELECT id, user_id, proof_note FROM pen_name_claims
              WHERE status = 'pending' AND id <> ?
-               AND ((? = 'legacy' AND author_id = ?)
-                 OR (? <> 'legacy' AND EXISTS(SELECT 1 FROM json_each(target_work_ids_json) WHERE value IN (SELECT value FROM json_each(?)))))`,
+               AND (
+                 (? = 'legacy' AND author_id = ?)
+                 OR EXISTS(
+                   SELECT 1 FROM json_each(target_work_ids_json)
+                    WHERE value IN (SELECT value FROM json_each(?))
+                 )
+               )`,
       args: [
         claim.claimId,
         claimMode,
         claim.authorId,
-        claimMode,
         JSON.stringify(claim.targetWorkIds),
       ],
     });

@@ -37,7 +37,7 @@ on:
         default: true
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: mobile-release-${{ github.ref }}-${{ github.event.inputs.platform || 'all' }}
@@ -60,7 +60,13 @@ jobs:
       - uses: actions/checkout@v4
       - id: meta
         shell: bash
+        env:
+          INPUT_VER: ${{ github.event.inputs.version }}
+          INPUT_PLATFORM: ${{ github.event.inputs.platform }}
+          INPUT_IOS_RUNNER: ${{ github.event.inputs.ios_runner }}
+          INPUT_PUBLISH_RELEASE: ${{ github.event.inputs.publish_release }}
         run: |
+          set -euo pipefail
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
@@ -68,26 +74,41 @@ jobs:
             IOS_RUNNER="macos-15-intel"
             SHOULD_RELEASE="true"
           else
-            INPUT_VER="${{ github.event.inputs.version }}"
             if [[ -n "${INPUT_VER}" ]]; then
               VERSION="${INPUT_VER#v}"
             else
               VERSION="$(node -p 'require("./apps/mobile/package.json").version')"
             fi
             TAG="app-v${VERSION}"
-            PLATFORM="${{ github.event.inputs.platform || 'all' }}"
-            IOS_RUNNER="${{ github.event.inputs.ios_runner || 'macos-15-intel' }}"
-            SHOULD_RELEASE="${{ github.event.inputs.publish_release || 'true' }}"
+            PLATFORM="${INPUT_PLATFORM:-all}"
+            IOS_RUNNER="${INPUT_IOS_RUNNER:-macos-15-intel}"
+            SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
           fi
 
-          IFS='.' read -r MAJOR MINOR PATCH _ <<< "${VERSION}"
-          MAJOR="${MAJOR:-0}"
-          MINOR="${MINOR:-1}"
-          PATCH="${PATCH:-0}"
+          if [[ ! "${VERSION}" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "Invalid semver version: ${VERSION}" >&2
+            exit 1
+          fi
+          MAJOR=$((10#${BASH_REMATCH[1]}))
+          MINOR=$((10#${BASH_REMATCH[2]}))
+          PATCH=$((10#${BASH_REMATCH[3]}))
           VERSION_CODE=$(( MAJOR * 10000 + MINOR * 100 + PATCH ))
           if (( VERSION_CODE < 1 )); then
             VERSION_CODE=1
           fi
+
+          case "${PLATFORM}" in
+            all|android|ios) ;;
+            *) echo "Invalid platform: ${PLATFORM}" >&2; exit 1 ;;
+          esac
+          case "${IOS_RUNNER}" in
+            macos-15-intel|macos-15|macos-14) ;;
+            *) echo "Invalid ios_runner: ${IOS_RUNNER}" >&2; exit 1 ;;
+          esac
+          case "${SHOULD_RELEASE}" in
+            true|false) ;;
+            *) echo "Invalid publish_release: ${SHOULD_RELEASE}" >&2; exit 1 ;;
+          esac
 
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
@@ -277,6 +298,8 @@ jobs:
 
   release:
     needs: [prepare, build-android, build-ios, build-ios-fallback]
+    permissions:
+      contents: write
     if: >-
       always() &&
       needs.prepare.outputs.should_release == 'true' &&

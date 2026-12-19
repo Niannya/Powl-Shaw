@@ -255,21 +255,32 @@ export async function dumpDatabase(
 export const SOVEREIGN_FORMAT = "powlshaw-sovereign-archive";
 export const SOVEREIGN_FORMAT_VERSION = 1;
 
-/** Sessions, internal governance grants/audits, and personal bookmarks never enter the cultural archive. */
+/** Sessions, internal governance/rate-limit/draft tables, and personal records never enter the cultural archive. */
 export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
   "sessions",
   "user_grants",
   "admin_audit_logs",
   "reading_bookmarks",
+  "work_drafts",
+  "auth_rate_limits",
+  "action_rate_limits",
+  "invite_codes",
+  "notifications",
 ]);
 
-/** Identity and ballot columns stripped from the sovereignty archive (`01 §4 R8`). */
+/** Identity, secret token, and ballot columns stripped from the sovereignty archive (`01 §4 R8`). */
 export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, readonly string[]>>> =
   Object.freeze({
-    users: Object.freeze(["password_hash", "management_grants_json"]),
+    users: Object.freeze([
+      "password_hash",
+      "management_grants_json",
+      "reset_token_hash",
+      "reset_expires_at",
+      "inbox_rss_token_hash",
+    ]),
     events: Object.freeze(["management_members_json"]),
     works: Object.freeze(["draft_owner_user_id"]),
-    authors: Object.freeze(["claimed_by_user_id"]),
+    authors: Object.freeze(["claimed_by_user_id", "inbox_rss_token_hash"]),
     reviews: Object.freeze(["reviewer_user_id", "last_editor_id", "edit_history_json"]),
     event_match_votes: Object.freeze(["voter_user_id"]),
     // Operator identity and retry bookkeeping belong only in disaster recovery.
@@ -320,8 +331,9 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
           answered_at: row["answered_at"],
         }));
     }
-    if (table.name === "notifications")
-      rows = rows.filter((row) => row["target_type"] !== "askbox");
+    if (table.name === "margin_bubbles") {
+      rows = rows.filter((row) => row["visibility"] === "co_reading_shared");
+    }
     if (table.name === "media_assets") {
       rows = rows.filter((row) => row["owner_type"] !== "private_drawer");
     }

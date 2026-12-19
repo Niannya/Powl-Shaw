@@ -40,8 +40,8 @@ export default async function SearchPage({
     directory = await searchDirectoryWorksForActor(handle.client, filter, actor);
     if (filter.query.trim().length > 0) {
       const [groups, myBubbles] = await Promise.all([
-        searchPublicGroups(handle.client, actor, filter.query),
-        searchMyBubbles(handle.client, actor, filter.query),
+        searchPublicGroups(handle.client, actor, filter.query, 24),
+        searchMyBubbles(handle.client, actor, filter.query, 24),
       ]);
       const totalCount =
         SEARCH_PUBLIC_GROUPS.reduce((sum, key) => sum + groups[key].length, 0) + myBubbles.length;
@@ -51,7 +51,7 @@ export default async function SearchPage({
     directory = await getSearchDirectoryWorks(filter);
     if (filter.query.trim().length > 0) {
       const handle = await getDatabase();
-      const groups = await searchPublicGroups(handle.client, null, filter.query);
+      const groups = await searchPublicGroups(handle.client, null, filter.query, 24);
       const totalCount = SEARCH_PUBLIC_GROUPS.reduce((sum, key) => sum + groups[key].length, 0);
       fullTextResults = { query: filter.query, totalCount, groups, myBubbles: null };
     }

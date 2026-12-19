@@ -411,7 +411,12 @@ export function ReviewSilkCanvas({
     if (!readerOpen) return;
     let frame = 0;
     function escape(e: KeyboardEvent) {
-      if (e.key === "Escape" && !e.defaultPrevented && reader.current?.open) {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        reader.current?.open &&
+        !document.querySelector("dialog[open]:modal")
+      ) {
         e.preventDefault();
         reader.current.close();
       }

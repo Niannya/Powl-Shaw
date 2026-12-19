@@ -116,7 +116,16 @@ export function SelectionFloatBar({
     if (!el) return;
     const onToggle = (event: Event) => {
       const nextState = (event as Event & { readonly newState?: string }).newState;
-      const isNowClosed = nextState === "closed" || !el.matches(":popover-open");
+      if (el.hasAttribute("data-route-closing")) {
+        el.removeAttribute("data-route-closing");
+      }
+      let popoverOpen = false;
+      try {
+        popoverOpen = el.matches(":popover-open");
+      } catch {
+        popoverOpen = false;
+      }
+      const isNowClosed = nextState === "closed" && !popoverOpen;
       if (isNowClosed && !suppressedRef.current) {
         setCapturedState((prev) => ({ anchor: null, signal: prev.signal }));
       }

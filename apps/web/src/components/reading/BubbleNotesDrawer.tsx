@@ -1,7 +1,7 @@
 "use client";
 
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   CHAPTER_NOTE_PARAGRAPH_INDEX,
   type MarginBubbleViewDto,
@@ -111,11 +111,23 @@ export function BubbleNotesDrawer({
   >({});
   const [busyReactionKey, setBusyReactionKey] = useState<string | null>(null);
   const [busyReplyRef, setBusyReplyRef] = useState<string | null>(null);
+  const [busyWithdrawRef, setBusyWithdrawRef] = useState<string | null>(null);
+  const quoteTabRef = useRef<HTMLButtonElement | null>(null);
+  const chapterTabRef = useRef<HTMLButtonElement | null>(null);
   const [notice, setNotice] = useState<{
     readonly variant: "success" | "error";
     readonly text: string;
   } | null>(null);
   const { cooldownSeconds, startCooldown } = useRetryCooldown();
+
+  const fallbackAuthorSlug =
+    defaultAuthorSlug !== undefined ? (defaultAuthorSlug ?? "") : (ownAuthors[0]?.slug ?? "");
+  const effectiveAuthorSlug =
+    authorSlug === ""
+      ? ""
+      : ownAuthors.some((a) => a.slug === authorSlug)
+        ? authorSlug
+        : fallbackAuthorSlug;
 
   const handleDrawerClose = () => {
     setTabOverride(null);
@@ -194,6 +206,7 @@ export function BubbleNotesDrawer({
         if (res.status === 429) {
           const errPayload = await res.json().catch(() => null);
           const seconds = parseRetryAfterSeconds(res, errPayload);
+          startCooldown(seconds);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
           setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
@@ -230,6 +243,7 @@ export function BubbleNotesDrawer({
         if (res.status === 429) {
           const errPayload = await res.json().catch(() => null);
           const seconds = parseRetryAfterSeconds(res, errPayload);
+          startCooldown(seconds);
           setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
         } else {
           setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
@@ -248,6 +262,8 @@ export function BubbleNotesDrawer({
   };
 
   const handleWithdrawBubble = async (bubbleRef: string) => {
+    if (busyWithdrawRef === bubbleRef) return;
+    setBusyWithdrawRef(bubbleRef);
     setNotice(null);
     try {
       const res = await fetch(
@@ -255,13 +271,44 @@ export function BubbleNotesDrawer({
         { method: "DELETE" },
       );
       if (!res.ok) {
-        setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
+        if (res.status === 429) {
+          const errPayload = await res.json().catch(() => null);
+          const seconds = parseRetryAfterSeconds(res, errPayload);
+          startCooldown(seconds);
+          setNotice({ variant: "error", text: formatRetryAfterMessage(seconds) });
+        } else {
+          setNotice({ variant: "error", text: catalog.errors.unexpectedErrorDescription });
+        }
         return;
       }
       await onMutated();
     } catch {
       setNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
+    } finally {
+      setBusyWithdrawRef(null);
     }
+  };
+
+  const handleModeTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (
+      event.key !== "ArrowLeft" &&
+      event.key !== "ArrowRight" &&
+      event.key !== "Home" &&
+      event.key !== "End"
+    ) {
+      return;
+    }
+    event.preventDefault();
+    const nextMode: "quote" | "chapter_note" =
+      event.key === "Home"
+        ? "quote"
+        : event.key === "End"
+          ? "chapter_note"
+          : effectiveComposeMode === "quote"
+            ? "chapter_note"
+            : "quote";
+    switchTab(nextMode);
+    (nextMode === "quote" ? quoteTabRef.current : chapterTabRef.current)?.focus();
   };
 
   const handleCreateBubble = async (e: FormEvent) => {
@@ -280,7 +327,7 @@ export function BubbleNotesDrawer({
             targetType,
             targetRef,
             ...(chapterIndex !== undefined ? { chapterIndex } : {}),
-            authorSlug: authorSlug.trim() || null,
+            authorSlug: effectiveAuthorSlug.trim() || null,
             quoteExact: "",
             quotePrefix: "",
             quoteSuffix: "",
@@ -294,7 +341,7 @@ export function BubbleNotesDrawer({
             targetType,
             targetRef,
             ...(chapterIndex !== undefined ? { chapterIndex } : {}),
-            authorSlug: authorSlug.trim() || null,
+            authorSlug: effectiveAuthorSlug.trim() || null,
             quoteExact: pendingAnchor!.quoteExact,
             quotePrefix: pendingAnchor!.quotePrefix,
             quoteSuffix: pendingAnchor!.quoteSuffix,
@@ -635,12 +682,15 @@ export function BubbleNotesDrawer({
             className="flex items-center gap-5 border-b border-[var(--border-hair)] font-[family-name:var(--font-ui)] text-[12.5px] font-medium"
           >
             <button
+              ref={quoteTabRef}
               type="button"
               role="tab"
               id="ps-notes-tab-quote"
+              tabIndex={effectiveComposeMode === "quote" ? 0 : -1}
               aria-selected={effectiveComposeMode === "quote"}
               aria-controls="ps-notes-panel-quote"
               onClick={() => switchTab("quote")}
+              onKeyDown={handleModeTabKeyDown}
               className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
                 effectiveComposeMode === "quote"
                   ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
@@ -654,12 +704,15 @@ export function BubbleNotesDrawer({
             </button>
 
             <button
+              ref={chapterTabRef}
               type="button"
               role="tab"
               id="ps-notes-tab-chapter"
+              tabIndex={effectiveComposeMode === "chapter_note" ? 0 : -1}
               aria-selected={effectiveComposeMode === "chapter_note"}
               aria-controls="ps-notes-panel-chapter"
               onClick={() => switchTab("chapter_note")}
+              onKeyDown={handleModeTabKeyDown}
               className={`relative -mb-px inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 border-0 border-b-2 bg-transparent px-0.5 transition-colors duration-[140ms] max-sm:min-h-[44px] ${
                 effectiveComposeMode === "chapter_note"
                   ? "border-[var(--accent-vermilion)] text-[var(--accent-vermilion-ink)]"
@@ -838,7 +891,7 @@ export function BubbleNotesDrawer({
                       label={p5.composerAuthorLabel}
                       containerClassName="[&>label]:sr-only"
                       className="min-h-[38px] max-sm:min-h-[44px] max-sm:text-[16px]"
-                      value={authorSlug}
+                      value={effectiveAuthorSlug}
                       onChange={(e) => setAuthorSlug(e.target.value)}
                     >
                       {ownAuthors.map((author) => (

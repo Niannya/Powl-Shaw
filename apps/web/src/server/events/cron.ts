@@ -167,7 +167,7 @@ export async function runEventsTick(
     const events = await tx.execute({
       sql: `SELECT id, slug, title, writing_deadline_at, review_deadline_at, cron_notified_flags
               FROM events
-             WHERE taken_down_at IS NULL AND (
+             WHERE taken_down_at IS NULL AND status <> 'archived' AND (
                (writing_deadline_at IS NOT NULL AND (cron_notified_flags & 1) = 0) OR
                (review_deadline_at IS NOT NULL AND (cron_notified_flags & 2) = 0)
              )

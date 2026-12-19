@@ -196,6 +196,7 @@ export async function SalonFoliosBoard({
               ) : null}
               {query.motif ? <input type="hidden" name="motif" value={query.motif} /> : null}
               <HairlineInput
+                key={query.q ?? ""}
                 type="search"
                 name="q"
                 maxLength={80}

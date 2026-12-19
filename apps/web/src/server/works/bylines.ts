@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isValidDisplayName, PEN_NAME_MAX_CHARS } from "@powlshaw/contracts";
 import {
   readNumber,
   readString,
@@ -105,9 +106,7 @@ export async function planBylines(
   }
   if (!slugs.size && !names.length && payload.visibility === "draft") return unchanged;
   if (
-    names.some(
-      (name) => !name || Array.from(name).length > 24 || /[\u0000-\u001f\u007f]/u.test(name),
-    ) ||
+    names.some((name) => !isValidDisplayName(name, PEN_NAME_MAX_CHARS)) ||
     names.length + payload.authorSlugs.length > 12
   ) {
     return worksWriteFailure("invalid_input", 400);

@@ -962,35 +962,103 @@ async function searchPublishedWorkIds(
   client: LibsqlClient,
   rawQuery: string,
 ): Promise<Set<string>> {
-  const trimmed = rawQuery.trim();
-  if (trimmed.length === 0) return new Set();
-  const pattern = `%${escapeSqlLike(trimmed)}%`;
+  const rawTrimmed = rawQuery.replace(/\s+/gu, " ").trim();
+  if (rawTrimmed.length === 0) return new Set();
+  const nfkcTrimmed = rawTrimmed.normalize("NFKC");
+  const rawPattern = `%${escapeSqlLike(rawTrimmed)}%`;
+  const nfkcPattern = `%${escapeSqlLike(nfkcTrimmed)}%`;
+  const needleLower = nfkcTrimmed.toLowerCase();
   const result = await client.execute({
-    sql: `SELECT DISTINCT w.id
+    sql: `SELECT w.id, w.title, w.subtitle_hook, w.content_html,
+                 (SELECT group_concat(a.display_name, ' ')
+                    FROM work_authors wa
+                    JOIN authors a ON a.id = wa.author_id
+                   WHERE wa.work_id = w.id
+                     AND wa.is_revealed = 1
+                     AND NOT EXISTS (
+                       SELECT 1 FROM work_authors pending
+                        WHERE pending.work_id = w.id AND pending.is_revealed <> 1
+                     )) AS revealed_authors,
+                 (SELECT group_concat(wc.title || ' ' || wc.content_html, ' ')
+                    FROM work_chapters wc
+                   WHERE wc.work_id = w.id AND wc.visibility = 'published') AS chapters_html
             FROM works w
            WHERE w.visibility = 'published'
              AND (
                w.title LIKE ? ESCAPE '\\'
+               OR w.title LIKE ? ESCAPE '\\'
                OR w.subtitle_hook LIKE ? ESCAPE '\\'
                OR w.content_html LIKE ? ESCAPE '\\'
                OR EXISTS (
                  SELECT 1 FROM work_chapters wc
                   WHERE wc.work_id = w.id
                     AND wc.visibility = 'published'
-                    AND (wc.title LIKE ? ESCAPE '\\' OR wc.content_html LIKE ? ESCAPE '\\')
+                    AND (
+                      wc.title LIKE ? ESCAPE '\\'
+                      OR wc.title LIKE ? ESCAPE '\\'
+                      OR wc.content_html LIKE ? ESCAPE '\\'
+                    )
                )
                OR EXISTS (
                  SELECT 1 FROM work_authors wa
                  JOIN authors a ON a.id = wa.author_id
                   WHERE wa.work_id = w.id
                     AND wa.is_revealed = 1
-                    AND a.display_name LIKE ? ESCAPE '\\'
+                    AND NOT EXISTS (
+                      SELECT 1 FROM work_authors pending
+                       WHERE pending.work_id = w.id AND pending.is_revealed <> 1
+                    )
+                    AND (a.display_name LIKE ? ESCAPE '\\' OR a.display_name LIKE ? ESCAPE '\\')
                )
              )
-           LIMIT 300`,
-    args: [pattern, pattern, pattern, pattern, pattern, pattern],
+           ORDER BY CASE
+                      WHEN LOWER(w.title) = LOWER(?) THEN 0
+                      WHEN LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                      ELSE 2
+                    END ASC,
+                    w.initial_published_at DESC
+           LIMIT 500`,
+    args: [
+      rawPattern,
+      nfkcPattern,
+      rawPattern,
+      rawPattern,
+      rawPattern,
+      nfkcPattern,
+      rawPattern,
+      rawPattern,
+      nfkcPattern,
+      rawTrimmed,
+      rawPattern,
+    ],
   });
-  return new Set(result.rows.map((row) => readString(row as RowRecord, "id")));
+  const matched = new Set<string>();
+  for (const rawRow of result.rows) {
+    const row = rawRow as RowRecord;
+    const title = readString(row, "title").normalize("NFKC").toLowerCase();
+    const subtitle = readString(row, "subtitle_hook").normalize("NFKC").toLowerCase();
+    const authorsText = readString(row, "revealed_authors").normalize("NFKC").toLowerCase();
+    if (
+      title.includes(needleLower) ||
+      subtitle.includes(needleLower) ||
+      authorsText.includes(needleLower)
+    ) {
+      matched.add(readString(row, "id"));
+      continue;
+    }
+    const plainBody = readString(row, "content_html")
+      .replace(/<[^>]+>/g, " ")
+      .normalize("NFKC")
+      .toLowerCase();
+    const plainChapters = readString(row, "chapters_html")
+      .replace(/<[^>]+>/g, " ")
+      .normalize("NFKC")
+      .toLowerCase();
+    if (plainBody.includes(needleLower) || plainChapters.includes(needleLower)) {
+      matched.add(readString(row, "id"));
+    }
+  }
+  return matched;
 }
 
 function extractAttachmentsMeta(

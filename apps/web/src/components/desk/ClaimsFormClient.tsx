@@ -2,7 +2,12 @@
 
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import { isCapacitorNative } from "@/lib/ui/native-bridge";
-import type { SiteCopyCatalog } from "@powlshaw/contracts";
+import {
+  formatVisibleDisplayName,
+  isValidDisplayName,
+  PEN_NAME_MAX_CHARS,
+  type SiteCopyCatalog,
+} from "@powlshaw/contracts";
 import {
   useCallback,
   useMemo,
@@ -246,6 +251,10 @@ export function ClaimsFormClient({
     }
     if (!preferredPenName) {
       setSubmitError("请选择已有笔名，或填写一个新笔名。");
+      return;
+    }
+    if (penMode === "new" && !isValidDisplayName(newPenName, PEN_NAME_MAX_CHARS)) {
+      setSubmitError(`笔名须为 1–${PEN_NAME_MAX_CHARS} 个可见字符，不能仅为空格、空白填充符或控制字符。`);
       return;
     }
 
@@ -601,7 +610,9 @@ export function ClaimsFormClient({
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
               当前将使用：
               <span className="text-[var(--ink-primary)]">
-                {preferredPenName || "尚未选择笔名"}
+                {preferredPenName
+                  ? formatVisibleDisplayName(preferredPenName, "（无效空白笔名，请重新填写）")
+                  : "尚未选择笔名"}
               </span>
             </p>
           </div>
@@ -698,7 +709,10 @@ export function ClaimsFormClient({
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="m-0 font-[family-name:var(--font-display-serif)] text-[1.02rem] text-[var(--ink-primary)]">
-                          归属笔名：{claim.preferredPenName || claim.authorDisplayName}
+                          归属笔名：
+                          {formatVisibleDisplayName(
+                            claim.preferredPenName || claim.authorDisplayName,
+                          )}
                         </p>
                         <p className="m-0 mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                           {claim.targetWorkIds.length > 0

@@ -438,6 +438,10 @@ export async function getEventVolumeView(
         }))
         .sort(
           (a, b) =>
+            Number(a.row["round_order"] ?? 0) - Number(b.row["round_order"] ?? 0) ||
+            String(a.row["round_created_at"] ?? "").localeCompare(
+              String(b.row["round_created_at"] ?? ""),
+            ) ||
             Number(a.row["track_order"]) - Number(b.row["track_order"]) ||
             String(a.row["track_slug"]).localeCompare(String(b.row["track_slug"])) ||
             a.key.localeCompare(b.key),
@@ -497,9 +501,9 @@ export async function getEventVolumeView(
       bylines,
       trackVariant: row["track_variant"] as TrackVariant,
       trackName: String(row["track_name"]),
-      advancementStatus,
-      manualResultLabel,
-      isFinalist: advancementStatus === "finalist",
+      advancementStatus: rowBlind ? "none" : advancementStatus,
+      manualResultLabel: rowBlind ? null : manualResultLabel,
+      isFinalist: !rowBlind && advancementStatus === "finalist",
       publishedDateLabel:
         rowBlind || work.initial_published_at === null
           ? null

@@ -3,6 +3,7 @@ import {
   cacheTag,
   isCacheTag,
   PEN_NAME_MAX_PER_ACCOUNT,
+  penNameSchema,
   z,
   type CacheTag,
 } from "@powlshaw/contracts";
@@ -15,11 +16,7 @@ import { scheduleSearchReindex } from "../events/reveal-drain";
 import { buildWorkWriteTags, revalidateWorkTags } from "./write-cache";
 
 type Executor = Pick<LibsqlClient, "execute">;
-const name = z
-  .string()
-  .trim()
-  .min(1)
-  .refine((v) => Array.from(v).length <= 24 && !/[\u0000-\u001f\u007f]/u.test(v));
+const name = penNameSchema;
 const slug = z.string().min(1).max(200);
 const version = z.number().int().nonnegative();
 export const penAction = z.discriminatedUnion("action", [
@@ -156,16 +153,18 @@ async function mergePens(tx: Executor, from: string, to: string) {
         existingIds = [];
       }
       const mergedIds = [...new Set([...existingIds, ...fromWorkIds])];
-      const nextNote = String(lc["proof_note"] ?? "").replace(
-        /^(\[claim-meta:[^\]]*\])?/u,
-        (prefix) => prefix.replace(/\bmode=legacy\b/u, "mode=work_first"),
-      );
+      const rawNote = String(lc["proof_note"] ?? "");
+      const nextNote = /^\[PS_CLAIM_V1:legacy:([^\]\n]*)\]/u.test(rawNote)
+        ? rawNote.replace(/^\[PS_CLAIM_V1:legacy:([^\]\n]*)\]/u, "[PS_CLAIM_V1:work_first:$1]")
+        : /^\[PS_CLAIM_V1:work_first:/u.test(rawNote)
+          ? rawNote
+          : `[PS_CLAIM_V1:work_first:]\n${rawNote}`;
       await tx.execute({
         sql: `UPDATE pen_name_claims
                  SET target_work_ids_json = ?, proof_note = ?
                WHERE id = ?`,
         args: [
-          JSON.stringify(mergedIds.length > 0 ? mergedIds : ["__merged_pen__"]),
+          JSON.stringify(mergedIds),
           nextNote,
           String(lc["id"]),
         ],

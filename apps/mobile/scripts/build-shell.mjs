@@ -32,6 +32,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self' 'unsafe-inline' https: capacitor:; img-src 'self' data: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; base-uri 'self';" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F5" />
     <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181511" />
@@ -82,8 +83,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         --ok-ink: #82c2b5;
       }
       /* Dedicated Reading-Surface Paper Palettes (Option A · 5 Day + 5 Night, independent per mode) */
-      :root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"],
-      :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
+      :root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"] {
         --bg-sheet: #faf5ea;
         --bg-whisper: #f2ebdc;
         --ink-primary: #221e17;
@@ -92,8 +92,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         --border-hair: rgba(34, 30, 23, 0.14);
         --border-control: #7a7061;
       }
-      :root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"],
-      :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
+      :root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"] {
         --bg-sheet: #eff6f1;
         --bg-whisper: #e4efe7;
         --ink-primary: #19231d;
@@ -102,8 +101,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         --border-hair: rgba(25, 35, 29, 0.14);
         --border-control: #6e7f75;
       }
-      :root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"],
-      :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
+      :root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"] {
         --bg-sheet: #f1f2f3;
         --bg-whisper: #e7e9eb;
         --ink-primary: #1c1e1e;
@@ -112,8 +110,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         --border-hair: rgba(28, 30, 30, 0.14);
         --border-control: #747979;
       }
-      :root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"],
-      :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
+      :root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"] {
         --bg-sheet: #f5eee0;
         --bg-whisper: #ece2cf;
         --ink-primary: #272017;
@@ -121,6 +118,44 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         --ink-muted: #665847;
         --border-hair: rgba(39, 32, 23, 0.14);
         --border-control: #766756;
+      }
+      @media (prefers-color-scheme: light) {
+        :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
+          --bg-sheet: #faf5ea;
+          --bg-whisper: #f2ebdc;
+          --ink-primary: #221e17;
+          --ink-secondary: #52493d;
+          --ink-muted: #6a6052;
+          --border-hair: rgba(34, 30, 23, 0.14);
+          --border-control: #7a7061;
+        }
+        :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
+          --bg-sheet: #eff6f1;
+          --bg-whisper: #e4efe7;
+          --ink-primary: #19231d;
+          --ink-secondary: #44534a;
+          --ink-muted: #5b6c62;
+          --border-hair: rgba(25, 35, 29, 0.14);
+          --border-control: #6e7f75;
+        }
+        :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
+          --bg-sheet: #f1f2f3;
+          --bg-whisper: #e7e9eb;
+          --ink-primary: #1c1e1e;
+          --ink-secondary: #4c5050;
+          --ink-muted: #636767;
+          --border-hair: rgba(28, 30, 30, 0.14);
+          --border-control: #747979;
+        }
+        :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
+          --bg-sheet: #f5eee0;
+          --bg-whisper: #ece2cf;
+          --ink-primary: #272017;
+          --ink-secondary: #524536;
+          --ink-muted: #665847;
+          --border-hair: rgba(39, 32, 23, 0.14);
+          --border-control: #766756;
+        }
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) [data-reading-surface="true"] {
@@ -650,7 +685,8 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           });
         }
 
-        var fontSizePx = Number(localStorage.getItem(STORAGE_FONT_KEY) || "16") || 16;
+        var fontSizePx = 16;
+        try { fontSizePx = Number(localStorage.getItem(STORAGE_FONT_KEY) || "16") || 16; } catch (e) {}
         function applyFontSize(next) {
           fontSizePx = Math.max(13, Math.min(22, next));
           document.documentElement.style.setProperty("--reader-size", fontSizePx + "px");
@@ -686,8 +722,11 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         function normalizeUrl(raw) {
           try {
             var u = new URL(String(raw || "").trim());
-            if (u.protocol !== "https:" && u.protocol !== "http:") return null;
-            return u.origin;
+            if (u.protocol === "https:") return u.origin;
+            if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+              return u.origin;
+            }
+            return null;
           } catch (e) {
             return null;
           }
@@ -838,7 +877,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           saveUrlBtn.addEventListener("click", function () {
             var next = normalizeUrl(serverInput && serverInput.value);
             if (!next) {
-              setStatus("请输入有效的 https:// 或 http:// 站点地址。", "err");
+              setStatus("请输入有效的 https:// 站点地址。", "err");
               return;
             }
             try { localStorage.setItem(STORAGE_URL_KEY, next); } catch (e) {}
@@ -977,7 +1016,12 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 async function main() {
   const serverUrl = resolveServerUrl();
   const pkg = JSON.parse(await readFile(resolve(mobileRoot, "package.json"), "utf8"));
-  const appVersion = typeof pkg.version === "string" ? pkg.version : "0.2.4";
+  const envVersion = (process.env.POWLSHAW_VERSION_NAME ?? "").trim().replace(/^v/i, "");
+  const appVersion = /^\d+\.\d+\.\d+$/.test(envVersion)
+    ? envVersion
+    : typeof pkg.version === "string"
+      ? pkg.version
+      : "0.2.4";
   const brandMarkSvg = (await readFile(brandSvgPath, "utf8"))
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();

@@ -1,5 +1,10 @@
 import { createHash } from "node:crypto";
-import { cacheTag, z } from "@powlshaw/contracts";
+import {
+  cacheTag,
+  DISALLOWED_NAME_CHAR_RE,
+  isValidDisplayName,
+  z,
+} from "@powlshaw/contracts";
 import type { PublicAccountProfileDto } from "@powlshaw/contracts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import {
@@ -44,10 +49,13 @@ const boundedText = (max: number, multiline = false) =>
       (s) =>
         Array.from(s).length <= max &&
         !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(s) &&
-        (multiline || !/[\r\n\t]/u.test(s)),
+        (multiline || (!/[\r\n\t]/u.test(s) && !DISALLOWED_NAME_CHAR_RE.test(s))),
     );
 const accountInput = z.strictObject({
-  nickname: boundedText(ACCOUNT_NICKNAME_MAX_LENGTH).refine(Boolean),
+  nickname: z
+    .string()
+    .trim()
+    .refine((value) => isValidDisplayName(value, ACCOUNT_NICKNAME_MAX_LENGTH)),
   signature: boundedText(ACCOUNT_SIGNATURE_MAX_LENGTH),
   expectedVersion: z.number().int().nonnegative(),
   bio: boundedText(800, true).optional(),

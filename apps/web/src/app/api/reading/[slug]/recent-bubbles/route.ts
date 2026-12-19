@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { enforceNamedAction } from "../../../../../server/auth/rate-limit";
 import { authenticateRequest } from "../../../../../server/auth/session-store";
 import { getDatabase } from "../../../../../server/db";
 import { privateJsonHeaders } from "../../../../../server/http/private-response";
@@ -24,6 +25,19 @@ export async function GET(
       status: 401,
       headers: privateJsonHeaders({ "content-type": "application/json" }),
     });
+  }
+  const limited = await enforceNamedAction(handle.client, "reading_bubble_reveal", actor.id);
+  if (!limited.allowed) {
+    return new NextResponse(
+      JSON.stringify({ error: "rate_limited", retryAfterSeconds: limited.retryAfterSeconds }),
+      {
+        status: 429,
+        headers: privateJsonHeaders({
+          "content-type": "application/json",
+          "retry-after": String(limited.retryAfterSeconds),
+        }),
+      },
+    );
   }
   const result = await loadSingleBookBubbleReveal(handle.client, actor.id, slug, bubbleRef);
   if (!result.ok) {

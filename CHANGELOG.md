@@ -4,6 +4,32 @@
 
 ---
 
+## [2026-12-20] 全站检索系统重构、提问箱作者下拉选择、隐形字符防线与全仓安全/体验修复
+
+### 全站检索系统深度重构与各检索页修复
+
+- **修复单字与标题作品被正文匹配挤出结果（如搜索「鬼」缺少第 9 届破晓《鬼》）**：重构 `apps/web/src/server/queries/search.ts`——为作品、评议、书评、展厅与共读章节全部补齐「精准标题 → 前缀标题 → 标题包含 → 章节/作者 → 摘要/正文」相关性分级排序；作品分组在 SQL 层按 `w.id` `ROW_NUMBER()` 去重后再 `LIMIT`（防止多章长篇独占槽位），并放宽署名子查询以显示已全员揭面的历史未认领作者；`/search` 全页每组上限提升至 `24` 条；下层作品目录（`search-directory.ts`）正式接入 `?q=` 关键词过滤与标题优先排序。
+- **修复活跃用户主页漏检与全角标点失配**：`searchAuthorsGroup` 接入 `users` 活跃主页检索（支持按 `profile_nickname`、`public_profile_slug`、`profile_merged_slugs_json` 与公开简介查找，不再要求必须有公开作品，同时严格不查私密登录 `username`、不泄露未揭面盲审笔名，并对 JSON 列加 `json_valid()` 守卫），并与已认领笔名智能合并去重；保留原始全角标点与 NFKC 双匹配（解决 `破晓小姐（伪）` 等全角名称检索失配）；修复 FTS5 `buildSearchMatchExpression` 将单句内 `_s_` 哨兵误输出为独立 `MATCH` 项导致全库误命中的 P0 缺陷。
+- **检索界面与全站辅助搜索补齐**：`/search`（`SearchDirectoryClient`）补齐结果副标题 `subtitleMeta`、剧透折遮开关、`directory.filter` 导航同步与字数区间 `NaN` 防护；`SearchModal` 修复 180ms 防抖期回车/方向键误跳转陈旧结果并补 IME 组合态守卫；共读内检索（`reading/search.ts` & `TocOverlayDrawer`）改查实时 `users.profile_nickname`（消除旧昵称侧信道）、补 `total_chapters` 守卫、修复 16 次匹配后截断与切书卡死加载态，并支持气泡 `?p=<idx>#bubble-<ref>` 直达；修复展厅/合集/时光机清除筛选后输入框残留、时光机防匹配 HTML 标签源码并加 `LIMIT 500` 有界查询，以及后台成员搜索空态文案区分。
+
+### 提问箱找人页「直接选择作者」下拉选单
+
+- **新增作者下拉选择功能（`/askbox?mode=person`）**：在 `packages/contracts/src/dto/askbox.ts`、`apps/web/src/server/askbox/{targets,page}.ts`、`apps/web/src/config/{askbox-copy,copy-atlas}.ts` 与 `apps/web/src/components/askbox/AskboxFind.tsx` 新增 `peopleDirectory` 与语义化 `<search>` + `<select id="askbox-person-picker">` + 显式「前往提问」提交钮（附公开笔名与「暂停收信」状态，跳转并保留「找人」返回模式），遵循无障碍与移动端 16px 防缩放规范；同步为 `/askbox` 找文章补齐标题相关性排序，并修复查看暂停收信作者时未渲染 `作者已暂停收信。` 提示的问题。
+
+### 全站隐形/空白填充符防线与笔名认领安全修复
+
+- **新增共享可见文本校验（`packages/contracts/src/text-validation.ts`）**：统一封堵普通空格、全角空格、韩文隐形填充符（`U+3164`）、盲文空白（`U+2800`）、零宽字符（`U+200B` 等）、控制符与双向覆写（Bidi RLO）绕过，同时完整兼容合法 Emoji 昵称（如 `果冻🐟️`），接入全部笔名、认领（`claims.ts` / `ClaimsFormClient`）、代收稿（`intake.ts`）、个人资料（`account-profile.ts`）、自由署名评议与正文 Schema；为历史存量隐形署名提供安全可见回退标签（`空白署名`）。
+- **修复笔名合并后历史认领未降级 P0 缺陷**：修正 `apps/web/src/server/works/pen-names.ts` `mergePens()` 中不匹配的正则，将 `[PS_CLAIM_V1:legacy:...]` 准确改写为 `[PS_CLAIM_V1:work_first:...]`，杜绝后续 `rollback_legacy` 剥夺目标笔名归属权；同步收紧 `approvePenNameClaim` 并发认领驳回匹配。
+
+### 全仓安全、缓存、前端交互与移动端/CI 加固
+
+- **隐私与后端治理修复**：`backup/bundle.ts` 主权公开归档剥离 `work_drafts`、`auth_rate_limits`、`action_rate_limits`、`invite_codes`、`notifications`、密码重置与 RSS 令牌哈希及 `private_self` 私密笔记；`reading/queries.ts` 共读进度矩阵改用 `profile_nickname`（不再暴露登录名 `username`）；`reviews/write.ts` 评议附言校验 `wa.is_revealed = 1` 及全员揭面；`api/admin/works/[slug]/authors/route.ts` 对齐 `moderation`/`members` 权限；`api/reading/[slug]/recent-bubbles` 补单条剧透揭示限流；`reading/bookmarks.ts` 200 条上限事务化防 TOCTOU；`works/publish.ts` 删章同步清 FTS 与非作者目录保同步；`salon/actions.ts` 缓存失效统一改为 `{ expire: 0 }` 并刷新 `salon:folios`；`reading/admin.ts` 修复删章/合并/调序进度映射、合并标题转义与 FTS 重建；`events/queries.ts` 盲审多轮排序保轮次序并防御性屏蔽晋级签；`events/cron.ts` 排除已归档活动提醒；修复 `scripts/apply-library-corrections.ts` `event_submissions` SQL 错参。
+- **前端交互修复**：修复 `EmptyRoomClient` `#room=` 分享链接预览响应解包 P0 缺陷、`WorkStudioEditor` 斜杠菜单闭包/`Enter` 插入/外点与 44px 移动关闭/`beforeunload` 防丢稿与 CSS 预览竞态、`PaperDrawer`/`PaperDialog` 拖选误关、`WorkHoverPreview` 切换账号清缓存与滚动残留、`SelectionFloatBar` 异步 `toggle` 竞态、`BubbleNotesDrawer` 默认账号选择与 ARIA 键盘导航、`ExcerptShareDialog` 原生判定水合、`EditorialHeader` 登出未读清零与离线清共读缓存、`ReviewSilkCanvas` 弹窗 `Escape` 穿透及错误页过早硬刷新。
+- **移动端离线与 CI/运维加固**：`.github/workflows/mobile-release.yml` 消除输入脚本/算术注入并收敛全局权限为 `contents: read`；`offline-cache.ts` 校验写入失败并修复无 IndexedDB 时清空原生 `index.json`；`OfflineShelfClient` 校验相对跳转路径；`/api/app/version` Atom 回退移除未校验下载 URL；`apps/mobile/scripts/build-shell.mjs` 补 `localStorage` 容错、CSP、暗黑阅读纸色 CSS 优先级并同步重建 `android`/`ios` 离线壳资产；`MainActivity.java` 增离线错误页防死循环保护；修复 `disaster-backup.yml` 尾斜杠与成都冷备 `README.md` 文件属主标志。
+- **归档文档**：全仓遍历与修复证据详见 [sitewide-audit-2026-12-20/report.md](docs/specs/sitewide-audit-2026-12-20/report.md)，新增回归测试 `tests/sitewide-audit-regressions.test.ts`（全仓共 145 测试文件 / 2,434 条用例通过）。
+
+---
+
 ## [2026-12-19] 独立主域名 `powlshaw.com` 国内直连上线、Cloudflare 代理加固与 `app-v0.2.4`
 
 ### 独立主域名切换与免备案国内直连基础设施

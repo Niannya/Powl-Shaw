@@ -405,34 +405,40 @@ async function compactChapterIndices(
     sql: "UPDATE reading_books SET total_chapters = ? WHERE id = ?",
     args: [orderedIds.length, bookId],
   });
-  if (orderedIds.length > 0) {
-    await tx.execute({
-      sql: `UPDATE reading_enrollments
-               SET last_chapter_index = ?
-             WHERE book_id = ? AND last_chapter_index > ?`,
-      args: [orderedIds.length, bookId, orderedIds.length],
-    });
-  }
   const enrRows = await tx.execute({
-    sql: "SELECT id, completed_chapters_json FROM reading_enrollments WHERE book_id = ?",
+    sql: "SELECT id, last_chapter_index, completed_chapters_json FROM reading_enrollments WHERE book_id = ?",
     args: [bookId],
   });
   for (const row of enrRows.rows) {
+    const oldLast = Number(row["last_chapter_index"] ?? 1);
+    const mappedLast = newIndexByOld.get(oldLast);
+    let nextLast = oldLast;
+    if (orderedIds.length === 0) {
+      nextLast = 1;
+    } else if (mappedLast !== undefined) {
+      nextLast = mappedLast;
+    } else {
+      // Chapter at oldLast was deleted/merged: map to nearest surviving chapter <= oldLast (or clamp).
+      let fallback = 1;
+      for (const [oldIdx, newIdx] of newIndexByOld.entries()) {
+        if (oldIdx < oldLast && newIdx > fallback) fallback = newIdx;
+      }
+      nextLast = Math.min(Math.max(1, fallback), orderedIds.length);
+    }
+
     const completed = parseCompletedIndices(String(row["completed_chapters_json"] ?? "[]"));
     const remapped = new Set<number>();
     for (const ch of completed) {
       const mapped = newIndexByOld.get(ch);
       if (mapped !== undefined) {
         remapped.add(mapped);
-      } else if (orderedIds.length > 0 && ch <= orderedIds.length) {
-        remapped.add(ch);
       }
     }
     const nextJson = JSON.stringify([...remapped].sort((a, b) => a - b));
-    if (nextJson !== String(row["completed_chapters_json"] ?? "[]")) {
+    if (nextJson !== String(row["completed_chapters_json"] ?? "[]") || nextLast !== oldLast) {
       await tx.execute({
-        sql: "UPDATE reading_enrollments SET completed_chapters_json = ? WHERE id = ?",
-        args: [nextJson, String(row["id"])],
+        sql: "UPDATE reading_enrollments SET last_chapter_index = ?, completed_chapters_json = ? WHERE id = ?",
+        args: [nextLast, nextJson, String(row["id"])],
       });
     }
   }
@@ -557,8 +563,12 @@ export async function mutateAdminReadingChapter(
       const prevBlockCount = countHtmlProseBlocks(prev.sanitizedHtml);
       const headingOffset = target.title ? 1 : 0;
       const paraOffset = prevBlockCount + headingOffset;
+      const safeHeading = target.title
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;");
       const mergedHtml = sanitizeEpubHtml(
-        `${prev.sanitizedHtml}\n${target.title ? `<h2>${target.title.replace(/</g, "&lt;")}</h2>\n` : ""}${target.sanitizedHtml}`,
+        `${prev.sanitizedHtml}\n${safeHeading ? `<h2>${safeHeading}</h2>\n` : ""}${target.sanitizedHtml}`,
       );
       const mergedWords = epubWordCount(mergedHtml);
       await tx.execute({
@@ -621,9 +631,12 @@ export async function mutateAdminReadingChapter(
       }
       const ordered = rows.map((r) => r.id);
       const tmp = ordered[targetIdx]!;
-      ordered[targetIdx] = ordered[swapIdx]!;
+      const swapped = ordered[swapIdx]!;
+      ordered[targetIdx] = swapped;
       ordered[swapIdx] = tmp;
       await compactChapterIndices(tx, bookId, ordered, oldIndexById);
+      await rebuildBookChapterSearchDocument(tx, tmp, nowIso);
+      await rebuildBookChapterSearchDocument(tx, swapped, nowIso);
     } else {
       return { ok: false, code: "invalid_input", status: 400 } as const;
     }

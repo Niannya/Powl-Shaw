@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArictiaButton,
   Icon,
@@ -16,6 +16,10 @@ import {
   type ExcerptCardStyle,
 } from "@/lib/ui/excerpt-card-export";
 import { isCapacitorNative, shareOrSaveImageBlob } from "@/lib/ui/native-bridge";
+
+const emptySubscribe = () => () => {};
+const getIsNativeClient = () => isCapacitorNative();
+const getIsNativeServer = () => false;
 
 export interface ExcerptShareSeed {
   readonly quoteText: string;
@@ -56,6 +60,7 @@ const STYLE_OPTIONS: ReadonlyArray<{
 export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialogProps>) {
   const p5 = useExtraCopy("p5").reading;
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const isNative = useSyncExternalStore(emptySubscribe, getIsNativeClient, getIsNativeServer);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [style, setStyle] = useState<ExcerptCardStyle>("washi");
   const [includeNote, setIncludeNote] = useState<boolean>(true);
@@ -318,11 +323,9 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 disabled={exporting}
                 onClick={() => void handleDownload()}
               >
-                <Icon name={isCapacitorNative() ? "share-2" : "download"} size={14} />
+                <Icon name={isNative ? "share-2" : "download"} size={14} />
                 <span>
-                  {isCapacitorNative()
-                    ? mobileAppCopy.shareCardNativeAction
-                    : p5.shareCardDownloadAction}
+                  {isNative ? mobileAppCopy.shareCardNativeAction : p5.shareCardDownloadAction}
                 </span>
               </ArictiaButton>
               <PaperButton

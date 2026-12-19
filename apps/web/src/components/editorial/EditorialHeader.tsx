@@ -119,13 +119,14 @@ export function EditorialHeader({
     setLoggingOut(true);
     try {
       await fetch("/api/auth/logout", { method: "POST" });
-      await clearOfflineReadingEntries("reading").catch(() => {});
       window.dispatchEvent(new Event("ps-auth-change"));
       accountPopoverRef.current?.hidePopover?.();
       setDrawerOpen(false);
       router.push("/home");
       router.refresh();
     } finally {
+      setLiveUnreadCount(null);
+      await clearOfflineReadingEntries("reading").catch(() => {});
       setLoggingOut(false);
     }
   };
@@ -160,13 +161,18 @@ export function EditorialHeader({
       const btn = accountTriggerRef.current;
       if (btn && !supportsAnchor) {
         const rect = btn.getBoundingClientRect();
+        const panelWidth = Math.min(260, window.innerWidth - 24);
+        const maxRight = Math.max(12, window.innerWidth - panelWidth - 12);
         setAccountPanelPos({
           top: Math.round(rect.bottom + 8),
-          right: Math.max(12, Math.round(window.innerWidth - rect.right)),
+          right: Math.min(maxRight, Math.max(12, Math.round(window.innerWidth - rect.right))),
         });
       }
     };
     const onToggle = () => {
+      if (el.hasAttribute("data-route-closing")) {
+        el.removeAttribute("data-route-closing");
+      }
       setAccountOpen(el.matches(":popover-open"));
     };
     el.addEventListener("beforetoggle", onBeforeToggle);
@@ -179,7 +185,9 @@ export function EditorialHeader({
 
   useEffect(() => {
     if (!isLoggedIn) {
-      return;
+      const clearOnAuthEvent = () => setLiveUnreadCount(null);
+      window.addEventListener("ps-auth-change", clearOnAuthEvent);
+      return () => window.removeEventListener("ps-auth-change", clearOnAuthEvent);
     }
 
     let activeController: AbortController | null = null;

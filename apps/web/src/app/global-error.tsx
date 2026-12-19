@@ -56,7 +56,7 @@ export default function GlobalError({
     }
     reloadTimerRef.current = window.setTimeout(() => {
       window.location.reload();
-    }, 550);
+    }, 3500);
   };
 
   const handleBack = () => {

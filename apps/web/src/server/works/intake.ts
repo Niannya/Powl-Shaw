@@ -3,7 +3,13 @@
  * non-empty pens may be shared within the same operator's batch.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { ALL_WORK_LAYOUTS, type WorkLayout, type CacheTag } from "@powlshaw/contracts";
+import {
+  ALL_WORK_LAYOUTS,
+  hasVisibleText,
+  isValidDisplayName,
+  type WorkLayout,
+  type CacheTag,
+} from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db/index.ts";
 import { sanitizeWorkDocument, countWorkskinWords } from "../../lib/server/workskin-sandbox.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
@@ -283,10 +289,16 @@ export function prepareMailIntakeRows(
     }
     batchChars += contentText.length;
     const bylineRaw = readStringField(row["penName"] ?? row["byline"]);
-    const byline = (bylineRaw ?? "").trim();
-    if (byline.length > MAIL_INTAKE_MAX_BYLINE_CHARS) {
+    const bylineTrimmed = (bylineRaw ?? "").trim();
+    const byline = hasVisibleText(bylineTrimmed) ? bylineTrimmed : "";
+    if (byline.length > 0 && !isValidDisplayName(byline, MAIL_INTAKE_MAX_BYLINE_CHARS)) {
       failures.push(
-        failureRow(index, key, "invalid_input", `署名最多 ${MAIL_INTAKE_MAX_BYLINE_CHARS} 字`),
+        failureRow(
+          index,
+          key,
+          "invalid_input",
+          `署名须为 1-${MAIL_INTAKE_MAX_BYLINE_CHARS} 个可见字符，且不含控制符或隐形字符`,
+        ),
       );
       return;
     }

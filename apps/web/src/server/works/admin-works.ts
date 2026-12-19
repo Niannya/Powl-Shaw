@@ -6,7 +6,7 @@
  * - Directly assign a work credit to an active user & pen name
  */
 import { randomUUID } from "node:crypto";
-import { cacheTag, type CacheTag } from "@powlshaw/contracts";
+import { cacheTag, isValidDisplayName, type CacheTag } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db/index.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { hasGrant } from "../auth/management.ts";
@@ -240,9 +240,7 @@ async function notifyAccountWorkRelation(
 
 function validatePenName(raw: string): string | null {
   const trimmed = raw.trim();
-  const len = Array.from(trimmed).length;
-  if (len < 1 || len > PEN_NAME_MAX_LENGTH) return null;
-  if (/[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  if (!isValidDisplayName(trimmed, PEN_NAME_MAX_LENGTH)) return null;
   return trimmed;
 }
 

@@ -88,7 +88,7 @@ jobs:
           test -n "$SITE_URL"
           test -n "$CLEANUP_SECRET"
           code=$(curl -sS -o /tmp/cleanup.json -w "%{http_code}" \
-            -X POST "$SITE_URL/api/internal/cleanup-expired" \
+            -X POST "${SITE_URL%/}/api/internal/cleanup-expired" \
             -H "Authorization: Bearer $CLEANUP_SECRET")
           cat /tmp/cleanup.json
           test "$code" = "200"

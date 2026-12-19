@@ -21,7 +21,7 @@ import {
 } from "@/components/primitives";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { DeskAdminShell } from "./DeskAdminShell";
-import { GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
+import { formatVisibleDisplayName, GRANT_KEYS, type GrantKey } from "@powlshaw/contracts";
 import { formatSiteCopy } from "@/config/site-copy";
 import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
 type P2Copy = (typeof EXTENDED_COPY_SOURCES)["p2"];
@@ -763,7 +763,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                 </span>
                                 <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                                   申请笔名：
-                                  {claim.preferredPenName?.trim() || claim.authorDisplayName}
+                                  {formatVisibleDisplayName(
+                                    claim.preferredPenName?.trim() || claim.authorDisplayName,
+                                  )}
                                 </span>
                               </div>
 
@@ -799,7 +801,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                       </p>
                                       <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                                         {claim.applicantUsername} →{" "}
-                                        {claim.preferredPenName?.trim() || claim.authorDisplayName}{" "}
+                                        {formatVisibleDisplayName(
+                                          claim.preferredPenName?.trim() || claim.authorDisplayName,
+                                        )}{" "}
                                         (
                                         <span className="font-[family-name:var(--font-mono)]">
                                           {claim.authorSlug}
@@ -821,7 +825,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
                                       </p>
                                       <p className="m-0 mt-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
                                         {claim.applicantUsername} →{" "}
-                                        {claim.preferredPenName?.trim() || claim.authorDisplayName}
+                                        {formatVisibleDisplayName(
+                                          claim.preferredPenName?.trim() || claim.authorDisplayName,
+                                        )}
                                       </p>
                                     </>
                                   }
@@ -891,7 +897,15 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
 
             <div className="mt-4">
               {filteredUsers.length === 0 ? (
-                <EmptyState message={catalog.empty.usersEmpty} />
+                <EmptyState
+                  message={
+                    userQuery.trim()
+                      ? formatSiteCopy(catalog.empty.searchNoResultsTemplate, {
+                          query: userQuery.trim(),
+                        })
+                      : catalog.empty.usersEmpty
+                  }
+                />
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {filteredUsers.map((user) => {

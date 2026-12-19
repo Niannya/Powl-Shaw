@@ -38,15 +38,39 @@ function renderHighlighted(text: string, query: string) {
   const needle = query.trim();
   if (!needle) return text;
   const lower = text.toLowerCase();
-  const idx = lower.indexOf(needle.toLowerCase());
-  if (idx < 0) return text;
+  const needleLower = needle.toLowerCase();
+  const parts: Array<{ readonly text: string; readonly mark: boolean }> = [];
+  let cursor = 0;
+  let guard = 0;
+  while (cursor < text.length && guard < 16) {
+    const idx = lower.indexOf(needleLower, cursor);
+    if (idx < 0) {
+      parts.push({ text: text.slice(cursor), mark: false });
+      cursor = text.length;
+      break;
+    }
+    if (idx > cursor) {
+      parts.push({ text: text.slice(cursor, idx), mark: false });
+    }
+    parts.push({ text: text.slice(idx, idx + needle.length), mark: true });
+    cursor = idx + needle.length;
+    guard += 1;
+  }
+  if (cursor < text.length) {
+    parts.push({ text: text.slice(cursor), mark: false });
+  }
+  if (parts.length === 0) return text;
   return (
     <>
-      {text.slice(0, idx)}
-      <mark className="bg-[var(--hl-bg)] px-0.5 text-[var(--ink-primary)]">
-        {text.slice(idx, idx + needle.length)}
-      </mark>
-      {text.slice(idx + needle.length)}
+      {parts.map((part, idx) =>
+        part.mark ? (
+          <mark key={idx} className="bg-[var(--hl-bg)] px-0.5 text-[var(--ink-primary)]">
+            {part.text}
+          </mark>
+        ) : (
+          <span key={idx}>{part.text}</span>
+        ),
+      )}
     </>
   );
 }
@@ -87,15 +111,29 @@ export function TocOverlayDrawer({
   const [noteDraft, setNoteDraft] = useState("");
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
 
+  const [trackedBookSlug, setTrackedBookSlug] = useState(bookSlug);
   const [searchScope, setSearchScope] = useState<"text" | "bubbles">("text");
   const [searchQuery, setSearchQuery] = useState("");
-  const [submittedQuery, setSubmittedQuery] = useState("");
+  const [searchedQueryByScope, setSearchedQueryByScope] = useState<{
+    readonly text: string | null;
+    readonly bubbles: string | null;
+  }>({ text: null, bubbles: null });
   const [searching, setSearching] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchSpoilerFiltered, setSearchSpoilerFiltered] = useState(spoilerLockEnabled);
   const [textHits, setTextHits] = useState<readonly ReadingTextSearchHitDto[]>([]);
   const [bubbleHits, setBubbleHits] = useState<readonly ReadingBubbleSearchHitDto[]>([]);
-  const [hasSearched, setHasSearched] = useState(false);
+
+  if (trackedBookSlug !== bookSlug) {
+    setTrackedBookSlug(bookSlug);
+    setSearchQuery("");
+    setSearchedQueryByScope({ text: null, bubbles: null });
+    setSearching(false);
+    setSearchError(null);
+    setTextHits([]);
+    setBubbleHits([]);
+    setEditingBookmarkId(null);
+  }
 
   useEffect(() => {
     if (open && !prevOpenRef.current) {
@@ -122,7 +160,6 @@ export function TocOverlayDrawer({
     searchAbortRef.current = controller;
     setSearching(true);
     setSearchError(null);
-    setSubmittedQuery(q);
     try {
       const res = await fetch(
         `/api/reading/${encodeURIComponent(bookSlug)}/search?scope=${encodeURIComponent(scope)}&q=${encodeURIComponent(q)}`,
@@ -146,10 +183,11 @@ export function TocOverlayDrawer({
       setSearchSpoilerFiltered(Boolean(data.spoilerFiltered));
       if (scope === "text") {
         setTextHits(data.textHits ?? []);
+        setSearchedQueryByScope((prev) => ({ ...prev, text: q }));
       } else {
         setBubbleHits(data.bubbleHits ?? []);
+        setSearchedQueryByScope((prev) => ({ ...prev, bubbles: q }));
       }
-      setHasSearched(true);
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       if (controller.signal.aborted) return;
@@ -160,6 +198,9 @@ export function TocOverlayDrawer({
       }
     }
   };
+
+  const activeSubmittedQuery = searchedQueryByScope[searchScope];
+  const hasSearchedInActiveScope = activeSubmittedQuery !== null;
 
   const tabItems = [
     { key: "toc", label: `${p5.drawerTabToc} (${chapters.length})` },
@@ -543,7 +584,7 @@ export function TocOverlayDrawer({
 
             {searchError ? <StatusNotice variant="error">{searchError}</StatusNotice> : null}
 
-            {!hasSearched ? (
+            {!hasSearchedInActiveScope ? (
               <p className="m-0 border border-dashed border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
                 {p5.bookSearchHint}
               </p>
@@ -563,7 +604,7 @@ export function TocOverlayDrawer({
                           第 {hit.chapterIndex} 章 · {hit.chapterTitle}
                         </div>
                         <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.86rem] leading-[1.65] text-[var(--ink-secondary)]">
-                          {renderHighlighted(hit.snippet, submittedQuery)}
+                          {renderHighlighted(hit.snippet, activeSubmittedQuery ?? "")}
                         </p>
                       </Link>
                     </li>
@@ -574,30 +615,35 @@ export function TocOverlayDrawer({
               <EmptyState message={p5.bookSearchEmpty} />
             ) : (
               <ul className="m-0 list-none divide-y divide-[var(--border-hair)] border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-0">
-                {bubbleHits.map((hit) => (
-                  <li key={hit.bubbleRef}>
-                    <Link
-                      href={`/reading/${encodeURIComponent(bookSlug)}/${hit.chapterIndex}`}
-                      onClick={onClose}
-                      className="block space-y-1 p-3 no-underline hover:bg-[var(--bg-whisper)]"
-                    >
-                      <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-                        <span className="text-[var(--ink-primary)]">{hit.displayName}</span>
-                        <span className="text-[var(--ink-muted)]">第 {hit.chapterIndex} 章</span>
-                      </div>
-                      {hit.quoteExact ? (
-                        <p className="m-0 border-l-2 border-[var(--accent-vermilion)] pl-2 font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)]">
-                          {renderHighlighted(hit.quoteExact, submittedQuery)}
-                        </p>
-                      ) : null}
-                      {hit.noteText ? (
-                        <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-primary)]">
-                          {renderHighlighted(hit.noteText, submittedQuery)}
-                        </p>
-                      ) : null}
-                    </Link>
-                  </li>
-                ))}
+                {bubbleHits.map((hit) => {
+                  const targetHref = `/reading/${encodeURIComponent(bookSlug)}/${hit.chapterIndex}${
+                    hit.paragraphIndex >= 0 ? `?p=${hit.paragraphIndex}` : ""
+                  }#bubble-${encodeURIComponent(hit.bubbleRef)}`;
+                  return (
+                    <li key={hit.bubbleRef}>
+                      <Link
+                        href={targetHref}
+                        onClick={onClose}
+                        className="block space-y-1 p-3 no-underline hover:bg-[var(--bg-whisper)]"
+                      >
+                        <div className="flex items-center justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+                          <span className="text-[var(--ink-primary)]">{hit.displayName}</span>
+                          <span className="text-[var(--ink-muted)]">第 {hit.chapterIndex} 章</span>
+                        </div>
+                        {hit.quoteExact ? (
+                          <p className="m-0 border-l-2 border-[var(--accent-vermilion)] pl-2 font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)]">
+                            {renderHighlighted(hit.quoteExact, activeSubmittedQuery ?? "")}
+                          </p>
+                        ) : null}
+                        {hit.noteText ? (
+                          <p className="m-0 font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-primary)]">
+                            {renderHighlighted(hit.noteText, activeSubmittedQuery ?? "")}
+                          </p>
+                        ) : null}
+                      </Link>
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>

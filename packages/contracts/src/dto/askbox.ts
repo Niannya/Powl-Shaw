@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { hasVisibleText } from "../text-validation.ts";
 import type { PublicAccountBadgeDto } from "./identity.ts";
 
 export interface BoxQuery {
@@ -75,6 +76,8 @@ export interface BoxPage {
   person: BoxPerson | null;
   event: { slug: string; title: string } | null;
   search: null | { works: BoxWork[]; people: BoxPerson[]; more: boolean };
+  /** All active public-profile members selectable via the `/askbox?mode=person` dropdown. */
+  peopleDirectory?: readonly BoxPerson[];
   groups: BoxGroup[];
   more: boolean;
   missing: boolean;
@@ -103,12 +106,12 @@ export const boxActionSchema = z.discriminatedUnion("op", [
     all: z.boolean(),
     identity: z.enum(["anonymous", "account", "pen"]),
     pen: slug.nullable(),
-    question: z.string().trim().min(1).max(1000),
+    question: z.string().trim().min(1).max(1000).refine(hasVisibleText),
     allowPublic: z.boolean(),
   }),
   change.extend({
     op: z.literal("reply"),
-    markdown: z.string().trim().min(1).max(20000),
+    markdown: z.string().trim().min(1).max(20000).refine(hasVisibleText),
     publish: z.boolean(),
     pen: slug.nullable(),
   }),

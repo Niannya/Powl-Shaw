@@ -90,11 +90,19 @@ export function PaperDialog({
       {...({ closedby: closedBy } as Record<string, string>)}
       onPointerDown={(e) => {
         if (closedBy !== "any" || !dialogRef.current) return;
+        if (e.target !== dialogRef.current) {
+          pressedOutsideRef.current = false;
+          return;
+        }
         pressedOutsideRef.current = isOutside(e.clientX, e.clientY, dialogRef.current);
       }}
       onPointerUp={(e) => {
         if (closedBy !== "any" || !dialogRef.current) return;
-        if (pressedOutsideRef.current && isOutside(e.clientX, e.clientY, dialogRef.current)) {
+        if (
+          pressedOutsideRef.current &&
+          e.target === dialogRef.current &&
+          isOutside(e.clientX, e.clientY, dialogRef.current)
+        ) {
           dialogRef.current.close();
         }
         pressedOutsideRef.current = false;
@@ -172,6 +180,7 @@ export function PaperDrawer({
 
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const sheetRef = useRef<HTMLDivElement | null>(null);
+  const pressedBackdropRef = useRef<boolean>(false);
   const titleId = useId();
 
   useEffect(() => {
@@ -220,8 +229,17 @@ export function PaperDrawer({
       aria-labelledby={titleId}
       data-paper-drawer={side}
       data-mobile-bottom={mobileBottom ? "true" : undefined}
+      onPointerDown={(e) => {
+        pressedBackdropRef.current = Boolean(
+          sheetRef.current && !sheetRef.current.contains(e.target as Node),
+        );
+      }}
       onClick={(e) => {
-        if (sheetRef.current && !sheetRef.current.contains(e.target as Node)) {
+        const shouldClose =
+          pressedBackdropRef.current &&
+          Boolean(sheetRef.current && !sheetRef.current.contains(e.target as Node));
+        pressedBackdropRef.current = false;
+        if (shouldClose) {
           dialogRef.current?.close();
         }
       }}

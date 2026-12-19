@@ -9,6 +9,7 @@ import {
   SEARCH_SORT_KEYS,
   TRACK_VARIANTS,
   customTrackName,
+  formatVisibleDisplayName,
   type EventCategory,
   type SearchFilterQueryDto,
   type SearchPageViewDto,
@@ -74,7 +75,7 @@ function formatByline(item: WorkIndexItemDto): string {
   if (item.bylines.kind === "anonymous") {
     return item.bylines.stageAliasCode;
   }
-  return item.bylines.authors.map((a) => a.displayName).join("、");
+  return item.bylines.authors.map((a) => formatVisibleDisplayName(a.displayName)).join("、");
 }
 
 /**
@@ -94,12 +95,20 @@ export function SearchDirectoryClient({
   const p3 = useExtraCopy("p3").search;
   const p2Work = useExtraCopy("p2").work;
 
+  const [syncedFilter, setSyncedFilter] = useState<SearchFilterQueryDto>(directory.filter);
   const [draft, setDraft] = useState<SearchFilterQueryDto>(directory.filter);
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
+  const [revealedHitKeys, setRevealedHitKeys] = useState<ReadonlySet<string>>(new Set());
   const [binderyNotice, setBinderyNotice] = useState<{
     readonly variant: "info" | "success" | "error";
     readonly text: string;
   } | null>(null);
+
+  if (syncedFilter !== directory.filter) {
+    setSyncedFilter(directory.filter);
+    setDraft(directory.filter);
+    setRevealedHitKeys(new Set());
+  }
 
   const categories = [
     ...new Set<TrackVariant>([
@@ -274,6 +283,7 @@ export function SearchDirectoryClient({
       </header>
 
       {/* Top Search Form + View/Sort Controls */}
+      <search>
       <form onSubmit={handleApplySubmit} className="flex flex-col gap-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex flex-1 items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]">
@@ -424,7 +434,7 @@ export function SearchDirectoryClient({
                   <option value="">{p3.allOption}</option>
                   {directory.facets.authors.map((au) => (
                     <option key={au.slug} value={au.slug}>
-                      {au.displayName}
+                      {formatVisibleDisplayName(au.displayName)}
                     </option>
                   ))}
                 </select>
@@ -512,7 +522,7 @@ export function SearchDirectoryClient({
                   <option value="">{p3.allOption}</option>
                   {directory.facets.authors.map((au) => (
                     <option key={au.slug} value={au.slug}>
-                      {au.displayName}
+                      {formatVisibleDisplayName(au.displayName)}
                     </option>
                   ))}
                 </select>
@@ -553,12 +563,13 @@ export function SearchDirectoryClient({
                   min={0}
                   value={draft.minWords ?? ""}
                   placeholder={p3.minWordsPlaceholder}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
                     setDraft((prev) => ({
                       ...prev,
-                      minWords: e.target.value ? Number.parseInt(e.target.value, 10) : null,
-                    }))
-                  }
+                      minWords: parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
+                    }));
+                  }}
                   className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
                 />
                 <input
@@ -566,12 +577,13 @@ export function SearchDirectoryClient({
                   min={0}
                   value={draft.maxWords ?? ""}
                   placeholder={p3.maxWordsPlaceholder}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    const parsed = e.target.value ? Number.parseInt(e.target.value, 10) : null;
                     setDraft((prev) => ({
                       ...prev,
-                      maxWords: e.target.value ? Number.parseInt(e.target.value, 10) : null,
-                    }))
-                  }
+                      maxWords: parsed !== null && !Number.isNaN(parsed) && parsed >= 0 ? parsed : null,
+                    }));
+                  }}
                   className="min-h-[38px] border border-[var(--border-control)] bg-[var(--bg-page)] px-2.5 font-[family-name:var(--font-mono)] text-[12.5px] text-[var(--ink-primary)] tabular-nums max-sm:min-h-[44px] max-sm:text-[16px]"
                 />
               </div>
@@ -579,6 +591,7 @@ export function SearchDirectoryClient({
           </fieldset>
         </div>
       </form>
+      </search>
 
       {directory.hasIncludeExcludeConflict ? (
         <StatusNotice variant="info">{searchCopy.conflictExcludeWinsNotice}</StatusNotice>
@@ -624,35 +637,57 @@ export function SearchDirectoryClient({
                       {groupLabels[groupKey]}
                     </h2>
                     <ul className="m-0 flex list-none flex-col gap-2 p-0">
-                      {hits.map((hit, idx) => (
-                        <li
-                          key={`${groupKey}-${hit.href}-${idx}`}
-                          className="flex flex-col gap-0.5"
-                        >
-                          <Link
-                            href={hit.href}
-                            className="font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] underline decoration-[var(--border-control)] underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)]"
-                          >
-                            {hit.title}
-                          </Link>
-                          {hit.excerptSegments.length > 0 ? (
-                            <p className="m-0 line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)]">
-                              {hit.excerptSegments.map((seg, sIdx) =>
-                                seg.highlighted ? (
-                                  <mark
-                                    key={sIdx}
-                                    className="bg-[var(--hl-bg)] px-0.5 text-[var(--ink-primary)]"
+                      {hits.map((hit, idx) => {
+                        const hitKey = `${groupKey}-${hit.href}-${idx}`;
+                        const isRevealed = !hit.isSpoilerZone || revealedHitKeys.has(hitKey);
+                        return (
+                          <li key={hitKey} className="flex flex-col gap-0.5">
+                            {isRevealed ? (
+                              <>
+                                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                                  <Link
+                                    href={hit.href}
+                                    className="font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] underline decoration-[var(--border-control)] underline-offset-[0.22em] hover:text-[var(--accent-vermilion-ink)]"
                                   >
-                                    {seg.text}
-                                  </mark>
-                                ) : (
-                                  <span key={sIdx}>{seg.text}</span>
-                                ),
-                              )}
-                            </p>
-                          ) : null}
-                        </li>
-                      ))}
+                                    {hit.title}
+                                  </Link>
+                                  {hit.subtitleMeta ? (
+                                    <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                                      {hit.subtitleMeta}
+                                    </span>
+                                  ) : null}
+                                </div>
+                                {hit.excerptSegments.length > 0 ? (
+                                  <p className="m-0 line-clamp-2 font-[family-name:var(--font-body-serif)] text-[0.84rem] text-[var(--ink-secondary)]">
+                                    {hit.excerptSegments.map((seg, sIdx) =>
+                                      seg.highlighted ? (
+                                        <mark
+                                          key={sIdx}
+                                          className="bg-[var(--hl-bg)] px-0.5 text-[var(--ink-primary)]"
+                                        >
+                                          {seg.text}
+                                        </mark>
+                                      ) : (
+                                        <span key={sIdx}>{seg.text}</span>
+                                      ),
+                                    )}
+                                  </p>
+                                ) : null}
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRevealedHitKeys((prev) => new Set(prev).add(hitKey))
+                                }
+                                className="flex min-h-[44px] w-full cursor-pointer items-center justify-between border border-dashed border-[var(--border-hair)] bg-[var(--bg-whisper)] px-3 py-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                              >
+                                <span>{modalCopy.spoilerFoldLabel}</span>
+                              </button>
+                            )}
+                          </li>
+                        );
+                      })}
                     </ul>
                   </div>
                 );

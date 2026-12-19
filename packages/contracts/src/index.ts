@@ -1,4 +1,5 @@
 export * from "./constants.ts";
+export * from "./text-validation.ts";
 export * from "./cache-tags.ts";
 export * from "./site-copy-schema.ts";
 export * from "./site-settings.ts";

@@ -24,6 +24,7 @@ export interface ReadingBubbleSearchHitDto {
   readonly bubbleRef: string;
   readonly chapterIndex: number;
   readonly chapterTitle: string;
+  readonly paragraphIndex: number;
   readonly displayName: string;
   readonly isChapterNote: boolean;
   readonly isMine: boolean;
@@ -95,8 +96,9 @@ export async function searchReadingBook(
   | { readonly ok: false; readonly code: string; readonly status: 400 | 401 | 403 | 404 }
 > {
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
-  const q = params.q.trim().slice(0, 64);
-  if (q.length < 1) return { ok: false, code: "invalid_input", status: 400 };
+  const rawQ = params.q.replace(/\s+/gu, " ").trim().slice(0, 64);
+  const q = rawQ.normalize("NFKC").slice(0, 64);
+  if (rawQ.length < 1) return { ok: false, code: "invalid_input", status: 400 };
   const book = await findReadingBookBySlug(client, bookSlug);
   if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
 
@@ -109,7 +111,9 @@ export async function searchReadingBook(
   const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
   const frontier = enrollment?.last_chapter_index ?? 0;
   const safeLimit = Math.max(1, Math.min(params.limit ?? 30, 60));
-  const likePattern = `%${escapeLike(q)}%`;
+  const rawLike = `%${escapeLike(rawQ)}%`;
+  const nfkcLike = `%${escapeLike(q)}%`;
+  const maxChapterCap = book.total_chapters > 0 ? book.total_chapters : 0;
 
   if (params.scope === "bubbles") {
     const res = await client.execute({
@@ -118,26 +122,37 @@ export async function searchReadingBook(
                    c.chapter_index, c.title AS chapter_title
               FROM margin_bubbles m
               JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+              LEFT JOIN users u
+                ON m.author_id IS NULL AND u.id = m.user_id AND u.status = 'active' AND u.is_active = 1
              WHERE c.book_id = ?
+               AND (? = 0 OR c.chapter_index <= ?)
                AND (? = 0 OR c.chapter_index <= ?)
                AND m.note_text <> ?
                AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
                AND (
                  m.quote_exact LIKE ? ESCAPE '\\'
+                 OR m.quote_exact LIKE ? ESCAPE '\\'
                  OR m.note_text LIKE ? ESCAPE '\\'
-                 OR m.display_name LIKE ? ESCAPE '\\'
+                 OR m.note_text LIKE ? ESCAPE '\\'
+                 OR COALESCE(NULLIF(u.profile_nickname, ''), m.display_name) LIKE ? ESCAPE '\\'
+                 OR COALESCE(NULLIF(u.profile_nickname, ''), m.display_name) LIKE ? ESCAPE '\\'
                )
              ORDER BY c.chapter_index ASC, m.created_at DESC
              LIMIT ?`,
       args: [
         book.id,
+        maxChapterCap,
+        maxChapterCap,
         spoilerOn ? 1 : 0,
         frontier,
         WITHDRAWN_BUBBLE_PLACEHOLDER,
         actorId,
-        likePattern,
-        likePattern,
-        likePattern,
+        rawLike,
+        nfkcLike,
+        rawLike,
+        nfkcLike,
+        rawLike,
+        nfkcLike,
         safeLimit,
       ],
     });
@@ -156,12 +171,14 @@ export async function searchReadingBook(
       const id = s(row["id"]);
       const authorId = row["author_id"] === null ? null : s(row["author_id"]);
       const badge = s(row["visibility"]) === "co_reading_shared" ? badges.get(id) : undefined;
+      const paragraphIndex = n(row["paragraph_index"]);
       return {
         bubbleRef: id,
         chapterIndex: n(row["chapter_index"]),
         chapterTitle: s(row["chapter_title"]),
+        paragraphIndex,
         displayName: authorId === null && badge ? badge.nickname : s(row["display_name"]),
-        isChapterNote: n(row["paragraph_index"]) === CHAPTER_NOTE_PARAGRAPH_INDEX,
+        isChapterNote: paragraphIndex === CHAPTER_NOTE_PARAGRAPH_INDEX,
         isMine: s(row["user_id"]) === actorId,
         quoteExact: s(row["quote_exact"]),
         noteText: s(row["note_text"]),
@@ -177,15 +194,16 @@ export async function searchReadingBook(
             FROM reading_chapters
            WHERE book_id = ?
              AND (? = 0 OR chapter_index <= ?)
+             AND (? = 0 OR chapter_index <= ?)
            ORDER BY chapter_index ASC`,
-    args: [book.id, spoilerOn ? 1 : 0, frontier],
+    args: [book.id, maxChapterCap, maxChapterCap, spoilerOn ? 1 : 0, frontier],
   });
   const needleLower = q.toLowerCase();
   const textHits: ReadingTextSearchHitDto[] = [];
   for (const row of chaptersRes.rows) {
     const chIdx = n(row["chapter_index"]);
     const title = s(row["title"]);
-    const plain = stripHtmlToPlain(s(row["sanitized_html"]));
+    const plain = stripHtmlToPlain(s(row["sanitized_html"])).normalize("NFKC");
     const hit = buildSnippet(plain, needleLower);
     if (hit) {
       textHits.push({
@@ -194,7 +212,7 @@ export async function searchReadingBook(
         snippet: hit.snippet,
         matchOffset: hit.matchOffset,
       });
-    } else if (title.toLowerCase().includes(needleLower)) {
+    } else if (title.normalize("NFKC").toLowerCase().includes(needleLower)) {
       textHits.push({
         chapterIndex: chIdx,
         chapterTitle: title,

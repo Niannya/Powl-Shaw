@@ -28,7 +28,7 @@ sudo useradd --system --home /srv/powlshaw-cold --shell /usr/sbin/nologin powlsh
 sudo install -d -o powlshaw -g powlshaw /srv/powlshaw-cold
 sudo install -d -o root -g powlshaw -m 750 /etc/powlshaw
 sudo install -m 600 -o powlshaw -g powlshaw rclone.conf.example /etc/powlshaw/rclone.conf
-sudo install -m 600 cold-backup.env.example /etc/powlshaw/cold-backup.env
+sudo install -m 600 -o powlshaw -g powlshaw cold-backup.env.example /etc/powlshaw/cold-backup.env
 sudo install -D -m 755 pull.sh /opt/powlshaw/deploy/chengdu-cold-backup/pull.sh
 sudo install -m 644 powlshaw-cold-backup.service powlshaw-cold-backup.timer /etc/systemd/system/
 ```

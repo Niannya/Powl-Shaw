@@ -205,12 +205,20 @@ async function placeOriginals(
     for (const workSlug of slugs) {
       const current = submissions.get(workSlug);
       if (!current || current.length === 0) {
+        const workRow = (
+          await rows("SELECT id FROM works WHERE slug = ? LIMIT 1", [workSlug])
+        )[0];
+        if (!workRow) {
+          problems.push(`placement: work ${workSlug} missing`);
+          continue;
+        }
+        const resolvedWorkId = String(workRow["id"]);
         record("placement", `${workSlug}: no submission, add -> ${eventSlug}`);
         const newId = submissionId();
         await run(
           `INSERT INTO event_submissions (id, event_id, track_id, work_id, initial_submitted_at, sort_order)
            VALUES (?, ?, ?, ?, ?, 0)`,
-          [newId, event.id, event.specialTrackId, workSlug],
+          [newId, event.id, event.specialTrackId, resolvedWorkId, nowIso],
         );
         submissions.set(workSlug, [
           { id: newId, eventId: event.id, trackId: event.specialTrackId },
@@ -246,6 +254,7 @@ async function placeOriginals(
 }
 
 async function ensurePlacement(
+  workId: string,
   workSlug: string,
   eventSlug: string,
   trackSlug: string,
@@ -276,7 +285,7 @@ async function ensurePlacement(
   await run(
     `INSERT INTO event_submissions (id, event_id, track_id, work_id, initial_submitted_at, sort_order)
      VALUES (?, ?, ?, ?, ?, 0)`,
-    [newId, event.id, trackId, workSlug],
+    [newId, event.id, trackId, workId, nowIso],
   );
   current.push({ id: newId, eventId: event.id, trackId });
   submissions.set(workSlug, current);
@@ -323,7 +332,7 @@ async function upsertWorks(
       record("work", `${work.slug}: author 佚名 attached`);
       if (work.eventSlug !== null && work.trackSlug !== null) {
         submissions.set(work.slug, []);
-        await ensurePlacement(work.slug, work.eventSlug, work.trackSlug, events, submissions);
+        await ensurePlacement(id, work.slug, work.eventSlug, work.trackSlug, events, submissions);
       }
       continue;
     }
@@ -355,7 +364,7 @@ async function upsertWorks(
       );
     }
     if (work.eventSlug !== null && work.trackSlug !== null) {
-      await ensurePlacement(work.slug, work.eventSlug, work.trackSlug, events, submissions);
+      await ensurePlacement(id, work.slug, work.eventSlug, work.trackSlug, events, submissions);
     }
   }
 }
@@ -465,7 +474,7 @@ const byStep = new Map<string, number>();
 for (const change of changes) byStep.set(change.step, (byStep.get(change.step) ?? 0) + 1);
 
 const report = {
-  url: args.url,
+  url: args.url.replace(/:\/\/[^/@]+@/u, "://***@"),
   dryRun: args.dryRun,
   changeCount,
   byStep: Object.fromEntries(byStep),

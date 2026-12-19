@@ -537,7 +537,8 @@ describe("overview and private matrix", () => {
     expect(matrix?.myEnrollment?.completedChapterIndices).toEqual([1, 2]);
     const names = matrix?.memberProgressRows.map((row) => row.displayName) ?? [];
     expect(names).toContain("pen-a");
-    expect(names.some((name) => name.startsWith("user-"))).toBe(true);
+    expect(names.some((name) => name.startsWith("破晓读者·") || name === "共读成员")).toBe(true);
+    expect(names.some((name) => name.startsWith("user-"))).toBe(false);
     expect(JSON.stringify(matrix)).not.toContain(first.userId);
     expect(JSON.stringify(matrix)).not.toContain(second.userId);
   });

@@ -291,6 +291,13 @@ export function WorkStudioEditor({
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dirtyRef = useRef<boolean>(false);
+  const slashMenuOpenRef = useRef<boolean>(false);
+  const slashIndexRef = useRef<number>(0);
+  const slashMenuContainerRef = useRef<HTMLDivElement | null>(null);
+  const insertExperimentalBlockRef = useRef<
+    ((type: (typeof EXPERIMENTAL_BLOCK_TYPES)[number]) => void) | null
+  >(null);
+  const cssRequestIdRef = useRef<number>(0);
   const idbKey = `${initialData.actor.id}:${workId ?? "new"}:${activeChapterId ?? "root"}`;
   const localSnapshot = useCallback(
     (docJson: string | null): LocalPublicationDraft => ({
@@ -342,22 +349,37 @@ export function WorkStudioEditor({
         "aria-label": catalog.desk.title,
       },
       handleKeyDown: (_view, event) => {
-        if (slashMenuOpen) {
+        if (slashMenuOpenRef.current) {
           if (event.key === "ArrowDown") {
             event.preventDefault();
-            setSlashIndex((prev) => (prev + 1) % EXPERIMENTAL_BLOCK_TYPES.length);
+            setSlashIndex((prev) => {
+              const next = (prev + 1) % EXPERIMENTAL_BLOCK_TYPES.length;
+              slashIndexRef.current = next;
+              return next;
+            });
             return true;
           }
           if (event.key === "ArrowUp") {
             event.preventDefault();
-            setSlashIndex(
-              (prev) =>
-                (prev - 1 + EXPERIMENTAL_BLOCK_TYPES.length) % EXPERIMENTAL_BLOCK_TYPES.length,
-            );
+            setSlashIndex((prev) => {
+              const next =
+                (prev - 1 + EXPERIMENTAL_BLOCK_TYPES.length) % EXPERIMENTAL_BLOCK_TYPES.length;
+              slashIndexRef.current = next;
+              return next;
+            });
+            return true;
+          }
+          if (event.key === "Enter" && !event.isComposing) {
+            event.preventDefault();
+            const chosen = EXPERIMENTAL_BLOCK_TYPES[slashIndexRef.current];
+            if (chosen) {
+              insertExperimentalBlockRef.current?.(chosen);
+            }
             return true;
           }
           if (event.key === "Escape") {
             event.preventDefault();
+            slashMenuOpenRef.current = false;
             setSlashMenuOpen(false);
             return true;
           }
@@ -365,6 +387,8 @@ export function WorkStudioEditor({
         if (event.key === "/" && !event.ctrlKey && !event.metaKey && !event.altKey) {
           const textBefore = _view.state.selection.$from.parent.textContent;
           if (textBefore.trim() === "") {
+            slashIndexRef.current = 0;
+            slashMenuOpenRef.current = true;
             setSlashIndex(0);
             setSlashMenuOpen(true);
           }
@@ -380,11 +404,44 @@ export function WorkStudioEditor({
       const html = ed.getHTML();
       setContentHtml(html);
       const currentText = ed.state.selection.$from.parent.textContent;
-      if (slashMenuOpen && !currentText.startsWith("/")) {
+      if (slashMenuOpenRef.current && !currentText.startsWith("/")) {
+        slashMenuOpenRef.current = false;
         setSlashMenuOpen(false);
       }
     },
   });
+
+  useEffect(() => {
+    slashMenuOpenRef.current = slashMenuOpen;
+  }, [slashMenuOpen]);
+
+  useEffect(() => {
+    slashIndexRef.current = slashIndex;
+  }, [slashIndex]);
+
+  useEffect(() => {
+    if (!slashMenuOpen) return;
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        slashMenuContainerRef.current &&
+        !slashMenuContainerRef.current.contains(event.target as Node)
+      ) {
+        setSlashMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => document.removeEventListener("pointerdown", handlePointerDown);
+  }, [slashMenuOpen]);
+
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload);
+  }, []);
 
   // Sync online/offline feedback (`ui-states`)
   useEffect(() => {
@@ -448,6 +505,8 @@ export function WorkStudioEditor({
   }, [idbKey]);
 
   const runCssPreviewCheck = useCallback(async () => {
+    const reqId = cssRequestIdRef.current + 1;
+    cssRequestIdRef.current = reqId;
     if (!rawCustomCss.trim()) {
       setCompiledPreviewCss("");
       setCssWarnings([]);
@@ -461,12 +520,15 @@ export function WorkStudioEditor({
         workSlug: slug || "preview-draft",
         colorSchemePolicy,
       });
+      if (cssRequestIdRef.current !== reqId) return;
       if (res.ok) {
         setCompiledPreviewCss(res.compiledCss);
         setCssWarnings(res.warnings);
       }
     } finally {
-      setCssChecking(false);
+      if (cssRequestIdRef.current === reqId) {
+        setCssChecking(false);
+      }
     }
   }, [rawCustomCss, workId, slug, colorSchemePolicy]);
 
@@ -511,6 +573,7 @@ export function WorkStudioEditor({
             return;
           }
           if (res.ok) {
+            dirtyRef.current = false;
             setSaveState("saved");
           }
         } catch {
@@ -649,6 +712,10 @@ export function WorkStudioEditor({
     },
     [editor, sidenotes.length],
   );
+
+  useEffect(() => {
+    insertExperimentalBlockRef.current = insertExperimentalBlock;
+  }, [insertExperimentalBlock]);
 
   const handleImportFile = useCallback(
     async (file: File) => {
@@ -2055,9 +2122,10 @@ export function WorkStudioEditor({
                     </button>
 
                     {/* 6 Slash Experimental Blocks Menu Trigger */}
-                    <div className="relative">
+                    <div ref={slashMenuContainerRef} className="relative">
                       <button
                         type="button"
+                        aria-haspopup="menu"
                         aria-expanded={slashMenuOpen}
                         onClick={() => setSlashMenuOpen((prev) => !prev)}
                         className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 border border-[var(--border-hair)] bg-transparent px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] hover:border-[var(--border-control)] [@media(pointer:coarse)]:min-h-[44px]"
@@ -2072,9 +2140,18 @@ export function WorkStudioEditor({
                           aria-label={studioCopy.slashMenuTitle}
                           className="fixed inset-x-3 bottom-[max(1rem,var(--safe-area-bottom))] z-[110] max-h-[55dvh] overflow-y-auto border border-[var(--border-control)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--shadow-popover)] lg:absolute lg:inset-x-auto lg:top-full lg:bottom-auto lg:left-0 lg:z-[70] lg:mt-1.5 lg:w-[280px]"
                         >
-                          <p className="m-0 px-2 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {studioCopy.slashMenuTitle}
-                          </p>
+                          <div className="flex items-center justify-between gap-2 px-2 py-1">
+                            <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                              {studioCopy.slashMenuTitle}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => setSlashMenuOpen(false)}
+                              className="inline-flex min-h-[44px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] lg:hidden"
+                            >
+                              [ {catalog.chrome.nav.mobileDrawerClose} ]
+                            </button>
+                          </div>
                           {EXPERIMENTAL_BLOCK_TYPES.map((bType, idx) => {
                             const info = studioCopy.slashBlocks[bType];
                             const highlighted = idx === slashIndex;

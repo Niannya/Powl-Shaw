@@ -1777,6 +1777,7 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
       key.includes("search") ||
       key.includes("byWork") ||
       key.includes("byPerson") ||
+      key.includes("pickPerson") ||
       key.includes("find") ||
       key.includes("results")
     ) {

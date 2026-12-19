@@ -196,8 +196,8 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
       title: best.title,
       notesSummary: best.notesSummary,
       releaseUrl: best.releaseUrl,
-      androidApkUrl: `https://github.com/${REPO_SLUG}/releases/download/${best.tagName}/PowlShaw-v${latestVersion}-android-release.apk`,
-      iosIpaUrl: `https://github.com/${REPO_SLUG}/releases/download/${best.tagName}/PowlShaw-v${latestVersion}-ios-unsigned.ipa`,
+      androidApkUrl: null,
+      iosIpaUrl: null,
       publishedAt: best.publishedAt,
       source: "atom",
     };

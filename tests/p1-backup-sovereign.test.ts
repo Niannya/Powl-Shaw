@@ -144,6 +144,11 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
         "user_grants",
         "admin_audit_logs",
         "reading_bookmarks",
+        "work_drafts",
+        "auth_rate_limits",
+        "action_rate_limits",
+        "invite_codes",
+        "notifications",
       ]);
       expect(names).toHaveLength(TABLE_NAMES.length - stripped.size);
       for (const dropped of stripped) {
@@ -154,8 +159,12 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       const users = archive.tables.find((table) => table.name === "users")?.rows ?? [];
       expect(users).toHaveLength(1);
       expect(users[0]).not.toHaveProperty("password_hash");
+      expect(users[0]).not.toHaveProperty("reset_token_hash");
+      expect(users[0]).not.toHaveProperty("reset_expires_at");
+      expect(users[0]).not.toHaveProperty("inbox_rss_token_hash");
       const authors = archive.tables.find((table) => table.name === "authors")?.rows ?? [];
       expect(authors[0]).not.toHaveProperty("claimed_by_user_id");
+      expect(authors[0]).not.toHaveProperty("inbox_rss_token_hash");
       const media = archive.tables.find((table) => table.name === "media_assets")?.rows ?? [];
       expect(media).toHaveLength(1);
       expect(media[0]?.["owner_type"]).toBe("work");

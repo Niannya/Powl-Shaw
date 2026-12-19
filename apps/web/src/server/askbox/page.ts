@@ -1,7 +1,16 @@
 import type { BoxDelivery, BoxGroup, BoxPage, BoxQuery, BoxSignature } from "@powlshaw/contracts";
 import { loadPublicAccountBadges } from "../auth/public-badges";
 import type { LibsqlClient } from "../db/index.ts";
-import { account, eventTarget, offset, pens, PER_PAGE, searchPeople, works } from "./targets";
+import {
+  account,
+  eventTarget,
+  listAskboxPeople,
+  offset,
+  pens,
+  PER_PAGE,
+  searchPeople,
+  works,
+} from "./targets";
 import {
   FIELDS,
   FROM_ITEMS,
@@ -182,11 +191,20 @@ export async function loadAskboxPage(
 ): Promise<BoxPage> {
   const self = actorId ? await account(client, actorId) : null;
   const actor = self?.id ?? null;
-  const [profile, event, pending, bylines] = await Promise.all([
+  const loadPeopleDropdown =
+    input.mode === "person" &&
+    !input.work &&
+    !input.profile &&
+    !input.ref &&
+    !input.event &&
+    input.tab !== "received" &&
+    input.tab !== "sent";
+  const [profile, event, pending, bylines, peopleDirectory] = await Promise.all([
     input.profile ? account(client, actor, input.profile) : null,
     input.event ? eventTarget(client, input.event) : null,
     actor ? pendingCount(client, actor) : 0,
     actor ? pens(client, actor) : [],
+    loadPeopleDropdown ? listAskboxPeople(client, actor) : undefined,
   ]);
   const page: BoxPage = {
     viewer: self
@@ -201,6 +219,7 @@ export async function loadAskboxPage(
     person: profile?.person ?? null,
     work: null,
     search: null,
+    ...(peopleDirectory !== undefined ? { peopleDirectory } : {}),
     groups: [],
     more: false,
     missing: false,

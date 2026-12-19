@@ -46,7 +46,7 @@ function safeNativeFilename(key: string): string {
   return `${NATIVE_LIBRARY_DIR}/items/${encoded.slice(0, 120)}.json`;
 }
 
-function toMeta(entry: OfflineReadingEntry): OfflineReadingMeta {
+function toMeta(entry: OfflineReadingMeta): OfflineReadingMeta {
   return {
     key: entry.key,
     kind: entry.kind,
@@ -165,7 +165,7 @@ async function idbDeleteKeys(db: IDBDatabase, keys: readonly string[]): Promise<
 }
 
 async function syncNativeMirror(
-  allEntries: readonly OfflineReadingEntry[],
+  allEntries: readonly OfflineReadingMeta[],
   writtenEntry?: OfflineReadingEntry,
   removedKeys: readonly string[] = [],
 ): Promise<void> {
@@ -281,7 +281,8 @@ export async function upsertOfflineReadingEntry(
   let evictedKeys: string[] = [];
   if (db) {
     try {
-      await idbPut(db, entry);
+      const putOk = await idbPut(db, entry);
+      if (!putOk) return null;
       allBefore = await idbGetAll(db);
       const unpinned = allBefore
         .filter((item) => !item.pinned)
@@ -296,7 +297,12 @@ export async function upsertOfflineReadingEntry(
       db.close();
     }
   } else {
-    await syncNativeMirror([entry], entry, []);
+    const existingMeta = await listOfflineReadingEntries();
+    const merged: OfflineReadingMeta[] = [
+      ...existingMeta.filter((item) => item.key !== entry.key),
+      toMeta(entry),
+    ];
+    await syncNativeMirror(merged, entry, []);
   }
 
   notifyOfflineChanged();
@@ -305,7 +311,7 @@ export async function upsertOfflineReadingEntry(
 
 export async function removeOfflineReadingEntry(key: string): Promise<void> {
   const db = await openOfflineDb();
-  let remaining: OfflineReadingEntry[] = [];
+  let remaining: OfflineReadingMeta[] = [];
   if (db) {
     try {
       await idbDeleteKeys(db, [key]);
@@ -313,6 +319,9 @@ export async function removeOfflineReadingEntry(key: string): Promise<void> {
     } finally {
       db.close();
     }
+  } else {
+    const existingMeta = await listOfflineReadingEntries();
+    remaining = existingMeta.filter((item) => item.key !== key);
   }
   await syncNativeMirror(remaining, undefined, [key]);
   notifyOfflineChanged();

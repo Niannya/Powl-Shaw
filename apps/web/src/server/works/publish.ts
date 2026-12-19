@@ -457,11 +457,22 @@ async function publishIntoDatabase(
         | undefined;
       if (input.payload.structureMode === "multi_chapter" && input.preparedChapters !== null) {
         const existingChRows = await tx.execute({
-          sql: "SELECT id, slug FROM work_chapters WHERE work_id = ?",
+          sql: "SELECT id, slug, title, word_count, visibility FROM work_chapters WHERE work_id = ? ORDER BY sort_order ASC, id ASC",
           args: [input.workId],
         });
         const existingById = new Map(
           existingChRows.rows.map((r) => [readString(r["id"]), readString(r["slug"])]),
+        );
+        const existingMetaById = new Map(
+          existingChRows.rows.map((r) => [
+            readString(r["id"]),
+            {
+              slug: readString(r["slug"]),
+              title: readString(r["title"]),
+              wordCount: Number(r["word_count"] ?? 0),
+              visibility: readString(r["visibility"]),
+            },
+          ]),
         );
         const usedSlugs = new Set<string>();
         const keptIds: string[] = [];
@@ -577,9 +588,35 @@ async function publishIntoDatabase(
         if (removedIds.length > 0 && actorIsOwner) {
           const placeholders = removedIds.map(() => "?").join(", ");
           await tx.execute({
+            sql: `DELETE FROM search_documents_fts WHERE rowid IN (
+                    SELECT rowid FROM search_documents
+                     WHERE doc_type = 'work_chapter' AND entity_id IN (${placeholders})
+                  )`,
+            args: removedIds,
+          });
+          await tx.execute({
+            sql: `DELETE FROM search_documents
+                   WHERE doc_type = 'work_chapter' AND entity_id IN (${placeholders})`,
+            args: removedIds,
+          });
+          await tx.execute({
             sql: `DELETE FROM work_chapters WHERE work_id = ? AND id IN (${placeholders})`,
             args: [input.workId, ...removedIds],
           });
+        } else if (removedIds.length > 0 && !actorIsOwner) {
+          // Non-owner editors cannot delete chapters; keep untouched chapters in toc_json so DB and TOC stay aligned.
+          for (const preservedId of removedIds) {
+            const preserved = existingMetaById.get(preservedId);
+            if (preserved && preserved.visibility !== "draft") {
+              tocEntries.push({
+                id: `toc-${preserved.slug}`,
+                chapterSlug: preserved.slug,
+                title: preserved.title,
+                level: 1,
+                wordCount: preserved.wordCount,
+              });
+            }
+          }
         }
         await tx.execute({
           sql: "UPDATE works SET toc_json = ? WHERE id = ?",

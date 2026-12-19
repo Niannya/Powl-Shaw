@@ -80,11 +80,11 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
 
   const handleQueryChange = (nextVal: string) => {
     setQuery(nextVal);
+    setActiveIndex(-1);
     if (!nextVal.trim()) {
       setResponse(null);
       setErrorText(null);
       setShowLoadingText(false);
-      setActiveIndex(-1);
     }
   };
 
@@ -170,20 +170,27 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
       return;
     }
     if (event.key === "Enter") {
+      if (event.nativeEvent.isComposing) return;
       event.preventDefault();
-      const active = activeIndex >= 0 ? flatEntries[activeIndex] : null;
+      const trimmed = query.trim();
+      const responseMatchesCurrentQuery =
+        response !== null && response.query.trim() === trimmed;
+      const active =
+        responseMatchesCurrentQuery && activeIndex >= 0 ? flatEntries[activeIndex] : null;
       if (active) {
         onClose();
         router.push(active.hit.href);
         return;
       }
-      const trimmed = query.trim();
       onClose();
       router.push(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/search");
       return;
     }
     if (event.key === "ArrowRight" || (event.key === " " && activeIndex >= 0)) {
-      const active = activeIndex >= 0 ? flatEntries[activeIndex] : null;
+      const responseMatchesCurrentQuery =
+        response !== null && response.query.trim() === query.trim();
+      const active =
+        responseMatchesCurrentQuery && activeIndex >= 0 ? flatEntries[activeIndex] : null;
       if (active && active.hit.isSpoilerZone && !revealedIds.has(active.key)) {
         event.preventDefault();
         setRevealedIds((prev) => new Set(prev).add(active.key));

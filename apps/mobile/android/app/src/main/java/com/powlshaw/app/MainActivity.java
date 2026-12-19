@@ -139,11 +139,15 @@ public class MainActivity extends BridgeActivity {
                     }
 
                     String savedHost = prefs.getString(KEY_CUSTOM_HOST, null);
+                    boolean isHttpsOrLocal =
+                        "https".equalsIgnoreCase(scheme) ||
+                        ("http".equalsIgnoreCase(scheme) &&
+                            ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)));
                     if (
                         savedHost != null &&
                         host != null &&
                         savedHost.equalsIgnoreCase(host) &&
-                        isHttp
+                        isHttpsOrLocal
                     ) {
                         return false;
                     }
@@ -168,6 +172,9 @@ public class MainActivity extends BridgeActivity {
                     String errorBase = bridge.getErrorUrl();
                     if (errorBase != null) {
                         String failedUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                        if (failedUrl.startsWith(errorBase) || failedUrl.contains("/offline.html")) {
+                            return;
+                        }
                         String target =
                             errorBase +
                             "?reason=net&code=" +
@@ -196,6 +203,9 @@ public class MainActivity extends BridgeActivity {
                     String errorBase = bridge.getErrorUrl();
                     if (errorBase != null) {
                         String failedUrl = request.getUrl() != null ? request.getUrl().toString() : "";
+                        if (failedUrl.startsWith(errorBase) || failedUrl.contains("/offline.html")) {
+                            return;
+                        }
                         String target =
                             errorBase +
                             "?reason=http&code=" +

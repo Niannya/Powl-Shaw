@@ -15,6 +15,7 @@
  * entirely and always use LIKE.
  */
 import {
+  formatVisibleDisplayName,
   isTrackVariant,
   type SearchHitDto,
   type SearchPublicGroupKey,
@@ -23,6 +24,7 @@ import {
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { loadPenProfileSlugs } from "../auth/profile-links.ts";
+import { PROFILE_SLUG } from "../auth/profile-shared.ts";
 import type { SessionActor } from "../auth/session";
 
 import { escapeLikePattern, isShortLiteralQuery } from "../../lib/server/search-literal.ts";
@@ -88,8 +90,12 @@ function asTrackVariant(value: unknown): TrackVariant | null {
   return isTrackVariant(value) ? value : null;
 }
 
+function normalizeRawSearchQuery(raw: string): string {
+  return raw.replace(/\s+/gu, " ").trim().slice(0, SEARCH_QUERY_MAX_CHARS);
+}
+
 function normalizeSearchQuery(raw: string): string {
-  return raw.normalize("NFKC").replace(/\s+/gu, " ").trim().slice(0, SEARCH_QUERY_MAX_CHARS);
+  return normalizeRawSearchQuery(raw).normalize("NFKC").slice(0, SEARCH_QUERY_MAX_CHARS);
 }
 
 function clipCodePoints(text: string, max: number): string {
@@ -237,7 +243,7 @@ export function buildSearchMatchExpression(raw: string): string | null {
     .map((sentence) =>
       sentenceBigramTokens(sentence)
         .split(" ")
-        .filter((token) => token.length > 1),
+        .filter((token) => token.length > 1 && token !== SENTENCE_SENTINEL),
     )
     .filter((group) => group.length > 0);
 
@@ -258,7 +264,20 @@ export function buildSearchMatchExpression(raw: string): string | null {
 }
 
 function likePattern(raw: string): string {
+  return `%${escapeLikePattern(normalizeRawSearchQuery(raw))}%`;
+}
+
+function nfkcLikePattern(raw: string): string {
   return `%${escapeLikePattern(normalizeSearchQuery(raw))}%`;
+}
+
+function prefixLikePattern(raw: string): string {
+  return `${escapeLikePattern(normalizeRawSearchQuery(raw))}%`;
+}
+
+function compactLikePattern(raw: string): string {
+  const compact = normalizeSearchQuery(raw).replace(/\s+/gu, "");
+  return `%${escapeLikePattern(compact)}%`;
 }
 
 function buildMatchPredicate(
@@ -274,22 +293,44 @@ function buildMatchPredicate(
       args: [expression],
     };
   }
-  const pattern = likePattern(raw);
-  if (pattern === "%%") return null;
-  // 01 §4 R7 / I-12 — the short-query and FTS-failure branch must still search the
-  // body, not only the 200-char excerpt. The FTS content table stores the same
-  // space-separated word tokens the segmenter wrote, so a code-point LIKE over
-  // `body_seg_tokens` is a real SQL path over the whole body (never a MATCH).
+  const rawQuery = normalizeRawSearchQuery(raw);
+  const normalized = normalizeSearchQuery(raw);
+  const rawPattern = likePattern(rawQuery);
+  const nfkcPattern = nfkcLikePattern(normalized);
+  if (rawPattern === "%%") return null;
   const columns = ["sd.plain_excerpt_text", ...titleColumns];
-  const columnSql = columns.map((column) => `${column} LIKE ? ESCAPE '\\'`).join(" OR ");
-  const bodyTokensSql = `sd.rowid IN (
+  const hasNfkcDiff = rawPattern !== nfkcPattern;
+  const columnParts: string[] = [];
+  const columnArgs: string[] = [];
+  for (const column of columns) {
+    columnParts.push(`${column} LIKE ? ESCAPE '\\'`);
+    columnArgs.push(rawPattern);
+    if (hasNfkcDiff) {
+      columnParts.push(`${column} LIKE ? ESCAPE '\\'`);
+      columnArgs.push(nfkcPattern);
+    }
+  }
+  const columnSql = columnParts.join(" OR ");
+  const isMultiChar = Array.from(normalized).length >= 2;
+  const compactPattern = compactLikePattern(normalized);
+  const bodyTokensSql = isMultiChar
+    ? `sd.rowid IN (
+      SELECT rowid FROM search_documents_fts
+       WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
+          OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
+          OR replace(search_documents_fts.title_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
+          OR replace(search_documents_fts.body_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
+    )`
+    : `sd.rowid IN (
       SELECT rowid FROM search_documents_fts
        WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
           OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
     )`;
   return {
     sql: `(${columnSql} OR ${bodyTokensSql})`,
-    args: [...columns.map(() => pattern), pattern, pattern],
+    args: isMultiChar
+      ? [...columnArgs, nfkcPattern, nfkcPattern, compactPattern, compactPattern]
+      : [...columnArgs, nfkcPattern, nfkcPattern],
   };
 }
 
@@ -362,6 +403,17 @@ function finalizeHits(hits: readonly (SearchHitDto | null)[], limit: number): Se
   return result;
 }
 
+function parseJsonStringArray(raw: unknown): string[] {
+  if (typeof raw !== "string" || raw.length === 0) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((item): item is string => typeof item === "string");
+  } catch {
+    return [];
+  }
+}
+
 async function searchWorksGroup(
   client: LibsqlClient,
   actor: SessionActor | null,
@@ -374,10 +426,50 @@ async function searchWorksGroup(
       : "wc.visibility IN ('published', 'members_only')";
   const workScopes =
     actor === null ? "w.visibility = 'published'" : "w.visibility IN ('published', 'members_only')";
+  const rawQuery = normalizeRawSearchQuery(raw);
+  const prefix = prefixLikePattern(rawQuery);
+  const pattern = likePattern(rawQuery);
   const rows = await runDocumentGroup(client, raw, ["w.title", "wc.title"], limit, (match) => ({
-    sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
+    sql: `WITH ranked AS (
+            SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone, sd.doc_type,
+                   w.id AS id, w.slug, w.title, w.subtitle_hook,
+                   w.initial_published_at, w.created_at,
+                   wc.slug AS chapter_slug, wc.title AS chapter_title,
+                   CASE
+                     WHEN LOWER(w.title) = LOWER(?) THEN 0
+                     WHEN LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                     WHEN LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                     WHEN wc.title IS NOT NULL AND LOWER(wc.title) LIKE LOWER(?) ESCAPE '\\' THEN 3
+                     WHEN LOWER(sd.plain_excerpt_text) LIKE LOWER(?) ESCAPE '\\' THEN 4
+                     ELSE 5
+                   END AS match_rank
+              FROM ${DOCUMENT_SOURCE}
+              LEFT JOIN work_chapters wc
+                ON sd.doc_type = 'work_chapter' AND wc.id = sd.entity_id
+              JOIN works w
+                ON w.id = CASE WHEN sd.doc_type = 'work' THEN sd.entity_id ELSE wc.work_id END
+             WHERE sd.doc_type IN ('work', 'work_chapter')
+               AND ${workScopes}
+               AND (sd.doc_type = 'work' OR ${chapterScopes})
+               AND ${documentVisibilityClause(actor)}
+               AND ${match.sql}
+          ),
+          dedup AS (
+            SELECT *,
+                   ROW_NUMBER() OVER (
+                     PARTITION BY id
+                     ORDER BY match_rank ASC,
+                              (doc_type = 'work') DESC,
+                              (initial_published_at IS NULL) ASC,
+                              initial_published_at DESC,
+                              created_at DESC,
+                              entity_id ASC
+                   ) AS work_rn
+              FROM ranked
+          )
+          SELECT w.entity_id, w.plain_excerpt_text, w.is_spoiler_zone, w.doc_type,
                  w.id AS work_id, w.slug, w.title, w.subtitle_hook,
-                 wc.title AS chapter_title,
+                 w.chapter_slug, w.chapter_title,
                  (SELECT et.track_variant
                     FROM event_submissions es
                     JOIN event_tracks et ON et.id = es.track_id AND et.event_id = es.event_id
@@ -385,32 +477,30 @@ async function searchWorksGroup(
                    WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
                    ORDER BY es.sort_order ASC, es.id ASC
                    LIMIT 1) AS track_variant,
-                 (SELECT group_concat(a.display_name, '、')
+                 (SELECT json_group_array(a.display_name)
                     FROM work_authors wa
                     JOIN authors a ON a.id = wa.author_id
                    WHERE wa.work_id = w.id AND wa.is_revealed = 1
-                      AND a.claimed_by_user_id IS NOT NULL
-                      AND ${ALL_WORK_CREDITS_REVEALED_SQL}) AS byline
-            FROM ${DOCUMENT_SOURCE}
-            LEFT JOIN work_chapters wc
-              ON sd.doc_type = 'work_chapter' AND wc.id = sd.entity_id
-            JOIN works w
-              ON w.id = CASE WHEN sd.doc_type = 'work' THEN sd.entity_id ELSE wc.work_id END
-           WHERE sd.doc_type IN ('work', 'work_chapter')
-             AND ${workScopes}
-             AND (sd.doc_type = 'work' OR ${chapterScopes})
-             AND ${documentVisibilityClause(actor)}
-             AND ${match.sql}
-           ORDER BY w.initial_published_at DESC, w.created_at DESC, w.id ASC
+                      AND ${ALL_WORK_CREDITS_REVEALED_SQL}) AS byline_json
+            FROM dedup w
+           WHERE w.work_rn = 1
+           ORDER BY w.match_rank ASC,
+                    (w.initial_published_at IS NULL) ASC,
+                    w.initial_published_at DESC,
+                    w.created_at DESC,
+                    w.id ASC
            LIMIT ?`,
-    args: [...match.args, limit],
+    args: [rawQuery, prefix, pattern, pattern, pattern, ...match.args, limit],
   }));
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
       const title = readString(row, "title");
       const chapterTitle = readNullableString(row, "chapter_title");
-      const byline = readNullableString(row, "byline");
+      const bylineParts = parseJsonStringArray(row["byline_json"]).map((part) =>
+        formatVisibleDisplayName(part),
+      );
+      const byline = bylineParts.length > 0 ? bylineParts.join("、") : null;
       const subtitleHook = readNullableString(row, "subtitle_hook");
       const subtitleMeta =
         ([chapterTitle, byline].filter((value) => value !== null).join(" · ") ||
@@ -431,30 +521,157 @@ async function searchWorksGroup(
   );
 }
 
+interface RankedAuthorCandidate {
+  readonly rank: number;
+  readonly source: "account" | "pen";
+  readonly profileSlug: string | null;
+  readonly matchedDisplayName: boolean;
+  readonly hit: SearchHitDto;
+}
+
 async function searchAuthorsGroup(
   client: LibsqlClient,
   raw: string,
   limit: number,
 ): Promise<SearchHitDto[]> {
-  const pattern = likePattern(raw);
+  const rawQuery = normalizeRawSearchQuery(raw);
+  const nfkcQuery = normalizeSearchQuery(raw);
+  const pattern = likePattern(rawQuery);
   if (pattern === "%%") return [];
-  const rows = await executeGroup(client, {
-    sql: `SELECT a.slug, a.display_name, a.bio_markdown,
-                 (SELECT w.slug
-                    FROM work_authors wa
-                    JOIN works w ON w.id = wa.work_id
-                   WHERE wa.author_id = a.id
-                     AND wa.is_revealed = 1
-                     AND w.visibility = 'published'
-                     AND ${ALL_WORK_CREDITS_REVEALED_SQL}
-                   ORDER BY (w.initial_published_at IS NULL) ASC,
-                            w.initial_published_at DESC,
-                            w.slug ASC
-                   LIMIT 1) AS public_work_slug
-            FROM authors a
-           WHERE (a.display_name LIKE ? ESCAPE '\\' OR a.slug LIKE ? ESCAPE '\\')
-             AND a.claimed_by_user_id IS NOT NULL
-             AND EXISTS (
+  const nfkcPattern = nfkcLikePattern(nfkcQuery);
+  const prefix = prefixLikePattern(rawQuery);
+  const queryLower = rawQuery.toLowerCase();
+  const queryNfkcLower = nfkcQuery.toLowerCase();
+
+  const [accountRows, penRows] = await Promise.all([
+    executeGroup(client, {
+      sql: `SELECT u.id, u.public_profile_slug, u.profile_nickname,
+                   u.profile_bio_markdown, u.profile_signature,
+                   (SELECT json_group_array(a.display_name)
+                      FROM authors a
+                     WHERE a.claimed_by_user_id = u.id
+                       AND a.link_visibility = 'public_grouped'
+                       AND NOT EXISTS (
+                         SELECT 1
+                           FROM json_each(
+                             CASE WHEN json_valid(u.profile_hidden_author_ids_json)
+                                  THEN u.profile_hidden_author_ids_json
+                                  ELSE json_array(a.id)
+                             END
+                           ) h
+                          WHERE h.value = a.id
+                       )
+                       AND (
+                         NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.author_id = a.id)
+                         OR EXISTS (
+                           SELECT 1
+                             FROM work_authors wa
+                             JOIN works w ON w.id = wa.work_id
+                            WHERE wa.author_id = a.id
+                              AND wa.is_revealed = 1
+                              AND w.visibility = 'published'
+                              AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+                         )
+                       )) AS public_pens_json,
+                   CASE
+                     WHEN LOWER(u.profile_nickname) = LOWER(?) OR LOWER(u.profile_nickname) = LOWER(?)
+                       OR LOWER(u.public_profile_slug) = LOWER(?) THEN 0
+                     WHEN LOWER(u.profile_nickname) LIKE LOWER(?) ESCAPE '\\'
+                       OR LOWER(u.public_profile_slug) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                     WHEN LOWER(u.profile_nickname) LIKE LOWER(?) ESCAPE '\\'
+                       OR LOWER(u.profile_nickname) LIKE LOWER(?) ESCAPE '\\'
+                       OR LOWER(u.public_profile_slug) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                     WHEN EXISTS (
+                       SELECT 1
+                         FROM json_each(
+                           CASE WHEN json_valid(u.profile_merged_slugs_json)
+                                THEN u.profile_merged_slugs_json
+                                ELSE '[]'
+                           END
+                         ) m
+                        WHERE LOWER(CAST(m.value AS TEXT)) LIKE LOWER(?) ESCAPE '\\'
+                     ) THEN 3
+                     ELSE 4
+                   END AS match_rank
+              FROM users u
+             WHERE u.status = 'active'
+               AND u.is_active = 1
+               AND u.public_profile_slug IS NOT NULL
+               AND trim(u.public_profile_slug) <> ''
+               AND (
+                 u.profile_nickname LIKE ? ESCAPE '\\'
+                 OR u.profile_nickname LIKE ? ESCAPE '\\'
+                 OR u.public_profile_slug LIKE ? ESCAPE '\\'
+                 OR u.profile_bio_markdown LIKE ? ESCAPE '\\'
+                 OR u.profile_bio_markdown LIKE ? ESCAPE '\\'
+                 OR EXISTS (
+                   SELECT 1
+                     FROM json_each(
+                       CASE WHEN json_valid(u.profile_merged_slugs_json)
+                            THEN u.profile_merged_slugs_json
+                            ELSE '[]'
+                       END
+                     ) m
+                    WHERE CAST(m.value AS TEXT) LIKE ? ESCAPE '\\'
+                 )
+               )
+             ORDER BY match_rank ASC, u.profile_nickname COLLATE NOCASE ASC, u.public_profile_slug ASC
+             LIMIT ?`,
+      args: [
+        rawQuery,
+        nfkcQuery,
+        nfkcQuery,
+        prefix,
+        prefix,
+        pattern,
+        nfkcPattern,
+        nfkcPattern,
+        nfkcPattern,
+        pattern,
+        nfkcPattern,
+        nfkcPattern,
+        pattern,
+        nfkcPattern,
+        nfkcPattern,
+        limit * 2,
+      ],
+    }),
+    executeGroup(client, {
+      sql: `SELECT a.slug, a.display_name, a.bio_markdown,
+                   u.public_profile_slug AS owner_profile_slug,
+                   u.profile_nickname AS owner_nickname,
+                   (SELECT w.slug
+                      FROM work_authors wa
+                      JOIN works w ON w.id = wa.work_id
+                     WHERE wa.author_id = a.id
+                       AND wa.is_revealed = 1
+                       AND w.visibility = 'published'
+                       AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+                     ORDER BY (w.initial_published_at IS NULL) ASC,
+                              w.initial_published_at DESC,
+                              w.slug ASC
+                     LIMIT 1) AS public_work_slug,
+                   CASE
+                     WHEN LOWER(a.display_name) = LOWER(?) OR LOWER(a.display_name) = LOWER(?)
+                       OR LOWER(a.slug) = LOWER(?) THEN 0
+                     WHEN LOWER(a.display_name) LIKE LOWER(?) ESCAPE '\\'
+                       OR LOWER(a.slug) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                     ELSE 2
+                   END AS match_rank
+              FROM authors a
+              JOIN users u ON u.id = a.claimed_by_user_id AND u.status = 'active' AND u.is_active = 1
+             WHERE (
+               a.display_name LIKE ? ESCAPE '\\'
+               OR a.display_name LIKE ? ESCAPE '\\'
+               OR a.slug LIKE ? ESCAPE '\\'
+             )
+               AND (
+                 (
+                   u.public_profile_slug IS NOT NULL
+                   AND trim(u.public_profile_slug) <> ''
+                   AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.author_id = a.id)
+                 )
+                 OR EXISTS (
                    SELECT 1
                      FROM work_authors wa
                      JOIN works w ON w.id = wa.work_id
@@ -463,39 +680,127 @@ async function searchAuthorsGroup(
                       AND w.visibility = 'published'
                       AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                  )
-           ORDER BY a.display_name COLLATE NOCASE ASC, a.slug ASC
-           LIMIT ?`,
-    args: [pattern, pattern, limit],
-  });
-  // D80 — claimed pens always resolve to the active account, independent of
-  // the selection shown on its homepage. A missing home falls back to the work.
+               )
+             ORDER BY match_rank ASC, a.display_name COLLATE NOCASE ASC, a.slug ASC
+             LIMIT ?`,
+      args: [
+        rawQuery,
+        nfkcQuery,
+        nfkcQuery,
+        prefix,
+        prefix,
+        pattern,
+        nfkcPattern,
+        nfkcPattern,
+        limit * 2,
+      ],
+    }),
+  ]);
+
   const penLinks = await loadPenProfileSlugs(
     client,
-    rows.map((row) => readString(row, "slug")),
+    penRows.map((row) => readString(row, "slug")),
   );
-  const hits: SearchHitDto[] = [];
-  for (const row of rows) {
-    const name = readString(row, "display_name");
+
+  const candidates: RankedAuthorCandidate[] = [];
+  const matchedAccountSlugs = new Set<string>();
+
+  for (const row of accountRows) {
+    const profileSlug = readString(row, "public_profile_slug");
+    if (!PROFILE_SLUG.test(profileSlug)) continue;
+    matchedAccountSlugs.add(profileSlug);
+    const nickname = formatVisibleDisplayName(
+      readString(row, "profile_nickname"),
+      `@${profileSlug}`,
+    );
+    const bio = readString(row, "profile_bio_markdown") || readString(row, "profile_signature");
+    const extraPens = parseJsonStringArray(row["public_pens_json"])
+      .map((p) => p.trim())
+      .filter(
+        (p) =>
+          p.length > 0 &&
+          p.toLowerCase() !== nickname.toLowerCase() &&
+          formatVisibleDisplayName(p, "") !== "",
+      );
+    const subtitleMeta =
+      extraPens.length > 0
+        ? `@${profileSlug} · 笔名：${extraPens.slice(0, 3).join("、")}`
+        : `@${profileSlug}`;
+    candidates.push({
+      rank: readNumber(row, "match_rank"),
+      source: "account",
+      profileSlug,
+      matchedDisplayName: true,
+      hit: {
+        group: "authors",
+        title: nickname,
+        href: `/authors/${profileSlug}`,
+        subtitleMeta,
+        trackVariant: null,
+        isSpoilerZone: false,
+        excerptSegments: toExcerptSegments(bio, raw, nickname),
+      },
+    });
+  }
+
+  for (const row of penRows) {
+    const rawName = readString(row, "display_name");
+    const name = formatVisibleDisplayName(rawName);
     const bio = readString(row, "bio_markdown");
     const penSlug = readString(row, "slug");
-    const profileSlug = penLinks.get(penSlug);
+    const profileSlug = penLinks.get(penSlug) ?? null;
     const workSlug = readString(row, "public_work_slug");
     const href =
-      profileSlug !== undefined
+      profileSlug !== null
         ? `/authors/${profileSlug}`
         : workSlug.length > 0
           ? `/works/${workSlug}`
           : null;
     if (href === null) continue;
-    hits.push({
-      group: "authors",
-      title: name,
-      href,
-      subtitleMeta: `@${penSlug}`,
-      trackVariant: null,
-      isSpoilerZone: false,
-      excerptSegments: toExcerptSegments(bio, raw, name),
+    const rawLower = rawName.toLowerCase();
+    const matchedDisplayName = rawLower.includes(queryLower) || rawLower.includes(queryNfkcLower);
+    // Avoid duplicate row when the account itself already matched via its homepage slug
+    // and this pen only matched the identical slug string.
+    if (profileSlug !== null && matchedAccountSlugs.has(profileSlug) && !matchedDisplayName) {
+      continue;
+    }
+    const ownerNickname = readNullableString(row, "owner_nickname");
+    const subtitleMeta =
+      profileSlug !== null && ownerNickname && ownerNickname.toLowerCase() !== name.toLowerCase()
+        ? `主页：${formatVisibleDisplayName(ownerNickname, `@${profileSlug}`)} · @${profileSlug}`
+        : `@${profileSlug ?? penSlug}`;
+    candidates.push({
+      rank: readNumber(row, "match_rank"),
+      source: "pen",
+      profileSlug,
+      matchedDisplayName,
+      hit: {
+        group: "authors",
+        title: name,
+        href,
+        subtitleMeta,
+        trackVariant: null,
+        isSpoilerZone: false,
+        excerptSegments: toExcerptSegments(bio, raw, name),
+      },
     });
+  }
+
+  candidates.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    if (a.source !== b.source) return a.source === "account" ? -1 : 1;
+    return a.hit.title.localeCompare(b.hit.title, "zh-Hans-CN");
+  });
+
+  // Deduplicate identical (href, title) pairs (e.g. account nickname equals pen display_name)
+  const seenHrefTitle = new Set<string>();
+  const hits: SearchHitDto[] = [];
+  for (const candidate of candidates) {
+    const dedupKey = `${candidate.hit.href}::${candidate.hit.title.toLowerCase()}`;
+    if (seenHrefTitle.has(dedupKey)) continue;
+    seenHrefTitle.add(dedupKey);
+    hits.push(candidate.hit);
+    if (hits.length >= limit) break;
   }
   return hits;
 }
@@ -510,6 +815,8 @@ async function searchReviewsGroup(
     actor === null ? "w.visibility = 'published'" : "w.visibility IN ('published', 'members_only')";
   // The submission owns the relation. A stale public index cannot authorize a
   // reviewed work or associate the excerpt with a different work.
+  const normalized = normalizeSearchQuery(raw);
+  const pattern = likePattern(normalized);
   const rows = await runDocumentGroup(
     client,
     raw,
@@ -518,7 +825,13 @@ async function searchReviewsGroup(
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, e.slug AS event_slug,
-                 w.title AS work_title, et.slug AS track_slug,es.advancement_status
+                 w.title AS work_title, et.slug AS track_slug,es.advancement_status,
+                 CASE
+                   WHEN w.title IS NOT NULL AND LOWER(w.title) = LOWER(?) THEN 0
+                   WHEN w.title IS NOT NULL AND LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                   WHEN LOWER(COALESCE(u.profile_nickname,r.judge_display_name,'')) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                   ELSE 3
+                 END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN reviews r ON r.id = sd.entity_id AND r.deleted_at IS NULL
             JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
@@ -534,9 +847,9 @@ async function searchReviewsGroup(
              )
              AND (r.submission_id IS NULL OR (es.track_id=r.track_id AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)))
              AND ${match.sql}
-           ORDER BY r.created_at DESC, r.id ASC
+           ORDER BY match_rank ASC, r.created_at DESC, r.id ASC
            LIMIT ?`,
-      args: [...match.args, limit],
+      args: [normalized, pattern, pattern, ...match.args, limit],
     }),
   );
 
@@ -572,12 +885,20 @@ async function searchEssaysGroup(
 ): Promise<SearchHitDto[]> {
   const essayScope =
     actor === null ? "e.visibility = 'public'" : "e.visibility IN ('public', 'members_only')";
+  const normalized = normalizeSearchQuery(raw);
+  const pattern = likePattern(normalized);
   const rows = await runDocumentGroup(client, raw, ["e.title", "b.title"], limit, (match) => ({
     sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  e.title AS essay_title, e.visibility AS essay_visibility,
                  e.has_spoiler_warning,
                  b.slug AS book_slug, b.title AS book_title,
-                 a.display_name AS author_display
+                 a.display_name AS author_display,
+                 CASE
+                   WHEN LOWER(e.title) = LOWER(?) THEN 0
+                   WHEN LOWER(e.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                   WHEN LOWER(b.title) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                   ELSE 3
+                 END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN reading_essays e ON e.id = sd.entity_id
             JOIN reading_books b ON b.id = e.book_id
@@ -587,9 +908,9 @@ async function searchEssaysGroup(
              AND ${essayScope}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
-           ORDER BY e.created_at DESC, e.id ASC
+           ORDER BY match_rank ASC, e.created_at DESC, e.id ASC
            LIMIT ?`,
-    args: [...match.args, limit],
+    args: [normalized, pattern, pattern, ...match.args, limit],
   }));
 
   return finalizeHits(
@@ -620,6 +941,8 @@ async function searchSalonGroup(
 ): Promise<SearchHitDto[]> {
   const salonScope =
     actor === null ? "p.visibility = 'public'" : "p.visibility IN ('public', 'members_only')";
+  const normalized = normalizeSearchQuery(raw);
+  const pattern = likePattern(normalized);
   const rows = await runDocumentGroup(
     client,
     raw,
@@ -627,7 +950,13 @@ async function searchSalonGroup(
     limit,
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
-                 p.channel, p.title AS post_title, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name
+                 p.channel, p.title AS post_title, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name,
+                 CASE
+                   WHEN p.title IS NOT NULL AND LOWER(p.title) = LOWER(?) THEN 0
+                   WHEN p.title IS NOT NULL AND LOWER(p.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                   WHEN LOWER(COALESCE(NULLIF(u.profile_nickname,''),p.display_name,'')) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                   ELSE 3
+                 END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN salon_posts p ON p.id = sd.entity_id AND p.deleted_at IS NULL
             LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
@@ -635,9 +964,9 @@ async function searchSalonGroup(
              AND ${salonScope}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
-           ORDER BY p.last_activity_at DESC, p.id ASC
+           ORDER BY match_rank ASC, p.last_activity_at DESC, p.id ASC
            LIMIT ?`,
-      args: [...match.args, limit],
+      args: [normalized, pattern, pattern, ...match.args, limit],
     }),
   );
 
@@ -673,10 +1002,17 @@ async function searchBookChaptersGroup(
   limit: number,
 ): Promise<SearchHitDto[]> {
   if (actor === null) return [];
+  const normalized = normalizeSearchQuery(raw);
+  const pattern = likePattern(normalized);
   const rows = await runDocumentGroup(client, raw, ["c.title", "b.title"], limit, (match) => ({
     sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
                  c.chapter_index, c.title AS chapter_title,
-                 b.slug AS book_slug, b.title AS book_title
+                 b.slug AS book_slug, b.title AS book_title,
+                 CASE
+                   WHEN LOWER(b.title) = LOWER(?) OR LOWER(c.title) = LOWER(?) THEN 0
+                   WHEN LOWER(c.title) LIKE LOWER(?) ESCAPE '\\' OR LOWER(b.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                   ELSE 2
+                 END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN reading_chapters c ON c.id = sd.entity_id
             JOIN reading_books b ON b.id = c.book_id
@@ -687,9 +1023,9 @@ async function searchBookChaptersGroup(
              AND ${BOOK_CHAPTER_GATE}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
-           ORDER BY b.created_at DESC, b.id ASC, c.chapter_index ASC
+           ORDER BY match_rank ASC, b.created_at DESC, b.id ASC, c.chapter_index ASC
            LIMIT ?`,
-    args: [actor.id, ...match.args, limit],
+    args: [normalized, normalized, pattern, pattern, actor.id, ...match.args, limit],
   }));
 
   return finalizeHits(
@@ -729,7 +1065,7 @@ export async function searchPublicGroups(
   rawQuery: string,
   limitPerGroup = SEARCH_HITS_PER_GROUP,
 ): Promise<SearchGroupMap> {
-  const query = normalizeSearchQuery(rawQuery);
+  const query = normalizeRawSearchQuery(rawQuery);
   if (query.length === 0) return emptySearchGroups();
   const limit = Math.max(1, Math.min(limitPerGroup, 24));
   const [works, authors, reviews, essays, salon, bookChapters] = await Promise.all([
@@ -761,7 +1097,7 @@ export async function searchMyBubbles(
   rawQuery: string,
   limit = SEARCH_HITS_PER_GROUP,
 ): Promise<readonly SearchHitDto[]> {
-  const query = normalizeSearchQuery(rawQuery);
+  const query = normalizeRawSearchQuery(rawQuery);
   if (actor === null || query.length === 0) return [];
   const pattern = likePattern(query);
   if (pattern === "%%") return [];

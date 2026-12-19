@@ -25,7 +25,9 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
+import { escapeLikePattern } from "../../lib/server/search-literal.ts";
 import { getDatabase } from "../db/index.ts";
+import { buildSearchMatchExpression, selectSearchMatchStrategy } from "./search.ts";
 import {
   isoDay,
   readNullableNumber,
@@ -179,7 +181,118 @@ interface DirectoryAudience {
   readonly memberView?: boolean;
 }
 
-function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = {}): WhereParts {
+function buildQueryClause(
+  rawQuery: string,
+  memberView: boolean,
+  useFts: boolean,
+): { readonly sql: string; readonly args: readonly SqlArg[] } | null {
+  const rawTrimmed = rawQuery.replace(/\s+/gu, " ").trim();
+  const normalized = rawTrimmed.normalize("NFKC");
+  if (rawTrimmed.length === 0) return null;
+  const rawPattern = `%${escapeLikePattern(rawTrimmed)}%`;
+  const nfkcPattern = `%${escapeLikePattern(normalized)}%`;
+  const docScopes = memberView
+    ? "sd.visibility_scope IN ('public', 'members_only')"
+    : "sd.visibility_scope = 'public'";
+  const chapterScopes = memberView
+    ? "wc.visibility IN ('published', 'members_only')"
+    : "wc.visibility = 'published'";
+
+  let ftsOrBodySql: string;
+  let ftsOrBodyArgs: SqlArg[];
+  const strategy = selectSearchMatchStrategy(normalized);
+  const ftsExpr = useFts && strategy === "fts" ? buildSearchMatchExpression(normalized) : null;
+  if (ftsExpr !== null) {
+    ftsOrBodySql = `EXISTS (
+      SELECT 1
+        FROM search_documents sd
+       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+         AND ${docScopes}
+         AND sd.rowid IN (SELECT rowid FROM search_documents_fts WHERE search_documents_fts MATCH ?)
+    )`;
+    ftsOrBodyArgs = [ftsExpr];
+  } else {
+    const compact = `%${escapeLikePattern(normalized.replace(/\s+/gu, ""))}%`;
+    const isMultiChar = Array.from(normalized).length >= 2;
+    ftsOrBodySql = isMultiChar
+      ? `EXISTS (
+      SELECT 1
+        FROM search_documents sd
+       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+         AND ${docScopes}
+         AND (
+           sd.plain_excerpt_text LIKE ? ESCAPE '\\'
+           OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
+           OR sd.rowid IN (
+             SELECT rowid FROM search_documents_fts
+              WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
+                 OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
+                 OR replace(search_documents_fts.title_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
+                 OR replace(search_documents_fts.body_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
+           )
+         )
+    )`
+      : `EXISTS (
+      SELECT 1
+        FROM search_documents sd
+       WHERE ((sd.doc_type = 'work' AND sd.entity_id = w.id)
+              OR (sd.doc_type = 'work_chapter' AND sd.related_work_id = w.id))
+         AND ${docScopes}
+         AND (
+           sd.plain_excerpt_text LIKE ? ESCAPE '\\'
+           OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
+           OR sd.rowid IN (
+             SELECT rowid FROM search_documents_fts
+              WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
+                 OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
+           )
+         )
+    )`;
+    ftsOrBodyArgs = isMultiChar
+      ? [rawPattern, nfkcPattern, nfkcPattern, nfkcPattern, compact, compact]
+      : [rawPattern, nfkcPattern, nfkcPattern, nfkcPattern];
+  }
+
+  return {
+    sql: `(
+      w.title LIKE ? ESCAPE '\\'
+      OR w.title LIKE ? ESCAPE '\\'
+      OR w.subtitle_hook LIKE ? ESCAPE '\\'
+      OR w.motif_tag LIKE ? ESCAPE '\\'
+      OR EXISTS (
+        SELECT 1 FROM work_chapters wc
+         WHERE wc.work_id = w.id AND ${chapterScopes}
+           AND (wc.title LIKE ? ESCAPE '\\' OR wc.title LIKE ? ESCAPE '\\')
+      )
+      OR EXISTS (
+        SELECT 1 FROM work_authors wa
+        JOIN authors a ON a.id = wa.author_id
+         WHERE wa.work_id = w.id AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+           AND (a.display_name LIKE ? ESCAPE '\\' OR a.display_name LIKE ? ESCAPE '\\')
+      )
+      OR ${ftsOrBodySql}
+    )`,
+    args: [
+      rawPattern,
+      nfkcPattern,
+      rawPattern,
+      rawPattern,
+      rawPattern,
+      nfkcPattern,
+      rawPattern,
+      nfkcPattern,
+      ...ftsOrBodyArgs,
+    ],
+  };
+}
+
+function buildWhere(
+  filter: SearchFilterQueryDto,
+  audience: DirectoryAudience = {},
+  useFts = true,
+): WhereParts {
   const clauses: string[] = [
     audience.memberView === true
       ? "w.visibility IN ('published', 'members_only')"
@@ -286,6 +399,11 @@ function buildWhere(filter: SearchFilterQueryDto, audience: DirectoryAudience = 
     clauses.push("w.word_count <= ?");
     args.push(filter.maxWords);
   }
+  const queryClause = buildQueryClause(filter.query, audience.memberView === true, useFts);
+  if (queryClause !== null) {
+    clauses.push(queryClause.sql);
+    args.push(...queryClause.args);
+  }
   return { clauses, args };
 }
 
@@ -297,21 +415,53 @@ const ORDERED_EDITION = `(
      AND e_ord.taken_down_at IS NULL AND es_ord.advancement_status <> 'withdrawn'
 )`;
 
-function orderByFor(sort: SearchSortKey): string {
+function orderByFor(
+  sort: SearchSortKey,
+  rawQuery: string,
+): { readonly sql: string; readonly args: readonly SqlArg[] } {
+  const rawTrimmed = rawQuery.replace(/\s+/gu, " ").trim();
+  const relevancePrefix =
+    rawTrimmed.length > 0 && sort === "published_desc"
+      ? {
+          sql: `CASE
+                  WHEN LOWER(w.title) = LOWER(?) THEN 0
+                  WHEN LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
+                  WHEN LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 2
+                  ELSE 3
+                END ASC, `,
+          args: [
+            rawTrimmed,
+            `${escapeLikePattern(rawTrimmed)}%`,
+            `%${escapeLikePattern(rawTrimmed)}%`,
+          ] as const,
+        }
+      : { sql: "", args: [] as const };
   switch (sort) {
     case "published_asc":
-      return "(w.initial_published_at IS NULL) ASC, w.initial_published_at ASC, w.slug ASC";
+      return {
+        sql: "(w.initial_published_at IS NULL) ASC, w.initial_published_at ASC, w.slug ASC",
+        args: [],
+      };
     case "words_desc":
-      return "w.word_count DESC, w.slug ASC";
+      return { sql: "w.word_count DESC, w.slug ASC", args: [] };
     case "words_asc":
-      return "w.word_count ASC, w.slug ASC";
+      return { sql: "w.word_count ASC, w.slug ASC", args: [] };
     case "edition_desc":
-      return `(${ORDERED_EDITION} IS NULL) ASC, ${ORDERED_EDITION} DESC, w.slug ASC`;
+      return {
+        sql: `(${ORDERED_EDITION} IS NULL) ASC, ${ORDERED_EDITION} DESC, w.slug ASC`,
+        args: [],
+      };
     case "edition_asc":
-      return `(${ORDERED_EDITION} IS NULL) ASC, ${ORDERED_EDITION} ASC, w.slug ASC`;
+      return {
+        sql: `(${ORDERED_EDITION} IS NULL) ASC, ${ORDERED_EDITION} ASC, w.slug ASC`,
+        args: [],
+      };
     case "published_desc":
     default:
-      return "(w.initial_published_at IS NULL) ASC, w.initial_published_at DESC, w.slug ASC";
+      return {
+        sql: `${relevancePrefix.sql}(w.initial_published_at IS NULL) ASC, w.initial_published_at DESC, w.slug ASC`,
+        args: relevancePrefix.args,
+      };
   }
 }
 
@@ -431,6 +581,10 @@ async function loadFacets(
   client: LibsqlClient,
   audience: DirectoryAudience,
 ): Promise<SearchPageViewDto["facets"]> {
+  const visClause =
+    audience.memberView === true
+      ? "w.visibility IN ('published', 'members_only')"
+      : "w.visibility = 'published'";
   const [tracks, editions, authors, tags, motifTags] = await Promise.all([
     client.execute({
       sql: `SELECT DISTINCT et.track_variant FROM event_tracks et
@@ -438,16 +592,16 @@ async function loadFacets(
     JOIN event_submissions es ON es.track_id=et.id AND es.event_id=e.id
     JOIN works w ON w.id=es.work_id
     WHERE et.track_variant GLOB 'custom:*' AND es.advancement_status <> 'withdrawn'
-      AND (w.visibility='published' OR (?=1 AND w.visibility='members_only'))
+      AND ${visClause}
     ORDER BY et.track_variant`,
-      args: [audience.memberView ? 1 : 0],
+      args: [],
     }),
     client.execute({
       sql: `SELECT DISTINCT e.edition_number AS edition_number
               FROM events e
               JOIN event_submissions es ON es.event_id = e.id
               JOIN works w ON w.id = es.work_id
-             WHERE w.visibility = 'published' AND e.edition_number IS NOT NULL
+             WHERE ${visClause} AND e.edition_number IS NOT NULL
                AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'
              ORDER BY e.edition_number DESC`,
       args: [],
@@ -457,7 +611,7 @@ async function loadFacets(
               FROM authors a
               JOIN work_authors wa ON wa.author_id = a.id
               JOIN works w ON w.id = wa.work_id
-             WHERE w.visibility = 'published' AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+             WHERE ${visClause} AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                AND a.claimed_by_user_id IS NOT NULL
              ORDER BY a.display_name ASC, a.slug ASC`,
       args: [],
@@ -467,14 +621,14 @@ async function loadFacets(
               FROM work_marks wm
               JOIN works w ON w.id = wm.target_id, json_each(wm.tags_json) je
              WHERE wm.target_type = 'work' AND wm.is_public = 1
-               AND w.visibility = 'published' AND je.value <> ''
+               AND ${visClause} AND je.value <> ''
              ORDER BY tag ASC`,
       args: [],
     }),
     client.execute({
       sql: `SELECT DISTINCT w.motif_tag AS tag
               FROM works w
-             WHERE w.visibility = 'published' AND w.motif_tag <> ''
+             WHERE ${visClause} AND w.motif_tag <> ''
              ORDER BY tag ASC`,
       args: [],
     }),
@@ -503,23 +657,40 @@ export async function searchDirectoryWorks(
   filter: SearchFilterQueryDto,
   audience: DirectoryAudience = {},
 ): Promise<SearchPageViewDto> {
-  const where = buildWhere(filter, audience);
-  const whereSql = where.clauses.join("\n   AND ");
-  const countResult = await client.execute({
-    sql: `SELECT COUNT(*) AS total FROM works w WHERE ${whereSql}`,
-    args: [...where.args],
-  });
-  const totalCount = Number(countResult.rows[0]?.["total"] ?? 0);
   const page = Math.max(1, filter.page);
   const offset = (page - 1) * SEARCH_DIRECTORY_PAGE_SIZE;
-  const pageResult = await client.execute({
-    sql: `SELECT w.*
-            FROM works w
-           WHERE ${whereSql}
-           ORDER BY ${orderByFor(filter.sort)}
-           LIMIT ? OFFSET ?`,
-    args: [...where.args, SEARCH_DIRECTORY_PAGE_SIZE, offset],
-  });
+  const order = orderByFor(filter.sort, filter.query);
+
+  const runPaged = async (useFts: boolean) => {
+    const where = buildWhere(filter, audience, useFts);
+    const whereSql = where.clauses.join("\n   AND ");
+    const countResult = await client.execute({
+      sql: `SELECT COUNT(*) AS total FROM works w WHERE ${whereSql}`,
+      args: [...where.args],
+    });
+    const pageResult = await client.execute({
+      sql: `SELECT w.*
+              FROM works w
+             WHERE ${whereSql}
+             ORDER BY ${order.sql}
+             LIMIT ? OFFSET ?`,
+      args: [...where.args, ...order.args, SEARCH_DIRECTORY_PAGE_SIZE, offset],
+    });
+    return { countResult, pageResult };
+  };
+
+  let countResult;
+  let pageResult;
+  try {
+    ({ countResult, pageResult } = await runPaged(true));
+  } catch (error) {
+    if (filter.query.trim().length === 0) throw error;
+    console.warn("[search-directory] FTS MATCH failed; falling back to LIKE", {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    ({ countResult, pageResult } = await runPaged(false));
+  }
+  const totalCount = Number(countResult.rows[0]?.["total"] ?? 0);
   const works = pageResult.rows.map((row) => toWorkRow(row as RowRecord));
   const workIds = works.map((work) => work.id);
   const [creditsByWork, events, publicTags] = await Promise.all([

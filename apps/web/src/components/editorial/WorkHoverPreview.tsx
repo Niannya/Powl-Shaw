@@ -161,6 +161,7 @@ export function WorkHoverPreviewScope({
       }
 
       timerRef.current = window.setTimeout(() => {
+        if (!scopeRef.current?.contains(anchor)) return;
         const useCssAnchor = supportsCssAnchorPositioning();
         const rect = anchor.getBoundingClientRect();
         const cardWidth = Math.min(340, window.innerWidth - 24);
@@ -217,7 +218,9 @@ export function WorkHoverPreviewScope({
           })
           .then((payload) => {
             if (controller.signal.aborted) return;
-            previewCache.set(slug, payload);
+            if (payload !== null) {
+              previewCache.set(slug, payload);
+            }
             setPreview({
               slug,
               x,
@@ -274,7 +277,12 @@ export function WorkHoverPreviewScope({
       }
     };
 
-    const handleFocusOut = () => {
+    const handleFocusOut = (event: FocusEvent) => {
+      if (event.relatedTarget instanceof Node && scope.contains(event.relatedTarget)) {
+        const nextAnchor =
+          event.relatedTarget instanceof Element ? event.relatedTarget.closest("a") : null;
+        if (nextAnchor && nextAnchor === activeAnchorRef.current) return;
+      }
       clearActive();
     };
 
@@ -284,11 +292,25 @@ export function WorkHoverPreviewScope({
       }
     };
 
+    const handleAuthChange = () => {
+      previewCache.clear();
+      clearActive();
+    };
+
+    const handleViewportShift = () => {
+      if (!supportsCssAnchorPositioning()) {
+        clearActive();
+      }
+    };
+
     scope.addEventListener("pointerover", handlePointerOver);
     scope.addEventListener("pointerout", handlePointerOut);
     scope.addEventListener("focusin", handleFocusIn);
     scope.addEventListener("focusout", handleFocusOut);
     window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("ps-auth-change", handleAuthChange);
+    window.addEventListener("scroll", handleViewportShift, { passive: true, capture: true });
+    window.addEventListener("resize", handleViewportShift, { passive: true });
 
     return () => {
       scope.removeEventListener("pointerover", handlePointerOver);
@@ -296,6 +318,9 @@ export function WorkHoverPreviewScope({
       scope.removeEventListener("focusin", handleFocusIn);
       scope.removeEventListener("focusout", handleFocusOut);
       window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("ps-auth-change", handleAuthChange);
+      window.removeEventListener("scroll", handleViewportShift, true);
+      window.removeEventListener("resize", handleViewportShift);
       clearActive();
     };
   }, [clearActive, openForAnchor]);

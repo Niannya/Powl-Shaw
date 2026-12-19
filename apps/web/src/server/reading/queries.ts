@@ -6,6 +6,7 @@
  * per-viewer (`matrix`, `toc`) and must be served with `no-store` by its route.
  */
 import {
+  formatVisibleDisplayName,
   maskSpoilerChapterDensity,
   toPublicReadingEssayDto,
   type PublicAuthorLinkDto,
@@ -301,7 +302,7 @@ export async function loadReadingProgressMatrixView(
   }
 
   const rows = await client.execute({
-    sql: `SELECT enr.*, u.username AS username,
+    sql: `SELECT enr.*, u.profile_nickname AS profile_nickname,
                  a.slug AS author_slug, a.display_name AS author_display_name
             FROM reading_enrollments enr
             JOIN users u ON u.id = enr.user_id
@@ -319,9 +320,10 @@ export async function loadReadingProgressMatrixView(
   for (const row of rows.rows) {
     const authorSlug = row["author_slug"] === null ? null : s(row["author_slug"]);
     const authorName = row["author_display_name"] === null ? null : s(row["author_display_name"]);
+    const nickname = s(row["profile_nickname"]);
     const enrollment: ReadingEnrollmentRow = enrollmentFromRow(row);
     progressRows.push({
-      displayName: authorName ?? s(row["username"]),
+      displayName: formatVisibleDisplayName(authorName ?? nickname, "共读成员"),
       authorSlug,
       completedChapterIndices: parseCompletedIndices(enrollment.completed_chapters_json),
       lastChapterIndex: enrollment.last_chapter_index,

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "@powlshaw/contracts";
+import { withWriteTransaction } from "../auth/identity.ts";
 import { enforceNamedAction } from "../auth/rate-limit.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { findEnrollment, findReadingBookBySlug, loadChapterAccess } from "./permissions.ts";
@@ -24,12 +25,12 @@ export const createBookmarkSchema = z.strictObject({
   chapterIndex: z.number().int().min(1),
   paragraphIndex: z.number().int().min(0).max(50_000),
   charOffset: z.number().int().min(0).max(200_000).default(0),
-  quoteSnippet: z.string().max(160).default(""),
-  noteLabel: z.string().max(120).default(""),
+  quoteSnippet: z.string().trim().max(160).default(""),
+  noteLabel: z.string().trim().max(120).default(""),
 });
 
 export const updateBookmarkNoteSchema = z.strictObject({
-  noteLabel: z.string().max(120),
+  noteLabel: z.string().trim().max(120),
 });
 
 function s(v: unknown): string {
@@ -130,55 +131,61 @@ export async function upsertBookBookmark(
   const quoteSnippet = parsed.data.quoteSnippet.replace(/\s+/g, " ").trim().slice(0, 160);
   const noteLabel = parsed.data.noteLabel.trim().slice(0, 120);
 
-  // Enforce per-book bookmark cap before creating a brand-new bookmark anchor.
-  const countCheck = (
-    await client.execute({
-      sql: `SELECT COUNT(*) AS total,
-                   EXISTS(
-                     SELECT 1 FROM reading_bookmarks
-                      WHERE chapter_id = ? AND user_id = ? AND paragraph_index = ?
-                   ) AS anchor_exists
-              FROM reading_bookmarks
-             WHERE book_id = ? AND user_id = ?`,
-      args: [access.chapter.id, actorId, parsed.data.paragraphIndex, book.id, actorId],
-    })
-  ).rows[0];
-  const anchorExisted = Number(countCheck?.["anchor_exists"] ?? 0) === 1;
-  if (!anchorExisted && Number(countCheck?.["total"] ?? 0) >= MAX_BOOKMARKS_PER_BOOK) {
-    return { ok: false, code: "bookmark_limit_reached", status: 400 };
-  }
+  // Enforce per-book bookmark cap atomically inside a write transaction to prevent TOCTOU bypass.
+  const writeOutcome = await withWriteTransaction(client, async (tx) => {
+    const countCheck = (
+      await tx.execute({
+        sql: `SELECT COUNT(*) AS total,
+                     EXISTS(
+                       SELECT 1 FROM reading_bookmarks
+                        WHERE chapter_id = ? AND user_id = ? AND paragraph_index = ?
+                     ) AS anchor_exists
+                FROM reading_bookmarks
+               WHERE book_id = ? AND user_id = ?`,
+        args: [access.chapter.id, actorId, parsed.data.paragraphIndex, book.id, actorId],
+      })
+    ).rows[0];
+    const anchorExisted = Number(countCheck?.["anchor_exists"] ?? 0) === 1;
+    if (!anchorExisted && Number(countCheck?.["total"] ?? 0) >= MAX_BOOKMARKS_PER_BOOK) {
+      return { ok: false as const, code: "bookmark_limit_reached", status: 400 as const };
+    }
 
-  const candidateId = `rbm-${randomUUID()}`;
-  const upserted = await client.execute({
-    sql: `INSERT INTO reading_bookmarks
-            (id, book_id, chapter_id, chapter_index, user_id, paragraph_index, char_offset,
-             quote_snippet, note_label, created_at, updated_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(chapter_id, user_id, paragraph_index) DO UPDATE SET
-            chapter_index = excluded.chapter_index,
-            char_offset = excluded.char_offset,
-            quote_snippet = excluded.quote_snippet,
-            note_label = excluded.note_label,
-            updated_at = excluded.updated_at
-          RETURNING id, created_at`,
-    args: [
-      candidateId,
-      book.id,
-      access.chapter.id,
-      access.chapter.chapter_index,
-      actorId,
-      parsed.data.paragraphIndex,
-      parsed.data.charOffset,
-      quoteSnippet,
-      noteLabel,
-      nowIso,
-      nowIso,
-    ],
+    const candidateId = `rbm-${randomUUID()}`;
+    const upserted = await tx.execute({
+      sql: `INSERT INTO reading_bookmarks
+              (id, book_id, chapter_id, chapter_index, user_id, paragraph_index, char_offset,
+               quote_snippet, note_label, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(chapter_id, user_id, paragraph_index) DO UPDATE SET
+              chapter_index = excluded.chapter_index,
+              char_offset = excluded.char_offset,
+              quote_snippet = excluded.quote_snippet,
+              note_label = excluded.note_label,
+              updated_at = excluded.updated_at
+            RETURNING id, created_at`,
+      args: [
+        candidateId,
+        book.id,
+        access.chapter.id,
+        access.chapter.chapter_index,
+        actorId,
+        parsed.data.paragraphIndex,
+        parsed.data.charOffset,
+        quoteSnippet,
+        noteLabel,
+        nowIso,
+        nowIso,
+      ],
+    });
+    const savedRow = upserted.rows[0];
+    const savedId = savedRow ? s(savedRow["id"]) : candidateId;
+    const savedCreatedAt = savedRow ? s(savedRow["created_at"]) : nowIso;
+    const created = savedId === candidateId;
+    return { ok: true as const, savedId, savedCreatedAt, created };
   });
-  const savedRow = upserted.rows[0];
-  const savedId = savedRow ? s(savedRow["id"]) : candidateId;
-  const savedCreatedAt = savedRow ? s(savedRow["created_at"]) : nowIso;
-  const created = savedId === candidateId;
+
+  if (!writeOutcome.ok) return writeOutcome;
+  const { savedId, savedCreatedAt, created } = writeOutcome;
 
   return {
     ok: true,

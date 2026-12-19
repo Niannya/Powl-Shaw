@@ -1,7 +1,9 @@
 "use client";
 
+import { useState, type FormEvent } from "react";
 import Form from "next/form";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import type { BoxPage, BoxPerson } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { ArictiaButton } from "@/components/primitives";
@@ -32,55 +34,128 @@ function Person({ person }: { person: BoxPerson }) {
   );
 }
 
-function FindForm({ route }: { route: BoxRoute }) {
+function formatPickerOption(
+  person: BoxPerson,
+  ownLabel: string,
+  pausedLabel: string,
+  bylinesPrefix: string,
+): string {
+  const extraBylines = person.bylines.filter(
+    (name) => name.trim().toLowerCase() !== person.nickname.trim().toLowerCase(),
+  );
+  const bylineSuffix =
+    extraBylines.length > 0 ? `（${bylinesPrefix}${extraBylines.slice(0, 3).join("、")}）` : "";
+  const statusSuffix = person.self
+    ? ` · ${ownLabel}`
+    : !person.enabled
+      ? ` · ${pausedLabel}`
+      : "";
+  return `${person.nickname}${bylineSuffix}${statusSuffix}`;
+}
+
+function FindForm({
+  route,
+  peopleDirectory,
+}: {
+  route: BoxRoute;
+  peopleDirectory?: readonly BoxPerson[] | undefined;
+}) {
   const copy = useExtraCopy("askbox");
+  const router = useRouter();
+  const [pickedSlug, setPickedSlug] = useState("");
   const people = route.mode === "person";
   const label = people ? copy.personQuery : copy.workQuery;
+  const selectablePeople = peopleDirectory ?? [];
+
+  const handlePickSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!pickedSlug) return;
+    router.push(boxHref({ profile: pickedSlug, mode: "person" }));
+  };
+
   return (
-    <Form
-      action="/askbox"
-      role="search"
-      aria-label={copy.find}
-      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 pr-1.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-8"
-    >
-      {route.event ? (
-        <input type="hidden" name="event" value={route.event} />
-      ) : (
-        <div className={`${styles.options} col-span-2 sm:col-auto`}>
-          <Link
-            className={`ps-sweep-link ${styles.option}`}
-            href={boxHref()}
-            aria-current={!people ? "page" : undefined}
+    <search className="flex flex-col gap-3.5">
+      <Form
+        action="/askbox"
+        aria-label={copy.find}
+        className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 pr-1.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:gap-x-8"
+      >
+        {route.event ? (
+          <input type="hidden" name="event" value={route.event} />
+        ) : (
+          <div className={`${styles.options} col-span-2 sm:col-auto`}>
+            <Link
+              className={`ps-sweep-link ${styles.option}`}
+              href={boxHref()}
+              aria-current={!people ? "page" : undefined}
+            >
+              {copy.byWork}
+            </Link>
+            <Link
+              className={`ps-sweep-link ${styles.option}`}
+              href={boxHref({ mode: "person" })}
+              aria-current={people ? "page" : undefined}
+            >
+              {copy.byPerson}
+            </Link>
+          </div>
+        )}
+        {people ? <input type="hidden" name="mode" value="person" /> : null}
+        <input
+          key={label + route.q}
+          type="search"
+          aria-label={label}
+          placeholder={label}
+          autoComplete="off"
+          name="q"
+          defaultValue={route.q ?? ""}
+          maxLength={1024}
+          required={people}
+          pattern={people ? ".*\\S.*" : undefined}
+          className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] max-sm:text-[16px] ${route.event ? "sm:col-span-2" : ""}`}
+        />
+        <ArictiaButton type="submit" tone="zone">
+          {copy.find}
+        </ArictiaButton>
+      </Form>
+
+      {people && !route.event && selectablePeople.length > 0 ? (
+        <form
+          onSubmit={handlePickSubmit}
+          aria-label={copy.pickPersonLabel}
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-4 gap-y-2 border-t border-[var(--border-hair)] pt-3 pr-1.5 sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center sm:gap-x-6"
+        >
+          <label
+            htmlFor="askbox-person-picker"
+            className="col-span-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] sm:col-auto"
           >
-            {copy.byWork}
-          </Link>
-          <Link
-            className={`ps-sweep-link ${styles.option}`}
-            href={boxHref({ mode: "person" })}
-            aria-current={people ? "page" : undefined}
+            {copy.pickPersonLabel}
+          </label>
+          <select
+            id="askbox-person-picker"
+            name="profile"
+            value={pickedSlug}
+            onChange={(event) => setPickedSlug(event.target.value)}
+            className="min-h-[44px] w-full min-w-0 appearance-none border border-[var(--border-control)] bg-[var(--bg-sheet)] py-2 pr-8 pl-2.5 font-[family-name:var(--font-body-serif)] text-[0.94rem] text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion)] max-sm:text-[16px]"
           >
-            {copy.byPerson}
-          </Link>
-        </div>
-      )}
-      {people ? <input type="hidden" name="mode" value="person" /> : null}
-      <input
-        key={label + route.q}
-        type="search"
-        aria-label={label}
-        placeholder={label}
-        autoComplete="off"
-        name="q"
-        defaultValue={route.q ?? ""}
-        maxLength={1024}
-        required={people}
-        pattern={people ? ".*\\S.*" : undefined}
-        className={`ps-hairline-field min-h-[44px] w-full border-0 border-b border-[var(--border-control)] bg-transparent py-1.5 font-[family-name:var(--font-body-serif)] text-[0.96rem] placeholder:text-[var(--ink-muted)] focus:border-b-2 focus:border-[var(--ink-primary)] max-sm:text-[16px] ${route.event ? "sm:col-span-2" : ""}`}
-      />
-      <ArictiaButton type="submit" tone="zone">
-        {copy.find}
-      </ArictiaButton>
-    </Form>
+            <option value="">{copy.pickPersonPlaceholder}</option>
+            {selectablePeople.map((candidate) => (
+              <option key={candidate.slug} value={candidate.slug}>
+                {formatPickerOption(
+                  candidate,
+                  copy.own,
+                  copy.pickPersonPaused,
+                  copy.pickPersonBylinesPrefix,
+                )}
+              </option>
+            ))}
+          </select>
+          <ArictiaButton type="submit" tone="ink" disabled={!pickedSlug}>
+            {copy.pickPersonGo}
+          </ArictiaButton>
+        </form>
+      ) : null}
+    </search>
   );
 }
 
@@ -167,7 +242,7 @@ export function AskboxFind({ page, route }: { page: BoxPage; route: BoxRoute }) 
       ) : null}
       {!selected ? (
         <>
-          <FindForm route={route} />
+          <FindForm route={route} peopleDirectory={page.peopleDirectory} />
           {search ? <Results search={search} route={route} /> : null}
         </>
       ) : (
@@ -202,11 +277,9 @@ export function AskboxFind({ page, route }: { page: BoxPage; route: BoxRoute }) 
                 <CopyLink href={boxHref({ profile: person.slug })} />
               </div>
             ) : blocked ? (
-              !person && (
-                <p role="status" className={styles.note}>
-                  {copy.unavailable[blocked]}
-                </p>
-              )
+              <p role="status" className={styles.note}>
+                {copy.unavailable[blocked]}
+              </p>
             ) : viewer ? (
               <AskboxWrite
                 key={JSON.stringify([work?.slug, person?.slug, event?.slug])}

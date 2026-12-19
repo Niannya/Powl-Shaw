@@ -248,6 +248,7 @@ export const ACTION_POLICIES: Readonly<Record<string, ActionPolicy>> = Object.fr
   pen_name_write: { limit: 20, windowMs: minutes(10) },
   rss_token_rotate: { limit: 10, windowMs: minutes(15) },
   bookmark_write: { limit: 60, windowMs: minutes(10) },
+  reading_bubble_reveal: { limit: 60, windowMs: minutes(10) },
   askbox_submit: { limit: 30, windowMs: minutes(10) },
   askbox_submit_target: { limit: 15, windowMs: minutes(10) },
   askbox_reply: { limit: 30, windowMs: minutes(10) },

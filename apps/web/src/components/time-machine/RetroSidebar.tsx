@@ -87,6 +87,7 @@ export async function RetroSidebar({
             {copy.searchAriaLabel}
           </label>
           <input
+            key={searchQuery}
             id="wp-search-field"
             type="search"
             name="s"

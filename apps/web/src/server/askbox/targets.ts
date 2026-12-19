@@ -1,4 +1,9 @@
-import type { BoxPerson, BoxQuery, BoxWork } from "@powlshaw/contracts";
+import {
+  formatVisibleDisplayName,
+  type BoxPerson,
+  type BoxQuery,
+  type BoxWork,
+} from "@powlshaw/contracts";
 import { PROFILE_SLUG, publicAvatarUrl } from "../auth/profile-shared";
 import { ACTIVE, REVEALED, type Reader } from "./policy";
 
@@ -10,7 +15,7 @@ type Row = Record<string, unknown>;
 const ACCOUNT = `u.id AS account_id,u.public_profile_slug,u.profile_nickname,u.profile_avatar_key,u.askbox_enabled,u.askbox_anonymous,u.askbox_intro,u.profile_version`;
 function person(row: Row, actor: string | null, bylines: string[]): BoxPerson | null {
   const slug = String(row["public_profile_slug"] ?? ""),
-    nickname = String(row["profile_nickname"] ?? "").trim();
+    nickname = formatVisibleDisplayName(String(row["profile_nickname"] ?? ""), "");
   if (!PROFILE_SLUG.test(slug) || !nickname) return null;
   return {
     slug,
@@ -60,24 +65,81 @@ export async function pens(db: Reader, id: string, workId?: string) {
     name: String(r["display_name"]),
   }));
 }
-export async function searchPeople(db: Reader, actor: string | null, q: string, page?: number) {
-  if (!q.trim()) return [];
-  const rows = (
-    await db.execute({
-      sql: `WITH visible AS (
+const VISIBLE_PENS_CTE = (actor: string | null) => `WITH visible AS (
  SELECT a.claimed_by_user_id AS owner,a.display_name FROM authors a JOIN users u ON u.id=a.claimed_by_user_id
  WHERE a.link_visibility='public_grouped' AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(u.profile_hidden_author_ids_json) THEN u.profile_hidden_author_ids_json ELSE json_array(a.id) END) h WHERE h.value=a.id)
  AND (NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.author_id=a.id)
- OR EXISTS(SELECT 1 FROM work_authors wa JOIN works w ON w.id=wa.work_id WHERE wa.author_id=a.id AND ${REVEALED} AND w.visibility IN (${actor ? "'published','members_only'" : "'published'"}))))
- SELECT ${ACCOUNT},(SELECT json_group_array(display_name) FROM visible WHERE owner=u.id) AS names FROM users u WHERE ${ACTIVE} AND
- (instr(lower(u.profile_nickname),lower(?))>0 OR instr(lower(u.public_profile_slug),lower(?))>0 OR EXISTS(SELECT 1 FROM visible WHERE owner=u.id AND instr(lower(display_name),lower(?))>0))
- ORDER BY (u.public_profile_slug=?) DESC,u.profile_nickname,u.id LIMIT ? OFFSET ?`,
-      args: [q, q, q, q, PER_PAGE + 1, offset(page)],
+ OR EXISTS(SELECT 1 FROM work_authors wa JOIN works w ON w.id=wa.work_id WHERE wa.author_id=a.id AND ${REVEALED} AND w.visibility IN (${actor ? "'published','members_only'" : "'published'"}))))`;
+
+function parseVisibleBylines(raw: unknown): string[] {
+  try {
+    const parsed = JSON.parse(String(raw ?? "[]"));
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is string => typeof entry === "string")
+      .map((entry) => formatVisibleDisplayName(entry, ""))
+      .filter((entry) => entry.length > 0);
+  } catch {
+    return [];
+  }
+}
+
+export async function listAskboxPeople(
+  db: Reader,
+  actor: string | null,
+  limit = 200,
+): Promise<BoxPerson[]> {
+  const safeLimit = Math.max(1, Math.min(limit, 300));
+  const rows = (
+    await db.execute({
+      sql: `${VISIBLE_PENS_CTE(actor)}
+ SELECT ${ACCOUNT},(SELECT json_group_array(display_name) FROM visible WHERE owner=u.id) AS names
+ FROM users u
+ WHERE ${ACTIVE}
+   AND u.public_profile_slug IS NOT NULL
+   AND trim(u.public_profile_slug) <> ''
+   AND trim(u.profile_nickname) <> ''
+ ORDER BY (u.askbox_enabled = 1) DESC, u.profile_nickname COLLATE NOCASE ASC, u.id ASC
+ LIMIT ?`,
+      args: [safeLimit],
     })
   ).rows;
-  return rows.flatMap(
-    (row) => person(row, actor, JSON.parse(String(row["names"])) as string[]) ?? [],
-  );
+  return rows.flatMap((row) => person(row, actor, parseVisibleBylines(row["names"])) ?? []);
+}
+
+export async function searchPeople(db: Reader, actor: string | null, q: string, page?: number) {
+  const rawTrimmed = q.replace(/\s+/gu, " ").trim();
+  if (!rawTrimmed) return [];
+  const normalized = rawTrimmed.normalize("NFKC");
+  const rows = (
+    await db.execute({
+      sql: `${VISIBLE_PENS_CTE(actor)}
+ SELECT ${ACCOUNT},(SELECT json_group_array(display_name) FROM visible WHERE owner=u.id) AS names FROM users u WHERE ${ACTIVE} AND
+ (
+   instr(lower(u.profile_nickname),lower(?))>0
+   OR instr(lower(u.profile_nickname),lower(?))>0
+   OR instr(lower(u.public_profile_slug),lower(?))>0
+   OR EXISTS(
+     SELECT 1 FROM visible
+      WHERE owner=u.id AND (instr(lower(display_name),lower(?))>0 OR instr(lower(display_name),lower(?))>0)
+   )
+ )
+ ORDER BY (lower(u.profile_nickname)=lower(?) OR lower(u.profile_nickname)=lower(?) OR lower(u.public_profile_slug)=lower(?)) DESC,(u.askbox_enabled = 1) DESC,u.profile_nickname COLLATE NOCASE ASC,u.id LIMIT ? OFFSET ?`,
+      args: [
+        rawTrimmed,
+        normalized,
+        normalized,
+        rawTrimmed,
+        normalized,
+        rawTrimmed,
+        normalized,
+        normalized,
+        PER_PAGE + 1,
+        offset(page),
+      ],
+    })
+  ).rows;
+  return rows.flatMap((row) => person(row, actor, parseVisibleBylines(row["names"])) ?? []);
 }
 
 export interface Address {
@@ -104,27 +166,38 @@ export async function works(
   input: Pick<BoxQuery, "q" | "work" | "searchPage">,
   eventId?: string,
 ): Promise<WorkTarget[]> {
-  const q = input.q?.trim() ?? "",
-    slug = input.work ?? workLink(q);
+  const rawQ = (input.q ?? "").replace(/\s+/gu, " ").trim();
+  const nfkcQ = rawQ.normalize("NFKC");
+  const slug = input.work ?? workLink(rawQ);
   const predicate =
     slug !== null
       ? "w.slug=?"
-      : `(instr(lower(w.title),lower(?))>0 OR (${REVEALED} AND EXISTS(
- SELECT 1 FROM work_authors s JOIN authors pen ON pen.id=s.author_id WHERE s.work_id=w.id AND instr(lower(pen.display_name),lower(?))>0)))`;
+      : `(instr(lower(w.title),lower(?))>0 OR instr(lower(w.title),lower(?))>0 OR (${REVEALED} AND EXISTS(
+ SELECT 1 FROM work_authors s JOIN authors pen ON pen.id=s.author_id WHERE s.work_id=w.id AND (instr(lower(pen.display_name),lower(?))>0 OR instr(lower(pen.display_name),lower(?))>0))))`;
+  const rankExpr =
+    slug !== null
+      ? "0"
+      : `CASE
+           WHEN lower(w.title) = lower(?) OR lower(w.title) = lower(?) THEN 0
+           WHEN instr(lower(w.title), lower(?)) = 1 OR instr(lower(w.title), lower(?)) = 1 THEN 1
+           WHEN instr(lower(w.title), lower(?)) > 0 OR instr(lower(w.title), lower(?)) > 0 THEN 2
+           ELSE 3
+         END`;
   const result = await db.execute({
     sql: `WITH selected AS (
- SELECT w.id,w.slug,w.title,w.created_at,w.visibility,${REVEALED} AS revealed,
+ SELECT w.id,w.slug,w.title,w.created_at,w.visibility,${REVEALED} AS revealed,${rankExpr} AS match_rank,
  (SELECT ev.title FROM event_submissions es JOIN events ev ON ev.id=es.event_id WHERE es.work_id=w.id AND es.advancement_status<>'withdrawn' AND ev.taken_down_at IS NULL
  ${eventId ? "AND ev.id=?" : ""} ORDER BY es.initial_submitted_at DESC,es.id LIMIT 1) AS event_title
  FROM works w WHERE w.visibility IN (${actor ? "'published','members_only'" : "'published'"}) AND ${predicate}
- ${eventId ? "AND event_title IS NOT NULL" : ""} ORDER BY w.created_at DESC,w.id LIMIT ? OFFSET ?)
+ ${eventId ? "AND event_title IS NOT NULL" : ""} ORDER BY match_rank ASC,w.created_at DESC,w.id LIMIT ? OFFSET ?)
  SELECT w.*,a.id AS pen_id,a.display_name,${ACCOUNT}
  FROM selected w LEFT JOIN work_authors wa ON wa.work_id=w.id AND w.revealed=1
  LEFT JOIN authors a ON a.id=wa.author_id LEFT JOIN users u ON u.id=a.claimed_by_user_id AND ${ACTIVE}
- ORDER BY w.created_at DESC,w.id,wa.sort_order,wa.id`,
+ ORDER BY w.match_rank ASC,w.created_at DESC,w.id,wa.sort_order,wa.id`,
     args: [
+      ...(slug !== null ? [] : [rawQ, nfkcQ, rawQ, nfkcQ, rawQ, nfkcQ]),
       ...(eventId ? [eventId] : []),
-      ...(slug !== null ? [slug] : [q, q]),
+      ...(slug !== null ? [slug] : [rawQ, nfkcQ, rawQ, nfkcQ]),
       PER_PAGE + 1,
       offset(input.searchPage),
     ],
@@ -150,7 +223,7 @@ export async function works(
       found.set(id, entry);
     }
     if (!row["pen_id"]) continue;
-    const name = String(row["display_name"]);
+    const name = formatVisibleDisplayName(String(row["display_name"]));
     entry.work.bylines.push(name);
     const owner = person(row, actor, [name]);
     if (!owner) continue;

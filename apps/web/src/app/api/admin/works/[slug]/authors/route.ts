@@ -54,9 +54,6 @@ export async function POST(
   if (slug === null || isUlidLike(slug)) {
     return respond({ error: "invalid_input" }, 400, token, sessionExpiresAt);
   }
-  if (!(await hasGrant(handle.client, actor.id, "moderation"))) {
-    return respond({ error: "forbidden" }, 403, token, sessionExpiresAt);
-  }
 
   let raw: unknown;
   try {
@@ -69,6 +66,18 @@ export async function POST(
   }
   const body = raw as Record<string, unknown>;
   const action = body["action"];
+  const requiredGrant =
+    action === "rename_unclaimed"
+      ? "moderation"
+      : action === "unbind" || action === "assign_user"
+        ? "members"
+        : null;
+  if (requiredGrant === null) {
+    return respond({ error: "invalid_input" }, 400, token, sessionExpiresAt);
+  }
+  if (!(await hasGrant(handle.client, actor.id, requiredGrant))) {
+    return respond({ error: "forbidden" }, 403, token, sessionExpiresAt);
+  }
   const creditId = typeof body["creditId"] === "string" ? body["creditId"].trim() : "";
   if (!creditId) return respond({ error: "invalid_input" }, 400, token, sessionExpiresAt);
 

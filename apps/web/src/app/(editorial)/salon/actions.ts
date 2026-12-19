@@ -22,10 +22,15 @@ async function requireSessionActor() {
   return { handle, actor };
 }
 
-function invalidateSalonCaches(channel?: SalonChannel, postId?: string): void {
-  revalidateTag(cacheTag.salon(), "max");
-  if (!channel || channel === "notes") revalidateTag(cacheTag.salon("notes"), "max");
-  if (!channel || channel === "threads") revalidateTag(cacheTag.salon("threads"), "max");
+function invalidateSalonCaches(
+  channel?: SalonChannel,
+  postId?: string,
+  includeFolios = false,
+): void {
+  revalidateTag(cacheTag.salon(), { expire: 0 });
+  if (!channel || channel === "notes") revalidateTag(cacheTag.salon("notes"), { expire: 0 });
+  if (!channel || channel === "threads") revalidateTag(cacheTag.salon("threads"), { expire: 0 });
+  if (includeFolios || !channel) revalidateTag(cacheTag.salon("folios"), { expire: 0 });
   revalidatePath("/salon/folios");
   revalidatePath("/salon");
   revalidatePath("/salon/notes");
@@ -274,6 +279,6 @@ export async function saveCollectionAction(input: {
     : await createSalonPost(handle.client, params);
   if (!result.ok)
     return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
-  invalidateSalonCaches("threads", result.postId);
+  invalidateSalonCaches("threads", result.postId, true);
   return { ok: true, postId: result.postId };
 }

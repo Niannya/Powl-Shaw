@@ -44,10 +44,10 @@ export default function AppError({
       window.location.reload();
       return;
     }
-    // If React re-throws the same boundary error immediately, force a real reload instead of appearing frozen.
+    // Allow slow mobile RSC recovery to settle before falling back to a full reload.
     reloadTimerRef.current = window.setTimeout(() => {
       window.location.reload();
-    }, 550);
+    }, 3500);
   };
 
   return (

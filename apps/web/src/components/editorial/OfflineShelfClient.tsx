@@ -137,7 +137,11 @@ export function OfflineShelfClient() {
             <PaperSchemePopover variant="eyebrow" showReadingPaper />
             <DayNightToggle variant="eyebrow" />
             <Link
-              href={activeEntry.href}
+              href={
+                activeEntry.href.startsWith("/") && !activeEntry.href.startsWith("//")
+                  ? activeEntry.href
+                  : "/home"
+              }
               className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
             >
               {mobileAppCopy.offlineOpenOnlineAction}

@@ -511,15 +511,36 @@ export function EmptyRoomClient({
               signal: controller.signal,
             });
             if (!res.ok) return null;
-            const preview = (await res.json()) as {
-              title?: string;
-              excerpt?: string;
-              authorLabel?: string;
-            };
-            if (!preview.excerpt) return null;
+            const raw = (await res.json()) as Record<string, unknown>;
+            const rec =
+              typeof raw["preview"] === "object" && raw["preview"] !== null
+                ? (raw["preview"] as Record<string, unknown>)
+                : raw;
+            const excerpt =
+              typeof rec["excerpt"] === "string"
+                ? rec["excerpt"]
+                : typeof rec["subtitleHook"] === "string"
+                  ? rec["subtitleHook"]
+                  : "";
+            if (!excerpt) return null;
+            const title = typeof rec["title"] === "string" ? rec["title"] : refBlock.workSlug;
+            const bylines = rec["bylines"] as
+              | { kind?: string; stageAliasCode?: string; authors?: { displayName?: string }[] }
+              | undefined;
+            let authorLabel = "";
+            if (bylines?.kind === "anonymous" && typeof bylines.stageAliasCode === "string") {
+              authorLabel = bylines.stageAliasCode;
+            } else if (bylines?.kind === "signed" && Array.isArray(bylines.authors)) {
+              authorLabel = bylines.authors
+                .map((a) => (typeof a?.displayName === "string" ? a.displayName : ""))
+                .filter(Boolean)
+                .join(" · ");
+            } else if (typeof rec["authorLabel"] === "string") {
+              authorLabel = rec["authorLabel"];
+            }
             return {
               id: refBlock.id,
-              text: preview.excerpt.slice(0, 96),
+              text: excerpt.slice(0, 96),
               fragment: {
                 fragmentId: `preview:${refBlock.workSlug}:${refBlock.paragraphIndex}`,
                 kind: refBlock.sourceKind ?? "work_quote",
@@ -527,9 +548,9 @@ export function EmptyRoomClient({
                 paragraphIndex: refBlock.paragraphIndex,
                 offsetStart: refBlock.offsetStart,
                 offsetEnd: refBlock.offsetEnd,
-                text: preview.excerpt.slice(0, 96),
-                sourceTitle: preview.title ?? refBlock.workSlug,
-                sourceAuthorLabel: preview.authorLabel ?? "",
+                text: excerpt.slice(0, 96),
+                sourceTitle: title,
+                sourceAuthorLabel: authorLabel,
                 sourceHref: `/works/${refBlock.workSlug}`,
               } satisfies WanderFragmentDto,
             };
