@@ -1,10 +1,11 @@
-import release from "../../config/mobile-releases/0.2.5.json";
+import release from "../../config/mobile-releases/0.2.6.json";
 
 export const REPO_SLUG = "Tzimtzum414/PowlShaw";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=10`;
 export const GITHUB_RELEASES_ATOM = `https://github.com/${REPO_SLUG}/releases.atom`;
 export const LATEST_RELEASE_PAGE_URL = `https://github.com/${REPO_SLUG}/releases/latest`;
 const CACHE_TTL_MS = 30 * 1000;
+const TAG_TARGET_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export const APP_TAG_RE = /^app-v(\d+\.\d+\.\d+)$/;
 export const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9._-]+\.(?:apk|ipa)$/;
@@ -21,12 +22,24 @@ export interface AppVersionPayload {
   readonly iosIpaUrl: string | null;
   readonly directAndroidApkUrl: string | null;
   readonly directIosIpaUrl: string | null;
+  readonly androidApkSizeBytes?: number | null;
+  readonly iosIpaSizeBytes?: number | null;
   readonly publishedAt: string | null;
   readonly source: "github" | "atom" | "fallback";
 }
 
+export interface TaggedAssetTarget {
+  readonly url: string;
+  readonly fileName: string;
+  readonly byteSize: number | null;
+  readonly fingerprint: string | null;
+}
+
 interface GitHubReleaseAsset {
+  readonly id?: number;
   readonly name?: string;
+  readonly size?: number;
+  readonly updated_at?: string;
   readonly browser_download_url?: string;
 }
 
@@ -43,6 +56,58 @@ interface GitHubReleaseItem {
 
 export function buildDirectDownloadPath(tagName: string, platform: AppDownloadPlatform): string {
   return `/api/app/download/${encodeURIComponent(tagName)}/${platform}`;
+}
+
+export function resolveCanonicalDirectOrigin(requestUrl: string): string {
+  let reqOrigin: URL;
+  try {
+    reqOrigin = new URL(requestUrl);
+  } catch {
+    return "https://powlshaw.com";
+  }
+  if (!reqOrigin.hostname.toLowerCase().endsWith(".vercel.app")) {
+    return reqOrigin.origin;
+  }
+  const configured = process.env["NEXT_PUBLIC_SITE_URL"]?.trim();
+  if (configured) {
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === "https:" && !parsed.hostname.toLowerCase().endsWith(".vercel.app")) {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall back to request origin when NEXT_PUBLIC_SITE_URL is malformed.
+    }
+  }
+  return reqOrigin.origin;
+}
+
+export function sanitizeFingerprint(raw: string): string | null {
+  const cleaned = raw.replace(/[^A-Za-z0-9_-]+/g, "").slice(0, 64);
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function buildGithubAssetFingerprint(asset: GitHubReleaseAsset | undefined): string | null {
+  if (!asset) return null;
+  const parts: string[] = [];
+  if (typeof asset.id === "number" && Number.isSafeInteger(asset.id) && asset.id > 0) {
+    parts.push(`gh${asset.id}`);
+  }
+  if (typeof asset.size === "number" && Number.isSafeInteger(asset.size) && asset.size > 0) {
+    parts.push(`s${asset.size}`);
+  }
+  if (typeof asset.updated_at === "string" && asset.updated_at.trim().length > 0) {
+    const epoch = Date.parse(asset.updated_at);
+    if (Number.isFinite(epoch) && epoch > 0) {
+      parts.push(`t${Math.floor(epoch / 1000)}`);
+    }
+  }
+  return parts.length > 0 ? sanitizeFingerprint(parts.join("-")) : null;
+}
+
+function validAssetByteSize(asset: GitHubReleaseAsset | undefined): number | null {
+  if (!asset || typeof asset.size !== "number") return null;
+  return Number.isSafeInteger(asset.size) && asset.size > 0 ? asset.size : null;
 }
 
 export function canonicalAssetFileName(
@@ -86,6 +151,8 @@ const FALLBACK_PAYLOAD: AppVersionPayload = {
   iosIpaUrl: null,
   directAndroidApkUrl: null,
   directIosIpaUrl: null,
+  androidApkSizeBytes: null,
+  iosIpaSizeBytes: null,
   publishedAt: null,
   source: "fallback",
 };
@@ -238,6 +305,8 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
       iosIpaUrl: null,
       directAndroidApkUrl: buildDirectDownloadPath(best.tagName, "android"),
       directIosIpaUrl: buildDirectDownloadPath(best.tagName, "ios"),
+      androidApkSizeBytes: null,
+      iosIpaSizeBytes: null,
       publishedAt: best.publishedAt,
       source: "atom",
     };
@@ -247,6 +316,11 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
 }
 
 let cached: { readonly at: number; readonly payload: AppVersionPayload } | null = null;
+const cachedLatestTargets = new Map<string, TaggedAssetTarget>();
+const tagTargetCache = new Map<
+  string,
+  { readonly at: number; readonly target: TaggedAssetTarget }
+>();
 
 let inFlight: Promise<AppVersionPayload> | null = null;
 
@@ -310,6 +384,27 @@ async function lookupRelease(): Promise<AppVersionPayload> {
           const ipa = assets.find((a) => typeof a.name === "string" && a.name.endsWith(".ipa"));
           const androidApkUrl = safeGithubReleaseUrl(apk?.browser_download_url);
           const iosIpaUrl = safeGithubReleaseUrl(ipa?.browser_download_url);
+          const androidVerified = safeTaggedAssetDownloadUrl(
+            match.tag_name,
+            apk?.browser_download_url,
+          );
+          if (androidVerified) {
+            cachedLatestTargets.set(`${match.tag_name}:android`, {
+              url: androidVerified,
+              fileName: androidVerified.slice(androidVerified.lastIndexOf("/") + 1),
+              byteSize: validAssetByteSize(apk),
+              fingerprint: buildGithubAssetFingerprint(apk),
+            });
+          }
+          const iosVerified = safeTaggedAssetDownloadUrl(match.tag_name, ipa?.browser_download_url);
+          if (iosVerified) {
+            cachedLatestTargets.set(`${match.tag_name}:ios`, {
+              url: iosVerified,
+              fileName: iosVerified.slice(iosVerified.lastIndexOf("/") + 1),
+              byteSize: validAssetByteSize(ipa),
+              fingerprint: buildGithubAssetFingerprint(ipa),
+            });
+          }
           return {
             latestVersion: match.tag_name.replace(/^app-v/, ""),
             tagName: match.tag_name,
@@ -322,6 +417,8 @@ async function lookupRelease(): Promise<AppVersionPayload> {
               ? buildDirectDownloadPath(match.tag_name, "android")
               : null,
             directIosIpaUrl: iosIpaUrl ? buildDirectDownloadPath(match.tag_name, "ios") : null,
+            androidApkSizeBytes: validAssetByteSize(apk),
+            iosIpaSizeBytes: validAssetByteSize(ipa),
             publishedAt: match.published_at ?? null,
             source: "github",
           };
@@ -338,22 +435,39 @@ async function lookupRelease(): Promise<AppVersionPayload> {
 export async function resolveTaggedAssetTarget(
   tagName: string,
   platform: AppDownloadPlatform,
-): Promise<{ readonly url: string; readonly fileName: string } | null> {
+): Promise<TaggedAssetTarget | null> {
   if (!APP_TAG_RE.test(tagName)) return null;
   const ext = platform === "android" ? ".apk" : ".ipa";
+  const cacheKey = `${tagName}:${platform}`;
+
+  // Reuse recent tag target metadata to avoid exhausting unauthenticated GitHub API quota.
+  const cachedEntry = tagTargetCache.get(cacheKey);
+  if (cachedEntry && Date.now() - cachedEntry.at < TAG_TARGET_CACHE_TTL_MS) {
+    return cachedEntry.target;
+  }
 
   // Reuse in-memory latest release cache when the requested tag matches.
   if (cached && cached.payload.tagName === tagName) {
+    const rich = cachedLatestTargets.get(cacheKey);
+    if (rich) return rich;
     const candidate =
       platform === "android" ? cached.payload.androidApkUrl : cached.payload.iosIpaUrl;
     const verified = safeTaggedAssetDownloadUrl(tagName, candidate ?? undefined);
     if (verified) {
       const fileName = verified.slice(verified.lastIndexOf("/") + 1);
-      return { url: verified, fileName };
+      return {
+        url: verified,
+        fileName,
+        byteSize:
+          platform === "android"
+            ? (cached.payload.androidApkSizeBytes ?? null)
+            : (cached.payload.iosIpaSizeBytes ?? null),
+        fingerprint: null,
+      };
     }
   }
 
-  // Try exact tag lookup on GitHub Releases API to support custom asset filenames.
+  // Try exact tag lookup on GitHub Releases API to support custom asset filenames & fingerprinting.
   try {
     const tagApiUrl = `https://api.github.com/repos/${REPO_SLUG}/releases/tags/${encodeURIComponent(tagName)}`;
     const res = await fetch(tagApiUrl, {
@@ -370,7 +484,14 @@ export async function resolveTaggedAssetTarget(
         const verified = safeTaggedAssetDownloadUrl(tagName, asset?.browser_download_url);
         if (verified) {
           const fileName = verified.slice(verified.lastIndexOf("/") + 1);
-          return { url: verified, fileName };
+          const resolved: TaggedAssetTarget = {
+            url: verified,
+            fileName,
+            byteSize: validAssetByteSize(asset),
+            fingerprint: buildGithubAssetFingerprint(asset),
+          };
+          tagTargetCache.set(cacheKey, { at: Date.now(), target: resolved });
+          return resolved;
         }
       }
       // If GitHub API confirmed the release exists without this platform asset, do not guess.
@@ -387,5 +508,7 @@ export async function resolveTaggedAssetTarget(
   return {
     url: `https://github.com/${REPO_SLUG}/releases/download/${tagName}/${canonical}`,
     fileName: canonical,
+    byteSize: null,
+    fingerprint: null,
   };
 }

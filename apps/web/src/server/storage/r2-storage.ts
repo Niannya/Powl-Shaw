@@ -162,6 +162,8 @@ export class R2StorageProvider implements StorageProvider {
         Body: body,
         ContentType: options.contentType,
         ContentLength: body.byteLength,
+        ...(options.contentDisposition ? { ContentDisposition: options.contentDisposition } : {}),
+        ...(options.cacheControl ? { CacheControl: options.cacheControl } : {}),
       }),
     );
     return { bucket, key: safeKey, byteSize: body.byteLength, sha256: sha256Hex(body) };
@@ -292,12 +294,27 @@ export class R2StorageProvider implements StorageProvider {
       Bucket: this.bucketName(bucket),
       Key: assertSafeKey(key),
       ...(responseCacheControl ? { ResponseCacheControl: responseCacheControl } : {}),
+      ...(options.responseContentDisposition
+        ? { ResponseContentDisposition: options.responseContentDisposition }
+        : {}),
+      ...(options.responseContentType ? { ResponseContentType: options.responseContentType } : {}),
       ...(options.range ? { Range: options.range } : {}),
     });
     return getSignedUrl(this.clientFor(bucket), command, {
       expiresIn: Math.min(expiresInSeconds, 3600),
       ...(options.range ? { signableHeaders: new Set(["range"]) } : {}),
     });
+  }
+
+  async signHeadUrl(bucket: BucketName, key: string, expiresInSeconds: number): Promise<string> {
+    return getSignedUrl(
+      this.clientFor(bucket),
+      new HeadObjectCommand({
+        Bucket: this.bucketName(bucket),
+        Key: assertSafeKey(key),
+      }),
+      { expiresIn: Math.min(expiresInSeconds, 3600) },
+    );
   }
 
   async signPutUrl(bucket: BucketName, key: string, options: PresignOptions): Promise<string> {

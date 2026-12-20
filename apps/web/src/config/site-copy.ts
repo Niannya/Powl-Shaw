@@ -2490,13 +2490,21 @@ export const MOBILE_APP_COPY = {
   updateDialogEyebrow: "APP UPDATE",
   updateDialogTitleTemplate: "发现破晓客户端新版 v{version}",
   updateDialogAndroidHint:
-    "默认通过破晓国内直连通道下载正式签名 APK（支持断点续传，无需代理），安装即可覆盖升级并保留登录态与离线书架。",
+    "默认通过破晓国内直连通道交由系统浏览器下载正式签名 APK（支持断点续传，无需代理），安装即可覆盖升级并保留登录态与离线书架。如浏览器内下载停滞，可复制直链粘贴到手机自带浏览器打开。",
   updateDialogIosHint:
     "默认通过破晓国内直连通道下载未签名 IPA（配合 AltStore / SideStore / Sideloadly / TrollStore 安装），亦可前往 GitHub 备用页或使用 Safari 主屏 PWA。",
   updateDialogDesktopHint:
-    "点击下方即可通过破晓国内直连通道下载客户端安装包（无需代理）；如遇异常可切换至 GitHub 备用页。",
+    "点击下方即可通过破晓国内直连通道下载客户端安装包（无需代理）；如遇异常可复制直链或切换至 GitHub 备用页。",
   updateDialogDownloadIos: "国内直连下载 iOS IPA",
   updateDialogDownloadAndroid: "国内直连下载 Android APK",
+  updateDialogPreparingAction: "正在准备直连下载…",
+  updateDialogCopyLinkAction: "复制直连链接",
+  updateDialogCopiedStatus: "已复制直连链接",
+  updateDialogCopyFailedStatus: "复制失败，请长按上方地址手动复制",
+  updateDialogHandoffNotice:
+    "已交由系统浏览器开始下载；若未自动开始，可点击「复制直连链接」粘贴到系统浏览器打开。",
+  updateDialogDownloadStartedNotice: "已开始直连下载安装包，可在浏览器下载列表中查看进度。",
+  updateDialogFallbackHint: "直连下载地址（可复制到系统浏览器或下载器）：",
   updateDialogOpenReleaseIos: "前往 GitHub 获取新版",
   updateDialogIgnoreAction: "忽略此版本",
   updateDialogLaterAction: "稍后再说",

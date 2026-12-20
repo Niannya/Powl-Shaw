@@ -3,11 +3,25 @@ import {
   APP_TAG_RE,
   buildDirectDownloadPath,
   fetchLatestAppRelease,
+  resolveCanonicalDirectOrigin,
   resolveTaggedAssetTarget,
+  sanitizeFingerprint,
   type AppDownloadPlatform,
+  type TaggedAssetTarget,
 } from "../../../../../../lib/server/app-release";
+import { getStorageProvider, type StorageProvider } from "../../../../../../server/storage";
+
+/** Allow slow cellular streaming relays without prematurely terminating Fluid Compute invocations. */
+export const maxDuration = 120;
 
 const MAX_BINARY_BYTES = 64 * 1024 * 1024;
+/** Buffer-and-mirror cap for R2 caching; larger assets fall back cleanly to direct streaming relay. */
+const MAX_R2_MIRROR_BYTES = 32 * 1024 * 1024;
+const R2_DOWNLOAD_URL_TTL_SECONDS = 15 * 60;
+const RELAY_CONNECT_TIMEOUT_MS = 15_000;
+const RELAY_HEAD_TIMEOUT_MS = 10_000;
+const MIRROR_TRANSFER_TIMEOUT_MS = 45_000;
+
 const SAFE_RANGE_RE = /^bytes=(?:(\d+)-(\d*)|-(\d+))$/;
 const VALID_CONTENT_RANGE_RE = /^bytes (\d+)-(\d+)\/(\d+)$/;
 const ALLOWED_BINARY_MIME_TYPES = new Set([
@@ -24,6 +38,14 @@ interface ParsedByteRange {
   readonly end: number | null;
   readonly suffixLength: number;
 }
+
+interface MirroredAsset {
+  readonly key: string;
+  readonly byteSize: number;
+}
+
+const mirroredAssets = new Map<string, MirroredAsset>();
+const inFlightMirrors = new Map<string, Promise<MirroredAsset | null>>();
 
 function parseRequestedRange(raw: string | undefined): ParsedByteRange | null {
   if (!raw) return null;
@@ -87,6 +109,40 @@ function parsePlatform(raw: string): AppDownloadPlatform | null {
   return null;
 }
 
+function contentTypeForPlatform(platform: AppDownloadPlatform): string {
+  return platform === "android"
+    ? "application/vnd.android.package-archive"
+    : "application/octet-stream";
+}
+
+function contentDispositionForFile(fileName: string): string {
+  return `attachment; filename="${fileName}"`;
+}
+
+function parsePositiveLength(raw: string | null, maxBytes: number): number | null {
+  const trimmed = raw?.trim() ?? "";
+  if (!/^\d+$/.test(trimmed)) return null;
+  const parsed = Number.parseInt(trimmed, 10);
+  if (!Number.isSafeInteger(parsed) || parsed <= 0 || parsed > maxBytes) return null;
+  return parsed;
+}
+
+function hasAllowedBinaryMime(headers: Headers): boolean {
+  const mime = (headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return ALLOWED_BINARY_MIME_TYPES.has(mime);
+}
+
+/** Both Android APK and iOS IPA packages are ZIP archives beginning with `PK\x03\x04`. */
+function isZipPackageMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.byteLength >= 4 &&
+    bytes[0] === 0x50 &&
+    bytes[1] === 0x4b &&
+    bytes[2] === 0x03 &&
+    bytes[3] === 0x04
+  );
+}
+
 function errorJson(status: number, error: string): NextResponse {
   return NextResponse.json(
     { error },
@@ -100,6 +156,146 @@ function errorJson(status: number, error: string): NextResponse {
   );
 }
 
+function tryGetR2Storage(): StorageProvider | null {
+  try {
+    const provider = getStorageProvider();
+    return provider.mode === "r2" ? provider : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch upstream headers with a bounded connect/response timeout that is cleared as soon
+ * as headers arrive, preventing Node/undici `AbortSignal.timeout()` from terminating a
+ * slow Mainland China download body stream mid-transfer.
+ */
+async function fetchWithHeaderTimeout(
+  url: string,
+  init: Omit<RequestInit, "signal">,
+  timeoutMs: number,
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveMirrorFingerprint(target: TaggedAssetTarget): Promise<string | null> {
+  if (target.fingerprint) return target.fingerprint;
+  try {
+    const probe = await fetchWithHeaderTimeout(
+      target.url,
+      {
+        method: "HEAD",
+        headers: {
+          "user-agent": "PowlShaw-App-Download-Relay",
+          accept: "application/octet-stream, application/vnd.android.package-archive, */*",
+        },
+        redirect: "follow",
+        cache: "no-store",
+      },
+      6_000,
+    );
+    if (probe.status !== 200 || !hasAllowedBinaryMime(probe.headers)) return null;
+    const byteSize = parsePositiveLength(probe.headers.get("content-length"), MAX_R2_MIRROR_BYTES);
+    const etag = sanitizeFingerprint(probe.headers.get("etag") ?? "");
+    if (!byteSize || !etag) return null;
+    return `etag-${etag}-s${byteSize}`;
+  } catch {
+    return null;
+  }
+}
+
+async function ensureR2Mirror(input: {
+  readonly storage: StorageProvider;
+  readonly tag: string;
+  readonly platform: AppDownloadPlatform;
+  readonly target: TaggedAssetTarget;
+  readonly allowPopulate: boolean;
+}): Promise<MirroredAsset | null> {
+  const { storage, tag, platform, target, allowPopulate } = input;
+  if (target.byteSize !== null && target.byteSize > MAX_R2_MIRROR_BYTES) {
+    return null;
+  }
+  const fingerprint = await resolveMirrorFingerprint(target);
+  if (!fingerprint) return null;
+
+  const mirrorKey = `app-releases/${tag}/${platform}/${fingerprint}/${target.fileName}`;
+  const warm = mirroredAssets.get(mirrorKey);
+  if (warm) return warm;
+
+  try {
+    const existing = await storage.headObject("media", mirrorKey);
+    if (existing && existing.byteSize > 0) {
+      const hit: MirroredAsset = { key: mirrorKey, byteSize: existing.byteSize };
+      mirroredAssets.set(mirrorKey, hit);
+      return hit;
+    }
+  } catch {
+    return null;
+  }
+
+  if (!allowPopulate) return null;
+
+  const pending = inFlightMirrors.get(mirrorKey);
+  if (pending) return pending;
+
+  const populate = (async (): Promise<MirroredAsset | null> => {
+    try {
+      const upstream = await fetch(target.url, {
+        method: "GET",
+        headers: {
+          "user-agent": "PowlShaw-App-Download-Relay",
+          accept: "application/octet-stream, application/vnd.android.package-archive, */*",
+        },
+        redirect: "follow",
+        signal: AbortSignal.timeout(MIRROR_TRANSFER_TIMEOUT_MS),
+        cache: "no-store",
+      });
+      if (upstream.status !== 200 || !hasAllowedBinaryMime(upstream.headers)) {
+        await upstream.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      const declaredLength = parsePositiveLength(
+        upstream.headers.get("content-length"),
+        MAX_R2_MIRROR_BYTES,
+      );
+      if (declaredLength === null) {
+        await upstream.body?.cancel().catch(() => undefined);
+        return null;
+      }
+      const bytes = new Uint8Array(await upstream.arrayBuffer());
+      if (bytes.byteLength !== declaredLength || !isZipPackageMagic(bytes)) {
+        return null;
+      }
+      await storage.putObject("media", mirrorKey, bytes, {
+        contentType: contentTypeForPlatform(platform),
+        contentLength: bytes.byteLength,
+        contentDisposition: contentDispositionForFile(target.fileName),
+        cacheControl: "public, max-age=86400, immutable",
+      });
+      const stored: MirroredAsset = { key: mirrorKey, byteSize: bytes.byteLength };
+      mirroredAssets.set(mirrorKey, stored);
+      return stored;
+    } catch {
+      return null;
+    }
+  })();
+
+  inFlightMirrors.set(mirrorKey, populate);
+  try {
+    return await populate;
+  } finally {
+    if (inFlightMirrors.get(mirrorKey) === populate) {
+      inFlightMirrors.delete(mirrorKey);
+    }
+  }
+}
+
 async function handleDownload(
   request: Request,
   context: { params: Promise<{ tag: string; platform: string }> },
@@ -110,18 +306,27 @@ async function handleDownload(
   const platform = parsePlatform(rawPlatform);
   if (!platform) return errorJson(400, "invalid_platform");
 
+  const reqUrl = new URL(request.url);
+  const relayMode = reqUrl.searchParams.get("relay") === "1";
+  const resolveJson = !isHead && reqUrl.searchParams.get("resolve") === "1";
+  const canonicalOrigin = resolveCanonicalDirectOrigin(request.url);
+
   const tag = rawTag.trim();
   if (tag === "latest") {
     const latest = await fetchLatestAppRelease(false);
     if (!APP_TAG_RE.test(latest.tagName)) {
       return errorJson(503, "release_unavailable");
     }
-    const targetPath = buildDirectDownloadPath(latest.tagName, platform);
+    const targetUrl = new URL(buildDirectDownloadPath(latest.tagName, platform), canonicalOrigin);
+    if (relayMode) targetUrl.searchParams.set("relay", "1");
+    if (resolveJson) targetUrl.searchParams.set("resolve", "1");
     return new NextResponse(null, {
       status: 307,
       headers: {
-        location: new URL(targetPath, request.url).toString(),
-        "cache-control": "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
+        location: targetUrl.toString(),
+        "cache-control": resolveJson
+          ? "private, no-store, max-age=0"
+          : "public, max-age=60, s-maxage=60, stale-while-revalidate=300",
         "x-content-type-options": "nosniff",
       },
     });
@@ -131,20 +336,154 @@ async function handleDownload(
     return errorJson(400, "invalid_tag");
   }
 
+  const incomingRange = request.headers.get("range")?.trim();
+  const parsedRange = parseRequestedRange(incomingRange);
+  if (incomingRange && !parsedRange) {
+    return errorJson(416, "invalid_range");
+  }
+
   const target = await resolveTaggedAssetTarget(tag, platform);
   if (!target) {
     return errorJson(404, "asset_not_found");
+  }
+
+  const canonicalDirectUrl = new URL(
+    buildDirectDownloadPath(tag, platform),
+    canonicalOrigin,
+  ).toString();
+  const canonicalRelayUrl = `${canonicalDirectUrl}?relay=1`;
+  const contentType = contentTypeForPlatform(platform);
+  const contentDisposition = contentDispositionForFile(target.fileName);
+
+  // Primary delivery: serve from Cloudflare R2 presigned URL so clients receive an authoritative
+  // `Content-Length` (bypassing Next.js 16.4.5+ FORBIDDEN_HEADERS stripping), native Range/206
+  // resume, zero Function body timeout, and native Android `Intent.ACTION_VIEW` handoff.
+  const r2Storage = !relayMode ? tryGetR2Storage() : null;
+  if (r2Storage) {
+    const mirrored = await ensureR2Mirror({
+      storage: r2Storage,
+      tag,
+      platform,
+      target,
+      allowPopulate: !isHead,
+    });
+    if (mirrored) {
+      try {
+        if (isHead) {
+          if (r2Storage.signHeadUrl) {
+            const signedHead = await r2Storage.signHeadUrl(
+              "media",
+              mirrored.key,
+              R2_DOWNLOAD_URL_TTL_SECONDS,
+            );
+            return new NextResponse(null, {
+              status: 307,
+              headers: {
+                location: signedHead,
+                "cache-control": "private, no-store, max-age=0",
+                "x-content-type-options": "nosniff",
+                "x-powlshaw-download-relay": "r2-presigned",
+                "x-powlshaw-asset-bytes": String(mirrored.byteSize),
+              },
+            });
+          }
+        } else {
+          // Do not sign `Range` so mobile browsers & download managers can freely issue 206 resume requests.
+          const signedGet = await r2Storage.signGetUrl(
+            "media",
+            mirrored.key,
+            R2_DOWNLOAD_URL_TTL_SECONDS,
+            {
+              responseContentDisposition: contentDisposition,
+              responseContentType: contentType,
+            },
+          );
+          if (resolveJson) {
+            return NextResponse.json(
+              {
+                url: signedGet,
+                directUrl: canonicalDirectUrl,
+                relayUrl: canonicalRelayUrl,
+                fileName: target.fileName,
+                byteSize: mirrored.byteSize,
+                delivery: "r2",
+              },
+              {
+                status: 200,
+                headers: {
+                  "cache-control": "private, no-store, max-age=0",
+                  "x-content-type-options": "nosniff",
+                },
+              },
+            );
+          }
+          return new NextResponse(null, {
+            status: 307,
+            headers: {
+              location: signedGet,
+              "cache-control": "private, no-store, max-age=0",
+              "x-content-type-options": "nosniff",
+              "x-powlshaw-download-relay": "r2-presigned",
+              "x-powlshaw-asset-bytes": String(mirrored.byteSize),
+            },
+          });
+        }
+      } catch {
+        // Fall through to streaming relay below if R2 presigning fails.
+      }
+    }
+  }
+
+  if (resolveJson) {
+    let byteSize = target.byteSize;
+    if (byteSize === null) {
+      try {
+        const probe = await fetchWithHeaderTimeout(
+          target.url,
+          {
+            method: "HEAD",
+            headers: {
+              "user-agent": "PowlShaw-App-Download-Relay",
+              accept: "application/octet-stream, application/vnd.android.package-archive, */*",
+            },
+            redirect: "follow",
+            cache: "no-store",
+          },
+          RELAY_HEAD_TIMEOUT_MS,
+        );
+        if (probe.status === 404) {
+          return errorJson(404, "asset_not_found");
+        }
+        if (probe.status === 200 && hasAllowedBinaryMime(probe.headers)) {
+          byteSize = parsePositiveLength(probe.headers.get("content-length"), MAX_BINARY_BYTES);
+        }
+      } catch {
+        // Keep byteSize null and still return canonical relay URL.
+      }
+    }
+    return NextResponse.json(
+      {
+        url: relayMode ? canonicalRelayUrl : canonicalDirectUrl,
+        directUrl: canonicalDirectUrl,
+        relayUrl: canonicalRelayUrl,
+        fileName: target.fileName,
+        byteSize,
+        delivery: "relay",
+      },
+      {
+        status: 200,
+        headers: {
+          "cache-control": "private, no-store, max-age=0",
+          "x-content-type-options": "nosniff",
+        },
+      },
+    );
   }
 
   const upstreamHeaders: Record<string, string> = {
     "user-agent": "PowlShaw-App-Download-Relay",
     accept: "application/octet-stream, application/vnd.android.package-archive, */*",
   };
-  const incomingRange = request.headers.get("range")?.trim();
-  const parsedRange = parseRequestedRange(incomingRange);
-  if (incomingRange && !parsedRange) {
-    return errorJson(416, "invalid_range");
-  }
   const hasRange = parsedRange !== null;
   if (hasRange && incomingRange) {
     upstreamHeaders["range"] = incomingRange;
@@ -152,56 +491,57 @@ async function handleDownload(
 
   let upstream: Response;
   try {
-    upstream = await fetch(target.url, {
-      method: isHead ? "HEAD" : "GET",
-      headers: upstreamHeaders,
-      redirect: "follow",
-      signal: AbortSignal.timeout(isHead ? 10_000 : 25_000),
-      cache: "no-store",
-    });
+    upstream = await fetchWithHeaderTimeout(
+      target.url,
+      {
+        method: isHead ? "HEAD" : "GET",
+        headers: upstreamHeaders,
+        redirect: "follow",
+        cache: "no-store",
+      },
+      isHead ? RELAY_HEAD_TIMEOUT_MS : RELAY_CONNECT_TIMEOUT_MS,
+    );
   } catch {
     return errorJson(502, "upstream_unreachable");
   }
 
   if (upstream.status === 404) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(404, "asset_not_found");
   }
   if (upstream.status === 416 && hasRange) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(416, "range_not_satisfiable");
   }
   const isPartial = upstream.status === 206;
   if (upstream.status !== 200 && !(hasRange && isPartial)) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(502, "upstream_error");
   }
 
-  const upstreamMime =
-    (upstream.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
-  if (!ALLOWED_BINARY_MIME_TYPES.has(upstreamMime)) {
+  if (!hasAllowedBinaryMime(upstream.headers)) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(502, "unexpected_upstream_content");
   }
 
-  const rawLength = upstream.headers.get("content-length")?.trim() ?? "";
-  const parsedLength = /^\d+$/.test(rawLength) ? Number.parseInt(rawLength, 10) : null;
-  if (
-    parsedLength === null ||
-    !Number.isSafeInteger(parsedLength) ||
-    parsedLength <= 0 ||
-    parsedLength > MAX_BINARY_BYTES
-  ) {
+  const parsedLength = parsePositiveLength(
+    upstream.headers.get("content-length"),
+    MAX_BINARY_BYTES,
+  );
+  if (parsedLength === null) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(502, "invalid_asset_size");
   }
 
   const contentRange = upstream.headers.get("content-range")?.trim() ?? null;
   if (isPartial && !isValidContentRange(contentRange, parsedLength, parsedRange)) {
+    await upstream.body?.cancel().catch(() => undefined);
     return errorJson(502, "invalid_content_range");
   }
 
   const headers = new Headers({
-    "content-type":
-      platform === "android"
-        ? "application/vnd.android.package-archive"
-        : "application/octet-stream",
-    "content-disposition": `attachment; filename="${target.fileName}"`,
+    "content-type": contentType,
+    "content-disposition": contentDisposition,
     "x-content-type-options": "nosniff",
     "accept-ranges": "bytes",
     vary: "Range",
@@ -209,13 +549,12 @@ async function handleDownload(
       ? "public, max-age=300"
       : "public, max-age=86400, s-maxage=604800, immutable",
     "x-powlshaw-download-relay": "direct",
+    "x-powlshaw-asset-bytes": String(parsedLength),
   });
   if (!isPartial) {
     headers.set("cdn-cache-control", "public, max-age=604800");
   }
-  if (parsedLength !== null && parsedLength > 0) {
-    headers.set("content-length", String(parsedLength));
-  }
+  headers.set("content-length", String(parsedLength));
   if (isPartial && contentRange) {
     headers.set("content-range", contentRange);
   }

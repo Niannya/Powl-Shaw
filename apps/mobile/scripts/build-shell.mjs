@@ -767,9 +767,14 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         }
         syncDirectDownloadHref();
 
-        function wireExternalLink(el) {
+        function wireExternalLink(el, preferSystemBrowserOnAndroid) {
           if (!el) return;
           el.addEventListener("click", function (ev) {
+            // On Android, APK downloads inside Chrome Custom Tabs (@capacitor/browser) can stall
+            // on DownloadInterstitial; let normal external navigation trigger Intent.ACTION_VIEW.
+            if (preferSystemBrowserOnAndroid && !isIosShell) {
+              return;
+            }
             var browserPlugin = window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Browser;
             if (browserPlugin && typeof browserPlugin.open === "function") {
               ev.preventDefault();
@@ -779,8 +784,8 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
             }
           });
         }
-        wireExternalLink(directDownloadLink);
-        wireExternalLink(document.getElementById("github-releases-link"));
+        wireExternalLink(directDownloadLink, true);
+        wireExternalLink(document.getElementById("github-releases-link"), false);
 
         if (serverInput) serverInput.value = getActiveServerUrl();
 

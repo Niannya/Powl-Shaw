@@ -4,6 +4,16 @@
 
 ---
 
+## v0.2.6（2026-12-20）
+
+本次发布专项根治中国大陆直连下载安装包卡死在 100%（`正在下载…… 已下载 3.56 MB，共 3.56 MB`）的问题，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.6.json)：
+
+- **Cloudflare R2 指纹镜像直连（保留真实 `Content-Length` 与原生断点续传）**：改造 `GET/HEAD /api/app/download/[tag]/[platform]`，对经校验（状态码、MIME、精确字节数与 `PK\x03\x04` ZIP 魔数）的安装包按 GitHub 资产指纹镜像至 R2 `media` 桶并返回 `private, no-store` 的 `307` 预签名直连地址（`GET` 不锁定 `Range` 签名头、`HEAD` 走独立 `HeadObject` 预签名），彻底绕过 Next.js 16.4.5+ `FORBIDDEN_HEADERS` 剥离 `Content-Length` 的缺陷；同步修复流式中转回退的 25 秒全生命周期超时（改用仅限响应头的 `AbortController` + `maxDuration = 120`），并支持 `?resolve=1` 同源解析与 `?relay=1` 显式回源中转。
+- **Android 系统浏览器交接与旧域名收敛**：`AppUpdateDialog` 与 `apps/web/src/lib/ui/app-download.ts` 自动将 `*.vercel.app` 入口的下载地址收敛至 `https://powlshaw.com`；Android 原生端改为先同源解析 R2 预签名地址再触发外部导航交由系统完整浏览器（`Intent.ACTION_VIEW`），彻底绕开 Chrome Custom Tab `DownloadInterstitial` 卡死问题（存量已安装 APK 无需重装即可生效）；网页端改用无空白页 `<a download>` 触发，并新增规范直链展示与「复制直连链接」控件（附无障碍实时播报与剪贴板降级回退）。
+- **Android 原生壳体与离线中心兜底**：`MainActivity.java` 在 `shouldOverrideUrlLoading` 拦截 `/api/app/download/` 并注册 `WebView.setDownloadListener` 将 HTTPS 附件交由系统浏览器；`apps/mobile/scripts/build-shell.mjs` 不再把 Android 离线中心直连下载劫持进 `@capacitor/browser`。
+
+---
+
 ## [2026-12-20] 数据库深度治理、热路径索引迁移（`0012`）、灾备加固与 CSP 修复
 
 本次更新聚焦现网 `https://powlshaw.com` 实态与 Turso 数据库深度排查修复（不涉及原生客户端壳体变更，客户端构建版本维持 `v0.2.5`）：

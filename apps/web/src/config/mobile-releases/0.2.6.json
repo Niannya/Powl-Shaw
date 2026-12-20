@@ -1,0 +1,8 @@
+{
+  "version": "0.2.6",
+  "highlights": [
+    "修复国内直连下载卡死在 100%：`/api/app/download` 新增 Cloudflare R2 指纹镜像直连通道，完整保留 `Content-Length`、原生 `Accept-Ranges`/`206` 断点续传并彻底绕过 Next.js 响应头剥离与流式中转 25 秒超时。",
+    "修复 Android 客户端内置下载卡顿：更新弹窗与离线中心不再将 APK 直链送入 Chrome Custom Tab 下载中转页，改为直接交由手机系统完整浏览器下载；原生端同步拦截 `/api/app/download/` 并注册 `DownloadListener` 兜底。",
+    "统一主域与直链容灾：自动将旧版 `powlshaw.vercel.app` 入口的下载地址收敛至 `https://powlshaw.com`，更新弹窗新增规范直连地址展示与一键复制直链功能，并支持 `?relay=1` 备用中转回退。"
+  ]
+}

@@ -9,6 +9,10 @@ export interface PutOptions {
   contentType: string;
   /** Exact byte length declared by the client; storage rejects mismatches. */
   contentLength?: number;
+  /** Optional Content-Disposition metadata persisted on the object (e.g. attachment). */
+  contentDisposition?: string;
+  /** Optional Cache-Control metadata persisted on the object. */
+  cacheControl?: string;
 }
 
 export interface StoredObject {
@@ -36,6 +40,10 @@ export interface PresignGetOptions {
    * PRIVATE_MEDIA_CACHE_CONTROL regardless of this value.
    */
   responseCacheControl?: string;
+  /** Optional Content-Disposition override signed into the GET response. */
+  responseContentDisposition?: string;
+  /** Optional Content-Type override signed into the GET response. */
+  responseContentType?: string;
   /** Optional fixed byte range for the signed GET; the cache policy always survives. */
   range?: string;
 }
@@ -73,6 +81,8 @@ export interface StorageProvider {
     expiresInSeconds: number,
     options?: PresignGetOptions,
   ): Promise<string>;
+  /** Optional presigned HEAD URL for direct metadata/size probing (R2/S3). */
+  signHeadUrl?(bucket: BucketName, key: string, expiresInSeconds: number): Promise<string>;
   signPutUrl(bucket: BucketName, key: string, options: PresignOptions): Promise<string>;
 }
 

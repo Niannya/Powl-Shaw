@@ -6,6 +6,11 @@
 
 ---
 
+## 2026-12-20 国内直连下载根治与客户端发布基线（`v0.2.6`）
+
+- **R2 指纹镜像直连 + 真实 `Content-Length` 与中转超时修复**：`apps/web/src/app/api/app/download/[tag]/[platform]/route.ts` 接入 Cloudflare R2 `media` 桶指纹镜像（`app-releases/<tag>/<platform>/<fingerprint>/<fileName>`，经 MIME、字节数与 `PK\x03\x04` ZIP 魔数校验），`GET` 返回不锁 `Range` 头的 `307` 预签名 GET 地址、`HEAD` 返回独立 `HeadObject` 预签名地址（307 响应严守 `private, no-store` 防缓存过期签名），绕过 Next.js 16.4.5+ `FORBIDDEN_HEADERS` 剥离 `Content-Length`；中转回退改为仅限响应头超时的 `AbortController`（`maxDuration = 120`），并支持 `?resolve=1` 与 `?relay=1`；`*.vercel.app` 自动收敛至 `NEXT_PUBLIC_SITE_URL`（`https://powlshaw.com`）。
+- **Android 系统浏览器交接、复制直链与双端壳升级至 `v0.2.6`**：`AppUpdateDialog`（辅以 `apps/web/src/lib/ui/app-download.ts`）在 Android 原生端先同源解析 R2 地址再以跨域导航触发 `Intent.ACTION_VIEW` 直达系统完整浏览器，彻底绕开 `@capacitor/browser` Chrome Custom Tab `DownloadInterstitial` 100% 卡死（存量 APK 即刻生效），网页端改用无空白页 `<a download>` 并提供「复制直连链接」控件；`MainActivity.java` 同步拦截 `/api/app/download/` 与 `setDownloadListener`，`build-shell.mjs` 放行 Android 直连下载；网页与双端共用 `apps/web/src/config/mobile-releases/0.2.6.json`。
+
 ## 2026-12-20 数据库深度治理与索引优化基线（迁移 `0012`）
 
 - **53 表迁移至 `0012_performance_indexes.sql`**：删除重复的 `idx_reading_bookmarks_chapter_user`，补齐 `event_submissions(work_id)`、`work_authors(author_id)`、`reviews`、`work_marks`、`reading_essays`、`reading_enrollments(user_id)`、`works(needs_search_reindex = 1)`、`notifications`、`event_judges`、`salon_posts`、`comments` 与 `work_relations` 等 20 个热路径索引；同步 Drizzle Schema、`meta/_journal.json` 与 `media_assets.status` / `action_rate_limits.action_type` 枚举。

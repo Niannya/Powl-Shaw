@@ -297,7 +297,7 @@ function NativeAppBridgeInner() {
       if (!(target instanceof Element)) return;
       const anchor = target.closest("a[href]");
       if (!(anchor instanceof HTMLAnchorElement)) return;
-      if (anchor.hasAttribute("download")) return;
+      if (anchor.hasAttribute("download") || anchor.dataset.psSystemBrowser === "1") return;
 
       const rawHref = anchor.getAttribute("href");
       if (!rawHref || rawHref.startsWith("#") || rawHref.startsWith("mailto:")) return;

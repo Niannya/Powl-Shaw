@@ -1,5 +1,7 @@
 package com.powlshaw.app;
 
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Bundle;
@@ -39,6 +41,33 @@ public class MainActivity extends BridgeActivity {
         return builder.build();
     }
 
+    private boolean openInSystemBrowser(Uri target) {
+        if (target == null) {
+            return false;
+        }
+        String scheme = target.getScheme();
+        if (!"https".equalsIgnoreCase(scheme) && !"http".equalsIgnoreCase(scheme)) {
+            return false;
+        }
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, target);
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            return true;
+        } catch (ActivityNotFoundException ignored) {
+            return false;
+        }
+    }
+
+    private static boolean isDirectAppDownloadUri(Uri uri) {
+        if (uri == null) {
+            return false;
+        }
+        String path = uri.getPath();
+        return path != null && path.startsWith("/api/app/download/");
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -51,6 +80,18 @@ public class MainActivity extends BridgeActivity {
         WebSettings settings = this.bridge.getWebView().getSettings();
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setDomStorageEnabled(true);
+
+        // Route binary attachment downloads (e.g. APK updates) to the user's full system
+        // browser rather than trapping them in WebView or Chrome Custom Tab DownloadInterstitial.
+        this.bridge.getWebView().setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (url == null || url.isEmpty()) {
+                return;
+            }
+            Uri parsed = Uri.parse(url);
+            if ("https".equalsIgnoreCase(parsed.getScheme())) {
+                openInSystemBrowser(parsed);
+            }
+        });
 
         String defaultServerUrl = this.bridge.getServerUrl();
         Uri defaultServerUri = defaultServerUrl != null ? Uri.parse(defaultServerUrl) : null;
@@ -100,6 +141,12 @@ public class MainActivity extends BridgeActivity {
                         (currentUrl.startsWith("https://localhost/offline.html") ||
                             currentUrl.startsWith("https://localhost/index.html") ||
                             "https://localhost/".equals(currentUrl));
+
+                    // Always hand app installer downloads directly to the full system browser so
+                    // Chrome Custom Tab DownloadInterstitial cannot stall APK finalization.
+                    if (isHttp && isDirectAppDownloadUri(target)) {
+                        return openInSystemBrowser(target);
+                    }
 
                     // Keep bundled local offline center always in-app.
                     if ("localhost".equalsIgnoreCase(host)) {
