@@ -15,11 +15,13 @@ import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { Icon, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
+import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/ExcerptShareDialog";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonPinButton } from "@/components/salon/SalonPinButton";
 import { SalonThreadBibliography, SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy } from "@/config/site-copy";
+import { extractProseSelection } from "@/lib/ui/bubble-anchors";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
 export interface SalonThreadDetailClientProps {
@@ -223,10 +225,12 @@ export function SalonThreadDetailClient({
 
   const router = useRouter();
   const salonCopy = catalog.pages.salon;
+  const p5Reading = useExtraCopy("p5").reading;
   const p6 = useExtraCopy("p6").salon;
   const c = useExtraCopy("collections");
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
   const floatBarRef = useRef<HTMLDivElement | null>(null);
+  const pointerDownInFloatBarRef = useRef(false);
   const replyTextareaId = useId();
   const threadScopeRef = useRef<HTMLElement | null>(null);
 
@@ -247,67 +251,112 @@ export function SalonThreadDetailClient({
   } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
   const [floatingQuote, setFloatingQuote] = useState<{
     readonly replyRef: string | null;
     readonly floorNumber: number | null;
     readonly displayName: string;
-    readonly excerpt: string;
+    readonly quoteText: string;
+    readonly previewText: string;
+    readonly paragraphCount: number;
+    readonly charCount: number;
   } | null>(null);
 
-  // Discourse-style floating quote bar when logged-in user selects text inside main post or any `#floor-NN` (`08 §3.3`)
+  // Unified multi-paragraph floating selection bar (`08 §3.3`):
+  // - Available to ALL viewers for excerpt card sharing, plus quote-reply when signed in.
+  // - Tracks `selectionchange` + `pointerup` / `touchend` / `keyup` so cross-paragraph selections update live.
   useEffect(() => {
-    if (!isLoggedIn || item.post.isDeleted) return;
+    if (item.post.isDeleted || editing || shareSeed !== null) return;
     let timer: number | null = null;
+    const readSelectionNow = () => {
+      const scope = threadScopeRef.current;
+      const sel = window.getSelection();
+      if (!scope || !sel || sel.isCollapsed || sel.rangeCount === 0) {
+        if (
+          !pointerDownInFloatBarRef.current &&
+          !window.matchMedia?.("(pointer: coarse)").matches
+        ) {
+          setFloatingQuote(null);
+        }
+        return;
+      }
+      const range = sel.getRangeAt(0);
+      const startEl =
+        range.startContainer instanceof HTMLElement
+          ? range.startContainer
+          : (range.startContainer.parentElement ?? null);
+      const quoteRegion = startEl?.closest<HTMLElement>("[data-salon-quote-source]") ?? null;
+      const container = quoteRegion && scope.contains(quoteRegion) ? quoteRegion : scope;
+      const extracted = extractProseSelection(container);
+      if (!extracted) {
+        if (
+          !pointerDownInFloatBarRef.current &&
+          !window.matchMedia?.("(pointer: coarse)").matches
+        ) {
+          setFloatingQuote(null);
+        }
+        return;
+      }
+      const rawFloor = quoteRegion?.getAttribute("data-floor-number");
+      const floorNumber = rawFloor ? Number.parseInt(rawFloor, 10) : null;
+      const replyRef = quoteRegion?.getAttribute("data-reply-ref");
+      const displayName = quoteRegion?.getAttribute("data-floor-name") || item.post.displayName;
+      setFloatingQuote({
+        replyRef: replyRef && replyRef.length > 0 ? replyRef : null,
+        floorNumber: floorNumber !== null && Number.isFinite(floorNumber) ? floorNumber : null,
+        displayName,
+        quoteText: extracted.quoteText,
+        previewText: extracted.previewText,
+        paragraphCount: extracted.paragraphCount,
+        charCount: extracted.charCount,
+      });
+    };
+
     const onSelectionChange = () => {
       if (timer !== null) window.clearTimeout(timer);
       timer = window.setTimeout(() => {
-        const scope = threadScopeRef.current;
-        const sel = window.getSelection();
-        if (!scope || !sel || sel.isCollapsed || sel.rangeCount === 0) {
-          setFloatingQuote(null);
-          return;
-        }
-        const text = sel.toString().replace(/\s+/g, " ").trim();
-        if (text.length < 2) {
-          setFloatingQuote(null);
-          return;
-        }
-        const anchorNode = sel.anchorNode;
-        const el =
-          anchorNode instanceof HTMLElement ? anchorNode : (anchorNode?.parentElement ?? null);
-        if (!el || !scope.contains(el)) {
-          setFloatingQuote(null);
-          return;
-        }
-        const quoteRegion = el.closest<HTMLElement>("[data-salon-quote-source]");
-        if (!quoteRegion) {
-          setFloatingQuote(null);
-          return;
-        }
-        const rawFloor = quoteRegion.getAttribute("data-floor-number");
-        const floorNumber = rawFloor ? Number.parseInt(rawFloor, 10) : null;
-        const replyRef = quoteRegion.getAttribute("data-reply-ref");
-        const displayName = quoteRegion.getAttribute("data-floor-name") || item.post.displayName;
-        setFloatingQuote({
-          replyRef: replyRef && replyRef.length > 0 ? replyRef : null,
-          floorNumber: floorNumber !== null && Number.isFinite(floorNumber) ? floorNumber : null,
-          displayName,
-          excerpt: text.slice(0, 180),
-        });
-      }, 180);
+        timer = null;
+        readSelectionNow();
+      }, 90);
+    };
+
+    const onGestureEnd = (event: Event) => {
+      const target = event.target as Node | null;
+      if (target && floatBarRef.current?.contains(target)) {
+        pointerDownInFloatBarRef.current = false;
+        return;
+      }
+      pointerDownInFloatBarRef.current = false;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      window.requestAnimationFrame(readSelectionNow);
+    };
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        setFloatingQuote(null);
+      }
     };
 
     document.addEventListener("selectionchange", onSelectionChange);
+    document.addEventListener("pointerup", onGestureEnd, true);
+    document.addEventListener("touchend", onGestureEnd, true);
+    document.addEventListener("keydown", onKeyDown);
     return () => {
       document.removeEventListener("selectionchange", onSelectionChange);
+      document.removeEventListener("pointerup", onGestureEnd, true);
+      document.removeEventListener("touchend", onGestureEnd, true);
+      document.removeEventListener("keydown", onKeyDown);
       if (timer !== null) window.clearTimeout(timer);
     };
-  }, [isLoggedIn, item.post.displayName, item.post.isDeleted]);
+  }, [editing, item.post.displayName, item.post.isDeleted, shareSeed]);
 
   useEffect(() => {
     const el = floatBarRef.current;
     if (!el) return;
-    const shouldShow = Boolean(floatingQuote);
+    const shouldShow = Boolean(floatingQuote) && !editing && shareSeed === null;
     const canPopover = typeof el.showPopover === "function" && typeof el.hidePopover === "function";
     if (!canPopover) {
       el.style.display = shouldShow ? "flex" : "";
@@ -324,7 +373,7 @@ export function SalonThreadDetailClient({
     } catch {
       el.style.display = shouldShow ? "flex" : "";
     }
-  }, [floatingQuote]);
+  }, [editing, floatingQuote, shareSeed]);
 
   const focusReplyInput = () => {
     const reduced =
@@ -733,45 +782,94 @@ export function SalonThreadDetailClient({
           </div>
         </article>
 
-        {/* Floating selection quote trigger bar (`08 §3.3`) */}
+        {/* Floating selection bar: quote-reply (logged-in) + excerpt card sharing (all viewers) */}
         <div
           ref={floatBarRef}
           popover="manual"
           role="region"
-          aria-label={salonCopy.quoteSelectionAction}
-          data-open={floatingQuote ? "true" : "false"}
-          onMouseDown={(e) => e.preventDefault()}
+          aria-label={p5Reading.selectionBarShareCard}
+          data-selection-float-bar="true"
+          data-open={floatingQuote && !editing && shareSeed === null ? "true" : "false"}
+          onPointerDown={(e) => {
+            pointerDownInFloatBarRef.current = true;
+            e.preventDefault();
+          }}
+          onMouseDown={(e) => {
+            pointerDownInFloatBarRef.current = true;
+            e.preventDefault();
+          }}
           className="ps-selection-float-bar flex-wrap items-center gap-2 px-3 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium"
         >
           {floatingQuote ? (
             <>
-              <span className="hidden max-w-[14rem] truncate font-[family-name:var(--font-marginalia)] text-[12.5px] text-[var(--ink-muted)] sm:inline">
-                「{floatingQuote.excerpt}」
+              <span className="inline-flex max-w-[14rem] items-center gap-1.5 truncate text-[var(--ink-muted)] sm:max-w-[18rem]">
+                <span className="shrink-0 text-[var(--ink-secondary)] tabular-nums">
+                  {floatingQuote.paragraphCount > 1
+                    ? formatSiteCopy(p5Reading.selectionSummaryMultiTemplate, {
+                        paragraphs: floatingQuote.paragraphCount,
+                        chars: floatingQuote.charCount,
+                      })
+                    : formatSiteCopy(p5Reading.selectionSummarySingleTemplate, {
+                        chars: floatingQuote.charCount,
+                      })}
+                </span>
+                <span className="hidden truncate font-[family-name:var(--font-marginalia)] text-[12.5px] sm:inline">
+                  「{floatingQuote.previewText.slice(0, 22)}
+                  {floatingQuote.previewText.length > 22 ? "…" : ""}」
+                </span>
               </span>
+              {isLoggedIn && !item.post.isDeleted ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    insertQuoteReply(
+                      floatingQuote.floorNumber,
+                      floatingQuote.displayName,
+                      floatingQuote.quoteText.slice(0, 180),
+                      floatingQuote.replyRef ?? undefined,
+                    )
+                  }
+                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-salon-cite)] bg-[var(--bg-sheet)] px-3 text-[var(--zone-accent-ink)] hover:bg-[var(--bg-panel-hover)]"
+                >
+                  <Icon name="quote" size={13} />
+                  <span>
+                    {salonCopy.quoteSelectionAction}
+                    {floatingQuote.floorNumber !== null
+                      ? ` #${padFloor(floatingQuote.floorNumber)}`
+                      : ""}
+                  </span>
+                </button>
+              ) : null}
               <button
                 type="button"
-                onClick={() =>
-                  insertQuoteReply(
-                    floatingQuote.floorNumber,
-                    floatingQuote.displayName,
-                    floatingQuote.excerpt,
-                    floatingQuote.replyRef ?? undefined,
-                  )
-                }
-                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-salon-cite)] bg-[var(--bg-sheet)] px-3 text-[var(--zone-accent-ink)] hover:bg-[var(--bg-panel-hover)]"
+                onClick={() => {
+                  const snapshot = floatingQuote;
+                  setFloatingQuote(null);
+                  window.getSelection()?.removeAllRanges();
+                  const origin = typeof window !== "undefined" ? window.location.origin : "";
+                  setShareSeed({
+                    quoteText: snapshot.quoteText,
+                    sourceTitle: threadTitle,
+                    sourceAuthor: snapshot.displayName,
+                    chapterTitle:
+                      snapshot.floorNumber !== null ? `#${padFloor(snapshot.floorNumber)}` : null,
+                    sourceKind: "work",
+                    brandLabel: p5Reading.shareCardSourceSalonBadge,
+                    publicUrlLabel:
+                      item.visibility === "public" ? `${origin}${threadBaseHref}` : null,
+                    dateLabel: item.post.postedOn,
+                  });
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-transparent px-3 text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
               >
-                <Icon name="quote" size={13} />
-                <span>
-                  {salonCopy.quoteSelectionAction}
-                  {floatingQuote.floorNumber !== null
-                    ? ` #${padFloor(floatingQuote.floorNumber)}`
-                    : ""}
-                </span>
+                <Icon name="image" size={13} />
+                <span>{p5Reading.selectionBarShareCard}</span>
               </button>
               <button
                 type="button"
                 aria-label={p6.cancelAction}
                 onClick={() => {
+                  pointerDownInFloatBarRef.current = false;
                   setFloatingQuote(null);
                   window.getSelection()?.removeAllRanges();
                 }}
@@ -782,6 +880,8 @@ export function SalonThreadDetailClient({
             </>
           ) : null}
         </div>
+
+        <ExcerptShareDialog seed={shareSeed} onClose={() => setShareSeed(null)} />
       </div>
     </WorkHoverPreviewScope>
   );

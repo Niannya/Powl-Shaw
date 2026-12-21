@@ -10,6 +10,8 @@ export interface ExcerptCardInput {
   readonly sourceAuthor: string;
   readonly chapterTitle?: string | null;
   readonly sourceKind: "reading_book" | "work";
+  /** Optional custom colophon brand tag (e.g. `POWLSHAW · 随笔`). */
+  readonly brandLabel?: string | null;
   /** Only provided for revealed, publicly published original works. */
   readonly publicUrlLabel?: string | null;
   readonly dateLabel?: string | null;
@@ -20,8 +22,21 @@ export interface ExcerptCardInput {
   readonly includePublicUrl: boolean;
 }
 
-export const READING_BOOK_EXCERPT_MAX_CHARS = 400;
-export const WORK_EXCERPT_MAX_CHARS = 520;
+export const READING_BOOK_EXCERPT_MAX_CHARS = 900;
+export const WORK_EXCERPT_MAX_CHARS = 1500;
+
+export function getExcerptMaxChars(sourceKind: "reading_book" | "work"): number {
+  return sourceKind === "reading_book" ? READING_BOOK_EXCERPT_MAX_CHARS : WORK_EXCERPT_MAX_CHARS;
+}
+
+const MAX_SAFE_CANVAS_PIXELS = 14_000_000;
+
+function pickSafeDpr(logicalWidth: number, logicalHeight: number): number {
+  const area = Math.max(1, logicalWidth * logicalHeight);
+  if (area * 4 <= MAX_SAFE_CANVAS_PIXELS) return 2;
+  if (area * 2.25 <= MAX_SAFE_CANVAS_PIXELS) return 1.5;
+  return 1;
+}
 
 export interface ExcerptCardRenderSummary {
   readonly logicalWidth: number;
@@ -103,29 +118,35 @@ const PALETTES: Readonly<Record<ExcerptCardStyle, StylePalette>> = {
 export function clampExcerptText(
   raw: string,
   sourceKind: "reading_book" | "work",
-): { readonly text: string; readonly truncated: boolean } {
+): { readonly text: string; readonly truncated: boolean; readonly limit: number } {
   const normalized = raw.replace(/\r\n?/g, "\n").trim();
-  const limit =
-    sourceKind === "reading_book" ? READING_BOOK_EXCERPT_MAX_CHARS : WORK_EXCERPT_MAX_CHARS;
+  const limit = getExcerptMaxChars(sourceKind);
   const chars = Array.from(normalized);
-  if (chars.length <= limit) return { text: normalized, truncated: false };
+  if (chars.length <= limit) return { text: normalized, truncated: false, limit };
   return {
     text: `${chars
       .slice(0, limit - 1)
       .join("")
       .trimEnd()}…`,
     truncated: true,
+    limit,
   };
 }
 
 function wrapTextToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const result: string[] = [];
-  const paragraphs = text.split(/\n+/u);
-  for (let pIdx = 0; pIdx < paragraphs.length; pIdx += 1) {
-    const para = paragraphs[pIdx]?.trim() ?? "";
-    if (!para) continue;
+  // Distinguish real paragraph breaks (`\n\n`) from single line breaks (`\n`, e.g. poetry `<br>`).
+  const rawLines = text.split("\n");
+  for (let i = 0; i < rawLines.length; i += 1) {
+    const line = rawLines[i]?.trim() ?? "";
+    if (!line) {
+      if (result.length > 0 && result[result.length - 1] !== "") {
+        result.push("");
+      }
+      continue;
+    }
     let current = "";
-    for (const ch of Array.from(para)) {
+    for (const ch of Array.from(line)) {
       const candidate = current + ch;
       if (current.length > 0 && ctx.measureText(candidate).width > maxWidth) {
         result.push(current);
@@ -135,7 +156,9 @@ function wrapTextToWidth(ctx: CanvasRenderingContext2D, text: string, maxWidth: 
       }
     }
     if (current.length > 0) result.push(current);
-    if (pIdx < paragraphs.length - 1) result.push("");
+  }
+  while (result.length > 0 && result[result.length - 1] === "") {
+    result.pop();
   }
   return result;
 }
@@ -147,7 +170,6 @@ function drawHorizontalCard(
   truncated: boolean,
 ): ExcerptCardRenderSummary {
   const palette = PALETTES[input.style];
-  const dpr = 2;
   const logicalWidth = 560;
   const outerPad = 24;
   const cardX = outerPad;
@@ -158,12 +180,22 @@ function drawHorizontalCard(
   const contentW = cardW - innerPadX * 2;
 
   // Measure text heights using an initial context
-  canvas.width = logicalWidth * dpr;
-  canvas.height = 400 * dpr;
+  canvas.width = logicalWidth * 2;
+  canvas.height = 400 * 2;
   const measureCtx = canvas.getContext("2d");
   if (!measureCtx) throw new Error("Canvas 2D context unavailable");
 
-  const quoteFontSize = quote.length > 220 ? 17 : quote.length > 120 ? 19 : 21;
+  const quoteCharCount = Array.from(quote).length;
+  const quoteFontSize =
+    quoteCharCount > 900
+      ? 15
+      : quoteCharCount > 500
+        ? 16
+        : quoteCharCount > 240
+          ? 17
+          : quoteCharCount > 120
+            ? 19
+            : 21;
   const quoteLineHeight = Math.round(quoteFontSize * 1.82);
   measureCtx.font = `400 ${quoteFontSize}px ${FONT_BODY}`;
   const quoteLines = wrapTextToWidth(measureCtx, quote, contentW);
@@ -211,14 +243,15 @@ function drawHorizontalCard(
       innerPadBottom,
   );
   const logicalHeight = cardH + outerPad * 2;
+  const safeDpr = pickSafeDpr(logicalWidth, logicalHeight);
 
-  canvas.width = Math.round(logicalWidth * dpr);
-  canvas.height = Math.round(logicalHeight * dpr);
+  canvas.width = Math.round(logicalWidth * safeDpr);
+  canvas.height = Math.round(logicalHeight * safeDpr);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   ctx.save();
-  ctx.scale(dpr, dpr);
+  ctx.scale(safeDpr, safeDpr);
 
   // Outer washi/inkstone margin
   ctx.fillStyle = palette.outerBg;
@@ -362,7 +395,8 @@ function drawHorizontalCard(
     ctx.textAlign = "right";
     ctx.fillStyle = palette.accentInk;
     ctx.fillText(
-      input.sourceKind === "reading_book" ? "POWLSHAW · 共读" : "POWLSHAW · 破晓",
+      input.brandLabel?.trim() ||
+        (input.sourceKind === "reading_book" ? "POWLSHAW · 共读" : "POWLSHAW · 破晓"),
       contentX + contentW,
       bottomY,
     );
@@ -379,11 +413,13 @@ function drawVerticalCard(
   truncated: boolean,
 ): ExcerptCardRenderSummary {
   const palette = PALETTES.vertical;
-  const dpr = 2;
-  const fontSize = quote.length > 160 ? 17 : 20;
+  const quoteCharCount = Array.from(quote).length;
+  const fontSize =
+    quoteCharCount > 600 ? 15 : quoteCharCount > 260 ? 16 : quoteCharCount > 160 ? 17 : 20;
   const charStep = Math.round(fontSize * 1.24);
-  const columnStep = Math.round(fontSize * 1.95);
-  const maxCharsPerColumn = quote.length > 160 ? 18 : 15;
+  const columnStep = Math.round(fontSize * 1.92);
+  const maxCharsPerColumn =
+    quoteCharCount > 600 ? 24 : quoteCharCount > 260 ? 21 : quoteCharCount > 160 ? 18 : 15;
 
   const layout = layoutVerticalCjkText(quote, {
     fontSize,
@@ -418,14 +454,15 @@ function drawVerticalCard(
   const cardW = Math.max(460, padLeft + metaColWidth + 28 + layout.width + padRight);
   const logicalWidth = cardW + outerPad * 2;
   const logicalHeight = cardH + outerPad * 2;
+  const safeDpr = pickSafeDpr(logicalWidth, logicalHeight);
 
-  canvas.width = Math.round(logicalWidth * dpr);
-  canvas.height = Math.round(logicalHeight * dpr);
+  canvas.width = Math.round(logicalWidth * safeDpr);
+  canvas.height = Math.round(logicalHeight * safeDpr);
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Canvas 2D context unavailable");
 
   ctx.save();
-  ctx.scale(dpr, dpr);
+  ctx.scale(safeDpr, safeDpr);
 
   ctx.fillStyle = palette.outerBg;
   ctx.fillRect(0, 0, logicalWidth, logicalHeight);
@@ -530,16 +567,20 @@ export async function renderExcerptCardCanvas(
   return drawHorizontalCard(canvas, input, text, truncated);
 }
 
-export async function exportExcerptCardPngBlob(
-  input: ExcerptCardInput,
-): Promise<{ readonly blob: Blob; readonly summary: ExcerptCardRenderSummary }> {
-  const canvas = document.createElement("canvas");
-  const summary = await renderExcerptCardCanvas(canvas, input);
-  const blob = await new Promise<Blob>((resolve, reject) => {
+export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  return new Promise<Blob>((resolve, reject) => {
     canvas.toBlob((result) => {
       if (result) resolve(result);
       else reject(new Error("PNG encoding failed"));
     }, "image/png");
   });
+}
+
+export async function exportExcerptCardPngBlob(
+  input: ExcerptCardInput,
+): Promise<{ readonly blob: Blob; readonly summary: ExcerptCardRenderSummary }> {
+  const canvas = document.createElement("canvas");
+  const summary = await renderExcerptCardCanvas(canvas, input);
+  const blob = await canvasToPngBlob(canvas);
   return { blob, summary };
 }

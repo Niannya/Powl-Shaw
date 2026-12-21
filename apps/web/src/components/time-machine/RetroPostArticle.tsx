@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
+import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
 import type { PastCommentNode, PastPostDetail } from "@/server/queries/time-machine";
 
@@ -111,9 +112,16 @@ export async function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail
         ) : null}
 
         {post.contentHtml ? (
-          <div
+          <ProseExcerptShareWrapper
+            html={post.contentHtml}
             className="wp-entry-content"
-            dangerouslySetInnerHTML={{ __html: post.contentHtml }}
+            sourceTitle={post.title}
+            sourceAuthor={post.byline ?? ""}
+            chapterTitle={post.activeChapterTitle ?? null}
+            sourceKind="work"
+            brandBadgeKey="shareCardSourcePastBadge"
+            publicUrlPath={null}
+            dateLabel={post.dateLabel ?? null}
           />
         ) : null}
 

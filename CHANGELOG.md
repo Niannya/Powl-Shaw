@@ -4,6 +4,17 @@
 
 ---
 
+## v0.2.8（2026-12-22）
+
+本次更新聚焦移动端目录减负、阅读顶栏三档响应式重构与独立隐藏钮、跨段选区与全站多阅读面书摘分享，以及 Android / iOS / 网页跨端书摘图片复制修复，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.8.json)：
+
+- **目录实验室子栏折叠**：`EditorialHeader` 在 `< 1024px` 移动端/小屏侧滑「目录」抽屉中收起实验室的 6 项占位子栏，仅显示「实验室」直达 `/lab`，桌面端悬停下拉保持不变。
+- **阅读顶栏三档响应式重构与独立隐藏钮**：`BookShellFrame` 按移动端（`< 640px`）、网页小屏（`640–1023px`）与网页大屏（`≥ 1024px`）重新划分外显与折叠项，彻底消除顶栏与 `⋯` 抽屉/弹窗重复项，并补齐作品页顶栏标题、多章目录按钮与选段快速分享入口；所有屏幕尺寸均在顶栏最右侧抽屉外设置独立小巧「隐藏顶栏」图标钮（`^`），收起后右上角保留半透明极简小耳签（`v`）一键恢复。
+- **跨段选区提取重构与全站多阅读面书摘分享**：`bubble-anchors.ts` 与 `SelectionFloatBar` 解耦「完整跨段文本提取」与「单段气泡锚点」，修复跨段选择卡死首段、`Range.compareBoundaryPoints` 边界裁剪、诗歌 `<br>` 换行、注音 `<rt>` / 旁注 `<sup>` 及自定义 `<div>` 排版阻断触发的问题，实时显示已选段数与字数；书摘单卡上限放宽为共读 900 字、原创作品与其他正文 1500 字（并保护大画布像素上限防移动端白屏）；全面接入作品正文页、离线阅读页（`/offline`）、共读随笔详情页、展厅帖文详情页与时光机旧文页。
+- **跨端书摘图片复制修复（适配手机 QQ / 微信与桌面端）**：Android 原生端新增 `PowlShawClipboardPlugin`（通过 `FileProvider` 写入 `ClipData.newUri`）并在 `MainActivity` 注册，iOS 原生端于 `SceneDelegate.swift` 内置 `PowlShawClipboardPlugin`（写入 `UIPasteboard.general` PNG 数据）；`ExcerptShareDialog` 预编码缓存 PNG 并改用真实 `<img>` 预览（手机浏览器可直接长按复制/发送），桌面与移动网页按浏览器特性采用同步手势 `ClipboardItem` 写入并区分平台反馈提示。
+
+---
+
 ## v0.2.7（2026-12-21）
 
 本次更新聚焦展厅合集与置顶治理、FOLIOS 摘要层级、提问箱分层选择与排版重构，以及共读室阅读进度记忆双轨重构（含数据库迁移 `0013`），网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.7.json)：

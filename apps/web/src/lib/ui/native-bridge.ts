@@ -84,6 +84,10 @@ interface CapacitorSplashScreenPlugin {
   hide?: (options?: { fadeOutDuration?: number }) => Promise<void>;
 }
 
+interface CapacitorPowlShawClipboardPlugin {
+  copyImage?: (options: { base64: string; filename?: string }) => Promise<{ copied?: boolean }>;
+}
+
 export interface CapacitorGlobal {
   isNativePlatform?: () => boolean;
   getPlatform?: () => string;
@@ -97,6 +101,7 @@ export interface CapacitorGlobal {
     Filesystem?: CapacitorFilesystemPlugin;
     Share?: CapacitorSharePlugin;
     SplashScreen?: CapacitorSplashScreenPlugin;
+    PowlShawClipboard?: CapacitorPowlShawClipboardPlugin;
   };
 }
 
@@ -430,6 +435,77 @@ function blobToBase64(blob: Blob): Promise<string> {
 }
 
 export type ImageShareOutcome = "shared" | "cancelled" | "fallback";
+export type ImageCopyOutcome = "copied_native" | "copied_web" | "unsupported";
+
+function isWebKitSafariBrowser(): boolean {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent;
+  return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|OPR|Android/i.test(ua);
+}
+
+/**
+ * Copies a PNG image Blob into the system clipboard across native Capacitor apps and browsers:
+ * - Android Capacitor app: writes PNG via `PowlShawClipboard.copyImage` (`FileProvider` `ClipData.newUri`)
+ *   so native apps like mobile QQ / WeChat / IMEs paste the real image.
+ * - iOS Capacitor app: writes PNG bytes via `PowlShawClipboard.copyImage` (`UIPasteboard.general`).
+ * - Web browsers: writes pre-rendered `image/png` Blob directly within the user gesture stack
+ *   (with `Promise<Blob>` order adapted for Safari/WebKit vs Chromium/Firefox).
+ */
+export async function copyImageBlobToClipboard(
+  blob: Blob,
+  filename: string,
+): Promise<ImageCopyOutcome> {
+  const safeFilename = filename.replace(/[^a-zA-Z0-9._-]+/g, "-") || "powlshaw-excerpt.png";
+  const pngBlob = blob.type === "image/png" ? blob : new Blob([blob], { type: "image/png" });
+
+  if (isCapacitorNative()) {
+    const clipboardPlugin = getCapacitor()?.Plugins?.PowlShawClipboard;
+    if (clipboardPlugin?.copyImage) {
+      try {
+        const base64 = await blobToBase64(pngBlob);
+        const res = await Promise.resolve(
+          clipboardPlugin.copyImage({ base64, filename: safeFilename }),
+        );
+        if (res?.copied !== false) {
+          triggerNativeHaptic("light");
+          return "copied_native";
+        }
+      } catch {
+        // Fall through to Web Clipboard API attempt if native bridge fails
+      }
+    }
+  }
+
+  if (
+    typeof navigator === "undefined" ||
+    typeof navigator.clipboard?.write !== "function" ||
+    typeof ClipboardItem === "undefined"
+  ) {
+    return "unsupported";
+  }
+
+  const preferPromise = isWebKitSafariBrowser();
+  const attempts: ReadonlyArray<() => ClipboardItem> = preferPromise
+    ? [
+        () => new ClipboardItem({ "image/png": Promise.resolve(pngBlob) }),
+        () => new ClipboardItem({ "image/png": pngBlob }),
+      ]
+    : [
+        () => new ClipboardItem({ "image/png": pngBlob }),
+        () => new ClipboardItem({ "image/png": Promise.resolve(pngBlob) }),
+      ];
+
+  for (const makeItem of attempts) {
+    try {
+      await navigator.clipboard.write([makeItem()]);
+      return "copied_web";
+    } catch {
+      // Try next ClipboardItem payload form
+    }
+  }
+
+  return "unsupported";
+}
 
 /**
  * Exports an image Blob using Capacitor native Filesystem + Share on iOS/Android

@@ -114,8 +114,11 @@ export interface BookShellFrameProps {
 /**
  * V6 `(book)` Immersive Inner-Book Shell (`00 §4.2`, `02 §2.1–2.2`, `07 §3.3`, `D74`):
  * - Strictly scoped to `/works/[slug]*` and `/reading/[slug]/[chapter]`.
- * - On `>= 640px`, `[ ⋯ ]` opens a compact anchored top-bar popover (zero duplication with `[ 纸色 · A ]`).
- * - On `< 640px`, `[ ⋯ ]` opens a compact bottom sheet (`<= 70svh`) with 2-col actions and full reading appearance controls.
+ * - 3-tier progressive responsive bar with zero duplication between bar and drawer/popover:
+ *   - Mobile (`< 640px`): `[ ← ]` + optional TOC | title | priority slot + `[ ⋯ ]` + standalone compact hide button (`^`).
+ *   - Small Web (`640–1023px`): Brand + `[ ← 返回 ]` + TOC + truncated title | contextual share + notes/standard paper + `[ 纸色 · A ]` + `[ ⋯ ]` + standalone `^`.
+ *   - Large Web (`>= 1024px`): Full primary controls (incl. bookmark, notes, standard paper, day/night) + `[ ⋯ ]` (low-frequency tools & nav only) + standalone `^`.
+ * - Standalone compact hide button (`^`) always sits outside the drawer; when hidden, a quiet top-right ear-tab (`v`) restores the bar.
  */
 export function BookShellFrame({ children }: Readonly<BookShellFrameProps>) {
   return (
@@ -344,6 +347,36 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
     { label: mobileAppCopy.offlineShelfTitle, href: "/offline" },
   ];
 
+  const showMobileNotesOnBar = Boolean(
+    !overrides?.quickShareAction && isReadingRoomRoute && overrides?.notesTrigger,
+  );
+  const hasMobileActionGrid = Boolean(
+    showStandardPaper ||
+      (overrides?.notesTrigger && !showMobileNotesOnBar) ||
+      overrides?.bookmarkAction ||
+      overrides?.offlineSave ||
+      overrides?.spoilerLock ||
+      overrides?.bubblesToggle,
+  );
+  const hasDesktopPopoverPrimaryActions = Boolean(
+    overrides?.offlineSave ||
+      overrides?.spoilerLock ||
+      overrides?.bubblesToggle ||
+      overrides?.bookmarkAction ||
+      (showStandardPaper && overrides?.notesTrigger),
+  );
+  const hasDesktopOnlyLgActions = Boolean(
+    overrides?.offlineSave || overrides?.spoilerLock || overrides?.bubblesToggle,
+  );
+
+  const handleHideHeader = (buttonEl?: HTMLButtonElement | null) => {
+    buttonEl?.blur();
+    setHeaderHasFocus(false);
+    setToolsDrawerOpen(false);
+    closeDesktopTools();
+    writeHeaderHidden(true);
+  };
+
   return (
     <div
       data-shell="book"
@@ -381,16 +414,16 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         className="ps-book-sticky-shell bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)]"
       >
         {/* Mobile < 640px Merged 48px Single-Bar Immersive Header */}
-        <div className="ps-system-ui flex h-[var(--reader-mobile-bar-h)] items-center justify-between gap-1.5 border-b border-[var(--ws-accent)] px-2 font-[family-name:var(--font-ui)] text-[12px] font-medium sm:hidden">
-          <div className="flex shrink-0 items-center gap-0.5">
+        <div className="ps-system-ui flex h-[var(--reader-mobile-bar-h)] items-center justify-between gap-1 border-b border-[var(--ws-accent)] px-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium sm:hidden">
+          <div className="flex shrink-0 items-center">
             <Link
               href={backHref}
-              aria-label="返回上一页"
+              aria-label={backLabel}
               onClick={(event) => {
                 event.preventDefault();
                 handleBack();
               }}
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center px-1 text-[var(--ink-primary)] no-underline"
+              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 items-center justify-center px-1 text-[var(--ink-primary)] no-underline"
             >
               <span>[ {backCompactLabel} ]</span>
             </Link>
@@ -401,38 +434,37 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 aria-label={overrides.tocTrigger.ariaLabel ?? overrides.tocTrigger.label}
                 aria-pressed={overrides.tocTrigger.pressed}
                 onClick={overrides.tocTrigger.onClick}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
               >
                 <Icon name="menu" size={16} />
               </button>
             ) : null}
           </div>
 
-          <span className="min-w-0 flex-1 truncate text-center font-[family-name:var(--font-display-serif)] text-[0.88rem] text-[var(--ink-secondary)]">
+          <span className="min-w-0 flex-1 truncate px-1 text-center font-[family-name:var(--font-display-serif)] text-[0.88rem] text-[var(--ink-secondary)]">
             {centerTitle}
           </span>
 
-          <div className="flex shrink-0 items-center gap-0.5">
-            {showStandardPaper ? (
+          <div className="flex shrink-0 items-center">
+            {overrides?.quickShareAction ? (
               <button
                 type="button"
-                aria-pressed={standardPaper}
-                aria-label={readerBar.standardPaper}
-                onClick={toggleStandardPaper}
-                className={`inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 ${
-                  standardPaper
-                    ? "font-medium text-[var(--ink-primary)] underline"
-                    : "text-[var(--ink-secondary)]"
-                }`}
+                aria-label={overrides.quickShareAction.label}
+                title={overrides.quickShareAction.label}
+                onClick={overrides.quickShareAction.onClick}
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
               >
-                <span>[ {readerBar.standardPaperCompact} ]</span>
+                <Icon name="image" size={15} />
+                <span className="max-[399px]:sr-only">
+                  {overrides.quickShareAction.compactLabel ?? overrides.quickShareAction.label}
+                </span>
               </button>
-            ) : overrides?.notesTrigger ? (
+            ) : showMobileNotesOnBar && overrides?.notesTrigger ? (
               <button
                 type="button"
                 aria-label={overrides.notesTrigger.ariaLabel ?? overrides.notesTrigger.label}
                 onClick={overrides.notesTrigger.onClick}
-                className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
+                className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--accent-vermilion-ink)]"
               >
                 <span className="max-[399px]:hidden">
                   [ {overrides.notesTrigger.compactLabel ?? overrides.notesTrigger.label} ]
@@ -446,18 +478,29 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
               aria-expanded={toolsDrawerOpen}
               aria-label={readerBar.mobileToolsTrigger}
               onClick={() => setToolsDrawerOpen(true)}
-              className="inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
+              className="inline-flex min-h-[44px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-primary)]"
             >
               <span>[ ⋯ ]</span>
+            </button>
+
+            <button
+              type="button"
+              data-header-hide-trigger="mobile"
+              aria-label={p5.headerHideAction}
+              title={p5.headerHideAction}
+              onClick={(event) => handleHideHeader(event.currentTarget)}
+              className="inline-flex min-h-[44px] min-w-[36px] shrink-0 cursor-pointer items-center justify-center border-l border-[var(--border-hair)] bg-transparent pl-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            >
+              <Icon name="chevron-up" size={14} />
             </button>
           </div>
         </div>
 
-        {/* Desktop & Tablet >= 640px Single-Layer Solid Opaque `.ps-system-ui` Reading Eyebrow (`z-[102]`) */}
+        {/* Small Web (`640–1023px`) & Large Web (`>= 1024px`) Progressive Single-Layer `.ps-system-ui` Reading Eyebrow (`z-[102]`) */}
         <div className="hidden sm:block">
           <div className="ps-system-ui relative z-[var(--z-sticky-header,102)] border-b border-[var(--ws-accent)]">
             <div className="mx-auto flex h-[var(--reader-eyebrow-h)] max-w-[1200px] items-center justify-between gap-2 px-4 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] lg:gap-3 lg:px-6">
-              <div className="flex min-w-0 items-center gap-2 lg:gap-3">
+              <div className="flex min-w-0 flex-1 items-center gap-2 lg:gap-3">
                 <Link
                   href="/home"
                   aria-label={nav.brandHomeAriaLabel}
@@ -465,15 +508,15 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 >
                   <BrandMark size={16} />
                 </Link>
-                <span aria-hidden="true" className="h-3 w-px bg-[var(--border-hair)]" />
+                <span aria-hidden="true" className="h-3 w-px shrink-0 bg-[var(--border-hair)]" />
                 <Link
                   href={backHref}
-                  aria-label="返回上一页"
+                  aria-label={backLabel}
                   onClick={(event) => {
                     event.preventDefault();
                     handleBack();
                   }}
-                  className="inline-flex min-h-[34px] shrink-0 items-center text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                  className="inline-flex min-h-[34px] shrink-0 items-center whitespace-nowrap text-[var(--ink-secondary)] no-underline underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                 >
                   [ {backLabel} ]
                 </Link>
@@ -483,31 +526,31 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     type="button"
                     aria-pressed={overrides.tocTrigger.pressed}
                     onClick={overrides.tocTrigger.onClick}
-                    className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    className="inline-flex min-h-[34px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap bg-transparent px-1 text-[var(--ink-primary)] underline-offset-[0.2em] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
                   >
                     <Icon name="menu" size={14} />
                     <span>{overrides.tocTrigger.label}</span>
                   </button>
                 ) : null}
 
-                {isReadingRoomRoute && overrides?.centerTitle ? (
-                  <span className="hidden min-w-0 truncate font-[family-name:var(--font-display-serif)] text-[13px] font-normal text-[var(--ink-primary)] lg:inline">
+                {overrides?.centerTitle ? (
+                  <span className="min-w-0 truncate font-[family-name:var(--font-display-serif)] text-[13px] font-normal text-[var(--ink-secondary)] lg:text-[var(--ink-primary)]">
                     {overrides.centerTitle}
                   </span>
                 ) : null}
               </div>
 
-              <div className="flex shrink-0 items-center gap-1 lg:gap-2">
+              <div className="flex shrink-0 items-center gap-1 lg:gap-1.5">
                 {overrides?.quickShareAction ? (
                   <button
                     type="button"
                     aria-label={overrides.quickShareAction.label}
                     title={overrides.quickShareAction.label}
                     onClick={overrides.quickShareAction.onClick}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline underline-offset-[0.2em] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center"
+                    className="inline-flex min-h-[34px] cursor-pointer items-center gap-1 whitespace-nowrap bg-transparent px-1 text-[var(--accent-vermilion-ink)] underline underline-offset-[0.2em] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center"
                   >
                     <Icon name="image" size={13} />
-                    <span className="hidden lg:inline">
+                    <span>
                       [{" "}
                       {overrides.quickShareAction.compactLabel ?? overrides.quickShareAction.label}{" "}
                       ]
@@ -519,7 +562,9 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                   <button
                     type="button"
                     onClick={overrides.notesTrigger.onClick}
-                    className="inline-flex min-h-[34px] cursor-pointer items-center bg-transparent px-1 text-[var(--ink-secondary)] underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    className={`${
+                      showStandardPaper ? "hidden lg:inline-flex" : "inline-flex"
+                    } min-h-[34px] cursor-pointer items-center whitespace-nowrap bg-transparent px-1 text-[var(--ink-secondary)] underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]`}
                   >
                     [ {overrides.notesTrigger.label} ]
                   </button>
@@ -533,14 +578,14 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     aria-label={overrides.bookmarkAction.label}
                     title={overrides.bookmarkAction.label}
                     onClick={overrides.bookmarkAction.onClick}
-                    className={`inline-flex min-h-[34px] cursor-pointer items-center gap-1 bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center ${
+                    className={`hidden min-h-[34px] cursor-pointer items-center gap-1 whitespace-nowrap bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline disabled:opacity-60 lg:inline-flex [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px] [@media(pointer:coarse)]:justify-center ${
                       overrides.bookmarkAction.pressed
                         ? "text-[var(--accent-vermilion-ink)] underline"
                         : "text-[var(--ink-secondary)]"
                     }`}
                   >
                     <Icon name="bookmark" size={13} />
-                    <span className="hidden lg:inline">
+                    <span>
                       [ {overrides.bookmarkAction.compactLabel ?? overrides.bookmarkAction.label} ]
                     </span>
                   </button>
@@ -551,7 +596,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                     type="button"
                     aria-pressed={standardPaper}
                     onClick={toggleStandardPaper}
-                    className={`inline-flex min-h-[34px] cursor-pointer items-center bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] ${
+                    className={`inline-flex min-h-[34px] cursor-pointer items-center whitespace-nowrap bg-transparent px-1 underline-offset-[0.2em] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px] ${
                       standardPaper
                         ? "font-medium text-[var(--ink-primary)] underline"
                         : "text-[var(--ink-secondary)]"
@@ -563,7 +608,14 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
 
                 <div className="flex items-center gap-0.5">
                   <PaperSchemePopover variant="eyebrow" showReadingPaper />
-                  <DayNightToggle variant="eyebrow" />
+                  <span className="hidden lg:inline-flex">
+                    <DayNightToggle variant="eyebrow" />
+                  </span>
+                </div>
+
+                <span aria-hidden="true" className="mx-0.5 h-3 w-px bg-[var(--border-hair)]" />
+
+                <div className="flex items-center gap-0.5">
                   <button
                     ref={desktopToolsTriggerRef}
                     type="button"
@@ -579,14 +631,11 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                   </button>
                   <button
                     type="button"
+                    data-header-hide-trigger="desktop"
                     aria-label={p5.headerHideAction}
                     title={p5.headerHideAction}
-                    onClick={(event) => {
-                      event.currentTarget.blur();
-                      setHeaderHasFocus(false);
-                      writeHeaderHidden(true);
-                    }}
-                    className="inline-flex min-h-[34px] min-w-[28px] cursor-pointer items-center justify-center bg-transparent px-1 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                    onClick={(event) => handleHideHeader(event.currentTarget)}
+                    className="inline-flex min-h-[30px] min-w-[28px] cursor-pointer items-center justify-center border border-transparent bg-transparent px-1 text-[var(--ink-muted)] hover:border-[var(--border-hair)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                   >
                     <Icon name="chevron-up" size={14} />
                   </button>
@@ -597,7 +646,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         </div>
       </header>
 
-      {/* Desktop & Tablet (`>= 640px`) Compact Anchored Tools Popover — zero duplication with `[ 纸色 · A ]` */}
+      {/* Small Web & Desktop (`>= 640px`) Compact Anchored Tools Popover — zero duplication with visible topbar */}
       <div
         ref={desktopToolsPopoverRef}
         id={desktopToolsPopoverId}
@@ -608,117 +657,103 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         className="ps-paper-popover w-[min(296px,calc(100vw-24px))] max-w-[calc(100vw-24px)] border-t-2 border-t-[var(--ink-primary)]"
       >
         <div className="flex flex-col gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-          <div className="flex flex-col gap-1.5 border-b border-[var(--border-hair)] pb-2.5">
-            {overrides?.quickShareAction ? (
-              <button
-                type="button"
-                onClick={() => {
-                  closeDesktopTools();
-                  overrides.quickShareAction?.onClick();
-                }}
-                className="flex min-h-[36px] w-full cursor-pointer items-center justify-between border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-2.5 text-[var(--accent-vermilion-ink)] [@media(pointer:coarse)]:min-h-[44px]"
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name="image" size={13} />
-                  <span>{overrides.quickShareAction.label}</span>
-                </span>
-              </button>
-            ) : null}
-            {overrides?.bookmarkAction ? (
-              <button
-                type="button"
-                disabled={overrides.bookmarkAction.disabled}
-                aria-pressed={overrides.bookmarkAction.pressed}
-                onClick={() => {
-                  overrides.bookmarkAction?.onClick();
-                }}
-                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
-                  overrides.bookmarkAction.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name="bookmark" size={13} />
-                  <span>{overrides.bookmarkAction.label}</span>
-                </span>
-              </button>
-            ) : null}
-            {overrides?.offlineSave ? (
-              <button
-                type="button"
-                disabled={overrides.offlineSave.disabled}
-                aria-pressed={overrides.offlineSave.pressed}
-                onClick={overrides.offlineSave.onClick}
-                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
-                  overrides.offlineSave.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
-                  <span>{overrides.offlineSave.label}</span>
-                </span>
-              </button>
-            ) : null}
-            {overrides?.spoilerLock ? (
-              <button
-                type="button"
-                disabled={overrides.spoilerLock.disabled}
-                aria-pressed={overrides.spoilerLock.pressed}
-                onClick={overrides.spoilerLock.onClick}
-                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
-                  overrides.spoilerLock.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5">
-                  <Icon name="lock" size={12} />
-                  <span>{overrides.spoilerLock.label}</span>
-                </span>
-              </button>
-            ) : null}
-            {overrides?.bubblesToggle ? (
-              <button
-                type="button"
-                data-bubbles-toggle="true"
-                aria-pressed={overrides.bubblesToggle.pressed}
-                onClick={() => {
-                  overrides.bubblesToggle?.onClick();
-                  closeDesktopTools();
-                }}
-                className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 [@media(pointer:coarse)]:min-h-[44px] ${
-                  overrides.bubblesToggle.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
-                }`}
-              >
-                <span>{overrides.bubblesToggle.label}</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              aria-pressed={pinnedHidden}
-              onClick={() => {
-                const next = !pinnedHidden;
-                writeHeaderHidden(next);
-                if (!next) setRetracted(false);
-                closeDesktopTools();
-              }}
-              className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 [@media(pointer:coarse)]:min-h-[44px] ${
-                pinnedHidden
-                  ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                  : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+          {hasDesktopPopoverPrimaryActions ? (
+            <div
+              className={`flex flex-col gap-1.5 border-b border-[var(--border-hair)] pb-2.5 ${
+                hasDesktopOnlyLgActions ? "" : "lg:hidden"
               }`}
             >
-              <span className="inline-flex items-center gap-1.5">
-                <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
-                <span>{pinnedHidden ? p5.headerShowAction : p5.headerHideAction}</span>
-              </span>
-            </button>
-          </div>
+              {showStandardPaper && overrides?.notesTrigger ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    closeDesktopTools();
+                    overrides.notesTrigger?.onClick();
+                  }}
+                  className="flex min-h-[36px] w-full cursor-pointer items-center justify-between border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)] lg:hidden [@media(pointer:coarse)]:min-h-[44px]"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="message-square" size={13} />
+                    <span>{overrides.notesTrigger.label}</span>
+                  </span>
+                </button>
+              ) : null}
+              {overrides?.bookmarkAction ? (
+                <button
+                  type="button"
+                  disabled={overrides.bookmarkAction.disabled}
+                  aria-pressed={overrides.bookmarkAction.pressed}
+                  onClick={() => {
+                    overrides.bookmarkAction?.onClick();
+                  }}
+                  className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 lg:hidden [@media(pointer:coarse)]:min-h-[44px] ${
+                    overrides.bookmarkAction.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="bookmark" size={13} />
+                    <span>{overrides.bookmarkAction.label}</span>
+                  </span>
+                </button>
+              ) : null}
+              {overrides?.offlineSave ? (
+                <button
+                  type="button"
+                  disabled={overrides.offlineSave.disabled}
+                  aria-pressed={overrides.offlineSave.pressed}
+                  onClick={overrides.offlineSave.onClick}
+                  className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                    overrides.offlineSave.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
+                    <span>{overrides.offlineSave.label}</span>
+                  </span>
+                </button>
+              ) : null}
+              {overrides?.spoilerLock ? (
+                <button
+                  type="button"
+                  disabled={overrides.spoilerLock.disabled}
+                  aria-pressed={overrides.spoilerLock.pressed}
+                  onClick={overrides.spoilerLock.onClick}
+                  className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 disabled:cursor-not-allowed disabled:opacity-60 [@media(pointer:coarse)]:min-h-[44px] ${
+                    overrides.spoilerLock.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="lock" size={12} />
+                    <span>{overrides.spoilerLock.label}</span>
+                  </span>
+                </button>
+              ) : null}
+              {overrides?.bubblesToggle ? (
+                <button
+                  type="button"
+                  data-bubbles-toggle="true"
+                  aria-pressed={overrides.bubblesToggle.pressed}
+                  onClick={() => {
+                    overrides.bubblesToggle?.onClick();
+                    closeDesktopTools();
+                  }}
+                  className={`flex min-h-[36px] w-full cursor-pointer items-center justify-between border px-2.5 [@media(pointer:coarse)]:min-h-[44px] ${
+                    overrides.bubblesToggle.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                  }`}
+                >
+                  <span>{overrides.bubblesToggle.label}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           <nav aria-label={nav.mobileDrawerTitle} className="grid grid-cols-2 gap-1.5">
             {quickNavLinks.map((item) => (
@@ -753,7 +788,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
       />
       <BinderyDock />
 
-      {/* Quiet Top-Right Floating Restore Pill when Reader Header is Pinned-Hidden (All Devices) */}
+      {/* Quiet Top-Right Semi-Transparent Restore Ear-Tab when Reader Header is Pinned-Hidden (All Devices) */}
       {pinnedHidden && !toolsDrawerOpen && !desktopToolsOpen && !headerHasFocus ? (
         <button
           type="button"
@@ -764,10 +799,11 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
             writeHeaderHidden(false);
             setRetracted(false);
           }}
-          className="fixed top-[calc(var(--safe-area-top)+0.5rem)] right-3 z-[103] inline-flex min-h-[34px] cursor-pointer items-center gap-1 border border-[var(--border-control)] bg-[var(--bg-header-frost)] px-2.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] opacity-90 backdrop-blur-sm transition-opacity duration-[150ms] hover:border-[var(--ink-primary)] hover:text-[var(--ink-primary)] hover:opacity-100 [@media(pointer:coarse)]:min-h-[44px]"
+          className="group fixed top-[var(--safe-area-top)] right-1.5 z-[103] inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-start justify-end border-0 bg-transparent pt-1.5 pr-1"
         >
-          <Icon name="chevron-down" size={13} />
-          <span>{p5.headerShowAction}</span>
+          <span className="inline-flex h-[26px] w-[30px] items-center justify-center border border-[var(--border-control)] bg-[var(--bg-header-frost)] text-[var(--ink-secondary)] opacity-80 backdrop-blur-sm transition-all duration-[150ms] group-hover:border-[var(--ink-primary)] group-hover:text-[var(--ink-primary)] group-hover:opacity-100">
+            <Icon name="chevron-down" size={14} />
+          </span>
         </button>
       ) : null}
 
@@ -814,110 +850,111 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         side="bottom"
       >
         <div className="flex flex-col gap-3.5 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-          {/* Compact 2-Column Reading Action Grid */}
-          <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--border-hair)] pb-3">
-            {overrides?.quickShareAction ? (
-              <button
-                type="button"
-                onClick={() => {
-                  setToolsDrawerOpen(false);
-                  overrides.quickShareAction?.onClick();
-                }}
-                className="flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-2 text-[var(--accent-vermilion-ink)]"
-              >
-                <Icon name="image" size={13} />
-                <span className="truncate">{overrides.quickShareAction.label}</span>
-              </button>
-            ) : null}
-            {overrides?.bookmarkAction ? (
-              <button
-                type="button"
-                disabled={overrides.bookmarkAction.disabled}
-                aria-pressed={overrides.bookmarkAction.pressed}
-                onClick={() => {
-                  overrides.bookmarkAction?.onClick();
-                }}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
-                  overrides.bookmarkAction.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="bookmark" size={13} />
-                <span className="truncate">{overrides.bookmarkAction.label}</span>
-              </button>
-            ) : null}
-            {overrides?.offlineSave ? (
-              <button
-                type="button"
-                disabled={overrides.offlineSave.disabled}
-                aria-pressed={overrides.offlineSave.pressed}
-                onClick={overrides.offlineSave.onClick}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
-                  overrides.offlineSave.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
-                <span className="truncate">{overrides.offlineSave.label}</span>
-              </button>
-            ) : null}
-            {overrides?.spoilerLock ? (
-              <button
-                type="button"
-                disabled={overrides.spoilerLock.disabled}
-                aria-pressed={overrides.spoilerLock.pressed}
-                onClick={overrides.spoilerLock.onClick}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
-                  overrides.spoilerLock.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                }`}
-              >
-                <Icon name="lock" size={12} />
-                <span className="truncate">{overrides.spoilerLock.label}</span>
-              </button>
-            ) : null}
-            {overrides?.bubblesToggle ? (
-              <button
-                type="button"
-                data-bubbles-toggle="true"
-                aria-pressed={overrides.bubblesToggle.pressed}
-                onClick={() => {
-                  overrides.bubblesToggle?.onClick();
-                  setToolsDrawerOpen(false);
-                }}
-                className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center border px-2 ${
-                  overrides.bubblesToggle.pressed
-                    ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
-                    : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-                }`}
-              >
-                <span className="truncate">{overrides.bubblesToggle.label}</span>
-              </button>
-            ) : null}
-            <button
-              type="button"
-              aria-pressed={pinnedHidden}
-              onClick={() => {
-                const next = !pinnedHidden;
-                writeHeaderHidden(next);
-                if (!next) setRetracted(false);
-                setToolsDrawerOpen(false);
-              }}
-              className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 ${
-                pinnedHidden
-                  ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                  : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
-              }`}
-            >
-              <Icon name={pinnedHidden ? "chevron-down" : "chevron-up"} size={13} />
-              <span className="truncate">
-                {pinnedHidden ? p5.headerShowAction : p5.headerHideAction}
-              </span>
-            </button>
-          </div>
+          {/* Compact 2-Column Reading Action Grid (zero duplication with standalone hide button) */}
+          {hasMobileActionGrid ? (
+            <div className="grid grid-cols-2 gap-1.5 border-b border-[var(--border-hair)] pb-3">
+              {showStandardPaper ? (
+                <button
+                  type="button"
+                  aria-pressed={standardPaper}
+                  onClick={() => {
+                    toggleStandardPaper();
+                    setToolsDrawerOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 ${
+                    standardPaper
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <span className="truncate">
+                    {standardPaper ? readerBar.originalSkin : readerBar.standardPaper}
+                  </span>
+                </button>
+              ) : null}
+              {overrides?.notesTrigger && !showMobileNotesOnBar ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToolsDrawerOpen(false);
+                    overrides.notesTrigger?.onClick();
+                  }}
+                  className="flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2 text-[var(--ink-primary)]"
+                >
+                  <Icon name="message-square" size={13} />
+                  <span className="truncate">{overrides.notesTrigger.label}</span>
+                </button>
+              ) : null}
+              {overrides?.bookmarkAction ? (
+                <button
+                  type="button"
+                  disabled={overrides.bookmarkAction.disabled}
+                  aria-pressed={overrides.bookmarkAction.pressed}
+                  onClick={() => {
+                    overrides.bookmarkAction?.onClick();
+                  }}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    overrides.bookmarkAction.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <Icon name="bookmark" size={13} />
+                  <span className="truncate">{overrides.bookmarkAction.label}</span>
+                </button>
+              ) : null}
+              {overrides?.offlineSave ? (
+                <button
+                  type="button"
+                  disabled={overrides.offlineSave.disabled}
+                  aria-pressed={overrides.offlineSave.pressed}
+                  onClick={overrides.offlineSave.onClick}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    overrides.offlineSave.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
+                  <span className="truncate">{overrides.offlineSave.label}</span>
+                </button>
+              ) : null}
+              {overrides?.spoilerLock ? (
+                <button
+                  type="button"
+                  disabled={overrides.spoilerLock.disabled}
+                  aria-pressed={overrides.spoilerLock.pressed}
+                  onClick={overrides.spoilerLock.onClick}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-1.5 border px-2 disabled:cursor-not-allowed disabled:opacity-60 ${
+                    overrides.spoilerLock.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <Icon name="lock" size={12} />
+                  <span className="truncate">{overrides.spoilerLock.label}</span>
+                </button>
+              ) : null}
+              {overrides?.bubblesToggle ? (
+                <button
+                  type="button"
+                  data-bubbles-toggle="true"
+                  aria-pressed={overrides.bubblesToggle.pressed}
+                  onClick={() => {
+                    overrides.bubblesToggle?.onClick();
+                    setToolsDrawerOpen(false);
+                  }}
+                  className={`flex min-h-[44px] w-full cursor-pointer items-center justify-center border px-2 ${
+                    overrides.bubblesToggle.pressed
+                      ? "border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)]"
+                      : "border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                  }`}
+                >
+                  <span className="truncate">{overrides.bubblesToggle.label}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Font Size & Leading Side-by-Side */}
           <div className="grid grid-cols-2 gap-3 border-b border-[var(--border-hair)] pb-3">

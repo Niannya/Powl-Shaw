@@ -43,6 +43,25 @@ export interface CapturedSelectionAnchor {
   readonly quoteSuffix: string;
 }
 
+export interface CapturedProseSelection {
+  /** Full selected prose text preserving paragraph breaks (`\n\n`) and `<br>` line breaks (`\n`). */
+  readonly quoteText: string;
+  /** Single-line collapsed summary text for compact float-bar previews. */
+  readonly previewText: string;
+  /** Number of non-empty paragraph blocks spanned by this selection (`>= 1`). */
+  readonly paragraphCount: number;
+  /** Unicode code-point count of `quoteText`. */
+  readonly charCount: number;
+  /** True when the selection spans more than one paragraph block. */
+  readonly isMultiParagraph: boolean;
+  /**
+   * Best-effort single-paragraph W3C dual-selector anchor for margin bubbles / private highlights.
+   * For cross-paragraph selections, anchors cleanly to the selected portion within the starting
+   * canonical paragraph so margin actions degrade gracefully without breaking excerpt sharing.
+   */
+  readonly bubbleAnchor: CapturedSelectionAnchor | null;
+}
+
 interface TextSegment {
   readonly node: Text;
   readonly start: number;
@@ -259,63 +278,289 @@ export function applyBubbleQuoteHighlights(
   }
 }
 
+const PROSE_SELECTION_MAX_CHARS = 6000;
+const BLOCK_ELEMENT_TAGS = new Set([
+  "p",
+  "div",
+  "blockquote",
+  "li",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "pre",
+  "tr",
+  "section",
+  "article",
+  "figure",
+  "figcaption",
+  "dt",
+  "dd",
+  "hr",
+]);
+
+function isSelectionInsideIgnoredContainer(node: Node | null, stopAt: HTMLElement): boolean {
+  let current: Node | null = node;
+  while (current && current !== stopAt) {
+    if (current instanceof HTMLElement) {
+      const tag = current.tagName.toLowerCase();
+      if (
+        tag === "button" ||
+        tag === "input" ||
+        tag === "textarea" ||
+        tag === "select" ||
+        tag === "summary" ||
+        tag === "rt" ||
+        tag === "rp" ||
+        tag === "sup" ||
+        current.getAttribute("data-bubble-ui") === "true" ||
+        current.getAttribute("data-selection-float-bar") === "true" ||
+        current.getAttribute("aria-hidden") === "true"
+      ) {
+        return true;
+      }
+    }
+    current = current.parentNode;
+  }
+  return false;
+}
+
+function serializeFragmentToProseText(root: Node, inPre = false): string {
+  let out = "";
+  for (let child = root.firstChild; child !== null; child = child.nextSibling) {
+    if (child.nodeType === Node.TEXT_NODE) {
+      const raw = child.nodeValue ?? "";
+      if (!raw) continue;
+      if (inPre) {
+        out += raw.replace(/\r\n?/g, "\n");
+      } else {
+        out += raw.replace(/[\t\r\n]+/g, " ").replace(/ {2,}/g, " ");
+      }
+      continue;
+    }
+    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    const el = child as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (
+      tag === "rt" ||
+      tag === "rp" ||
+      tag === "sup" ||
+      tag === "script" ||
+      tag === "style" ||
+      tag === "button" ||
+      el.getAttribute("data-bubble-ui") === "true" ||
+      el.getAttribute("aria-hidden") === "true"
+    ) {
+      continue;
+    }
+    if (tag === "br") {
+      out += "\n";
+      continue;
+    }
+    if (tag === "hr") {
+      out += "\n\n";
+      continue;
+    }
+    const isBlock = BLOCK_ELEMENT_TAGS.has(tag);
+    if (isBlock && out.length > 0 && !out.endsWith("\n\n")) {
+      out += out.endsWith("\n") ? "\n" : "\n\n";
+    }
+    out += serializeFragmentToProseText(el, inPre || tag === "pre");
+    if (isBlock && out.length > 0 && !out.endsWith("\n\n")) {
+      out += out.endsWith("\n") ? "\n" : "\n\n";
+    }
+  }
+  return out;
+}
+
+export function extractCleanTextFromRange(range: Range): string {
+  const frag = range.cloneContents();
+  const raw = serializeFragmentToProseText(frag, false);
+  return raw
+    .replace(/[ \t]*\n[ \t]*/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+}
+
+/**
+ * Returns true when DOM ranges `a` and `b` have a non-empty intersection.
+ * Per W3C DOM `a.compareBoundaryPoints(how, b)`:
+ * - `Range.START_TO_END` compares `a.end` against `b.start` (`<= 0` => `a` ends at/before `b` starts).
+ * - `Range.END_TO_START` compares `a.start` against `b.end` (`>= 0` => `a` starts at/after `b` ends).
+ */
+export function rangesOverlap(a: Range, b: Range): boolean {
+  if (a.compareBoundaryPoints(Range.START_TO_END, b) <= 0) return false;
+  if (a.compareBoundaryPoints(Range.END_TO_START, b) >= 0) return false;
+  return true;
+}
+
+function clipRangeToContainer(rawRange: Range, container: HTMLElement): Range | null {
+  const containerRange = document.createRange();
+  containerRange.selectNodeContents(container);
+  try {
+    if (!rangesOverlap(rawRange, containerRange)) return null;
+
+    const clipped = document.createRange();
+    if (rawRange.compareBoundaryPoints(Range.START_TO_START, containerRange) < 0) {
+      clipped.setStart(containerRange.startContainer, containerRange.startOffset);
+    } else {
+      clipped.setStart(rawRange.startContainer, rawRange.startOffset);
+    }
+    if (rawRange.compareBoundaryPoints(Range.END_TO_END, containerRange) > 0) {
+      clipped.setEnd(containerRange.endContainer, containerRange.endOffset);
+    } else {
+      clipped.setEnd(rawRange.endContainer, rawRange.endOffset);
+    }
+    return clipped.collapsed ? null : clipped;
+  } catch {
+    return null;
+  }
+}
+
+function extractAnchorFromParagraphRange(
+  hostEl: HTMLElement,
+  paragraphIndex: number,
+  clippedRange: Range,
+): CapturedSelectionAnchor | null {
+  const subRange = clipRangeToContainer(clippedRange, hostEl);
+  if (!subRange) return null;
+
+  const { text, segments } = collectNormalizedSegments(hostEl);
+  if (segments.length === 0) return null;
+
+  let rawStart = -1;
+  let rawEnd = -1;
+
+  for (const seg of segments) {
+    const segRange = document.createRange();
+    segRange.selectNodeContents(seg.node);
+    let overlaps = false;
+    try {
+      overlaps = rangesOverlap(subRange, segRange);
+    } catch {
+      continue;
+    }
+    if (!overlaps) continue;
+
+    const localStart =
+      subRange.startContainer === seg.node
+        ? Math.max(0, Math.min(subRange.startOffset, seg.node.data.length))
+        : 0;
+    const localEnd =
+      subRange.endContainer === seg.node
+        ? Math.max(0, Math.min(subRange.endOffset, seg.node.data.length))
+        : seg.node.data.length;
+
+    if (localEnd <= localStart) continue;
+    if (rawStart < 0) rawStart = seg.start + localStart;
+    rawEnd = seg.start + localEnd;
+  }
+
+  if (rawStart < 0 || rawEnd <= rawStart) return null;
+
+  const { collapsed, rawStartByCollapsed } = buildCollapsedMapping(text);
+  let collapsedStart = 0;
+  let collapsedEnd = collapsed.length;
+
+  for (let i = 0; i < rawStartByCollapsed.length - 1; i += 1) {
+    const r = rawStartByCollapsed[i] ?? 0;
+    if (r <= rawStart) collapsedStart = i;
+    else break;
+  }
+  for (let i = collapsedStart; i < rawStartByCollapsed.length; i += 1) {
+    const r = rawStartByCollapsed[i] ?? text.length;
+    if (r >= rawEnd) {
+      collapsedEnd = i;
+      break;
+    }
+  }
+
+  // Trim leading/trailing whitespace within collapsed slice while keeping offsets aligned.
+  while (collapsedStart < collapsedEnd && /\s/u.test(collapsed[collapsedStart] ?? "")) {
+    collapsedStart += 1;
+  }
+  while (collapsedEnd > collapsedStart && /\s/u.test(collapsed[collapsedEnd - 1] ?? "")) {
+    collapsedEnd -= 1;
+  }
+
+  const exact = collapsed.slice(collapsedStart, collapsedEnd);
+  if (exact.length < 2 || exact.length > 1000) return null;
+
+  return {
+    paragraphIndex,
+    charOffsetStart: collapsedStart,
+    charOffsetEnd: collapsedEnd,
+    quoteExact: exact,
+    quotePrefix: collapsed.slice(Math.max(0, collapsedStart - 24), collapsedStart),
+    quoteSuffix: collapsed.slice(collapsedEnd, collapsedEnd + 24),
+  };
+}
+
+/**
+ * Extracts a live prose selection snapshot from `proseEl` that works seamlessly across:
+ * - multi-paragraph selections (preserving `\n\n` paragraph breaks and `<br>` `\n` line breaks),
+ * - triple-click selections whose end lands at the next sibling boundary,
+ * - prose containing `<rt>`, `<sup>`, `[data-bubble-ui]`, `<div>`, poetry `<br>`, or custom workskin layouts.
+ * Also computes a best-effort single-paragraph `bubbleAnchor` on the starting canonical paragraph.
+ */
+export function extractProseSelection(proseEl: HTMLElement): CapturedProseSelection | null {
+  if (typeof window === "undefined") return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+
+  const rawRange = selection.getRangeAt(0);
+  const clipped = clipRangeToContainer(rawRange, proseEl);
+  if (!clipped) return null;
+
+  // Reject selections wholly contained inside interactive or ignored UI controls.
+  if (
+    isSelectionInsideIgnoredContainer(clipped.startContainer, proseEl) &&
+    isSelectionInsideIgnoredContainer(clipped.endContainer, proseEl)
+  ) {
+    return null;
+  }
+
+  const quoteText = extractCleanTextFromRange(clipped);
+  const charCount = Array.from(quoteText).length;
+  if (charCount < 2 || charCount > PROSE_SELECTION_MAX_CHARS) return null;
+
+  const paragraphs = collectProseParagraphs(proseEl);
+  let bubbleAnchor: CapturedSelectionAnchor | null = null;
+  let spannedCanonicalCount = 0;
+
+  for (let i = 0; i < paragraphs.length; i += 1) {
+    const p = paragraphs[i];
+    if (!p) continue;
+    const pClip = clipRangeToContainer(clipped, p);
+    if (!pClip) continue;
+    spannedCanonicalCount += 1;
+    if (!bubbleAnchor) {
+      bubbleAnchor = extractAnchorFromParagraphRange(p, i, clipped);
+    }
+  }
+
+  const textParagraphCount = quoteText
+    .split(/\n{2,}/u)
+    .map((block) => block.trim())
+    .filter(Boolean).length;
+  const paragraphCount = Math.max(1, textParagraphCount, spannedCanonicalCount);
+
+  return {
+    quoteText,
+    previewText: quoteText.replace(/\s+/gu, " ").trim(),
+    paragraphCount,
+    charCount,
+    isMultiParagraph: paragraphCount > 1,
+    bubbleAnchor,
+  };
+}
+
 /**
  * Extracts a W3C dual-selector anchor (`paragraphIndex`, `charOffsetStart/End`, `quoteExact`,
  * `quotePrefix <= 24`, `quoteSuffix <= 24`) from the live browser `Selection` inside `proseEl`.
  */
 export function extractSelectionAnchor(proseEl: HTMLElement): CapturedSelectionAnchor | null {
-  if (typeof window === "undefined") return null;
-  const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
-
-  const range = selection.getRangeAt(0);
-  if (!proseEl.contains(range.commonAncestorContainer)) return null;
-
-  const exact = selection.toString().replace(/\s+/gu, " ").trim();
-  if (exact.length < 2 || exact.length > 1000) return null;
-
-  const paragraphs = collectProseParagraphs(proseEl);
-  let paragraphIndex = -1;
-  let hostEl: HTMLElement | null = null;
-  for (let i = 0; i < paragraphs.length; i += 1) {
-    const p = paragraphs[i];
-    if (p && p.contains(range.startContainer)) {
-      paragraphIndex = i;
-      hostEl = p;
-      break;
-    }
-  }
-  if (paragraphIndex < 0 || !hostEl) return null;
-
-  const { text } = collectNormalizedSegments(hostEl);
-  const normalizedHost = text.replace(/\s+/gu, " ");
-  let start = normalizedHost.indexOf(exact);
-
-  // If the phrase appears multiple times, compute precise offset from range start.
-  if (start !== -1 && normalizedHost.indexOf(exact, start + 1) !== -1) {
-    try {
-      const prefixRange = new Range();
-      prefixRange.setStart(hostEl, 0);
-      prefixRange.setEnd(range.startContainer, range.startOffset);
-      const beforeNormalized = prefixRange.toString().replace(/\s+/gu, " ");
-      const candidate = normalizedHost.indexOf(exact, Math.max(0, beforeNormalized.length - 4));
-      if (candidate !== -1) start = candidate;
-    } catch {
-      // Fallback to first occurrence
-    }
-  }
-
-  if (start < 0) return null;
-  const end = start + exact.length;
-  const quotePrefix = normalizedHost.slice(Math.max(0, start - 24), start);
-  const quoteSuffix = normalizedHost.slice(end, end + 24);
-
-  return {
-    paragraphIndex,
-    charOffsetStart: start,
-    charOffsetEnd: end,
-    quoteExact: exact,
-    quotePrefix,
-    quoteSuffix,
-  };
+  return extractProseSelection(proseEl)?.bubbleAnchor ?? null;
 }

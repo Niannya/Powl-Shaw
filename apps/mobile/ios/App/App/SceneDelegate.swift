@@ -1,6 +1,38 @@
 import UIKit
+import UniformTypeIdentifiers
 import WebKit
 import Capacitor
+
+@objc(PowlShawClipboardPlugin)
+public final class PowlShawClipboardPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "PowlShawClipboardPlugin"
+    public let jsName = "PowlShawClipboard"
+    public let pluginMethods: [CAPPluginMethod] = [
+        CAPPluginMethod(name: "copyImage", returnType: CAPPluginReturnPromise)
+    ]
+
+    @objc func copyImage(_ call: CAPPluginCall) {
+        guard let rawBase64 = call.getString("base64")?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawBase64.isEmpty,
+              let data = Data(base64Encoded: rawBase64, options: .ignoreUnknownCharacters) else {
+            call.reject("Missing or invalid base64 image data")
+            return
+        }
+
+        let pngMagic: [UInt8] = [0x89, 0x50, 0x4E, 0x47]
+        guard data.count >= 8,
+              Array(data.prefix(4)) == pngMagic,
+              UIImage(data: data) != nil else {
+            call.reject("Payload is not a valid PNG image")
+            return
+        }
+
+        DispatchQueue.main.async {
+            UIPasteboard.general.setData(data, forPasteboardType: UTType.png.identifier)
+            call.resolve(["copied": true])
+        }
+    }
+}
 
 private final class PowlShawNavigationProxy: NSObject, WKNavigationDelegate {
     private static let customHostKey = "powlshaw_custom_mirror_host"
@@ -256,6 +288,7 @@ private final class PowlShawViewController: CAPBridgeViewController {
 
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
+        bridge?.registerPluginInstance(PowlShawClipboardPlugin())
         guard let webView = webView else { return }
         let proxy = PowlShawNavigationProxy(underlying: webView.navigationDelegate, bridge: bridge)
         navProxy = proxy

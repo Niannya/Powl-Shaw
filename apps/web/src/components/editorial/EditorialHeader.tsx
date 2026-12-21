@@ -54,6 +54,8 @@ interface PrimaryChannel {
   readonly label: string;
   readonly href: string;
   readonly subItems?: readonly ChannelSubItem[];
+  /** When true, omit expanded sub-items in the `< 1024px` mobile directory drawer to keep navigation scannable. */
+  readonly collapseSubItemsInDrawer?: boolean;
 }
 
 const emptySubscribe = () => () => {};
@@ -329,6 +331,7 @@ export function EditorialHeader({
       key: "lab",
       label: nav.lab,
       href: "/lab",
+      collapseSubItemsInDrawer: true,
       subItems: [
         {
           label: pages.lab.itemLoreTitle,
@@ -690,7 +693,7 @@ export function EditorialHeader({
               >
                 <span>{ch.label}</span>
               </Link>
-              {ch.subItems ? (
+              {ch.subItems && !ch.collapseSubItemsInDrawer ? (
                 <div className="flex flex-wrap gap-2 pb-2 pl-3">
                   {ch.subItems.map((sub) => (
                     <Link

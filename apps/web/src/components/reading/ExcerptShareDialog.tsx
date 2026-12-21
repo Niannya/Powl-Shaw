@@ -8,18 +8,29 @@ import {
   PaperDialog,
   StatusNotice,
 } from "@/components/primitives";
+import { formatSiteCopy } from "@/config/site-copy";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
+  canvasToPngBlob,
   clampExcerptText,
   exportExcerptCardPngBlob,
   renderExcerptCardCanvas,
   type ExcerptCardStyle,
 } from "@/lib/ui/excerpt-card-export";
-import { isCapacitorNative, shareOrSaveImageBlob } from "@/lib/ui/native-bridge";
+import {
+  copyImageBlobToClipboard,
+  isCapacitorNative,
+  shareOrSaveImageBlob,
+} from "@/lib/ui/native-bridge";
 
 const emptySubscribe = () => () => {};
 const getIsNativeClient = () => isCapacitorNative();
 const getIsNativeServer = () => false;
+const getIsCoarseClient = () =>
+  typeof window !== "undefined" &&
+  typeof window.matchMedia === "function" &&
+  window.matchMedia("(pointer: coarse)").matches;
+const getIsCoarseServer = () => false;
 
 export interface ExcerptShareSeed {
   readonly quoteText: string;
@@ -29,6 +40,7 @@ export interface ExcerptShareSeed {
   readonly sourceAuthor: string;
   readonly chapterTitle?: string | null;
   readonly sourceKind: "reading_book" | "work";
+  readonly brandLabel?: string | null;
   readonly publicUrlLabel?: string | null;
   readonly dateLabel?: string | null;
 }
@@ -54,20 +66,33 @@ const STYLE_OPTIONS: ReadonlyArray<{
 
 /**
  * WeRead-style Excerpt Card Generator Dialog (`07`, `D68`, `modern-web-guidance` dialog & copy-button).
- * - Renders live 2× DPR Canvas 2D preview with PowlShaw editorial styles (incl. vertical CJK).
- * - Supports one-click PNG download & Clipboard API image copy with external `role="status"` live region.
+ * - Renders live 2× DPR Canvas 2D card and exposes a real `<img>` preview (enabling native mobile
+ *   long-press copy/share) plus an in-memory PNG Blob for synchronous-gesture clipboard copy.
+ * - Uses native Android `FileProvider` `ClipData` / iOS `UIPasteboard` inside Capacitor APP so
+ *   pasting directly into mobile QQ / WeChat works reliably.
  */
 export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialogProps>) {
   const p5 = useExtraCopy("p5").reading;
   const mobileAppCopy = useExtraCopy("mobileApp");
   const isNative = useSyncExternalStore(emptySubscribe, getIsNativeClient, getIsNativeServer);
+  const isCoarsePointer = useSyncExternalStore(
+    emptySubscribe,
+    getIsCoarseClient,
+    getIsCoarseServer,
+  );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const cachedBlobRef = useRef<Blob | null>(null);
+  const lastStatusTextRef = useRef<string>("");
+  const copyFeedbackTimerRef = useRef<number | null>(null);
+
   const [style, setStyle] = useState<ExcerptCardStyle>("washi");
   const [includeNote, setIncludeNote] = useState<boolean>(true);
   const [includeChapter, setIncludeChapter] = useState<boolean>(true);
   const [includeMeta, setIncludeMeta] = useState<boolean>(true);
   const [includePublicUrl, setIncludePublicUrl] = useState<boolean>(true);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [exporting, setExporting] = useState<boolean>(false);
+  const [copiedTick, setCopiedTick] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{
     readonly variant: "success" | "info" | "error";
     readonly text: string;
@@ -80,10 +105,33 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
   );
   const clamped = seed ? clampExcerptText(seed.quoteText, seed.sourceKind) : null;
 
+  const announceStatus = (variant: "success" | "info" | "error", rawText: string) => {
+    // Append NBSP when repeating identical status text so VoiceOver re-announces (`modern-web-guidance`).
+    const text = rawText === lastStatusTextRef.current ? `${rawText}\u00A0` : rawText;
+    lastStatusTextRef.current = text;
+    setStatusMessage({ variant, text });
+  };
+
   useEffect(() => {
-    if (!seed || !canvasRef.current) return;
+    return () => {
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    cachedBlobRef.current = null;
+    if (!seed || !canvasRef.current) {
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+      return;
+    }
     let cancelled = false;
-    void renderExcerptCardCanvas(canvasRef.current, {
+    const canvas = canvasRef.current;
+    void renderExcerptCardCanvas(canvas, {
       quoteText: seed.quoteText,
       noteText: hasNote ? (seed.noteText ?? null) : null,
       noteAuthor: seed.noteAuthor ?? null,
@@ -91,6 +139,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       sourceAuthor: seed.sourceAuthor,
       chapterTitle: seed.chapterTitle ?? null,
       sourceKind: seed.sourceKind,
+      brandLabel: seed.brandLabel ?? null,
       publicUrlLabel: seed.publicUrlLabel ?? null,
       dateLabel: seed.dateLabel ?? null,
       style,
@@ -98,11 +147,22 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       includeChapter: hasChapter && includeChapter,
       includeMeta,
       includePublicUrl: hasPublicUrl && includePublicUrl && style !== "vertical",
-    }).catch(() => {
-      if (!cancelled) {
-        setStatusMessage({ variant: "error", text: p5.shareCardCopyFallbackNotice });
-      }
-    });
+    })
+      .then(() => canvasToPngBlob(canvas))
+      .then((blob) => {
+        if (cancelled) return;
+        cachedBlobRef.current = blob;
+        const nextUrl = URL.createObjectURL(blob);
+        setPreviewUrl((prev) => {
+          if (prev) URL.revokeObjectURL(prev);
+          return nextUrl;
+        });
+      })
+      .catch(() => {
+        if (!cancelled) {
+          announceStatus("error", p5.shareCardCopyFallbackNotice);
+        }
+      });
     return () => {
       cancelled = true;
     };
@@ -119,6 +179,15 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     style,
   ]);
 
+  useEffect(() => {
+    return () => {
+      setPreviewUrl((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return null;
+      });
+    };
+  }, []);
+
   const buildInput = () => {
     if (!seed) return null;
     return {
@@ -129,6 +198,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       sourceAuthor: seed.sourceAuthor,
       chapterTitle: seed.chapterTitle ?? null,
       sourceKind: seed.sourceKind,
+      brandLabel: seed.brandLabel ?? null,
       publicUrlLabel: seed.publicUrlLabel ?? null,
       dateLabel: seed.dateLabel ?? null,
       style,
@@ -139,30 +209,38 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     };
   };
 
+  const buildFilename = (sourceTitle: string, activeStyle: ExcerptCardStyle) => {
+    const safeTitle =
+      sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
+    return `powlshaw-${safeTitle}-${activeStyle}.png`;
+  };
+
+  const resolveLatestBlob = async () => {
+    if (cachedBlobRef.current) return cachedBlobRef.current;
+    const payload = buildInput();
+    if (!payload) return null;
+    const { blob } = await exportExcerptCardPngBlob(payload);
+    cachedBlobRef.current = blob;
+    return blob;
+  };
+
   const handleDownload = async () => {
     const payload = buildInput();
     if (!payload || exporting) return;
     setExporting(true);
     setStatusMessage(null);
     try {
-      const { blob } = await exportExcerptCardPngBlob(payload);
-      const safeTitle =
-        payload.sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
-      const filename = `powlshaw-${safeTitle}-${payload.style}.png`;
+      const blob = await resolveLatestBlob();
+      if (!blob) return;
+      const filename = buildFilename(payload.sourceTitle, payload.style);
 
       const shareOutcome = await shareOrSaveImageBlob(blob, filename, payload.sourceTitle);
       if (shareOutcome === "shared") {
-        setStatusMessage({
-          variant: "success",
-          text: mobileAppCopy.shareCardNativeSharedNotice,
-        });
+        announceStatus("success", mobileAppCopy.shareCardNativeSharedNotice);
         return;
       }
       if (shareOutcome === "cancelled") {
-        setStatusMessage({
-          variant: "info",
-          text: mobileAppCopy.shareCardNativeCancelledNotice,
-        });
+        announceStatus("info", mobileAppCopy.shareCardNativeCancelledNotice);
         return;
       }
 
@@ -174,9 +252,9 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       link.click();
       link.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 4000);
-      setStatusMessage({ variant: "success", text: p5.shareCardDownloadedNotice });
+      announceStatus("success", p5.shareCardDownloadedNotice);
     } catch {
-      setStatusMessage({ variant: "error", text: p5.shareCardCopyFallbackNotice });
+      announceStatus("error", p5.shareCardCopyFallbackNotice);
     } finally {
       setExporting(false);
     }
@@ -184,45 +262,60 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
 
   const handleCopyImage = () => {
     const payload = buildInput();
-    if (!payload || exporting) return;
-    setExporting(true);
+    if (!payload) return;
     setStatusMessage(null);
-    if (
-      typeof navigator === "undefined" ||
-      !navigator.clipboard?.write ||
-      typeof ClipboardItem === "undefined"
-    ) {
-      setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
-      setExporting(false);
+    const filename = buildFilename(payload.sourceTitle, payload.style);
+    const readyBlob = cachedBlobRef.current;
+
+    const finishCopy = (outcome: "copied_native" | "copied_web" | "unsupported") => {
+      if (copyFeedbackTimerRef.current !== null) {
+        window.clearTimeout(copyFeedbackTimerRef.current);
+      }
+      if (outcome === "copied_native") {
+        setCopiedTick(true);
+        announceStatus("success", p5.shareCardCopiedNativeNotice);
+        copyFeedbackTimerRef.current = window.setTimeout(() => setCopiedTick(false), 2200);
+        return;
+      }
+      if (outcome === "copied_web") {
+        setCopiedTick(true);
+        announceStatus(
+          "success",
+          isCoarsePointer ? p5.shareCardCopiedMobileWebNotice : p5.shareCardCopiedNotice,
+        );
+        copyFeedbackTimerRef.current = window.setTimeout(() => setCopiedTick(false), 2200);
+        return;
+      }
+      setCopiedTick(false);
+      announceStatus(
+        "info",
+        isCoarsePointer || isNative
+          ? p5.shareCardCopyMobileWebFallbackNotice
+          : p5.shareCardCopyFallbackNotice,
+      );
+    };
+
+    // Prefer already-encoded PNG Blob so `navigator.clipboard.write()` executes synchronously inside the click gesture.
+    if (readyBlob) {
+      void copyImageBlobToClipboard(readyBlob, filename).then(finishCopy);
       return;
     }
-    try {
-      // Pass a Promise synchronously into ClipboardItem so iOS Safari/WKWebView keeps user gesture activation.
-      const item = new ClipboardItem({
-        "image/png": exportExcerptCardPngBlob(payload).then((r) => r.blob),
-      });
-      void navigator.clipboard
-        .write([item])
-        .then(() => {
-          setStatusMessage({ variant: "success", text: p5.shareCardCopiedNotice });
-        })
-        .catch(() => {
-          setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
-        })
-        .finally(() => {
-          setExporting(false);
-        });
-    } catch {
-      setStatusMessage({ variant: "info", text: p5.shareCardCopyFallbackNotice });
-      setExporting(false);
-    }
+
+    // Fallback when user clicks before initial preview Blob finishes encoding.
+    void resolveLatestBlob()
+      .then((blob) => (blob ? copyImageBlobToClipboard(blob, filename) : ("unsupported" as const)))
+      .then(finishCopy)
+      .catch(() => finishCopy("unsupported"));
   };
+
+  const showMobileLongPressHint = !isNative && isCoarsePointer && Boolean(previewUrl);
 
   return (
     <PaperDialog
       open={seed !== null}
       onClose={() => {
         setStatusMessage(null);
+        setCopiedTick(false);
         onClose();
       }}
       title={p5.shareCardDialogTitle}
@@ -232,12 +325,30 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     >
       {seed ? (
         <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,1fr)_220px]">
-          <div className="flex flex-col items-center justify-center border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3">
+          <div className="flex flex-col items-center justify-center gap-2 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3">
             <canvas
               ref={canvasRef}
-              aria-label={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
-              className="max-h-[40dvh] w-auto max-w-full border border-[var(--border-hair)] sm:max-h-[58vh]"
+              aria-hidden={previewUrl ? "true" : undefined}
+              aria-label={previewUrl ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
+              className={
+                previewUrl
+                  ? "sr-only"
+                  : "max-h-[40dvh] w-auto max-w-full border border-[var(--border-hair)] sm:max-h-[58vh]"
+              }
             />
+            {previewUrl ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={previewUrl}
+                alt={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
+                className="max-h-[40dvh] w-auto max-w-full select-none border border-[var(--border-hair)] sm:max-h-[58vh]"
+              />
+            ) : null}
+            {showMobileLongPressHint ? (
+              <p className="m-0 text-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                {p5.shareCardLongPressHint}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-4 font-[family-name:var(--font-ui)] text-[12px] font-medium">
@@ -310,9 +421,9 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
               ) : null}
             </div>
 
-            {clamped?.truncated && seed.sourceKind === "reading_book" ? (
+            {clamped?.truncated ? (
               <p className="m-0 border-l-2 border-[var(--border-control)] pl-2 text-[12px] leading-[1.6] text-[var(--ink-muted)]">
-                {p5.shareCardTruncatedHint}
+                {formatSiteCopy(p5.shareCardTruncatedHint, { limit: clamped.limit })}
               </p>
             ) : null}
 
@@ -323,18 +434,15 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 disabled={exporting}
                 onClick={() => void handleDownload()}
               >
-                <Icon name={isNative ? "share-2" : "download"} size={14} />
+                <Icon name={isNative || isCoarsePointer ? "share-2" : "download"} size={14} />
                 <span>
-                  {isNative ? mobileAppCopy.shareCardNativeAction : p5.shareCardDownloadAction}
+                  {isNative || isCoarsePointer
+                    ? mobileAppCopy.shareCardNativeAction
+                    : p5.shareCardDownloadAction}
                 </span>
               </ArictiaButton>
-              <PaperButton
-                type="button"
-                variant="secondary"
-                disabled={exporting}
-                onClick={handleCopyImage}
-              >
-                <Icon name="copy" size={13} />
+              <PaperButton type="button" variant="secondary" onClick={handleCopyImage}>
+                <Icon name={copiedTick ? "check" : "copy"} size={13} />
                 <span>{p5.shareCardCopyImageAction}</span>
               </PaperButton>
             </div>

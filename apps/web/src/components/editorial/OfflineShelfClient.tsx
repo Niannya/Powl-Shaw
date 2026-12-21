@@ -1,12 +1,15 @@
 "use client";
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { EmptyState, Icon, PaperButton, StatusNotice } from "@/components/primitives";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
+import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/ExcerptShareDialog";
+import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
 import { syncClientAccountScope, useAccountScope } from "@/lib/ui/auth-cookie";
+import type { CapturedProseSelection } from "@/lib/ui/bubble-anchors";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   clearOfflineReadingEntries,
@@ -50,6 +53,7 @@ export function OfflineShelfClient({
   accountScope = null,
 }: Readonly<{ accountScope?: string | null }> = {}) {
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const p5Reading = useExtraCopy("p5").reading;
   const clientScope = useAccountScope();
   const effectiveScope = accountScope ?? clientScope;
   useEffect(() => {
@@ -66,6 +70,10 @@ export function OfflineShelfClient({
   );
   const [activeEntry, setActiveEntry] = useState<OfflineReadingEntry | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [latchedSelection, setLatchedSelection] = useState<CapturedProseSelection | null>(null);
+  const [selectionClearSeq, setSelectionClearSeq] = useState(0);
+  const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
+  const proseRef = useRef<HTMLDivElement | null>(null);
   const { fontStepIndex, activeFontSizePx } = useReaderPrefs(null);
 
   useEffect(() => {
@@ -127,12 +135,36 @@ export function OfflineShelfClient({
   const recentEntries = entries.filter((item) => !item.pinned);
 
   if (activeEntry) {
+    const openOfflineExcerptShare = (quoteText: string) => {
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const safePublicUrl =
+        activeEntry.kind === "work" &&
+        activeEntry.accessScope === "public" &&
+        activeEntry.href.startsWith("/") &&
+        !activeEntry.href.startsWith("//")
+          ? `${origin}${activeEntry.href}`
+          : null;
+      setShareSeed({
+        quoteText,
+        sourceTitle: activeEntry.title,
+        sourceAuthor: activeEntry.authorLabel ?? "",
+        chapterTitle: activeEntry.subtitle ?? null,
+        sourceKind: activeEntry.kind === "reading" ? "reading_book" : "work",
+        publicUrlLabel: safePublicUrl,
+        dateLabel: new Date().toISOString().slice(0, 10),
+      });
+    };
+
     return (
       <div className="mx-auto max-w-[46rem]">
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-3 font-[family-name:var(--font-ui)] text-[12px] font-medium">
           <button
             type="button"
-            onClick={() => setActiveEntry(null)}
+            onClick={() => {
+              setLatchedSelection(null);
+              setShareSeed(null);
+              setActiveEntry(null);
+            }}
             className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border-0 bg-transparent px-1 text-[var(--ink-primary)] underline-offset-4 hover:underline"
           >
             <Icon name="arrow-left" size={14} />
@@ -140,6 +172,21 @@ export function OfflineShelfClient({
           </button>
 
           <div className="flex flex-wrap items-center gap-2">
+            {latchedSelection ? (
+              <button
+                type="button"
+                onClick={() => {
+                  const quote = latchedSelection.quoteText;
+                  setLatchedSelection(null);
+                  setSelectionClearSeq((n) => n + 1);
+                  openOfflineExcerptShare(quote);
+                }}
+                className="inline-flex min-h-[44px] cursor-pointer items-center gap-1 border border-[var(--accent-vermilion)] bg-[var(--surface-mark-reading)] px-2.5 text-[var(--accent-vermilion-ink)]"
+              >
+                <Icon name="image" size={13} />
+                <span>{p5Reading.shareCardActionShort}</span>
+              </button>
+            ) : null}
             <button
               type="button"
               disabled={fontStepIndex <= 0}
@@ -199,10 +246,23 @@ export function OfflineShelfClient({
           </header>
 
           <div
+            ref={proseRef}
             className="ps-prose ps-reading-chapter-prose mx-auto max-w-[var(--measure-book)] text-[var(--ink-primary)]"
             dangerouslySetInnerHTML={{ __html: activeEntry.contentHtml }}
           />
         </article>
+
+        <SelectionFloatBar
+          proseRef={proseRef}
+          enabled={activeEntry.contentHtml.trim().length > 0}
+          suppressed={shareSeed !== null}
+          showBubbleActions={false}
+          onCaptureChange={setLatchedSelection}
+          clearSignal={selectionClearSeq}
+          onShareExcerpt={(selection) => openOfflineExcerptShare(selection.quoteText)}
+        />
+
+        <ExcerptShareDialog seed={shareSeed} onClose={() => setShareSeed(null)} />
       </div>
     );
   }

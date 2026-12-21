@@ -52,6 +52,7 @@ import {
   applyBubbleQuoteHighlights,
   clearBubbleQuoteHighlights,
   rebindChapterBubbles,
+  type CapturedProseSelection,
   type CapturedSelectionAnchor,
 } from "@/lib/ui/bubble-anchors";
 import {
@@ -135,9 +136,8 @@ export function WorkReadingClient({
       }
     };
   }, []);
-  const [pendingNotesAnchor, setPendingNotesAnchor] = useState<CapturedSelectionAnchor | null>(
-    null,
-  );
+  const [pendingNotesSelection, setPendingNotesSelection] =
+    useState<CapturedProseSelection | null>(null);
   const [notesComment, setNotesComment] = useState<string>("");
   const [notesAuthorSlug, setNotesAuthorSlug] = useState<string>("");
   const [submittingNoteQuote, setSubmittingNoteQuote] = useState<boolean>(false);
@@ -155,6 +155,8 @@ export function WorkReadingClient({
   );
   const proseRef = useRef<HTMLDivElement | null>(null);
   const [excerptShareSeed, setExcerptShareSeed] = useState<ExcerptShareSeed | null>(null);
+  const [latchedSelection, setLatchedSelection] = useState<CapturedProseSelection | null>(null);
+  const [selectionClearSeq, setSelectionClearSeq] = useState(0);
 
   const chapterSlugParam = view.currentChapter?.slug ?? null;
 
@@ -242,7 +244,37 @@ export function WorkReadingClient({
       .sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
   }, [workBubbles]);
 
-  // Register Track 1 bubbles toggle in `(book)` eyebrow ONLY for logged-in members (`07 §3.1`, guest = zero toggle)
+  const openExcerptShareFromText = useCallback(
+    (quoteText: string) => {
+      const authorLabel =
+        view.bylines.kind === "signed"
+          ? view.bylines.authors.map((a) => a.displayName).join(" · ")
+          : view.bylines.stageAliasCode;
+      const origin = typeof window !== "undefined" ? window.location.origin : "";
+      const publicUrl =
+        canQuoteToPublicNotes && view.bylines.kind === "signed"
+          ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
+          : null;
+      setExcerptShareSeed({
+        quoteText,
+        sourceTitle: view.work.title,
+        sourceAuthor: authorLabel,
+        chapterTitle: view.currentChapter?.title ?? null,
+        sourceKind: "work",
+        publicUrlLabel: publicUrl,
+        dateLabel: new Date().toISOString().slice(0, 10),
+      });
+    },
+    [
+      canQuoteToPublicNotes,
+      view.bylines,
+      view.currentChapter?.title,
+      view.work.slug,
+      view.work.title,
+    ],
+  );
+
+  // Register Track 1 bubbles toggle, title, TOC & contextual share in `(book)` eyebrow (`07 §3.1`, guest = zero bubble toggle)
   const bookShellOverrides = useMemo(() => {
     const backHref = chapterSlugParam
       ? `/works/${encodeURIComponent(view.work.slug)}`
@@ -250,10 +282,23 @@ export function WorkReadingClient({
     const bubbleToggleState = (
       workBubblesEnabled ? p5Reading.workBubblesToggleOn : p5Reading.workBubblesToggleOff
     ).split("：")[1];
+    const centerTitle = view.currentChapter
+      ? `${view.work.title} · ${view.currentChapter.title}`
+      : view.work.title;
     return {
       mode: "work" as const,
       showStandardPaper: true,
       backHref,
+      centerTitle,
+      ...(view.toc.length > 0
+        ? {
+            tocTrigger: {
+              label: readerBar.toc,
+              pressed: tocOpen,
+              onClick: () => setTocOpen(true),
+            },
+          }
+        : {}),
       ...(isLoggedIn
         ? {
             bubblesToggle: {
@@ -277,17 +322,40 @@ export function WorkReadingClient({
           }
         : {}),
       ...(offlineSaveSlot ? { offlineSave: offlineSaveSlot } : {}),
+      ...(latchedSelection
+        ? {
+            quickShareAction: {
+              label: p5Reading.quickSelectionOpenAction,
+              compactLabel: p5Reading.shareCardActionShort,
+              onClick: () => {
+                const quote = latchedSelection.quoteText;
+                setLatchedSelection(null);
+                setSelectionClearSeq((n) => n + 1);
+                openExcerptShareFromText(quote);
+              },
+            },
+          }
+        : {}),
     };
   }, [
     chapterSlugParam,
     isLoggedIn,
+    latchedSelection,
     offlineSaveSlot,
+    openExcerptShareFromText,
+    p5Reading.quickSelectionOpenAction,
     p5Reading.quoteDrawerTabLabel,
+    p5Reading.shareCardActionShort,
     p5Reading.workBubblesToggleOff,
     p5Reading.workBubblesToggleOn,
     readerBar.bubblesToggle,
+    readerBar.toc,
+    tocOpen,
     view.backlinks.volume?.href,
+    view.currentChapter,
+    view.toc.length,
     view.work.slug,
+    view.work.title,
     workBubbles,
     workBubblesEnabled,
   ]);
@@ -377,7 +445,7 @@ export function WorkReadingClient({
   }, [view.currentChapter, view.toc]);
 
   const handleSubmitQuoteToNotes = async () => {
-    if (!pendingNotesAnchor || submittingNoteQuote || !canTransferHighlightToNotes) return;
+    if (!pendingNotesSelection || submittingNoteQuote || !canTransferHighlightToNotes) return;
     const trimmed = notesComment.trim().replace(/\/heimu\{([^}]+)\}/g, "%%$1%%");
     if (!trimmed) {
       setNoteQuoteError(p6Salon.errorInvalidInput);
@@ -397,7 +465,7 @@ export function WorkReadingClient({
           ...(view.currentChapter && currentChapterIndex
             ? { chapterIndex: currentChapterIndex }
             : {}),
-          quoteText: pendingNotesAnchor.quoteExact.slice(0, 1000),
+          quoteText: pendingNotesSelection.quoteText.slice(0, 1000),
         },
       });
       if (!res.ok) {
@@ -921,10 +989,12 @@ export function WorkReadingClient({
             excerptShareSeed !== null ||
             tocOpen ||
             skinSourceOpen ||
-            pendingNotesAnchor !== null
+            pendingNotesSelection !== null
           }
           showBubbleActions={isLoggedIn && workBubblesEnabled}
           savingQuickPrivate={savingQuickPrivate}
+          onCaptureChange={setLatchedSelection}
+          clearSignal={selectionClearSeq}
           onDropBubble={
             isLoggedIn && workBubblesEnabled
               ? (anchor) => {
@@ -940,30 +1010,11 @@ export function WorkReadingClient({
               ? (anchor) => void handleQuickPrivateWorkBubble(anchor)
               : undefined
           }
-          onShareExcerpt={(anchor) => {
-            const authorLabel =
-              view.bylines.kind === "signed"
-                ? view.bylines.authors.map((a) => a.displayName).join(" · ")
-                : view.bylines.stageAliasCode;
-            const origin = typeof window !== "undefined" ? window.location.origin : "";
-            const publicUrl =
-              canQuoteToPublicNotes && view.bylines.kind === "signed"
-                ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
-                : null;
-            setExcerptShareSeed({
-              quoteText: anchor.quoteExact,
-              sourceTitle: view.work.title,
-              sourceAuthor: authorLabel,
-              chapterTitle: view.currentChapter?.title ?? null,
-              sourceKind: "work",
-              publicUrlLabel: publicUrl,
-              dateLabel: new Date().toISOString().slice(0, 10),
-            });
-          }}
+          onShareExcerpt={(selection) => openExcerptShareFromText(selection.quoteText)}
           onTransferToNotes={
             isLoggedIn && canTransferHighlightToNotes
-              ? (anchor) => {
-                  setPendingNotesAnchor(anchor);
+              ? (selection) => {
+                  setPendingNotesSelection(selection);
                   setNotesComment("");
                   setNoteQuoteError(null);
                   setNoteQuoteSuccess(false);
@@ -1044,14 +1095,14 @@ export function WorkReadingClient({
 
       {/* One-Click Public Revealed Original Highlight -> Salon NOTES Dialog (`08 §3.2`, `D75`) */}
       <PaperDialog
-        open={pendingNotesAnchor !== null}
-        onClose={() => setPendingNotesAnchor(null)}
+        open={pendingNotesSelection !== null}
+        onClose={() => setPendingNotesSelection(null)}
         title={p6Salon.quoteToNotesDialogTitle}
       >
-        {pendingNotesAnchor ? (
+        {pendingNotesSelection ? (
           <div data-zone="salon" className="flex flex-col gap-4">
-            <blockquote className="m-0 border-l-2 border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-3.5 py-2.5 font-[family-name:var(--font-marginalia)] text-[0.92rem] leading-[1.8] text-[var(--ink-secondary)]">
-              <p className="m-0">「{pendingNotesAnchor.quoteExact}」</p>
+            <blockquote className="m-0 border-l-2 border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-3.5 py-2.5 font-[family-name:var(--font-marginalia)] text-[0.92rem] leading-[1.8] whitespace-pre-line text-[var(--ink-secondary)]">
+              <p className="m-0">「{pendingNotesSelection.quoteText}」</p>
               <footer className="mt-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 《{view.work.title}》{view.currentChapter ? ` · ${view.currentChapter.title}` : ""}
               </footer>
@@ -1061,7 +1112,10 @@ export function WorkReadingClient({
               <div className="flex flex-col gap-3">
                 <StatusNotice variant="success">{p6Salon.quoteToNotesSuccess}</StatusNotice>
                 <div className="flex items-center justify-end gap-3">
-                  <PaperButton variant="secondary" onClick={() => setPendingNotesAnchor(null)}>
+                  <PaperButton
+                    variant="secondary"
+                    onClick={() => setPendingNotesSelection(null)}
+                  >
                     {p6Salon.cancelAction}
                   </PaperButton>
                   <Link
@@ -1113,7 +1167,10 @@ export function WorkReadingClient({
                 ) : null}
 
                 <div className="flex items-center justify-end gap-2.5">
-                  <PaperButton variant="secondary" onClick={() => setPendingNotesAnchor(null)}>
+                  <PaperButton
+                    variant="secondary"
+                    onClick={() => setPendingNotesSelection(null)}
+                  >
                     {p6Salon.cancelAction}
                   </PaperButton>
                   <button

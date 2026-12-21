@@ -6,6 +6,12 @@
 
 ---
 
+## 2026-12-22 阅读顶栏三档重构、跨段书摘分享与双端原生剪贴板基线（`v0.2.8`）
+
+- **目录减负与三档阅读顶栏重构**：`EditorialHeader` 在 `< 1024px`「目录」抽屉中收起实验室 6 个子栏仅显示「实验室」（桌面悬停保留）；`BookShellFrame` 按 `< 640px` / `640–1023px` / `≥ 1024px` 三档精简外显与抽屉/弹窗分工（零重复项，作品页补齐标题、目录与选段书摘入口），全尺寸在顶栏最右侧外置独立小巧「隐藏顶栏」按钮（`^`），隐藏态于右上角保留极简半透明小耳签（`v`）恢复。
+- **跨段实时选区与全站多阅读面书摘分享**：`bubble-anchors.ts` 新增 `extractProseSelection()` 与 `rangesOverlap()`，解耦跨段/诗歌 `<br>` / `<rt>` / `<sup>` / 自定义排版选区与单段气泡锚点，解决跨段停在第一段与非共读区难触发问题；`excerpt-card-export.ts` 单卡上限放宽为共读 900 字、原创作品与文章 1500 字；书摘分享全面覆盖共读室、作品正文页、`/offline` 离线阅读页、共读随笔详情页、展厅帖文详情页与时光机旧文页。
+- **跨端书摘图片复制（适配 QQ / 微信）与 `v0.2.8` 发布**：Android 新增 `PowlShawClipboardPlugin.java`（`FileProvider` `ClipData.newUri`）并在 `MainActivity` 注册，iOS 在 `SceneDelegate.swift` 内置 `PowlShawClipboardPlugin`（`UIPasteboard` PNG）；`ExcerptShareDialog` 改为预编码 PNG 缓存 + 真实 `<img>` 预览（手机浏览器支持长按复制/转发）与同步手势 `ClipboardItem` 写入；网页与双端共用 `apps/web/src/config/mobile-releases/0.2.8.json` 升级至 `v0.2.8`。
+
 ## 2026-12-21 展厅合集与置顶、FOLIOS 层级、提问箱重构与共读室双轨进度记忆基线（迁移 `0013` · `v0.2.7`）
 
 - **53 表迁移至 `0013_salon_pinning_collections_reading_resume.sql`**：`works` 新增 `folio_pinned` 及 `idx_works_folio_pinned_pub`；`salon_posts` 新增 `collection_notes_json` 及 `idx_salon_posts_collections`；`reading_enrollments` 新增 `current_chapter_index`、`current_scroll_paragraph`、`current_scroll_ratio` 与 `last_read_at` 并由原 `last_chapter_index`/`last_scroll_paragraph` 回填。

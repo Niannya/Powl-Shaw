@@ -29,6 +29,7 @@ import {
   clearBubbleQuoteHighlights,
   collectProseParagraphs,
   rebindChapterBubbles,
+  type CapturedProseSelection,
   type CapturedSelectionAnchor,
   type ReboundChapterBubbles,
 } from "@/lib/ui/bubble-anchors";
@@ -100,7 +101,7 @@ export function ReadingRoomClient({
   const [shareSeed, setShareSeed] = useState<ExcerptShareSeed | null>(null);
   const [bookmarks, setBookmarks] = useState<readonly ReadingBookmarkDto[]>([]);
   const [bookmarkBusy, setBookmarkBusy] = useState<boolean>(false);
-  const [latchedAnchor, setLatchedAnchor] = useState<CapturedSelectionAnchor | null>(null);
+  const [latchedSelection, setLatchedSelection] = useState<CapturedProseSelection | null>(null);
   const [guideVisible, setGuideVisible] = useState<boolean>(false);
   const [publishChoice, setPublishToWall] = useState<boolean | null>(null);
   const [defaultPublic, setDefaultPublic] = useState(false);
@@ -1074,14 +1075,14 @@ export function ReadingRoomClient({
               onClick: () => void handleAddOrToggleCurrentBookmark(),
             },
           }),
-      ...(latchedAnchor
+      ...(latchedSelection
         ? {
             quickShareAction: {
               label: p5.quickSelectionOpenAction,
               compactLabel: p5.shareCardActionShort,
               onClick: () => {
-                const quote = latchedAnchor.quoteExact;
-                setLatchedAnchor(null);
+                const quote = latchedSelection.quoteText;
+                setLatchedSelection(null);
                 setSelectionClearSeq((n) => n + 1);
                 setShareSeed({
                   quoteText: quote,
@@ -1108,7 +1109,7 @@ export function ReadingRoomClient({
       isRetiredChapter,
       handleAddOrToggleCurrentBookmark,
       handleToggleSpoilerLock,
-      latchedAnchor,
+      latchedSelection,
       offlineSaveSlot,
       p5.bookmarkAddAction,
       p5.bookmarkCompact,
@@ -1424,7 +1425,7 @@ export function ReadingRoomClient({
         suppressed={tocOpen || notesOpen || shareSeed !== null}
         showBubbleActions={viewerEnrollment.canWriteBubbles}
         savingQuickPrivate={savingQuickPrivate}
-        onCaptureChange={setLatchedAnchor}
+        onCaptureChange={setLatchedSelection}
         onDropBubble={
           viewerEnrollment.canWriteBubbles
             ? (anchor) => {
@@ -1440,9 +1441,9 @@ export function ReadingRoomClient({
             ? (anchor) => void handleQuickPrivateSave(anchor)
             : undefined
         }
-        onShareExcerpt={(anchor) =>
+        onShareExcerpt={(selection) =>
           setShareSeed({
-            quoteText: anchor.quoteExact,
+            quoteText: selection.quoteText,
             sourceTitle: book.title,
             sourceAuthor: book.bookAuthor,
             chapterTitle: `第 ${currentChapter.chapterIndex} 章 · ${currentChapter.title}`,

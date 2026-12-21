@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { ArictiaButton, EmptyState, Icon, RouteHeadingFocus, Stamp } from "@/components/primitives";
+import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { formatSiteCopy } from "@/config/site-copy";
 import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getOptionalServerActor } from "@/app/(editorial)/desk/_data";
@@ -156,15 +157,37 @@ export default async function ReadingEssayDetailPage(props: {
                 {p5.essayExpandAction}
               </span>
             </summary>
-            <div
+            <ProseExcerptShareWrapper
+              html={essay.contentHtml}
               className="ps-prose mt-5 max-w-[var(--measure-book)] border-t border-[var(--border-hair)] pt-5 text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
-              dangerouslySetInnerHTML={{ __html: essay.contentHtml }}
+              sourceTitle={essay.title}
+              sourceAuthor={essay.author.displayName}
+              chapterTitle={`《${bookTitle}》 · ${bookAuthor}`}
+              sourceKind="work"
+              brandBadgeKey="shareCardSourceEssayBadge"
+              publicUrlPath={
+                essay.visibility === "members_only"
+                  ? null
+                  : `/reading/${encodeURIComponent(bookSlug)}/essays/${encodeURIComponent(essayId)}`
+              }
+              dateLabel={essay.publishedDateLabel}
             />
           </details>
         ) : (
-          <div
+          <ProseExcerptShareWrapper
+            html={essay.contentHtml}
             className="ps-prose mt-6 max-w-[var(--measure-book)] text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
-            dangerouslySetInnerHTML={{ __html: essay.contentHtml }}
+            sourceTitle={essay.title}
+            sourceAuthor={essay.author.displayName}
+            chapterTitle={`《${bookTitle}》 · ${bookAuthor}`}
+            sourceKind="work"
+            brandBadgeKey="shareCardSourceEssayBadge"
+            publicUrlPath={
+              essay.visibility === "members_only"
+                ? null
+                : `/reading/${encodeURIComponent(bookSlug)}/essays/${encodeURIComponent(essayId)}`
+            }
+            dateLabel={essay.publishedDateLabel}
           />
         )}
 
