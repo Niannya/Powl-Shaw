@@ -222,7 +222,8 @@ export async function listAskboxWorkCatalog(
       row["edition_number"] === null || row["edition_number"] === undefined
         ? null
         : Number(row["edition_number"]),
-    roundCode: typeof row["round_code"] === "string" && row["round_code"] ? row["round_code"] : null,
+    roundCode:
+      typeof row["round_code"] === "string" && row["round_code"] ? row["round_code"] : null,
     parentTitle:
       typeof row["parent_title"] === "string" && row["parent_title"] ? row["parent_title"] : null,
     workCount: Number(row["work_count"] ?? 0),

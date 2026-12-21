@@ -98,10 +98,7 @@ export function SalonThreadBibliography({
   };
 
   return (
-    <section
-      aria-label={heading}
-      className="mt-7 border-t border-[var(--border-hair)] pt-5"
-    >
+    <section aria-label={heading} className="mt-7 border-t border-[var(--border-hair)] pt-5">
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.12em] text-[var(--ink-muted)]">
           {heading}

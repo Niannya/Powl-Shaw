@@ -161,11 +161,7 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
   }
 
   return (
-    <section
-      id="box-letters"
-      aria-label={sectionEyebrow}
-      className="flex min-w-0 flex-col gap-4"
-    >
+    <section id="box-letters" aria-label={sectionEyebrow} className="flex min-w-0 flex-col gap-4">
       {!received && !sent ? <SectionRule eyebrow={sectionEyebrow} spacingTop="none" /> : null}
       {received && !item ? (
         <div className="flex flex-wrap items-center justify-between gap-x-6">

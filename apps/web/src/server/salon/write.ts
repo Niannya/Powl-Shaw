@@ -268,7 +268,9 @@ export async function createSalonPost(
 ): Promise<CreateSalonPostResult> {
   const isCollectionInput = params.selection !== undefined;
   const rawObj =
-    typeof params.rawInput === "object" && params.rawInput !== null && !Array.isArray(params.rawInput)
+    typeof params.rawInput === "object" &&
+    params.rawInput !== null &&
+    !Array.isArray(params.rawInput)
       ? (params.rawInput as Record<string, unknown>)
       : null;
   const emptyCollectionIntro =
@@ -290,8 +292,7 @@ export async function createSalonPost(
     return fail(403, "forbidden");
   }
 
-  const body =
-    emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
+  const body = emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
   if (!emptyCollectionIntro && body.html.trim().length === 0) return fail(400, "invalid_input");
 
   const id = randomUUID();
@@ -321,7 +322,7 @@ export async function createSalonPost(
       ? await resolveSelectionWithNotes(tx, params.actor.id, selection.data, publicPost)
       : null;
     const referenceIds = selection
-      ? resolvedSelection?.referenceIdsJson ?? null
+      ? (resolvedSelection?.referenceIdsJson ?? null)
       : serializeSalonReferenceIds(references);
     const collectionNotesJson = resolvedSelection?.collectionNotesJson ?? "{}";
     if (
@@ -464,7 +465,9 @@ export async function updateSalonPost(
 ): Promise<UpdateSalonPostResult> {
   const isCollectionInput = params.selection !== undefined;
   const rawObj =
-    typeof params.rawInput === "object" && params.rawInput !== null && !Array.isArray(params.rawInput)
+    typeof params.rawInput === "object" &&
+    params.rawInput !== null &&
+    !Array.isArray(params.rawInput)
       ? (params.rawInput as Record<string, unknown>)
       : null;
   const emptyCollectionIntro =
@@ -485,8 +488,7 @@ export async function updateSalonPost(
   const limited = await enforceNamedAction(client, "salon_post_update", actor.id, now);
   if (!limited.allowed) return fail(429, "rate_limited", limited.retryAfterSeconds);
 
-  const body =
-    emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
+  const body = emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
   if (!emptyCollectionIntro && body.html.trim().length === 0) return fail(400, "invalid_input");
 
   const publicPost = input.visibility === "public";
@@ -536,7 +538,7 @@ export async function updateSalonPost(
       ? await resolveSelectionWithNotes(tx, params.actor.id, selection.data, publicPost)
       : null;
     const referenceIds = selection
-      ? resolvedSelection?.referenceIdsJson ?? null
+      ? (resolvedSelection?.referenceIdsJson ?? null)
       : serializeSalonReferenceIds(references);
     const collectionNotesJson = resolvedSelection?.collectionNotesJson ?? "{}";
     if (
@@ -1008,11 +1010,7 @@ export async function toggleFolioWorkPin(
     });
     const row = found.rows[0] as Row | undefined;
     const vis = str(row?.["visibility"]);
-    if (
-      !row ||
-      num(row["folio_listed"]) !== 1 ||
-      (vis !== "published" && vis !== "members_only")
-    ) {
+    if (!row || num(row["folio_listed"]) !== 1 || (vis !== "published" && vis !== "members_only")) {
       return fail(404, "not_found");
     }
     const workId = str(row["id"]);

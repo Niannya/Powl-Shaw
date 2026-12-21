@@ -159,7 +159,10 @@ export function SalonThreadsClient({
                 </Link>
               </div>
 
-              <span aria-hidden="true" className="hidden h-3 w-px bg-[var(--border-hair)] sm:inline-block" />
+              <span
+                aria-hidden="true"
+                className="hidden h-3 w-px bg-[var(--border-hair)] sm:inline-block"
+              />
 
               <div className="flex items-center gap-2.5">
                 <Link

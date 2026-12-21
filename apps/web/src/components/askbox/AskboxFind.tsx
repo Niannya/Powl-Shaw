@@ -42,11 +42,7 @@ function Person({ person }: { person: BoxPerson }) {
   );
 }
 
-function formatNicknameOption(
-  person: BoxPerson,
-  ownLabel: string,
-  pausedLabel: string,
-): string {
+function formatNicknameOption(person: BoxPerson, ownLabel: string, pausedLabel: string): string {
   const statusSuffix = person.self ? ` · ${ownLabel}` : !person.enabled ? ` · ${pausedLabel}` : "";
   return `${person.nickname}${statusSuffix}`;
 }
@@ -57,8 +53,9 @@ function formatPenOption(
   ownLabel: string,
   pausedLabel: string,
 ): string {
-  const disambiguator =
-    duplicateNames.has(pen.penName.trim().toLowerCase()) ? `（${pen.ownerNickname}）` : "";
+  const disambiguator = duplicateNames.has(pen.penName.trim().toLowerCase())
+    ? `（${pen.ownerNickname}）`
+    : "";
   const statusSuffix = pen.self ? ` · ${ownLabel}` : !pen.enabled ? ` · ${pausedLabel}` : "";
   return `${pen.penName}${disambiguator}${statusSuffix}`;
 }
@@ -461,7 +458,10 @@ function WorkCascadingPicker({
         </div>
 
         {loadError ? (
-          <p role="alert" className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
+          <p
+            role="alert"
+            className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]"
+          >
             {loadError}
           </p>
         ) : null}

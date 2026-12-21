@@ -20,7 +20,9 @@ export const collectionSchema = z.object({
     .array(z.string().min(1).max(200))
     .min(1)
     .refine((items) => new Set(items).size === items.length),
-  notes: z.record(z.string().min(1).max(200), z.string().max(COLLECTION_NOTE_MAX_LENGTH)).optional(),
+  notes: z
+    .record(z.string().min(1).max(200), z.string().max(COLLECTION_NOTE_MAX_LENGTH))
+    .optional(),
 });
 
 export type Selection = z.infer<typeof collectionSchema>;
@@ -143,7 +145,8 @@ export async function collectionOptions(
         title: String(row["title"]),
         byline: String(row["byline"] ?? ""),
         members: row["visibility"] === "members_only",
-        eventSlug: typeof row["event_slug"] === "string" && row["event_slug"] ? row["event_slug"] : null,
+        eventSlug:
+          typeof row["event_slug"] === "string" && row["event_slug"] ? row["event_slug"] : null,
         eventTitle:
           typeof row["event_title"] === "string" && row["event_title"] ? row["event_title"] : null,
         eventCategory,

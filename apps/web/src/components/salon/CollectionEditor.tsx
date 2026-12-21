@@ -43,14 +43,14 @@ export function CollectionEditor({ personal, options, draft }: Props) {
   const [busy, setBusy] = useState(false);
 
   const index = useMemo(() => new Map(options.map((w) => [w.slug, w])), [options]);
-  const selected = useMemo(
-    () => slugs.flatMap((slug) => index.get(slug) ?? []),
-    [index, slugs],
-  );
+  const selected = useMemo(() => slugs.flatMap((slug) => index.get(slug) ?? []), [index, slugs]);
   const members = selected.some((w) => w.members);
 
   const eventChoices = useMemo(() => {
-    const seen = new Map<string, { slug: string; title: string; category: "powlshaw_main" | "special_event" }>();
+    const seen = new Map<
+      string,
+      { slug: string; title: string; category: "powlshaw_main" | "special_event" }
+    >();
     for (const w of options) {
       if (!w.eventSlug || !w.eventTitle || !w.eventCategory) continue;
       if (sourceFilter === "powlshaw_main" && w.eventCategory !== "powlshaw_main") continue;
@@ -245,7 +245,10 @@ export function CollectionEditor({ personal, options, draft }: Props) {
             </div>
 
             {!hits.length ? (
-              <p className="my-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]" role="status">
+              <p
+                className="my-5 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]"
+                role="status"
+              >
                 {options.length ? c.missing : c.empty}
               </p>
             ) : null}
@@ -297,7 +300,10 @@ export function CollectionEditor({ personal, options, draft }: Props) {
 
           <section className="min-w-0 border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] p-4 sm:p-5 lg:col-span-6">
             <div className="mb-3 flex items-baseline justify-between gap-2 border-b border-[var(--border-hair)] pb-2.5">
-              <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[1.08rem] font-normal text-[var(--ink-primary)]" aria-live="polite">
+              <h2
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[1.08rem] font-normal text-[var(--ink-primary)]"
+                aria-live="polite"
+              >
                 {c.selected} · {selected.length}
               </h2>
               <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
@@ -365,13 +371,19 @@ export function CollectionEditor({ personal, options, draft }: Props) {
         </div>
 
         {error ? (
-          <p role="alert" className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)]">
+          <p
+            role="alert"
+            className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)]"
+          >
             {error}
           </p>
         ) : null}
 
         <div className="flex flex-wrap items-center justify-end gap-4 border-t border-[var(--border-hair)] py-5">
-          <span role="status" className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
+          <span
+            role="status"
+            className="font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]"
+          >
             {members ? c.members : c.public}
           </span>
           <ArictiaButton type="submit">

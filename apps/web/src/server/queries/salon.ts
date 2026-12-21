@@ -43,7 +43,11 @@ import { getDatabase } from "../db/index.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
 import { loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
-import { isCollection, isPlaceholderCollectionIntro, parseCollectionNotesJson } from "../salon/collections.ts";
+import {
+  isCollection,
+  isPlaceholderCollectionIntro,
+  parseCollectionNotesJson,
+} from "../salon/collections.ts";
 import { parseSalonReferenceIds } from "../salon/references.ts";
 import { readNullableString, readNumber, readString, toSalonPostRow } from "../works/adjacent.ts";
 
@@ -369,7 +373,8 @@ function projectPostDto(
       ? normalizedPost
       : {
           ...normalizedPost,
-          displayName: projection.row.author_id === null ? badge.nickname : normalizedPost.displayName,
+          displayName:
+            projection.row.author_id === null ? badge.nickname : normalizedPost.displayName,
           publicProfile: badge,
         };
   if (!projection.legacyQuoteHidden) return withBadge;
@@ -1048,7 +1053,8 @@ export async function loadSalonNotesView(
   if (activeMonth === null) {
     return { activeMonth: null, monthlyCounts: [], items: [], nextCursor: null };
   }
-  const includeGlobalPinned = explicitMonth === null || explicitMonth === monthlyCounts[0]?.yearMonth;
+  const includeGlobalPinned =
+    explicitMonth === null || explicitMonth === monthlyCounts[0]?.yearMonth;
   let cursor = decodeCreatedCursor(options.cursor);
   let items: SalonPostListItemDto[] = [];
   let nextCursor: string | null = null;

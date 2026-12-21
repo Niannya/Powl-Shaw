@@ -196,7 +196,10 @@ export function ReadingRoomClient({
         currentIdx = i;
         currentRatio = Math.min(
           1,
-          Math.max(0, Math.round(((viewportProbe - rect.top) / Math.max(rect.height, 1)) * 1000) / 1000),
+          Math.max(
+            0,
+            Math.round(((viewportProbe - rect.top) / Math.max(rect.height, 1)) * 1000) / 1000,
+          ),
         );
       } else {
         break;
@@ -268,7 +271,9 @@ export function ReadingRoomClient({
     }): ReadingProgressPayload => {
       const clampChapter = (ch: number) =>
         book.totalChapters > 0 ? Math.min(Math.max(1, ch), book.totalChapters) : Math.max(1, ch);
-      const targetChapter = clampChapter(overrides?.lastChapterIndex ?? currentChapter.chapterIndex);
+      const targetChapter = clampChapter(
+        overrides?.lastChapterIndex ?? currentChapter.chapterIndex,
+      );
       const targetCurrentChapter = clampChapter(
         overrides?.currentChapterIndex ?? currentChapter.chapterIndex,
       );
@@ -707,26 +712,32 @@ export function ReadingRoomClient({
     };
   }, [book.slug]);
 
-  const scrollToParagraph = useCallback((paragraphIndex: number, scrollRatio = 0, instant = false) => {
-    const proseEl = proseRef.current;
-    if (!proseEl) return;
-    const paragraphs = collectProseParagraphs(proseEl);
-    const target =
-      paragraphs[Math.min(Math.max(0, paragraphIndex), Math.max(0, paragraphs.length - 1))];
-    if (!target) return;
-    if (instant) {
-      const viewportProbe = Math.min(window.innerHeight * 0.28, 220);
-      const rect = target.getBoundingClientRect();
-      const clampedRatio = Math.min(1, Math.max(0, scrollRatio));
-      const absTop = rect.top + window.scrollY + clampedRatio * rect.height;
-      window.scrollTo({ top: Math.max(0, Math.round(absTop - viewportProbe)), behavior: "instant" });
-      return;
-    }
-    const prefersReduced =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
-  }, []);
+  const scrollToParagraph = useCallback(
+    (paragraphIndex: number, scrollRatio = 0, instant = false) => {
+      const proseEl = proseRef.current;
+      if (!proseEl) return;
+      const paragraphs = collectProseParagraphs(proseEl);
+      const target =
+        paragraphs[Math.min(Math.max(0, paragraphIndex), Math.max(0, paragraphs.length - 1))];
+      if (!target) return;
+      if (instant) {
+        const viewportProbe = Math.min(window.innerHeight * 0.28, 220);
+        const rect = target.getBoundingClientRect();
+        const clampedRatio = Math.min(1, Math.max(0, scrollRatio));
+        const absTop = rect.top + window.scrollY + clampedRatio * rect.height;
+        window.scrollTo({
+          top: Math.max(0, Math.round(absTop - viewportProbe)),
+          behavior: "instant",
+        });
+        return;
+      }
+      const prefersReduced =
+        typeof window !== "undefined" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
+    },
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -825,13 +836,9 @@ export function ReadingRoomClient({
           unlockTimer = window.setTimeout(() => {
             if (!cancelled) {
               restoringRef.current = false;
-              setBannerNotice((prev) =>
-                prev ?? { variant: "info", text: "已回到上次阅读位置" },
-              );
+              setBannerNotice((prev) => prev ?? { variant: "info", text: "已回到上次阅读位置" });
               toastTimer = window.setTimeout(() => {
-                setBannerNotice((prev) =>
-                  prev?.text === "已回到上次阅读位置" ? null : prev,
-                );
+                setBannerNotice((prev) => (prev?.text === "已回到上次阅读位置" ? null : prev));
               }, 2600);
             }
           }, 120);

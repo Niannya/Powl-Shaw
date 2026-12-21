@@ -43,7 +43,8 @@ export const askboxCopy = {
   find: "检索",
   byWork: "问作品 / 活动",
   byPerson: "问作者",
-  finderSubtitleWork: "按关键词或作品链接检索，或直接按「正赛 / 活动 / 独立作品」分级挑选作品与整场活动。",
+  finderSubtitleWork:
+    "按关键词或作品链接检索，或直接按「正赛 / 活动 / 独立作品」分级挑选作品与整场活动。",
   finderSubtitlePerson: "按关键词查找，或分别从「账号昵称」与「公开笔名」列表选择收信作者。",
   workQuery: "作品名、署名或作品链接",
   personQuery: "昵称、主页名或公开笔名",

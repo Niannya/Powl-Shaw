@@ -195,11 +195,7 @@ export async function loadAskboxPage(
   const self = actorId ? await account(client, actorId) : null;
   const actor = self?.id ?? null;
   const onFinderScreen =
-    !input.work &&
-    !input.profile &&
-    !input.ref &&
-    input.tab !== "received" &&
-    input.tab !== "sent";
+    !input.work && !input.profile && !input.ref && input.tab !== "received" && input.tab !== "sent";
   const loadPeopleDropdown = onFinderScreen && input.mode === "person" && !input.event;
   const loadWorkCatalog = onFinderScreen && input.mode !== "person";
   const [profile, event, pending, bylines, peopleDirectory, penDirectory, rawWorkCatalog] =

@@ -421,8 +421,7 @@ export function pickFresherResume(
   }
   const serverMs = Date.parse(server.savedAt);
   const localMs = Date.parse(local.savedAt);
-  const useLocal =
-    Number.isFinite(localMs) && (!Number.isFinite(serverMs) || localMs > serverMs);
+  const useLocal = Number.isFinite(localMs) && (!Number.isFinite(serverMs) || localMs > serverMs);
   if (useLocal) {
     return {
       chapterIndex: clampChapter(local.chapterIndex),
