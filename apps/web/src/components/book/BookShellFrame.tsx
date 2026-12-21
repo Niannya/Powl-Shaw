@@ -352,18 +352,18 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
   );
   const hasMobileActionGrid = Boolean(
     showStandardPaper ||
-      (overrides?.notesTrigger && !showMobileNotesOnBar) ||
-      overrides?.bookmarkAction ||
-      overrides?.offlineSave ||
-      overrides?.spoilerLock ||
-      overrides?.bubblesToggle,
+    (overrides?.notesTrigger && !showMobileNotesOnBar) ||
+    overrides?.bookmarkAction ||
+    overrides?.offlineSave ||
+    overrides?.spoilerLock ||
+    overrides?.bubblesToggle,
   );
   const hasDesktopPopoverPrimaryActions = Boolean(
     overrides?.offlineSave ||
-      overrides?.spoilerLock ||
-      overrides?.bubblesToggle ||
-      overrides?.bookmarkAction ||
-      (showStandardPaper && overrides?.notesTrigger),
+    overrides?.spoilerLock ||
+    overrides?.bubblesToggle ||
+    overrides?.bookmarkAction ||
+    (showStandardPaper && overrides?.notesTrigger),
   );
   const hasDesktopOnlyLgActions = Boolean(
     overrides?.offlineSave || overrides?.spoilerLock || overrides?.bubblesToggle,
@@ -711,7 +711,10 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                   }`}
                 >
                   <span className="inline-flex items-center gap-1.5">
-                    <Icon name={overrides.offlineSave.pressed ? "bookmark" : "download"} size={13} />
+                    <Icon
+                      name={overrides.offlineSave.pressed ? "bookmark" : "download"}
+                      size={13}
+                    />
                     <span>{overrides.offlineSave.label}</span>
                   </span>
                 </button>

@@ -136,8 +136,9 @@ export function WorkReadingClient({
       }
     };
   }, []);
-  const [pendingNotesSelection, setPendingNotesSelection] =
-    useState<CapturedProseSelection | null>(null);
+  const [pendingNotesSelection, setPendingNotesSelection] = useState<CapturedProseSelection | null>(
+    null,
+  );
   const [notesComment, setNotesComment] = useState<string>("");
   const [notesAuthorSlug, setNotesAuthorSlug] = useState<string>("");
   const [submittingNoteQuote, setSubmittingNoteQuote] = useState<boolean>(false);
@@ -1112,10 +1113,7 @@ export function WorkReadingClient({
               <div className="flex flex-col gap-3">
                 <StatusNotice variant="success">{p6Salon.quoteToNotesSuccess}</StatusNotice>
                 <div className="flex items-center justify-end gap-3">
-                  <PaperButton
-                    variant="secondary"
-                    onClick={() => setPendingNotesSelection(null)}
-                  >
+                  <PaperButton variant="secondary" onClick={() => setPendingNotesSelection(null)}>
                     {p6Salon.cancelAction}
                   </PaperButton>
                   <Link
@@ -1167,10 +1165,7 @@ export function WorkReadingClient({
                 ) : null}
 
                 <div className="flex items-center justify-end gap-2.5">
-                  <PaperButton
-                    variant="secondary"
-                    onClick={() => setPendingNotesSelection(null)}
-                  >
+                  <PaperButton variant="secondary" onClick={() => setPendingNotesSelection(null)}>
                     {p6Salon.cancelAction}
                   </PaperButton>
                   <button

@@ -210,8 +210,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
   };
 
   const buildFilename = (sourceTitle: string, activeStyle: ExcerptCardStyle) => {
-    const safeTitle =
-      sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
+    const safeTitle = sourceTitle.replace(/[^\p{L}\p{N}_-]+/gu, "-").slice(0, 28) || "excerpt";
     return `powlshaw-${safeTitle}-${activeStyle}.png`;
   };
 
@@ -329,7 +328,9 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
             <canvas
               ref={canvasRef}
               aria-hidden={previewUrl ? "true" : undefined}
-              aria-label={previewUrl ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
+              aria-label={
+                previewUrl ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`
+              }
               className={
                 previewUrl
                   ? "sr-only"

@@ -6,9 +6,7 @@ import { SelectionFloatBar } from "@/components/reading/SelectionFloatBar";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 export type ExcerptBrandBadgeKey =
-  | "shareCardSourceEssayBadge"
-  | "shareCardSourceSalonBadge"
-  | "shareCardSourcePastBadge";
+  "shareCardSourceEssayBadge" | "shareCardSourceSalonBadge" | "shareCardSourcePastBadge";
 
 export interface ProseExcerptShareWrapperProps {
   readonly html: string;
