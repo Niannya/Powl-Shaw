@@ -51,8 +51,12 @@ export async function loadReadingWorkbench(
       : shells;
   const firstIndex = currentShells[0]?.chapterIndex ?? 1;
   const lastIndex = currentShells.at(-1)?.chapterIndex ?? firstIndex;
+  const initialEnrollment =
+    chapterIndex === null ? await findEnrollment(client, candidate.id, actorId) : null;
   const requested =
-    chapterIndex ?? (await findEnrollment(client, candidate.id, actorId))?.last_chapter_index;
+    chapterIndex ??
+    initialEnrollment?.current_chapter_index ??
+    initialEnrollment?.last_chapter_index;
   const historical =
     chapterIndex !== null &&
     chapterIndex > lastIndex &&
@@ -103,6 +107,12 @@ export async function loadReadingWorkbench(
         canWriteBubbles: access.canWriteBubbles,
         lastChapterIndex: enrollment?.last_chapter_index ?? 0,
         lastScrollParagraph: enrollment?.last_scroll_paragraph ?? 0,
+        currentChapterIndex:
+          enrollment?.current_chapter_index ?? enrollment?.last_chapter_index ?? 0,
+        currentScrollParagraph:
+          enrollment?.current_scroll_paragraph ?? enrollment?.last_scroll_paragraph ?? 0,
+        currentScrollRatio: enrollment?.current_scroll_ratio ?? 0,
+        lastReadAt: enrollment?.last_read_at ?? enrollment?.updated_at ?? "",
         completedChapterIndices: access.completedChapterIndices,
         spoilerLockEnabled: enrollment?.spoiler_lock_enabled === 1,
       },

@@ -157,7 +157,7 @@ export default async function FolioCollectionsDirectoryPage({
         <ul className="m-0 grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2">
           {items.map((item) => (
             <li key={item.id} className="min-w-0">
-              <FolioCollectionCard item={item} />
+              <FolioCollectionCard item={item} canPin={viewer.canPin} />
             </li>
           ))}
         </ul>

@@ -50,6 +50,8 @@ export interface PublicSalonPostDto {
   bodyHtml: string | null;
   quote: PublicSalonQuoteDto | null;
   referencedWorks: readonly SalonWorkMicroCardDto[];
+  /** Optional per-work editorial note keyed by public work slug (never exposes internal work_id). */
+  collectionNotes?: Readonly<Record<string, string>>;
   isPinned: boolean;
   isCollapsed: boolean;
   isDeleted: boolean;
@@ -78,6 +80,7 @@ export function toPublicSalonPostDto(
   row: SalonPostRow,
   source?: PublicSalonQuoteSource,
   referencedWorks: readonly SalonWorkMicroCardDto[] = [],
+  collectionNotes?: Readonly<Record<string, string>>,
 ): PublicSalonPostDto | null {
   if (!isPublicSalonPost(row, source)) return null;
 
@@ -106,6 +109,9 @@ export function toPublicSalonPostDto(
     bodyHtml: hideBody || isLegacyQuotePost ? null : row.body_html,
     quote,
     referencedWorks: hideBody ? [] : referencedWorks.filter((card) => isSafePublicSlug(card.slug)),
+    ...(hideBody || !collectionNotes || Object.keys(collectionNotes).length === 0
+      ? {}
+      : { collectionNotes }),
     isPinned: row.is_pinned === 1,
     isCollapsed,
     isDeleted,

@@ -2,11 +2,12 @@ import Link from "next/link";
 
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { formatSiteCopy } from "@/config/site-copy";
-import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
+import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import type {
   SalonFolioEntry as SalonFolioEntryDto,
   SalonFolioStatus,
 } from "@/server/salon/folios";
+import { SalonPinButton } from "./SalonPinButton";
 
 /** `2026-12-11T…` → `2026·12·11`；非法值原样回落，不抛错。 */
 function folioDate(iso: string): string {
@@ -124,18 +125,36 @@ export async function FolioDates({ entry }: Readonly<{ entry: SalonFolioEntryDto
 export async function SalonFolioEntry({
   entry,
   readAction,
-}: Readonly<{ entry: SalonFolioEntryDto; readAction: string }>) {
-  const foliosCopy = await getResolvedExtraCopyCached("folios");
+  canPin = false,
+}: Readonly<{ entry: SalonFolioEntryDto; readAction: string; canPin?: boolean }>) {
+  const [foliosCopy, siteCopy] = await Promise.all([
+    getResolvedExtraCopyCached("folios"),
+    getResolvedSiteCopyCached(),
+  ]);
   const headingId = `folio-entry-${entry.slug}`;
   return (
-    <article aria-labelledby={headingId} className="py-7">
+    <article aria-labelledby={headingId} className="py-6">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[var(--ink-muted)]">
+          {entry.isPinned ? (
+            <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-accent-ink)]">
+              {siteCopy.pages.salon.pinnedBadge}
+            </span>
+          ) : null}
           <FolioByline entry={entry} />
 
           <FolioDates entry={entry} />
         </div>
-        <FolioBadges entry={entry} />
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <FolioBadges entry={entry} />
+          {canPin ? (
+            <SalonPinButton
+              targetType="folio_work"
+              targetId={entry.slug}
+              isPinned={entry.isPinned}
+            />
+          ) : null}
+        </div>
       </div>
 
       <h3
@@ -159,12 +178,12 @@ export async function SalonFolioEntry({
       ) : null}
 
       {entry.excerpt.length > 0 ? (
-        <p className="mt-4 mb-0 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.95rem] leading-[1.88] tracking-[0.01em] text-[var(--ink-secondary)]">
+        <p className="mt-3 mb-0 line-clamp-2 max-w-[42rem] font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.82] tracking-[0.01em] text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
           {entry.excerpt}
         </p>
       ) : null}
 
-      <div className="mt-5 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
+      <div className="mt-4 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5">
         {entry.doneCount > 0 || entry.wishCount > 0 ? (
           <span className="font-[family-name:var(--font-mono)] text-[12px] tabular-nums text-[var(--ink-muted)]">
             {formatSiteCopy(foliosCopy.doneCountTemplate, { count: entry.doneCount })}
@@ -190,11 +209,20 @@ export async function SalonFolioEntry({
  * 编目索引行（设计稿 §3.3 目录形态）：单行紧凑、等宽日期、同一套眉行语法。
  * 目录只压排印密度，不隐藏任何筛选语义。
  */
-export function SalonFolioCatalogRow({ entry }: Readonly<{ entry: SalonFolioEntryDto }>) {
+export async function SalonFolioCatalogRow({
+  entry,
+  canPin = false,
+}: Readonly<{ entry: SalonFolioEntryDto; canPin?: boolean }>) {
+  const siteCopy = await getResolvedSiteCopyCached();
   return (
     <li className="py-2.5 first:pt-0">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
+          {entry.isPinned ? (
+            <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--zone-accent-ink)]">
+              {siteCopy.pages.salon.pinnedBadge}
+            </span>
+          ) : null}
           <Link
             href={`/works/${encodeURIComponent(entry.slug)}`}
             className="ps-work-row ps-folio-title ps-tap-44 inline-flex min-w-0 items-center font-[family-name:var(--font-display-serif)] text-[1rem] leading-[1.5] tracking-[0.02em]"
@@ -206,6 +234,13 @@ export function SalonFolioCatalogRow({ entry }: Readonly<{ entry: SalonFolioEntr
         <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
           <FolioBadges entry={entry} />
           <FolioDates entry={entry} />
+          {canPin ? (
+            <SalonPinButton
+              targetType="folio_work"
+              targetId={entry.slug}
+              isPinned={entry.isPinned}
+            />
+          ) : null}
         </div>
       </div>
     </li>

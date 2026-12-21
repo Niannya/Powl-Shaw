@@ -52,6 +52,7 @@ describe("db-migrate CLI", () => {
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
       "0012_performance_indexes.sql",
+      "0013_salon_pinning_collections_reading_resume.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -126,7 +127,24 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
       "0012_performance_indexes.sql",
+      "0013_salon_pinning_collections_reading_resume.sql",
     ]);
+    expect(
+      (await client.execute("PRAGMA table_info(works)")).rows.map((row) => row.name),
+    ).toContain("folio_pinned");
+    expect(
+      (await client.execute("PRAGMA table_info(salon_posts)")).rows.map((row) => row.name),
+    ).toContain("collection_notes_json");
+    expect(
+      (await client.execute("PRAGMA table_info(reading_enrollments)")).rows.map((row) => row.name),
+    ).toEqual(
+      expect.arrayContaining([
+        "current_chapter_index",
+        "current_scroll_paragraph",
+        "current_scroll_ratio",
+        "last_read_at",
+      ]),
+    );
     expect(
       (await client.execute("SELECT slug,visibility,folio_listed FROM works")).rows[0],
     ).toMatchObject({ slug: "old-address", visibility: "submitted_sealed", folio_listed: 0 });

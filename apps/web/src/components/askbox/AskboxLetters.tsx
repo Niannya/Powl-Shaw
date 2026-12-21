@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import type { BoxDelivery, BoxGroup, BoxPage, BoxSignature } from "@powlshaw/contracts";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
-import { EmptyState } from "@/components/primitives";
+import { EmptyState, SectionRule } from "@/components/primitives";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import { CopyLink, Paging, WorkTitle } from "./box-common";
 import { boxHref, type BoxRoute } from "./box-route";
@@ -114,9 +114,15 @@ function keyOf(letter: BoxDelivery) {
   return letter.ref + "/" + letter.version;
 }
 
+function targetKindLabel(group: BoxGroup, copy: ReturnType<typeof useExtraCopy<"askbox">>): string {
+  if (group.work) return copy.targetKindWork;
+  if (group.event) return copy.targetKindEvent;
+  return copy.targetKindPerson;
+}
+
 export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute }) {
   const copy = useExtraCopy("askbox");
-  const { groups, viewer } = page;
+  const { groups, viewer, work, person, event } = page;
   const { tab, filter, item } = route;
   const received = tab === "received";
   const sent = tab === "sent";
@@ -135,6 +141,21 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
           ? copy.empty[filter]
           : copy.empty.received
         : copy.empty.public;
+  const scopedLabel = work
+    ? copy.work(work.title)
+    : person
+      ? person.nickname
+      : event
+        ? route.talk
+          ? copy.teamName(event.title)
+          : event.title
+        : null;
+  const sectionEyebrow =
+    received || sent
+      ? copy.tabs[tab ?? "public"]
+      : scopedLabel
+        ? copy.lettersSectionScoped(scopedLabel)
+        : copy.lettersSectionPublic;
   function done() {
     setNotice((n) => n + 1);
   }
@@ -142,9 +163,10 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
   return (
     <section
       id="box-letters"
-      aria-label={copy.tabs[tab ?? "public"]}
-      className="flex min-w-0 flex-col gap-3"
+      aria-label={sectionEyebrow}
+      className="flex min-w-0 flex-col gap-4"
     >
+      {!received && !sent ? <SectionRule eyebrow={sectionEyebrow} spacingTop="none" /> : null}
       {received && !item ? (
         <div className="flex flex-wrap items-center justify-between gap-x-6">
           <nav className={styles.options} aria-label={copy.tabs.received}>
@@ -188,17 +210,29 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
         </p>
       ) : null}
       {groups.length ? (
-        <div className={`${styles.sheet} ${styles.reader}`}>
-          <div className={`${styles.measure} divide-y divide-[var(--border-hair)]`}>
-            {groups.map((group) => (
-              <article key={group.ref} className="py-7 first:pt-0 last:pb-0">
-                <header className={styles.line}>
-                  <h2 className={styles.heading}>
-                    <LetterTitle group={group} />
-                  </h2>
-                  {group.legacy ? <span className={styles.note}>{copy.historical}</span> : null}
-                  {group.work?.membersOnly ? (
-                    <span className={styles.note}>{copy.members}</span>
+        <div className={`${styles.reader} flex flex-col gap-4`}>
+          {groups.map((group) => (
+            <article
+              key={group.ref}
+              className={`${styles.sheet} border border-[var(--border-hair)]`}
+            >
+              <div className={styles.measure}>
+                <header className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 border-b border-[var(--border-hair)] pb-3.5">
+                  <div className="flex min-w-0 flex-wrap items-baseline gap-2.5">
+                    <span className="shrink-0 border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {targetKindLabel(group, copy)}
+                    </span>
+                    <h2 className={styles.heading}>
+                      <LetterTitle group={group} />
+                    </h2>
+                  </div>
+                  {group.legacy || group.work?.membersOnly ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      {group.legacy ? <span className={styles.note}>{copy.historical}</span> : null}
+                      {group.work?.membersOnly ? (
+                        <span className={styles.note}>{copy.members}</span>
+                      ) : null}
+                    </div>
                   ) : null}
                 </header>
                 <Turn author={group.sender} at={group.createdAt}>
@@ -208,7 +242,7 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
                   const { answer } = letter;
                   const id = keyOf(letter);
                   return (
-                    <div key={letter.ref}>
+                    <div key={letter.ref} className="border-t border-[var(--row-rule-l3)]">
                       {answer ? (
                         <Turn at={answer.at} author={answer.author} answer edited={answer.edited}>
                           <div
@@ -218,7 +252,7 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
                         </Turn>
                       ) : null}
                       {viewer && (received || sent) ? (
-                        <div className="flex flex-col gap-2">
+                        <div className="flex flex-col gap-2 py-3">
                           <div className={styles.line}>
                             {eligible.length > 1 && letter.capabilities.includes("archive") ? (
                               <label className={styles.choice}>
@@ -267,9 +301,9 @@ export function AskboxLetters({ page, route }: { page: BoxPage; route: BoxRoute 
                   );
                 })}
                 <LetterLinks group={group} route={route} />
-              </article>
-            ))}
-          </div>
+              </div>
+            </article>
+          ))}
         </div>
       ) : (
         <EmptyState message={empty} />

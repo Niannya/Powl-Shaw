@@ -14,11 +14,14 @@ export const salonPosts = sqliteTable(
       .references(() => users.id, { onDelete: "restrict" }),
     authorId: text("author_id").references(() => authors.id, { onDelete: "set null" }),
     displayName: text("display_name").notNull(),
-    prefixTag: text("prefix_tag", { enum: ["漫谈", "手账", "摘句", "提案"] }),
+    prefixTag: text("prefix_tag", {
+      enum: ["漫谈", "手账", "摘句", "提案", "个人合集", "清单", "书单", "文章单"],
+    }),
     channel: text("channel", { enum: ["notes", "threads"] })
       .notNull()
       .default("threads"),
     referencedWorkIdsJson: text("referenced_work_ids_json").notNull().default("[]"),
+    collectionNotesJson: text("collection_notes_json").notNull().default("{}"),
     proposalStatus: text("proposal_status", { enum: ["open", "adopted", "archived"] }),
     title: text("title"),
     bodyMarkdown: text("body_markdown").notNull(),
@@ -50,6 +53,9 @@ export const salonPosts = sqliteTable(
       .where(sql`${t.deletedAt} IS NULL`),
     index("idx_salon_posts_vis_created")
       .on(t.visibility, desc(t.createdAt), asc(t.id))
+      .where(sql`${t.deletedAt} IS NULL`),
+    index("idx_salon_posts_collections")
+      .on(t.channel, t.prefixTag, t.visibility, desc(t.isPinned), desc(t.createdAt))
       .where(sql`${t.deletedAt} IS NULL`),
   ],
 );

@@ -45,6 +45,7 @@ describe("T-1.1 schema + migrations", () => {
       "0010_reading_bookmarks.sql",
       "0011_admin_audit_logs.sql",
       "0012_performance_indexes.sql",
+      "0013_salon_pinning_collections_reading_resume.sql",
     ]);
   });
 
@@ -84,6 +85,7 @@ describe("T-1.1 schema + migrations", () => {
         "0010_reading_bookmarks.sql",
         "0011_admin_audit_logs.sql",
         "0012_performance_indexes.sql",
+        "0013_salon_pinning_collections_reading_resume.sql",
       ]);
       const preserved = await legacy.client.execute(
         "SELECT visibility, version, folio_listed, folio_status FROM works WHERE id = 'existing'",

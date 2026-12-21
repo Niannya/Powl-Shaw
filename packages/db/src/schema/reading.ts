@@ -1,6 +1,6 @@
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { desc } from "drizzle-orm";
-import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
 import { authors, users } from "./identity";
 
 /** 07 §5.1 margin_bubbles — I-11 three target types */
@@ -143,6 +143,10 @@ export const readingEnrollments = sqliteTable(
     authorId: text("author_id").references(() => authors.id, { onDelete: "set null" }),
     lastChapterIndex: integer("last_chapter_index").notNull().default(1),
     lastScrollParagraph: integer("last_scroll_paragraph").notNull().default(0),
+    currentChapterIndex: integer("current_chapter_index").notNull().default(1),
+    currentScrollParagraph: integer("current_scroll_paragraph").notNull().default(0),
+    currentScrollRatio: real("current_scroll_ratio").notNull().default(0),
+    lastReadAt: text("last_read_at").notNull().default(""),
     completedChaptersJson: text("completed_chapters_json").notNull().default("[]"),
     spoilerLockEnabled: integer("spoiler_lock_enabled").notNull().default(1),
     enrolledAt: text("enrolled_at").notNull(),

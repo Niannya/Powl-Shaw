@@ -999,6 +999,10 @@ export interface ReadingProgressMatrixPrivateDto {
   readonly myEnrollment: {
     readonly lastChapterIndex: number;
     readonly lastScrollParagraph: number;
+    readonly currentChapterIndex?: number;
+    readonly currentScrollParagraph?: number;
+    readonly currentScrollRatio?: number;
+    readonly lastReadAt?: string;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   } | null;
@@ -1042,6 +1046,10 @@ export interface ReadingWorkbenchDto {
     readonly canWriteBubbles: boolean;
     readonly lastChapterIndex: number;
     readonly lastScrollParagraph: number;
+    readonly currentChapterIndex?: number;
+    readonly currentScrollParagraph?: number;
+    readonly currentScrollRatio?: number;
+    readonly lastReadAt?: string;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   };
@@ -1101,7 +1109,13 @@ export function maskSpoilerChapterDensity(
 // 08 · Salon (NOTES / THREADS) & Static Lab Hall (/lab) Composite DTOs
 // ---------------------------------------------------------------------------
 
-export const SALON_THREADS_SMART_FILTERS = ["all", "single_work", "anthology", "free"] as const;
+export const SALON_THREADS_SMART_FILTERS = [
+  "all",
+  "lists",
+  "single_work",
+  "anthology",
+  "free",
+] as const;
 export type SalonThreadsSmartFilter = (typeof SALON_THREADS_SMART_FILTERS)[number];
 
 export interface SalonPostListItemDto {
@@ -1111,6 +1125,8 @@ export interface SalonPostListItemDto {
   readonly collapsedReason: string | null;
   readonly canEdit: boolean;
   readonly canDelete: boolean;
+  /** True when the viewer (`admin` or `moderation` grant) may pin/unpin this salon post. */
+  readonly canPin?: boolean;
   /** True when `referencedWorks.length >= 3` (activates one-click anthology trigger, `08 §3.1`, `D71`). */
   readonly hasAnthologyBundle: boolean;
   readonly replies: readonly {

@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-21 展厅合集与置顶、FOLIOS 层级、提问箱重构与共读室双轨进度记忆基线（迁移 `0013` · `v0.2.7`）
+
+- **53 表迁移至 `0013_salon_pinning_collections_reading_resume.sql`**：`works` 新增 `folio_pinned` 及 `idx_works_folio_pinned_pub`；`salon_posts` 新增 `collection_notes_json` 及 `idx_salon_posts_collections`；`reading_enrollments` 新增 `current_chapter_index`、`current_scroll_paragraph`、`current_scroll_ratio` 与 `last_read_at` 并由原 `last_chapter_index`/`last_scroll_paragraph` 回填。
+- **展厅分工、标准编目、FOLIOS 三阶摘要与全板块置顶**：`个人合集` 归属 FOLIOS 专属陈列并移出 THREADS 讨论流；THREADS 合并原「书单 / 文章单」为「清单」（历史数据平滑兼容）并支持 `?filter=lists`；编排页支持来源/活动筛选与单篇可选导读按语（零前言硬占位），详情页升级为编号收录目录；FOLIOS 摘要收紧为入口首篇 2–3 行（≤ 88 字）/ 入口次级 1 行（≤ 46 字）/ 内页 2 行（≤ 96 字）；超管与 `moderation` 授权管理员可对 FOLIOS 作品、个人合集、NOTES、THREADS 与清单原位一键置顶并记入 `admin_audit_logs`。
+- **提问箱作者分离、分级拉取与双层工作台**：`/askbox?mode=person` 拆分独立「按账号昵称」与「按公开笔名」双选择器（严守 `public_grouped` 与盲审隔离）；`/askbox` 作品模式新增 `GET /api/askbox/works` 支持「正赛 / 活动 / 独立作品」两级联动拉取与一键「向整场活动提问（创作谈）」；整体升级为双层刊笺工作台与「一问一笺」卡片。
+- **共读室双轨进度记忆与 `v0.2.7` 发布**：解耦 `last_chapter_index`（防剧透边界与矩阵）与 `current_*`（上次实际阅读章/段/段内偏移），修复 SPA 退出漏存、重进平滑滚动自覆盖、时钟偏移拒写与结营只读模式零记忆，结合同页签事件同步的账号隔离本地兜底实现退出重进无抖动精准回位；客户端共用 `apps/web/src/config/mobile-releases/0.2.7.json` 升级至 `v0.2.7`。
+
 ## 2026-12-20 国内直连下载根治与客户端发布基线（`v0.2.6`）
 
 - **R2 指纹镜像直连 + 真实 `Content-Length` 与中转超时修复**：`apps/web/src/app/api/app/download/[tag]/[platform]/route.ts` 接入 Cloudflare R2 `media` 桶指纹镜像（`app-releases/<tag>/<platform>/<fingerprint>/<fileName>`，经 MIME、字节数与 `PK\x03\x04` ZIP 魔数校验），`GET` 返回不锁 `Range` 头的 `307` 预签名 GET 地址、`HEAD` 返回独立 `HeadObject` 预签名地址（307 响应严守 `private, no-store` 防缓存过期签名），绕过 Next.js 16.4.5+ `FORBIDDEN_HEADERS` 剥离 `Content-Length`；中转回退改为仅限响应头超时的 `AbortController`（`maxDuration = 120`），并支持 `?resolve=1` 与 `?relay=1`；`*.vercel.app` 自动收敛至 `NEXT_PUBLIC_SITE_URL`（`https://powlshaw.com`）。

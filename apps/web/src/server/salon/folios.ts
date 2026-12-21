@@ -43,7 +43,9 @@ export const SALON_FOLIOS_MOTIF_LIMIT = 12;
 export const SALON_FOLIOS_MOTIF_MAX_LENGTH = 32;
 export const SALON_FOLIOS_QUERY_MAX_LENGTH = 80;
 export const SALON_FOLIOS_ECHO_LIMIT = 5;
-export const SALON_FOLIOS_EXCERPT_MAX = 200;
+export const SALON_FOLIOS_EXCERPT_MAX = 96;
+export const SALON_FOLIOS_LEAD_EXCERPT_MAX = 88;
+export const SALON_FOLIOS_SECONDARY_EXCERPT_MAX = 46;
 
 /** 形态取自 `works.folio_status`（枚举由迁移约束）。 */
 export type SalonFolioStatus = "completed" | "serializing" | "wip";
@@ -91,6 +93,7 @@ export interface SalonFolioEntry {
   readonly title: string;
   /** 作者自填扉页引语；为空时由正文首段兜底（两者都已成纯文本）。 */
   readonly excerpt: string;
+  readonly isPinned: boolean;
   readonly byline: readonly SalonFolioAuthor[];
   readonly membersOnly: boolean;
   readonly motifTag: string;
@@ -211,7 +214,8 @@ export function parseSalonFoliosQuery(params: SalonFoliosSearchParams = {}): Sal
 // 非法游标一律退回首页。
 // ---------------------------------------------------------------------------
 
-const CURSOR_VERSION = "v2";
+const CURSOR_VERSION = "v3";
+const LEGACY_CURSOR_VERSION = "v2";
 const CURSOR_ID_MAX = 64;
 /** `random` 的确定性轮换切片数：每天换一片，翻页期间由游标固定，不随请求重洗。 */
 export const SALON_FOLIOS_RANDOM_ROTATIONS = 8;
@@ -230,10 +234,12 @@ export function encodeSalonFoliosCursor(
   sortValue: string,
   id: string,
   seed = 0,
+  isPinned: 0 | 1 = 0,
 ): string {
-  return Buffer.from(`${CURSOR_VERSION}|${sort}|${seed}|${sortValue}|${id}`, "utf8").toString(
-    "base64url",
-  );
+  return Buffer.from(
+    `${CURSOR_VERSION}|${sort}|${seed}|${isPinned}|${sortValue}|${id}`,
+    "utf8",
+  ).toString("base64url");
 }
 
 export interface SalonFoliosCursor {
@@ -241,6 +247,7 @@ export interface SalonFoliosCursor {
   readonly sortValue: string;
   readonly id: string;
   readonly seed: number;
+  readonly isPinned?: 0 | 1;
 }
 
 export function decodeSalonFoliosCursor(
@@ -255,9 +262,30 @@ export function decodeSalonFoliosCursor(
     return null;
   }
   const parts = decoded.split("|");
-  if (parts.length !== 5) return null;
-  const [version, sort, seedRaw, sortValue, id] = parts as [string, string, string, string, string];
-  if (version !== CURSOR_VERSION) return null;
+  let version: string;
+  let sort: string;
+  let seedRaw: string;
+  let pinnedRaw: string;
+  let sortValue: string;
+  let id: string;
+  if (parts.length === 6) {
+    [version, sort, seedRaw, pinnedRaw, sortValue, id] = parts as [
+      string,
+      string,
+      string,
+      string,
+      string,
+      string,
+    ];
+    if (version !== CURSOR_VERSION) return null;
+    if (pinnedRaw !== "0" && pinnedRaw !== "1") return null;
+  } else if (parts.length === 5) {
+    [version, sort, seedRaw, sortValue, id] = parts as [string, string, string, string, string];
+    if (version !== LEGACY_CURSOR_VERSION) return null;
+    pinnedRaw = "0";
+  } else {
+    return null;
+  }
   if (sort !== expectedSort) return null;
   if (!(SALON_FOLIOS_SORTS as readonly string[]).includes(sort)) return null;
   if (!/^\d{1,2}$/.test(seedRaw)) return null;
@@ -271,7 +299,13 @@ export function decodeSalonFoliosCursor(
         ? COUNT_SORT_VALUE
         : ISO_SORT_VALUE;
   if (!valuePattern.test(sortValue)) return null;
-  return { sort: sort as SalonFoliosSort, sortValue, id, seed };
+  return {
+    sort: sort as SalonFoliosSort,
+    sortValue,
+    id,
+    seed,
+    ...(pinnedRaw === "1" ? { isPinned: 1 as const } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -388,6 +422,7 @@ interface FolioWorkRow {
   readonly contentHtmlHead: string;
   readonly motifTag: string;
   readonly visibility: string;
+  readonly folioPinned: 0 | 1;
   readonly folioStatus: string;
   readonly initialPublishedAt: string | null;
   readonly contentUpdatedAt: string | null;
@@ -404,6 +439,7 @@ const WORK_SELECT = `SELECT
     CASE WHEN trim(w.subtitle_hook) = '' THEN substr(w.content_html, 1, 2000) ELSE '' END AS content_html_head,
     w.motif_tag AS motif_tag,
     w.visibility AS visibility,
+    w.folio_pinned AS folio_pinned,
     folio_status AS folio_status,
     w.initial_published_at AS initial_published_at,
     w.content_updated_at AS content_updated_at,
@@ -459,6 +495,7 @@ function toWorkRow(raw: unknown): FolioWorkRow {
     contentHtmlHead: readString(rowValue(raw, "content_html_head")),
     motifTag: readString(rowValue(raw, "motif_tag")),
     visibility: readString(rowValue(raw, "visibility")),
+    folioPinned: readCount(rowValue(raw, "folio_pinned")) === 1 ? 1 : 0,
     folioStatus: readString(rowValue(raw, "folio_status")),
     initialPublishedAt: readNullableString(rowValue(raw, "initial_published_at")),
     contentUpdatedAt: readNullableString(rowValue(raw, "content_updated_at")),
@@ -672,14 +709,25 @@ async function loadPage(
   const cursor = decodeSalonFoliosCursor(query.cursor, query.sort);
   const seed = query.sort === "random" ? (cursor?.seed ?? salonFoliosRandomSeed()) : 0;
   const expr = sortExpression(query.sort, seed);
+  const pinFirst = query.sort !== "random";
   if (cursor !== null) {
     const isNumericSort = query.sort === "done" || query.sort === "wish";
     const cursorVal: string | number = isNumericSort ? Number(cursor.sortValue) : cursor.sortValue;
-    parts.clauses.push(`(${expr} < ? OR (${expr} = ? AND w.id < ?))`);
-    parts.args.push(cursorVal, cursorVal, cursor.id);
+    if (pinFirst) {
+      const cursorPinned = cursor.isPinned ?? 0;
+      parts.clauses.push(
+        `(w.folio_pinned < ? OR (w.folio_pinned = ? AND (${expr} < ? OR (${expr} = ? AND w.id < ?))))`,
+      );
+      parts.args.push(cursorPinned, cursorPinned, cursorVal, cursorVal, cursor.id);
+    } else {
+      parts.clauses.push(`(${expr} < ? OR (${expr} = ? AND w.id < ?))`);
+      parts.args.push(cursorVal, cursorVal, cursor.id);
+    }
   }
 
-  const orderBy = `ORDER BY ${expr} DESC, w.id DESC`;
+  const orderBy = pinFirst
+    ? `ORDER BY w.folio_pinned DESC, ${expr} DESC, w.id DESC`
+    : `ORDER BY ${expr} DESC, w.id DESC`;
   // 多取一条只为判断是否还有下一页，不进入输出。
   const result = await client.execute({
     sql: `${WORK_SELECT}
@@ -708,6 +756,7 @@ async function loadPage(
                   : (last.initialPublishedAt ?? last.createdAt),
           last.id,
           seed,
+          pinFirst ? last.folioPinned : 0,
         )
       : null;
   return { works: pageRows, nextCursor };
@@ -743,6 +792,7 @@ async function projectEntries(
       slug: work.slug,
       title: work.title,
       excerpt: excerptFor(work),
+      isPinned: work.folioPinned === 1,
       byline: withProfileLinks(authors.get(work.id) ?? [], shelfLinks),
       membersOnly: work.visibility === "members_only",
       motifTag: work.motifTag.trim(),

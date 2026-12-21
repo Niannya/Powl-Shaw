@@ -17,6 +17,7 @@ import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { EmptyState, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
+import { SalonPinButton } from "@/components/salon/SalonPinButton";
 import { formatSiteCopy } from "@/config/site-copy";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
 
@@ -108,6 +109,11 @@ function NoteStreamCard({
       <article className="py-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+            {item.post.isPinned ? (
+              <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                {salonCopy.pinnedBadge}
+              </span>
+            ) : null}
             <PublicSignature
               avatarSize={32}
               name={item.post.displayName}
@@ -126,8 +132,15 @@ function NoteStreamCard({
             ) : null}
           </div>
 
-          {item.canEdit || item.canDelete ? (
+          {item.canPin || item.canEdit || item.canDelete ? (
             <div className="flex items-center gap-3">
+              {item.canPin && !item.post.isDeleted ? (
+                <SalonPinButton
+                  targetType="salon_post"
+                  targetId={item.postRef}
+                  isPinned={item.post.isPinned}
+                />
+              ) : null}
               {item.canEdit && !item.post.isDeleted ? (
                 <button
                   type="button"

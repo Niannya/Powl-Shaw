@@ -506,6 +506,11 @@ export const syncReadingProgressInputSchema = z.object({
   bookSlug: z.string().min(1),
   lastChapterIndex: z.number().int().min(1),
   lastScrollParagraph: z.number().int().min(0),
+  currentChapterIndex: z.number().int().min(1).optional(),
+  currentScrollParagraph: z.number().int().min(0).optional(),
+  currentScrollRatio: z.number().min(0).max(1).optional(),
+  /** True when the reading room is recording an active reading position (may move backward when re-reading). */
+  updatePosition: z.boolean().optional(),
   completedChapterIndices: z.array(z.number().int().min(1)).max(2000),
   replaceCompleted: z.boolean().optional(),
   spoilerLockEnabled: z.boolean().optional(),

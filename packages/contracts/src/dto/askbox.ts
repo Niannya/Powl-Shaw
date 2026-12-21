@@ -22,6 +22,35 @@ export type BoxPerson = PublicAccountBadgeDto & {
   self: boolean;
   bylines: string[];
 };
+/** Individual publicly-linked pen name entry separated from account nicknames in `/askbox?mode=person`. */
+export interface BoxPenOption {
+  readonly penSlug: string;
+  readonly penName: string;
+  readonly profileSlug: string;
+  readonly ownerNickname: string;
+  readonly enabled: boolean;
+  readonly self: boolean;
+}
+/** Live event selectable as a level-1 category or direct whole-event askbox target. */
+export interface BoxEventDirectoryItem {
+  readonly slug: string;
+  readonly title: string;
+  readonly category: "powlshaw_main" | "special_event";
+  readonly editionNumber: number | null;
+  readonly roundCode: string | null;
+  readonly parentTitle: string | null;
+  readonly workCount: number;
+}
+/** Work item returned by `/api/askbox/works` for cascading level-2 selection. */
+export interface BoxWorkDirectoryItem {
+  readonly slug: string;
+  readonly title: string;
+  readonly bylines: readonly string[];
+  readonly eventSlug: string | null;
+  readonly eventTitle: string | null;
+  readonly membersOnly: boolean;
+  readonly unavailable: BoxWork["unavailable"];
+}
 export interface BoxWork {
   slug: string;
   title: string;
@@ -76,8 +105,17 @@ export interface BoxPage {
   person: BoxPerson | null;
   event: { slug: string; title: string } | null;
   search: null | { works: BoxWork[]; people: BoxPerson[]; more: boolean };
-  /** All active public-profile members selectable via the `/askbox?mode=person` dropdown. */
+  /** All active public-profile members selectable via the `/askbox?mode=person` nickname dropdown. */
   peopleDirectory?: readonly BoxPerson[];
+  /** Publicly-linked pen names separated from account nicknames for `/askbox?mode=person`. */
+  penDirectory?: readonly BoxPenOption[];
+  /** Hierarchical work/event picker metadata (`正赛` / `活动` / `独立作品`) for `/askbox` work mode. */
+  workCatalog?: {
+    readonly events: readonly BoxEventDirectoryItem[];
+    readonly standaloneCount: number;
+    readonly preloadedEventSlug?: string | null;
+    readonly preloadedWorks?: readonly BoxWorkDirectoryItem[];
+  };
   groups: BoxGroup[];
   more: boolean;
   missing: boolean;

@@ -3,7 +3,7 @@
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReadingBookOverviewDto, ReadingProgressMatrixPrivateDto } from "@powlshaw/contracts";
@@ -19,6 +19,12 @@ import {
 } from "@/components/primitives";
 import { formatSiteCopy } from "@/config/site-copy";
 import { syncClientAccountScope } from "@/lib/ui/auth-cookie";
+import {
+  parseLocalReadingResumeMap,
+  pickFresherResume,
+  readLocalReadingResumeRaw,
+  subscribeLocalReadingResume,
+} from "@/lib/ui/reading-progress-beacon";
 import type { ReadingBookPrivateContext } from "@/app/(editorial)/reading/_data";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { EnrollDialog } from "./EnrollDialog";
@@ -65,6 +71,15 @@ export function ReadingBookClient({
   const [matrix, setMatrix] = useState<ReadingProgressMatrixPrivateDto | null>(
     privateContext.matrix,
   );
+  const localResumeRaw = useSyncExternalStore(
+    subscribeLocalReadingResume,
+    () => readLocalReadingResumeRaw(privateContext.actorAccountScope),
+    () => "",
+  );
+  const localResume = useMemo(
+    () => parseLocalReadingResumeMap(localResumeRaw)[overview.book.slug] ?? null,
+    [localResumeRaw, overview.book.slug],
+  );
   useEffect(() => {
     if (privateContext.actorAccountScope) {
       syncClientAccountScope(privateContext.actorAccountScope);
@@ -87,11 +102,25 @@ export function ReadingBookClient({
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
   const hasChapters = overview.totalChapters > 0;
-  const rawChapterIndex = myEnrollment?.lastChapterIndex ?? 1;
+  const rawFrontierIndex = myEnrollment?.lastChapterIndex ?? 1;
   const currentChapterIndex = hasChapters
-    ? Math.min(Math.max(1, rawChapterIndex), overview.totalChapters)
+    ? Math.min(Math.max(1, rawFrontierIndex), overview.totalChapters)
     : 1;
   const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
+  const resumeChapterIndex = (() => {
+    if (!hasChapters) return 1;
+    const maxAllowed = spoilerLockOn ? currentChapterIndex : overview.totalChapters;
+    const serverResume = myEnrollment
+      ? {
+          chapterIndex: myEnrollment.currentChapterIndex ?? myEnrollment.lastChapterIndex,
+          scrollParagraph: myEnrollment.currentScrollParagraph ?? myEnrollment.lastScrollParagraph,
+          scrollRatio: myEnrollment.currentScrollRatio ?? 0,
+          savedAt: myEnrollment.lastReadAt ?? "",
+        }
+      : null;
+    const picked = pickFresherResume(serverResume, localResume, { maxChapter: maxAllowed });
+    return picked ? picked.chapterIndex : 1;
+  })();
   const canOpenReadingRoom =
     hasChapters &&
     (isEnrolled ||
@@ -221,10 +250,10 @@ export function ReadingBookClient({
             {isEnrolled ? (
               hasChapters ? (
                 <ArictiaButton
-                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${currentChapterIndex}`}
+                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
                   tone="zone"
                 >
-                  {formatSiteCopy(p5.continueChapterTemplate, { chapter: currentChapterIndex })}
+                  {formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })}
                 </ArictiaButton>
               ) : (
                 <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
@@ -236,10 +265,12 @@ export function ReadingBookClient({
               privateContext.isLoggedIn ? (
               hasChapters ? (
                 <ArictiaButton
-                  href={`/reading/${encodeURIComponent(overview.book.slug)}/1`}
+                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
                   tone="zone"
                 >
-                  {p5.enterReadonlyRoomAction}
+                  {localResume && resumeChapterIndex > 1
+                    ? formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })
+                    : p5.enterReadonlyRoomAction}
                 </ArictiaButton>
               ) : (
                 <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">

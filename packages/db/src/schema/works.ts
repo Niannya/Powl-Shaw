@@ -52,6 +52,7 @@ export const works = sqliteTable(
       onDelete: "set null",
     }),
     folioListed: integer("folio_listed").notNull().default(0),
+    folioPinned: integer("folio_pinned").notNull().default(0),
     folioStatus: text("folio_status", { enum: ["completed", "serializing", "wip"] })
       .notNull()
       .default("completed"),
@@ -73,6 +74,12 @@ export const works = sqliteTable(
   (t) => [
     index("idx_works_visibility_pub").on(t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_folio_pub").on(t.folioListed, t.visibility, desc(t.initialPublishedAt)),
+    index("idx_works_folio_pinned_pub").on(
+      t.folioListed,
+      t.visibility,
+      desc(t.folioPinned),
+      desc(t.initialPublishedAt),
+    ),
     index("idx_works_universe").on(t.loreUniverseId),
     index("idx_works_needs_reindex")
       .on(t.contentUpdatedAt)

@@ -1379,7 +1379,7 @@ const TOKEN_CN: Readonly<Record<string, string>> = {
   echo: "近期评论",
   echoes: "近期评论",
   personal: "个人合集",
-  list: "书单",
+  list: "清单",
   selected: "已选",
   up: "上移",
   down: "下移",

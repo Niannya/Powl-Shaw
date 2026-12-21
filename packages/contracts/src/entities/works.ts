@@ -9,6 +9,7 @@ export interface WorkRow {
   motif_tag: string;
   /** Exhibition consent is independent of the work's visibility and event affiliation. */
   folio_listed: 0 | 1;
+  folio_pinned?: 0 | 1;
   folio_status: "completed" | "serializing" | "wip";
   structure_mode: "single" | "multi_chapter";
   toc_json: string;

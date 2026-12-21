@@ -17,6 +17,7 @@ import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { Icon, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
+import { SalonPinButton } from "@/components/salon/SalonPinButton";
 import { SalonThreadBibliography, SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy } from "@/config/site-copy";
 import { buildReplyTree, type ReplyTreeNode } from "@/lib/ui/reply-tree";
@@ -223,6 +224,7 @@ export function SalonThreadDetailClient({
   const router = useRouter();
   const salonCopy = catalog.pages.salon;
   const p6 = useExtraCopy("p6").salon;
+  const c = useExtraCopy("collections");
   const replyInputRef = useRef<HTMLTextAreaElement | null>(null);
   const floatBarRef = useRef<HTMLDivElement | null>(null);
   const replyTextareaId = useId();
@@ -230,7 +232,12 @@ export function SalonThreadDetailClient({
 
   const { item, singleWorkCard, anthologyWorks } = detail;
   const personal = item.post.prefixTag === "个人合集";
-  const curated = personal || item.post.prefixTag === "书单" || item.post.prefixTag === "文章单";
+  const isCuratedList =
+    item.post.prefixTag === "清单" ||
+    item.post.prefixTag === "书单" ||
+    item.post.prefixTag === "文章单";
+  const curated = personal || isCuratedList;
+  const curatedBadge = personal ? c.personalBadge : isCuratedList ? c.listBadge : null;
   const [editing, setEditing] = useState(false);
   const [replyBody, setReplyBody] = useState("");
   const [replyTarget, setReplyTarget] = useState<{
@@ -467,6 +474,16 @@ export function SalonThreadDetailClient({
             <header className="border-b border-[var(--border-hair)] pb-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 <div className="flex flex-wrap items-baseline gap-2.5">
+                  {item.post.isPinned ? (
+                    <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                      {salonCopy.pinnedBadge}
+                    </span>
+                  ) : null}
+                  {curatedBadge ? (
+                    <span className="border border-[var(--border-salon-cite)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                      {curatedBadge}
+                    </span>
+                  ) : null}
                   <PublicSignature
                     avatarSize={32}
                     name={item.post.displayName}
@@ -485,8 +502,15 @@ export function SalonThreadDetailClient({
                   ) : null}
                 </div>
 
-                {item.canEdit || item.canDelete ? (
+                {item.canPin || item.canEdit || item.canDelete ? (
                   <div className="flex items-center gap-3">
+                    {item.canPin && !item.post.isDeleted ? (
+                      <SalonPinButton
+                        targetType="salon_post"
+                        targetId={item.postRef}
+                        isPinned={item.post.isPinned}
+                      />
+                    ) : null}
                     {item.canEdit && !item.post.isDeleted ? (
                       <button
                         type="button"
@@ -522,12 +546,11 @@ export function SalonThreadDetailClient({
                 tabIndex={-1}
                 className="m-0 mt-3 font-[family-name:var(--font-display-serif)] text-[clamp(1.45rem,2.6vw,1.9rem)] leading-[1.34] font-normal tracking-[0.02em] text-[var(--ink-primary)] outline-none"
               >
-                {curated ? item.post.prefixTag + " · " : ""}
                 {threadTitle}
               </h1>
             </header>
 
-            {singleWorkCard && !item.post.isDeleted ? (
+            {!curated && singleWorkCard && !item.post.isDeleted ? (
               <div className="mt-5">
                 <SalonWorkMicroCard card={singleWorkCard} />
               </div>
@@ -587,14 +610,17 @@ export function SalonThreadDetailClient({
             )}
 
             {!item.post.isDeleted &&
-            !(
-              singleWorkCard &&
-              item.post.referencedWorks.length <= 1 &&
-              anthologyWorks.length < 3
-            ) ? (
+            (curated ||
+              !(
+                singleWorkCard &&
+                item.post.referencedWorks.length <= 1 &&
+                anthologyWorks.length < 3
+              )) ? (
               <SalonThreadBibliography
                 referencedWorks={item.post.referencedWorks}
                 anthologyWorks={anthologyWorks}
+                collectionNotes={item.post.collectionNotes}
+                isCollection={curated}
               />
             ) : null}
 

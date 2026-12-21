@@ -27,6 +27,7 @@ import { SalonFoliosSidebar } from "@/components/salon/SalonFoliosSidebar";
 export interface SalonFoliosBoardProps {
   readonly collections?: readonly FolioCollectionItem[];
   readonly totalCollections?: number;
+  readonly canPin?: boolean;
   readonly view: SalonFoliosViewDto;
   readonly query: SalonFoliosQuery;
 }
@@ -71,6 +72,7 @@ export async function SalonFoliosBoard({
   query,
   collections = [],
   totalCollections,
+  canPin = false,
 }: Readonly<SalonFoliosBoardProps>) {
   const [{ pages, empty }, foliosCopy, c] = await Promise.all([
     getResolvedSiteCopyCached(),
@@ -166,7 +168,7 @@ export async function SalonFoliosBoard({
           <ul className="m-0 grid list-none grid-cols-1 gap-3.5 p-0 sm:grid-cols-2">
             {visibleCollections.map((item) => (
               <li key={item.id} className="min-w-0">
-                <FolioCollectionCard item={item} />
+                <FolioCollectionCard item={item} canPin={canPin} />
               </li>
             ))}
           </ul>
@@ -304,14 +306,18 @@ export async function SalonFoliosBoard({
             {query.view === "catalog" ? (
               <ul className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
                 {view.entries.map((entry) => (
-                  <SalonFolioCatalogRow key={entry.workId} entry={entry} />
+                  <SalonFolioCatalogRow key={entry.workId} entry={entry} canPin={canPin} />
                 ))}
               </ul>
             ) : (
               <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
                 {view.entries.map((entry) => (
                   <li key={entry.workId}>
-                    <SalonFolioEntry entry={entry} readAction={pages.salon.readAction} />
+                    <SalonFolioEntry
+                      entry={entry}
+                      readAction={pages.salon.readAction}
+                      canPin={canPin}
+                    />
                   </li>
                 ))}
               </ol>

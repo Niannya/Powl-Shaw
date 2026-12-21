@@ -9,8 +9,14 @@ import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
+import { SalonPinButton } from "@/components/salon/SalonPinButton";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy } from "@/config/site-copy";
+
+function curatedListBadge(prefixTag: string | null, listBadge: string): string | null {
+  if (prefixTag === "清单" || prefixTag === "书单" || prefixTag === "文章单") return listBadge;
+  return null;
+}
 
 export interface SalonPortalClientProps {
   readonly view: SalonPortalViewDto;
@@ -39,6 +45,7 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
   const salonCopy = catalog.pages.salon;
   const emptyCopy = catalog.empty;
   const p6 = useExtraCopy("p6").salon;
+  const c = useExtraCopy("collections");
 
   return (
     <WorkHoverPreviewScope>
@@ -95,6 +102,11 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                     <article>
                       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
                         <div className="flex min-w-0 flex-wrap items-baseline gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                          {item.post.isPinned ? (
+                            <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                              {salonCopy.pinnedBadge}
+                            </span>
+                          ) : null}
                           <PublicSignature
                             avatarSize={32}
                             name={item.post.displayName}
@@ -107,11 +119,20 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                           </span>
                           {item.post.wasEdited ? <span>· {salonCopy.editedSuffix}</span> : null}
                         </div>
-                        {item.visibility === "members_only" ? (
-                          <span className="shrink-0 rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-                            {p6.membersOnlyBadge}
-                          </span>
-                        ) : null}
+                        <div className="flex shrink-0 items-center gap-2.5">
+                          {item.visibility === "members_only" ? (
+                            <span className="shrink-0 rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                              {p6.membersOnlyBadge}
+                            </span>
+                          ) : null}
+                          {item.canPin ? (
+                            <SalonPinButton
+                              targetType="salon_post"
+                              targetId={item.postRef}
+                              isPinned={item.post.isPinned}
+                            />
+                          ) : null}
+                        </div>
                       </div>
 
                       {item.post.bodyHtml ? (
@@ -184,11 +205,19 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
             ) : (
               <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
                 {view.latestThreads.map((item) => {
+                  const listBadge = curatedListBadge(item.post.prefixTag, c.listBadge);
                   const singleCard =
-                    item.post.referencedWorks.length === 1
+                    !listBadge && item.post.referencedWorks.length === 1
                       ? (item.post.referencedWorks[0] ?? null)
                       : null;
                   const excerpt = plainExcerpt(item.post.bodyHtml);
+                  const listPreview =
+                    listBadge && !excerpt && item.post.referencedWorks.length > 0
+                      ? `收录 ${item.post.referencedWorks.length} 篇：${item.post.referencedWorks
+                          .slice(0, 3)
+                          .map((w) => `《${w.title}》`)
+                          .join("、")}${item.post.referencedWorks.length > 3 ? " 等" : ""}`
+                      : "";
 
                   return (
                     <li key={item.postRef} className="py-3.5 first:pt-1">
@@ -198,6 +227,11 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                             {item.post.isPinned ? (
                               <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
                                 {salonCopy.pinnedBadge}
+                              </span>
+                            ) : null}
+                            {listBadge ? (
+                              <span className="border border-[var(--border-salon-cite)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                                {listBadge}
                               </span>
                             ) : null}
                             <PublicSignature
@@ -211,11 +245,20 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                               {item.post.postedOn}
                             </span>
                           </div>
-                          <span className="shrink-0 rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 text-[var(--ink-secondary)] tabular-nums">
-                            {formatSiteCopy(p6.repliesCountTemplate, {
-                              count: item.post.repliesCount,
-                            })}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-2.5">
+                            {item.canPin ? (
+                              <SalonPinButton
+                                targetType="salon_post"
+                                targetId={item.postRef}
+                                isPinned={item.post.isPinned}
+                              />
+                            ) : null}
+                            <span className="shrink-0 rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 text-[var(--ink-secondary)] tabular-nums">
+                              {formatSiteCopy(p6.repliesCountTemplate, {
+                                count: item.post.repliesCount,
+                              })}
+                            </span>
+                          </div>
                         </div>
 
                         <Link
@@ -228,6 +271,10 @@ export function SalonPortalClient({ view, foliosSlot }: Readonly<SalonPortalClie
                         {excerpt ? (
                           <p className="mt-2 mb-0 ml-3 line-clamp-2 border-l border-[var(--border-salon-cite)] pl-3 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.82] text-[var(--ink-secondary)]">
                             {excerpt}
+                          </p>
+                        ) : listPreview ? (
+                          <p className="mt-1.5 mb-0 line-clamp-1 font-[family-name:var(--font-marginalia)] text-[0.88rem] leading-[1.7] text-[var(--ink-muted)]">
+                            {listPreview}
                           </p>
                         ) : null}
 

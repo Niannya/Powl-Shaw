@@ -203,6 +203,7 @@ export function toSalonPostRow(row: RowRecord): SalonPostRow {
     prefix_tag: readNullableString(row, "prefix_tag") as SalonPostRow["prefix_tag"],
     channel: readString(row, "channel") === "threads" ? "threads" : "notes",
     referenced_work_ids_json: readString(row, "referenced_work_ids_json"),
+    collection_notes_json: readString(row, "collection_notes_json") || "{}",
     proposal_status: readNullableString(row, "proposal_status") as SalonPostRow["proposal_status"],
     title: readNullableString(row, "title"),
     body_markdown: readString(row, "body_markdown"),

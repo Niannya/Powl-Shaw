@@ -2,7 +2,7 @@
 
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
-import { useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -14,6 +14,13 @@ import {
 } from "@/components/primitives";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { formatSiteCopy } from "@/config/site-copy";
+import { syncClientAccountScope } from "@/lib/ui/auth-cookie";
+import {
+  parseLocalReadingResumeMap,
+  pickFresherResume,
+  readLocalReadingResumeRaw,
+  subscribeLocalReadingResume,
+} from "@/lib/ui/reading-progress-beacon";
 import type { PublicReadingBookListItemDto } from "@/server/reading/queries";
 import type { ReadingHallPrivateContext } from "@/app/(editorial)/reading/_data";
 import { EnrollDialog } from "./EnrollDialog";
@@ -88,6 +95,42 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
 
   const [enrolledMap, setEnrolledMap] = useState(privateContext.enrolledBySlug);
   const [enrollBook, setEnrollBook] = useState<PublicReadingBookListItemDto | null>(null);
+  const localResumesRaw = useSyncExternalStore(
+    subscribeLocalReadingResume,
+    () => readLocalReadingResumeRaw(privateContext.actorAccountScope),
+    () => "",
+  );
+  const localResumes = useMemo(
+    () => parseLocalReadingResumeMap(localResumesRaw),
+    [localResumesRaw],
+  );
+
+  useEffect(() => {
+    if (privateContext.actorAccountScope) {
+      syncClientAccountScope(privateContext.actorAccountScope);
+    }
+  }, [privateContext.actorAccountScope]);
+
+  const resolveResumeChapter = (book: PublicReadingBookListItemDto) => {
+    const enrollment = enrolledMap[book.slug] ?? null;
+    const local = localResumes[book.slug] ?? null;
+    const maxChapter =
+      enrollment?.spoilerLockEnabled && book.totalChapters > 0
+        ? Math.min(enrollment.lastChapterIndex, book.totalChapters)
+        : book.totalChapters > 0
+          ? book.totalChapters
+          : undefined;
+    const server = enrollment
+      ? {
+          chapterIndex: enrollment.currentChapterIndex ?? enrollment.lastChapterIndex,
+          scrollParagraph: 0,
+          scrollRatio: 0,
+          savedAt: enrollment.lastReadAt ?? "",
+        }
+      : null;
+    const picked = pickFresherResume(server, local, { maxChapter });
+    return picked ? picked.chapterIndex : 1;
+  };
 
   // `books` arrives ordered newest-first (`created_at DESC, id DESC`); reversing first
   // keeps same-day books in ascending chronological order for NO. 01, NO. 02, ...
@@ -195,14 +238,19 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                       <div className="flex flex-col items-start gap-4 lg:col-span-4 lg:items-end">
                         {enrollment ? (
                           book.totalChapters > 0 ? (
-                            <ArictiaButton
-                              href={`/reading/${encodeURIComponent(book.slug)}/${Math.min(enrollment.lastChapterIndex, book.totalChapters)}`}
-                              tone="zone"
-                            >
-                              {formatSiteCopy(p5.continueChapterTemplate, {
-                                chapter: Math.min(enrollment.lastChapterIndex, book.totalChapters),
-                              })}
-                            </ArictiaButton>
+                            (() => {
+                              const targetCh = resolveResumeChapter(book);
+                              return (
+                                <ArictiaButton
+                                  href={`/reading/${encodeURIComponent(book.slug)}/${targetCh}`}
+                                  tone="zone"
+                                >
+                                  {formatSiteCopy(p5.continueChapterTemplate, {
+                                    chapter: targetCh,
+                                  })}
+                                </ArictiaButton>
+                              );
+                            })()
                           ) : (
                             <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                               {p5.bookPendingUploadNotice}
@@ -311,23 +359,37 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
 
                         <div className="flex shrink-0 items-center gap-3">
                           {enrollment && book.totalChapters > 0 ? (
-                            <Link
-                              href={`/reading/${encodeURIComponent(book.slug)}/${Math.min(enrollment.lastChapterIndex, book.totalChapters)}`}
-                              className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:underline"
-                            >
-                              {formatSiteCopy(p5.continueChapterTemplate, {
-                                chapter: Math.min(enrollment.lastChapterIndex, book.totalChapters),
-                              })}
-                            </Link>
+                            (() => {
+                              const targetCh = resolveResumeChapter(book);
+                              return (
+                                <Link
+                                  href={`/reading/${encodeURIComponent(book.slug)}/${targetCh}`}
+                                  className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--accent-vermilion-ink)] no-underline hover:underline"
+                                >
+                                  {formatSiteCopy(p5.continueChapterTemplate, {
+                                    chapter: targetCh,
+                                  })}
+                                </Link>
+                              );
+                            })()
                           ) : book.accessMode === "concluded_members_readonly" &&
                             privateContext.isLoggedIn &&
                             book.totalChapters > 0 ? (
-                            <Link
-                              href={`/reading/${encodeURIComponent(book.slug)}/1`}
-                              className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
-                            >
-                              {p5.enterReadonlyRoomAction}
-                            </Link>
+                            (() => {
+                              const targetCh = resolveResumeChapter(book);
+                              return (
+                                <Link
+                                  href={`/reading/${encodeURIComponent(book.slug)}/${targetCh}`}
+                                  className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
+                                >
+                                  {localResumes[book.slug] && targetCh > 1
+                                    ? formatSiteCopy(p5.continueChapterTemplate, {
+                                        chapter: targetCh,
+                                      })
+                                    : p5.enterReadonlyRoomAction}
+                                </Link>
+                              );
+                            })()
                           ) : (
                             <Link
                               href={`/reading/${encodeURIComponent(book.slug)}`}
@@ -359,7 +421,12 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
           onEnrolled={({ spoilerLockEnabled }) => {
             setEnrolledMap((prev) => ({
               ...prev,
-              [enrollBook.slug]: { lastChapterIndex: 1, spoilerLockEnabled },
+              [enrollBook.slug]: {
+                lastChapterIndex: 1,
+                currentChapterIndex: 1,
+                lastReadAt: "",
+                spoilerLockEnabled,
+              },
             }));
             router.refresh();
           }}

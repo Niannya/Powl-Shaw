@@ -4,7 +4,10 @@ import type { LibsqlClient } from "../db/index.ts";
 import {
   account,
   eventTarget,
+  listAskboxPens,
   listAskboxPeople,
+  listAskboxWorkCatalog,
+  listAskboxWorksByScope,
   offset,
   pens,
   PER_PAGE,
@@ -191,21 +194,34 @@ export async function loadAskboxPage(
 ): Promise<BoxPage> {
   const self = actorId ? await account(client, actorId) : null;
   const actor = self?.id ?? null;
-  const loadPeopleDropdown =
-    input.mode === "person" &&
+  const onFinderScreen =
     !input.work &&
     !input.profile &&
     !input.ref &&
-    !input.event &&
     input.tab !== "received" &&
     input.tab !== "sent";
-  const [profile, event, pending, bylines, peopleDirectory] = await Promise.all([
-    input.profile ? account(client, actor, input.profile) : null,
-    input.event ? eventTarget(client, input.event) : null,
-    actor ? pendingCount(client, actor) : 0,
-    actor ? pens(client, actor) : [],
-    loadPeopleDropdown ? listAskboxPeople(client, actor) : undefined,
-  ]);
+  const loadPeopleDropdown = onFinderScreen && input.mode === "person" && !input.event;
+  const loadWorkCatalog = onFinderScreen && input.mode !== "person";
+  const [profile, event, pending, bylines, peopleDirectory, penDirectory, rawWorkCatalog] =
+    await Promise.all([
+      input.profile ? account(client, actor, input.profile) : null,
+      input.event ? eventTarget(client, input.event) : null,
+      actor ? pendingCount(client, actor) : 0,
+      actor ? pens(client, actor) : [],
+      loadPeopleDropdown ? listAskboxPeople(client, actor) : undefined,
+      loadPeopleDropdown ? listAskboxPens(client, actor) : undefined,
+      loadWorkCatalog ? listAskboxWorkCatalog(client, actor) : undefined,
+    ]);
+  const preloadedWorks =
+    loadWorkCatalog && event
+      ? await listAskboxWorksByScope(client, actor, { kind: "event", eventSlug: event.slug })
+      : undefined;
+  const workCatalog = rawWorkCatalog
+    ? {
+        ...rawWorkCatalog,
+        ...(event ? { preloadedEventSlug: event.slug, preloadedWorks: preloadedWorks ?? [] } : {}),
+      }
+    : undefined;
   const page: BoxPage = {
     viewer: self
       ? {
@@ -220,6 +236,8 @@ export async function loadAskboxPage(
     work: null,
     search: null,
     ...(peopleDirectory !== undefined ? { peopleDirectory } : {}),
+    ...(penDirectory !== undefined ? { penDirectory } : {}),
+    ...(workCatalog !== undefined ? { workCatalog } : {}),
     groups: [],
     more: false,
     missing: false,

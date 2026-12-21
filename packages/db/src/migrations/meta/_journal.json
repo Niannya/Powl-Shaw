@@ -92,6 +92,13 @@
       "when": 1797700000000,
       "tag": "0012_performance_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1797870000000,
+      "tag": "0013_salon_pinning_collections_reading_resume",
+      "breakpoints": true
     }
   ]
 }

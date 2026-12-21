@@ -8,12 +8,20 @@
  * structured values — never thrown — so route handlers can map them to status
  * codes without a try/catch.
  */
-import { collectionSchema, isCollection, resolveSelection, type Selection } from "./collections.ts";
+import {
+  collectionSchema,
+  isCollection,
+  isPersonalCollection,
+  resolveSelectionWithNotes,
+  type Selection,
+} from "./collections.ts";
 import { randomUUID } from "node:crypto";
 
 import { createSalonPostInputSchema, type CreateSalonPostInput } from "@powlshaw/contracts";
 
+import { recordAdminAuditLog } from "../admin/audit.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
+import { hasGrant } from "../auth/management.ts";
 import { enforceNamedAction } from "../auth/rate-limit.ts";
 import type { SessionActor } from "../auth/session.ts";
 import type { LibsqlClient } from "../db/index.ts";
@@ -258,9 +266,21 @@ export async function createSalonPost(
   client: LibsqlClient,
   params: CreateSalonPostParams,
 ): Promise<CreateSalonPostResult> {
-  const parsed = createSalonPostInputSchema.safeParse(params.rawInput);
+  const isCollectionInput = params.selection !== undefined;
+  const rawObj =
+    typeof params.rawInput === "object" && params.rawInput !== null && !Array.isArray(params.rawInput)
+      ? (params.rawInput as Record<string, unknown>)
+      : null;
+  const emptyCollectionIntro =
+    isCollectionInput &&
+    rawObj !== null &&
+    typeof rawObj["bodyMarkdown"] === "string" &&
+    rawObj["bodyMarkdown"].trim().length === 0;
+  const parsed = createSalonPostInputSchema.safeParse(
+    emptyCollectionIntro ? { ...rawObj, bodyMarkdown: "合集" } : params.rawInput,
+  );
   if (!parsed.success) return fail(400, "invalid_input");
-  const input = parsed.data;
+  const input = emptyCollectionIntro ? { ...parsed.data, bodyMarkdown: "" } : parsed.data;
   const now = params.now ?? new Date();
 
   const limited = await enforceNamedAction(client, "salon_post", params.actor.id, now);
@@ -270,8 +290,9 @@ export async function createSalonPost(
     return fail(403, "forbidden");
   }
 
-  const body = sanitizeCommentHtml(input.bodyMarkdown);
-  if (body.html.trim().length === 0) return fail(400, "invalid_input");
+  const body =
+    emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
+  if (!emptyCollectionIntro && body.html.trim().length === 0) return fail(400, "invalid_input");
 
   const id = randomUUID();
   const createdAt = now.toISOString();
@@ -296,9 +317,13 @@ export async function createSalonPost(
 
   // Serialize source and identity checks with D22, not just the final INSERT.
   return withWriteTransaction<CreateSalonPostResult>(client, async (tx) => {
+    const resolvedSelection = selection
+      ? await resolveSelectionWithNotes(tx, params.actor.id, selection.data, publicPost)
+      : null;
     const referenceIds = selection
-      ? await resolveSelection(tx, params.actor.id, selection.data, publicPost)
+      ? resolvedSelection?.referenceIdsJson ?? null
       : serializeSalonReferenceIds(references);
+    const collectionNotesJson = resolvedSelection?.collectionNotesJson ?? "{}";
     if (
       !referenceIds ||
       !(await referencesStillVisible(
@@ -348,10 +373,10 @@ export async function createSalonPost(
     await tx.execute({
       sql: `INSERT INTO salon_posts (
               id, user_id, author_id, display_name, prefix_tag, channel,
-              referenced_work_ids_json, proposal_status, title, body_markdown, body_html,
+              referenced_work_ids_json, collection_notes_json, proposal_status, title, body_markdown, body_html,
               source_work_id, source_ref_json, visibility, is_pinned, is_collapsed,
               collapsed_reason, replies_count, deleted_at, updated_at, last_activity_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, 0, NULL, NULL, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, 0, NULL, NULL, ?, ?)`,
       args: [
         id,
         params.actor.id,
@@ -360,6 +385,7 @@ export async function createSalonPost(
         prefixTag,
         input.channel,
         referenceIds,
+        collectionNotesJson,
         proposalStatus,
         titleOrNull(input.title),
         input.bodyMarkdown,
@@ -436,9 +462,21 @@ export async function updateSalonPost(
   client: LibsqlClient,
   params: UpdateSalonPostParams,
 ): Promise<UpdateSalonPostResult> {
-  const parsed = createSalonPostInputSchema.safeParse(params.rawInput);
+  const isCollectionInput = params.selection !== undefined;
+  const rawObj =
+    typeof params.rawInput === "object" && params.rawInput !== null && !Array.isArray(params.rawInput)
+      ? (params.rawInput as Record<string, unknown>)
+      : null;
+  const emptyCollectionIntro =
+    isCollectionInput &&
+    rawObj !== null &&
+    typeof rawObj["bodyMarkdown"] === "string" &&
+    rawObj["bodyMarkdown"].trim().length === 0;
+  const parsed = createSalonPostInputSchema.safeParse(
+    emptyCollectionIntro ? { ...rawObj, bodyMarkdown: "合集" } : params.rawInput,
+  );
   if (!parsed.success) return fail(400, "invalid_input");
-  const input = parsed.data;
+  const input = emptyCollectionIntro ? { ...parsed.data, bodyMarkdown: "" } : parsed.data;
   const { actor, postId } = params;
   const now = params.now ?? new Date();
 
@@ -447,8 +485,9 @@ export async function updateSalonPost(
   const limited = await enforceNamedAction(client, "salon_post_update", actor.id, now);
   if (!limited.allowed) return fail(429, "rate_limited", limited.retryAfterSeconds);
 
-  const body = sanitizeCommentHtml(input.bodyMarkdown);
-  if (body.html.trim().length === 0) return fail(400, "invalid_input");
+  const body =
+    emptyCollectionIntro ? { html: "" } : sanitizeCommentHtml(input.bodyMarkdown);
+  if (!emptyCollectionIntro && body.html.trim().length === 0) return fail(400, "invalid_input");
 
   const publicPost = input.visibility === "public";
   const selection =
@@ -474,7 +513,8 @@ export async function updateSalonPost(
     const { row } = editable;
     if (
       isCollection(row["prefix_tag"]) !== !!selection ||
-      (selection && (row["prefix_tag"] === "个人合集") !== (selection.data.kind === "个人合集"))
+      (selection &&
+        isPersonalCollection(row["prefix_tag"]) !== isPersonalCollection(selection.data.kind))
     )
       return fail(400, "invalid_input");
     if (row["channel"] !== input.channel) return fail(400, "invalid_input");
@@ -492,9 +532,13 @@ export async function updateSalonPost(
     const d22Restricted =
       marked || (row["visibility"] === "members_only" && (await hasLegacyD22Citation(tx, row)));
     if (publicPost && d22Restricted) return fail(403, "forbidden");
+    const resolvedSelection = selection
+      ? await resolveSelectionWithNotes(tx, params.actor.id, selection.data, publicPost)
+      : null;
     const referenceIds = selection
-      ? await resolveSelection(tx, params.actor.id, selection.data, publicPost)
+      ? resolvedSelection?.referenceIdsJson ?? null
       : serializeSalonReferenceIds(references);
+    const collectionNotesJson = resolvedSelection?.collectionNotesJson ?? "{}";
     if (
       !referenceIds ||
       !(await referencesStillVisible(
@@ -568,6 +612,7 @@ export async function updateSalonPost(
       sql: `UPDATE salon_posts
                SET author_id = ?, display_name = ?, prefix_tag = ?, proposal_status = ?,
                    title = ?, body_markdown = ?, body_html = ?, referenced_work_ids_json = ?,
+                   collection_notes_json = ?,
                    source_work_id = ?, source_ref_json = ?, visibility = ?, updated_at = ?
              WHERE id = ?`,
       args: [
@@ -579,6 +624,7 @@ export async function updateSalonPost(
         input.bodyMarkdown,
         body.html,
         referenceIds,
+        collectionNotesJson,
         sourceWorkId,
         sourceRefJson,
         input.visibility,
@@ -672,10 +718,10 @@ async function softDeletePost(
 ): Promise<void> {
   await client.execute({
     sql: `UPDATE salon_posts
-             SET deleted_at = ?, is_collapsed = 1, collapsed_reason = 'deleted',
+             SET deleted_at = ?, is_collapsed = 1, is_pinned = 0, collapsed_reason = 'deleted',
                  title = NULL, body_markdown = '', body_html = '',
                  source_work_id = NULL, source_ref_json = NULL,
-                 referenced_work_ids_json = '[]'
+                 referenced_work_ids_json = '[]', collection_notes_json = '{}'
            WHERE id = ? AND deleted_at IS NULL`,
     args: [now.toISOString(), postId],
   });
@@ -865,4 +911,123 @@ export async function deleteSalonReply(
 
   if (!deleted) return fail(404, "post_not_found");
   return { ok: true };
+}
+
+export type ToggleSalonPostPinResult =
+  | {
+      readonly ok: true;
+      readonly postId: string;
+      readonly channel: "notes" | "threads";
+      readonly prefixTag: string | null;
+      readonly isPinned: boolean;
+    }
+  | SalonWriteFailure;
+
+export type ToggleFolioWorkPinResult =
+  | {
+      readonly ok: true;
+      readonly workSlug: string;
+      readonly isPinned: boolean;
+    }
+  | SalonWriteFailure;
+
+export async function canPinSalonContent(
+  client: SalonReader,
+  actor: SessionActor | null,
+): Promise<boolean> {
+  if (!actor) return false;
+  if (actor.role === "admin") return true;
+  return hasGrant(client as LibsqlClient, actor.id, "moderation");
+}
+
+export async function toggleSalonPostPin(
+  client: LibsqlClient,
+  params: {
+    readonly actor: SessionActor;
+    readonly postId: string;
+    readonly pinned: boolean;
+    readonly now?: Date;
+  },
+): Promise<ToggleSalonPostPinResult> {
+  const now = params.now ?? new Date();
+  const postId = params.postId.trim();
+  if (!postId) return fail(400, "invalid_input");
+
+  return withWriteTransaction<ToggleSalonPostPinResult>(client, async (tx) => {
+    if (!(await canPinSalonContent(tx, params.actor))) {
+      return fail(403, "forbidden");
+    }
+    const found = await tx.execute({
+      sql: "SELECT id, channel, prefix_tag, deleted_at FROM salon_posts WHERE id = ? LIMIT 1",
+      args: [postId],
+    });
+    const row = found.rows[0] as Row | undefined;
+    if (!row || row["deleted_at"] !== null) return fail(404, "post_not_found");
+
+    const channel = str(row["channel"]) === "notes" ? "notes" : "threads";
+    const prefixTag = typeof row["prefix_tag"] === "string" ? row["prefix_tag"] : null;
+    await tx.execute({
+      sql: "UPDATE salon_posts SET is_pinned = ? WHERE id = ?",
+      args: [params.pinned ? 1 : 0, postId],
+    });
+    await recordAdminAuditLog(tx, {
+      actorUserId: params.actor.id,
+      action: params.pinned ? "salon_post_pin" : "salon_post_unpin",
+      targetType: "salon_post",
+      targetId: postId,
+      metadata: { channel, prefixTag, pinned: params.pinned },
+      createdAt: now.toISOString(),
+    });
+    return { ok: true, postId, channel, prefixTag, isPinned: params.pinned };
+  });
+}
+
+export async function toggleFolioWorkPin(
+  client: LibsqlClient,
+  params: {
+    readonly actor: SessionActor;
+    readonly workSlug: string;
+    readonly pinned: boolean;
+    readonly now?: Date;
+  },
+): Promise<ToggleFolioWorkPinResult> {
+  const now = params.now ?? new Date();
+  const workSlug = params.workSlug.trim();
+  if (!workSlug) return fail(400, "invalid_input");
+
+  return withWriteTransaction<ToggleFolioWorkPinResult>(client, async (tx) => {
+    if (!(await canPinSalonContent(tx, params.actor))) {
+      return fail(403, "forbidden");
+    }
+    const found = await tx.execute({
+      sql: `SELECT id, slug, folio_listed, visibility
+              FROM works
+             WHERE slug = ?
+             LIMIT 1`,
+      args: [workSlug],
+    });
+    const row = found.rows[0] as Row | undefined;
+    const vis = str(row?.["visibility"]);
+    if (
+      !row ||
+      num(row["folio_listed"]) !== 1 ||
+      (vis !== "published" && vis !== "members_only")
+    ) {
+      return fail(404, "not_found");
+    }
+    const workId = str(row["id"]);
+    await tx.execute({
+      sql: "UPDATE works SET folio_pinned = ? WHERE id = ?",
+      args: [params.pinned ? 1 : 0, workId],
+    });
+    await recordAdminAuditLog(tx, {
+      actorUserId: params.actor.id,
+      action: params.pinned ? "folio_work_pin" : "folio_work_unpin",
+      targetType: "work",
+      targetId: workId,
+      metadata: { workSlug, pinned: params.pinned },
+      createdAt: now.toISOString(),
+    });
+    return { ok: true, workSlug, isPinned: params.pinned };
+  });
 }

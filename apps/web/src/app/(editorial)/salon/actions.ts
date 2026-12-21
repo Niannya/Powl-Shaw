@@ -13,6 +13,7 @@ import {
   SALON_EDIT_WINDOW_MS,
   updateSalonPost,
 } from "@/server/salon";
+import { toggleFolioWorkPin, toggleSalonPostPin } from "@/server/salon/write";
 
 async function requireSessionActor() {
   const cookieStore = await cookies();
@@ -32,6 +33,7 @@ function invalidateSalonCaches(
   if (!channel || channel === "threads") revalidateTag(cacheTag.salon("threads"), { expire: 0 });
   if (includeFolios || !channel) revalidateTag(cacheTag.salon("folios"), { expire: 0 });
   revalidatePath("/salon/folios");
+  revalidatePath("/salon/folios/collections");
   revalidatePath("/salon");
   revalidatePath("/salon/notes");
   revalidatePath("/salon/threads");
@@ -269,7 +271,7 @@ export async function saveCollectionAction(input: {
     rawInput: {
       channel: "threads",
       title: input.title,
-      bodyMarkdown: input.intro.trim() || input.selection.kind,
+      bodyMarkdown: input.intro.trim(),
       visibility: input.members ? "members_only" : "public",
       authorSlug: null,
     },
@@ -281,4 +283,49 @@ export async function saveCollectionAction(input: {
     return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
   invalidateSalonCaches("threads", result.postId, true);
   return { ok: true, postId: result.postId };
+}
+
+export async function toggleSalonPostPinAction(input: {
+  readonly postId: string;
+  readonly pinned: boolean;
+}): Promise<SalonActionResult<{ readonly postId: string; readonly isPinned: boolean }>> {
+  const { handle, actor } = await requireSessionActor();
+  if (!actor) return { ok: false, code: "unauthorized" };
+  if (typeof input?.postId !== "string" || typeof input?.pinned !== "boolean") {
+    return { ok: false, code: "invalid_input" };
+  }
+  const result = await toggleSalonPostPin(handle.client, {
+    actor,
+    postId: input.postId,
+    pinned: input.pinned,
+  });
+  if (!result.ok) {
+    return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
+  }
+  invalidateSalonCaches(result.channel, result.postId, true);
+  return { ok: true, postId: result.postId, isPinned: result.isPinned };
+}
+
+export async function toggleFolioWorkPinAction(input: {
+  readonly workSlug: string;
+  readonly pinned: boolean;
+}): Promise<SalonActionResult<{ readonly workSlug: string; readonly isPinned: boolean }>> {
+  const { handle, actor } = await requireSessionActor();
+  if (!actor) return { ok: false, code: "unauthorized" };
+  if (typeof input?.workSlug !== "string" || typeof input?.pinned !== "boolean") {
+    return { ok: false, code: "invalid_input" };
+  }
+  const result = await toggleFolioWorkPin(handle.client, {
+    actor,
+    workSlug: input.workSlug,
+    pinned: input.pinned,
+  });
+  if (!result.ok) {
+    return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
+  }
+  revalidateTag(cacheTag.salon("folios"), { expire: 0 });
+  revalidateTag(cacheTag.salon(), { expire: 0 });
+  revalidatePath("/salon");
+  revalidatePath("/salon/folios");
+  return { ok: true, workSlug: result.workSlug, isPinned: result.isPinned };
 }

@@ -346,6 +346,10 @@ export async function loadReadingProgressMatrixView(
   const myEnrollment: ReadingProgressMatrixPrivateDto["myEnrollment"] = {
     lastChapterIndex: mine.last_chapter_index,
     lastScrollParagraph: mine.last_scroll_paragraph,
+    currentChapterIndex: mine.current_chapter_index ?? mine.last_chapter_index,
+    currentScrollParagraph: mine.current_scroll_paragraph ?? mine.last_scroll_paragraph,
+    currentScrollRatio: mine.current_scroll_ratio ?? 0,
+    lastReadAt: mine.last_read_at ?? mine.updated_at,
     completedChapterIndices: parseCompletedIndices(mine.completed_chapters_json),
     spoilerLockEnabled: mine.spoiler_lock_enabled === 1,
   };

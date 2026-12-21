@@ -584,6 +584,7 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
       | "bodyHtml"
       | "quote"
       | "referencedWorks"
+      | "collectionNotes"
       | "isPinned"
       | "isCollapsed"
       | "isDeleted"
@@ -609,6 +610,7 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
       | "collapsedReason"
       | "canEdit"
       | "canDelete"
+      | "canPin"
       | "hasAnthologyBundle"
       | "replies";
     type DetailKeys = "item" | "singleWorkCard" | "anthologyWorks";
@@ -644,7 +646,13 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
     assertType<
       Equal<SalonThreadDetailViewDto["anthologyWorks"], readonly SalonWorkMicroCardDto[]>
     >();
-    expect(SALON_THREADS_SMART_FILTERS).toEqual(["all", "single_work", "anthology", "free"]);
+    expect(SALON_THREADS_SMART_FILTERS).toEqual([
+      "all",
+      "lists",
+      "single_work",
+      "anthology",
+      "free",
+    ]);
   });
 
   it("DTO 后缀别名与主名等价（SalonPostListItemDTO 等是契约合法别名，不是重定义）", () => {
@@ -654,7 +662,7 @@ describe("B · 公开 DTO 键集与契约同名别名", () => {
     assertType<Equal<SalonThreadDetailViewDTO, SalonThreadDetailViewDto>>();
     assertType<Equal<SalonPortalViewDTO, SalonPortalViewDto>>();
     assertType<Equal<LabHallViewDTO, LabHallViewDto>>();
-    expect(SALON_THREADS_SMART_FILTERS.length).toBe(4);
+    expect(SALON_THREADS_SMART_FILTERS.length).toBe(5);
   });
 
   it("全部公开 DTO 的契约样例可编译（satisfies），且样例本身通过键集扫描", () => {

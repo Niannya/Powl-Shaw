@@ -36,13 +36,14 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
+import { hasGrant } from "../auth/management.ts";
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { SessionActor } from "../auth/session.ts";
 import { getDatabase } from "../db/index.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
 import { loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
-import { isCollection } from "../salon/collections.ts";
+import { isCollection, isPlaceholderCollectionIntro, parseCollectionNotesJson } from "../salon/collections.ts";
 import { parseSalonReferenceIds } from "../salon/references.ts";
 import { readNullableString, readNumber, readString, toSalonPostRow } from "../works/adjacent.ts";
 
@@ -66,7 +67,7 @@ const MONTH_PATTERN = /^\d{4}-(?:0[1-9]|1[0-2])$/u;
 
 /** List queries never need `body_markdown`; skip it so a page does not drag full posts. */
 const POST_COLUMNS = `p.id, p.user_id, p.author_id, p.display_name, p.channel, p.prefix_tag,
-  p.referenced_work_ids_json, p.proposal_status, p.title, p.body_html, p.source_work_id,
+  p.referenced_work_ids_json, p.collection_notes_json, p.proposal_status, p.title, p.body_html, p.source_work_id,
   p.source_ref_json, p.visibility, p.is_pinned, p.is_collapsed, p.collapsed_reason,
   p.replies_count, p.deleted_at, p.updated_at, p.last_activity_at, p.created_at`;
 
@@ -81,6 +82,12 @@ const referenceCount = (column: string): string =>
 
 const audienceClause = (viewer: SessionActor | null): string =>
   viewer === null ? "p.visibility = 'public'" : "p.visibility IN ('public', 'members_only')";
+
+async function canViewerPin(client: LibsqlClient, viewer: SessionActor | null): Promise<boolean> {
+  if (viewer === null) return false;
+  if (viewer.role === "admin") return true;
+  return hasGrant(client, viewer.id, "moderation");
+}
 
 function normalizeLimit(limit: number | undefined): number {
   const value =
@@ -336,19 +343,33 @@ function prepareProjection(
   };
 }
 
+function stripHtmlForCheck(html: string): string {
+  return html
+    .replace(/<[^>]+>/gu, " ")
+    .replace(/&nbsp;/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
 function projectPostDto(
   projection: PreparedProjection,
   cards: readonly SalonWorkMicroCardDto[],
+  collectionNotes?: Readonly<Record<string, string>>,
   badge?: PublicAccountBadge,
 ): PublicSalonPostDto | null {
-  const post = toPublicSalonPostDto(projection.row, projection.source, cards);
+  const post = toPublicSalonPostDto(projection.row, projection.source, cards, collectionNotes);
   if (post === null) return null;
+  const hideCollectionPlaceholder =
+    post.bodyHtml !== null &&
+    isCollection(projection.row.prefix_tag) &&
+    isPlaceholderCollectionIntro(stripHtmlForCheck(post.bodyHtml), projection.row.prefix_tag);
+  const normalizedPost = hideCollectionPlaceholder ? { ...post, bodyHtml: null } : post;
   const withBadge =
     badge === undefined || projection.legacyQuoteHidden
-      ? post
+      ? normalizedPost
       : {
-          ...post,
-          displayName: projection.row.author_id === null ? badge.nickname : post.displayName,
+          ...normalizedPost,
+          displayName: projection.row.author_id === null ? badge.nickname : normalizedPost.displayName,
           publicProfile: badge,
         };
   if (!projection.legacyQuoteHidden) return withBadge;
@@ -425,6 +446,7 @@ function buildListItem(
   viewer: SessionActor | null,
   nowMs: number,
   badges?: ReadonlyMap<string, PublicAccountBadge>,
+  canPin = false,
 ): SalonPostListItemDto {
   return {
     postRef: row.id,
@@ -436,6 +458,7 @@ function buildListItem(
       row.deleted_at === null &&
       viewer !== null &&
       (viewer.id === row.user_id || viewer.role === "admin"),
+    ...(canPin && row.deleted_at === null ? { canPin: true } : {}),
     hasAnthologyBundle: cards.length >= 3,
     replies: buildReplyItems(row, projection, replies, viewer, badges),
   };
@@ -517,7 +540,10 @@ async function loadCardsByPost(
   client: LibsqlClient,
   rows: readonly SalonPostRow[],
   viewer: SessionActor | null,
-): Promise<Map<string, SalonWorkMicroCardDto[]>> {
+): Promise<{
+  readonly cardsByPost: Map<string, SalonWorkMicroCardDto[]>;
+  readonly notesByPost: Map<string, Record<string, string>>;
+}> {
   const perPostIds = new Map<string, string[]>();
   const allIds: string[] = [];
   for (const row of rows) {
@@ -530,7 +556,12 @@ async function loadCardsByPost(
     allIds.push(...ids);
   }
   const uniqueIds = [...new Set(allIds)];
-  if (uniqueIds.length === 0) return new Map(rows.map((row) => [row.id, []]));
+  if (uniqueIds.length === 0) {
+    return {
+      cardsByPost: new Map(rows.map((row) => [row.id, []])),
+      notesByPost: new Map(),
+    };
+  }
 
   const slugIndex = new Map<string, string>();
   const slugChunks: string[][] = [];
@@ -553,21 +584,35 @@ async function loadCardsByPost(
   ]);
   const cardBySlug = new Map(cards.map((card) => [card.slug, card]));
   const byPost = new Map<string, SalonWorkMicroCardDto[]>();
+  const notesByPost = new Map<string, Record<string, string>>();
+  const rowById = new Map(rows.map((r) => [r.id, r]));
   for (const [postId, ids] of perPostIds) {
+    const row = rowById.get(postId);
+    const rawNotes =
+      row && isCollection(row.prefix_tag)
+        ? parseCollectionNotesJson(row.collection_notes_json)
+        : {};
     const postCards: SalonWorkMicroCardDto[] = [];
+    const postNotes: Record<string, string> = {};
     for (const workId of ids) {
       const slug = slugIndex.get(workId);
       const card = slug === undefined ? undefined : cardBySlug.get(slug);
-      if (card !== undefined) postCards.push(card);
+      if (card !== undefined) {
+        postCards.push(card);
+        const note = rawNotes[workId];
+        if (note) postNotes[card.slug] = note;
+      }
     }
     byPost.set(postId, postCards);
+    if (Object.keys(postNotes).length > 0) notesByPost.set(postId, postNotes);
   }
-  return byPost;
+  return { cardsByPost: byPost, notesByPost };
 }
 
 interface BatchContext {
   readonly sources: Map<string, PublicSalonQuoteSource>;
   readonly cardsByPost: Map<string, SalonWorkMicroCardDto[]>;
+  readonly notesByPost: Map<string, Record<string, string>>;
   readonly repliesByPost: Map<string, ReplyWithFloor[]>;
   readonly blockedBookQuotePostIds: Set<string>;
   readonly badges: Map<string, PublicAccountBadge>;
@@ -584,7 +629,7 @@ async function loadBatchContext(
       rows.map((row) => row.source_work_id).filter((value): value is string => value !== null),
     ),
   ];
-  const [sources, cardsByPost, repliesByPost, blockedBookQuotePostIds] = await Promise.all([
+  const [sources, cardBundle, repliesByPost, blockedBookQuotePostIds] = await Promise.all([
     sourceIds.length === 0
       ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
       : loadSalonQuoteSourcesByWorkIds(client, sourceIds),
@@ -611,7 +656,14 @@ async function loadBatchContext(
       authorId: entry.reply.author_id,
     })),
   ]);
-  return { sources, cardsByPost, repliesByPost, blockedBookQuotePostIds, badges };
+  return {
+    sources,
+    cardsByPost: cardBundle.cardsByPost,
+    notesByPost: cardBundle.notesByPost,
+    repliesByPost,
+    blockedBookQuotePostIds,
+    badges,
+  };
 }
 
 /**
@@ -625,6 +677,7 @@ async function projectRows(
   viewer: SessionActor | null,
   nowMs: number,
   replyLimit: number,
+  canPin = false,
 ): Promise<SalonPostListItemDto[]> {
   if (rows.length === 0) return [];
   const context = await loadBatchContext(client, rows, viewer, replyLimit);
@@ -638,7 +691,12 @@ async function projectRows(
     );
     if (projection === null) continue;
     const cards = context.cardsByPost.get(row.id) ?? [];
-    const post = projectPostDto(projection, cards, context.badges.get(row.id));
+    const post = projectPostDto(
+      projection,
+      cards,
+      context.notesByPost.get(row.id),
+      context.badges.get(row.id),
+    );
     if (post === null) continue;
     items.push(
       buildListItem(
@@ -650,6 +708,7 @@ async function projectRows(
         viewer,
         nowMs,
         context.badges,
+        canPin,
       ),
     );
   }
@@ -746,9 +805,43 @@ function activityCursorOf(row: SalonPostRow): ActivityCursor {
   };
 }
 
+/** Pinned-first created_at keyset shared by notes and threads created sort. */
+function createdKeyset(cursor: ActivityCursor | null): {
+  readonly clause: string;
+  readonly args: (string | number)[];
+} {
+  if (cursor === null) return { clause: "", args: [] };
+  return {
+    clause:
+      " AND (p.is_pinned < ? OR (p.is_pinned = ? AND (p.created_at < ? OR (p.created_at = ? AND p.id > ?))))",
+    args: [cursor.isPinned, cursor.isPinned, cursor.createdAt, cursor.createdAt, cursor.id],
+  };
+}
+
+function decodeCreatedCursor(cursor: string | null | undefined): ActivityCursor | null {
+  const pinned = decodeActivityCursor(cursor);
+  if (pinned !== null) return pinned;
+  const legacy = decodeMonthCursor(cursor);
+  if (legacy !== null) return { isPinned: 0, createdAt: legacy.createdAt, id: legacy.id };
+  return null;
+}
+
+function encodeCreatedCursor(row: SalonPostRow): string {
+  return encodeCursor([String(row.is_pinned), row.created_at, row.id]);
+}
+
+function createdCursorOf(row: SalonPostRow): ActivityCursor {
+  return {
+    isPinned: row.is_pinned === 1 ? 1 : 0,
+    createdAt: row.created_at,
+    id: row.id,
+  };
+}
+
 /**
  * One keyset page of a channel in the pinned/activity order used by the portal.
  * `limit + 1` is read so `hasMore` needs no second COUNT query.
+ * Personal collections (`prefix_tag = '个人合集'`) stay in FOLIOS and never enter THREADS.
  */
 async function loadActivityPage(
   client: LibsqlClient,
@@ -758,13 +851,15 @@ async function loadActivityPage(
   limit: number,
 ): Promise<{ rows: SalonPostRow[]; hasMore: boolean }> {
   const keyset = activityKeyset(cursor);
+  const excludePersonal =
+    channel === "threads" ? " AND COALESCE(p.prefix_tag, '') <> '个人合集'" : "";
   const args: (string | number)[] = [channel, ...keyset.args];
   args.push(limit + 1);
   const rows = await selectPosts(
     client,
     `SELECT ${POST_COLUMNS}
        FROM salon_posts p
-      WHERE p.channel = ? AND p.deleted_at IS NULL AND ${audienceClause(viewer)}${keyset.clause}
+      WHERE p.channel = ? AND p.deleted_at IS NULL AND ${audienceClause(viewer)}${excludePersonal}${keyset.clause}
       ORDER BY p.is_pinned DESC, p.last_activity_at DESC, p.id ASC
       LIMIT ?`,
     args,
@@ -784,13 +879,21 @@ async function loadPortalCabin(
   channel: "notes" | "threads",
   limit: number,
   nowMs: number,
+  canPin = false,
 ): Promise<SalonPostListItemDto[]> {
   const items: SalonPostListItemDto[] = [];
   let cursor: ActivityCursor | null = null;
   for (let pages = 0; pages < PAGINATION_PAGE_CAP && items.length < limit; pages += 1) {
     const page = await loadActivityPage(client, viewer, channel, cursor, limit);
     if (page.rows.length === 0) break;
-    const projected = await projectRows(client, page.rows, viewer, nowMs, REPLY_PREVIEW_LIMIT);
+    const projected = await projectRows(
+      client,
+      page.rows,
+      viewer,
+      nowMs,
+      REPLY_PREVIEW_LIMIT,
+      canPin,
+    );
     for (const item of projected) {
       if (items.length >= limit) break;
       items.push(item);
@@ -830,21 +933,22 @@ async function loadNotesPage(
   client: LibsqlClient,
   viewer: SessionActor | null,
   activeMonth: string,
-  cursor: MonthCursor | null,
+  cursor: ActivityCursor | null,
   limit: number,
+  includeGlobalPinned: boolean,
 ): Promise<{ rows: SalonPostRow[]; hasMore: boolean }> {
-  const keyset =
-    cursor === null ? "" : " AND (p.created_at < ? OR (p.created_at = ? AND p.id > ?))";
-  const args: (string | number)[] = [activeMonth];
-  if (cursor !== null) args.push(cursor.createdAt, cursor.createdAt, cursor.id);
-  args.push(limit + 1);
+  const keyset = createdKeyset(cursor);
+  const monthClause = includeGlobalPinned
+    ? "(substr(p.created_at, 1, 7) = ? OR p.is_pinned = 1)"
+    : "substr(p.created_at, 1, 7) = ?";
+  const args: (string | number)[] = [activeMonth, ...keyset.args, limit + 1];
   const rows = await selectPosts(
     client,
     `SELECT ${POST_COLUMNS}
        FROM salon_posts p
       WHERE p.channel = 'notes' AND p.deleted_at IS NULL AND ${audienceClause(viewer)}
-        AND substr(p.created_at, 1, 7) = ?${keyset}
-      ORDER BY p.created_at DESC, p.id ASC
+        AND ${monthClause}${keyset.clause}
+      ORDER BY p.is_pinned DESC, p.created_at DESC, p.id ASC
       LIMIT ?`,
     args,
   );
@@ -869,13 +973,15 @@ async function loadThreadsPage(
   limit: number,
 ): Promise<{ rows: SalonPostRow[]; hasMore: boolean }> {
   const filterSql =
-    filter === "single_work"
-      ? ` AND ${referenceCount("p.referenced_work_ids_json")} = 1`
-      : filter === "anthology"
-        ? ` AND ${referenceCount("p.referenced_work_ids_json")} >= 3`
-        : filter === "free"
-          ? ` AND ${referenceCount("p.referenced_work_ids_json")} = 0`
-          : "";
+    filter === "lists"
+      ? " AND p.prefix_tag IN ('清单', '书单', '文章单')"
+      : filter === "single_work"
+        ? ` AND ${referenceCount("p.referenced_work_ids_json")} = 1`
+        : filter === "anthology"
+          ? ` AND ${referenceCount("p.referenced_work_ids_json")} >= 3`
+          : filter === "free"
+            ? ` AND ${referenceCount("p.referenced_work_ids_json")} = 0`
+            : "";
   const args: (string | number)[] = [];
   let keyset = "";
   let orderBy: string;
@@ -897,7 +1003,8 @@ async function loadThreadsPage(
     client,
     `SELECT ${POST_COLUMNS}
        FROM salon_posts p
-      WHERE p.channel = 'threads' AND p.deleted_at IS NULL AND ${audienceClause(viewer)}${filterSql}${keyset}
+      WHERE p.channel = 'threads' AND p.deleted_at IS NULL AND ${audienceClause(viewer)}
+        AND COALESCE(p.prefix_tag, '') <> '个人合集'${filterSql}${keyset}
       ORDER BY ${orderBy}
       LIMIT ?`,
     args,
@@ -915,9 +1022,10 @@ export async function loadSalonPortalView(
   viewer: SessionActor | null,
   now: Date = new Date(),
 ): Promise<SalonPortalViewDto> {
+  const canPin = await canViewerPin(client, viewer);
   const [latestNotes, latestThreads] = await Promise.all([
-    loadPortalCabin(client, viewer, "notes", PORTAL_NOTE_LIMIT, now.getTime()),
-    loadPortalCabin(client, viewer, "threads", PORTAL_THREAD_LIMIT, now.getTime()),
+    loadPortalCabin(client, viewer, "notes", PORTAL_NOTE_LIMIT, now.getTime(), canPin),
+    loadPortalCabin(client, viewer, "threads", PORTAL_THREAD_LIMIT, now.getTime(), canPin),
   ]);
   return { latestNotes, latestThreads };
 }
@@ -930,32 +1038,45 @@ export async function loadSalonNotesView(
   now: Date = new Date(),
 ): Promise<SalonNotesViewDto> {
   const limit = normalizeLimit(options.limit);
-  const monthlyCounts = await loadMonthlyCounts(client, viewer);
-  const activeMonth = resolveActiveMonth(options.month, monthlyCounts);
+  const [monthlyCounts, canPin] = await Promise.all([
+    loadMonthlyCounts(client, viewer),
+    canViewerPin(client, viewer),
+  ]);
+  const explicitMonth =
+    typeof options.month === "string" && MONTH_PATTERN.test(options.month) ? options.month : null;
+  const activeMonth = resolveActiveMonth(explicitMonth, monthlyCounts);
   if (activeMonth === null) {
     return { activeMonth: null, monthlyCounts: [], items: [], nextCursor: null };
   }
-  let cursor = decodeMonthCursor(options.cursor);
+  const includeGlobalPinned = explicitMonth === null || explicitMonth === monthlyCounts[0]?.yearMonth;
+  let cursor = decodeCreatedCursor(options.cursor);
   let items: SalonPostListItemDto[] = [];
   let nextCursor: string | null = null;
   for (let pages = 0; pages < PAGINATION_PAGE_CAP; pages += 1) {
-    const page = await loadNotesPage(client, viewer, activeMonth, cursor, limit);
+    const page = await loadNotesPage(
+      client,
+      viewer,
+      activeMonth,
+      cursor,
+      limit,
+      includeGlobalPinned,
+    );
     const projected = await projectRows(
       client,
       page.rows,
       viewer,
       now.getTime(),
       REPLY_PREVIEW_LIMIT,
+      canPin,
     );
     items = projected;
     // The cursor must follow the SQL ordering of the rows actually fetched: a
     // projected tail skips rows (or drops the cursor entirely) when a page is
     // D22-hidden, stranding older readable notes behind an unreachable page.
     const lastRow = page.rows.at(-1);
-    nextCursor =
-      page.hasMore && lastRow !== undefined ? encodeCursor([lastRow.created_at, lastRow.id]) : null;
+    nextCursor = page.hasMore && lastRow !== undefined ? encodeCreatedCursor(lastRow) : null;
     if (items.length > 0 || nextCursor === null || lastRow === undefined) break;
-    cursor = { createdAt: lastRow.created_at, id: lastRow.id };
+    cursor = createdCursorOf(lastRow);
   }
   return { activeMonth, monthlyCounts, items, nextCursor };
 }
@@ -975,6 +1096,7 @@ export async function loadSalonThreadsView(
   const smartFilter = normalizeFilter(options.smartFilter);
   const sort = options.sort === "created" ? "created" : "activity";
   const limit = normalizeLimit(options.limit);
+  const canPin = await canViewerPin(client, viewer);
   let current: ActivityCursor | MonthCursor | null =
     sort === "activity" ? decodeActivityCursor(options.cursor) : decodeMonthCursor(options.cursor);
   let items: SalonPostListItemDto[] = [];
@@ -987,6 +1109,7 @@ export async function loadSalonThreadsView(
       viewer,
       now.getTime(),
       REPLY_PREVIEW_LIMIT,
+      canPin,
     );
     items = projected;
     // Same rule as the notes stream: the keyset cursor is the last row the
@@ -1031,7 +1154,7 @@ export async function loadSalonThreadDetailView(
   if (row.visibility === "members_only" && viewer === null) return null;
 
   const sourceIds = row.source_work_id === null ? [] : [row.source_work_id];
-  const [sources, cardsByPost, repliesByPost, blockedBookQuotePostIds, anthologyBundle] =
+  const [sources, cardBundle, repliesByPost, blockedBookQuotePostIds, anthologyBundle, canPin] =
     await Promise.all([
       sourceIds.length === 0
         ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
@@ -1045,6 +1168,7 @@ export async function loadSalonThreadDetailView(
       ),
       loadBlockedBookQuotePostIds(client, [row], viewer),
       loadSalonThreadAnthologyBundle(client, row),
+      canViewerPin(client, viewer),
     ]);
   const projection = prepareProjection(
     row,
@@ -1053,7 +1177,7 @@ export async function loadSalonThreadDetailView(
     blockedBookQuotePostIds.has(row.id),
   );
   if (projection === null) return null;
-  const cards = cardsByPost.get(row.id) ?? [];
+  const cards = cardBundle.cardsByPost.get(row.id) ?? [];
   const replies = repliesByPost.get(row.id) ?? [];
   const badges = await loadPublicBadgesForRows(client, [
     ...(row.deleted_at === null
@@ -1072,11 +1196,26 @@ export async function loadSalonThreadDetailView(
       authorId: entry.reply.author_id,
     })),
   ]);
-  const post = projectPostDto(projection, cards, badges.get(row.id));
+  const post = projectPostDto(
+    projection,
+    cards,
+    cardBundle.notesByPost.get(row.id),
+    badges.get(row.id),
+  );
   if (post === null) return null;
   const publishedSlugSet = new Set(anthologyBundle.works.map((work) => work.slug));
   const anthologyCards = cards.filter((card) => publishedSlugSet.has(card.slug));
-  const item = buildListItem(row, projection, post, cards, replies, viewer, Date.now(), badges);
+  const item = buildListItem(
+    row,
+    projection,
+    post,
+    cards,
+    replies,
+    viewer,
+    Date.now(),
+    badges,
+    canPin,
+  );
   return {
     item,
     singleWorkCard: cards.length === 1 ? (cards[0] ?? null) : null,

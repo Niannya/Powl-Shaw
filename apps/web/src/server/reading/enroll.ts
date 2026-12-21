@@ -48,6 +48,10 @@ export interface ProgressSuccess {
   readonly ok: true;
   readonly lastChapterIndex: number;
   readonly lastScrollParagraph: number;
+  readonly currentChapterIndex: number;
+  readonly currentScrollParagraph: number;
+  readonly currentScrollRatio: number;
+  readonly lastReadAt: string;
   readonly completedChapterIndices: readonly number[];
   readonly spoilerLockEnabled: boolean;
   readonly updatedAt: string;
@@ -164,8 +168,9 @@ export async function enrollReadingBook(
     await tx.execute({
       sql: `INSERT INTO reading_enrollments
               (id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph,
+               current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
                completed_chapters_json, spoiler_lock_enabled, enrolled_at, updated_at)
-            VALUES (?, ?, ?, ?, 1, 0, '[]', ?, ?, ?)`,
+            VALUES (?, ?, ?, ?, 1, 0, 1, 0, 0, '', '[]', ?, ?, ?)`,
       args: [
         enrollmentId,
         book.id,
@@ -196,15 +201,38 @@ export async function syncReadingProgress(
   const actor = await loadActiveActor(client, actorId);
   if (!actor) return failure("unauthorized", 401);
 
+  const serverNowIso = now.toISOString();
+  const staleSessionCutoffIso = new Date(now.getTime() - 30_000).toISOString();
   const recordedAt = Date.parse(input.clientRecordedAt ?? "");
   const timestamp = Number.isFinite(recordedAt)
     ? new Date(Math.min(recordedAt, now.getTime())).toISOString()
-    : now.toISOString();
-  // Merge at the write point instead of holding a connection across awaits.
-  // A newer cursor may scroll up. Earlier chapters add completions without
-  // advancing the cursor clock unless the message carries a lock preference.
+    : serverNowIso;
+  // Active reading-room writes carry `updatePosition: true` (or explicit `currentChapterIndex`).
+  // They update the active resume pointer (`current_*`) freely (including when re-reading earlier
+  // chapters) while keeping `last_chapter_index` monotonic as the spoiler-lock frontier.
+  const isPositionUpdate =
+    input.updatePosition === true ||
+    input.currentChapterIndex !== undefined ||
+    input.currentScrollParagraph !== undefined ||
+    input.currentScrollRatio !== undefined;
+  const targetCurrentChapter = Math.max(1, input.currentChapterIndex ?? input.lastChapterIndex);
+  const targetCurrentParagraph = Math.max(
+    0,
+    input.currentScrollParagraph ?? input.lastScrollParagraph,
+  );
+  const targetCurrentRatio =
+    typeof input.currentScrollRatio === "number" && Number.isFinite(input.currentScrollRatio)
+      ? Math.min(1, Math.max(0, Math.round(input.currentScrollRatio * 1000) / 1000))
+      : 0;
+  // Accept a position update when:
+  // 1) no reading position was recorded yet (`last_read_at = ''`),
+  // 2) this payload's client timestamp is >= the last stored reading timestamp, OR
+  // 3) the previous session write is older than 30s (prevents cross-device clock skew from blocking updates).
+  const acceptPositionExpr = `(enr.last_read_at = '' OR incoming.recorded_at >= enr.last_read_at OR enr.updated_at < incoming.stale_cutoff)`;
+
   const result = await client.execute({
-    sql: `WITH incoming(chapter, paragraph, completed, spoiler_lock, recorded_at) AS (VALUES (?, ?, ?, ?, ?))
+    sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
+          AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
           UPDATE reading_enrollments AS enr
              SET last_chapter_index = ${
                input.replaceCompleted === true
@@ -215,8 +243,50 @@ export async function syncReadingProgress(
                    input.replaceCompleted === true
                      ? "CASE WHEN incoming.recorded_at >= enr.updated_at AND MAX(1, incoming.chapter) <> enr.last_chapter_index THEN 0 ELSE enr.last_scroll_paragraph END"
                      : `CASE WHEN incoming.chapter > enr.last_chapter_index
-                   OR (incoming.chapter = enr.last_chapter_index AND incoming.recorded_at >= enr.updated_at)
+                   OR (incoming.chapter = enr.last_chapter_index AND (incoming.recorded_at >= enr.updated_at OR (${
+                     isPositionUpdate ? "1" : "0"
+                   } = 1 AND ${acceptPositionExpr})))
                    THEN incoming.paragraph ELSE enr.last_scroll_paragraph END`
+                 },
+                 current_chapter_index = ${
+                   input.replaceCompleted === true
+                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
+                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
+                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
+                        THEN MAX(1, incoming.chapter)
+                        ELSE enr.current_chapter_index END`
+                     : isPositionUpdate
+                       ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_chapter ELSE enr.current_chapter_index END`
+                       : `CASE WHEN incoming.chapter > enr.last_chapter_index THEN incoming.chapter ELSE enr.current_chapter_index END`
+                 },
+                 current_scroll_paragraph = ${
+                   input.replaceCompleted === true
+                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
+                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
+                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
+                        THEN 0
+                        ELSE enr.current_scroll_paragraph END`
+                     : isPositionUpdate
+                       ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_paragraph ELSE enr.current_scroll_paragraph END`
+                       : `CASE WHEN incoming.chapter > enr.last_chapter_index
+                            OR (incoming.chapter = enr.last_chapter_index AND incoming.recorded_at >= enr.updated_at)
+                          THEN incoming.paragraph ELSE enr.current_scroll_paragraph END`
+                 },
+                 current_scroll_ratio = ${
+                   input.replaceCompleted === true
+                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
+                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
+                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
+                        THEN 0
+                        ELSE enr.current_scroll_ratio END`
+                     : isPositionUpdate
+                       ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_ratio ELSE enr.current_scroll_ratio END`
+                       : `CASE WHEN incoming.chapter > enr.last_chapter_index THEN 0 ELSE enr.current_scroll_ratio END`
+                 },
+                 last_read_at = ${
+                   isPositionUpdate
+                     ? `CASE WHEN ${acceptPositionExpr} THEN incoming.recorded_at ELSE enr.last_read_at END`
+                     : "enr.last_read_at"
                  },
                  completed_chapters_json = ${
                    input.replaceCompleted === true
@@ -240,27 +310,37 @@ export async function syncReadingProgress(
                    ) WHERE chapter >= 1 AND (b.total_chapters <= 0 OR chapter <= b.total_chapters)
                  )`
                  },
-                 spoiler_lock_enabled = CASE WHEN incoming.recorded_at >= enr.updated_at
+                 spoiler_lock_enabled = CASE WHEN incoming.recorded_at >= enr.updated_at OR enr.updated_at < incoming.stale_cutoff
                    THEN COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled)
                    ELSE enr.spoiler_lock_enabled END,
                  updated_at = ${
                    input.replaceCompleted === true
                      ? "MAX(enr.updated_at, incoming.recorded_at)"
-                     : `CASE WHEN incoming.chapter >= enr.last_chapter_index
+                     : isPositionUpdate
+                       ? `CASE WHEN ${acceptPositionExpr} OR incoming.chapter >= enr.last_chapter_index OR incoming.spoiler_lock IS NOT NULL
+                            THEN MAX(enr.updated_at, incoming.server_now)
+                            ELSE enr.updated_at END`
+                       : `CASE WHEN incoming.chapter >= enr.last_chapter_index
                    OR incoming.spoiler_lock IS NOT NULL THEN MAX(enr.updated_at, incoming.recorded_at)
                    ELSE enr.updated_at END`
                  }
             FROM reading_books b, incoming
            WHERE enr.book_id = b.id AND b.slug = ? AND b.status <> 'taken_down' AND enr.user_id = ?
-             AND (b.total_chapters <= 0 OR incoming.chapter <= b.total_chapters)
-          RETURNING last_chapter_index, last_scroll_paragraph, completed_chapters_json,
-                    spoiler_lock_enabled, updated_at`,
+             AND (b.total_chapters <= 0 OR (incoming.chapter <= b.total_chapters AND incoming.cur_chapter <= b.total_chapters))
+          RETURNING last_chapter_index, last_scroll_paragraph,
+                    current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
+                    completed_chapters_json, spoiler_lock_enabled, updated_at`,
     args: [
       input.lastChapterIndex,
       Math.max(0, input.lastScrollParagraph),
+      targetCurrentChapter,
+      targetCurrentParagraph,
+      targetCurrentRatio,
       JSON.stringify(input.completedChapterIndices),
       input.spoilerLockEnabled === undefined ? null : Number(input.spoilerLockEnabled),
       timestamp,
+      serverNowIso,
+      staleSessionCutoffIso,
       input.bookSlug,
       actorId,
     ],
@@ -269,7 +349,10 @@ export async function syncReadingProgress(
   if (!row) {
     const book = await findReadingBookBySlug(client, input.bookSlug);
     if (!book || book.status === "taken_down") return failure("not_found", 404);
-    if (book.total_chapters > 0 && input.lastChapterIndex > book.total_chapters) {
+    if (
+      book.total_chapters > 0 &&
+      (input.lastChapterIndex > book.total_chapters || targetCurrentChapter > book.total_chapters)
+    ) {
       return failure("invalid_input", 400);
     }
     return failure("not_enrolled", 403);
@@ -278,6 +361,10 @@ export async function syncReadingProgress(
     ok: true,
     lastChapterIndex: n(row["last_chapter_index"]),
     lastScrollParagraph: n(row["last_scroll_paragraph"]),
+    currentChapterIndex: n(row["current_chapter_index"]),
+    currentScrollParagraph: n(row["current_scroll_paragraph"]),
+    currentScrollRatio: n(row["current_scroll_ratio"]),
+    lastReadAt: s(row["last_read_at"]),
     completedChapterIndices: parseCompletedIndices(s(row["completed_chapters_json"])),
     spoilerLockEnabled: n(row["spoiler_lock_enabled"]) === 1,
     updatedAt: s(row["updated_at"]),

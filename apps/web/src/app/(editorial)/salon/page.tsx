@@ -17,9 +17,12 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 async function SalonPortalStream() {
-  const { view, folios } = await loadSalonPortalPageData();
+  const { view, viewer, folios } = await loadSalonPortalPageData();
   return (
-    <SalonPortalClient view={view} foliosSlot={<SalonFoliosPreviewBlock preview={folios} />} />
+    <SalonPortalClient
+      view={view}
+      foliosSlot={<SalonFoliosPreviewBlock preview={folios} canPin={viewer.canPin} />}
+    />
   );
 }
 

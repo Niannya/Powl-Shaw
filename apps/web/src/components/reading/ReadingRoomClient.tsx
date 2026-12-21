@@ -35,7 +35,10 @@ import {
 import { syncClientAccountScope } from "@/lib/ui/auth-cookie";
 import {
   flushPendingReadingProgress,
+  pickFresherResume,
   postReadingProgress,
+  readLocalReadingResume,
+  saveLocalReadingResume,
   sendReadingProgressBeacon,
   type ReadingProgressPayload,
 } from "@/lib/ui/reading-progress-beacon";
@@ -131,18 +134,30 @@ export function ReadingRoomClient({
   const [dropHosts, setDropHosts] = useState<readonly DropHostEntry[]>([]);
   const [selectionClearSeq, setSelectionClearSeq] = useState(0);
 
+  const serverResumeChapter =
+    initialWorkbench.viewerEnrollment.currentChapterIndex ??
+    initialWorkbench.viewerEnrollment.lastChapterIndex;
+  const serverResumeParagraph =
+    initialWorkbench.viewerEnrollment.currentScrollParagraph ??
+    initialWorkbench.viewerEnrollment.lastScrollParagraph;
+  const serverResumeRatio = initialWorkbench.viewerEnrollment.currentScrollRatio ?? 0;
   const initialParagraphForChapter =
-    initialWorkbench.currentChapter.chapterIndex ===
-    initialWorkbench.viewerEnrollment.lastChapterIndex
-      ? initialWorkbench.viewerEnrollment.lastScrollParagraph
+    initialWorkbench.currentChapter.chapterIndex === serverResumeChapter
+      ? serverResumeParagraph
       : 0;
+  const initialRatioForChapter =
+    initialWorkbench.currentChapter.chapterIndex === serverResumeChapter ? serverResumeRatio : 0;
   const proseRef = useRef<HTMLDivElement | null>(null);
   const scrollParagraphRef = useRef<number>(initialParagraphForChapter);
+  const scrollRatioRef = useRef<number>(initialRatioForChapter);
+  const restoringRef = useRef<boolean>(false);
+  const suppressExitSaveRef = useRef<boolean>(false);
   const [activeParagraphIndex, setActiveParagraphIndex] = useState<number>(
     initialParagraphForChapter,
   );
-  const lastReportedRef = useRef<{ paragraph: number; at: number }>({
+  const lastReportedRef = useRef<{ paragraph: number; ratio: number; at: number }>({
     paragraph: initialParagraphForChapter,
+    ratio: initialRatioForChapter,
     at: 0,
   });
 
@@ -159,23 +174,41 @@ export function ReadingRoomClient({
     return map;
   }, [rebound]);
 
-  const measureCurrentParagraph = useCallback((): number => {
+  const measureCurrentPosition = useCallback((): {
+    readonly paragraph: number;
+    readonly ratio: number;
+  } => {
     const proseEl = proseRef.current;
-    if (!proseEl) return scrollParagraphRef.current;
+    if (!proseEl) {
+      return { paragraph: scrollParagraphRef.current, ratio: scrollRatioRef.current };
+    }
+    if (window.scrollY < 16) {
+      return { paragraph: 0, ratio: 0 };
+    }
     const paragraphs = collectProseParagraphs(proseEl);
-    if (paragraphs.length === 0) return 0;
-    const viewportProbe = Math.min(window.innerHeight * 0.38, 320);
+    if (paragraphs.length === 0) return { paragraph: 0, ratio: 0 };
+    const viewportProbe = Math.min(window.innerHeight * 0.28, 220);
     let currentIdx = 0;
+    let currentRatio = 0;
     for (let i = 0; i < paragraphs.length; i += 1) {
       const rect = paragraphs[i]?.getBoundingClientRect();
       if (rect && rect.top <= viewportProbe) {
         currentIdx = i;
+        currentRatio = Math.min(
+          1,
+          Math.max(0, Math.round(((viewportProbe - rect.top) / Math.max(rect.height, 1)) * 1000) / 1000),
+        );
       } else {
         break;
       }
     }
-    return currentIdx;
+    return { paragraph: currentIdx, ratio: currentRatio };
   }, []);
+
+  const measureCurrentParagraph = useCallback(
+    (): number => measureCurrentPosition().paragraph,
+    [measureCurrentPosition],
+  );
 
   useEffect(() => {
     if (accountScope) syncClientAccountScope(accountScope);
@@ -226,22 +259,37 @@ export function ReadingRoomClient({
     (overrides?: {
       readonly lastChapterIndex?: number;
       readonly lastScrollParagraph?: number;
+      readonly currentChapterIndex?: number;
+      readonly currentScrollParagraph?: number;
+      readonly currentScrollRatio?: number;
+      readonly updatePosition?: boolean;
       readonly completedChapterIndices?: readonly number[];
       readonly spoilerLockEnabled?: boolean;
     }): ReadingProgressPayload => {
-      // Send the chapter currently being read (or the explicit override) clamped to
-      // `book.totalChapters`. The server enforces `MAX(last_chapter_index, incoming.chapter)`
-      // so earlier-chapter scrolling neither rewinds the frontier nor clobbers the frontier's
-      // scroll offset, and stale frontiers from a re-split never trigger HTTP 400.
-      const targetChapter = overrides?.lastChapterIndex ?? currentChapter.chapterIndex;
-      const safeChapter =
-        book.totalChapters > 0
-          ? Math.min(Math.max(1, targetChapter), book.totalChapters)
-          : targetChapter;
+      const clampChapter = (ch: number) =>
+        book.totalChapters > 0 ? Math.min(Math.max(1, ch), book.totalChapters) : Math.max(1, ch);
+      const targetChapter = clampChapter(overrides?.lastChapterIndex ?? currentChapter.chapterIndex);
+      const targetCurrentChapter = clampChapter(
+        overrides?.currentChapterIndex ?? currentChapter.chapterIndex,
+      );
+      const targetCurrentParagraph = Math.max(
+        0,
+        overrides?.currentScrollParagraph ?? scrollParagraphRef.current,
+      );
+      const targetCurrentRatio = Math.min(
+        1,
+        Math.max(0, overrides?.currentScrollRatio ?? scrollRatioRef.current),
+      );
       return {
         bookSlug: book.slug,
-        lastChapterIndex: safeChapter,
-        lastScrollParagraph: overrides?.lastScrollParagraph ?? scrollParagraphRef.current,
+        lastChapterIndex: targetChapter,
+        lastScrollParagraph: overrides?.lastScrollParagraph ?? targetCurrentParagraph,
+        currentChapterIndex: targetCurrentChapter,
+        currentScrollParagraph: targetCurrentParagraph,
+        currentScrollRatio: targetCurrentRatio,
+        ...(overrides?.updatePosition !== undefined
+          ? { updatePosition: overrides.updatePosition }
+          : { updatePosition: true }),
         completedChapterIndices:
           overrides?.completedChapterIndices ?? viewerEnrollment.completedChapterIndices,
         ...(overrides?.spoilerLockEnabled !== undefined
@@ -271,25 +319,75 @@ export function ReadingRoomClient({
     return () => window.removeEventListener("online", handleOnline);
   }, [accountScope, viewerEnrollment.isEnrolled]);
 
-  // Track live viewport paragraph for all readers (bookmarks) + throttled 3.5s progress heartbeat for enrolled readers (`07 §4 R3`)
+  // Track live viewport position with trailing debounce, heartbeat, pagehide/visibilitychange, AND SPA unmount flush.
   useEffect(() => {
-    const onScroll = () => {
-      const idx = measureCurrentParagraph();
-      if (idx !== scrollParagraphRef.current) {
-        scrollParagraphRef.current = idx;
-        setActiveParagraphIndex(idx);
-      }
+    let debounceTimer: number | null = null;
+
+    const persistPositionNow = (mode: "post" | "beacon") => {
+      if (restoringRef.current || suppressExitSaveRef.current) return;
+      const paragraph = scrollParagraphRef.current;
+      const ratio = scrollRatioRef.current;
+      const nowIso = new Date().toISOString();
+      saveLocalReadingResume(
+        {
+          bookSlug: book.slug,
+          chapterIndex: currentChapter.chapterIndex,
+          scrollParagraph: paragraph,
+          scrollRatio: ratio,
+          savedAt: nowIso,
+        },
+        accountScope,
+      );
       if (!viewerEnrollment.isEnrolled) return;
+      const payload = buildProgressPayload({
+        currentChapterIndex: currentChapter.chapterIndex,
+        currentScrollParagraph: paragraph,
+        currentScrollRatio: ratio,
+        updatePosition: true,
+      });
+      lastReportedRef.current = { paragraph, ratio, at: Date.now() };
+      if (mode === "beacon") {
+        sendReadingProgressBeacon(payload);
+      } else {
+        void postReadingProgress(payload);
+      }
+    };
+
+    const onScroll = () => {
+      if (restoringRef.current) return;
+      const { paragraph, ratio } = measureCurrentPosition();
+      const changed =
+        paragraph !== scrollParagraphRef.current ||
+        Math.abs(ratio - scrollRatioRef.current) >= 0.04;
+      if (!changed) return;
+      scrollParagraphRef.current = paragraph;
+      scrollRatioRef.current = ratio;
+      setActiveParagraphIndex(paragraph);
+
+      // Save local resume promptly and schedule trailing server sync 650ms after scrolling settles.
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        debounceTimer = null;
+        persistPositionNow("post");
+      }, 650);
+
+      // Periodic 4s heartbeat during continuous long scrolling.
       const now = Date.now();
-      if (idx !== lastReportedRef.current.paragraph && now - lastReportedRef.current.at >= 3500) {
-        lastReportedRef.current = { paragraph: idx, at: now };
-        void postReadingProgress(buildProgressPayload());
+      if (
+        (paragraph !== lastReportedRef.current.paragraph ||
+          Math.abs(ratio - lastReportedRef.current.ratio) >= 0.12) &&
+        now - lastReportedRef.current.at >= 4000
+      ) {
+        persistPositionNow("post");
       }
     };
 
     const flushBeacon = () => {
-      if (!viewerEnrollment.isEnrolled) return;
-      sendReadingProgressBeacon(buildProgressPayload());
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      persistPositionNow("beacon");
     };
 
     const onVisibilityChange = () => {
@@ -302,11 +400,24 @@ export function ReadingRoomClient({
     window.addEventListener("pagehide", flushBeacon);
     document.addEventListener("visibilitychange", onVisibilityChange);
     return () => {
+      if (debounceTimer !== null) {
+        window.clearTimeout(debounceTimer);
+        debounceTimer = null;
+      }
+      // Flush on SPA route navigation (e.g. clicking "返回书目", navbar links, or browser Back).
+      persistPositionNow("beacon");
       window.removeEventListener("scroll", onScroll);
       window.removeEventListener("pagehide", flushBeacon);
       document.removeEventListener("visibilitychange", onVisibilityChange);
     };
-  }, [buildProgressPayload, measureCurrentParagraph, viewerEnrollment.isEnrolled]);
+  }, [
+    accountScope,
+    book.slug,
+    buildProgressPayload,
+    currentChapter.chapterIndex,
+    measureCurrentPosition,
+    viewerEnrollment.isEnrolled,
+  ]);
 
   // Rebind W3C bubble anchors, apply `1px dotted` CSS highlights, and mount paragraph-end `20px` droplet portals
   useEffect(() => {
@@ -398,12 +509,19 @@ export function ReadingRoomClient({
     if (advancingChapter) return;
     setAdvancingChapter(true);
     setBannerNotice(null);
-    const needsMarkOrUnlock =
-      viewerEnrollment.isEnrolled &&
-      (!isCurrentChapterCompleted ||
-        (viewerEnrollment.spoilerLockEnabled &&
-          nextChapterIndex > viewerEnrollment.lastChapterIndex));
-    if (needsMarkOrUnlock) {
+    suppressExitSaveRef.current = true;
+    const nowIso = new Date().toISOString();
+    saveLocalReadingResume(
+      {
+        bookSlug: book.slug,
+        chapterIndex: nextChapterIndex,
+        scrollParagraph: 0,
+        scrollRatio: 0,
+        savedAt: nowIso,
+      },
+      accountScope,
+    );
+    if (viewerEnrollment.isEnrolled) {
       const mergedCompleted = Array.from(
         new Set([...viewerEnrollment.completedChapterIndices, currentChapter.chapterIndex]),
       ).sort((a, b) => a - b);
@@ -412,6 +530,10 @@ export function ReadingRoomClient({
           lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
           lastScrollParagraph:
             nextChapterIndex > viewerEnrollment.lastChapterIndex ? 0 : scrollParagraphRef.current,
+          currentChapterIndex: nextChapterIndex,
+          currentScrollParagraph: 0,
+          currentScrollRatio: 0,
+          updatePosition: true,
           completedChapterIndices: mergedCompleted,
         }),
       );
@@ -420,6 +542,7 @@ export function ReadingRoomClient({
         viewerEnrollment.spoilerLockEnabled &&
         nextChapterIndex > viewerEnrollment.lastChapterIndex
       ) {
+        suppressExitSaveRef.current = false;
         setBannerNotice({ variant: "error", text: p5.advanceChapterErrorNotice });
         setAdvancingChapter(false);
         return;
@@ -584,33 +707,191 @@ export function ReadingRoomClient({
     };
   }, [book.slug]);
 
-  const scrollToParagraph = useCallback((paragraphIndex: number) => {
+  const scrollToParagraph = useCallback((paragraphIndex: number, scrollRatio = 0, instant = false) => {
     const proseEl = proseRef.current;
     if (!proseEl) return;
     const paragraphs = collectProseParagraphs(proseEl);
     const target =
       paragraphs[Math.min(Math.max(0, paragraphIndex), Math.max(0, paragraphs.length - 1))];
-    if (target) {
-      const prefersReduced =
-        typeof window !== "undefined" &&
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
+    if (!target) return;
+    if (instant) {
+      const viewportProbe = Math.min(window.innerHeight * 0.28, 220);
+      const rect = target.getBoundingClientRect();
+      const clampedRatio = Math.min(1, Math.max(0, scrollRatio));
+      const absTop = rect.top + window.scrollY + clampedRatio * rect.height;
+      window.scrollTo({ top: Math.max(0, Math.round(absTop - viewportProbe)), behavior: "instant" });
+      return;
     }
+    const prefersReduced =
+      typeof window !== "undefined" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    target.scrollIntoView({ behavior: prefersReduced ? "auto" : "smooth", block: "center" });
   }, []);
 
   useEffect(() => {
+    let cancelled = false;
+    let settleTimer: number | null = null;
+    let unlockTimer: number | null = null;
+    let toastTimer: number | null = null;
+
     const rawP = new URLSearchParams(window.location.search).get("p");
     if (rawP !== null) {
       const pIdx = Number(rawP);
       if (!Number.isInteger(pIdx) || pIdx < 0) return;
-      const timer = window.setTimeout(() => scrollToParagraph(pIdx), 220);
-      return () => window.clearTimeout(timer);
+      restoringRef.current = true;
+      const frame = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        scrollToParagraph(pIdx, 0, true);
+        scrollParagraphRef.current = pIdx;
+        scrollRatioRef.current = 0;
+        setActiveParagraphIndex(pIdx);
+        settleTimer = window.setTimeout(() => {
+          if (cancelled) return;
+          scrollToParagraph(pIdx, 0, true);
+          unlockTimer = window.setTimeout(() => {
+            if (cancelled) return;
+            restoringRef.current = false;
+            saveLocalReadingResume(
+              {
+                bookSlug: book.slug,
+                chapterIndex: currentChapter.chapterIndex,
+                scrollParagraph: pIdx,
+                scrollRatio: 0,
+                savedAt: new Date().toISOString(),
+              },
+              accountScope,
+            );
+            if (viewerEnrollment.isEnrolled) {
+              void postReadingProgress(
+                buildProgressPayload({
+                  currentChapterIndex: currentChapter.chapterIndex,
+                  currentScrollParagraph: pIdx,
+                  currentScrollRatio: 0,
+                  updatePosition: true,
+                }),
+              );
+            }
+          }, 120);
+        }, 160);
+      });
+      return () => {
+        cancelled = true;
+        restoringRef.current = false;
+        window.cancelAnimationFrame(frame);
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        if (unlockTimer !== null) window.clearTimeout(unlockTimer);
+      };
     }
-    if (initialParagraphForChapter > 0 && !window.location.hash) {
-      const timer = window.setTimeout(() => scrollToParagraph(initialParagraphForChapter), 220);
-      return () => window.clearTimeout(timer);
+
+    if (window.location.hash) return;
+
+    const serverResume = viewerEnrollment.isEnrolled
+      ? {
+          chapterIndex: serverResumeChapter,
+          scrollParagraph: serverResumeParagraph,
+          scrollRatio: serverResumeRatio,
+          savedAt: initialWorkbench.viewerEnrollment.lastReadAt ?? "",
+        }
+      : null;
+    const localResume = readLocalReadingResume(book.slug, accountScope);
+    const freshest = pickFresherResume(serverResume, localResume, {
+      maxChapter: book.totalChapters > 0 ? book.totalChapters : undefined,
+    });
+
+    const matchesCurrentChapter =
+      freshest !== null && freshest.chapterIndex === currentChapter.chapterIndex;
+    const hasSavedOffset =
+      matchesCurrentChapter && (freshest.scrollParagraph > 0 || freshest.scrollRatio > 0.04);
+
+    if (hasSavedOffset && freshest) {
+      restoringRef.current = true;
+      const targetPara = freshest.scrollParagraph;
+      const targetRatio = freshest.scrollRatio;
+      const applyRestore = () => {
+        if (cancelled) return;
+        scrollToParagraph(targetPara, targetRatio, true);
+        scrollParagraphRef.current = targetPara;
+        scrollRatioRef.current = targetRatio;
+        setActiveParagraphIndex(targetPara);
+        lastReportedRef.current = { paragraph: targetPara, ratio: targetRatio, at: Date.now() };
+      };
+      const frame = window.requestAnimationFrame(() => {
+        applyRestore();
+        void document.fonts?.ready.then(() => {
+          if (!cancelled) applyRestore();
+        });
+        settleTimer = window.setTimeout(() => {
+          applyRestore();
+          unlockTimer = window.setTimeout(() => {
+            if (!cancelled) {
+              restoringRef.current = false;
+              setBannerNotice((prev) =>
+                prev ?? { variant: "info", text: "已回到上次阅读位置" },
+              );
+              toastTimer = window.setTimeout(() => {
+                setBannerNotice((prev) =>
+                  prev?.text === "已回到上次阅读位置" ? null : prev,
+                );
+              }, 2600);
+            }
+          }, 120);
+        }, 160);
+      });
+      return () => {
+        cancelled = true;
+        restoringRef.current = false;
+        window.cancelAnimationFrame(frame);
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        if (unlockTimer !== null) window.clearTimeout(unlockTimer);
+        if (toastTimer !== null) window.clearTimeout(toastTimer);
+      };
     }
-  }, [currentChapter.chapterIndex, initialParagraphForChapter, scrollToParagraph]);
+
+    // Opened a different chapter (or chapter start): record entry immediately so exiting before
+    // scrolling still resumes to this chapter next time.
+    scrollParagraphRef.current = 0;
+    scrollRatioRef.current = 0;
+    const resetFrame = window.requestAnimationFrame(() => {
+      if (!cancelled) setActiveParagraphIndex(0);
+    });
+    saveLocalReadingResume(
+      {
+        bookSlug: book.slug,
+        chapterIndex: currentChapter.chapterIndex,
+        scrollParagraph: 0,
+        scrollRatio: 0,
+        savedAt: new Date().toISOString(),
+      },
+      accountScope,
+    );
+    if (viewerEnrollment.isEnrolled) {
+      lastReportedRef.current = { paragraph: 0, ratio: 0, at: Date.now() };
+      void postReadingProgress(
+        buildProgressPayload({
+          currentChapterIndex: currentChapter.chapterIndex,
+          currentScrollParagraph: 0,
+          currentScrollRatio: 0,
+          updatePosition: true,
+        }),
+      );
+    }
+    return () => {
+      cancelled = true;
+      window.cancelAnimationFrame(resetFrame);
+    };
+  }, [
+    accountScope,
+    book.slug,
+    book.totalChapters,
+    buildProgressPayload,
+    currentChapter.chapterIndex,
+    initialWorkbench.viewerEnrollment.lastReadAt,
+    scrollToParagraph,
+    serverResumeChapter,
+    serverResumeParagraph,
+    serverResumeRatio,
+    viewerEnrollment.isEnrolled,
+  ]);
 
   const currentParagraphBookmark = useMemo(
     () =>

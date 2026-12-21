@@ -74,6 +74,10 @@ export interface ReadingEnrollmentRow {
   author_id: string | null;
   last_chapter_index: number;
   last_scroll_paragraph: number;
+  current_chapter_index?: number;
+  current_scroll_paragraph?: number;
+  current_scroll_ratio?: number;
+  last_read_at?: string;
   completed_chapters_json: string;
   spoiler_lock_enabled: 0 | 1;
   enrolled_at: string;

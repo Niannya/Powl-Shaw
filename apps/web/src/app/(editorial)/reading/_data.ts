@@ -40,12 +40,15 @@ export interface ReadingBookPrivateContext {
 export interface ReadingHallPrivateContext {
   readonly isLoggedIn: boolean;
   readonly actorUsername: string | null;
+  readonly actorAccountScope?: string | null;
   readonly ownAuthors: readonly ViewerAuthorOption[];
   readonly enrolledBySlug: Readonly<
     Record<
       string,
       {
         readonly lastChapterIndex: number;
+        readonly currentChapterIndex: number;
+        readonly lastReadAt: string;
         readonly spoilerLockEnabled: boolean;
       }
     >
@@ -121,6 +124,7 @@ export async function loadReadingHallPrivateContext(
     return {
       isLoggedIn: false,
       actorUsername: null,
+      actorAccountScope: null,
       ownAuthors: [],
       enrolledBySlug: {},
     };
@@ -129,7 +133,9 @@ export async function loadReadingHallPrivateContext(
   const [ownAuthors, enrollRows] = await Promise.all([
     loadViewerAuthors(actor.id),
     handle.client.execute({
-      sql: `SELECT b.slug, b.total_chapters, enr.last_chapter_index, enr.spoiler_lock_enabled
+      sql: `SELECT b.slug, b.total_chapters,
+                   enr.last_chapter_index, enr.current_chapter_index,
+                   enr.last_read_at, enr.updated_at, enr.spoiler_lock_enabled
               FROM reading_enrollments enr
               JOIN reading_books b ON b.id = enr.book_id
              WHERE enr.user_id = ? AND b.status <> 'taken_down'`,
@@ -138,21 +144,40 @@ export async function loadReadingHallPrivateContext(
   ]);
   const enrolledBySlug: Record<
     string,
-    { readonly lastChapterIndex: number; readonly spoilerLockEnabled: boolean }
+    {
+      readonly lastChapterIndex: number;
+      readonly currentChapterIndex: number;
+      readonly lastReadAt: string;
+      readonly spoilerLockEnabled: boolean;
+    }
   > = {};
   for (const row of enrollRows.rows) {
     const slug = String(row["slug"] ?? "");
     if (!slug) continue;
     const totalChapters = Number(row["total_chapters"] ?? 0);
-    const rawChapter = Math.max(1, Number(row["last_chapter_index"] ?? 1));
+    const rawLast = Math.max(1, Number(row["last_chapter_index"] ?? 1));
+    const rawCurrent = Math.max(1, Number(row["current_chapter_index"] ?? rawLast));
+    const clamp = (val: number) => (totalChapters > 0 ? Math.min(val, totalChapters) : val);
+    const spoilerLockEnabled = Number(row["spoiler_lock_enabled"] ?? 1) === 1;
+    const lastChapterIndex = clamp(rawLast);
+    const currentChapterIndex = spoilerLockEnabled
+      ? Math.min(clamp(rawCurrent), lastChapterIndex)
+      : clamp(rawCurrent);
+    const lastReadAt =
+      typeof row["last_read_at"] === "string" && row["last_read_at"].length > 0
+        ? row["last_read_at"]
+        : String(row["updated_at"] ?? "");
     enrolledBySlug[slug] = {
-      lastChapterIndex: totalChapters > 0 ? Math.min(rawChapter, totalChapters) : rawChapter,
-      spoilerLockEnabled: Number(row["spoiler_lock_enabled"] ?? 1) === 1,
+      lastChapterIndex,
+      currentChapterIndex,
+      lastReadAt,
+      spoilerLockEnabled,
     };
   }
   return {
     isLoggedIn: true,
     actorUsername: actor.username,
+    actorAccountScope: opaqueAccountScope(actor.id),
     ownAuthors,
     enrolledBySlug,
   };

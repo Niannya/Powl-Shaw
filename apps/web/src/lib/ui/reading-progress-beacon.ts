@@ -1,28 +1,42 @@
 /**
- * Co-Reading Progress Sync & Offline Queue (`07 §4 R3`, `modern-web-guidance` `full-session-analytics`).
+ * Co-Reading Progress Sync, Local Instant Resume & Offline Queue (`07 §4 R3`, `modern-web-guidance` `full-session-analytics`).
  *
- * - Uses `fetchLater()` when available, falling back to `navigator.sendBeacon()` (with `text/plain`
- *   payload supported by `POST /api/reading/[slug]/progress`) or `fetch(..., { keepalive: true })`.
- * - Buffers failed/offline updates in `localStorage` and replays them automatically once online;
- *   server-side monotonic `MAX(last_chapter_index)` and set-union `completed_chapters_json` guarantee
- *   safe out-of-order delivery.
+ * - Decouples active reading position (`currentChapterIndex`, `currentScrollParagraph`, `currentScrollRatio`)
+ *   from the monotonic spoiler-lock frontier (`lastChapterIndex`) so re-reading earlier chapters or exiting
+ *   via SPA navigation always resumes at the exact place the reader left off.
+ * - Maintains an account-scoped synchronous local resume map (`ps:reading:resume:v1:<scope>`) for zero-latency
+ *   restoration across SPA transitions and for non-enrolled concluded-book read-only readers.
+ * - Uses `fetch(..., { keepalive: true })` / `navigator.sendBeacon()` / `fetchLater()` with offline replay.
  */
 
 import { getClientAccountScope } from "./auth-cookie";
 
 const LEGACY_PENDING_QUEUE_KEY = "ps:reading:pending-progress";
 const SCOPED_QUEUE_PREFIX = "ps:reading:pending-progress:v2:";
+const SCOPED_RESUME_PREFIX = "ps:reading:resume:v1:";
 
 export interface ReadingProgressPayload {
   readonly bookSlug: string;
   readonly lastChapterIndex: number;
   readonly lastScrollParagraph: number;
+  readonly currentChapterIndex?: number | undefined;
+  readonly currentScrollParagraph?: number | undefined;
+  readonly currentScrollRatio?: number | undefined;
+  readonly updatePosition?: boolean | undefined;
   readonly completedChapterIndices: readonly number[];
   readonly replaceCompleted?: boolean | undefined;
   readonly spoilerLockEnabled?: boolean | undefined;
   readonly clientRecordedAt: string;
-  /** Opaque per-account client scope (`P1-06`). Never sent to server; prevents cross-account replay. */
+  /** Opaque per-account client scope (`P1-06`). Prevents cross-account replay. */
   readonly accountScope?: string | null | undefined;
+}
+
+export interface LocalReadingResumeEntry {
+  readonly bookSlug: string;
+  readonly chapterIndex: number;
+  readonly scrollParagraph: number;
+  readonly scrollRatio: number;
+  readonly savedAt: string;
 }
 
 type FetchLaterFn = (
@@ -37,6 +51,10 @@ function resolveQueueScope(explicitScope?: string | null): string | null {
 
 function queueStorageKey(scope: string): string {
   return `${SCOPED_QUEUE_PREFIX}${scope}`;
+}
+
+function resumeStorageKey(scope: string): string {
+  return `${SCOPED_RESUME_PREFIX}${scope}`;
 }
 
 function dropLegacyOwnerlessQueue(): void {
@@ -79,9 +97,120 @@ function writePendingQueue(
   }
 }
 
+export function readLocalReadingResumeRaw(explicitScope?: string | null): string {
+  const scope = resolveQueueScope(explicitScope);
+  if (typeof window === "undefined" || !scope) return "";
+  try {
+    return window.localStorage.getItem(resumeStorageKey(scope)) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+const RESUME_CHANGED_EVENT = "ps:reading-resume-changed";
+
+export function subscribeLocalReadingResume(listener: () => void): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onStorage = (event: StorageEvent) => {
+    if (!event.key || event.key.startsWith(SCOPED_RESUME_PREFIX)) listener();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(RESUME_CHANGED_EVENT, listener);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(RESUME_CHANGED_EVENT, listener);
+  };
+}
+
+export function parseLocalReadingResumeMap(raw: string): Record<string, LocalReadingResumeEntry> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
+    const out: Record<string, LocalReadingResumeEntry> = {};
+    for (const [slug, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value !== "object" || value === null) continue;
+      const rec = value as Record<string, unknown>;
+      const chapterIndex = Number(rec["chapterIndex"]);
+      const scrollParagraph = Number(rec["scrollParagraph"]);
+      const scrollRatio = Number(rec["scrollRatio"] ?? 0);
+      const savedAt = typeof rec["savedAt"] === "string" ? rec["savedAt"] : "";
+      if (!Number.isInteger(chapterIndex) || chapterIndex < 1) continue;
+      out[slug] = {
+        bookSlug: slug,
+        chapterIndex,
+        scrollParagraph:
+          Number.isInteger(scrollParagraph) && scrollParagraph >= 0 ? scrollParagraph : 0,
+        scrollRatio: Number.isFinite(scrollRatio) ? Math.min(1, Math.max(0, scrollRatio)) : 0,
+        savedAt,
+      };
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function readAllLocalReadingResumes(
+  explicitScope?: string | null,
+): Record<string, LocalReadingResumeEntry> {
+  return parseLocalReadingResumeMap(readLocalReadingResumeRaw(explicitScope));
+}
+
+export function readLocalReadingResume(
+  bookSlug: string,
+  explicitScope?: string | null,
+): LocalReadingResumeEntry | null {
+  return readAllLocalReadingResumes(explicitScope)[bookSlug] ?? null;
+}
+
+export function saveLocalReadingResume(
+  entry: LocalReadingResumeEntry,
+  explicitScope?: string | null,
+): void {
+  const scope = resolveQueueScope(explicitScope);
+  if (typeof window === "undefined" || !scope || !entry.bookSlug) return;
+  try {
+    const map = readAllLocalReadingResumes(scope);
+    map[entry.bookSlug] = {
+      bookSlug: entry.bookSlug,
+      chapterIndex: Math.max(1, Math.trunc(entry.chapterIndex)),
+      scrollParagraph: Math.max(0, Math.trunc(entry.scrollParagraph)),
+      scrollRatio: Number.isFinite(entry.scrollRatio)
+        ? Math.min(1, Math.max(0, Math.round(entry.scrollRatio * 1000) / 1000))
+        : 0,
+      savedAt: entry.savedAt || new Date().toISOString(),
+    };
+    window.localStorage.setItem(resumeStorageKey(scope), JSON.stringify(map));
+    window.dispatchEvent(new Event(RESUME_CHANGED_EVENT));
+  } catch {
+    // Ignore storage quota / private-mode errors
+  }
+}
+
+export function clearLocalReadingResume(explicitScope?: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (explicitScope) {
+      window.localStorage.removeItem(resumeStorageKey(explicitScope));
+      return;
+    }
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < window.localStorage.length; i += 1) {
+      const k = window.localStorage.key(i);
+      if (k && k.startsWith(SCOPED_RESUME_PREFIX)) keysToRemove.push(k);
+    }
+    for (const k of keysToRemove) window.localStorage.removeItem(k);
+    window.dispatchEvent(new Event(RESUME_CHANGED_EVENT));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export function clearPendingReadingProgress(explicitScope?: string | null): void {
   if (typeof window === "undefined") return;
   dropLegacyOwnerlessQueue();
+  clearLocalReadingResume(explicitScope);
   try {
     if (explicitScope) {
       window.localStorage.removeItem(queueStorageKey(explicitScope));
@@ -93,6 +222,7 @@ export function clearPendingReadingProgress(explicitScope?: string | null): void
       if (k && k.startsWith(SCOPED_QUEUE_PREFIX)) keysToRemove.push(k);
     }
     for (const k of keysToRemove) window.localStorage.removeItem(k);
+    window.dispatchEvent(new Event(RESUME_CHANGED_EVENT));
   } catch {
     // Ignore storage errors
   }
@@ -133,6 +263,10 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
   readonly data?: {
     readonly lastChapterIndex: number;
     readonly lastScrollParagraph: number;
+    readonly currentChapterIndex?: number;
+    readonly currentScrollParagraph?: number;
+    readonly currentScrollRatio?: number;
+    readonly lastReadAt?: string;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   };
@@ -154,6 +288,10 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
     const data = (await res.json()) as {
       lastChapterIndex: number;
       lastScrollParagraph: number;
+      currentChapterIndex?: number;
+      currentScrollParagraph?: number;
+      currentScrollRatio?: number;
+      lastReadAt?: string;
       completedChapterIndices: number[];
       spoilerLockEnabled: boolean;
     };
@@ -185,9 +323,10 @@ export async function flushPendingReadingProgress(explicitScope?: string | null)
 }
 
 /**
- * Unload/background beacon flush (`07 §4 R3`):
- * Dispatches synchronously on `visibilitychange` (`hidden`) or `pagehide` via `navigator.sendBeacon`
- * (or `fetchLater` when supported), falling back to account-scoped `localStorage` queue when offline.
+ * Unload/navigation beacon flush (`07 §4 R3`):
+ * Dispatches synchronously on SPA unmount, `visibilitychange` (`hidden`), or `pagehide`
+ * via `navigator.sendBeacon` or `fetch(..., { keepalive: true })`, falling back to account-scoped
+ * `localStorage` queue when offline.
  */
 export function sendReadingProgressBeacon(payload: ReadingProgressPayload): boolean {
   if (typeof window === "undefined") return false;
@@ -206,7 +345,19 @@ export function sendReadingProgressBeacon(payload: ReadingProgressPayload): bool
       if (queued) return true;
     }
   } catch {
-    // Fall through to fetchLater / keepalive
+    // Fall through to fetch keepalive / fetchLater
+  }
+
+  try {
+    void fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: serialized,
+      keepalive: true,
+    });
+    return true;
+  } catch {
+    // Fall through to fetchLater / offline queue
   }
 
   try {
@@ -220,19 +371,70 @@ export function sendReadingProgressBeacon(payload: ReadingProgressPayload): bool
       return true;
     }
   } catch {
-    // Fall through to keepalive fetch
+    // Fall through to offline queue
   }
 
-  try {
-    void fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: serialized,
-      keepalive: true,
-    });
-    return true;
-  } catch {
-    enqueuePendingProgress(payload);
-    return false;
+  enqueuePendingProgress(payload);
+  return false;
+}
+
+/**
+ * Compares server resume timestamp vs local resume timestamp and picks the fresher chapter/position.
+ */
+export function pickFresherResume(
+  server: {
+    readonly chapterIndex: number;
+    readonly scrollParagraph: number;
+    readonly scrollRatio: number;
+    readonly savedAt: string;
+  } | null,
+  local: LocalReadingResumeEntry | null,
+  options?: { readonly maxChapter?: number | undefined },
+): {
+  readonly chapterIndex: number;
+  readonly scrollParagraph: number;
+  readonly scrollRatio: number;
+  readonly source: "server" | "local";
+} | null {
+  const clampChapter = (ch: number) => {
+    const base = Math.max(1, Math.trunc(ch));
+    return options?.maxChapter && options.maxChapter > 0
+      ? Math.min(base, options.maxChapter)
+      : base;
+  };
+  if (!server && !local) return null;
+  if (!local) {
+    return {
+      chapterIndex: clampChapter(server!.chapterIndex),
+      scrollParagraph: Math.max(0, server!.scrollParagraph),
+      scrollRatio: Math.min(1, Math.max(0, server!.scrollRatio)),
+      source: "server",
+    };
   }
+  if (!server) {
+    return {
+      chapterIndex: clampChapter(local.chapterIndex),
+      scrollParagraph: Math.max(0, local.scrollParagraph),
+      scrollRatio: Math.min(1, Math.max(0, local.scrollRatio)),
+      source: "local",
+    };
+  }
+  const serverMs = Date.parse(server.savedAt);
+  const localMs = Date.parse(local.savedAt);
+  const useLocal =
+    Number.isFinite(localMs) && (!Number.isFinite(serverMs) || localMs > serverMs);
+  if (useLocal) {
+    return {
+      chapterIndex: clampChapter(local.chapterIndex),
+      scrollParagraph: Math.max(0, local.scrollParagraph),
+      scrollRatio: Math.min(1, Math.max(0, local.scrollRatio)),
+      source: "local",
+    };
+  }
+  return {
+    chapterIndex: clampChapter(server.chapterIndex),
+    scrollParagraph: Math.max(0, server.scrollParagraph),
+    scrollRatio: Math.min(1, Math.max(0, server.scrollRatio)),
+    source: "server",
+  };
 }

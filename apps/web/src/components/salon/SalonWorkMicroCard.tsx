@@ -59,25 +59,33 @@ export function SalonWorkMicroCard({ card }: Readonly<SalonWorkMicroCardProps>) 
 export interface SalonThreadBibliographyProps {
   readonly referencedWorks: readonly SalonWorkMicroCardDto[];
   readonly anthologyWorks: readonly SalonWorkMicroCardDto[];
+  readonly collectionNotes?: Readonly<Record<string, string>> | undefined;
+  readonly isCollection?: boolean;
 }
 
 /**
- * End-of-thread bibliography index (`>= 1` referenced work) + one-click anthology trigger (`>= 3` published works, `08 §3.3`, `D75`).
+ * End-of-thread bibliography / curated collection catalog + one-click anthology trigger (`>= 3` published works, `08 §3.3`, `D75`).
  */
 export function SalonThreadBibliography({
   referencedWorks,
   anthologyWorks,
+  collectionNotes,
+  isCollection = false,
 }: Readonly<SalonThreadBibliographyProps>) {
   const catalog = useSiteCopy();
 
   const salonCopy = catalog.pages.salon;
   const p6 = useExtraCopy("p6").salon;
+  const c = useExtraCopy("collections");
   const basket = useBinderyBasket();
   const [addedNotice, setAddedNotice] = useState<string | null>(null);
 
   if (referencedWorks.length === 0) return null;
 
   const canBundle = anthologyWorks.length >= 3;
+  const heading = isCollection
+    ? `${c.catalogHeading}（共 ${referencedWorks.length} 篇）`
+    : salonCopy.threadBibliographyHeading;
 
   const handleAddBundle = () => {
     const slugs = anthologyWorks.map((work) => work.slug);
@@ -91,12 +99,12 @@ export function SalonThreadBibliography({
 
   return (
     <section
-      aria-label={salonCopy.threadBibliographyHeading}
+      aria-label={heading}
       className="mt-7 border-t border-[var(--border-hair)] pt-5"
     >
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <h2 className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium tracking-[0.12em] text-[var(--ink-muted)]">
-          {salonCopy.threadBibliographyHeading}
+          {heading}
         </h2>
         {canBundle ? (
           <button
@@ -124,35 +132,45 @@ export function SalonThreadBibliography({
       ) : null}
 
       <ol className="m-0 mt-3 list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] p-0">
-        {referencedWorks.map((work, idx) => (
-          <li key={work.slug}>
-            <Link
-              href={`/works/${encodeURIComponent(work.slug)}`}
-              className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2.5 text-[var(--ink-secondary)] no-underline transition-colors duration-[120ms] hover:text-[var(--ink-primary)]"
-            >
-              <span className="flex items-baseline gap-2.5">
-                <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                  {String(idx + 1).padStart(2, "0")}
-                </span>
-                <span className="font-[family-name:var(--font-display-serif)] text-[0.95rem]">
-                  《{work.title}》
-                </span>
-                {work.bylineText ? (
-                  <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
-                    {work.bylineText}
+        {referencedWorks.map((work, idx) => {
+          const note = collectionNotes?.[work.slug];
+          return (
+            <li key={work.slug} className={isCollection ? "py-3" : ""}>
+              <Link
+                href={`/works/${encodeURIComponent(work.slug)}`}
+                className={`flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-[var(--ink-secondary)] no-underline transition-colors duration-[120ms] hover:text-[var(--ink-primary)] ${
+                  isCollection ? "py-0.5" : "py-2.5"
+                }`}
+              >
+                <span className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
+                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--zone-accent-ink)] tabular-nums">
+                    {String(idx + 1).padStart(2, "0")}
                   </span>
-                ) : null}
-              </span>
-              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
-                {formatSiteCopy(p6.microCardStatsTemplate, {
-                  done: work.doneCount,
-                  wish: work.wishCount,
-                  memo: work.memoCount,
-                })}
-              </span>
-            </Link>
-          </li>
-        ))}
+                  <span className="font-[family-name:var(--font-display-serif)] text-[0.98rem] text-[var(--ink-primary)]">
+                    《{work.title}》
+                  </span>
+                  {work.bylineText ? (
+                    <span className="font-[family-name:var(--font-marginalia)] text-[0.84rem] text-[var(--ink-muted)]">
+                      {work.bylineText}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] tabular-nums">
+                  {formatSiteCopy(p6.microCardStatsTemplate, {
+                    done: work.doneCount,
+                    wish: work.wishCount,
+                    memo: work.memoCount,
+                  })}
+                </span>
+              </Link>
+              {note ? (
+                <p className="mt-1.5 mb-0 ml-7 border-l border-[var(--border-salon-cite)] pl-3 font-[family-name:var(--font-marginalia)] text-[0.88rem] leading-[1.72] text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+                  {note}
+                </p>
+              ) : null}
+            </li>
+          );
+        })}
       </ol>
     </section>
   );

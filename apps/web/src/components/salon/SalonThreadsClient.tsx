@@ -11,21 +11,31 @@ import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { ArictiaButton, EmptyState, RouteHeadingFocus } from "@/components/primitives";
 import { SalonComposer } from "@/components/salon/SalonComposer";
+import { SalonPinButton } from "@/components/salon/SalonPinButton";
 import { SalonWorkMicroCard } from "@/components/salon/SalonWorkMicroCard";
 import { formatSiteCopy } from "@/config/site-copy";
+
+function buildThreadsHref(
+  sort: "activity" | "created",
+  filter: SalonThreadsViewDto["smartFilter"] = "all",
+  cursor?: string | null,
+): string {
+  const params = new URLSearchParams();
+  if (filter !== "all") params.set("filter", filter);
+  if (sort !== "activity") params.set("sort", sort);
+  if (cursor) params.set("cursor", cursor);
+  const qs = params.toString();
+  return qs ? `/salon/threads?${qs}` : "/salon/threads";
+}
+
+function isCuratedListTag(tag: string | null): boolean {
+  return tag === "清单" || tag === "书单" || tag === "文章单";
+}
 
 export interface SalonThreadsClientProps {
   readonly view: SalonThreadsViewDto;
   readonly isLoggedIn: boolean;
   readonly ownAuthors: readonly ViewerAuthorOption[];
-}
-
-function buildThreadsHref(sort: "activity" | "created", cursor?: string | null): string {
-  const params = new URLSearchParams();
-  if (sort !== "activity") params.set("sort", sort);
-  if (cursor) params.set("cursor", cursor);
-  const qs = params.toString();
-  return qs ? `/salon/threads?${qs}` : "/salon/threads";
 }
 
 function plainExcerpt(html: string | null, limit = 180): string {
@@ -120,30 +130,62 @@ export function SalonThreadsClient({
           className="border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 py-5 sm:px-7"
         >
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--border-hair)] pb-3">
-            <div className="flex flex-wrap items-center gap-3 font-[family-name:var(--font-ui)] text-[12px] font-medium">
-              <Link
-                href={buildThreadsHref("activity")}
-                className={`ps-tap-44 inline-flex items-center no-underline ${
-                  view.sort === "activity"
-                    ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
-                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {salonCopy.sortByActivity}
-              </Link>
-              <span aria-hidden="true" className="text-[var(--border-control)]">
-                /
-              </span>
-              <Link
-                href={buildThreadsHref("created")}
-                className={`ps-tap-44 inline-flex items-center no-underline ${
-                  view.sort === "created"
-                    ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
-                    : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
-                }`}
-              >
-                {salonCopy.sortByCreated}
-              </Link>
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 font-[family-name:var(--font-ui)] text-[12px] font-medium">
+              <div className="flex items-center gap-2.5">
+                <Link
+                  href={buildThreadsHref(view.sort, "all")}
+                  aria-current={view.smartFilter === "all" ? "page" : undefined}
+                  className={`ps-tap-44 inline-flex items-center no-underline ${
+                    view.smartFilter === "all"
+                      ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {c.filterAllThreads}
+                </Link>
+                <span aria-hidden="true" className="text-[var(--border-control)]">
+                  /
+                </span>
+                <Link
+                  href={buildThreadsHref(view.sort, "lists")}
+                  aria-current={view.smartFilter === "lists" ? "page" : undefined}
+                  className={`ps-tap-44 inline-flex items-center no-underline ${
+                    view.smartFilter === "lists"
+                      ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {c.filterListsOnly}
+                </Link>
+              </div>
+
+              <span aria-hidden="true" className="hidden h-3 w-px bg-[var(--border-hair)] sm:inline-block" />
+
+              <div className="flex items-center gap-2.5">
+                <Link
+                  href={buildThreadsHref("activity", view.smartFilter)}
+                  className={`ps-tap-44 inline-flex items-center no-underline ${
+                    view.sort === "activity"
+                      ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {salonCopy.sortByActivity}
+                </Link>
+                <span aria-hidden="true" className="text-[var(--border-control)]">
+                  /
+                </span>
+                <Link
+                  href={buildThreadsHref("created", view.smartFilter)}
+                  className={`ps-tap-44 inline-flex items-center no-underline ${
+                    view.sort === "created"
+                      ? "text-[var(--zone-accent-ink)] underline underline-offset-[0.24em]"
+                      : "text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+                  }`}
+                >
+                  {salonCopy.sortByCreated}
+                </Link>
+              </div>
             </div>
 
             <button
@@ -162,12 +204,20 @@ export function SalonThreadsClient({
           ) : (
             <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
               {view.items.map((item) => {
+                const isList = isCuratedListTag(item.post.prefixTag);
                 const singleCard =
-                  item.post.referencedWorks.length === 1
+                  !isList && item.post.referencedWorks.length === 1
                     ? (item.post.referencedWorks[0] ?? null)
                     : null;
                 const excerpt = plainExcerpt(item.post.bodyHtml);
                 const proposalLabel = proposalBadgeLabel(item.post.proposalStatus);
+                const listPreview =
+                  isList && item.post.referencedWorks.length > 0
+                    ? `收录 ${item.post.referencedWorks.length} 篇：${item.post.referencedWorks
+                        .slice(0, 3)
+                        .map((w) => `《${w.title}》`)
+                        .join("、")}${item.post.referencedWorks.length > 3 ? " 等" : ""}`
+                    : "";
 
                 return (
                   <li key={item.postRef}>
@@ -177,6 +227,11 @@ export function SalonThreadsClient({
                           {item.post.isPinned ? (
                             <span className="rounded bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
                               {salonCopy.pinnedBadge}
+                            </span>
+                          ) : null}
+                          {isList ? (
+                            <span className="border border-[var(--border-salon-cite)] bg-[var(--surface-salon-cite)] px-1.5 py-0.5 text-[var(--zone-accent-ink)]">
+                              {c.listBadge}
                             </span>
                           ) : null}
                           {item.visibility === "members_only" ? (
@@ -201,24 +256,39 @@ export function SalonThreadsClient({
                           </span>
                         </div>
 
-                        <span className="shrink-0 rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums">
-                          {formatSiteCopy(p6.repliesCountTemplate, {
-                            count: item.post.repliesCount,
-                          })}
-                        </span>
+                        <div className="flex shrink-0 items-center gap-3">
+                          {item.canPin ? (
+                            <SalonPinButton
+                              targetType="salon_post"
+                              targetId={item.postRef}
+                              isPinned={item.post.isPinned}
+                            />
+                          ) : null}
+                          <span className="shrink-0 rounded-full bg-[var(--surface-salon-cite)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums">
+                            {formatSiteCopy(p6.repliesCountTemplate, {
+                              count: item.post.repliesCount,
+                            })}
+                          </span>
+                        </div>
                       </div>
 
                       <Link
                         href={`/salon/threads/${encodeURIComponent(item.postRef)}`}
                         className="ps-tap-44 mt-2 flex items-center font-[family-name:var(--font-display-serif)] text-[1.08rem] leading-[1.42] tracking-[0.02em] text-[var(--ink-primary)] no-underline hover:underline hover:decoration-[var(--border-subtle-strong)] hover:underline-offset-[0.18em]"
                       >
-                        {item.post.prefixTag ? item.post.prefixTag + " · " : ""}
+                        {!isList && item.post.prefixTag ? item.post.prefixTag + " · " : ""}
                         {item.post.title || salonCopy.threadsHeading}
                       </Link>
 
                       {excerpt ? (
                         <p className="mt-2 mb-0 ml-3 line-clamp-2 border-l border-[var(--border-salon-cite)] pl-3 font-[family-name:var(--font-marginalia)] text-[0.94rem] leading-[1.82] text-[var(--ink-secondary)]">
                           {excerpt}
+                        </p>
+                      ) : null}
+
+                      {listPreview ? (
+                        <p className="mt-1.5 mb-0 line-clamp-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                          {listPreview}
                         </p>
                       ) : null}
 
@@ -245,7 +315,7 @@ export function SalonThreadsClient({
           {view.nextCursor ? (
             <div className="mt-5 flex justify-center border-t border-[var(--border-hair)] pt-4">
               <Link
-                href={buildThreadsHref(view.sort, view.nextCursor)}
+                href={buildThreadsHref(view.sort, view.smartFilter, view.nextCursor)}
                 className="ps-btn-editorial-rule font-[family-name:var(--font-ui)] text-[12.5px] font-medium [@media(pointer:coarse)]:min-h-[44px]"
                 data-tone="salon"
               >

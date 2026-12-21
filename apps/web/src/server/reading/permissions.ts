@@ -107,13 +107,35 @@ function bookFromRow(row: Record<string, unknown>): ReadingBookRow {
 }
 
 export function enrollmentFromRow(row: Record<string, unknown>): ReadingEnrollmentRow {
+  const lastChapter = Math.max(1, n(row["last_chapter_index"]) || 1);
+  const lastParagraph = Math.max(0, n(row["last_scroll_paragraph"]));
+  const rawCurrentChapter =
+    row["current_chapter_index"] === null || row["current_chapter_index"] === undefined
+      ? lastChapter
+      : Math.max(1, n(row["current_chapter_index"]) || lastChapter);
+  const rawCurrentParagraph =
+    row["current_scroll_paragraph"] === null || row["current_scroll_paragraph"] === undefined
+      ? lastParagraph
+      : Math.max(0, n(row["current_scroll_paragraph"]));
+  const rawCurrentRatio =
+    row["current_scroll_ratio"] === null || row["current_scroll_ratio"] === undefined
+      ? 0
+      : Math.min(1, Math.max(0, n(row["current_scroll_ratio"])));
+  const rawLastReadAt =
+    typeof row["last_read_at"] === "string" && row["last_read_at"].length > 0
+      ? row["last_read_at"]
+      : s(row["updated_at"]);
   return {
     id: s(row["id"]),
     book_id: s(row["book_id"]),
     user_id: s(row["user_id"]),
     author_id: row["author_id"] === null ? null : s(row["author_id"]),
-    last_chapter_index: n(row["last_chapter_index"]),
-    last_scroll_paragraph: n(row["last_scroll_paragraph"]),
+    last_chapter_index: lastChapter,
+    last_scroll_paragraph: lastParagraph,
+    current_chapter_index: rawCurrentChapter,
+    current_scroll_paragraph: rawCurrentParagraph,
+    current_scroll_ratio: Number.isFinite(rawCurrentRatio) ? rawCurrentRatio : 0,
+    last_read_at: rawLastReadAt,
     completed_chapters_json: s(row["completed_chapters_json"]),
     spoiler_lock_enabled: quantity(row["spoiler_lock_enabled"]),
     enrolled_at: s(row["enrolled_at"]),

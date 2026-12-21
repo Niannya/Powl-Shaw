@@ -62,6 +62,7 @@ async function SalonFoliosStream({ searchParams }: Readonly<SalonFoliosPageProps
     <SalonFoliosBoard
       collections={collections}
       totalCollections={totalCollections}
+      canPin={viewer.canPin}
       view={view}
       query={query}
     />

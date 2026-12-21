@@ -8,6 +8,29 @@
   max-width: 100%;
 }
 
+.select {
+  min-height: 44px;
+  width: 100%;
+  flex: 1 1 0%;
+  min-width: 0;
+  border: 1px solid var(--border-control);
+  background: var(--bg-sheet);
+  padding: 0.5rem 0.65rem;
+  font-family: var(--font-body-serif);
+  font-size: 0.92rem;
+  color: var(--ink-primary);
+}
+
+.select:focus-visible {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: 2px;
+}
+
+.select:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
 .line {
   display: flex;
   flex-wrap: wrap;
@@ -239,12 +262,16 @@
 }
 
 @media (max-width: 639px) {
-  /* Only the one-character role shares this line with the date. The signature
-     below it can use the full width beside the avatar. */
+  .attribution {
+    justify-content: space-between;
+    align-items: baseline;
+    flex-wrap: wrap;
+    gap: 0.35rem 0.75rem;
+  }
+
   .date {
-    position: absolute;
-    inset: 0 0 auto auto;
-    max-width: calc(100% - 56px - 2rem);
+    padding-top: 0;
+    margin-inline-start: auto;
     text-align: right;
   }
 

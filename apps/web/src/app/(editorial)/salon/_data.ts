@@ -19,6 +19,7 @@ import {
   loadSalonThreadDetailView,
   loadSalonThreadsView,
 } from "@/server/salon";
+import { canPinSalonContent } from "@/server/salon/write";
 import { loadViewerAuthors, type ViewerAuthorOption } from "@/app/(editorial)/reading/_data";
 import {
   getSalonFoliosPreview,
@@ -33,21 +34,25 @@ import {
 export interface SalonViewerContext {
   readonly actor: SessionActor | null;
   readonly ownAuthors: readonly ViewerAuthorOption[];
+  readonly canPin: boolean;
 }
 
 export async function loadSalonViewerContext(): Promise<SalonViewerContext> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE)?.value ?? null;
   if (!token) {
-    return { actor: null, ownAuthors: [] };
+    return { actor: null, ownAuthors: [], canPin: false };
   }
   const handle = await getDatabase();
   const actor = await getSessionActor(handle.client, token);
   if (!actor) {
-    return { actor: null, ownAuthors: [] };
+    return { actor: null, ownAuthors: [], canPin: false };
   }
-  const ownAuthors = await loadViewerAuthors(actor.id);
-  return { actor, ownAuthors };
+  const [ownAuthors, canPin] = await Promise.all([
+    loadViewerAuthors(actor.id),
+    canPinSalonContent(handle.client, actor),
+  ]);
+  return { actor, ownAuthors, canPin };
 }
 
 export async function loadSalonPortalPageData(): Promise<{
