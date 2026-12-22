@@ -143,6 +143,28 @@ export const DEFAULT_READING_LEADING: ReadingLeading = "normal";
 export const READING_LEADING_STORAGE_KEY = "ps-reading-leading" as const;
 
 /**
+ * Sitewide reading font preferences (`data-reading-font`).
+ * - Built-in SIL OFL fonts (`default` / `genryumin` / `fangsong` / `wenkai` / `sans` / `rounded`)
+ *   and zero-download system fonts (`system_sans` / `system_serif`) apply synchronously pre-paint.
+ * - `custom:<id>` references a device-local IndexedDB font loaded via `FontFace(ArrayBuffer)`
+ *   (zero server upload, zero CSP `font-src` weakening).
+ */
+export const BUILTIN_READING_FONTS = [
+  "default",
+  "genryumin",
+  "fangsong",
+  "wenkai",
+  "sans",
+  "rounded",
+  "system_sans",
+  "system_serif",
+] as const;
+export type BuiltinReadingFont = (typeof BUILTIN_READING_FONTS)[number];
+export type ReadingFont = BuiltinReadingFont | `custom:${string}`;
+export const DEFAULT_READING_FONT: BuiltinReadingFont = "default";
+export const READING_FONT_STORAGE_KEY = "ps-reading-font" as const;
+
+/**
  * Layer 2 five-zone accent whitelist (`00 §1.4`, `02 §3.2`, `D68`, `D74`).
  * Registered exclusively in `apps/web/src/config/zone-tokens.ts`.
  */
@@ -227,7 +249,7 @@ export type EmptyRoomDrawPool = (typeof EMPTY_ROOM_DRAW_POOLS)[number];
  * Authorized by exact SHA-256 hash in `apps/web/scripts/phase0-csp.mjs`.
  */
 export const THEME_INIT_SCRIPT =
-  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var rd=localStorage.getItem("ps-reading-paper-day");var rDay=rd==="default"||rd==="warm"||rd==="sage"||rd==="mist"||rd==="sepia"?rd:"default";var rn=localStorage.getItem("ps-reading-paper-night");var rNight=rn==="default"||rn==="warm"||rn==="sage"||rn==="indigo"||rn==="obsidian"?rn:"default";var rl=localStorage.getItem("ps-reading-leading");var rLead=rl==="compact"||rl==="normal"||rl==="relaxed"?rl:"normal";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.setAttribute("data-reading-paper-day",rDay);d.setAttribute("data-reading-paper-night",rNight);d.setAttribute("data-reading-leading",rLead);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
+  '(function(){try{var s=localStorage.getItem("ps-theme");var t=s==="light"||s==="dark"?s:window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var p=localStorage.getItem("ps-paper");var paper=p==="washi"||p==="porcelain"||p==="dawn"||p==="gallery"?p:"washi";var rd=localStorage.getItem("ps-reading-paper-day");var rDay=rd==="default"||rd==="warm"||rd==="sage"||rd==="mist"||rd==="sepia"?rd:"default";var rn=localStorage.getItem("ps-reading-paper-night");var rNight=rn==="default"||rn==="warm"||rn==="sage"||rn==="indigo"||rn==="obsidian"?rn:"default";var rl=localStorage.getItem("ps-reading-leading");var rLead=rl==="compact"||rl==="normal"||rl==="relaxed"?rl:"normal";var rf=localStorage.getItem("ps-reading-font");var rFont=rf==="default"||rf==="genryumin"||rf==="fangsong"||rf==="wenkai"||rf==="sans"||rf==="rounded"||rf==="system_sans"||rf==="system_serif"?rf:rf&&rf.indexOf("custom:")===0?"custom":"default";var d=document.documentElement;d.setAttribute("data-theme",t);d.setAttribute("data-paper",paper);d.setAttribute("data-reading-paper-day",rDay);d.setAttribute("data-reading-paper-night",rNight);d.setAttribute("data-reading-leading",rLead);d.setAttribute("data-reading-font",rFont);d.style.colorScheme=t;var m=document.querySelector(\'meta[name="color-scheme"]\');if(m)m.setAttribute("content",t)}catch(e){}})();';
 
 /**
  * Deterministic pre-paint `/` prologue epigraph selector (`09 §2.1`, `D74`).

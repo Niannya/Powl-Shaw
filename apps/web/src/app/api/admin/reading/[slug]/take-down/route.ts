@@ -1,3 +1,4 @@
+import { CACHE_TAGS } from "@powlshaw/contracts";
 import { hasGrant } from "../../../../../../server/auth/management";
 import { authenticateRequest } from "../../../../../../server/auth/session-store";
 import { schedulePendingTagDrain } from "../../../../../../server/cache/drain";
@@ -17,6 +18,13 @@ export async function POST(
   const { slug } = await context.params;
   const result = await takeDownReadingBook(handle.client, actor.id, slug);
   if (!result.ok) return privateJson({ error: result.code }, result.status);
+  try {
+    const { revalidateTag } = await import("next/cache");
+    revalidateTag(CACHE_TAGS.readingIndex(), { expire: 0 });
+    revalidateTag(CACHE_TAGS.reading(slug), { expire: 0 });
+  } catch {
+    // Pending-tag drain below acts as durable fallback outside Next request scope.
+  }
   schedulePendingTagDrain();
   return privateJson(result);
 }

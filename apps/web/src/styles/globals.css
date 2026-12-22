@@ -2159,15 +2159,59 @@ html[data-bindery-dock-pill="true"] .ps-selection-float-bar {
 }
 
 .ps-reading-chapter-prose,
-.ps-work-body {
+.ps-work-body,
+[data-reading-prose="true"] {
   line-height: var(--reading-leading-mobile, 1.78);
 }
 
 @media (min-width: 640px) {
   .ps-reading-chapter-prose,
-  .ps-work-body {
+  .ps-work-body,
+  [data-reading-prose="true"] {
     line-height: var(--reading-leading, 1.92);
   }
+}
+
+[data-reading-prose="true"] {
+  font-size: calc(var(--reading-font-size, 0.98rem) * var(--reading-font-scale, 1));
+}
+
+/*
+ * Explicit Reading Font Override (`data-reading-font` !== `default`):
+ * - When `default` is active, work skins (`quiet_poetry`, `typewriter_mono`, author CSS) stay 100% untouched.
+ * - When the reader explicitly selects another font (OFL / System / Local IndexedDB), override prose across
+ *   all reading surfaces with optical scale normalization (`font-size-adjust: from-font`) and zero `!important`.
+ */
+:root[data-reading-font]:not([data-reading-font="default"]) [data-reading-prose="true"],
+:root[data-reading-font]:not([data-reading-font="default"])
+  [data-reading-surface="true"]
+  .ps-reading-chapter-prose,
+:root[data-reading-font]:not([data-reading-font="default"])
+  [data-reading-surface="true"]
+  .work-skin-canvas
+  .ps-work-body,
+:root[data-reading-font]:not([data-reading-font="default"])
+  [data-reading-surface="true"]
+  .ps-work-body {
+  font-family: var(--reading-font-family);
+  font-size-adjust: from-font;
+}
+
+:root[data-reading-font]:not([data-reading-font="default"])
+  [data-reading-surface="true"]
+  .ps-reading-chapter-prose,
+:root[data-reading-font]:not([data-reading-font="default"])
+  [data-reading-surface="true"]
+  .ps-work-body {
+  font-size: calc(var(--book-font-size, 1rem) * var(--reading-font-scale, 1));
+}
+
+:root[data-reading-font]:not([data-reading-font="default"]) [data-reading-prose="true"] code,
+:root[data-reading-font]:not([data-reading-font="default"]) [data-reading-prose="true"] pre,
+:root[data-reading-font]:not([data-reading-font="default"]) [data-reading-surface="true"] code,
+:root[data-reading-font]:not([data-reading-font="default"]) [data-reading-surface="true"] pre {
+  font-family: var(--font-mono);
+  font-size-adjust: none;
 }
 
 /* Reduced Motion Zero-Animation Reset (unlayered bottom cascade with matched specificity — zero `!important`) */

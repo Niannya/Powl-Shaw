@@ -1,6 +1,7 @@
 "use client";
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { preserveReadingScrollPosition } from "./reading-fonts";
 
 export const FONT_SIZE_STEPS_PX = [14, 15.5, 17, 19, 21] as const;
 export const FONT_STEP_STORAGE_KEY = "ps-book-font-step" as const;
@@ -39,12 +40,16 @@ export function readFontStepSnapshot(): number {
 
 export function writeFontStep(stepIndex: number): void {
   const clamped = Math.min(FONT_SIZE_STEPS_PX.length - 1, Math.max(0, Math.trunc(stepIndex)));
-  try {
-    window.localStorage.setItem(FONT_STEP_STORAGE_KEY, String(clamped));
-    window.dispatchEvent(new Event(BOOK_PREFS_EVENT));
-  } catch {
-    // Ignore storage error.
-  }
+  const px = FONT_SIZE_STEPS_PX[clamped] ?? 17;
+  preserveReadingScrollPosition(() => {
+    try {
+      window.localStorage.setItem(FONT_STEP_STORAGE_KEY, String(clamped));
+      document.documentElement.style.setProperty("--reading-font-size", `${px}px`);
+      window.dispatchEvent(new Event(BOOK_PREFS_EVENT));
+    } catch {
+      // Ignore storage error.
+    }
+  });
 }
 
 export function readGlobalStandardPaper(): boolean {
@@ -117,10 +122,15 @@ export function useReaderPrefs(workSlug: string | null = null) {
   );
 
   const effectiveStandardPaper = workOverride !== null ? workOverride : globalStandardPaper;
+  const activeFontSizePx = FONT_SIZE_STEPS_PX[fontStepIndex] ?? 17;
+
+  useEffect(() => {
+    document.documentElement.style.setProperty("--reading-font-size", `${activeFontSizePx}px`);
+  }, [activeFontSizePx]);
 
   return {
     fontStepIndex,
-    activeFontSizePx: FONT_SIZE_STEPS_PX[fontStepIndex] ?? 17,
+    activeFontSizePx,
     globalStandardPaper,
     workOverride,
     effectiveStandardPaper,

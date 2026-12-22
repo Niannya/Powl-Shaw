@@ -1,4 +1,4 @@
-import release from "../../config/mobile-releases/0.2.8.json";
+import release from "../../config/mobile-releases/0.2.9.json";
 
 export const REPO_SLUG = "Tzimtzum414/PowlShaw";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=10`;

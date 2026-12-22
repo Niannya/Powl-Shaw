@@ -594,6 +594,12 @@ export interface EventNavigation {
   readonly special: string;
 }
 
+export interface CurrentReadingNavItem {
+  readonly slug: string;
+  readonly title: string;
+  readonly status: "active" | "recruiting";
+}
+
 export async function loadEventNavigation(): Promise<EventNavigation> {
   "use cache";
   cacheLife("hours");
@@ -607,6 +613,36 @@ export async function loadEventNavigation(): Promise<EventNavigation> {
     main: categories.has("powlshaw_main") ? "/powlshaw/current" : "/powlshaw",
     special: categories.has("special_event") ? "/events/current" : "/events",
   };
+}
+
+/**
+ * Lightweight cached list of current co-reading books (`active` & `recruiting`)
+ * for the editorial topbar dropdown and `< 1024px` directory drawer.
+ * Invalidated immediately via `CACHE_TAGS.readingIndex()` whenever reading books change.
+ */
+export async function loadCurrentReadingNavigation(): Promise<readonly CurrentReadingNavItem[]> {
+  "use cache";
+  cacheLife("minutes");
+  cacheTag(CACHE_TAGS.readingIndex());
+  const { client } = await getDatabase();
+  const res = await client.execute(
+    `SELECT slug, title, status
+       FROM reading_books
+      WHERE status IN ('active', 'recruiting')
+        AND deleted_at IS NULL
+      ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END ASC,
+               created_at DESC,
+               id DESC`,
+  );
+  const items: CurrentReadingNavItem[] = [];
+  for (const row of res.rows) {
+    const slug = typeof row["slug"] === "string" ? row["slug"].trim() : "";
+    const title = typeof row["title"] === "string" ? row["title"].trim() : "";
+    const status = row["status"] === "active" ? "active" : row["status"] === "recruiting" ? "recruiting" : null;
+    if (!slug || !title || !status) continue;
+    items.push({ slug, title, status });
+  }
+  return items;
 }
 
 export type CurrentPeriodPageData =

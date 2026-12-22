@@ -5,6 +5,7 @@ import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
 import { ArictiaButton, EmptyState, Icon, RouteHeadingFocus, Stamp } from "@/components/primitives";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { formatSiteCopy } from "@/config/site-copy";
 import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
@@ -96,7 +97,10 @@ export default async function ReadingEssayDetailPage(props: {
         ]}
       />
 
-      <article className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 shadow-[var(--shadow-sheet-subtle)] sm:px-9 sm:py-9">
+      <article
+        data-reading-surface="true"
+        className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] px-6 py-7 shadow-[var(--shadow-sheet-subtle)] sm:px-9 sm:py-9"
+      >
         <RouteHeadingFocus targetId="reading-essay-detail-heading" />
         <div className="flex flex-wrap items-center gap-2.5">
           <Stamp>
@@ -111,9 +115,12 @@ export default async function ReadingEssayDetailPage(props: {
               })}
             </span>
           ) : null}
-          <span className="ml-auto font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-            {essay.publishedDateLabel}
-          </span>
+          <div className="ml-auto flex items-center gap-2">
+            <PaperSchemePopover variant="eyebrow" showReadingPaper />
+            <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+              {essay.publishedDateLabel}
+            </span>
+          </div>
         </div>
 
         <h1

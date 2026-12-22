@@ -19,6 +19,7 @@ const fixedLife = Object.freeze({
   wander: "hours",
   feed: "minutes",
   "events-index": "hours",
+  "reading-index": "minutes",
   "reviews-index": "minutes",
   "public-profiles": "minutes",
   salon: "minutes",
@@ -92,6 +93,7 @@ export const cacheTag = Object.freeze({
   wander: () => "wander" as const,
   feed: () => "feed" as const,
   eventsIndex: () => "events-index" as const,
+  readingIndex: () => "reading-index" as const,
   reviewsIndex: () => "reviews-index" as const,
   publicProfiles: () => "public-profiles" as const,
   salon: (channel?: SalonCacheChannel): "salon" | `salon:${SalonCacheChannel}` => {

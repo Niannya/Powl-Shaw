@@ -10,7 +10,7 @@ def readMobilePackageVersion() {
             return parsed.version.toString()
         }
     }
-    return "0.2.8"
+    return "0.2.9"
 }
 
 android {

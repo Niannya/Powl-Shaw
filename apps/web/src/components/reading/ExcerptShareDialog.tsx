@@ -9,6 +9,7 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { formatSiteCopy } from "@/config/site-copy";
+import { useAppearanceState } from "@/lib/ui/appearance";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   canvasToPngBlob,
@@ -56,12 +57,12 @@ const STYLE_OPTIONS: ReadonlyArray<{
     | "shareCardStyleWashi"
     | "shareCardStyleVermilion"
     | "shareCardStyleInkstone"
-    | "shareCardStyleVertical";
+    | "shareCardStyleCeladon";
 }> = [
   { id: "washi", labelKey: "shareCardStyleWashi" },
   { id: "vermilion", labelKey: "shareCardStyleVermilion" },
   { id: "inkstone", labelKey: "shareCardStyleInkstone" },
-  { id: "vertical", labelKey: "shareCardStyleVertical" },
+  { id: "celadon", labelKey: "shareCardStyleCeladon" },
 ];
 
 /**
@@ -74,6 +75,7 @@ const STYLE_OPTIONS: ReadonlyArray<{
 export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialogProps>) {
   const p5 = useExtraCopy("p5").reading;
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const { readingFont } = useAppearanceState();
   const isNative = useSyncExternalStore(emptySubscribe, getIsNativeClient, getIsNativeServer);
   const isCoarsePointer = useSyncExternalStore(
     emptySubscribe,
@@ -81,11 +83,15 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     getIsCoarseServer,
   );
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const cachedBlobRef = useRef<Blob | null>(null);
+  const cachedBlobRef = useRef<{ readonly seq: number; readonly blob: Blob } | null>(null);
+  const renderSeqRef = useRef<number>(0);
+  const previewUrlRef = useRef<string | null>(null);
   const lastStatusTextRef = useRef<string>("");
   const copyFeedbackTimerRef = useRef<number | null>(null);
 
   const [style, setStyle] = useState<ExcerptCardStyle>("washi");
+  const [followReadingFont, setFollowReadingFont] = useState<boolean>(false);
+  const [firstLineIndent, setFirstLineIndent] = useState<boolean>(false);
   const [includeNote, setIncludeNote] = useState<boolean>(true);
   const [includeChapter, setIncludeChapter] = useState<boolean>(true);
   const [includeMeta, setIncludeMeta] = useState<boolean>(true);
@@ -121,12 +127,14 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
   }, []);
 
   useEffect(() => {
+    const seq = ++renderSeqRef.current;
     cachedBlobRef.current = null;
     if (!seed || !canvasRef.current) {
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
+      setPreviewUrl(null);
       return;
     }
     let cancelled = false;
@@ -143,23 +151,25 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       publicUrlLabel: seed.publicUrlLabel ?? null,
       dateLabel: seed.dateLabel ?? null,
       style,
-      includeNote: hasNote && includeNote && style !== "vertical",
+      includeNote: hasNote && includeNote,
       includeChapter: hasChapter && includeChapter,
       includeMeta,
-      includePublicUrl: hasPublicUrl && includePublicUrl && style !== "vertical",
+      includePublicUrl: hasPublicUrl && includePublicUrl,
+      followReadingFont,
+      readingFont,
+      firstLineIndent,
     })
       .then(() => canvasToPngBlob(canvas))
       .then((blob) => {
-        if (cancelled) return;
-        cachedBlobRef.current = blob;
+        if (cancelled || seq !== renderSeqRef.current) return;
+        cachedBlobRef.current = { seq, blob };
         const nextUrl = URL.createObjectURL(blob);
-        setPreviewUrl((prev) => {
-          if (prev) URL.revokeObjectURL(prev);
-          return nextUrl;
-        });
+        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = nextUrl;
+        setPreviewUrl(nextUrl);
       })
       .catch(() => {
-        if (!cancelled) {
+        if (!cancelled && seq === renderSeqRef.current) {
           announceStatus("error", p5.shareCardCopyFallbackNotice);
         }
       });
@@ -167,6 +177,8 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       cancelled = true;
     };
   }, [
+    firstLineIndent,
+    followReadingFont,
     hasChapter,
     hasNote,
     hasPublicUrl,
@@ -175,16 +187,17 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     includeNote,
     includePublicUrl,
     p5.shareCardCopyFallbackNotice,
+    readingFont,
     seed,
     style,
   ]);
 
   useEffect(() => {
     return () => {
-      setPreviewUrl((prev) => {
-        if (prev) URL.revokeObjectURL(prev);
-        return null;
-      });
+      if (previewUrlRef.current) {
+        URL.revokeObjectURL(previewUrlRef.current);
+        previewUrlRef.current = null;
+      }
     };
   }, []);
 
@@ -202,10 +215,13 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       publicUrlLabel: seed.publicUrlLabel ?? null,
       dateLabel: seed.dateLabel ?? null,
       style,
-      includeNote: hasNote && includeNote && style !== "vertical",
+      includeNote: hasNote && includeNote,
       includeChapter: hasChapter && includeChapter,
       includeMeta,
-      includePublicUrl: hasPublicUrl && includePublicUrl && style !== "vertical",
+      includePublicUrl: hasPublicUrl && includePublicUrl,
+      followReadingFont,
+      readingFont,
+      firstLineIndent,
     };
   };
 
@@ -215,11 +231,16 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
   };
 
   const resolveLatestBlob = async () => {
-    if (cachedBlobRef.current) return cachedBlobRef.current;
+    const expectedSeq = renderSeqRef.current;
+    if (cachedBlobRef.current && cachedBlobRef.current.seq === expectedSeq) {
+      return cachedBlobRef.current.blob;
+    }
     const payload = buildInput();
     if (!payload) return null;
     const { blob } = await exportExcerptCardPngBlob(payload);
-    cachedBlobRef.current = blob;
+    if (expectedSeq === renderSeqRef.current) {
+      cachedBlobRef.current = { seq: expectedSeq, blob };
+    }
     return blob;
   };
 
@@ -264,7 +285,10 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     if (!payload) return;
     setStatusMessage(null);
     const filename = buildFilename(payload.sourceTitle, payload.style);
-    const readyBlob = cachedBlobRef.current;
+    const readyBlob =
+      cachedBlobRef.current && cachedBlobRef.current.seq === renderSeqRef.current
+        ? cachedBlobRef.current.blob
+        : null;
 
     const finishCopy = (outcome: "copied_native" | "copied_web" | "unsupported") => {
       if (copyFeedbackTimerRef.current !== null) {
@@ -378,7 +402,25 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
             </div>
 
             <div className="space-y-1.5 border-t border-[var(--border-hair)] pt-3 text-[var(--ink-secondary)]">
-              {hasNote && style !== "vertical" ? (
+              <label className="flex min-h-[36px] cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-[44px]">
+                <input
+                  type="checkbox"
+                  checked={followReadingFont}
+                  onChange={(e) => setFollowReadingFont(e.target.checked)}
+                  className="size-4 accent-[var(--accent-vermilion)]"
+                />
+                <span>{p5.shareCardFollowFontLabel}</span>
+              </label>
+              <label className="flex min-h-[36px] cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-[44px]">
+                <input
+                  type="checkbox"
+                  checked={firstLineIndent}
+                  onChange={(e) => setFirstLineIndent(e.target.checked)}
+                  className="size-4 accent-[var(--accent-vermilion)]"
+                />
+                <span>{p5.shareCardFirstLineIndentLabel}</span>
+              </label>
+              {hasNote ? (
                 <label className="flex min-h-[36px] cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-[44px]">
                   <input
                     type="checkbox"
@@ -409,7 +451,7 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                 />
                 <span>{p5.shareCardIncludeMetaLabel}</span>
               </label>
-              {hasPublicUrl && style !== "vertical" ? (
+              {hasPublicUrl ? (
                 <label className="flex min-h-[36px] cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-[44px]">
                   <input
                     type="checkbox"

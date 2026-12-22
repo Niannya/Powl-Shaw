@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import Link from "next/link";
 import { RoomHeading } from "@/components/editorial/RoomHeading";
 import { EmptyState, Icon, PaperButton, StatusNotice } from "@/components/primitives";
@@ -226,7 +226,12 @@ export function OfflineShelfClient({
         <article
           data-reading-surface="true"
           className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-5 py-7 text-[var(--ink-primary)] sm:px-10 sm:py-10"
-          style={{ fontSize: `${activeFontSizePx}px` }}
+          style={
+            {
+              "--book-font-size": `${activeFontSizePx}px`,
+              fontSize: "var(--book-font-size)",
+            } as CSSProperties
+          }
         >
           <header className="mb-6 border-b border-[var(--border-hair)] pb-5">
             <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">

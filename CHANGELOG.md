@@ -4,15 +4,22 @@
 
 ---
 
-## 未发布
+## v0.2.9（2026-12-22）
 
-本次更新打磨 Android 客户端与离线阅读：
+本次更新汇合 PR #1 的 Android 客户端安全/稳定性/离线阅读器打磨，并上线**当期共读动态导航、全站阅读字体切换（含开源按需分片与纯本地导入）、4 套横排书摘图重构**以及 **Vercel 函数包体积瘦身**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.9.json)：
 
-- **离线阅读器**：重排引文、分节线、诗歌、注音与脚注；新增行距三档、可收起的顶栏与同书上下章；状态栏随纸色变化，改字号或行距不丢阅读位置。
-- **弱网与稳定性**：错误页按具体网络错误给出建议；页面连续崩溃时停在离线中心；自定义镜像地址保留端口；被系统回收后回到最后阅读的页面。
-- **操作细节**：键盘弹出时收起底部导览，轻触当前页签回到顶部；修复站内链接从不显示加载进度、下拉手势被打断仍触发刷新的问题。
-- **存储**：内容未变的自动缓存不再重复写盘；原生临时文件自动清理，图片复制移出主线程。
-- **安全**：离线页脚本以哈希锁定，缓存正文经净化后才渲染。
+- **顶栏与目录「共读」动态展示当期书目**：新增 `CACHE_TAGS.readingIndex()`（`reading-index`）与轻量查询 `loadCurrentReadingNavigation()`，桌面端顶栏「共读」悬停下拉与 `< 1024px` 侧滑「目录」抽屉实时展示当前 `active` / `recruiting` 共读书目直达 `/reading/[slug]`（仅展示当期共读，不附往期共读，且带视口限高滚动）；后台创建、编辑、结营、下架、软删与恢复操作在响应前即时失效缓存并刷新布局。
+- **全站阅读字体切换与设备本地字体导入**：
+  - 扩充 `build-fonts.mjs` 引入 3 款 SIL OFL 1.1 按需懒加载开源字库（霞鹜文楷 Lite v1.530、思源黑体 / Noto Sans SC 400/600、资源圆体 CN v0.990），结合仓库既有思源宋体、源流明体、朱雀仿宋形成 6 款完整开源阅读矩阵（统一标点 OpenType `halt/vhal/chws/kern` 校验，首屏预加载仍严格锁定 3 枚），并细化「系统黑体」与「系统宋体」双零流量选项，同步补齐 `apps/web/assets/CREDITS.md` 授权台账。
+  - 新增纯本地自定义字体引擎 `reading-fonts.ts`：元数据与二进制分表存入 IndexedDB（零服务器上传、经 `FontFace(ArrayBuffer)` 载入零 CSP 弱化），单文件 ≤ 30 MB / 最多 5 款、严格校验 `.ttf / .otf / .woff2` 魔数（明确拒收 `.ttc`），并在桌面 Chromium 渐进支持 `queryLocalFonts()` 选取本机已装字体（自动校验体积与转义字体名）。
+  - 覆盖共读室、原创作品页、`/offline` 离线阅读、原生离线中心及共读随笔、展厅帖文（`SalonHtmlProse`）、时光机旧文、评议书评读本（含茶话室与作品评议双分支）全部阅读面；默认状态尊重原创作品作者装帧皮肤，显式切选其他字体则立即覆盖正文并启用光学字号补偿与多容器可取消段落锚定防漂移。
+- **书摘分享卡片重构（4 套差异化横排 + 排印引擎升级）**：
+  - 移除「竖排诗笺」（归档旧文案键 `shareCardStyleVertical`），升级为 4 套横排 `2×2` 阵容：**素纸刊页（`washi`）**、**朱砂批笺（`vermilion`）**、**墨砚夜读（`inkstone`）**与**青瓷清笺（`celadon`）**；保留英文刊签（`EXCERPT` / `SHARED EXCERPT`），底部中英奥付拆分拉丁 `JetBrains Mono` 与中文 `12px 500 --font-ui` 分体绘制，四套版式全项对比度经校验 ≥ 4.5:1。
+  - 重写保留词边界的 CJK/Latin 避头尾推落折行引擎 `wrapKinsokuLines()`（拉丁单词/数字不断词、成对闭合/开启标点成组不拆行、超长无空格串/书名/作者/章节安全折行绝不压扁、短金句 42% 黄金重心留白、强制安全画布像素与高度上限），弹窗新增「跟随当前阅读字体」（全字符去重分片预载）与「段落首行缩进两字」开关及版本号防竞态缓存。
+- **Android 客户端安全加固、原生离线阅读器与桥接优化（PR #1 + 双向同步补完）**：
+  - WebView 安全与稳定性：修复 `onReceivedError` 误吞真实断网、新增 `onRenderProcessGone` 渲染崩溃恢复与 30s 连续崩溃兜底、进程回收恢复最后阅读页、关闭国产 ROM 强行反色、`FileProvider` 收紧至 `clipboard/` 与 `shares/`、`PowlShawClipboardPlugin` 全量移入后台 I/O 线程、新增 4 个中英文桌面长按快捷方式与 `PowlShawAndroidUtilsTest` 单元校验。
+  - 原生离线阅读器与双向外观同步：离线正文经 `<template>` DOM 净化挂载并由 SHA-256 哈希锁入 CSP；重排引文/诗歌/注音/脚注、新增行距三档、8 字体键 + 离线本地字体导入、可收起顶栏与同书上下章、`offline-library/appearance.json` 补齐 `updatedAt` 实现线上与原生离线中心双向外观同步；优化 `NativeAppBridge` 下拉刷新 GPU 合成与软键盘隐藏底栏、`onRouterTransitionStart` 导航进度线及 `sw.js` 并发 `trimCache()` 合并。
+- **Vercel 服务端函数包瘦身**：`apps/web/next.config.ts` 新增 `outputFileTracingExcludes` 排除 `./scripts/migrations/**`，消除 147 个路由 `.nft.json` 误追踪 1.44 MB 离线迁移数据文件的问题（核验 `library-corrections` 追踪命中归零，离线 `pnpm library:corrections` 不受影响）。
 
 ---
 

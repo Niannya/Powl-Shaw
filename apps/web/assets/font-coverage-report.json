@@ -5,17 +5,17 @@
   "preloadUrls": [
     "/fonts/PS-CJK-Punct-Body-400.6b14ec56a67f2d37.woff2",
     "/fonts/Newsreader-Roman-latin.b7c204380aac6338.woff2",
-    "/fonts/Body-400-tier1-core.65ebf91a8263d00c.woff2"
+    "/fonts/Body-400-tier1-core.5fdfa8147a99d1d0.woff2"
   ],
   "ogDisplaySubset": {
     "fileName": "og-display-subset.ttf",
-    "byteLength": 1155212
+    "byteLength": 1152760
   },
   "punctuationAudit": {
     "targetCodePointsCount": 26,
     "sampledManuscriptsCount": 50,
-    "sampledPunctuationOccurrences": 29748,
-    "consecutiveChwsPairsVerified": 2529,
+    "sampledPunctuationOccurrences": 28924,
+    "consecutiveChwsPairsVerified": 2554,
     "allMappedToPsCjkPunct": true
   },
   "faces": [
@@ -25,7 +25,13 @@
       "shardCount": 5,
       "punctuationFile": "PS-CJK-Punct-Body-400.6b14ec56a67f2d37.woff2",
       "punctuationBytes": 1776,
-      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
     },
     {
       "family": "Source Han Serif SC",
@@ -33,7 +39,13 @@
       "shardCount": 5,
       "punctuationFile": "PS-CJK-Punct-Body-600.0b7e7a7c8108d37b.woff2",
       "punctuationBytes": 1780,
-      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
     },
     {
       "family": "GenRyuMin",
@@ -41,7 +53,13 @@
       "shardCount": 5,
       "punctuationFile": "PS-CJK-Punct-Display-400.00f98b420a785f8a.woff2",
       "punctuationBytes": 1628,
-      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
     },
     {
       "family": "GenRyuMin",
@@ -49,7 +67,13 @@
       "shardCount": 5,
       "punctuationFile": "PS-CJK-Punct-Display-500.bc96fef63b16b000.woff2",
       "punctuationBytes": 1660,
-      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
     },
     {
       "family": "Zhuque Fangsong",
@@ -57,7 +81,69 @@
       "shardCount": 5,
       "punctuationFile": "PS-CJK-Punct-Fangsong-400.00f98b420a785f8a.woff2",
       "punctuationBytes": 1628,
-      "retainedOpenTypeTables": ["GSUB", "GPOS:halt", "GPOS:vhal", "GPOS:chws", "GPOS:kern"]
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
+    },
+    {
+      "family": "LXGW WenKai",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Wenkai-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
+    },
+    {
+      "family": "Source Han Sans SC",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Sans-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
+    },
+    {
+      "family": "Source Han Sans SC",
+      "weight": 600,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Sans-600.0b7e7a7c8108d37b.woff2",
+      "punctuationBytes": 1780,
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
+    },
+    {
+      "family": "Resource Han Rounded CN",
+      "weight": 400,
+      "shardCount": 6,
+      "punctuationFile": "PS-CJK-Punct-Rounded-400.6b14ec56a67f2d37.woff2",
+      "punctuationBytes": 1776,
+      "retainedOpenTypeTables": [
+        "GSUB",
+        "GPOS:halt",
+        "GPOS:vhal",
+        "GPOS:chws",
+        "GPOS:kern"
+      ]
     },
     {
       "family": "Newsreader",

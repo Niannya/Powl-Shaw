@@ -177,3 +177,4 @@ Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
 - **原生体验**：软键盘弹出时隐藏 `AppBottomNav`；轻触当前页签平滑回顶；`<Link>` 导航经 `onRouterTransitionStart` 触发进度线与慢网提示。
 - **Android 外壳**：错误页携带 Chromium 错误名（仅限 `ERR_*`）；渲染进程 30 秒内再次崩溃时停在离线中心；自定义镜像保留端口；站内路由切换后被系统回收也能回到最后一页。
 - **R8 暂不启用**：现有规则下编译无 R8 警告、无缺失类，反射入口全部保留，但压缩包尚未在真机运行。启用方式与真机检查项见 `apps/mobile/android/app/proguard-rules.pro`。
+- **`v0.2.9` 离线阅读字体与外观双向同步**：原生离线中心补齐 8 组阅读字体键与光学缩放比例，支持通过设备本地文件导入 `.ttf / .otf / .woff2`（≤ 30 MB、魔数校验、IndexedDB 离线持久化、`FontFace(ArrayBuffer)` 零 CSP 弱化载入）；`offline-library/appearance.json` 增补 `readingFont` 与 `updatedAt`，`NativeAppBridge` 在初始化及回前台时拉取较新离线改动，实现线上与原生离线中心双向同步。

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { getResolvedExtraCopyCached } from "@/lib/ui/site-copy-server";
@@ -77,6 +78,9 @@ export async function RetroPostArticle({ post }: Readonly<{ post: PastPostDetail
               ))}
             </span>
           ) : null}
+          <span className="ml-auto inline-flex items-center">
+            <PaperSchemePopover variant="eyebrow" showReadingPaper />
+          </span>
         </div>
 
         {post.structureMode === "multi_chapter" && post.chapters.length > 0 ? (

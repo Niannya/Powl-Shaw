@@ -5,6 +5,7 @@ import { useEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 export interface SalonHtmlProseProps {
   readonly html: string;
   readonly className?: string;
+  readonly readingProse?: boolean;
 }
 
 function toggleHeimu(node: HTMLElement): void {
@@ -17,7 +18,11 @@ function toggleHeimu(node: HTMLElement): void {
 /**
  * Renders sanitized Salon HTML with accessible keyboard & pointer `.ps-block-heimu` spoiler toggle (`02 §3.3`, `08 §3.2`).
  */
-export function SalonHtmlProse({ html, className = "" }: Readonly<SalonHtmlProseProps>) {
+export function SalonHtmlProse({
+  html,
+  className = "",
+  readingProse = false,
+}: Readonly<SalonHtmlProseProps>) {
   const ref = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -49,6 +54,7 @@ export function SalonHtmlProse({ html, className = "" }: Readonly<SalonHtmlProse
   return (
     <div
       ref={ref}
+      data-reading-prose={readingProse ? "true" : undefined}
       onClick={handleClick}
       onKeyDown={handleKeyDown}
       className={className}

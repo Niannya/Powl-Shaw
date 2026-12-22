@@ -2048,8 +2048,13 @@ for (const key of COPY_OVERRIDE_KEYS) {
   });
 }
 
+const INACTIVE_EXTENDED_COPY_KEYS = new Set<string>(["p5.reading.shareCardStyleVertical"]);
+
 for (const item of rawExtendedLeaves) {
-  const { pageId, sectionId } = locateExtendedKey(item.key);
+  const inactive = INACTIVE_EXTENDED_COPY_KEYS.has(item.key);
+  const { pageId, sectionId } = inactive
+    ? { pageId: "archived-legacy", sectionId: "legacy" }
+    : locateExtendedKey(item.key);
   allEntries.push({
     key: item.key,
     source: "extended",
@@ -2057,7 +2062,7 @@ for (const item of rawExtendedLeaves) {
     sectionId,
     label: humanizeCopyKey(item.key),
     defaultText: item.defaultText,
-    inactive: false,
+    inactive,
     placeholders: extractPlaceholders(item.defaultText),
   });
 }

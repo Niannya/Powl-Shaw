@@ -312,6 +312,46 @@ export async function runBuildFonts() {
       weight: 400,
       emitOg: false,
     },
+    {
+      sourceFile: "LXGWWenKai-Regular.ttf",
+      punctSourceFile: "SourceHanSerifSC-Regular.ttf",
+      subsetKey: "Wenkai-400",
+      cssFamily: "LXGW WenKai",
+      punctFamily: "PS-CJK-Punct-Wenkai",
+      weight: 400,
+      emitOg: false,
+      nativeReaderFace: true,
+    },
+    {
+      sourceFile: "SourceHanSansSC-Regular.ttf",
+      punctSourceFile: "SourceHanSerifSC-Regular.ttf",
+      subsetKey: "Sans-400",
+      cssFamily: "Source Han Sans SC",
+      punctFamily: "PS-CJK-Punct-Sans",
+      weight: 400,
+      emitOg: false,
+      nativeReaderFace: true,
+    },
+    {
+      sourceFile: "SourceHanSansSC-SemiBold.ttf",
+      punctSourceFile: "SourceHanSerifSC-SemiBold.ttf",
+      subsetKey: "Sans-600",
+      cssFamily: "Source Han Sans SC",
+      punctFamily: "PS-CJK-Punct-Sans",
+      weight: 600,
+      emitOg: false,
+      nativeReaderFace: true,
+    },
+    {
+      sourceFile: "ResourceHanRoundedCN-Regular.ttf",
+      punctSourceFile: "SourceHanSerifSC-Regular.ttf",
+      subsetKey: "Rounded-400",
+      cssFamily: "Resource Han Rounded CN",
+      punctFamily: "PS-CJK-Punct-Rounded",
+      weight: 400,
+      emitOg: false,
+      nativeReaderFace: true,
+    },
   ];
 
   const cssFontFaceRules = [];
@@ -331,18 +371,41 @@ export async function runBuildFonts() {
     let punctUnicodeRange;
     let ogArtifact = null;
 
-    if (face.punctSourceFile) {
-      // Source font delegates punctuation GPOS/GSUB (`halt/vhal/chws/kern` + `U+2E3A`) to `punctSourceFile`
-      const punctResult = await subsetFont({
-        source: punctSourceBuf,
-        family: `${face.subsetKey}-punct`,
-        subsets: [{ name: "stub", text: "破晓" }],
-        ogText: "破晓PowlShaw",
-      });
-      punctUnicodeRange = punctResult.punctuation.unicodeRange;
-
+    if (face.punctSourceFile || face.nativeReaderFace) {
+      // Source font either delegates punctuation to `punctSourceFile` or emits native lazy reader shards
       const parsedFace = opentype.parse(Uint8Array.from(sourceBuf).buffer);
+      if (face.punctSourceFile) {
+        const punctResult = await subsetFont({
+          source: punctSourceBuf,
+          family: `${face.subsetKey}-punct`,
+          subsets: [{ name: "stub", text: "破晓" }],
+          ogText: "破晓PowlShaw",
+        });
+        punctUnicodeRange = punctResult.punctuation.unicodeRange;
+      } else {
+        const nativePunctCps = [...punctSet].filter(
+          (cp) => parsedFace.charToGlyphIndex(String.fromCodePoint(cp)) > 0,
+        );
+        punctUnicodeRange = formatUnicodeRange(nativePunctCps);
+      }
+
       bodyShards = [];
+      if (face.nativeReaderFace) {
+        const nativeLatinCps = [];
+        for (let cp = 0x20; cp <= 0xff; cp += 1) {
+          if (parsedFace.charToGlyphIndex(String.fromCodePoint(cp)) > 0) {
+            nativeLatinCps.push(cp);
+          }
+        }
+        if (nativeLatinCps.length > 0) {
+          const latinShard = await createLatinShard(
+            sourceBuf,
+            `${face.subsetKey}-latin`,
+            nativeLatinCps,
+          );
+          bodyShards.push(latinShard);
+        }
+      }
       for (const spec of cjkSubsetsSpec) {
         const mappedCps = [];
         for (const ch of spec.text) {
@@ -525,6 +588,9 @@ export async function runBuildFonts() {
   const shsBuf = await readFile(join(fontsSourceDir, "SourceHanSerifSC-Regular.ttf"));
   const grmBuf = await readFile(join(fontsSourceDir, "GenRyuMin-Regular.ttf"));
   const zqBuf = await readFile(join(fontsSourceDir, "ZhuqueFangsong-Regular.ttf"));
+  const wkBuf = await readFile(join(fontsSourceDir, "LXGWWenKai-Regular.ttf"));
+  const sansBuf = await readFile(join(fontsSourceDir, "SourceHanSansSC-Regular.ttf"));
+  const roundBuf = await readFile(join(fontsSourceDir, "ResourceHanRoundedCN-Regular.ttf"));
   const nrBuf = await readFile(join(fontsSourceDir, "Newsreader-Variable.ttf"));
   const jbmBuf = await readFile(join(fontsSourceDir, "JetBrainsMono-Variable.ttf"));
 
@@ -547,6 +613,24 @@ export async function runBuildFonts() {
       ["STFangsong", "FangSong", "Songti SC"],
       true,
     ),
+    buildMetricFallbackRule(
+      wkBuf,
+      "LXGW WenKai Fallback",
+      ["Kaiti SC", "STKaiti", "KaiTi", "Songti SC"],
+      true,
+    ),
+    buildMetricFallbackRule(
+      sansBuf,
+      "Source Han Sans SC Fallback",
+      ["PingFang SC", "HarmonyOS Sans SC", "Microsoft YaHei UI", "Noto Sans CJK SC"],
+      true,
+    ),
+    buildMetricFallbackRule(
+      roundBuf,
+      "Resource Han Rounded CN Fallback",
+      ["PingFang SC", "YouYuan", "Microsoft YaHei UI", "Noto Sans CJK SC"],
+      true,
+    ),
     buildMetricFallbackRule(nrBuf, "Newsreader Fallback", ["Georgia", "Times New Roman"], false),
     buildMetricFallbackRule(
       jbmBuf,
@@ -556,12 +640,12 @@ export async function runBuildFonts() {
     ),
   ];
 
-  const generatedFontsCss = [
-    "/* Auto-generated by scripts/build-fonts.mjs — DO NOT EDIT MANUALLY */",
-    ...cssFontFaceRules,
-    ...fallbackRules,
-    "",
-  ].join("\n\n");
+  const generatedFontsCss =
+    [
+      "/* Auto-generated by scripts/build-fonts.mjs — DO NOT EDIT MANUALLY */",
+      ...cssFontFaceRules,
+      ...fallbackRules,
+    ].join("\n\n") + "\n";
   await writeFile(join(stylesDir, "generated-fonts.css"), generatedFontsCss, "utf8");
 
   // Strictly 3 preload WOFF2 URLs (`02 §R3.3`)
@@ -571,7 +655,9 @@ export async function runBuildFonts() {
   }
   const preloadTs = [
     "// Auto-generated by scripts/build-fonts.mjs — strictly 3 WOFF2 preloads (`02 §R3.3`)",
-    `export const PRELOAD_FONT_URLS = ${JSON.stringify(preloadUrls, null, 2)} as const;`,
+    "export const PRELOAD_FONT_URLS = [",
+    ...preloadUrls.map((url) => `  ${JSON.stringify(url)},`),
+    "] as const;",
     "",
   ].join("\n");
   await writeFile(join(uiLibDir, "fonts-preload.generated.ts"), preloadTs, "utf8");

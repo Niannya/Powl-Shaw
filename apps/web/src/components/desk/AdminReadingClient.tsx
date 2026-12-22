@@ -367,6 +367,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         return;
       }
       await refreshBooksFromApi();
+      router.refresh();
       if (editingSlug === book.slug) {
         setEditingSlug(null);
       }

@@ -16,17 +16,20 @@
 
 ---
 
-## 二、五款自托管开源字体与 `PS-CJK-Punct` 标点归位子集（`02 §R3`）
+## 二、八款自托管开源字体与 `PS-CJK-Punct` 标点归位子集（`02 §R3` · `v0.2.9` 扩展）
 
 | 字体角色                                                                                      | 字体家族名                                                  | 源文件路径（`apps/web/assets/fonts-source/`）                   | 上游开源仓库与版权声明                                                                                                        | 开源协议                  |
 | --------------------------------------------------------------------------------------------- | ----------------------------------------------------------- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
 | 刊头与作品主标题（`--font-display-serif`）及 `PS-CJK-Punct-Display` / `og-display-subset.ttf` | `GenRyuMin`（源流明体 400 / 500）                           | `GenRyuMin-Regular.ttf`、`GenRyuMin-Medium.ttf`                 | But Ko (`https://github.com/ButTaiwan/genryu-font`, v2.100, derived from Adobe Source Han Serif)                              | SIL Open Font License 1.1 |
 | 正文衬线（`--font-body-serif`）及 `PS-CJK-Punct-Body`（400 / 600 双字重）                     | `Source Han Serif SC`（思源宋体 / Noto Serif SC 400 / 600） | `SourceHanSerifSC-Regular.ttf`、`SourceHanSerifSC-SemiBold.ttf` | Adobe / Google (`https://github.com/notofonts/noto-cjk` / `https://github.com/google/fonts/tree/main/ofl/notoserifsc`)        | SIL Open Font License 1.1 |
 | 导语、引文与旁注便笺（`--font-marginalia`）及 `PS-CJK-Punct-Fangsong`                         | `Zhuque Fangsong`（朱雀仿宋 v0.212 400）                    | `ZhuqueFangsong-Regular.ttf`                                    | TrionesType (`https://github.com/TrionesType/zhuque`, 民国百宋仿宋活字复刻)                                                   | SIL Open Font License 1.1 |
+| 按需懒加载阅读字体 · 温润楷体（`data-reading-font="wenkai"`）                                 | `LXGW WenKai`（霞鹜文楷 Lite v1.530 400）                   | `LXGWWenKai-Regular.ttf`                                        | LXGW (`https://github.com/lxgw/LxgwWenKai-Lite`, v1.530, derived from Fontworks Klee One)                                     | SIL Open Font License 1.1 |
+| 按需懒加载阅读字体 · 现代无衬线（`data-reading-font="sans"`，400 / 600 双字重）               | `Source Han Sans SC`（思源黑体 / Noto Sans SC 400 / 600）   | `SourceHanSansSC-Regular.ttf`、`SourceHanSansSC-SemiBold.ttf`   | Adobe / Google (`https://github.com/notofonts/noto-cjk`, Noto Sans SC static instances at wght 400/600)                       | SIL Open Font License 1.1 |
+| 按需懒加载阅读字体 · 圆润无衬线（`data-reading-font="rounded"`）                              | `Resource Han Rounded CN`（资源圆体 CN v0.990 400）         | `ResourceHanRoundedCN-Regular.ttf`                              | CyanoHao (`https://github.com/CyanoHao/Resource-Han-Rounded`, v0.990, derived from Adobe Source Han Sans)                     | SIL Open Font License 1.1 |
 | 西文衬线、刊期大数字与旁注外文斜体                                                            | `Newsreader`（可变正体与可变斜体 300–600）                  | `Newsreader-Variable.ttf`、`Newsreader-Italic-Variable.ttf`     | Production Type (`https://github.com/productiontype/Newsreader` / `https://github.com/google/fonts/tree/main/ofl/newsreader`) | SIL Open Font License 1.1 |
 | 等宽序号、时间戳与矩阵坐标（`--font-mono`）                                                   | `JetBrains Mono`（可变等宽 400–600）                        | `JetBrainsMono-Variable.ttf`                                    | JetBrains s.r.o. (`https://github.com/JetBrains/JetBrainsMono`)                                                               | SIL Open Font License 1.1 |
 
-> 注：中文标点归位子集 `PS-CJK-Punct-*` 由 `scripts/build-fonts.mjs` 从上述对应 SIL OFL 字体源按 `02 §R3.1` 抽取中西共用标点与中文全角标点全集，并完整保留 `GSUB` 双破折号合字（`U+2014 U+2014 → U+2E3A`）及 `GPOS` `halt` / `vhal` / `chws` / `kern` 连续标点挤压表。
+> 注：中文标点归位子集 `PS-CJK-Punct-*` 由 `scripts/build-fonts.mjs` 从具备完整 `GSUB` 双破折号合字（`U+2014 U+2014 → U+2E3A`）及 `GPOS` `halt` / `vhal` / `chws` / `kern` 表的 SIL OFL 字体源按 `02 §R3.1` 抽取并校验（其中 `Zhuque Fangsong`、`LXGW WenKai`、`Source Han Sans SC`、`Resource Han Rounded CN` 按统一标点委托机制复用完整标点表，确保零降级）。新增三款阅读字体仅在用户切换时按 `unicode-range` 懒加载，首屏预加载严格锁定 3 枚。
 
 ---
 

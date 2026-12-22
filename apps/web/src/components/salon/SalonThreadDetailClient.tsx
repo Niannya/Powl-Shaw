@@ -16,6 +16,7 @@ import { WorkHoverPreviewScope } from "@/components/editorial/WorkHoverPreview";
 import { PublicSignature } from "@/components/editorial/PublicSignature";
 import { Icon, RouteHeadingFocus, StatusNotice } from "@/components/primitives";
 import { ExcerptShareDialog, type ExcerptShareSeed } from "@/components/reading/ExcerptShareDialog";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { mapSalonError, SalonComposer } from "@/components/salon/SalonComposer";
 import { SalonHtmlProse } from "@/components/salon/SalonHtmlProse";
 import { SalonPinButton } from "@/components/salon/SalonPinButton";
@@ -517,6 +518,7 @@ export function SalonThreadDetailClient({
         {/* Main reading sheet: pure-white card with a restrained celadon top rule */}
         <article
           ref={threadScopeRef}
+          data-reading-surface="true"
           className="border border-[var(--border-hair)] border-t-2 border-t-[var(--zone-salon-accent)] bg-[var(--bg-sheet)] px-5 py-7 shadow-[var(--shadow-sheet-subtle)] sm:px-10 sm:py-9"
         >
           <div className="mx-auto max-w-[720px]">
@@ -551,43 +553,42 @@ export function SalonThreadDetailClient({
                   ) : null}
                 </div>
 
-                {item.canPin || item.canEdit || item.canDelete ? (
-                  <div className="flex items-center gap-3">
-                    {item.canPin && !item.post.isDeleted ? (
-                      <SalonPinButton
-                        targetType="salon_post"
-                        targetId={item.postRef}
-                        isPinned={item.post.isPinned}
-                      />
-                    ) : null}
-                    {item.canEdit && !item.post.isDeleted ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          curated
-                            ? router.push(
-                                (personal ? "/salon/folios/new" : "/salon/threads/new") +
-                                  "?edit=" +
-                                  encodeURIComponent(item.postRef),
-                              )
-                            : setEditing((prev) => !prev)
-                        }
-                        className="cursor-pointer border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
-                      >
-                        {editing ? p6.cancelAction : p6.editAction}
-                      </button>
-                    ) : null}
-                    {item.canDelete && !item.post.isDeleted ? (
-                      <button
-                        type="button"
-                        onClick={() => void handleDeletePost()}
-                        className="cursor-pointer border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
-                      >
-                        {salonCopy.deletePostDanger}
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
+                <div className="flex items-center gap-3">
+                  <PaperSchemePopover variant="eyebrow" showReadingPaper />
+                  {item.canPin && !item.post.isDeleted ? (
+                    <SalonPinButton
+                      targetType="salon_post"
+                      targetId={item.postRef}
+                      isPinned={item.post.isPinned}
+                    />
+                  ) : null}
+                  {item.canEdit && !item.post.isDeleted ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        curated
+                          ? router.push(
+                              (personal ? "/salon/folios/new" : "/salon/threads/new") +
+                                "?edit=" +
+                                encodeURIComponent(item.postRef),
+                            )
+                          : setEditing((prev) => !prev)
+                      }
+                      className="cursor-pointer border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    >
+                      {editing ? p6.cancelAction : p6.editAction}
+                    </button>
+                  ) : null}
+                  {item.canDelete && !item.post.isDeleted ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleDeletePost()}
+                      className="cursor-pointer border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px]"
+                    >
+                      {salonCopy.deletePostDanger}
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
               <h1
@@ -652,6 +653,7 @@ export function SalonThreadDetailClient({
                 ) : item.post.bodyHtml ? (
                   <SalonHtmlProse
                     html={item.post.bodyHtml}
+                    readingProse
                     className="ps-prose font-[family-name:var(--font-body-serif)] text-[1rem] leading-[1.9] text-[var(--ink-primary)] [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-l-[var(--border-salon-cite)] [&_blockquote]:bg-[var(--surface-salon-reply)] [&_blockquote]:px-3.5 [&_blockquote]:py-2 [&_blockquote]:text-[var(--ink-secondary)]"
                   />
                 ) : null}

@@ -19,8 +19,8 @@ interface CapacitorStatusBarPlugin {
 
 interface CapacitorAppPlugin {
   addListener?: (
-    eventName: "backButton",
-    listenerFunc: (event: { canGoBack: boolean }) => void,
+    eventName: "backButton" | "appStateChange",
+    listenerFunc: (event: { canGoBack?: boolean; isActive?: boolean }) => void,
   ) => MaybePromise<CapacitorPluginListenerHandle>;
   exitApp?: () => Promise<void>;
   minimizeApp?: () => Promise<void>;

@@ -19,6 +19,7 @@ import { BrandMark } from "@/components/primitives/BrandMark";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
 import { Icon } from "@/components/primitives/Icon";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
+import { ReadingFontPicker } from "@/components/primitives/ReadingFontPicker";
 import { PaperDrawer } from "@/components/primitives/overlays";
 import {
   applyPaperToDom,
@@ -1023,6 +1024,11 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
                 })}
               </div>
             </div>
+          </div>
+
+          {/* Reading Font Switcher (6 OFL + 2 System + Local Import) */}
+          <div className="border-b border-[var(--border-hair)] pb-3">
+            <ReadingFontPicker compact />
           </div>
 
           {/* Light / Dark + 5 Reading Papers + 4 Global Page Grounds */}

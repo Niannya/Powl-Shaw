@@ -737,11 +737,37 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
       .reader-prose {
         max-width: 40em;
         margin: 0 auto;
-        font-size: var(--reader-size);
+        font-family: var(--reader-font, "Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", Georgia, serif);
+        font-size: calc(var(--reader-size) * var(--reader-font-scale, 1));
         line-height: var(--reader-leading);
         color: var(--ink-primary);
         line-break: strict;
         overflow-wrap: break-word;
+      }
+      .font-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 0.35rem;
+        flex: 1;
+      }
+      .font-grid .segment-btn {
+        border: 1px solid var(--border-hair);
+        font-family: var(--font-ui);
+        font-size: 12px;
+        font-weight: 500;
+      }
+      .font-grid .segment-btn + .segment-btn { border-left: 1px solid var(--border-hair); }
+      .font-local-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+        margin-top: 0.45rem;
+      }
+      .font-local-hint {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--ink-muted);
       }
       .reader-prose > :first-child { margin-top: 0; }
       .reader-prose p {
@@ -981,6 +1007,18 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
                 <div id="reader-paper-strip" class="paper-strip" role="group" aria-labelledby="paper-label"></div>
               </div>
               <div class="format-row">
+                <span id="font-family-label" class="format-label">字体</span>
+                <div style="flex:1;min-width:0;">
+                  <div id="reader-font-family" class="font-grid" role="group" aria-labelledby="font-family-label"></div>
+                  <div class="font-local-row">
+                    <input id="reader-font-file" type="file" accept=".ttf,.otf,.woff2,font/ttf,font/otf,font/woff2" class="hidden" tabindex="-1" aria-hidden="true" />
+                    <button id="reader-font-import-btn" type="button" class="btn" style="min-height:44px;padding:0 0.7rem;font-size:12px;">导入本地字体</button>
+                    <button id="reader-font-clear-btn" type="button" class="btn hidden" style="min-height:44px;padding:0 0.7rem;font-size:12px;">移除本地字体</button>
+                    <span id="reader-font-local-status" class="font-local-hint"></span>
+                  </div>
+                </div>
+              </div>
+              <div class="format-row">
                 <span id="leading-label" class="format-label">行距</span>
                 <div id="reader-leading" class="segment" role="group" aria-labelledby="leading-label"></div>
               </div>
@@ -1021,11 +1059,29 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         var STORAGE_READING_DAY_KEY = "ps-reading-paper-day";
         var STORAGE_READING_NIGHT_KEY = "ps-reading-paper-night";
         var STORAGE_READING_LEADING_KEY = "ps-reading-leading";
+        var STORAGE_READING_FONT_KEY = "ps-reading-font";
+        var STORAGE_OFFLINE_CUSTOM_ACTIVE_KEY = "ps-offline-custom-font-active";
+        var STORAGE_APPEARANCE_UPDATED_AT_KEY = "ps-appearance-updated-at";
         var STORAGE_IMMERSIVE_KEY = "ps-mobile-offline-immersive";
         var APPEARANCE_PATH = "offline-library/appearance.json";
+        var OFFLINE_FONT_DB_NAME = "powlshaw-offline-fonts";
+        var OFFLINE_FONT_STORE = "custom";
+        var OFFLINE_FONT_RECORD_KEY = "active";
+        var OFFLINE_CUSTOM_FONT_FAMILY = "PS-Offline-Custom-Font";
+        var MAX_LOCAL_FONT_BYTES = 30 * 1024 * 1024;
         var SCROLL_KEY_PREFIX = "ps-mobile-offline-scroll:";
         var SCROLL_INDEX_KEY = "ps-mobile-offline-scroll-index";
         var MAX_SCROLL_KEYS = 60;
+        var OFFLINE_FONTS = [
+          { key: "default", label: "思源宋", scale: "1", stack: '"Songti SC", "STSong", "Noto Serif CJK SC", "SimSun", Georgia, serif' },
+          { key: "genryumin", label: "源流明", scale: "1.02", stack: '"Songti TC", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif' },
+          { key: "fangsong", label: "仿宋", scale: "1.05", stack: '"STFangsong", "FangSong", "Noto Serif CJK SC", serif' },
+          { key: "wenkai", label: "文楷", scale: "1.03", stack: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif CJK SC", serif' },
+          { key: "sans", label: "思源黑", scale: "0.97", stack: 'system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif' },
+          { key: "rounded", label: "圆体", scale: "0.98", stack: '"PingFang SC", "YouYuan", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif' },
+          { key: "system_sans", label: "系统黑", scale: "0.97", stack: 'system-ui, -apple-system, "PingFang SC", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif' },
+          { key: "system_serif", label: "系统宋", scale: "1", stack: '"Songti SC", "STSong", "SimSun", "Noto Serif CJK SC", Georgia, serif' }
+        ];
         // Keys and ratios mirror READING_LEADING_OPTIONS in apps/web/src/lib/ui/appearance.ts.
         var LEADINGS = [
           { key: "compact", label: "紧凑", ratio: "1.68" },
@@ -1085,6 +1141,11 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         var fontDecBtn = document.getElementById("font-dec-btn");
         var fontIncBtn = document.getElementById("font-inc-btn");
         var readerPaperStrip = document.getElementById("reader-paper-strip");
+        var readerFontGroup = document.getElementById("reader-font-family");
+        var readerFontFileInput = document.getElementById("reader-font-file");
+        var readerFontImportBtn = document.getElementById("reader-font-import-btn");
+        var readerFontClearBtn = document.getElementById("reader-font-clear-btn");
+        var readerFontLocalStatus = document.getElementById("reader-font-local-status");
         var readerLeadingGroup = document.getElementById("reader-leading");
         var readerFormatBtn = document.getElementById("reader-format-btn");
         var readerFormatPanel = document.getElementById("reader-format");
@@ -1148,6 +1209,100 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
 
         function readLeading() {
           return (findOption(LEADINGS, readStored(STORAGE_READING_LEADING_KEY)) || LEADINGS[1]).key;
+        }
+
+        var loadedOfflineCustomFace = null;
+        var loadedOfflineCustomLabel = "";
+
+        function openOfflineFontDb() {
+          if (!window.indexedDB) return Promise.resolve(null);
+          return new Promise(function (resolve) {
+            try {
+              var req = window.indexedDB.open(OFFLINE_FONT_DB_NAME, 1);
+              req.onupgradeneeded = function () {
+                if (!req.result.objectStoreNames.contains(OFFLINE_FONT_STORE)) {
+                  req.result.createObjectStore(OFFLINE_FONT_STORE, { keyPath: "id" });
+                }
+              };
+              req.onsuccess = function () { resolve(req.result); };
+              req.onerror = function () { resolve(null); };
+            } catch (e) { resolve(null); }
+          });
+        }
+
+        function validateOfflineFontBytes(bytes, fileName) {
+          if (!bytes || bytes.byteLength < 12) return "format";
+          if (bytes.byteLength > MAX_LOCAL_FONT_BYTES) return "size";
+          var sig = String.fromCharCode(bytes[0], bytes[1], bytes[2], bytes[3]);
+          if (sig === "ttcf" || /\.ttc$/i.test(String(fileName || ""))) return "format";
+          var ok = (bytes[0] === 0 && bytes[1] === 1 && bytes[2] === 0 && bytes[3] === 0) || sig === "true" || sig === "OTTO" || sig === "wOF2";
+          return ok ? "ok" : "format";
+        }
+
+        function syncOfflineLocalFontUi() {
+          if (!readerFontClearBtn || !readerFontLocalStatus) return;
+          if (loadedOfflineCustomLabel) {
+            readerFontClearBtn.classList.remove("hidden");
+            readerFontLocalStatus.textContent = "已导入：" + loadedOfflineCustomLabel;
+          } else {
+            readerFontClearBtn.classList.add("hidden");
+            readerFontLocalStatus.textContent = "支持 .ttf/.otf/.woff2（≤30MB）";
+          }
+        }
+
+        function registerOfflineCustomBuffer(buffer, label) {
+          if (typeof FontFace === "undefined" || !document.fonts) return Promise.resolve(false);
+          try {
+            if (loadedOfflineCustomFace) {
+              try { document.fonts.delete(loadedOfflineCustomFace); } catch (e) {}
+              loadedOfflineCustomFace = null;
+            }
+            var face = new FontFace(OFFLINE_CUSTOM_FONT_FAMILY, buffer.slice(0), { style: "normal", weight: "100 900", display: "swap" });
+            return face.load().then(function (loaded) {
+              document.fonts.add(loaded);
+              loadedOfflineCustomFace = loaded;
+              loadedOfflineCustomLabel = label || "本地字体";
+              syncOfflineLocalFontUi();
+              return true;
+            }).catch(function () { return false; });
+          } catch (e) {
+            return Promise.resolve(false);
+          }
+        }
+
+        function hydrateOfflineCustomFont() {
+          return openOfflineFontDb().then(function (db) {
+            if (!db) return false;
+            return new Promise(function (resolve) {
+              try {
+                var tx = db.transaction(OFFLINE_FONT_STORE, "readonly");
+                var req = tx.objectStore(OFFLINE_FONT_STORE).get(OFFLINE_FONT_RECORD_KEY);
+                req.onsuccess = function () {
+                  var rec = req.result;
+                  db.close();
+                  if (rec && rec.data instanceof ArrayBuffer) {
+                    registerOfflineCustomBuffer(rec.data, rec.label).then(resolve);
+                  } else {
+                    resolve(false);
+                  }
+                };
+                req.onerror = function () { db.close(); resolve(false); };
+              } catch (e) { db.close(); resolve(false); }
+            });
+          });
+        }
+
+        function isValidOfflineReadingFont(raw) {
+          return Boolean(findOption(OFFLINE_FONTS, raw));
+        }
+
+        function readOfflineFont() {
+          if (readStored(STORAGE_OFFLINE_CUSTOM_ACTIVE_KEY) === "1" && loadedOfflineCustomFace) {
+            return "custom:offline";
+          }
+          var raw = readStored(STORAGE_READING_FONT_KEY);
+          if (findOption(OFFLINE_FONTS, raw)) return raw;
+          return "default";
         }
 
         // The status bar follows whichever sheet is on screen: page ground on the shelf, reading paper in the reader.
@@ -1220,6 +1375,105 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           });
         }
 
+        OFFLINE_FONTS.forEach(function (opt) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "segment-btn";
+          btn.setAttribute("data-key", opt.key);
+          btn.textContent = opt.label;
+          btn.addEventListener("click", function () {
+            writeStored(STORAGE_OFFLINE_CUSTOM_ACTIVE_KEY, null);
+            writeStored(STORAGE_READING_FONT_KEY, opt.key);
+            writeStored(STORAGE_APPEARANCE_UPDATED_AT_KEY, String(Date.now()));
+            holdPosition(applyAppearance);
+            persistAppearance();
+          });
+          readerFontGroup.appendChild(btn);
+        });
+
+        if (readerFontImportBtn && readerFontFileInput) {
+          readerFontImportBtn.addEventListener("click", function () { readerFontFileInput.click(); });
+          readerFontFileInput.addEventListener("change", function () {
+            var file = readerFontFileInput.files && readerFontFileInput.files[0];
+            readerFontFileInput.value = "";
+            if (!file) return;
+            if (file.size > MAX_LOCAL_FONT_BYTES) {
+              if (readerFontLocalStatus) readerFontLocalStatus.textContent = "字体文件不能超过 30 MB。";
+              return;
+            }
+            file.arrayBuffer().then(function (buf) {
+              var verdict = validateOfflineFontBytes(new Uint8Array(buf), file.name);
+              if (verdict !== "ok") {
+                if (readerFontLocalStatus) readerFontLocalStatus.textContent = "仅支持 .ttf / .otf / .woff2 单字体文件。";
+                return;
+              }
+              var label = String(file.name || "本地字体").replace(/\.(ttf|otf|woff2)$/i, "").slice(0, 20) || "本地字体";
+              return registerOfflineCustomBuffer(buf, label).then(function (ok) {
+                if (!ok) {
+                  if (readerFontLocalStatus) readerFontLocalStatus.textContent = "字体解析失败，请更换文件重试。";
+                  return;
+                }
+                return openOfflineFontDb().then(function (db) {
+                  if (!db) return false;
+                  return new Promise(function (resolve) {
+                    try {
+                      var tx = db.transaction(OFFLINE_FONT_STORE, "readwrite");
+                      tx.objectStore(OFFLINE_FONT_STORE).put({ id: OFFLINE_FONT_RECORD_KEY, label: label, data: buf });
+                      tx.oncomplete = function () { db.close(); resolve(true); };
+                      tx.onerror = function () { db.close(); resolve(false); };
+                      tx.onabort = function () { db.close(); resolve(false); };
+                    } catch (e) { db.close(); resolve(false); }
+                  });
+                }).then(function (saved) {
+                  if (!saved) {
+                    if (loadedOfflineCustomFace) {
+                      try { document.fonts.delete(loadedOfflineCustomFace); } catch (e) {}
+                      loadedOfflineCustomFace = null;
+                    }
+                    loadedOfflineCustomLabel = "";
+                    syncOfflineLocalFontUi();
+                    if (readerFontLocalStatus) readerFontLocalStatus.textContent = "本地字体保存失败，请检查存储空间。";
+                    return;
+                  }
+                  writeStored(STORAGE_OFFLINE_CUSTOM_ACTIVE_KEY, "1");
+                  holdPosition(applyAppearance);
+                });
+              });
+            }).catch(function () {
+              if (readerFontLocalStatus) readerFontLocalStatus.textContent = "读取字体文件失败。";
+            });
+          });
+        }
+
+        if (readerFontClearBtn) {
+          readerFontClearBtn.addEventListener("click", function () {
+            openOfflineFontDb().then(function (db) {
+              if (!db) return;
+              return new Promise(function (resolve) {
+                try {
+                  var tx = db.transaction(OFFLINE_FONT_STORE, "readwrite");
+                  tx.objectStore(OFFLINE_FONT_STORE).delete(OFFLINE_FONT_RECORD_KEY);
+                  tx.oncomplete = function () { db.close(); resolve(true); };
+                  tx.onerror = function () { db.close(); resolve(false); };
+                } catch (e) { db.close(); resolve(false); }
+              });
+            }).then(function () {
+              if (loadedOfflineCustomFace) {
+                try { document.fonts.delete(loadedOfflineCustomFace); } catch (e) {}
+                loadedOfflineCustomFace = null;
+              }
+              loadedOfflineCustomLabel = "";
+              writeStored(STORAGE_OFFLINE_CUSTOM_ACTIVE_KEY, null);
+              syncOfflineLocalFontUi();
+              holdPosition(applyAppearance);
+            });
+          });
+        }
+        syncOfflineLocalFontUi();
+        hydrateOfflineCustomFont().then(function (loaded) {
+          if (loaded) holdPosition(applyAppearance);
+        });
+
         LEADINGS.forEach(function (opt) {
           var btn = document.createElement("button");
           btn.type = "button";
@@ -1243,6 +1497,19 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
           var leading = findOption(LEADINGS, readLeading());
           root.setAttribute("data-reading-leading", leading.key);
           root.style.setProperty("--reader-leading", leading.ratio);
+          var activeFontKey = readOfflineFont();
+          if (activeFontKey === "custom:offline" && loadedOfflineCustomFace) {
+            root.setAttribute("data-reading-font", "custom");
+            root.style.setProperty("--reader-font", '"' + OFFLINE_CUSTOM_FONT_FAMILY + '", "Songti SC", "STSong", "Noto Serif CJK SC", Georgia, serif');
+            root.style.setProperty("--reader-font-scale", "1");
+            markPressed(readerFontGroup, "");
+          } else {
+            var fontOpt = findOption(OFFLINE_FONTS, activeFontKey) || OFFLINE_FONTS[0];
+            root.setAttribute("data-reading-font", fontOpt.key);
+            root.style.setProperty("--reader-font", fontOpt.stack);
+            root.style.setProperty("--reader-font-scale", fontOpt.scale || "1");
+            markPressed(readerFontGroup, fontOpt.key);
+          }
           renderPaperStrip();
           markPressed(readerLeadingGroup, leading.key);
           syncNativeBars();
@@ -1255,12 +1522,18 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         var appearanceTouched = false;
         function persistAppearance() {
           appearanceTouched = true;
+          var now = Date.now();
+          writeStored(STORAGE_APPEARANCE_UPDATED_AT_KEY, String(now));
+          var rawFont = readStored(STORAGE_READING_FONT_KEY) || "default";
+          var syncableFont = isValidOfflineReadingFont(rawFont) ? rawFont : "default";
           fileWrites = fileWrites.then(function () {
             return writeNativeJson(APPEARANCE_PATH, {
               theme: root.getAttribute("data-theme") || "system",
               readingPaperDay: readReadingPaper("light"),
               readingPaperNight: readReadingPaper("dark"),
-              readingLeading: readLeading()
+              readingLeading: readLeading(),
+              readingFont: syncableFont,
+              updatedAt: now
             });
           }).catch(function () {});
         }
@@ -2070,11 +2343,20 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         function syncAppearanceFromNative() {
           readNativeJson(APPEARANCE_PATH).then(function (doc) {
             if (!doc || typeof doc !== "object" || appearanceTouched) return;
+            var localUpdatedAt = Number(readStored(STORAGE_APPEARANCE_UPDATED_AT_KEY)) || 0;
+            var fileUpdatedAt = typeof doc.updatedAt === "number" && isFinite(doc.updatedAt) ? doc.updatedAt : 0;
+            if (localUpdatedAt > 0 && fileUpdatedAt > 0 && fileUpdatedAt < localUpdatedAt) return;
             if (doc.theme === "dark" || doc.theme === "light") writeStored(STORAGE_THEME_KEY, doc.theme);
             else if (doc.theme === "system") writeStored(STORAGE_THEME_KEY, null);
             if (findOption(DAY_PAPERS, doc.readingPaperDay)) writeStored(STORAGE_READING_DAY_KEY, doc.readingPaperDay);
             if (findOption(NIGHT_PAPERS, doc.readingPaperNight)) writeStored(STORAGE_READING_NIGHT_KEY, doc.readingPaperNight);
             if (findOption(LEADINGS, doc.readingLeading)) writeStored(STORAGE_READING_LEADING_KEY, doc.readingLeading);
+            if (isValidOfflineReadingFont(doc.readingFont)) {
+              writeStored(STORAGE_READING_FONT_KEY, doc.readingFont);
+            }
+            if (fileUpdatedAt > 0) {
+              writeStored(STORAGE_APPEARANCE_UPDATED_AT_KEY, String(Math.trunc(fileUpdatedAt)));
+            }
             holdPosition(applyAppearance);
           });
         }

@@ -191,14 +191,16 @@ describe("GET /api/app/version", () => {
 
   it("returns clean fallback payload pointing to /releases/latest when both API and Atom fail", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
+    const mobilePkg = (await import("../apps/mobile/package.json")).default;
     const { GET } = await import("../apps/web/src/app/api/app/version/route");
     const response = await GET();
     expect(response.status).toBe(200);
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
-    expect(json["latestVersion"]).toBe("0.2.8");
+    expect(json["latestVersion"]).toBe(mobilePkg.version);
+    expect(json["latestVersion"]).toBe("0.2.9");
     expect(json["notesSummary"]).toEqual(
-      expect.arrayContaining([expect.stringContaining("书摘图片跨端复制修复")]),
+      expect.arrayContaining([expect.stringContaining("全站阅读字体切换")]),
     );
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });

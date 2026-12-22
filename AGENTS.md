@@ -6,6 +6,12 @@
 
 ---
 
+## 2026-12-22 当期共读导航、全站阅读字体与本地导入、四套横排书摘图及 Android 稳定性基线（`v0.2.9`）
+
+- **顶栏与目录当期共读动态导航**：`packages/contracts/src/cache-tags.ts` 新增 `reading-index`（`minutes`），`events-data.ts` 新增 `loadCurrentReadingNavigation()` 并在 `EditorialLayout` 注入 `EditorialHeader`，桌面端顶栏「共读」悬停下拉与 `< 1024px` 侧滑「目录」抽屉仅实时展示当期共读中/招募中书目直达 `/reading/[slug]`（不附往期共读，带视口限高滚动）；共读管理写接口在响应前即时失效 `reading-index` 并在后台同步 `router.refresh()`。
+- **全站阅读字体切换、开源按需分片与纯本地导入**：`build-fonts.mjs` 补齐 3 款 SIL OFL 1.1 按需懒加载字库（霞鹜文楷 Lite v1.530、思源黑体 400/600、资源圆体 CN v0.990，统一完整标点 OpenType 校验并严格锁定首屏 3 枚预加载，同步更新 `apps/web/assets/CREDITS.md`），与思源宋体/源流明体/朱雀仿宋及「系统黑体 / 系统宋体」构成 8 款内置字体；新增 `reading-fonts.ts` 支持分表 IndexedDB 纯本地导入 `.ttf / .otf / .woff2`（≤ 30 MB、最多 5 款、`FontFace(ArrayBuffer)` 零上传/零 CSP 弱化）及桌面 Chromium `queryLocalFonts()` 渐进选取；全覆盖 `(book)` 阅读页、`/offline`、原生离线中心（含 8 字体键 + 离线本地字体导入 + `appearance.json` 带 `updatedAt` 双向同步）以及共读随笔、展厅帖文、时光机旧文与评议书评读本，默认尊重作品装帧皮肤、显式切换覆盖正文并附光学缩放补偿与可取消多容器段落锚定防漂移。
+- **4 套横排书摘图重构、PR #1 正式发版与 Vercel 函数包瘦身**：`excerpt-card-export.ts` 与 `ExcerptShareDialog` 移除竖排并升级为素纸刊页 / 朱砂批笺 / 墨砚夜读 / 青瓷清笺（保留英文刊签与中英分体绘制、全项 WCAG 对比度 ≥ 4.5:1），重写保留词边界的避头尾推落引擎、超宽折行与安全画布上限，新增「跟随当前阅读字体」与「段落首行缩进两字」开关；`apps/web/next.config.ts` 新增 `outputFileTracingExcludes: { "/**": ["./scripts/migrations/**"] }` 消除 147 路由误追踪 1.44 MB 离线迁移数据；合入 PR #1 Android WebView 安全/崩溃恢复/离线阅读器优化，网页与双端共用 `apps/web/src/config/mobile-releases/0.2.9.json` 升级至 `v0.2.9`。
+
 ## 2026-12-22 阅读顶栏三档重构、跨段书摘分享与双端原生剪贴板基线（`v0.2.8`）
 
 - **目录减负与三档阅读顶栏重构**：`EditorialHeader` 在 `< 1024px`「目录」抽屉中收起实验室 6 个子栏仅显示「实验室」（桌面悬停保留）；`BookShellFrame` 按 `< 640px` / `640–1023px` / `≥ 1024px` 三档精简外显与抽屉/弹窗分工（零重复项，作品页补齐标题、目录与选段书摘入口），全尺寸在顶栏最右侧外置独立小巧「隐藏顶栏」按钮（`^`），隐藏态于右上角保留极简半透明小耳签（`v`）恢复。

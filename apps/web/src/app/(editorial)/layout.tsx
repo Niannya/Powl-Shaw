@@ -6,20 +6,34 @@ import { EditorialHeader } from "@/components/editorial/EditorialHeader";
 import { EditorialZoneScope } from "@/components/editorial/EditorialZoneScope";
 import { getResolvedExtraCopyCached, getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 
-import { loadEventNavigation, type EventNavigation } from "./_lib/events-data";
+import {
+  loadCurrentReadingNavigation,
+  loadEventNavigation,
+  type CurrentReadingNavItem,
+  type EventNavigation,
+} from "./_lib/events-data";
 import { getOptionalServerActor } from "./desk/_data";
 import { getDatabase } from "@/server/db";
 import { loadPublicAccountBadges } from "@/server/auth/public-badges";
 
-async function AccountHeader({ navigation }: { navigation: EventNavigation }) {
+async function AccountHeader({
+  navigation,
+  currentReadingBooks,
+}: {
+  navigation: EventNavigation;
+  currentReadingBooks: readonly CurrentReadingNavItem[];
+}) {
   const actor = await getOptionalServerActor();
-  if (!actor) return <EditorialHeader navigation={navigation} />;
+  if (!actor) {
+    return <EditorialHeader navigation={navigation} currentReadingBooks={currentReadingBooks} />;
+  }
   const badge = (await loadPublicAccountBadges((await getDatabase()).client, [actor.id])).get(
     actor.id,
   );
   return (
     <EditorialHeader
       navigation={navigation}
+      currentReadingBooks={currentReadingBooks}
       {...(badge
         ? {
             accountDisplayName: badge.nickname,
@@ -38,17 +52,22 @@ async function AccountHeader({ navigation }: { navigation: EventNavigation }) {
  * - Zero `headers()` / `cookies()` / `usePathname()` calls in layout; reads cached `'use cache'` site copy safely
  */
 export default async function EditorialLayout({ children }: Readonly<{ children: ReactNode }>) {
-  const [siteCopy, p3Copy, mobileAppCopy, navigation] = await Promise.all([
+  const [siteCopy, p3Copy, mobileAppCopy, navigation, currentReadingBooks] = await Promise.all([
     getResolvedSiteCopyCached(),
     getResolvedExtraCopyCached("p3"),
     getResolvedExtraCopyCached("mobileApp"),
     loadEventNavigation(),
+    loadCurrentReadingNavigation(),
   ]);
 
   return (
     <EditorialZoneScope>
-      <Suspense fallback={<EditorialHeader navigation={navigation} />}>
-        <AccountHeader navigation={navigation} />
+      <Suspense
+        fallback={
+          <EditorialHeader navigation={navigation} currentReadingBooks={currentReadingBooks} />
+        }
+      >
+        <AccountHeader navigation={navigation} currentReadingBooks={currentReadingBooks} />
       </Suspense>
       <main className="mx-auto w-full max-w-[1200px] flex-1 px-4 pt-[var(--spacing-1)] pb-[var(--spacing-2)] sm:px-6">
         {children}

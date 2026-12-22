@@ -4,24 +4,36 @@ import { useEffect, useState } from "react";
 import {
   DEFAULT_PAPER_THEME,
   DEFAULT_READING_DAY_PAPER,
+  DEFAULT_READING_FONT,
   DEFAULT_READING_LEADING,
   DEFAULT_READING_NIGHT_PAPER,
   PAPER_STORAGE_KEY,
   READING_DAY_PAPER_STORAGE_KEY,
+  READING_FONT_STORAGE_KEY,
   READING_LEADING_STORAGE_KEY,
   READING_NIGHT_PAPER_STORAGE_KEY,
   THEME_STORAGE_KEY,
   type PaperTheme,
   type ReadingDayPaper,
+  type ReadingFont,
   type ReadingLeading,
   type ReadingNightPaper,
 } from "@powlshaw/contracts";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
+import {
+  ensureCustomReadingFontLoaded,
+  extractCustomFontId,
+  isBuiltinReadingFont,
+  isReadingFontValue,
+  preserveReadingScrollPosition,
+  setActiveCustomReadingFontVar,
+} from "./reading-fonts";
 
 export type PaperKey = PaperTheme;
 export type ReadingDayPaperKey = ReadingDayPaper;
 export type ReadingNightPaperKey = ReadingNightPaper;
 export type ReadingLeadingKey = ReadingLeading;
+export type ReadingFontKey = ReadingFont;
 export type ThemeSetting = "system" | "light" | "dark";
 export type EffectiveTheme = "light" | "dark";
 
@@ -35,6 +47,28 @@ export const READING_LEADING_OPTIONS: readonly {
 ];
 
 export const APPEARANCE_EVENT = "ps-appearance-change";
+export const APPEARANCE_UPDATED_AT_KEY = "ps-appearance-updated-at";
+
+let readingFontApplySeq = 0;
+
+export function readAppearanceUpdatedAt(): number {
+  if (typeof window === "undefined") return 0;
+  try {
+    const raw = Number(window.localStorage.getItem(APPEARANCE_UPDATED_AT_KEY));
+    return Number.isFinite(raw) && raw > 0 ? raw : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export function touchAppearanceUpdatedAt(timestamp = Date.now()): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(APPEARANCE_UPDATED_AT_KEY, String(Math.trunc(timestamp)));
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 export interface ReadingPaperOption<K extends string = string> {
   readonly key: K;
@@ -115,6 +149,10 @@ export function isReadingNightPaperKey(v: string | null): v is ReadingNightPaper
 
 export function isReadingLeadingKey(v: string | null): v is ReadingLeadingKey {
   return v === "compact" || v === "normal" || v === "relaxed";
+}
+
+export function isReadingFontKey(v: string | null): v is ReadingFontKey {
+  return isReadingFontValue(v);
 }
 
 export function getOsPreferredTheme(): EffectiveTheme {
@@ -201,12 +239,26 @@ export function readCurrentReadingLeading(): ReadingLeadingKey {
   return DEFAULT_READING_LEADING;
 }
 
+export function readCurrentReadingFont(): ReadingFontKey {
+  if (typeof document === "undefined") return DEFAULT_READING_FONT;
+  try {
+    const stored = window.localStorage.getItem(READING_FONT_STORAGE_KEY);
+    if (isReadingFontKey(stored)) return stored;
+  } catch {
+    // Ignore storage restrictions
+  }
+  const domFont = document.documentElement.getAttribute("data-reading-font");
+  if (isBuiltinReadingFont(domFont)) return domFont;
+  return DEFAULT_READING_FONT;
+}
+
 export function applyPaperToDom(paper: PaperKey, persist = true) {
   const doc = document.documentElement;
   doc.setAttribute("data-paper", paper);
   if (persist) {
     try {
       window.localStorage.setItem(PAPER_STORAGE_KEY, paper);
+      touchAppearanceUpdatedAt();
     } catch {
       // Ignore storage restrictions
     }
@@ -220,6 +272,7 @@ export function applyReadingDayPaperToDom(paper: ReadingDayPaperKey, persist = t
   if (persist) {
     try {
       window.localStorage.setItem(READING_DAY_PAPER_STORAGE_KEY, paper);
+      touchAppearanceUpdatedAt();
     } catch {
       // Ignore storage restrictions
     }
@@ -233,6 +286,7 @@ export function applyReadingNightPaperToDom(paper: ReadingNightPaperKey, persist
   if (persist) {
     try {
       window.localStorage.setItem(READING_NIGHT_PAPER_STORAGE_KEY, paper);
+      touchAppearanceUpdatedAt();
     } catch {
       // Ignore storage restrictions
     }
@@ -241,16 +295,56 @@ export function applyReadingNightPaperToDom(paper: ReadingNightPaperKey, persist
 }
 
 export function applyReadingLeadingToDom(leading: ReadingLeadingKey, persist = true) {
-  const doc = document.documentElement;
-  doc.setAttribute("data-reading-leading", leading);
+  preserveReadingScrollPosition(() => {
+    const doc = document.documentElement;
+    doc.setAttribute("data-reading-leading", leading);
+  });
   if (persist) {
     try {
       window.localStorage.setItem(READING_LEADING_STORAGE_KEY, leading);
+      touchAppearanceUpdatedAt();
     } catch {
       // Ignore storage restrictions
     }
   }
   window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingLeading: leading } }));
+}
+
+export function applyReadingFontToDom(font: ReadingFontKey, persist = true) {
+  const seq = ++readingFontApplySeq;
+  const safeFont: ReadingFontKey = isReadingFontKey(font) ? font : DEFAULT_READING_FONT;
+  const customId = extractCustomFontId(safeFont);
+  const domValue = customId ? "custom" : safeFont;
+  preserveReadingScrollPosition(() => {
+    const doc = document.documentElement;
+    doc.setAttribute("data-reading-font", domValue);
+  });
+  if (persist) {
+    try {
+      if (safeFont === DEFAULT_READING_FONT) {
+        window.localStorage.removeItem(READING_FONT_STORAGE_KEY);
+      } else {
+        window.localStorage.setItem(READING_FONT_STORAGE_KEY, safeFont);
+      }
+      touchAppearanceUpdatedAt();
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  if (customId) {
+    void ensureCustomReadingFontLoaded(customId).then((loadedFamily) => {
+      if (seq !== readingFontApplySeq || readCurrentReadingFont() !== safeFont) return;
+      if (loadedFamily) {
+        preserveReadingScrollPosition(() => {
+          setActiveCustomReadingFontVar(customId);
+        });
+      } else {
+        // Custom font missing from device storage (e.g. cleared browser data); fall back cleanly.
+        applyReadingFontToDom(DEFAULT_READING_FONT, true);
+      }
+    });
+  }
+  window.dispatchEvent(new CustomEvent(APPEARANCE_EVENT, { detail: { readingFont: safeFont } }));
 }
 
 export function applyThemeSettingToDom(setting: ThemeSetting, persist = true) {
@@ -263,6 +357,7 @@ export function applyThemeSettingToDom(setting: ThemeSetting, persist = true) {
     if (persist) {
       try {
         window.localStorage.removeItem(THEME_STORAGE_KEY);
+        touchAppearanceUpdatedAt();
       } catch {
         // Ignore storage restrictions
       }
@@ -274,6 +369,7 @@ export function applyThemeSettingToDom(setting: ThemeSetting, persist = true) {
     if (persist) {
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, setting);
+        touchAppearanceUpdatedAt();
       } catch {
         // Ignore storage restrictions
       }
@@ -311,6 +407,7 @@ export interface AppearanceState {
   readonly readingDayPaper: ReadingDayPaperKey;
   readonly readingNightPaper: ReadingNightPaperKey;
   readonly readingLeading: ReadingLeadingKey;
+  readonly readingFont: ReadingFontKey;
   readonly themeSetting: ThemeSetting;
   readonly effectiveTheme: EffectiveTheme;
   readonly hydrated: boolean;
@@ -322,6 +419,7 @@ export function useAppearanceState(): AppearanceState {
     readingDayPaper: DEFAULT_READING_DAY_PAPER,
     readingNightPaper: DEFAULT_READING_NIGHT_PAPER,
     readingLeading: DEFAULT_READING_LEADING,
+    readingFont: DEFAULT_READING_FONT,
     themeSetting: "system",
     effectiveTheme: "light",
     hydrated: false,
@@ -345,6 +443,19 @@ export function useAppearanceState(): AppearanceState {
       if (document.documentElement.getAttribute("data-reading-leading") !== nextReadingLeading) {
         document.documentElement.setAttribute("data-reading-leading", nextReadingLeading);
       }
+      const nextReadingFont = readCurrentReadingFont();
+      const customId = extractCustomFontId(nextReadingFont);
+      const nextReadingFontDom = customId ? "custom" : nextReadingFont;
+      if (document.documentElement.getAttribute("data-reading-font") !== nextReadingFontDom) {
+        document.documentElement.setAttribute("data-reading-font", nextReadingFontDom);
+      }
+      if (customId) {
+        void ensureCustomReadingFontLoaded(customId).then((loadedFamily) => {
+          if (loadedFamily && readCurrentReadingFont() === nextReadingFont) {
+            setActiveCustomReadingFontVar(customId);
+          }
+        });
+      }
       const nextSetting = readCurrentThemeSetting();
       const nextEffective = resolveEffectiveTheme(nextSetting);
       setState({
@@ -352,6 +463,7 @@ export function useAppearanceState(): AppearanceState {
         readingDayPaper: nextReadingDay,
         readingNightPaper: nextReadingNight,
         readingLeading: nextReadingLeading,
+        readingFont: nextReadingFont,
         themeSetting: nextSetting,
         effectiveTheme: nextEffective,
         hydrated: true,
@@ -388,6 +500,12 @@ export function useAppearanceState(): AppearanceState {
           ? e.newValue
           : DEFAULT_READING_LEADING;
         applyReadingLeadingToDom(nextVal, false);
+        syncState();
+      } else if (e.key === READING_FONT_STORAGE_KEY) {
+        const nextVal: ReadingFontKey = isReadingFontKey(e.newValue)
+          ? e.newValue
+          : DEFAULT_READING_FONT;
+        applyReadingFontToDom(nextVal, false);
         syncState();
       }
     };

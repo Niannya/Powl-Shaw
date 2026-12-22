@@ -24,6 +24,8 @@ import {
   type ReadingNightPaperKey,
 } from "@/lib/ui/appearance";
 import { FONT_SIZE_STEPS_PX, useReaderPrefs, writeFontStep } from "@/lib/ui/reader-prefs";
+import { ReadingFontPicker } from "@/components/primitives/ReadingFontPicker";
+import { extractCustomFontId, resolveReadingFontStack } from "@/lib/ui/reading-fonts";
 
 const noopSubscribe = () => () => {};
 
@@ -74,8 +76,14 @@ export function PaperSchemePopover({
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const [open, setOpen] = useState(false);
-  const { paper, readingDayPaper, readingNightPaper, readingLeading, effectiveTheme } =
-    useAppearanceState();
+  const {
+    paper,
+    readingDayPaper,
+    readingNightPaper,
+    readingLeading,
+    readingFont,
+    effectiveTheme,
+  } = useAppearanceState();
   const { fontStepIndex, activeFontSizePx } = useReaderPrefs(null);
   const supportsAnchor = useSyncExternalStore(
     noopSubscribe,
@@ -92,7 +100,7 @@ export function PaperSchemePopover({
       if (btn && !supportsAnchor) {
         const rect = btn.getBoundingClientRect();
         const panelW = showReadingPaper
-          ? Math.min(320, window.innerWidth - 24)
+          ? Math.min(336, window.innerWidth - 24)
           : Math.min(228, window.innerWidth - 24);
         const idealRight = Math.round(window.innerWidth - rect.right);
         const maxRight = Math.max(12, window.innerWidth - panelW - 12);
@@ -162,6 +170,12 @@ export function PaperSchemePopover({
   const activeLeadingOption =
     READING_LEADING_OPTIONS.find((item) => item.key === readingLeading) ??
     READING_LEADING_OPTIONS[1]!;
+  const resolvedPreviewFont = resolveReadingFontStack(readingFont, "css");
+  const activeReadingFontShortLabel = extractCustomFontId(readingFont)
+    ? readingPaperCopy.readingFontCustomSectionTitle.slice(0, 4)
+    : (readingPaperCopy.readingFontLabels[
+        readingFont as keyof typeof readingPaperCopy.readingFontLabels
+      ] ?? readingPaperCopy.readingFontLabels.default);
   const getPagePaperLabel = (item: (typeof V6_PAPERS)[number]) =>
     isDark ? appearanceCopy[item.darkLabel] : prologue[item.label];
   const activePagePaper = V6_PAPERS.find((item) => item.key === paper);
@@ -217,7 +231,7 @@ export function PaperSchemePopover({
         }
         className={`ps-paper-popover max-w-[calc(100vw-24px)] ${
           showReadingPaper
-            ? "w-[min(320px,calc(100vw-24px))] border-t-2 border-t-[var(--accent-vermilion)]"
+            ? "max-h-[min(82dvh,640px)] w-[min(336px,calc(100vw-24px))] overflow-y-auto border-t-2 border-t-[var(--accent-vermilion)]"
             : "w-[min(228px,calc(100vw-24px))]"
         }`}
       >
@@ -236,14 +250,15 @@ export function PaperSchemePopover({
                 style={{ color: activeReadingOption.lineHex }}
               >
                 <span>{readingPaperCopy.previewTitle}</span>
-                <span>
-                  {activeReadingLabel} · {activeFontSizePx}px
+                <span className="truncate">
+                  {activeReadingLabel} · {activeReadingFontShortLabel} · {activeFontSizePx}px
                 </span>
               </div>
               <p
-                className="m-0 font-[family-name:var(--font-body-serif)]"
+                className="m-0"
                 style={{
-                  fontSize: `${Math.min(18, Math.max(13.5, activeFontSizePx - 1))}px`,
+                  fontFamily: resolvedPreviewFont.family,
+                  fontSize: `${Math.min(18, Math.max(13.5, Math.round((activeFontSizePx - 1) * resolvedPreviewFont.opticalScale * 10) / 10))}px`,
                   lineHeight: activeLeadingOption.ratio,
                 }}
               >
@@ -409,6 +424,11 @@ export function PaperSchemePopover({
                   })}
                 </div>
               </div>
+            </div>
+
+            {/* Reading Font Switcher (6 OFL + 2 System + Device-Local Custom Fonts) */}
+            <div className="border-t border-[var(--border-hair)] pt-2.5">
+              <ReadingFontPicker />
             </div>
 
             {/* Independent Global Page Ground Section (clearly labeled in both light & dark modes) */}

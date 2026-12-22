@@ -5,7 +5,21 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { THEME_STORAGE_KEY } from "@powlshaw/contracts";
 import { AppUpdateDialog } from "@/components/editorial/AppUpdateDialog";
-import { useAppearanceState, type ThemeSetting } from "@/lib/ui/appearance";
+import {
+  applyReadingDayPaperToDom,
+  applyReadingFontToDom,
+  applyReadingLeadingToDom,
+  applyReadingNightPaperToDom,
+  applyThemeSettingToDom,
+  isReadingDayPaperKey,
+  isReadingFontKey,
+  isReadingLeadingKey,
+  isReadingNightPaperKey,
+  readAppearanceUpdatedAt,
+  touchAppearanceUpdatedAt,
+  useAppearanceState,
+  type ThemeSetting,
+} from "@/lib/ui/appearance";
 import { useClientPathname, useClientRoute } from "@/lib/ui/client-pathname";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
@@ -17,6 +31,7 @@ import {
   isCapacitorNative,
   isStandaloneDisplay,
   openExternalUrlNatively,
+  readNativeDataUtf8,
   syncNativeSystemBars,
   triggerNativeHaptic,
   writeNativeDataUtf8,
@@ -170,6 +185,7 @@ function NativeAppBridgeInner() {
     readingDayPaper,
     readingNightPaper,
     readingLeading,
+    readingFont,
     themeSetting,
     effectiveTheme,
     hydrated,
@@ -182,6 +198,7 @@ function NativeAppBridgeInner() {
   const [recheckingNet, setRecheckingNet] = useState(false);
   const [navPendingFromRoute, setNavPendingFromRoute] = useState<string | null>(null);
   const [navSlow, setNavSlow] = useState(false);
+  const [nativeAppearanceReady, setNativeAppearanceReady] = useState(false);
   const navLoading = navPendingFromRoute !== null && navPendingFromRoute === routeKey;
   // Forget a finished navigation, or coming back to the page it started from would show it as loading again.
   if (navPendingFromRoute !== null && !navLoading) {
@@ -264,32 +281,126 @@ function NativeAppBridgeInner() {
     };
   }, []);
 
-  // 2. Sync `<meta name="theme-color">`, native StatusBar / SystemBars, and offline center appearance.
+  // 2a. Pull newer appearance changes written by the native offline center (`offline-library/appearance.json`).
+  useEffect(() => {
+    if (!hydrated || !isCapacitorNative()) return;
+    let disposed = false;
+
+    const pullNativeAppearance = () => {
+      void readNativeDataUtf8(NATIVE_APPEARANCE_PATH)
+        .then((raw) => {
+          if (disposed || typeof raw !== "string" || !raw.trim()) return;
+          let doc: Record<string, unknown>;
+          try {
+            const parsed = JSON.parse(raw) as unknown;
+            if (!parsed || typeof parsed !== "object") return;
+            doc = parsed as Record<string, unknown>;
+          } catch {
+            return;
+          }
+          const nativeUpdatedAt =
+            typeof doc["updatedAt"] === "number" && Number.isFinite(doc["updatedAt"])
+              ? doc["updatedAt"]
+              : 0;
+          const localUpdatedAt = readAppearanceUpdatedAt();
+          if (nativeUpdatedAt <= 0 || nativeUpdatedAt <= localUpdatedAt) return;
+
+          const nextTheme: ThemeSetting | null =
+            doc["theme"] === "light" || doc["theme"] === "dark" || doc["theme"] === "system"
+              ? doc["theme"]
+              : null;
+          const nextDay =
+            typeof doc["readingPaperDay"] === "string" &&
+            isReadingDayPaperKey(doc["readingPaperDay"])
+              ? doc["readingPaperDay"]
+              : null;
+          const nextNight =
+            typeof doc["readingPaperNight"] === "string" &&
+            isReadingNightPaperKey(doc["readingPaperNight"])
+              ? doc["readingPaperNight"]
+              : null;
+          const nextLeading =
+            typeof doc["readingLeading"] === "string" && isReadingLeadingKey(doc["readingLeading"])
+              ? doc["readingLeading"]
+              : null;
+          const nextFont =
+            typeof doc["readingFont"] === "string" && isReadingFontKey(doc["readingFont"])
+              ? doc["readingFont"]
+              : null;
+
+          if (nextTheme) applyThemeSettingToDom(nextTheme, true);
+          if (nextDay) applyReadingDayPaperToDom(nextDay, true);
+          if (nextNight) applyReadingNightPaperToDom(nextNight, true);
+          if (nextLeading) applyReadingLeadingToDom(nextLeading, true);
+          if (nextFont) applyReadingFontToDom(nextFont, true);
+          touchAppearanceUpdatedAt(nativeUpdatedAt);
+
+          const fingerprint = JSON.stringify({
+            theme: nextTheme ?? readStoredThemeSetting(),
+            readingPaperDay: nextDay ?? readingDayPaper,
+            readingPaperNight: nextNight ?? readingNightPaper,
+            readingLeading: nextLeading ?? readingLeading,
+            readingFont: nextFont ?? readingFont,
+          });
+          rememberSyncedAppearance(fingerprint);
+        })
+        .finally(() => {
+          if (!disposed) setNativeAppearanceReady(true);
+        });
+    };
+
+    pullNativeAppearance();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") pullNativeAppearance();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    const appPlugin = getCapacitor()?.Plugins?.App;
+    const removeAppState = addCapacitorListener<{ isActive?: boolean }>(
+      appPlugin,
+      "appStateChange",
+      (state) => {
+        if (state?.isActive) pullNativeAppearance();
+      },
+    );
+    return () => {
+      disposed = true;
+      document.removeEventListener("visibilitychange", onVisibility);
+      removeAppState();
+    };
+  }, [hydrated, readingDayPaper, readingNightPaper, readingLeading, readingFont]);
+
+  // 2b. Sync `<meta name="theme-color">`, native StatusBar / SystemBars, and offline center appearance.
   useEffect(() => {
     if (!hydrated) return;
     void syncNativeSystemBars(paper, effectiveTheme);
-    if (!isCapacitorNative()) return;
+    if (!isCapacitorNative() || !nativeAppearanceReady) return;
     // The offline center writes this file too. Only pushing real changes keeps what was chosen there,
     // and saves a bridge write on every page load.
-    const payload = JSON.stringify({
+    const snapshot = {
       theme: readStoredThemeSetting(),
       readingPaperDay: readingDayPaper,
       readingPaperNight: readingNightPaper,
       readingLeading,
-    });
-    if (payload === readSyncedAppearance()) return;
-    rememberSyncedAppearance(payload);
+      readingFont,
+    };
+    const fingerprint = JSON.stringify(snapshot);
+    if (fingerprint === readSyncedAppearance()) return;
+    rememberSyncedAppearance(fingerprint);
+    const updatedAt = readAppearanceUpdatedAt() || Date.now();
+    const payload = JSON.stringify({ ...snapshot, updatedAt });
     void writeNativeDataUtf8(NATIVE_APPEARANCE_PATH, payload).then((ok) => {
-      if (!ok && readSyncedAppearance() === payload) rememberSyncedAppearance(null);
+      if (!ok && readSyncedAppearance() === fingerprint) rememberSyncedAppearance(null);
     });
   }, [
     paper,
     readingDayPaper,
     readingNightPaper,
     readingLeading,
+    readingFont,
     themeSetting,
     effectiveTheme,
     hydrated,
+    nativeAppearanceReady,
   ]);
 
   // 3. Real-time online / offline status tracking (browser events + Capacitor Network plugin).

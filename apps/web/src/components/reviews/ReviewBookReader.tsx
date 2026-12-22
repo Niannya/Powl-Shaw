@@ -33,6 +33,7 @@ import {
   PaperDrawer,
   StatusNotice,
 } from "@/components/primitives";
+import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { ReviewCrossMatrix } from "@/components/reviews/ReviewCrossMatrix";
 import { formatSiteCopy, SITE_COPY } from "@/config/site-copy";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
@@ -644,16 +645,22 @@ export function ReviewBookReader({
         </aside>
 
         {/* Right 9 Cols Elevated Pure-White Frameless Magazine Book Sheet (`max-w-[650px]` measure) */}
-        <section className="min-w-0 bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9">
+        <section
+          data-reading-surface="true"
+          className="min-w-0 bg-[var(--bg-sheet)] px-5 py-7 sm:px-9 sm:py-9 lg:col-span-9"
+        >
           {!activeGroup || activeGroup.work.kind !== "work" ? (
             teaRoomReviews.length === 0 ? (
               <EmptyState message={siteCopy.empty.reviewsEventEmpty} />
             ) : (
               <WorkHoverPreviewScope className="mx-auto flex w-full max-w-[650px] flex-col gap-6">
                 <section>
-                  <h3 className="m-0 mb-4 font-[family-name:var(--font-ui)] text-[12.5px] font-medium tracking-[0.12em] text-[var(--ink-muted)]">
-                    {p4.teaRoomHeading}
-                  </h3>
+                  <div className="mb-4 flex items-center justify-between gap-3">
+                    <h3 className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium tracking-[0.12em] text-[var(--ink-muted)]">
+                      {p4.teaRoomHeading}
+                    </h3>
+                    <PaperSchemePopover variant="eyebrow" showReadingPaper />
+                  </div>
                   <div className="flex flex-col gap-4">
                     {teaRoomReviews.map((review) => (
                       <article
@@ -674,6 +681,7 @@ export function ReviewBookReader({
                           </span>
                         </div>
                         <div
+                          data-reading-prose="true"
                           className="ps-prose mt-1 inline-block w-fit max-w-[92%] border-l-2 border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.85] text-[var(--ink-secondary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}
                         />
@@ -714,6 +722,7 @@ export function ReviewBookReader({
                     </button>
                   </p>
                 </div>
+                <PaperSchemePopover variant="eyebrow" showReadingPaper />
               </header>
 
               {/* Hot-Cited Paragraphs Silent Hint (`D75`, hidden when empty, zero scoring) */}
@@ -897,6 +906,7 @@ export function ReviewBookReader({
                               });
                             }
                           }}
+                          data-reading-prose="true"
                           className="ps-prose font-[family-name:var(--font-body-serif)] text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}
                         />
@@ -1251,6 +1261,7 @@ export function ReviewBookReader({
                           </span>
                         </div>
                         <div
+                          data-reading-prose="true"
                           className="ps-prose mt-1 inline-block w-fit max-w-[92%] border-l-2 border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3 font-[family-name:var(--font-body-serif)] text-[0.94rem] leading-[1.85] text-[var(--ink-secondary)]"
                           dangerouslySetInnerHTML={{ __html: review.bodyHtml }}
                         />
@@ -1282,7 +1293,10 @@ export function ReviewBookReader({
               {p4.composerReadOriginalLoading}
             </p>
           ) : currentOriginalData?.excerpt ? (
-            <p className="m-0 whitespace-pre-wrap font-[family-name:var(--font-body-serif)] text-[0.95rem] leading-[1.9] text-[var(--ink-primary)]">
+            <p
+              data-reading-prose="true"
+              className="m-0 whitespace-pre-wrap font-[family-name:var(--font-body-serif)] text-[0.95rem] leading-[1.9] text-[var(--ink-primary)]"
+            >
               {currentOriginalData.excerpt}
             </p>
           ) : (

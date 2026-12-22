@@ -26,6 +26,7 @@ describe("V6 cacheTag and cacheLifeForTag (01 §4 R6)", () => {
     { tag: "wander", build: () => cacheTag.wander(), life: "hours" },
     { tag: "feed", build: () => cacheTag.feed(), life: "minutes" },
     { tag: "events-index", build: () => cacheTag.eventsIndex(), life: "hours" },
+    { tag: "reading-index", build: () => cacheTag.readingIndex(), life: "minutes" },
     { tag: "reviews-index", build: () => cacheTag.reviewsIndex(), life: "minutes" },
     { tag: "salon", build: () => cacheTag.salon(), life: "minutes" },
     { tag: "salon:notes", build: () => cacheTag.salon("notes"), life: "minutes" },

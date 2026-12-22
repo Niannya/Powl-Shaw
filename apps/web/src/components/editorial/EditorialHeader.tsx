@@ -11,7 +11,10 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type { EventNavigation } from "@/app/(editorial)/_lib/events-data";
+import type {
+  CurrentReadingNavItem,
+  EventNavigation,
+} from "@/app/(editorial)/_lib/events-data";
 import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
@@ -36,6 +39,8 @@ import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
 export interface EditorialHeaderProps {
   /** Optional display name for logged-in user when hydrated inside a private shell. */
   navigation?: EventNavigation;
+  /** Active / recruiting co-reading books shown dynamically under the reading channel. */
+  currentReadingBooks?: readonly CurrentReadingNavItem[];
   accountDisplayName?: string;
   accountAvatarUrl?: string | null;
   accountSlug?: string;
@@ -87,6 +92,7 @@ export function EditorialHeader({
   accountAvatarUrl,
   accountSlug,
   navigation = { main: "/powlshaw", special: "/events" },
+  currentReadingBooks = [],
   unreadInboxCount,
 }: Readonly<EditorialHeaderProps>) {
   const catalog = useSiteCopy();
@@ -326,6 +332,16 @@ export function EditorialHeader({
       key: "reading",
       label: nav.reading,
       href: "/reading",
+      ...(currentReadingBooks.length > 0
+        ? {
+            subItems: currentReadingBooks.map((book) => ({
+              label: book.title,
+              href: `/reading/${encodeURIComponent(book.slug)}`,
+              live: book.status === "active",
+              ...(book.status === "recruiting" ? { status: pages.reading.statusRecruiting } : {}),
+            })),
+          }
+        : {}),
     },
     {
       key: "lab",
@@ -486,19 +502,20 @@ export function EditorialHeader({
                             : "invisible pointer-events-none opacity-0"
                         }`}
                       >
-                        <div className="min-w-[168px] border border-[var(--border-control)] bg-[var(--bg-sheet)] py-1.5 shadow-[var(--shadow-popover)]">
+                        <div className="max-h-[min(60dvh,420px)] min-w-[168px] max-w-[260px] overflow-y-auto overscroll-contain border border-[var(--border-control)] bg-[var(--bg-sheet)] py-1.5 shadow-[var(--shadow-popover)]">
                           {ch.subItems.map((sub) => (
                             <Link
-                              key={`${ch.key}-${sub.label}`}
+                              key={`${ch.key}-${sub.href}-${sub.label}`}
                               href={sub.href}
+                              title={sub.label}
                               onClick={() => setOpenSubmenuKey(null)}
                               className="ps-tap-44 flex min-h-[34px] items-center justify-between gap-3 px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)] no-underline hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)]"
                             >
-                              <span>{sub.label}</span>
+                              <span className="min-w-0 truncate">{sub.label}</span>
                               {sub.live ? (
                                 <span
                                   aria-hidden="true"
-                                  className="ml-2 inline-block size-1.5 rounded-full bg-[var(--accent-vermilion)]"
+                                  className="ml-2 inline-block size-1.5 shrink-0 rounded-full bg-[var(--accent-vermilion)]"
                                 />
                               ) : null}
                               {sub.status ? (
@@ -699,18 +716,19 @@ export function EditorialHeader({
                     <Link
                       key={`${ch.key}-${sub.href}-${sub.label}`}
                       href={sub.href}
+                      title={sub.label}
                       onClick={() => setDrawerOpen(false)}
-                      className="inline-flex min-h-[44px] items-center border border-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
+                      className="inline-flex min-h-[44px] max-w-full items-center border border-[var(--border-hair)] px-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] no-underline hover:border-[var(--border-control)] hover:text-[var(--ink-primary)]"
                     >
-                      {sub.label}
+                      <span className="min-w-0 truncate">{sub.label}</span>
                       {sub.live ? (
                         <span
                           aria-hidden="true"
-                          className="ml-2 inline-block size-1.5 rounded-full bg-[var(--accent-vermilion)]"
+                          className="ml-2 inline-block size-1.5 shrink-0 rounded-full bg-[var(--accent-vermilion)]"
                         />
                       ) : null}
                       {sub.status ? (
-                        <span className="ml-1.5 text-[12px] text-[var(--ink-muted)]">
+                        <span className="ml-1.5 shrink-0 text-[12px] text-[var(--ink-muted)]">
                           {sub.status}
                         </span>
                       ) : null}

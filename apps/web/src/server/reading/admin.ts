@@ -201,6 +201,7 @@ export async function upsertReadingBook(
       }
       await mergePendingTagsInTransaction(tx, [
         cacheTag.reading(input.slug),
+        cacheTag.readingIndex(),
         cacheTag.searchFacets(),
       ]);
       return { ok: true, bookSlug: input.slug } as const;
@@ -284,6 +285,7 @@ async function changeVisibility(
     }
     await mergePendingTagsInTransaction(tx, [
       cacheTag.reading(String(book["slug"])),
+      cacheTag.readingIndex(),
       cacheTag.searchFacets(),
     ]);
     return { ok: true, bookSlug: String(book["slug"]) } as const;
@@ -903,6 +905,7 @@ export async function mutateAdminReadingChapter(
     });
     await mergePendingTagsInTransaction(tx, [
       cacheTag.reading(String(book["slug"])),
+      cacheTag.readingIndex(),
       cacheTag.searchFacets(),
     ]);
     const refreshed = (await listAdminReadingChapters(tx, bookSlug)) ?? [];

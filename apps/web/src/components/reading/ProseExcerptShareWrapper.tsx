@@ -12,6 +12,7 @@ export interface ProseExcerptShareWrapperProps {
   readonly html: string;
   readonly className?: string;
   readonly dataParagraphMode?: string;
+  readonly readingProse?: boolean;
   readonly sourceTitle: string;
   readonly sourceAuthor: string;
   readonly chapterTitle?: string | null;
@@ -30,6 +31,7 @@ export function ProseExcerptShareWrapper({
   html,
   className = "",
   dataParagraphMode,
+  readingProse = true,
   sourceTitle,
   sourceAuthor,
   chapterTitle = null,
@@ -49,6 +51,7 @@ export function ProseExcerptShareWrapper({
     <>
       <div
         ref={proseRef}
+        data-reading-prose={readingProse ? "true" : undefined}
         data-paragraph-mode={dataParagraphMode}
         className={className}
         dangerouslySetInnerHTML={{ __html: html }}

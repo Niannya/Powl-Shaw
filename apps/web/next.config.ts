@@ -48,6 +48,9 @@ const csp = [
 const config: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
+  outputFileTracingExcludes: {
+    "/**": ["./scripts/migrations/**"],
+  },
   // Keep Next build type-checking in a worker thread rather than spawning the tsc CLI.
   experimental: { useTypeScriptCli: false, workerThreads: true },
   poweredByHeader: false,
