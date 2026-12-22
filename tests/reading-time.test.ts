@@ -1,0 +1,294 @@
+import { POST as progress } from "../apps/web/src/app/api/reading/[slug]/progress/route";
+import { GET as matrixRoute } from "../apps/web/src/app/api/reading/[slug]/matrix/route";
+import { hashSessionToken, opaqueAccountScope } from "../apps/web/src/server/auth/session";
+import {
+  startReadingTimeTracker,
+  sendReadingProgressBeacon,
+  flushPendingReadingProgress,
+} from "../apps/web/src/lib/ui/reading-progress-beacon";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createP2Database, seedSession, seedUser, seedReadingBook } from "./helpers/p2-db";
+import { enrollReadingBook, syncReadingProgress } from "../apps/web/src/server/reading/enroll";
+import { loadReadingProgressMatrixView } from "../apps/web/src/server/reading/queries";
+import { loadReadingWorkbench } from "../apps/web/src/server/reading/workbench";
+
+vi.mock("../apps/web/src/server/db", () => ({ getDatabase: async () => ({ client }) }));
+let client: Awaited<ReturnType<typeof createP2Database>>["client"];
+let actor: string;
+const now = new Date("2026-12-22T10:00:00Z");
+const t = now.getTime() / 1000;
+const position = {
+  bookSlug: "novel",
+  lastChapterIndex: 1,
+  lastScrollParagraph: 7,
+  currentScrollRatio: 0.5,
+  completedChapterIndices: [1],
+};
+function interval(start: number, end: number) {
+  return { startEpochSec: t + start, endEpochSec: t + end };
+}
+beforeEach(async () => {
+  client = (await createP2Database()).client;
+  actor = await seedUser(client);
+  const id = await seedReadingBook(client, {
+    uploadedById: actor,
+    slug: "novel",
+    accessMode: "enrolled_only",
+  });
+  await client.execute({
+    sql: "INSERT INTO reading_chapters (id,book_id,chapter_index,title,sanitized_html,word_count) VALUES ('c',?,1,'one','<p>one</p>',1)",
+    args: [id],
+  });
+  await enrollReadingBook(
+    client,
+    actor,
+    { bookSlug: "novel", authorSlug: null },
+    new Date(t * 1000 - 10000000),
+  );
+});
+afterEach(() => client.close());
+
+it("merges unordered overlaps and gaps and only credits time past the stored watermark", async () => {
+  const batch = {
+    ...position,
+    readingIntervals: [
+      interval(-60, -20),
+      interval(-180, -110),
+      interval(-120, -100),
+      interval(-60, -20),
+    ],
+  };
+  for (const payload of [batch, batch, { ...batch, readingIntervals: [interval(-200, -190)] }]) {
+    expect(await syncReadingProgress(client, actor, payload, now)).toMatchObject({
+      ok: true,
+      readingSeconds: 120,
+    });
+  }
+  const before = (await client.execute("SELECT * FROM reading_enrollments")).rows[0]!;
+  const result = await syncReadingProgress(
+    client,
+    actor,
+    {
+      ...position,
+      timeOnly: true,
+      replaceCompleted: true,
+      lastChapterIndex: 9,
+      currentChapterIndex: 9,
+      completedChapterIndices: [],
+      spoilerLockEnabled: false,
+      readingIntervals: [interval(-30, -5)],
+    },
+    new Date(now.getTime() + 1000),
+  );
+  expect(result).toMatchObject({ ok: true, readingSeconds: 135 });
+  expect((await client.execute("SELECT * FROM reading_enrollments")).rows[0]).toEqual({
+    ...before,
+    reading_seconds: 135,
+    reading_time_through: t - 5,
+    updated_at: new Date(now.getTime() + 1000).toISOString(),
+  });
+});
+
+it("rejects malformed, excessive and future intervals without partial writes", async () => {
+  for (const readingIntervals of [
+    [interval(-1, 16)],
+    [interval(-901, 0)],
+    [interval(-2, -3)],
+    [interval(-1.1, 0)],
+    Array.from({ length: 5 }, (_, i) => interval(-900 * (i + 1), -900 * i)),
+  ]) {
+    expect(
+      await syncReadingProgress(client, actor, { ...position, readingIntervals }, now),
+    ).toMatchObject({ ok: false, code: "invalid_input" });
+  }
+  expect(
+    (
+      await client.execute(
+        "SELECT reading_seconds,reading_time_through,last_scroll_paragraph FROM reading_enrollments",
+      )
+    ).rows[0],
+  ).toEqual({ reading_seconds: 0, reading_time_through: 0, last_scroll_paragraph: 0 });
+});
+
+it("returns elapsed time only in enrolled projections and never returns the watermark", async () => {
+  const other = await seedUser(client);
+  const payload = { ...position, readingIntervals: [interval(-15, 0)] };
+  expect(await syncReadingProgress(client, other, payload, now)).toMatchObject({
+    ok: false,
+    code: "not_enrolled",
+  });
+  const sync = await syncReadingProgress(client, actor, payload, now);
+  const matrix = await loadReadingProgressMatrixView(client, actor, "novel");
+  const room = await loadReadingWorkbench(client, actor, "novel", 1);
+  expect(matrix).toMatchObject({
+    kind: "enrolled",
+    matrix: { myEnrollment: { readingSeconds: 15 }, memberProgressRows: [{ readingSeconds: 15 }] },
+  });
+  expect(room).toMatchObject({ ok: true, workbench: { viewerEnrollment: { readingSeconds: 15 } } });
+  expect(JSON.stringify([sync, matrix, room])).not.toMatch(
+    /reading_time_through|readingTimeThrough/,
+  );
+  const redacted = await loadReadingProgressMatrixView(client, other, "novel");
+  expect(redacted?.kind).toBe("aggregate");
+  expect(JSON.stringify(redacted)).not.toMatch(/readingSeconds|memberProgressRows/);
+});
+
+function browser() {
+  const store = new Map<string, string>();
+  const doc = Object.assign(new EventTarget(), {
+    visibilityState: "visible",
+    hasFocus: (): boolean => true,
+  });
+  const win = Object.assign(new EventTarget(), {
+    localStorage: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    },
+  });
+  vi.useFakeTimers({ now, toFake: ["setInterval", "clearInterval", "Date", "performance"] });
+  vi.stubGlobal("window", win);
+  vi.stubGlobal("document", doc);
+  vi.stubGlobal("navigator", {});
+  return { doc, win };
+}
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+it("batches five foreground minutes, drops suspended ticks and sends once on repeated exit", () => {
+  const { doc, win } = browser();
+  const flush = vi.fn();
+  const tracker = startReadingTimeTracker("account", "novel", flush);
+  vi.advanceTimersByTime(299000);
+  expect(flush).not.toHaveBeenCalled();
+  vi.advanceTimersByTime(1000);
+  expect(flush).toHaveBeenCalledWith([interval(0, 300)], false);
+  vi.setSystemTime(now.getTime() + 500000);
+  vi.advanceTimersByTime(31000);
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  vi.advanceTimersByTime(60000);
+  win.dispatchEvent(new Event("pagehide"));
+  tracker.stop();
+  expect(flush).toHaveBeenCalledTimes(2);
+  expect(flush).toHaveBeenLastCalledWith([interval(515, 531)], true);
+});
+it("retains short hops for the same account and book, excluding a second tab and inactive time", () => {
+  const { doc } = browser();
+  const flush = vi.fn();
+  const a = startReadingTimeTracker("a", "book", flush);
+  const b = startReadingTimeTracker("a", "book", flush);
+  vi.advanceTimersByTime(8000);
+  expect(b.take()).toEqual([]);
+  a.stop();
+  b.stop();
+  expect(flush.mock.calls.every(([spans]) => spans.length === 0)).toBe(true);
+  const other = startReadingTimeTracker("b", "book", flush);
+  expect(other.take()).toEqual([]);
+  other.stop();
+  vi.advanceTimersByTime(10000);
+  const c = startReadingTimeTracker("a", "book", flush);
+  vi.advanceTimersByTime(9000);
+  expect(c.take()).toEqual([interval(0, 8), interval(18, 27)]);
+  doc.hasFocus = () => false;
+  window.dispatchEvent(new Event("blur"));
+  vi.advanceTimersByTime(150000);
+  expect(c.take()).toEqual([]);
+  window.dispatchEvent(new Event("scroll"));
+  vi.advanceTimersByTime(150000);
+  expect(c.take()).toEqual([interval(177, 297)]);
+  c.stop();
+});
+
+it("accepts a minimal time-only beacon only within the enrolled account and keeps the initial resume timestamp stable", async () => {
+  vi.useFakeTimers({ now, toFake: ["Date"] });
+  const context = { params: Promise.resolve({ slug: "novel" }) };
+  const url = "http://localhost/api/reading/novel";
+  expect((await matrixRoute(new Request(url + "/matrix"), context)).status).toBe(401);
+  await seedSession(client, {
+    userId: actor,
+    tokenHash: hashSessionToken("token"),
+    expiresAt: new Date(Date.now() + 86400000).toISOString(),
+  });
+  const send = (accountScope: string) =>
+    progress(
+      new Request(url + "/progress", {
+        method: "POST",
+        headers: { cookie: "ps_session=token" },
+        body: JSON.stringify({
+          accountScope,
+          timeOnly: true,
+          readingIntervals: [interval(-20, 0)],
+        }),
+      }),
+      context,
+    );
+  expect((await send("wrong")).status).toBe(409);
+  const before = await loadReadingProgressMatrixView(client, actor, "novel");
+  const res = await send(opaqueAccountScope(actor));
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ ok: true, readingSeconds: 20 });
+  const after = await loadReadingProgressMatrixView(client, actor, "novel");
+  if (before?.kind !== "enrolled" || after?.kind !== "enrolled") throw Error("expected enrollment");
+  expect(after.matrix.myEnrollment?.lastReadAt).toBe(before.matrix.myEnrollment?.lastReadAt);
+});
+it("replays offline batches in order only for the owning account", async () => {
+  browser();
+  const network = { onLine: false };
+  vi.stubGlobal("navigator", network);
+  const fetch = vi.fn<(url: string, init: RequestInit) => Promise<Response>>(async () =>
+    Response.json({ ok: true }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  for (const end of [20, 40])
+    sendReadingProgressBeacon({
+      ...position,
+      accountScope: "a",
+      timeOnly: true,
+      clientRecordedAt: new Date(now.getTime() + 1000 * end).toISOString(),
+      readingIntervals: [interval(end - 20, end)],
+    });
+  network.onLine = true;
+  await flushPendingReadingProgress("b");
+  expect(fetch).not.toHaveBeenCalled();
+  await flushPendingReadingProgress("a");
+  await flushPendingReadingProgress("a");
+  expect(
+    fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).readingIntervals),
+  ).toEqual([[interval(0, 20)], [interval(20, 40)]]);
+});
+it("releases Web Locks on hide and reacquires without charging the background gap", async () => {
+  const { doc } = browser();
+  const flush = vi.fn();
+  let busy = false;
+  vi.stubGlobal("navigator", {
+    locks: {
+      request: async (
+        _key: string,
+        _options: unknown,
+        callback: (lock: object | null) => Promise<void>,
+      ) => {
+        if (busy) return callback(null);
+        busy = true;
+        await callback({});
+        busy = false;
+      },
+    },
+  });
+  const a = startReadingTimeTracker("a", "book", flush);
+  const b = startReadingTimeTracker("a", "book", flush);
+  vi.advanceTimersByTime(20000);
+  expect(b.take()).toEqual([]);
+  doc.visibilityState = "hidden";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  await Promise.resolve();
+  expect(busy).toBe(false);
+  vi.advanceTimersByTime(30000);
+  doc.visibilityState = "visible";
+  doc.dispatchEvent(new Event("visibilitychange"));
+  vi.advanceTimersByTime(20000);
+  a.stop();
+  b.stop();
+  expect(flush.mock.calls.flatMap(([spans]) => spans)).toEqual([interval(0, 20), interval(50, 70)]);
+});

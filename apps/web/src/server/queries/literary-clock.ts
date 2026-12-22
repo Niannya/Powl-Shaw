@@ -10,6 +10,8 @@
  * A cold start, a missing corpus file or an empty visible corpus must never
  * fail the API: three built-in static quotes are returned instead.
  */
+import { cacheLife, cacheTag } from "next/cache";
+import { getDatabase } from "../db/index.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -460,6 +462,41 @@ function readExcludedWorkIds(value: string | null): Set<string> {
   }
 }
 
+export interface PublishedClockCatalog {
+  readonly publishedSlugs: readonly string[];
+  readonly excludedWorkIds: readonly string[];
+}
+
+async function publishedSlugs(client: LibsqlClient): Promise<Set<string>> {
+  const works = await client.execute("SELECT slug FROM works WHERE visibility = 'published'");
+  return new Set(works.rows.map((row) => readString(row, "slug")));
+}
+
+export async function getPublishedClockCatalog(): Promise<PublishedClockCatalog> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("works-index", "home", "site-copy");
+  const { client } = await getDatabase();
+  const [works, settings] = await Promise.all([
+    client.execute("SELECT slug FROM works WHERE visibility = 'published'"),
+    client.execute({
+      sql: "SELECT value_json FROM site_settings WHERE key = ? LIMIT 1",
+      args: [CLOCK_EXCLUDED_WORK_IDS_KEY],
+    }),
+  ]);
+  return {
+    publishedSlugs: works.rows.map((row) => readString(row, "slug")),
+    excludedWorkIds: [
+      ...readExcludedWorkIds(readNullableString(settings.rows[0] ?? {}, "value_json")),
+    ],
+  };
+}
+
+export async function getPublishedClockSlugs(): Promise<Set<string>> {
+  const catalog = await getPublishedClockCatalog();
+  return new Set(catalog.publishedSlugs);
+}
+
 /**
  * Loads the clock quotes for `hhmm` (or the current Shanghai time). Never throws:
  * DB corruption, a missing corpus and an empty visible corpus all end in the
@@ -468,15 +505,28 @@ function readExcludedWorkIds(value: string | null): Set<string> {
 export async function loadLiteraryClock(
   client: LibsqlClient | null,
   hhmm?: string | null,
+  cached?: Set<string> | PublishedClockCatalog,
 ): Promise<readonly LiteraryClockQuoteDto[]> {
   const requested =
     typeof hhmm === "string" && isValidClockValue(hhmm) ? hhmm : formatShanghaiClock(new Date());
   const minutes = parseClockMinutes(requested) ?? 0;
 
   let excluded = new Set<string>();
-  let visibleWorks = new Map<string, string>();
+  let visibleWorks = new Set<string>();
+  let hasCatalog = false;
 
-  if (client !== null) {
+  if (cached !== undefined) {
+    if (cached instanceof Set) {
+      visibleWorks = cached;
+      hasCatalog = true;
+    } else {
+      visibleWorks = new Set(cached.publishedSlugs);
+      excluded = new Set(cached.excludedWorkIds);
+      hasCatalog = true;
+    }
+  }
+
+  if (client !== null && (!hasCatalog || cached instanceof Set)) {
     try {
       const settings = await client.execute({
         sql: "SELECT value_json FROM site_settings WHERE key = ? LIMIT 1",
@@ -484,27 +534,22 @@ export async function loadLiteraryClock(
       });
       excluded = readExcludedWorkIds(readNullableString(settings.rows[0] ?? {}, "value_json"));
 
-      const works = await client.execute({
-        sql: "SELECT slug, title FROM works WHERE visibility = 'published'",
-        args: [],
-      });
-      visibleWorks = new Map(
-        works.rows.map((row) => [readString(row, "slug"), readString(row, "title")]),
-      );
+      if (!hasCatalog) {
+        visibleWorks = await publishedSlugs(client);
+        hasCatalog = true;
+      }
     } catch {
       // Cold start / broken DB: fall through to the corpus-only view.
     }
   }
 
   const corpus = readLiteraryClockCorpus();
-  const usable =
-    client === null
-      ? corpus
-      : corpus.filter((entry) => {
-          if (entry.workSlug === null) return false;
-          const publishedTitle = visibleWorks.get(entry.workSlug);
-          return publishedTitle !== undefined;
-        });
+  const usable = !hasCatalog
+    ? corpus
+    : corpus.filter((entry) => {
+        if (entry.workSlug === null) return false;
+        return visibleWorks.has(entry.workSlug);
+      });
   const filtered =
     excluded.size === 0
       ? usable

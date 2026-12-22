@@ -183,12 +183,9 @@ async function loadPublishedWorks(
 ): Promise<WorkRow[]> {
   const result = await client.execute({
     sql: `SELECT ${FEED_WORK_COLUMNS}
-            FROM works w
+            FROM works w INDEXED BY idx_works_recent_public
            WHERE w.visibility = 'published'
-           ORDER BY (w.initial_published_at IS NULL) ASC,
-                    w.initial_published_at DESC,
-                    w.created_at DESC,
-                    w.id ASC
+           ORDER BY w.initial_published_at DESC, w.created_at DESC, w.id ASC
            LIMIT ?`,
     args: [limit],
   });

@@ -81,7 +81,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
   const handleQueryChange = (nextVal: string) => {
     setQuery(nextVal);
     setActiveIndex(-1);
-    if (!nextVal.trim()) {
+    if (Array.from(nextVal.trim()).length < 2) {
       setResponse(null);
       setErrorText(null);
       setShowLoadingText(false);
@@ -92,7 +92,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
   useEffect(() => {
     if (!open) return;
     const trimmed = query.trim();
-    if (!trimmed) return;
+    if (Array.from(trimmed).length < 2) return;
 
     const controller = new AbortController();
     let loadingTimer: number | null = null;
@@ -108,6 +108,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           return;
         }
         const data = (await res.json()) as SearchResponseDto;
+        if (controller.signal.aborted) return;
         setResponse(data);
         setActiveIndex(data.totalCount > 0 ? 0 : -1);
       } catch (err) {
@@ -117,7 +118,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         if (loadingTimer !== null) window.clearTimeout(loadingTimer);
         setShowLoadingText(false);
       }
-    }, 180);
+    }, 380);
 
     return () => {
       window.clearTimeout(debounceTimer);
@@ -156,6 +157,9 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
     return list;
   }, [groupLabels, modalCopy.groupMyBubbles, response]);
 
+  const trimmedQuery = query.trim();
+  const searchHref = trimmedQuery ? `/search?q=${encodeURIComponent(trimmedQuery)}` : "/search";
+
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "ArrowDown") {
       if (flatEntries.length === 0) return;
@@ -182,7 +186,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         return;
       }
       onClose();
-      router.push(trimmed ? `/search?q=${encodeURIComponent(trimmed)}` : "/search");
+      router.push(searchHref);
       return;
     }
     if (event.key === "ArrowRight" || (event.key === " " && activeIndex >= 0)) {
@@ -206,13 +210,19 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
     { label: p3.modalQuickAbout, href: "/about" },
   ] as const;
 
-  const trimmedQuery = query.trim();
-
   return (
     <PaperDialog open={open} onClose={handleClose} title={modalCopy.dialogTitle}>
       <div className="flex flex-col gap-4">
         {/* Search Input + Platform Shortcut Badge */}
-        <div className="flex items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]">
+        <form
+          role="search"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onClose();
+            router.push(searchHref);
+          }}
+          className="flex items-center gap-2 border-b border-[var(--border-control)] focus-within:border-b-2 focus-within:border-[var(--ink-primary)]"
+        >
           <Icon name="search" size={16} className="text-[var(--ink-muted)]" />
           <input
             ref={inputRef}
@@ -230,7 +240,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
           >
             {shortcutLabel}
           </kbd>
-        </div>
+        </form>
 
         {/* Delayed pure-typography loading indicator (zero spinner) */}
         {showLoadingText ? (
@@ -388,10 +398,12 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
         {/* Footer: Keyboard Hint + Jump to Full `/search` */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-3">
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {modalCopy.keyboardHint}
+            {Array.from(trimmedQuery).length === 1
+              ? "按 Enter 立即搜索单字或符号"
+              : modalCopy.keyboardHint}
           </p>
           <Link
-            href={trimmedQuery ? `/search?q=${encodeURIComponent(trimmedQuery)}` : "/search"}
+            href={searchHref}
             onClick={onClose}
             className="font-[family-name:var(--font-body-serif)] text-[0.875rem] text-[var(--accent-vermilion-ink)] underline decoration-[var(--accent-vermilion-ink)] underline-offset-[0.22em]"
           >

@@ -15,7 +15,240 @@ const LEGACY_PENDING_QUEUE_KEY = "ps:reading:pending-progress";
 const SCOPED_QUEUE_PREFIX = "ps:reading:pending-progress:v2:";
 const SCOPED_RESUME_PREFIX = "ps:reading:resume:v1:";
 
+const TIME_PREFIX = "ps:reading:time:v1:";
+type Interval = { startEpochSec: number; endEpochSec: number };
+
+/** One writer per account and book. Persist short visits until a later flush. */
+export function startReadingTimeTracker(
+  scope: string,
+  book: string,
+  flush: (intervals: Interval[], exit: boolean) => void,
+) {
+  const key = TIME_PREFIX + scope + ":" + book;
+  const leaseKey = key + ":lease";
+  const owner =
+    crypto.randomUUID?.() ?? Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+  let intervals: Interval[] = [];
+  let through = 0;
+  let owned = false;
+  let release: (() => void) | undefined;
+  let requesting = false;
+  let useLocks = !!navigator.locks;
+  let paused = true;
+  let stopped = false;
+  let lastWall = Date.now();
+  let lastTick = performance.now();
+  let lastActivity = -Infinity;
+  let focused = document.hasFocus();
+
+  function restore() {
+    try {
+      const state = JSON.parse(window.localStorage.getItem(key) ?? "{}") as {
+        through?: number;
+        intervals?: Interval[];
+      };
+      through = Number.isSafeInteger(state.through) ? (state.through ?? 0) : 0;
+      intervals = Array.isArray(state.intervals)
+        ? state.intervals
+            .filter(
+              (i) =>
+                Number.isSafeInteger(i?.startEpochSec) &&
+                Number.isSafeInteger(i?.endEpochSec) &&
+                i.startEpochSec >= through &&
+                i.endEpochSec > i.startEpochSec &&
+                i.endEpochSec - i.startEpochSec <= 900,
+            )
+            .slice(0, 24)
+        : [];
+    } catch {
+      /* Storage can be disabled. */
+    }
+  }
+  function persist() {
+    try {
+      window.localStorage.setItem(key, JSON.stringify({ through, intervals, owner }));
+    } catch {
+      /* Keep the in-memory copy. */
+    }
+  }
+  function lease(now: number) {
+    try {
+      const value = JSON.parse(window.localStorage.getItem(leaseKey) ?? "null") as {
+        owner: string;
+        until: number;
+      } | null;
+      if (value && value.owner !== owner && value.until > now && value.until <= now + 32_000)
+        return false;
+      const next = JSON.stringify({ owner, until: now + 32_000 });
+      window.localStorage.setItem(leaseKey, next);
+      return window.localStorage.getItem(leaseKey) === next;
+    } catch {
+      return true;
+    }
+  }
+  function relinquish() {
+    if (!owned) return;
+    owned = false;
+    if (release) {
+      release();
+      release = undefined;
+    } else {
+      try {
+        if (JSON.parse(window.localStorage.getItem(leaseKey) ?? "null")?.owner === owner)
+          window.localStorage.removeItem(leaseKey);
+      } catch {
+        /* The lease expires independently. */
+      }
+    }
+  }
+  function resetTick() {
+    lastWall = Date.now();
+    lastTick = performance.now();
+  }
+  function acquire() {
+    if (owned || requesting || paused || (!focused && Date.now() - lastActivity >= 120_000)) return;
+    if (useLocks) {
+      requesting = true;
+      void navigator.locks
+        .request(key, { ifAvailable: true }, (lock) => {
+          requesting = false;
+          if (!lock || paused || stopped) return;
+          owned = true;
+          restore();
+          persist();
+          resetTick();
+          return new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        })
+        .catch(() => {
+          requesting = false;
+          useLocks = false;
+          acquire();
+        });
+    } else if (lease(Date.now())) {
+      owned = true;
+      restore();
+      persist();
+      resetTick();
+    }
+  }
+  function sample() {
+    if (!owned || paused) return;
+    const now = Date.now();
+    if (!useLocks && !lease(now)) {
+      owned = false;
+      intervals = [];
+      return;
+    }
+    const tick = performance.now();
+    const elapsed = tick - lastTick;
+    const wall = now - lastWall;
+    const end = focused ? now : Math.min(now, lastActivity + 120_000);
+    if (wall > 0 && wall <= 45_000 && elapsed > 0 && elapsed <= 45_000 && end > lastWall) {
+      const endEpochSec = Math.floor(end / 1000);
+      const prev = intervals.at(-1);
+      const startEpochSec = Math.max(
+        through,
+        prev?.endEpochSec ?? 0,
+        Math.floor(lastWall / 1000),
+        endEpochSec - Math.ceil(elapsed / 1000),
+      );
+      if (endEpochSec > startEpochSec) {
+        if (prev && startEpochSec === prev.endEpochSec) prev.endEpochSec = endEpochSec;
+        else intervals.push({ startEpochSec, endEpochSec });
+        persist();
+      }
+    }
+    lastWall = now;
+    lastTick = tick;
+  }
+  function seconds() {
+    return intervals.reduce((sum, i) => sum + i.endEpochSec - i.startEpochSec, 0);
+  }
+  function take(minimum = 0) {
+    sample();
+    if (!intervals.length || seconds() < minimum) return [];
+    // An idle reader may have yielded the lock. Only drain its residual if
+    // another tab has not taken responsibility for it in the meantime.
+    if (!owned) {
+      try {
+        if (JSON.parse(window.localStorage.getItem(key) ?? "null")?.owner !== owner) return [];
+      } catch {
+        return [];
+      }
+    }
+    const batch = intervals;
+    through = batch.at(-1)!.endEpochSec;
+    intervals = [];
+    persist();
+    return batch;
+  }
+  function tick() {
+    if (paused || document.visibilityState !== "visible") return;
+    sample();
+    focused = document.hasFocus();
+    if (owned && (seconds() >= 300 || intervals.length >= 24)) flush(take(), false);
+    if (!focused && Date.now() - lastActivity >= 120_000) relinquish();
+    else acquire();
+  }
+  function onFocus() {
+    sample();
+    focused = document.hasFocus();
+    acquire();
+  }
+  function activity() {
+    if (paused || document.visibilityState !== "visible") return;
+    if (!focused && Date.now() - lastActivity >= 120_000) sample();
+    lastActivity = Date.now();
+    if (!owned) acquire();
+  }
+  function pause() {
+    if (paused) return;
+    const batch = take(15);
+    paused = true;
+    relinquish();
+    flush(batch, true);
+  }
+  function visibility() {
+    if (document.visibilityState !== "visible") {
+      pause();
+      return;
+    }
+    if (!paused || stopped) return;
+    paused = false;
+    focused = document.hasFocus();
+    resetTick();
+    acquire();
+  }
+  const events = ["pointerdown", "touchstart", "scroll", "keydown"];
+  for (const event of events) window.addEventListener(event, activity, { passive: true });
+  window.addEventListener("focus", onFocus);
+  window.addEventListener("blur", onFocus);
+  document.addEventListener("visibilitychange", visibility);
+  window.addEventListener("pagehide", pause);
+  window.addEventListener("pageshow", visibility);
+  const timer = setInterval(tick, 15_000);
+  visibility();
+  return {
+    take,
+    stop() {
+      stopped = true;
+      pause();
+      clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, activity);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onFocus);
+      document.removeEventListener("visibilitychange", visibility);
+      window.removeEventListener("pagehide", pause);
+      window.removeEventListener("pageshow", visibility);
+    },
+  };
+}
+
 export interface ReadingProgressPayload {
+  readonly readingIntervals?: readonly Interval[] | undefined;
+  readonly timeOnly?: boolean;
   readonly bookSlug: string;
   readonly lastChapterIndex: number;
   readonly lastScrollParagraph: number;
@@ -214,12 +447,16 @@ export function clearPendingReadingProgress(explicitScope?: string | null): void
   try {
     if (explicitScope) {
       window.localStorage.removeItem(queueStorageKey(explicitScope));
-      return;
     }
     const keysToRemove: string[] = [];
     for (let i = 0; i < window.localStorage.length; i += 1) {
       const k = window.localStorage.key(i);
-      if (k && k.startsWith(SCOPED_QUEUE_PREFIX)) keysToRemove.push(k);
+      if (
+        k &&
+        ((!explicitScope && k.startsWith(SCOPED_QUEUE_PREFIX)) ||
+          k.startsWith(explicitScope ? TIME_PREFIX + explicitScope + ":" : TIME_PREFIX))
+      )
+        keysToRemove.push(k);
     }
     for (const k of keysToRemove) window.localStorage.removeItem(k);
     window.dispatchEvent(new Event(RESUME_CHANGED_EVENT));
@@ -228,10 +465,22 @@ export function clearPendingReadingProgress(explicitScope?: string | null): void
   }
 }
 
+function timeBatchKey(payload: ReadingProgressPayload) {
+  return payload.readingIntervals?.length
+    ? JSON.stringify([payload.bookSlug, payload.readingIntervals.at(-1)?.endEpochSec])
+    : payload.bookSlug;
+}
+
 export function enqueuePendingProgress(payload: ReadingProgressPayload): void {
   const scope = resolveQueueScope(payload.accountScope);
   if (!scope) return;
   const queue = readPendingQueue(scope);
+  // A newer position must not overwrite an older, uncredited time batch.
+  if (payload.readingIntervals?.length) {
+    queue[timeBatchKey(payload)] = { ...payload, accountScope: scope };
+    writePendingQueue(scope, queue);
+    return;
+  }
   const prev = queue[payload.bookSlug];
   const scopedPayload: ReadingProgressPayload = { ...payload, accountScope: scope };
   if (prev && payload.replaceCompleted !== true) {
@@ -253,8 +502,16 @@ export function enqueuePendingProgress(payload: ReadingProgressPayload): void {
   writePendingQueue(scope, queue);
 }
 
-function wirePayload(payload: ReadingProgressPayload): ReadingProgressPayload {
+function wirePayload(payload: ReadingProgressPayload) {
   const scope = resolveQueueScope(payload.accountScope);
+  if (payload.timeOnly) {
+    return {
+      bookSlug: payload.bookSlug,
+      accountScope: scope,
+      readingIntervals: payload.readingIntervals,
+      timeOnly: true,
+    };
+  }
   return scope ? { ...payload, accountScope: scope } : payload;
 }
 
@@ -267,6 +524,7 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
     readonly currentScrollParagraph?: number;
     readonly currentScrollRatio?: number;
     readonly lastReadAt?: string;
+    readonly readingSeconds?: number;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   };
@@ -279,6 +537,7 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
       headers: { "content-type": "application/json" },
       body: JSON.stringify(wirePayload(payload)),
       priority: "low",
+      keepalive: true,
     };
     const res = await fetch(url, progressInit);
     if (!res.ok) {
@@ -292,12 +551,14 @@ export async function postReadingProgress(payload: ReadingProgressPayload): Prom
       currentScrollParagraph?: number;
       currentScrollRatio?: number;
       lastReadAt?: string;
+      readingSeconds?: number;
       completedChapterIndices: number[];
       spoilerLockEnabled: boolean;
     };
     const queue = readPendingQueue(scope);
-    if (queue[payload.bookSlug]) {
-      delete queue[payload.bookSlug];
+    const key = timeBatchKey(payload);
+    if (queue[key]?.clientRecordedAt === payload.clientRecordedAt) {
+      delete queue[key];
       writePendingQueue(scope, queue);
     }
     return { ok: true, data };
@@ -315,10 +576,13 @@ export async function flushPendingReadingProgress(explicitScope?: string | null)
     return;
   }
   const queue = readPendingQueue(scope);
-  const entries = Object.values(queue);
+  const entries = Object.values(queue).sort((a, b) =>
+    a.clientRecordedAt.localeCompare(b.clientRecordedAt),
+  );
   for (const payload of entries) {
     if (payload.accountScope && payload.accountScope !== scope) continue;
-    await postReadingProgress({ ...payload, accountScope: scope });
+    const result = await postReadingProgress({ ...payload, accountScope: scope });
+    if (!result.ok && payload.readingIntervals?.length) break;
   }
 }
 
@@ -354,7 +618,11 @@ export function sendReadingProgressBeacon(payload: ReadingProgressPayload): bool
       headers: { "content-type": "application/json" },
       body: serialized,
       keepalive: true,
-    });
+    })
+      .then((res) => {
+        if (res.status >= 500) enqueuePendingProgress(payload);
+      })
+      .catch(() => enqueuePendingProgress(payload));
     return true;
   } catch {
     // Fall through to fetchLater / offline queue

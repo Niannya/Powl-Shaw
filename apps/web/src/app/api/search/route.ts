@@ -22,9 +22,12 @@ export async function GET(request: Request): Promise<Response> {
   const filter = parseSearchFilter(url.searchParams);
   const actor = await resolveActor(handle.client, request);
 
-  const groups = await searchPublicGroups(handle.client, actor, filter.query);
+  const scope = url.searchParams.get("scope") === "works" ? "works" : "all";
+  const groups = await searchPublicGroups(handle.client, actor, filter.query, undefined, scope);
   const myBubbles =
-    actor === null ? null : await searchMyBubbles(handle.client, actor, filter.query);
+    actor === null || scope === "works"
+      ? null
+      : await searchMyBubbles(handle.client, actor, filter.query);
   const totalCount =
     SEARCH_PUBLIC_GROUPS.reduce((sum, key) => sum + groups[key].length, 0) +
     (myBubbles?.length ?? 0);

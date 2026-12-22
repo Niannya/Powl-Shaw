@@ -27,7 +27,11 @@ import {
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { escapeLikePattern } from "../../lib/server/search-literal.ts";
 import { getDatabase } from "../db/index.ts";
-import { buildSearchMatchExpression, selectSearchMatchStrategy } from "./search.ts";
+import {
+  literalCandidateIds,
+  buildSearchMatchExpression,
+  selectSearchMatchStrategy,
+} from "./search.ts";
 import {
   isoDay,
   readNullableNumber,
@@ -176,7 +180,7 @@ interface DirectoryAudience {
 function buildQueryClause(
   rawQuery: string,
   memberView: boolean,
-  useFts: boolean,
+  candidates: string | null,
 ): { readonly sql: string; readonly args: readonly SqlArg[] } | null {
   const rawTrimmed = rawQuery.replace(/\s+/gu, " ").trim();
   const normalized = rawTrimmed.normalize("NFKC");
@@ -193,7 +197,8 @@ function buildQueryClause(
   let ftsOrBodySql: string;
   let ftsOrBodyArgs: SqlArg[];
   const strategy = selectSearchMatchStrategy(normalized);
-  const ftsExpr = useFts && strategy === "fts" ? buildSearchMatchExpression(normalized) : null;
+  const ftsExpr =
+    candidates === null && strategy === "fts" ? buildSearchMatchExpression(normalized) : null;
   const ftsDocTargetSql = `CASE WHEN sd.doc_type = 'work' THEN sd.entity_id ELSE sd.related_work_id END`;
   const ftsJoinSql = `LEFT JOIN works sw ON sd.doc_type = 'work_chapter' AND sw.id = sd.related_work_id`;
   const ftsScopeSql = `${docScopes}
@@ -211,44 +216,16 @@ function buildQueryClause(
     )`;
     ftsOrBodyArgs = [ftsExpr];
   } else {
-    const compact = `%${escapeLikePattern(normalized.replace(/\s+/gu, ""))}%`;
-    const isMultiChar = Array.from(normalized).length >= 2;
-    ftsOrBodySql = isMultiChar
-      ? `w.id IN (
+    ftsOrBodySql = `w.id IN (
       SELECT ${ftsDocTargetSql}
         FROM search_documents sd
         ${ftsJoinSql}
        WHERE ${ftsScopeSql}
-         AND (
-           sd.plain_excerpt_text LIKE ? ESCAPE '\\'
+         AND (sd.plain_excerpt_text LIKE ? ESCAPE '\\'
            OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
-           OR sd.rowid IN (
-             SELECT rowid FROM search_documents_fts
-              WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
-                 OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
-                 OR replace(search_documents_fts.title_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
-                 OR replace(search_documents_fts.body_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
-           )
-         )
-    )`
-      : `w.id IN (
-      SELECT ${ftsDocTargetSql}
-        FROM search_documents sd
-        ${ftsJoinSql}
-       WHERE ${ftsScopeSql}
-         AND (
-           sd.plain_excerpt_text LIKE ? ESCAPE '\\'
-           OR sd.plain_excerpt_text LIKE ? ESCAPE '\\'
-           OR sd.rowid IN (
-             SELECT rowid FROM search_documents_fts
-              WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
-                 OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
-           )
-         )
+           OR sd.rowid IN (SELECT value FROM json_each(?)))
     )`;
-    ftsOrBodyArgs = isMultiChar
-      ? [rawPattern, nfkcPattern, nfkcPattern, nfkcPattern, compact, compact]
-      : [rawPattern, nfkcPattern, nfkcPattern, nfkcPattern];
+    ftsOrBodyArgs = [rawPattern, nfkcPattern, candidates ?? "[]"];
   }
 
   return {
@@ -287,7 +264,7 @@ function buildQueryClause(
 function buildWhere(
   filter: SearchFilterQueryDto,
   audience: DirectoryAudience = {},
-  useFts = true,
+  candidates: string | null = null,
 ): WhereParts {
   const clauses: string[] = [
     audience.memberView === true
@@ -395,7 +372,7 @@ function buildWhere(
     clauses.push("w.word_count <= ?");
     args.push(filter.maxWords);
   }
-  const queryClause = buildQueryClause(filter.query, audience.memberView === true, useFts);
+  const queryClause = buildQueryClause(filter.query, audience.memberView === true, candidates);
   if (queryClause !== null) {
     clauses.push(queryClause.sql);
     args.push(...queryClause.args);
@@ -652,13 +629,17 @@ export async function searchDirectoryWorks(
   client: LibsqlClient,
   filter: SearchFilterQueryDto,
   audience: DirectoryAudience = {},
+  publicFacets?: Promise<SearchPageViewDto["facets"]>,
 ): Promise<SearchPageViewDto> {
   const page = Math.max(1, filter.page);
   const offset = (page - 1) * SEARCH_DIRECTORY_PAGE_SIZE;
   const order = orderByFor(filter.sort, filter.query);
 
+  const query = filter.query.replace(/\s+/gu, " ").trim();
+  const useMatch = !!buildSearchMatchExpression(query);
   const runPaged = async (useFts: boolean) => {
-    const where = buildWhere(filter, audience, useFts);
+    const candidates = query && !useFts ? await literalCandidateIds(client, query) : null;
+    const where = buildWhere(filter, audience, candidates);
     const whereSql = where.clauses.join("\n   AND ");
     const [countResult, pageResult] = await Promise.all([
       client.execute({
@@ -677,13 +658,14 @@ export async function searchDirectoryWorks(
     return { countResult, pageResult };
   };
 
-  const facetsPromise = loadFacets(client, audience);
+  const facetsPromise =
+    !audience.memberView && publicFacets ? publicFacets : loadFacets(client, audience);
   let countResult;
   let pageResult;
   try {
-    ({ countResult, pageResult } = await runPaged(true));
+    ({ countResult, pageResult } = await runPaged(useMatch));
   } catch (error) {
-    if (filter.query.trim().length === 0) throw error;
+    if (!useMatch) throw error;
     console.warn("[search-directory] FTS MATCH failed; falling back to LIKE", {
       error: error instanceof Error ? error.message : String(error),
     });
@@ -725,7 +707,25 @@ export async function searchDirectoryWorks(
   };
 }
 
+async function getPublicFacets() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("works-index", "events-index", "home", "search-facets", "public-profiles");
+  return loadFacets((await getDatabase()).client, {});
+}
+
 /** Public filter → public DTO, so `'use cache'` is safe (`'search-facets'`). */
+export async function getPublicSearchDirectory(
+  filter: SearchFilterQueryDto,
+): Promise<SearchPageViewDto> {
+  // Render literal directories in the same request scope as the grouped
+  // search so React.cache can reuse its rowids. Only public facets persist.
+  if (filter.query && !buildSearchMatchExpression(filter.query)) {
+    return searchDirectoryWorks((await getDatabase()).client, filter, {}, getPublicFacets());
+  }
+  return getSearchDirectoryWorks(filter);
+}
+
 export async function getSearchDirectoryWorks(
   filter: SearchFilterQueryDto,
 ): Promise<SearchPageViewDto> {
@@ -734,7 +734,7 @@ export async function getSearchDirectoryWorks(
   cacheTag("search-facets");
   cacheTag("events-index", "public-profiles");
   const handle = await getDatabase();
-  return searchDirectoryWorks(handle.client, filter);
+  return searchDirectoryWorks(handle.client, filter, {}, getPublicFacets());
 }
 
 /**

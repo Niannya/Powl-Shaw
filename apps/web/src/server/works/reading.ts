@@ -32,6 +32,8 @@ import {
   type WorkTypographyConfigDto,
 } from "@powlshaw/contracts";
 
+import { cacheTag, cacheLife } from "next/cache";
+import { getDatabase } from "../db/index.ts";
 import { sanitizeCompiledCss } from "../../lib/server/workskin-sandbox.ts";
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts";
@@ -43,6 +45,7 @@ import {
   asPublished,
   audienceCanSee,
   bylineLabel,
+  loadPublishedCatalogue,
   computeAdjacentNavigation,
   isActiveViewer,
   isoDay,
@@ -83,7 +86,15 @@ const MIME_BY_EXTENSION: Readonly<Record<string, string>> = {
   zip: "application/zip",
 };
 
+async function cachedPublishedCatalogue() {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("works-index", "home");
+  return loadPublishedCatalogue((await getDatabase()).client);
+}
+
 export interface LoadWorkReadingViewOptions {
+  readonly useSharedCatalogue?: boolean;
   readonly slug: string;
   readonly viewer: WorksViewer | null;
   /** Requested chapter slug; unknown/hidden chapters fall back to the first visible one. */
@@ -497,7 +508,11 @@ export async function loadWorkReadingView(
   const chapter = await loadToc(client, work, options.chapterSlug, viewer);
   const [backlinks, adjacentNavigation, markSummary, comments] = await Promise.all([
     computeBacklinks(client, { work, viewerMember: viewer }),
-    computeAdjacentNavigation(client, { work, viewerMember: viewer }),
+    computeAdjacentNavigation(client, {
+      work,
+      viewerMember: viewer,
+      catalogue: options.useSharedCatalogue ? cachedPublishedCatalogue : loadPublishedCatalogue,
+    }),
     loadMarkSummary(client, work, publicWork, credits),
     loadCommentThreads(client, work, publicWork, credits),
   ]);

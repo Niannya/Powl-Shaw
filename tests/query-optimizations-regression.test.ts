@@ -149,9 +149,12 @@ describe("query optimizations", () => {
     const res = await searchDirectoryWorks(recordingClient(sqls), parseSearchFilter({ q: "雾" }));
     expect(res.totalCount).toBe(1);
     expect(res.groups[0]?.items[0]).toMatchObject({ slug: "sd-pub" });
-    const ftsQueries = sqls.filter((s) => s.includes("search_documents_fts"));
-    expect(ftsQueries.length).toBeGreaterThan(0);
-    for (const sql of ftsQueries) {
+    // The token scan is shared. Both count and page still use uncorrelated work IDs.
+    expect(sqls.filter((s) => s.includes("search_documents_fts"))).toHaveLength(1);
+    const documentQueries = sqls.filter((s) => s.includes("FROM search_documents sd"));
+    expect(documentQueries).toHaveLength(2);
+    for (const sql of documentQueries) {
+      expect(sql).toContain("sd.rowid IN (SELECT value FROM json_each(?))");
       expect(sql).toContain("w.id IN (");
       expect(sql).not.toContain("sd.entity_id = w.id");
     }

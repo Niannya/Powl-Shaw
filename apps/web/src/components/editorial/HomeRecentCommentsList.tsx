@@ -5,7 +5,7 @@ import Link from "next/link";
 import type { HomeRecentCommentDto } from "@powlshaw/contracts";
 import { formatSiteCopy } from "@/config/site-copy";
 
-const MOBILE_INITIAL_LIMIT = 4;
+const MOBILE_INITIAL_LIMIT = 3;
 
 const SHANGHAI_MONTH_DAY = new Intl.DateTimeFormat("zh-CN", {
   timeZone: "Asia/Shanghai",
@@ -33,8 +33,8 @@ export interface HomeRecentCommentsListProps {
 }
 
 /**
- * Single DOM list for both desktop sticky rail (all 8 items visible at `>= 1024px`)
- * and compact mobile flow (first 4 items visible + expandable toggle at `< 1024px`).
+ * Refined C1 unified-paper list for both desktop sticky rail (all 8 items visible at `>= 1024px`)
+ * and mobile flush stack (first 3 items visible + 44px expandable bar at `< 1024px`).
  */
 export function HomeRecentCommentsList({
   items,
@@ -46,8 +46,8 @@ export function HomeRecentCommentsList({
   const hiddenCount = Math.max(0, items.length - MOBILE_INITIAL_LIMIT);
 
   return (
-    <div className="mt-4">
-      <ul className="ps-home-comments-panel m-0 list-none p-0">
+    <div className="ps-home-comments-panel mt-4">
+      <ul className="m-0 list-none p-0">
         {items.map((item, idx) => {
           const dateLabel = formatShanghaiMonthDay(item.createdAt);
           const collapseOnMobile = !expanded && idx >= MOBILE_INITIAL_LIMIT;
@@ -57,13 +57,13 @@ export function HomeRecentCommentsList({
               className={`border-b border-[var(--row-rule-l3)] last:border-b-0 ${collapseOnMobile ? "hidden lg:block" : ""}`}
             >
               <Link href={item.href} className="ps-home-comment-link">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="flex min-w-0 items-baseline gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex min-w-0 items-center gap-1.5">
                     <span className="truncate font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
                       {item.authorName}
                     </span>
-                    <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-indigo-ink)]">
-                      · {sourceLabels[item.source]}
+                    <span className="shrink-0 bg-[var(--bg-whisper)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--ink-muted)]">
+                      {sourceLabels[item.source]}
                     </span>
                   </div>
                   {dateLabel ? (
@@ -73,7 +73,15 @@ export function HomeRecentCommentsList({
                   ) : null}
                 </div>
                 <p className="ps-home-comment-excerpt">{item.excerpt}</p>
-                <p className="ps-home-comment-target">《{item.targetTitle}》</p>
+                <div className="mt-1 flex items-center justify-between gap-2">
+                  <p className="ps-home-comment-target m-0 min-w-0">《{item.targetTitle}》</p>
+                  <span
+                    aria-hidden="true"
+                    className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] lg:hidden"
+                  >
+                    ›
+                  </span>
+                </div>
               </Link>
             </li>
           );

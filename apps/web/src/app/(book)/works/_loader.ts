@@ -24,6 +24,7 @@ async function loadCachedPublicWorkView(
   }
   const handle = await getDatabase();
   return loadWorkReadingView(handle.client, {
+    useSharedCatalogue: true,
     slug,
     viewer: null,
     ...(chapterSlug ? { chapterSlug } : {}),
@@ -134,6 +135,7 @@ export async function resolveWorkReadingPageBundle(
     };
   }
   const view = await loadWorkReadingView(handle.client, {
+    useSharedCatalogue: true,
     slug,
     viewer: { id: actor.id, status: actor.status },
     ...(chapterSlug ? { chapterSlug } : {}),

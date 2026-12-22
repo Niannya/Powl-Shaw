@@ -6,6 +6,8 @@ import { ArictiaButton } from "@/components/primitives/ArictiaButton";
 import { EmptyState } from "@/components/primitives/EmptyState";
 import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { Stamp } from "@/components/primitives/Stamp";
+import { BulletinDetailRenderer } from "@/components/editorial/BulletinDetailRenderer";
+import { extractBulletinHeaderMeta, formatShanghaiDate } from "@/lib/ui/bulletin-changelog";
 import { PRIMARY_TOWER_PLATE } from "@/components/editorial/HomeVisualCatalog";
 import { HomeEditionNumeral } from "@/components/editorial/HomeEditionNumeral";
 import { HomeRecentCommentsList } from "@/components/editorial/HomeRecentCommentsList";
@@ -270,7 +272,7 @@ export function HomeEditorialExperience({
                 <EmptyState message={emptyCopy.homeRecentWorks} />
               </div>
             ) : (
-              <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
+              <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]">
                 {recentWorks.map((work, idx) => {
                   const bylineText = formatBylineText(work);
                   return (
@@ -351,7 +353,7 @@ export function HomeEditorialExperience({
                 </Link>
               </div>
 
-              <ul className="m-0 mt-4 list-none border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-0">
+              <ul className="m-0 mt-4 list-none border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-0 shadow-[var(--shadow-sheet-subtle)]">
                 {mainChronicleRows.map((row) => (
                   <ChronicleRow key={row.year} year={row.year} entries={row.editions} />
                 ))}
@@ -376,7 +378,7 @@ export function HomeEditorialExperience({
                 </Link>
               </div>
 
-              <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
+              <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]">
                 <ul className="m-0 list-none p-0">
                   {specialActivityRows.map((row) => (
                     <ChronicleRow key={row.year} year={row.year} entries={row.activities} />
@@ -386,71 +388,181 @@ export function HomeEditorialExperience({
             </div>
           </section>
 
-          {/* 5. BULLETINS · 公告（手风琴展开） */}
+          {/* 5. BULLETINS · 公告（B2 + B2-H2 置顶独立首卡 + 其余简行 + 版本时间轴差分） */}
           <section aria-labelledby="home-bulletins-heading">
             <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-              <h2
-                id="home-bulletins-heading"
-                className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
-              >
-                {homeCopy.bulletinsEyebrow}
-              </h2>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+                <h2
+                  id="home-bulletins-heading"
+                  className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+                >
+                  {homeCopy.bulletinsEyebrow}
+                </h2>
+                <Link href="/bulletins" className="ps-spine-action ps-tap-44">
+                  <span>{p3.bulletinsViewAllLink}</span>
+                  <span aria-hidden="true" className="ps-spine-action__arrow">
+                    →
+                  </span>
+                </Link>
+              </div>
 
               {bulletins.length === 0 ? (
                 <div className="mt-4">
                   <EmptyState message={emptyCopy.homeBulletins} />
                 </div>
               ) : (
-                <div className="mt-4 border-y border-[var(--border-panel)] bg-[var(--bg-panel)] px-4 py-1">
-                  {bulletins.map((item, bIdx) => {
-                    const dateLabel = item.publishedAt.slice(0, 10);
-                    const itemKey = `${item.publishedAt}-${bIdx}`;
-                    if (!item.detailHtml) {
-                      return (
-                        <div
-                          key={itemKey}
-                          className="flex items-baseline gap-3 border-b border-[var(--row-rule-l3)] py-3 last:border-b-0"
-                        >
-                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                            {dateLabel}
-                          </span>
-                          {item.isPinned ? (
-                            <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
-                              {homeCopy.bulletinPinnedBadge}
-                            </span>
-                          ) : null}
-                          <div
-                            className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0"
-                            dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
-                          />
-                        </div>
-                      );
-                    }
+                (() => {
+                  const pinnedBulletins = bulletins.filter((item) => item.isPinned);
+                  const regularBulletins = bulletins.filter((item) => !item.isPinned);
 
-                    return (
-                      <details key={itemKey} className="ps-bulletin-item">
-                        <summary className="ps-bulletin-summary">
-                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                            {dateLabel}
-                          </span>
-                          {item.isPinned ? (
-                            <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
-                              {homeCopy.bulletinPinnedBadge}
-                            </span>
-                          ) : null}
-                          <span
-                            className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
-                            dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
-                          />
-                        </summary>
-                        <div
-                          className="pr-4 pb-3.5 pl-6 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.82] text-[var(--ink-secondary)] [&_p]:my-2"
-                          dangerouslySetInnerHTML={{ __html: item.detailHtml }}
-                        />
-                      </details>
-                    );
-                  })}
-                </div>
+                  return (
+                    <div className="mt-4 space-y-3">
+                      {pinnedBulletins.map((item, pIdx) => {
+                        const dateLabel = formatShanghaiDate(item.publishedAt);
+                        const itemKey = `pinned-${item.publishedAt}-${pIdx}`;
+                        const { latestVersion, cleanSummaryHtml } = extractBulletinHeaderMeta(
+                          item.bodyHtml,
+                          item.detailHtml,
+                        );
+
+                        if (!item.detailHtml) {
+                          return (
+                            <div
+                              key={itemKey}
+                              className="ps-bulletin-card ps-bulletin-card--pinned flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 px-4 py-3"
+                            >
+                              <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                                <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
+                                  {homeCopy.bulletinPinnedBadge}
+                                </span>
+                                <div
+                                  className="font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
+                                  dangerouslySetInnerHTML={{ __html: cleanSummaryHtml }}
+                                />
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2 font-[family-name:var(--font-mono)] text-[12px] tabular-nums">
+                                {latestVersion ? (
+                                  <span className="font-semibold text-[var(--accent-vermilion-ink)]">
+                                    {latestVersion}
+                                  </span>
+                                ) : null}
+                                <span className="text-[var(--ink-muted)]">{dateLabel}</span>
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={itemKey} className="ps-bulletin-card ps-bulletin-card--pinned">
+                            <details className="ps-bulletin-item">
+                              <summary className="ps-bulletin-summary">
+                                <div className="flex min-w-0 flex-wrap items-baseline gap-2">
+                                  <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
+                                    {homeCopy.bulletinPinnedBadge}
+                                  </span>
+                                  <span
+                                    className="font-[family-name:var(--font-display-serif)] text-[0.96rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
+                                    dangerouslySetInnerHTML={{ __html: cleanSummaryHtml }}
+                                  />
+                                </div>
+                                <div className="flex shrink-0 items-center gap-2.5">
+                                  {latestVersion ? (
+                                    <span className="font-[family-name:var(--font-mono)] text-[12px] font-semibold text-[var(--accent-vermilion-ink)] tabular-nums">
+                                      {latestVersion}
+                                    </span>
+                                  ) : null}
+                                  <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                                    {dateLabel}
+                                  </span>
+                                  <span className="ps-bulletin-chevron" aria-hidden="true" />
+                                </div>
+                              </summary>
+                              <div className="border-t border-[var(--row-rule-l3)]">
+                                <BulletinDetailRenderer
+                                  detailHtml={item.detailHtml}
+                                  latestBadge={p3.bulletinLatestBadge}
+                                  maxInitialVersions={2}
+                                  moreVersionsHref="/bulletins#site-changelog"
+                                  moreVersionsLabel={p3.bulletinMoreVersionsLink}
+                                />
+                              </div>
+                            </details>
+                          </div>
+                        );
+                      })}
+
+                      {regularBulletins.length > 0 ? (
+                        <div className="ps-bulletin-card">
+                          {regularBulletins.map((item, bIdx) => {
+                            const dateLabel = formatShanghaiDate(item.publishedAt);
+                            const itemKey = `regular-${item.publishedAt}-${bIdx}`;
+                            const { latestVersion, cleanSummaryHtml } = extractBulletinHeaderMeta(
+                              item.bodyHtml,
+                              item.detailHtml,
+                            );
+
+                            if (!item.detailHtml) {
+                              return (
+                                <div
+                                  key={itemKey}
+                                  className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-[var(--row-rule-l3)] px-4 py-3 last:border-b-0"
+                                >
+                                  <div className="flex min-w-0 items-baseline gap-3">
+                                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                                      {dateLabel}
+                                    </span>
+                                    <div
+                                      className="font-[family-name:var(--font-body-serif)] text-[0.94rem] text-[var(--ink-primary)] [&_p]:m-0"
+                                      dangerouslySetInnerHTML={{ __html: cleanSummaryHtml }}
+                                    />
+                                  </div>
+                                  {latestVersion ? (
+                                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-secondary)] tabular-nums">
+                                      {latestVersion}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              );
+                            }
+
+                            return (
+                              <details key={itemKey} className="ps-bulletin-item">
+                                <summary className="ps-bulletin-summary">
+                                  <div className="flex min-w-0 items-baseline gap-3">
+                                    <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                                      {dateLabel}
+                                    </span>
+                                    <span
+                                      className="font-[family-name:var(--font-body-serif)] text-[0.94rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
+                                      dangerouslySetInnerHTML={{ __html: cleanSummaryHtml }}
+                                    />
+                                  </div>
+                                  <div className="flex shrink-0 items-center gap-2.5">
+                                    {latestVersion ? (
+                                      <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-secondary)] tabular-nums">
+                                        {latestVersion}
+                                      </span>
+                                    ) : null}
+                                    <span className="ps-bulletin-chevron" aria-hidden="true" />
+                                  </div>
+                                </summary>
+                                <div className="border-t border-[var(--row-rule-l3)]">
+                                  <BulletinDetailRenderer
+                                    detailHtml={item.detailHtml}
+                                    latestBadge={p3.bulletinLatestBadge}
+                                    maxInitialVersions={2}
+                                    moreVersionsHref="/bulletins"
+                                    moreVersionsLabel={p3.bulletinMoreVersionsLink}
+                                  />
+                                </div>
+                              </details>
+                            );
+                          })}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })()
               )}
             </div>
           </section>
@@ -460,10 +572,10 @@ export function HomeEditorialExperience({
           aria-labelledby="home-recent-comments-heading"
           className="min-w-0 lg:sticky lg:top-[calc(var(--shell-visible-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--shell-visible-h)-2.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]"
         >
-          <div className="border-t border-[var(--border-home-comments-spine)] pt-[var(--spacing-h)]">
+          <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
             <h2
               id="home-recent-comments-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--accent-indigo-ink)]"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
             >
               {p3.recentCommentsEyebrow}
             </h2>

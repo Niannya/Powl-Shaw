@@ -87,18 +87,18 @@
 
 :root,
 :root[data-paper="washi"] {
-  /* 5. Day · Paper 1 Default: Washi 宣白月晕 (`02 §3.1`) */
+  /* 5. Day · Paper 1 Default: Washi 宣白月晕 (`02 §3.1`, S3-A airy soft paper white) */
   --bg-page: #f9f8f5;
-  --bg-sheet: #ffffff;
-  --bg-whisper: #f4f2ec;
+  --bg-sheet: #fdfcfa;
+  --bg-whisper: #f2efe8;
   --bg-editorial: var(--bg-page);
   --bg-book-page: var(--bg-sheet);
   --bg-subtle: var(--bg-whisper);
   --ink-primary: #1b1a18;
-  --ink-secondary: #53504a;
-  --ink-muted: #716d65;
-  --border-hair: rgba(27, 26, 24, 0.13);
-  --border-control: #807b73;
+  --ink-secondary: #504d47;
+  --ink-muted: #6a665e;
+  --border-hair: rgba(27, 26, 24, 0.12);
+  --border-control: #7d7870;
 
   /* Core 4% Vermilion Accent (`02 §3.2`) — unified hue family across brand mark & core controls */
   --accent-vermilion: #b2342c;
@@ -182,9 +182,12 @@
   --ws-accent: var(--accent-vermilion-ink);
   --ws-accent-alt: var(--accent-indigo-ink);
 
-  /* 10. Restrained Structure & Subtle Cross-Section Differentiation (`Wave 1-B`) */
+  /* 10. Restrained Structure & Subtle Cross-Section Differentiation (`Wave 1-B`, S3-A Paper Elevation) */
   --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --shadow-sheet-subtle: 0 1px 3px color-mix(in oklab, var(--ink-primary) 5%, transparent);
+  --shadow-sheet-subtle:
+    inset 0 1px 0 color-mix(in oklab, #ffffff 88%, transparent),
+    0 1px 1px color-mix(in oklab, var(--ink-primary) 3.2%, transparent),
+    0 5px 14px -6px color-mix(in oklab, var(--ink-primary) 5.5%, transparent);
 
   --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 3%, var(--bg-page));
   --surface-salon-msg: var(--bg-sheet);
@@ -221,10 +224,12 @@
   --surface-admin-sidebar: color-mix(in oklab, var(--ink-primary) 3%, var(--bg-page));
   --surface-admin-sticky: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
 
-  /* Home Right-Rail Recent Comments Marginalia (`v0.2.10` indigo cool-warm paper tier) */
-  --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 3.2%, var(--bg-sheet));
-  --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
-  --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 46%, var(--border-hair));
+  /* Home Right-Rail Recent Comments & Bulletin Changelog Tokens (`v0.2.11`, S3-A / N1 unified paper) */
+  --surface-home-comments: var(--bg-sheet);
+  --surface-home-comments-hover: var(--bg-whisper);
+  --border-home-comments-spine: var(--accent-vermilion);
+  --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 5%, var(--bg-sheet));
+  --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 34%, var(--border-hair));
 }
 
 /* Reflect `<meta name="color-scheme">` override per `modern-web-guidance` `dark-mode-toggle` */
@@ -235,48 +240,48 @@
   color-scheme: light;
 }
 
-/* Day · Paper 2: Porcelain 冷素瓷白 (`02 §3.1`) */
+/* Day · Paper 2: Porcelain 冷素瓷白 (`02 §3.1`, S3-A) */
 :root[data-paper="porcelain"] {
   --bg-page: #f6f6f4;
-  --bg-sheet: #ffffff;
-  --bg-whisper: #f1f1ee;
+  --bg-sheet: #fcfcfa;
+  --bg-whisper: #f0f0ed;
   --ink-primary: #1b1b19;
-  --ink-secondary: #52514d;
-  --ink-muted: #6e6c66;
+  --ink-secondary: #4f4e4a;
+  --ink-muted: #686660;
 }
 
-/* Day · Paper 3: Dawn 破晓玉白 (`02 §3.1`) */
+/* Day · Paper 3: Dawn 破晓玉白 (`02 §3.1`, S3-A) */
 :root[data-paper="dawn"] {
   --bg-page: #f4f6f6;
-  --bg-sheet: #ffffff;
+  --bg-sheet: #fafcfc;
   --bg-whisper: #edf1f1;
   --ink-primary: #191c1d;
-  --ink-secondary: #4d5456;
-  --ink-muted: #656d70;
+  --ink-secondary: #4b5255;
+  --ink-muted: #61696c;
 }
 
-/* Day · Paper 4: Gallery 极白画廊 (`02 §3.1`) */
+/* Day · Paper 4: Gallery 极白画廊 (`02 §3.1`, S3-A) */
 :root[data-paper="gallery"] {
-  --bg-page: #fafafa;
+  --bg-page: #f8f8f7;
   --bg-sheet: #ffffff;
-  --bg-whisper: #f4f4f3;
+  --bg-whisper: #f0f0ee;
   --ink-primary: #1a1a1a;
-  --ink-secondary: #525252;
-  --ink-muted: #6e6e6e;
+  --ink-secondary: #505050;
+  --ink-muted: #686868;
 }
 
-/* Native no-JS OS dark fallback when `data-theme="light"` is not pinned */
+/* Native no-JS OS dark fallback when `data-theme="light"` is not pinned (N1 Velvet Inkstone) */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]),
   :root:not([data-theme="light"])[data-paper="washi"] {
-    --bg-page: #181511;
-    --bg-sheet: #201d18;
-    --bg-whisper: #26221d;
-    --ink-primary: #ebe6dd;
-    --ink-secondary: #c0b9ad;
-    --ink-muted: #9d9589;
-    --border-hair: rgba(235, 230, 221, 0.14);
-    --border-control: #7e786e;
+    --bg-page: #161412;
+    --bg-sheet: #1e1b18;
+    --bg-whisper: #26221e;
+    --ink-primary: #ebe6de;
+    --ink-secondary: #c2bbb0;
+    --ink-muted: #9e968a;
+    --border-hair: rgba(235, 228, 216, 0.13);
+    --border-control: #847d72;
 
     /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
     --accent-vermilion: #cc6258;
@@ -344,43 +349,43 @@
     --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
   }
   :root:not([data-theme="light"])[data-paper="porcelain"] {
-    --bg-page: #161718;
-    --bg-sheet: #1d1e20;
-    --bg-whisper: #232527;
-    --ink-primary: #e8e6e2;
-    --ink-secondary: #bcb8b2;
-    --ink-muted: #999691;
+    --bg-page: #141517;
+    --bg-sheet: #1c1d20;
+    --bg-whisper: #24262a;
+    --ink-primary: #e9e8e4;
+    --ink-secondary: #bfbdb8;
+    --ink-muted: #9c9a95;
   }
   :root:not([data-theme="light"])[data-paper="dawn"] {
-    --bg-page: #11171b;
-    --bg-sheet: #171f24;
-    --bg-whisper: #1d262c;
-    --ink-primary: #e4e8ea;
-    --ink-secondary: #b6bfc4;
-    --ink-muted: #939da3;
+    --bg-page: #10151a;
+    --bg-sheet: #171e25;
+    --bg-whisper: #1f2831;
+    --ink-primary: #e6ebef;
+    --ink-secondary: #bcc6cd;
+    --ink-muted: #98a4ad;
   }
   :root:not([data-theme="light"])[data-paper="gallery"] {
-    --bg-page: #0e0e0e;
-    --bg-sheet: #161616;
-    --bg-whisper: #1c1c1c;
-    --ink-primary: #e6e6e6;
-    --ink-secondary: #b4b4b4;
-    --ink-muted: #919191;
+    --bg-page: #0b0b0c;
+    --bg-sheet: #141416;
+    --bg-whisper: #1d1d20;
+    --ink-primary: #e7e7e8;
+    --ink-secondary: #bdbdc0;
+    --ink-muted: #99999d;
   }
 }
 
-/* Explicit dark theme override (`<html data-theme="dark">`) */
+/* Explicit dark theme override (`<html data-theme="dark">`, N1 Velvet Inkstone) */
 :root[data-theme="dark"],
 :root[data-theme="dark"][data-paper="washi"] {
   color-scheme: dark;
-  --bg-page: #181511;
-  --bg-sheet: #201d18;
-  --bg-whisper: #26221d;
-  --ink-primary: #ebe6dd;
-  --ink-secondary: #c0b9ad;
-  --ink-muted: #9d9589;
-  --border-hair: rgba(235, 230, 221, 0.14);
-  --border-control: #7e786e;
+  --bg-page: #161412;
+  --bg-sheet: #1e1b18;
+  --bg-whisper: #26221e;
+  --ink-primary: #ebe6de;
+  --ink-secondary: #c2bbb0;
+  --ink-muted: #9e968a;
+  --border-hair: rgba(235, 228, 216, 0.13);
+  --border-control: #847d72;
 
   /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
   --accent-vermilion: #cc6258;
@@ -449,40 +454,42 @@
 }
 
 :root[data-theme="dark"][data-paper="porcelain"] {
-  --bg-page: #161718;
-  --bg-sheet: #1d1e20;
-  --bg-whisper: #232527;
-  --ink-primary: #e8e6e2;
-  --ink-secondary: #bcb8b2;
-  --ink-muted: #999691;
+  --bg-page: #141517;
+  --bg-sheet: #1c1d20;
+  --bg-whisper: #24262a;
+  --ink-primary: #e9e8e4;
+  --ink-secondary: #bfbdb8;
+  --ink-muted: #9c9a95;
 }
 
 :root[data-theme="dark"][data-paper="dawn"] {
-  --bg-page: #11171b;
-  --bg-sheet: #171f24;
-  --bg-whisper: #1d262c;
-  --ink-primary: #e4e8ea;
-  --ink-secondary: #b6bfc4;
-  --ink-muted: #939da3;
+  --bg-page: #10151a;
+  --bg-sheet: #171e25;
+  --bg-whisper: #1f2831;
+  --ink-primary: #e6ebef;
+  --ink-secondary: #bcc6cd;
+  --ink-muted: #98a4ad;
 }
 
 :root[data-theme="dark"][data-paper="gallery"] {
-  --bg-page: #0e0e0e;
-  --bg-sheet: #161616;
-  --bg-whisper: #1c1c1c;
-  --ink-primary: #e6e6e6;
-  --ink-secondary: #b4b4b4;
-  --ink-muted: #919191;
+  --bg-page: #0b0b0c;
+  --bg-sheet: #141416;
+  --bg-whisper: #1d1d20;
+  --ink-primary: #e7e7e8;
+  --ink-secondary: #bdbdc0;
+  --ink-muted: #99999d;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
 }
 
-/* Wave 1-B night semantic overrides: soft mineral washes and quiet surfaces */
+/* Wave 1-B night semantic overrides: N1 Velvet Inkstone top highlight & quiet mineral surfaces */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --shadow-sheet-subtle: 0 1px 4px color-mix(in oklab, #000000 32%, transparent);
+    --shadow-sheet-subtle:
+      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 7%, transparent),
+      0 1px 3px color-mix(in oklab, #000000 36%, transparent);
     --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
     --lab-accent-1: #7db0c8;
     --lab-accent-2: #de9268;
@@ -494,14 +501,18 @@
     --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
     --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
     --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
-    --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
-    --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 10%, var(--bg-sheet));
-    --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 54%, var(--border-hair));
+    --surface-home-comments: var(--bg-sheet);
+    --surface-home-comments-hover: var(--bg-whisper);
+    --border-home-comments-spine: var(--accent-vermilion);
+    --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
+    --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
   }
 }
 
 :root[data-theme="dark"] {
-  --shadow-sheet-subtle: 0 1px 4px color-mix(in oklab, #000000 32%, transparent);
+  --shadow-sheet-subtle:
+    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 7%, transparent),
+    0 1px 3px color-mix(in oklab, #000000 36%, transparent);
   --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
   --lab-accent-1: #7db0c8;
   --lab-accent-2: #de9268;
@@ -513,9 +524,11 @@
   --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
   --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
   --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
-  --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
-  --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 10%, var(--bg-sheet));
-  --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 54%, var(--border-hair));
+  --surface-home-comments: var(--bg-sheet);
+  --surface-home-comments-hover: var(--bg-whisper);
+  --border-home-comments-spine: var(--accent-vermilion);
+  --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
+  --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
 }
 
 /* Layer 2 Five-Zone Accent Scoping (`src/config/zone-tokens.ts`, `02 §3.2`) */

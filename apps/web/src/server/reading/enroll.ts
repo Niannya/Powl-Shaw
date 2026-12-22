@@ -11,6 +11,7 @@ import { randomUUID } from "node:crypto";
 
 import {
   cacheTag,
+  readingTimeIntervalSchema,
   type EnrollReadingBookInput,
   type SyncReadingProgressInput,
 } from "@powlshaw/contracts";
@@ -45,6 +46,7 @@ export interface EnrollmentSuccess {
 }
 
 export interface ProgressSuccess {
+  readonly readingSeconds: number;
   readonly ok: true;
   readonly lastChapterIndex: number;
   readonly lastScrollParagraph: number;
@@ -192,6 +194,28 @@ export async function enrollReadingBook(
   });
 }
 
+function mergeReadingIntervals(input: SyncReadingProgressInput["readingIntervals"], now: Date) {
+  if (input === undefined) return [];
+  if (!Array.isArray(input) || input.length > 24) return null;
+  const limit = Math.floor(now.getTime() / 1000) + 15;
+  const spans: { startEpochSec: number; endEpochSec: number }[] = [];
+  for (const interval of input) {
+    const parsed = readingTimeIntervalSchema.safeParse(interval);
+    if (!parsed.success || parsed.data.endEpochSec > limit) return null;
+    spans.push(parsed.data);
+  }
+  const merged: typeof spans = [];
+  for (const span of spans.sort((a, b) => a.startEpochSec - b.startEpochSec)) {
+    const prev = merged.at(-1);
+    if (prev && span.startEpochSec <= prev.endEpochSec)
+      prev.endEpochSec = Math.max(prev.endEpochSec, span.endEpochSec);
+    else merged.push(span);
+  }
+  return merged.reduce((sum, span) => sum + span.endEpochSec - span.startEpochSec, 0) <= 3600
+    ? merged
+    : null;
+}
+
 export async function syncReadingProgress(
   client: LibsqlClient,
   actorId: string,
@@ -201,6 +225,19 @@ export async function syncReadingProgress(
   const actor = await loadActiveActor(client, actorId);
   if (!actor) return failure("unauthorized", 401);
 
+  const spans = mergeReadingIntervals(input.readingIntervals, now);
+  if (!spans || (input.timeOnly && !spans.length)) return failure("invalid_input", 400);
+  // Disjoint spans all compare against the pre-update watermark. Only the last
+  // end can advance it, so even concurrent retries need no read-modify-write.
+  const timeSet = spans.length
+    ? `reading_seconds = enr.reading_seconds + ${spans.map(() => "MAX(0, ? - MAX(?, enr.reading_time_through))").join(" + ")},
+                 reading_time_through = MAX(enr.reading_time_through, ?),`
+    : "";
+  const timeArgs = spans.flatMap((span) => [span.endEpochSec, span.startEpochSec]);
+  if (spans.length) timeArgs.push(spans.at(-1)!.endEpochSec);
+  const returning = `RETURNING last_chapter_index, last_scroll_paragraph,
+                    current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
+                    completed_chapters_json, spoiler_lock_enabled, updated_at, reading_seconds`;
   const serverNowIso = now.toISOString();
   const staleSessionCutoffIso = new Date(now.getTime() - 30_000).toISOString();
   const recordedAt = Date.parse(input.clientRecordedAt ?? "");
@@ -230,11 +267,20 @@ export async function syncReadingProgress(
   // 3) the previous session write is older than 30s (prevents cross-device clock skew from blocking updates).
   const acceptPositionExpr = `(enr.last_read_at = '' OR incoming.recorded_at >= enr.last_read_at OR enr.updated_at < incoming.stale_cutoff)`;
 
-  const result = await client.execute({
-    sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
+  const result = input.timeOnly
+    ? await client.execute({
+        sql: `UPDATE reading_enrollments AS enr
+                 SET ${timeSet} updated_at = MAX(enr.updated_at, ?)
+               WHERE enr.book_id = (SELECT id FROM reading_books WHERE slug = ? AND status <> 'taken_down')
+                 AND enr.user_id = ?
+               ${returning}`,
+        args: [...timeArgs, serverNowIso, input.bookSlug, actorId],
+      })
+    : await client.execute({
+        sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
           AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
           UPDATE reading_enrollments AS enr
-             SET last_chapter_index = ${
+             SET ${timeSet} last_chapter_index = ${
                input.replaceCompleted === true
                  ? "CASE WHEN incoming.recorded_at >= enr.updated_at THEN MAX(1, incoming.chapter) ELSE enr.last_chapter_index END"
                  : "MAX(enr.last_chapter_index, incoming.chapter)"
@@ -327,29 +373,29 @@ export async function syncReadingProgress(
             FROM reading_books b, incoming
            WHERE enr.book_id = b.id AND b.slug = ? AND b.status <> 'taken_down' AND enr.user_id = ?
              AND (b.total_chapters <= 0 OR (incoming.chapter <= b.total_chapters AND incoming.cur_chapter <= b.total_chapters))
-          RETURNING last_chapter_index, last_scroll_paragraph,
-                    current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
-                    completed_chapters_json, spoiler_lock_enabled, updated_at`,
-    args: [
-      input.lastChapterIndex,
-      Math.max(0, input.lastScrollParagraph),
-      targetCurrentChapter,
-      targetCurrentParagraph,
-      targetCurrentRatio,
-      JSON.stringify(input.completedChapterIndices),
-      input.spoilerLockEnabled === undefined ? null : Number(input.spoilerLockEnabled),
-      timestamp,
-      serverNowIso,
-      staleSessionCutoffIso,
-      input.bookSlug,
-      actorId,
-    ],
-  });
+          ${returning}`,
+        args: [
+          input.lastChapterIndex,
+          Math.max(0, input.lastScrollParagraph),
+          targetCurrentChapter,
+          targetCurrentParagraph,
+          targetCurrentRatio,
+          JSON.stringify(input.completedChapterIndices),
+          input.spoilerLockEnabled === undefined ? null : Number(input.spoilerLockEnabled),
+          timestamp,
+          serverNowIso,
+          staleSessionCutoffIso,
+          ...timeArgs,
+          input.bookSlug,
+          actorId,
+        ],
+      });
   const row = result.rows[0];
   if (!row) {
     const book = await findReadingBookBySlug(client, input.bookSlug);
     if (!book || book.status === "taken_down") return failure("not_found", 404);
     if (
+      !input.timeOnly &&
       book.total_chapters > 0 &&
       (input.lastChapterIndex > book.total_chapters || targetCurrentChapter > book.total_chapters)
     ) {
@@ -359,6 +405,7 @@ export async function syncReadingProgress(
   }
   return {
     ok: true,
+    readingSeconds: n(row["reading_seconds"]),
     lastChapterIndex: n(row["last_chapter_index"]),
     lastScrollParagraph: n(row["last_scroll_paragraph"]),
     currentChapterIndex: n(row["current_chapter_index"]),

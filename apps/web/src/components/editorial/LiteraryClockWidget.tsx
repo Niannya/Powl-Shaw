@@ -91,9 +91,9 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
     let active = true;
 
     let timeoutId: number | null = null;
-    let intervalId: number | null = null;
+    let minute = -1;
 
-    const syncClock = async () => {
+    const syncClock = async (requested: number) => {
       const { hhmm, display } = formatCurrentHhmm(new Date());
       if (active) {
         setClockDisplay(display);
@@ -101,34 +101,34 @@ export function LiteraryClockWidget({ initialQuote }: Readonly<LiteraryClockWidg
       try {
         const quotes = await loadClockQuotes(hhmm);
         const picked = pickSiteWorkQuote(quotes);
-        if (active) {
+        if (active && minute === requested) {
           setQuote(picked);
           setLoaded(true);
         }
       } catch {
-        if (active) {
+        if (active && minute === requested) {
           setLoaded(true);
         }
       }
     };
 
-    void syncClock();
-    const now = new Date();
-    const msToNextMinute = Math.max(
-      250,
-      (60 - now.getSeconds()) * 1000 - now.getMilliseconds() + 50,
-    );
-    timeoutId = window.setTimeout(() => {
-      void syncClock();
-      intervalId = window.setInterval(() => {
-        void syncClock();
-      }, 60_000);
-    }, msToNextMinute);
-
+    const schedule = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (document.visibilityState === "hidden") return;
+      const now = Date.now();
+      const current = Math.floor(now / 60_000);
+      if (minute !== current) {
+        minute = current;
+        void syncClock(current);
+      }
+      timeoutId = window.setTimeout(schedule, 60_000 - (now % 60_000) + 50);
+    };
+    schedule();
+    document.addEventListener("visibilitychange", schedule);
     return () => {
       active = false;
+      document.removeEventListener("visibilitychange", schedule);
       if (timeoutId !== null) window.clearTimeout(timeoutId);
-      if (intervalId !== null) window.clearInterval(intervalId);
     };
   }, []);
 

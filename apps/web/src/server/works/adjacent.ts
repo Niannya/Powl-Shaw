@@ -356,38 +356,41 @@ async function loadAdjacentAudienceNeighbor(
     : "visibility = 'published'";
   const cmp = direction === "prev" ? "<" : ">";
   const dir = direction === "prev" ? "DESC" : "ASC";
-  // Usually returns on the very first probe; loops only if adjacent slugs are ULID-like.
   let cursor = slug;
-  const pageSize = 10;
+  let wrapped = false;
   for (;;) {
     const result = await client.execute({
-      sql: `SELECT id, slug, title, visibility
-              FROM works
-             WHERE ${visClause} AND slug ${cmp} ?
-             ORDER BY slug ${dir}
-             LIMIT ?`,
-      args: [cursor, pageSize],
+      sql: `SELECT id, slug, title, visibility FROM works INDEXED BY works_slug_unique
+         WHERE ${visClause} AND slug ${cmp} ?
+         ORDER BY slug ${dir} LIMIT ?`,
+      args: [cursor, 1],
     });
-    if (result.rows.length === 0) return undefined;
-    for (const raw of result.rows) {
-      const candidate = toWorkRow(raw);
-      if (isPublicWorkSlug(candidate.slug)) return candidate;
-      cursor = candidate.slug;
+    const row = result.rows[0];
+    if (!row) {
+      if (wrapped) return undefined;
+      wrapped = true;
+      cursor = direction === "prev" ? "\u{10ffff}" : "";
+      continue;
     }
-    if (result.rows.length < pageSize) return undefined;
+    const candidate = toWorkRow(row);
+    if (candidate.slug === slug) return undefined;
+    if (isPublicWorkSlug(candidate.slug)) return candidate;
+    cursor = candidate.slug;
   }
 }
 
-async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<string | null> {
-  const result = await client.execute({
-    sql: `SELECT w.id, w.slug
-            FROM works w
-           WHERE w.visibility = 'published' AND w.id <> ?`,
-    args: [work.id],
-  });
-  const pool = result.rows
+export async function loadPublishedCatalogue(client: LibsqlClient) {
+  const result = await client.execute("SELECT id, slug FROM works WHERE visibility='published'");
+  return result.rows
     .map((row) => ({ id: readString(row, "id"), slug: readString(row, "slug") }))
     .filter((entry) => entry.id.length > 0 && isPublicWorkSlug(entry.slug));
+}
+
+function randomWorkHref(
+  catalogue: Awaited<ReturnType<typeof loadPublishedCatalogue>>,
+  work: WorkRow,
+): string | null {
+  const pool = catalogue.filter((entry) => entry.id !== work.id);
   if (pool.length === 0) return null;
   const ranked = pool
     .map((entry) => ({ slug: entry.slug, key: sha256Hex(`${work.id}:${entry.id}`) }))
@@ -402,6 +405,7 @@ async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<
 export interface ComputeAdjacentOptions {
   readonly work: WorkRow;
   readonly viewerMember: WorksViewer | null;
+  readonly catalogue?: typeof loadPublishedCatalogue | undefined;
   /** Retained for caller compatibility. */
   readonly now?: string;
 }
@@ -454,6 +458,9 @@ export async function computeAdjacentNavigation(
   return {
     prevWork: previous ? toLink(previous) : null,
     nextWork: next ? toLink(next) : null,
-    randomWorkHref: await loadRandomWorkHref(client, work),
+    randomWorkHref: randomWorkHref(
+      await (options.catalogue ?? loadPublishedCatalogue)(client),
+      work,
+    ),
   };
 }

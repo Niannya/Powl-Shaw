@@ -41,6 +41,10 @@ export async function POST(
     return privateJson({ error: "account_mismatch" }, 409);
   }
   const parsed = syncReadingProgressInputSchema.safeParse({
+    // A time-only beacon need not serialize the reader's completion history.
+    ...(rest["timeOnly"] === true
+      ? { lastChapterIndex: 1, lastScrollParagraph: 0, completedChapterIndices: [] }
+      : {}),
     ...rest,
     bookSlug: slug,
   });

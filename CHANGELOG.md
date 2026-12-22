@@ -4,6 +4,29 @@
 
 ---
 
+## v0.2.11（2026-12-23）
+
+本次更新聚焦**Turso 数据库免费额度深度优化（迁移 `0014`）、共读进度表阅读时长统计、全站宣纸微光（S3-A）与夜间温润墨砚（N1）板面统筹、首页「最近评论」协调化与移动端齐边、公告板块重构与独立 `/bulletins` 全部公告页**以及**时光机「穿越未来」展开修复**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.11.json)：
+
+- **Turso 数据库免费额度（5 亿读 / 1,000 万写）P0 + P1 全套治理（迁移 `0014`）**：
+  - **文学时钟 0 扫描缓存**：`literary-clock.ts` 抽离 `getPublishedClockCatalog()` 按小时缓存已发布作品 `slug` 与排除列表（作品变更即时失效），`LiteraryClockWidget` 在后台页签自动暂停每分钟轮询并在切回可见时按需刷新。
+  - **搜索、作者主页与策展台热点根治**：`SearchModal` 与 `SalonComposer` 实时联想调整为 `380ms` 防抖且 `>= 2` 字自动触发（1 字与纯符号按回车/提交完整保留），展厅作品引用专走轻量 `scope=works` 端点，单次请求跨组复用 FTS 字面候选项；`search-directory.ts` 将公开分面独立缓存；`author-profile.ts` 将跨表 `OR` 双扫 `reviews` 拆为命中现有索引的 `UNION ALL` 并为公开主页接入标签缓存（含 `slug` 长度守卫与 D85 隐私隔离）；`desk/curator/_data.ts` 将单活动 4× 相关子查询票数统计改写为单次 `WITH vote_stats` 分组联查（最大活动扫行降幅 99.38%）。
+  - **全仓 4 处 `json_each` 连接修正与部分索引**：将管理台认领（`desk/_data.ts`）、认领 API（`api/desk/claims/route.ts`）与展厅合集（`server/salon/collections.ts` ×2）全部改为 `FROM json_each(...) CROSS JOIN works`；随机作品推荐共享小时级缓存目录，独立上下篇改走 `slug` 范围索引；评议全局统计物化 `visible_works` 并前置翻页；新增迁移 `0014_turso_indexes_and_reading_time.sql` 补齐 `idx_works_recent_public`（对齐首页新作与 RSS 排序消除临时 B-Tree）与 `idx_reviews_submission_live`；首页最近评论作品分支改由 `comments` 索引先行；顶栏未读消息拉取加 `60s` 新鲜度合并。
+- **共读进度矩阵新增「阅读时长」统计与 5 分钟合批同步**：
+  - 迁移 `0014` 为 `reading_enrollments` 追加无索引列 `reading_seconds` 与防重放水位 `reading_time_through`；`syncReadingProgress` 在单条原子 SQL `UPDATE` 内对合并后的有序不重叠区间按水位累计时长（支持 `timeOnly` 独立刷写不干扰续读位与防剧透边界，拒收未来/超限区间、并发重试零双计）。
+  - `ReadingRoomClient` 保留本地 `650ms` 即时续读位存储，将原 `650ms / 4s` 高频网络写库合并为「5 分钟活跃批 + 切章/完成 + 离页去重 `sendBeacon`」（读写直降 98.67%），仅在页面可见、获焦且 120s 内有阅读交互时计入前台时长并跨标签页去重。
+  - `ProgressMatrixSection` 落地 **M1 方案**：成员名旁新增右对齐等宽「阅读时长」列（`3h 42m` / `42m` / `—`，悬停/读屏报完整中文，桌面 `>= 640px` 固定伴随，并补齐键盘滚动 `role="region"`），顶栏附「我的阅读 · X」胶囊，严守已报名同读成员私有可见边界。
+- **全站宣纸微光（S3-A）与夜间温润墨砚（N1）视觉统筹**：
+  - 保留高明度轻盈四案素纸页底（`#F9F8F5 / #F6F6F4 / #F4F6F6 / #F8F8F7`），将 `--bg-sheet` 柔化为同温微光纸白（`#FDFCFA / #FCFCFA / #FAFCFC / #FFFFFF`），升级 `--shadow-sheet-subtle` 为顶沿微高光 + 两段轻纸影；夜间四套墨砚去泥棕提纯（`#161412 / #141517 / #10151A / #0B0B0C`）并配顶沿 1px 微光；同步对齐 `layout.tsx`、PWA 离线壳、`apps/mobile` 原生离线中心与 Android 夜间启动底色，`verify-tokens-contrast.mjs` **840 项**对比度与静态审计 0 违规。
+- **首页「最近评论」精修 C1 与公告板块重构 + 独立 `/bulletins` 页面**：
+  - 首页「最近评论」彻底移除冷靛青底块与蓝字，对齐左侧目录的 `--bg-sheet` 亮度与 `2px` 主墨顶梁，悬停/聚焦清晰切 `--bg-whisper` 并点亮 `2px` 朱砂左脊与朱砂书名；移动端去除突兀粗左竖边，与上方板块严格齐边，默认收拢 3 条配 `44px` 展开钮（桌面端隐藏移动展开条）。
+  - 首页「公告」区升级为 **B2 + B2-H2**：所有置顶公告（更新日志与管理员置顶的站务公告享受同等高视觉层级）以朱砂顶梁素纸单行齐整首卡呈现，其余公告收于下方 S3-A 简行卡片；新增 `BulletinDetailRenderer` 自动解析更新日志版本号渲染为「左版本号/日期 + 右条目」时间轴差分（最新一版朱砂轻晕 + `最新` 印签，日期统一按 `Asia/Shanghai` 格式化）。
+  - 新增居中纯单栏独立 **`/bulletins` 全部公告页**（**P2 方案**，首页「查看全部公告 →」与页脚公告图标双入口，接入 `'use cache'` `hours` 缓存与 `home` 标签失效，支持分类 Tab、置顶同阶呈现、版本展开与链接复制），全部简洁直白文案注册为 `BULLETINS_PAGE_COPY` 并在 `/desk/admin/copy` 文案管理台可视化编辑。
+- **时光机 `/past`「穿越未来」展开修复**：
+  - 为 `.wp-future-anchor` 补齐 `width: max-content; max-width: calc(100vw - 32px)` 及 `.wp-future-anchor__reveal-text` `min-width: 0; white-space: nowrap`，修复 `v0.2.10` 绝对定位宽度塌陷导致的 `· 穿越未来 →` 被压至 `0px` 问题，真机实测恢复原位向左平滑浮展与 `CLS = 0`。
+
+---
+
 ## v0.2.10（2026-12-22）
 
 本次更新聚焦**书摘实时预览、Android 剪贴板粘贴修复、选文浮条重构、时光机展开与安全区修复、首页右侧「最近评论」板块、统一置顶更新日志公告**以及**全仓彻底移除盲审规则与热路径精简**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.10.json)：

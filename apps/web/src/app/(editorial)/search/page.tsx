@@ -6,7 +6,7 @@ import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { getDatabase } from "@/server/db";
 import { searchMyBubbles, searchPublicGroups } from "@/server/queries/search";
 import {
-  getSearchDirectoryWorks,
+  getPublicSearchDirectory,
   parseSearchFilter,
   searchDirectoryWorksForActor,
 } from "@/server/queries/search-directory";
@@ -48,7 +48,7 @@ export default async function SearchPage({
       fullTextResults = { query: filter.query, totalCount, groups, myBubbles };
     }
   } else {
-    directory = await getSearchDirectoryWorks(filter);
+    directory = await getPublicSearchDirectory(filter);
     if (filter.query.trim().length > 0) {
       const handle = await getDatabase();
       const groups = await searchPublicGroups(handle.client, null, filter.query, 24);

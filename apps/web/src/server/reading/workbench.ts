@@ -104,6 +104,7 @@ export async function loadReadingWorkbench(
       },
       viewerEnrollment: {
         isEnrolled: enrollment !== null,
+        ...(enrollment && { readingSeconds: enrollment.reading_seconds ?? 0 }),
         canWriteBubbles: access.canWriteBubbles,
         lastChapterIndex: enrollment?.last_chapter_index ?? 0,
         lastScrollParagraph: enrollment?.last_scroll_paragraph ?? 0,

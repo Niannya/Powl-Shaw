@@ -507,9 +507,12 @@ export const readingTimeIntervalSchema = z
     startEpochSec: z.number().int().min(1_577_836_800),
     endEpochSec: z.number().int().min(1_577_836_800),
   })
-  .refine((val) => val.endEpochSec > val.startEpochSec && val.endEpochSec - val.startEpochSec <= 900, {
-    message: "Reading interval must be positive and at most 900 seconds",
-  });
+  .refine(
+    (val) => val.endEpochSec > val.startEpochSec && val.endEpochSec - val.startEpochSec <= 900,
+    {
+      message: "Reading interval must be positive and at most 900 seconds",
+    },
+  );
 export type ReadingTimeIntervalInput = z.input<typeof readingTimeIntervalSchema>;
 
 export const syncReadingProgressInputSchema = z.object({

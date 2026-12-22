@@ -53,18 +53,18 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src {{SCRIPT_HASH}}; style-src 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self' https: http://localhost:* http://127.0.0.1:*; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none';" />
     <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F9F8F5" />
-    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#181511" />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#161412" />
     <title>${title}</title>
     <style>
       :root {
         --bg-page: #f9f8f5;
-        --bg-sheet: #ffffff;
-        --bg-whisper: #f4f2ec;
+        --bg-sheet: #fdfcfa;
+        --bg-whisper: #f2efe8;
         --ink-primary: #1b1a18;
-        --ink-secondary: #53504a;
-        --ink-muted: #6e6a62;
-        --border-hair: rgba(27, 26, 24, 0.13);
-        --border-control: #807b73;
+        --ink-secondary: #504d47;
+        --ink-muted: #6a665e;
+        --border-hair: rgba(27, 26, 24, 0.12);
+        --border-control: #7d7870;
         --brand-accent: #b2342c;
         --brand-ink: #9e2a22;
         --ok-ink: #2b665b;
@@ -77,28 +77,28 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
       }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) {
-          --bg-page: #181511;
-          --bg-sheet: #1c1a18;
-          --bg-whisper: #22201d;
-          --ink-primary: #ebe6dd;
-          --ink-secondary: #bcb5a9;
-          --ink-muted: #989084;
-          --border-hair: rgba(235, 230, 221, 0.14);
-          --border-control: #7e786e;
+          --bg-page: #161412;
+          --bg-sheet: #1e1b18;
+          --bg-whisper: #26221e;
+          --ink-primary: #ebe6de;
+          --ink-secondary: #c2bbb0;
+          --ink-muted: #9e968a;
+          --border-hair: rgba(235, 228, 216, 0.13);
+          --border-control: #847d72;
           --brand-accent: #cc6258;
           --brand-ink: #f09f95;
           --ok-ink: #82c2b5;
         }
       }
       :root[data-theme="dark"] {
-        --bg-page: #181511;
-        --bg-sheet: #1c1a18;
-        --bg-whisper: #22201d;
-        --ink-primary: #ebe6dd;
-        --ink-secondary: #bcb5a9;
-        --ink-muted: #989084;
-        --border-hair: rgba(235, 230, 221, 0.14);
-        --border-control: #7e786e;
+        --bg-page: #161412;
+        --bg-sheet: #1e1b18;
+        --bg-whisper: #26221e;
+        --ink-primary: #ebe6de;
+        --ink-secondary: #c2bbb0;
+        --ink-muted: #9e968a;
+        --border-hair: rgba(235, 228, 216, 0.13);
+        --border-control: #847d72;
         --brand-accent: #cc6258;
         --brand-ink: #f09f95;
         --ok-ink: #82c2b5;
@@ -1309,7 +1309,7 @@ function buildHtmlDocument({ mode, serverUrl, brandMarkSvg, appVersion }) {
         // Android 15+ ignores setBackgroundColor (edge-to-edge); there the scrim painted by the page does the same job.
         function currentGroundHex() {
           var dark = isDarkEffective();
-          if (!isReaderOpen()) return dark ? "#181511" : "#F9F8F5";
+          if (!isReaderOpen()) return dark ? "#161412" : "#F9F8F5";
           return findOption(dark ? NIGHT_PAPERS : DAY_PAPERS, readReadingPaper(dark ? "dark" : "light")).hex;
         }
 

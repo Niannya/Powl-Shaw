@@ -122,8 +122,8 @@ export function enrollmentFromRow(row: Record<string, unknown>): ReadingEnrollme
       ? 0
       : Math.min(1, Math.max(0, n(row["current_scroll_ratio"])));
   const rawLastReadAt =
-    typeof row["last_read_at"] === "string" && row["last_read_at"].length > 0
-      ? row["last_read_at"]
+    typeof row["last_read_at"] === "string"
+      ? row["last_read_at"] || s(row["enrolled_at"])
       : s(row["updated_at"]);
   return {
     id: s(row["id"]),
@@ -131,6 +131,8 @@ export function enrollmentFromRow(row: Record<string, unknown>): ReadingEnrollme
     user_id: s(row["user_id"]),
     author_id: row["author_id"] === null ? null : s(row["author_id"]),
     last_chapter_index: lastChapter,
+    reading_seconds: Math.max(0, n(row["reading_seconds"]) || 0),
+    reading_time_through: Math.max(0, n(row["reading_time_through"]) || 0),
     last_scroll_paragraph: lastParagraph,
     current_chapter_index: rawCurrentChapter,
     current_scroll_paragraph: rawCurrentParagraph,

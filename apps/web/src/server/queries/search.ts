@@ -14,6 +14,7 @@
  * scan (`01 §4 R7` / I-12). Single-character and pure-symbol queries skip FTS
  * entirely and always use LIKE.
  */
+import { cache } from "react";
 import {
   formatVisibleDisplayName,
   isTrackVariant,
@@ -279,12 +280,36 @@ function compactLikePattern(raw: string): string {
   return `%${escapeLikePattern(compact)}%`;
 }
 
+/** Return one compact parameter for all groups, including directory count and page. */
+export const literalCandidateIds = cache(
+  async (client: LibsqlClient, raw: string): Promise<string> => {
+    const normalized = normalizeSearchQuery(raw);
+    const nfkcPattern = nfkcLikePattern(normalized);
+    const isMultiChar = Array.from(normalized).length >= 2;
+    const compactPattern = compactLikePattern(normalized);
+    const compactSql = isMultiChar
+      ? `OR replace(title_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
+     OR replace(body_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'`
+      : "";
+    const result = await client.execute({
+      sql: `SELECT json_group_array(rowid) AS ids FROM search_documents_fts
+       WHERE title_seg_tokens LIKE ? ESCAPE '\\'
+          OR body_seg_tokens LIKE ? ESCAPE '\\'
+          ${compactSql}`,
+      args: isMultiChar
+        ? [nfkcPattern, nfkcPattern, compactPattern, compactPattern]
+        : [nfkcPattern, nfkcPattern],
+    });
+    return String(result.rows[0]?.["ids"] ?? "[]");
+  },
+);
+
 function buildMatchPredicate(
   raw: string,
-  useFts: boolean,
+  candidates: string | null,
   titleColumns: readonly string[],
 ): MatchPredicate | null {
-  if (useFts) {
+  if (candidates === null) {
     const expression = buildSearchMatchExpression(raw);
     if (expression === null) return null;
     return {
@@ -310,26 +335,9 @@ function buildMatchPredicate(
     }
   }
   const columnSql = columnParts.join(" OR ");
-  const isMultiChar = Array.from(normalized).length >= 2;
-  const compactPattern = compactLikePattern(normalized);
-  const bodyTokensSql = isMultiChar
-    ? `sd.rowid IN (
-      SELECT rowid FROM search_documents_fts
-       WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
-          OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
-          OR replace(search_documents_fts.title_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
-          OR replace(search_documents_fts.body_seg_tokens, ' ', '') LIKE ? ESCAPE '\\'
-    )`
-    : `sd.rowid IN (
-      SELECT rowid FROM search_documents_fts
-       WHERE search_documents_fts.title_seg_tokens LIKE ? ESCAPE '\\'
-          OR search_documents_fts.body_seg_tokens LIKE ? ESCAPE '\\'
-    )`;
   return {
-    sql: `(${columnSql} OR ${bodyTokensSql})`,
-    args: isMultiChar
-      ? [...columnArgs, nfkcPattern, nfkcPattern, compactPattern, compactPattern]
-      : [...columnArgs, nfkcPattern, nfkcPattern],
+    sql: `(${columnSql} OR sd.rowid IN (SELECT value FROM json_each(?)))`,
+    args: [...columnArgs, candidates],
   };
 }
 
@@ -349,6 +357,7 @@ async function executeGroup(client: LibsqlClient, query: GroupQuery): Promise<re
  * whole group with LIKE if the MATCH expression is rejected by SQLite.
  */
 async function runDocumentGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   raw: string,
   titleColumns: readonly string[],
@@ -358,7 +367,7 @@ async function runDocumentGroup(
   if (selectSearchMatchStrategy(raw) === "fts") {
     let ftsError: unknown = null;
     try {
-      const match = buildMatchPredicate(raw, true, titleColumns);
+      const match = buildMatchPredicate(raw, null, titleColumns);
       if (match !== null) return await executeGroup(client, build(match, true));
     } catch (error) {
       ftsError = error;
@@ -373,7 +382,7 @@ async function runDocumentGroup(
       error: ftsError instanceof Error ? ftsError.message : String(ftsError),
     });
   }
-  const match = buildMatchPredicate(raw, false, titleColumns);
+  const match = buildMatchPredicate(raw, await candidates(), titleColumns);
   if (match === null) return [];
   return executeGroup(client, build(match, false)).then((rows) => rows.slice(0, limit));
 }
@@ -414,6 +423,7 @@ function parseJsonStringArray(raw: unknown): string[] {
 }
 
 async function searchWorksGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   actor: SessionActor | null,
   raw: string,
@@ -428,8 +438,14 @@ async function searchWorksGroup(
   const rawQuery = normalizeRawSearchQuery(raw);
   const prefix = prefixLikePattern(rawQuery);
   const pattern = likePattern(rawQuery);
-  const rows = await runDocumentGroup(client, raw, ["w.title", "wc.title"], limit, (match) => ({
-    sql: `WITH ranked AS (
+  const rows = await runDocumentGroup(
+    candidates,
+    client,
+    raw,
+    ["w.title", "wc.title"],
+    limit,
+    (match) => ({
+      sql: `WITH ranked AS (
             SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone, sd.doc_type,
                    w.id AS id, w.slug, w.title, w.subtitle_hook,
                    w.initial_published_at, w.created_at,
@@ -488,8 +504,9 @@ async function searchWorksGroup(
                     w.created_at DESC,
                     w.id ASC
            LIMIT ?`,
-    args: [rawQuery, prefix, pattern, pattern, pattern, ...match.args, limit],
-  }));
+      args: [rawQuery, prefix, pattern, pattern, pattern, ...match.args, limit],
+    }),
+  );
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -798,6 +815,7 @@ async function searchAuthorsGroup(
 }
 
 async function searchReviewsGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   actor: SessionActor | null,
   raw: string,
@@ -810,6 +828,7 @@ async function searchReviewsGroup(
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
   const rows = await runDocumentGroup(
+    candidates,
     client,
     raw,
     ["w.title", "COALESCE(u.profile_nickname,r.judge_display_name)"],
@@ -867,6 +886,7 @@ async function searchReviewsGroup(
 }
 
 async function searchEssaysGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   actor: SessionActor | null,
   raw: string,
@@ -876,8 +896,14 @@ async function searchEssaysGroup(
     actor === null ? "e.visibility = 'public'" : "e.visibility IN ('public', 'members_only')";
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
-  const rows = await runDocumentGroup(client, raw, ["e.title", "b.title"], limit, (match) => ({
-    sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
+  const rows = await runDocumentGroup(
+    candidates,
+    client,
+    raw,
+    ["e.title", "b.title"],
+    limit,
+    (match) => ({
+      sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  e.title AS essay_title, e.visibility AS essay_visibility,
                  e.has_spoiler_warning, e.max_spoiler_chapter_index,
                  b.slug AS book_slug, b.title AS book_title,
@@ -903,8 +929,9 @@ async function searchEssaysGroup(
              AND ${match.sql}
            ORDER BY match_rank ASC, e.created_at DESC, e.id ASC
            LIMIT ?`,
-    args: [normalized, pattern, pattern, actor?.id ?? "", ...match.args, limit],
-  }));
+      args: [normalized, pattern, pattern, actor?.id ?? "", ...match.args, limit],
+    }),
+  );
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -947,6 +974,7 @@ const SALON_BOOK_QUOTE_GATE = readingGateSql(
 );
 
 async function searchSalonGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   actor: SessionActor | null,
   raw: string,
@@ -981,8 +1009,14 @@ async function searchSalonGroup(
       AND COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 1
   )`;
   const displayExpr = `CASE WHEN ${restrictedQuoteSql} THEN p.display_name WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(trim(u.profile_nickname), ''), '成员') END`;
-  const rows = await runDocumentGroup(client, raw, ["p.title", displayExpr], limit, (match) => ({
-    sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
+  const rows = await runDocumentGroup(
+    candidates,
+    client,
+    raw,
+    ["p.title", displayExpr],
+    limit,
+    (match) => ({
+      sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
                  p.channel, p.title AS post_title,
                  ${displayExpr} AS display_name,
                  CASE
@@ -1007,15 +1041,16 @@ async function searchSalonGroup(
              AND ${match.sql}
            ORDER BY match_rank ASC, p.last_activity_at DESC, p.id ASC
            LIMIT ?`,
-    args: [
-      normalized,
-      pattern,
-      pattern,
-      ...(actor === null ? [] : [actor.id]),
-      ...match.args,
-      limit,
-    ],
-  }));
+      args: [
+        normalized,
+        pattern,
+        pattern,
+        ...(actor === null ? [] : [actor.id]),
+        ...match.args,
+        limit,
+      ],
+    }),
+  );
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -1043,6 +1078,7 @@ async function searchSalonGroup(
 const BOOK_CHAPTER_GATE = readingGateSql("c.chapter_index");
 
 async function searchBookChaptersGroup(
+  candidates: () => Promise<string>,
   client: LibsqlClient,
   actor: SessionActor | null,
   raw: string,
@@ -1051,8 +1087,14 @@ async function searchBookChaptersGroup(
   if (actor === null) return [];
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
-  const rows = await runDocumentGroup(client, raw, ["c.title", "b.title"], limit, (match) => ({
-    sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
+  const rows = await runDocumentGroup(
+    candidates,
+    client,
+    raw,
+    ["c.title", "b.title"],
+    limit,
+    (match) => ({
+      sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
                  c.chapter_index, c.title AS chapter_title,
                  b.slug AS book_slug, b.title AS book_title,
                  CASE
@@ -1072,8 +1114,9 @@ async function searchBookChaptersGroup(
              AND ${match.sql}
            ORDER BY match_rank ASC, b.created_at DESC, b.id ASC, c.chapter_index ASC
            LIMIT ?`,
-    args: [normalized, normalized, pattern, pattern, actor.id, ...match.args, limit],
-  }));
+      args: [normalized, normalized, pattern, pattern, actor.id, ...match.args, limit],
+    }),
+  );
 
   return finalizeHits(
     rows.map((row): SearchHitDto => {
@@ -1111,17 +1154,22 @@ export async function searchPublicGroups(
   actor: SessionActor | null,
   rawQuery: string,
   limitPerGroup = SEARCH_HITS_PER_GROUP,
+  scope: "all" | "works" = "all",
 ): Promise<SearchGroupMap> {
   const query = normalizeRawSearchQuery(rawQuery);
   if (query.length === 0) return emptySearchGroups();
   const limit = Math.max(1, Math.min(limitPerGroup, 24));
+  let literal: Promise<string> | undefined;
+  const candidates = () => (literal ??= literalCandidateIds(client, query));
+  const worksPromise = searchWorksGroup(candidates, client, actor, query, limit);
+  if (scope === "works") return { ...emptySearchGroups(), works: await worksPromise };
   const [works, authors, reviews, essays, salon, bookChapters] = await Promise.all([
-    searchWorksGroup(client, actor, query, limit),
+    worksPromise,
     searchAuthorsGroup(client, query, limit),
-    searchReviewsGroup(client, actor, query, limit),
-    searchEssaysGroup(client, actor, query, limit),
-    searchSalonGroup(client, actor, query, limit),
-    searchBookChaptersGroup(client, actor, query, limit),
+    searchReviewsGroup(candidates, client, actor, query, limit),
+    searchEssaysGroup(candidates, client, actor, query, limit),
+    searchSalonGroup(candidates, client, actor, query, limit),
+    searchBookChaptersGroup(candidates, client, actor, query, limit),
   ]);
   return {
     works,

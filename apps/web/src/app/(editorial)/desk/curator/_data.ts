@@ -359,26 +359,34 @@ export async function loadCuratorEventDetailData(
   const blindConflictLocked = false;
   if (event.takenDownAt)
     return { actor, event, allEventSlugs: [], submissions: [], blindConflictLocked };
-  const visibilitySql = "w.visibility IN ('published', 'members_only', 'pending_review')";
 
   const subRes = await client.execute({
-    sql: `SELECT es.id AS submission_id, es.advancement_status, es.manual_result_label,
+    sql: `WITH vote_stats AS (
+              SELECT event_id, track_id, submission_id, COUNT(*) AS review_count,
+                     COUNT(*) FILTER (WHERE pass_vote='pass') AS pass_votes,
+                     COUNT(*) FILTER (WHERE pass_vote='fail') AS fail_votes,
+                     COUNT(*) FILTER (WHERE pass_vote='abstain') AS abstain_votes
+                FROM reviews WHERE event_id = ? AND deleted_at IS NULL
+               GROUP BY event_id, track_id, submission_id
+          )
+          SELECT es.id AS submission_id, es.advancement_status, es.manual_result_label,
                  et.name AS track_name, et.track_variant,
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
                  w.visibility AS work_visibility, w.version AS work_version,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL) AS review_count,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'pass') AS pass_votes,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'fail') AS fail_votes,
-                 (SELECT COUNT(*) FROM reviews r WHERE r.submission_id = es.id AND r.track_id=es.track_id AND r.event_id=es.event_id AND r.deleted_at IS NULL AND r.pass_vote = 'abstain') AS abstain_votes
+                 COALESCE(v.review_count, 0) AS review_count,
+                 COALESCE(v.pass_votes, 0) AS pass_votes,
+                 COALESCE(v.fail_votes, 0) AS fail_votes,
+                 COALESCE(v.abstain_votes, 0) AS abstain_votes
             FROM event_submissions es
+            LEFT JOIN vote_stats v ON v.event_id=es.event_id AND v.track_id=es.track_id AND v.submission_id=es.id
             JOIN event_tracks et ON et.id = es.track_id
             JOIN works w ON w.id = es.work_id
            WHERE es.event_id = ?
              AND es.advancement_status <> 'withdrawn'
-             AND ${visibilitySql}
+             AND w.visibility IN ('published', 'members_only', 'pending_review')
            ORDER BY et.sort_order ASC, pass_votes DESC, review_count DESC, w.title ASC
            `,
-    args: [event.id],
+    args: [event.id, event.id],
   });
 
   const workIds = subRes.rows.map((r) => String(r["work_id"]));

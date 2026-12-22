@@ -308,10 +308,20 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
     summary: "独立全部公告与更新日志页：页面标题、分类标签、置顶/最新印签与展开文案。",
     wireframe: [
       [
-        { id: "header", label: "页面标题与分类标签", hint: "标题、简介、返回首页与分类切换", span: 12 },
+        {
+          id: "header",
+          label: "页面标题与分类标签",
+          hint: "标题、简介、返回首页与分类切换",
+          span: 12,
+        },
       ],
       [
-        { id: "list", label: "公告列表与更新日志", hint: "置顶公告、版本展开、复制链接与空态", span: 12 },
+        {
+          id: "list",
+          label: "公告列表与更新日志",
+          hint: "置顶公告、版本展开、复制链接与空态",
+          span: 12,
+        },
       ],
     ],
   },

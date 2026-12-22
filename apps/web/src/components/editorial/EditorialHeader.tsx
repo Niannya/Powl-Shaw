@@ -11,10 +11,7 @@ import {
 } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import type {
-  CurrentReadingNavItem,
-  EventNavigation,
-} from "@/app/(editorial)/_lib/events-data";
+import type { CurrentReadingNavItem, EventNavigation } from "@/app/(editorial)/_lib/events-data";
 import { Avatar } from "@/components/primitives/Avatar";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { DayNightToggle } from "@/components/primitives/DayNightToggle";
@@ -28,13 +25,46 @@ import {
   useAppearanceState,
   V6_PAPERS,
 } from "@/lib/ui/appearance";
-import { clearClientAccountScope, useAuthCookie } from "@/lib/ui/auth-cookie";
+import {
+  clearClientAccountScope,
+  getClientAccountScope,
+  useAuthCookie,
+} from "@/lib/ui/auth-cookie";
 import { clearOfflineReadingEntries, syncNativeOfflineSessionScope } from "@/lib/ui/offline-cache";
 import { clearPendingReadingProgress } from "@/lib/ui/reading-progress-beacon";
 import { clearReviewDraftsOnLogout } from "@/lib/ui/review-draft-idb";
 import { useClientPathname } from "@/lib/ui/client-pathname";
 import { CHECK_APP_UPDATE_EVENT, OPEN_MOBILE_DRAWER_EVENT } from "@/lib/ui/native-bridge";
 import { useRoutePopoverCleanup } from "@/lib/ui/view-transition";
+
+// Reuse an in-flight request across route changes and header remounts.
+let inboxSummary: { scope: string | null; at: number; request: Promise<number | null> } | undefined;
+function readInboxSummary(force: boolean) {
+  const scope = getClientAccountScope();
+  if (
+    !force &&
+    inboxSummary &&
+    inboxSummary.scope === scope &&
+    Date.now() - inboxSummary.at < 60_000
+  )
+    return inboxSummary;
+  const request = fetch("/api/private/inbox/summary", {
+    method: "GET",
+    credentials: "same-origin",
+    cache: "no-store",
+    priority: "low",
+  })
+    .then(async (res) => {
+      if (!res.ok) return null;
+      const data = (await res.json()) as { unreadCount?: unknown };
+      return typeof data?.unreadCount === "number" && Number.isFinite(data.unreadCount)
+        ? Math.max(0, Math.trunc(data.unreadCount))
+        : null;
+    })
+    .catch(() => null);
+  inboxSummary = { scope, at: Date.now(), request };
+  return inboxSummary;
+}
 
 export interface EditorialHeaderProps {
   /** Optional display name for logged-in user when hydrated inside a private shell. */
@@ -211,45 +241,26 @@ export function EditorialHeader({
 
   useEffect(() => {
     if (!isLoggedIn) {
-      const clearOnAuthEvent = () => setLiveUnreadCount(null);
+      const clearOnAuthEvent = () => {
+        inboxSummary = undefined;
+        setLiveUnreadCount(null);
+      };
       window.addEventListener("ps-auth-change", clearOnAuthEvent);
       return () => window.removeEventListener("ps-auth-change", clearOnAuthEvent);
     }
 
-    let activeController: AbortController | null = null;
     let disposed = false;
-
-    const syncInboxSummary = () => {
-      activeController?.abort();
-      const controller = new AbortController();
-      activeController = controller;
-      const summaryInit: RequestInit & { priority?: "high" | "low" | "auto" } = {
-        method: "GET",
-        credentials: "same-origin",
-        cache: "no-store",
-        signal: controller.signal,
-        priority: "low",
-      };
-      void fetch("/api/private/inbox/summary", summaryInit)
-        .then(async (res) => {
-          if (!res.ok || disposed) return;
-          const data = (await res.json().catch(() => null)) as {
-            readonly unreadCount?: unknown;
-          } | null;
-          if (
-            !disposed &&
-            data &&
-            typeof data.unreadCount === "number" &&
-            Number.isFinite(data.unreadCount)
-          ) {
-            setLiveUnreadCount(Math.max(0, Math.trunc(data.unreadCount)));
-          }
-        })
-        .catch(() => {
-          // Ignore aborted or transient background sync errors.
-        });
+    const syncInboxSummary = (force = false) => {
+      const summary = readInboxSummary(force);
+      void summary.request.then((value) => {
+        if (disposed || summary !== inboxSummary) return;
+        if (value === null) {
+          inboxSummary = undefined;
+          return;
+        }
+        if (summary.scope === getClientAccountScope()) setLiveUnreadCount(value);
+      });
     };
-
     syncInboxSummary();
 
     const onFocus = () => syncInboxSummary();
@@ -258,18 +269,26 @@ export function EditorialHeader({
         syncInboxSummary();
       }
     };
-    const onInboxChange = () => syncInboxSummary();
+    const onInboxChange = () => syncInboxSummary(true);
+    const onAuthChange = () => {
+      setLiveUnreadCount(null);
+      syncInboxSummary(true);
+    };
 
     window.addEventListener("focus", onFocus);
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("ps-inbox-change", onInboxChange);
+    window.addEventListener("ps-inbox-updated", onInboxChange);
+    window.addEventListener("ps-auth-change", onAuthChange);
 
     return () => {
       disposed = true;
-      activeController?.abort();
+
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("ps-inbox-change", onInboxChange);
+      window.removeEventListener("ps-inbox-updated", onInboxChange);
+      window.removeEventListener("ps-auth-change", onAuthChange);
     };
   }, [isLoggedIn, pathname]);
 

@@ -13,76 +13,76 @@ const V6_PAPERS = [
     key: "washi",
     day: {
       page: "#f9f8f5",
-      sheet: "#ffffff",
-      whisper: "#f4f2ec",
+      sheet: "#fdfcfa",
+      whisper: "#f2efe8",
       ink1: "#1b1a18",
-      ink2: "#53504a",
-      ink3: "#716d65",
+      ink2: "#504d47",
+      ink3: "#6a665e",
     },
     night: {
-      page: "#181511",
-      sheet: "#201d18",
-      whisper: "#26221d",
-      ink1: "#ebe6dd",
-      ink2: "#c0b9ad",
-      ink3: "#9d9589",
+      page: "#161412",
+      sheet: "#1e1b18",
+      whisper: "#26221e",
+      ink1: "#ebe6de",
+      ink2: "#c2bbb0",
+      ink3: "#9e968a",
     },
   },
   {
     key: "porcelain",
     day: {
       page: "#f6f6f4",
-      sheet: "#ffffff",
-      whisper: "#f1f1ee",
+      sheet: "#fcfcfa",
+      whisper: "#f0f0ed",
       ink1: "#1b1b19",
-      ink2: "#52514d",
-      ink3: "#6e6c66",
+      ink2: "#4f4e4a",
+      ink3: "#686660",
     },
     night: {
-      page: "#161718",
-      sheet: "#1d1e20",
-      whisper: "#232527",
-      ink1: "#e8e6e2",
-      ink2: "#bcb8b2",
-      ink3: "#999691",
+      page: "#141517",
+      sheet: "#1c1d20",
+      whisper: "#24262a",
+      ink1: "#e9e8e4",
+      ink2: "#bfbdb8",
+      ink3: "#9c9a95",
     },
   },
   {
     key: "dawn",
     day: {
       page: "#f4f6f6",
-      sheet: "#ffffff",
+      sheet: "#fafcfc",
       whisper: "#edf1f1",
       ink1: "#191c1d",
-      ink2: "#4d5456",
-      ink3: "#656d70",
+      ink2: "#4b5255",
+      ink3: "#61696c",
     },
     night: {
-      page: "#11171b",
-      sheet: "#171f24",
-      whisper: "#1d262c",
-      ink1: "#e4e8ea",
-      ink2: "#b6bfc4",
-      ink3: "#939da3",
+      page: "#10151a",
+      sheet: "#171e25",
+      whisper: "#1f2831",
+      ink1: "#e6ebef",
+      ink2: "#bcc6cd",
+      ink3: "#98a4ad",
     },
   },
   {
     key: "gallery",
     day: {
-      page: "#fafafa",
+      page: "#f8f8f7",
       sheet: "#ffffff",
-      whisper: "#f4f4f3",
+      whisper: "#f0f0ee",
       ink1: "#1a1a1a",
-      ink2: "#525252",
-      ink3: "#6e6e6e",
+      ink2: "#505050",
+      ink3: "#686868",
     },
     night: {
-      page: "#0e0e0e",
-      sheet: "#161616",
-      whisper: "#1c1c1c",
-      ink1: "#e6e6e6",
-      ink2: "#b4b4b4",
-      ink3: "#919191",
+      page: "#0b0b0c",
+      sheet: "#141416",
+      whisper: "#1d1d20",
+      ink1: "#e7e7e8",
+      ink2: "#bdbdc0",
+      ink3: "#99999d",
     },
   },
 ];
@@ -373,7 +373,7 @@ export async function verifyTokensContrast() {
       runContrast(`[${p.key} day ${surfaceName}] ink-primary`, wcagContrast(p.day.ink1, bg), 14.0);
       runContrast(`[${p.key} day ${surfaceName}] ink-secondary`, wcagContrast(p.day.ink2, bg), 6.5);
       runContrast(`[${p.key} day ${surfaceName}] ink-muted`, wcagContrast(p.day.ink3, bg), 4.5);
-      runContrast(`[${p.key} day ${surfaceName}] border-control`, wcagContrast("#807b73", bg), 3.0);
+      runContrast(`[${p.key} day ${surfaceName}] border-control`, wcagContrast("#7d7870", bg), 3.0);
 
       for (const z of ZONE_ACCENTS.day) {
         runContrast(
@@ -474,9 +474,10 @@ export async function verifyTokensContrast() {
     );
     runContrast(`[${p.key} day panel] brand-accent`, wcagContrast("#9e262b", p.day.page), 3.0);
 
-    // Day home right-rail recent comments indigo marginalia tier (`v0.2.10`)
-    const dHomeCommentsBg = mixOklabOnBackdrop("#264663", 3.2, p.day.sheet);
-    const dHomeCommentsHoverBg = mixOklabOnBackdrop("#264663", 6, p.day.sheet);
+    // Day home right-rail recent comments & bulletin latest changelog tier (`v0.2.11`, S3-A unified paper)
+    const dHomeCommentsBg = p.day.sheet;
+    const dHomeCommentsHoverBg = p.day.whisper;
+    const dBulletinLatestBg = mixOklabOnBackdrop("#b2342c", 5, p.day.sheet);
     runContrast(
       `[${p.key} day home-comments] ink-primary`,
       wcagContrast(p.day.ink1, dHomeCommentsBg),
@@ -503,13 +504,18 @@ export async function verifyTokensContrast() {
       4.5,
     );
     runContrast(
-      `[${p.key} day home-comments] accent-indigo-ink`,
-      wcagContrast("#1d364d", dHomeCommentsBg),
+      `[${p.key} day home-comments hover] accent-vermilion-ink`,
+      wcagContrast("#9e2a22", dHomeCommentsHoverBg),
       4.5,
     );
     runContrast(
-      `[${p.key} day home-comments hover] accent-indigo-ink`,
-      wcagContrast("#1d364d", dHomeCommentsHoverBg),
+      `[${p.key} day bulletin-latest] ink-primary`,
+      wcagContrast(p.day.ink1, dBulletinLatestBg),
+      12.0,
+    );
+    runContrast(
+      `[${p.key} day bulletin-latest] accent-vermilion-ink`,
+      wcagContrast("#9e2a22", dBulletinLatestBg),
       4.5,
     );
 
@@ -527,7 +533,7 @@ export async function verifyTokensContrast() {
       runContrast(`[${p.key} night ${surfaceName}] ink-muted`, wcagContrast(p.night.ink3, bg), 4.5);
       runContrast(
         `[${p.key} night ${surfaceName}] border-control`,
-        wcagContrast("#7e786e", bg),
+        wcagContrast("#847d72", bg),
         3.0,
       );
 
@@ -606,9 +612,10 @@ export async function verifyTokensContrast() {
     );
     runContrast(`[${p.key} night panel] brand-accent`, wcagContrast("#c4545a", p.night.page), 3.0);
 
-    // Night home right-rail recent comments indigo marginalia tier (`v0.2.10`)
-    const nHomeCommentsBg = mixOklabOnBackdrop("#86a3ba", 6, p.night.sheet);
-    const nHomeCommentsHoverBg = mixOklabOnBackdrop("#86a3ba", 10, p.night.sheet);
+    // Night home right-rail recent comments & bulletin latest changelog tier (`v0.2.11`, N1 unified paper)
+    const nHomeCommentsBg = p.night.sheet;
+    const nHomeCommentsHoverBg = p.night.whisper;
+    const nBulletinLatestBg = mixOklabOnBackdrop("#cc6258", 10, p.night.sheet);
     runContrast(
       `[${p.key} night home-comments] ink-primary`,
       wcagContrast(p.night.ink1, nHomeCommentsBg),
@@ -625,11 +632,6 @@ export async function verifyTokensContrast() {
       4.5,
     );
     runContrast(
-      `[${p.key} night home-comments] accent-indigo-ink`,
-      wcagContrast("#afc6d8", nHomeCommentsBg),
-      4.5,
-    );
-    runContrast(
       `[${p.key} night home-comments hover] ink-secondary`,
       wcagContrast(p.night.ink2, nHomeCommentsHoverBg),
       4.5,
@@ -640,8 +642,18 @@ export async function verifyTokensContrast() {
       4.5,
     );
     runContrast(
-      `[${p.key} night home-comments hover] accent-indigo-ink`,
-      wcagContrast("#afc6d8", nHomeCommentsHoverBg),
+      `[${p.key} night home-comments hover] accent-vermilion-ink`,
+      wcagContrast("#f09f95", nHomeCommentsHoverBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night bulletin-latest] ink-primary`,
+      wcagContrast(p.night.ink1, nBulletinLatestBg),
+      10.0,
+    );
+    runContrast(
+      `[${p.key} night bulletin-latest] accent-vermilion-ink`,
+      wcagContrast("#f09f95", nBulletinLatestBg),
       4.5,
     );
   }

@@ -6,6 +6,12 @@
 
 ---
 
+## 2026-12-23 Turso 免费额度治理、共读阅读时长统计、全站 S3-A/N1 纸阶、首页最近评论/公告重构与独立 `/bulletins` 页基线（迁移 `0014` · `v0.2.11`）
+
+- **53 表迁移至 `0014_turso_indexes_and_reading_time.sql` 与 Turso 免费额度深度优化**：`reading_enrollments` 新增无索引列 `reading_seconds` 与 `reading_time_through`（同步 Drizzle Schema 与契约），新增部分索引 `idx_works_recent_public`（对齐首页新作与 RSS 排序消除临时 B-Tree）与 `idx_reviews_submission_live`；落地 P0 + P1 全套读/写行治理：`literary-clock.ts` 小时级缓存目录与排除项（热命中 0 查询）并暂停隐藏页签轮询、`SearchModal` / `SalonComposer` 380ms/≥2 字自动联想（按回车保留单字搜索）与 `scope=works` 轻量查询、`search-directory.ts` 公开分面独立缓存、`author-profile.ts` 拆 `UNION ALL` + 公开主页标签缓存、`desk/curator/_data.ts` 单次 `WITH vote_stats` 聚合、全仓 4 处 `json_each` 改 `CROSS JOIN`、随机推荐共享缓存目录与独立上下篇 `slug` 范围查询、评议物化 `visible_works` 与前置翻页、首页最近评论 `comments` 先行与顶栏未读 60s 合并。
+- **共读阅读时长统计（M1）与 5 分钟合批同步**：`ReadingRoomClient` 保留 `650ms` 本地续读位、将网络同步合并为 5 分钟活跃批/切章/离页去重 `sendBeacon`（读写降 98.67%），仅统计可见获焦且 120s 内有交互的前台时长并跨页签去重；`syncReadingProgress` 原子水位累计防重放并支持 `timeOnly`；`ProgressMatrixSection` 新增独立等宽「阅读时长」列（`3h 42m / 42m / —`）与顶栏「我的阅读」胶囊，严格隔离未报名访客。
+- **全站 S3-A / N1 视觉统筹、精修 C1 最近评论、B2+B2-H2 公告与独立 P2 `/bulletins` 页**：`tokens.css` / `appearance.ts` / `offline-shell.html` / `apps/mobile` 升级日间 S3-A 宣纸微光 + 双段轻纸影与夜间 N1 温润墨砚（840 项对比度校验 0 违规）；首页最近评论移除冷靛青改为同亮 S3-A/N1 纸面与静/动朱砂对比（移动端去粗左竖边齐边、默认 3 条可展开）；首页公告升级 B2+B2-H2 置顶独立单行首卡（更新日志与置顶站务公告同阶层级）+ `BulletinDetailRenderer` 版本时间轴差分（`Asia/Shanghai` 日期），新增独立居中单栏 `/bulletins` 页（首页与页脚双入口，`BULLETINS_PAGE_COPY` 接入 `/desk/admin/copy`）；修复 `/past` `.wp-future-anchor` 缺少 `width: max-content` 导致的「· 穿越未来 →」展开塌陷。网页与双端共用 `apps/web/src/config/mobile-releases/0.2.11.json` 升级至 `v0.2.11`。
+
 ## 2026-12-22 书摘实时预览、Android 剪贴板修复、选文浮条/时光机重构、首页「最近评论」、全仓去盲审及统一公告日志基线（`v0.2.10`）
 
 - **书摘实时同步预览与选文浮条重构**：`excerpt-card-export.ts` 与 `ExcerptShareDialog` 抽离 `drawExcerptCardSync()`（`useLayoutEffect` 同步绘制可见 `<canvas>`、有界确认字体缓存与 `onLateReady` 晚到补绘、立即预编码 `<img>`、关闭清理 `previewState` 防复用已撤销 URL、手机端不透明无缝粘顶预览栏并在字体开关旁显示当前生效字体名）；`SelectionFloatBar` 升级底部双层纤窄刊笺条（`popover="manual"` + `role="toolbar"` + `focusgroup` 及隐藏节点过滤 fallback、手机 `<= 96px` 单行等分、平板/触控全热区 `>= 44×44px`）。

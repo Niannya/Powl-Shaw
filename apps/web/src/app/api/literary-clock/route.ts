@@ -8,8 +8,8 @@
 import type { LiteraryClockQuoteDto } from "@powlshaw/contracts";
 import { NextResponse } from "next/server";
 
-import { getDatabase } from "../../../server/db";
 import {
+  getPublishedClockCatalog,
   formatShanghaiClock,
   isValidClockValue,
   loadLiteraryClock,
@@ -29,8 +29,8 @@ export async function GET(request: Request): Promise<Response> {
 
   let quotes: readonly LiteraryClockQuoteDto[];
   try {
-    const handle = await getDatabase();
-    quotes = await loadLiteraryClock(handle.client, hhmm);
+    const catalog = await getPublishedClockCatalog();
+    quotes = await loadLiteraryClock(null, hhmm, catalog);
   } catch {
     quotes = staticFallbackQuotes(hhmm ?? formatShanghaiClock(new Date()));
   }

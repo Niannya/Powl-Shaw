@@ -90,8 +90,14 @@ export interface ReviewEventPageBundle {
 
 async function getReviewsIndexCached(): Promise<ReviewsIndexView> {
   "use cache";
-  cacheLife("minutes");
-  cacheTag(CACHE_TAGS.reviewsIndex(), CACHE_TAGS.publicProfiles());
+  cacheLife("hours");
+  cacheTag(
+    CACHE_TAGS.reviewsIndex(),
+    CACHE_TAGS.eventsIndex(),
+    CACHE_TAGS.publicProfiles(),
+    "works-index",
+    "home",
+  );
   const handle = await getDatabase();
   return getReviewsIndexView(handle.client);
 }
@@ -151,22 +157,32 @@ export async function loadPaginatedReviewWorkGroups(options: {
 }> {
   const handle = await getDatabase();
   const client = handle.client;
+  const limit = options.targetOnly
+    ? 0
+    : Math.max(1, Math.min(options.limit ?? REVIEWS_PAGE_BATCH_SIZE, 60));
   // Core owns visibility, identity and ordering, including all continuation pages.
   const view = await getReviewEventView(client, {
     eventSlug: options.eventSlug,
     trackSlug: options.trackSlug,
+    page: { offset: options.offset, limit, target: options.targetWorkSlug },
     ...(options.actorId ? { actorId: options.actorId } : {}),
   });
   const all = view?.activeTrackSlug === options.trackSlug ? view.workGroups : [];
-  const limit = Math.max(1, Math.min(options.limit ?? REVIEWS_PAGE_BATCH_SIZE, 60));
-  const groups = options.targetOnly ? [] : all.slice(options.offset, options.offset + limit);
+  const totalWorks =
+    view?.activeTrackSlug === options.trackSlug ? (view.totalWorksInTrack ?? 0) : 0;
+  const groups = all.filter(
+    (g) =>
+      g.work.kind === "work" &&
+      Number(g.work.indexLabel) > options.offset &&
+      Number(g.work.indexLabel) <= options.offset + limit,
+  );
   const target = all.find(
     (g) => g.work.kind === "work" && g.work.workSlug === options.targetWorkSlug,
   );
   return {
     groups,
-    totalWorks: all.length,
-    hasMore: !options.targetOnly && options.offset + groups.length < all.length,
+    totalWorks,
+    hasMore: !options.targetOnly && options.offset + groups.length < totalWorks,
     targetGroup: target && !groups.includes(target) ? target : null,
   };
 }
@@ -187,6 +203,7 @@ export async function confirmReviewDeepLinkTarget(input: {
   const view = await getReviewEventView(handle.client, {
     eventSlug: input.eventSlug,
     trackSlug: input.trackSlug,
+    page: { offset: 0, limit: 0, target: input.workSlug },
     ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
   });
   if (view === null) return false;

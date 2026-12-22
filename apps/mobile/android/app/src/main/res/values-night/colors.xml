@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#181511</color>
-    <color name="colorPrimaryDark">#181511</color>
+    <color name="colorPrimary">#161412</color>
+    <color name="colorPrimaryDark">#161412</color>
     <color name="colorAccent">#CC6258</color>
-    <color name="ps_splash_bg">#181511</color>
+    <color name="ps_splash_bg">#161412</color>
 </resources>

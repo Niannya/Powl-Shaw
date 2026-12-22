@@ -1857,27 +1857,33 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   }
 }
 
-/* V6 Home Right-Rail Recent Comments Indigo Marginalia Panel (`v0.2.10`) */
+/* V6 Home Right-Rail Recent Comments — Refined C1 Unified S3-A/N1 Paper (`v0.2.11`) */
 .ps-home-comments-panel {
-  border-inline-start: 2px solid var(--border-home-comments-spine);
-  border-block-end: 1px solid var(--border-hair);
+  border: 1px solid var(--border-hair);
   background-color: var(--surface-home-comments);
+  box-shadow: var(--shadow-sheet-subtle);
 }
 
 .ps-home-comment-link {
+  position: relative;
   display: block;
+  min-height: 44px;
   padding: 0.72rem 0.9rem;
   color: var(--ink-primary);
   text-decoration: none;
-  transition: background-color var(--dur-hover) var(--ease-editorial);
+  transition:
+    background-color var(--dur-hover) var(--ease-editorial),
+    box-shadow var(--dur-hover) var(--ease-editorial);
 }
 
 @media (hover: hover) {
   .ps-home-comment-link:hover {
     background-color: var(--surface-home-comments-hover);
+    box-shadow: inset 2px 0 0 var(--border-home-comments-spine);
     text-decoration: none;
   }
   .ps-home-comment-link:hover .ps-home-comment-target {
+    color: var(--accent-vermilion-ink);
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }
@@ -1886,11 +1892,19 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
 .ps-home-comment-link:active,
 .ps-home-comment-link:focus-visible {
   background-color: var(--surface-home-comments-hover);
+  box-shadow: inset 2px 0 0 var(--border-home-comments-spine);
   text-decoration: none;
 }
 
+.ps-home-comment-link:active .ps-home-comment-target,
+.ps-home-comment-link:focus-visible .ps-home-comment-target {
+  color: var(--accent-vermilion-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
 .ps-home-comment-link:focus-visible {
-  outline: 2px solid var(--accent-indigo-ink);
+  outline: 2px solid var(--accent-vermilion);
   outline-offset: -2px;
 }
 
@@ -1901,29 +1915,39 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   align-items: center;
   justify-content: center;
   border: 0;
-  border-inline-start: 2px solid var(--border-home-comments-spine);
-  border-block-end: 1px solid var(--border-hair);
-  background-color: var(--surface-home-comments);
-  color: var(--accent-indigo-ink);
+  border-top: 1px solid var(--border-hair);
+  background-color: var(--bg-whisper);
+  color: var(--ink-secondary);
   font-family: var(--font-ui);
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
+  transition:
+    background-color var(--dur-hover) var(--ease-editorial),
+    color var(--dur-hover) var(--ease-editorial);
+}
+
+@media (min-width: 1024px) {
+  .ps-home-comments-toggle {
+    display: none;
+  }
 }
 
 @media (hover: hover) {
   .ps-home-comments-toggle:hover {
-    background-color: var(--surface-home-comments-hover);
+    background-color: var(--bg-panel-hover);
+    color: var(--ink-primary);
   }
 }
 
 .ps-home-comments-toggle:active,
 .ps-home-comments-toggle:focus-visible {
-  background-color: var(--surface-home-comments-hover);
+  background-color: var(--bg-panel-hover);
+  color: var(--ink-primary);
 }
 
 .ps-home-comments-toggle:focus-visible {
-  outline: 2px solid var(--accent-indigo-ink);
+  outline: 2px solid var(--accent-vermilion);
   outline-offset: -2px;
 }
 
@@ -1946,13 +1970,24 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   font-family: var(--font-body-serif);
   font-size: 12.5px;
   line-height: 1.35;
-  color: var(--accent-indigo-ink);
+  color: var(--ink-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  transition: color var(--dur-hover) var(--ease-editorial);
 }
 
-/* V6 Native `<details>` Announcement Accordion (`09 §2.2` + `modern-web-guidance` `accordion`) */
+/* V6 Native `<details>` Announcement Accordion (`09 §2.2`, B2 + B2-H2 & `modern-web-guidance` `accordion`) */
+.ps-bulletin-card {
+  border: 1px solid var(--border-hair);
+  background-color: var(--bg-sheet);
+  box-shadow: var(--shadow-sheet-subtle);
+}
+
+.ps-bulletin-card--pinned {
+  border-top: 2px solid var(--accent-vermilion);
+}
+
 .ps-bulletin-item {
   border-bottom: 1px solid var(--row-rule-l3);
 }
@@ -1962,9 +1997,11 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
 .ps-bulletin-summary {
   list-style: none;
   display: flex;
-  align-items: baseline;
-  gap: 0.65rem;
-  padding: 0.72rem 0.25rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 44px;
+  padding: 0.7rem 0.95rem;
   cursor: pointer;
   transition: background-color var(--dur-hover) var(--ease-editorial);
 }
@@ -1972,12 +2009,16 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   display: none;
 }
 .ps-bulletin-summary:hover {
-  background-color: var(--bg-panel-hover);
+  background-color: var(--bg-whisper);
 }
-.ps-bulletin-summary::before {
-  content: "";
-  width: 0.5rem;
-  height: 0.5rem;
+.ps-bulletin-summary:focus-visible {
+  outline: 2px solid var(--accent-vermilion);
+  outline-offset: -2px;
+}
+.ps-bulletin-chevron {
+  display: inline-block;
+  width: 0.45rem;
+  height: 0.45rem;
   flex-shrink: 0;
   border-right: 1.4px solid var(--ink-muted);
   border-bottom: 1.4px solid var(--ink-muted);
@@ -1986,7 +2027,7 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
     transform 0.22s var(--ease-editorial),
     border-color var(--dur-hover) ease;
 }
-.ps-bulletin-item[open] > .ps-bulletin-summary::before {
+.ps-bulletin-item[open] > .ps-bulletin-summary .ps-bulletin-chevron {
   transform: translateY(-2px) rotate(45deg);
   border-color: var(--accent-vermilion);
 }
@@ -2005,6 +2046,50 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
     transition-timing-function: var(--ease-editorial);
     transition-behavior: allow-discrete;
   }
+}
+
+.ps-bulletin-prose {
+  font-family: var(--font-body-serif);
+  font-size: 0.91rem;
+  line-height: 1.82;
+  color: var(--ink-secondary);
+}
+.ps-bulletin-prose p {
+  margin: 0.45rem 0;
+}
+.ps-bulletin-prose p:first-child {
+  margin-top: 0;
+}
+.ps-bulletin-prose p:last-child {
+  margin-bottom: 0;
+}
+.ps-bulletin-prose ul,
+.ps-bulletin-prose ol {
+  margin: 0.35rem 0;
+  padding-inline-start: 1.15rem;
+}
+.ps-bulletin-prose ul {
+  list-style-type: square;
+}
+.ps-bulletin-prose li {
+  margin: 0.28rem 0;
+}
+.ps-bulletin-prose strong {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+.ps-bulletin-prose a {
+  color: var(--accent-vermilion-ink);
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.ps-bulletin-prose h3,
+.ps-bulletin-prose h4 {
+  margin: 0.75rem 0 0.3rem;
+  font-family: var(--font-display-serif);
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: var(--ink-primary);
 }
 
 /* V6 `(book)` Sticky + Transform Header Collapse (`02 §2.1–2.2`, `D74`) */
@@ -2127,6 +2212,22 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   position: sticky;
   left: 0;
   z-index: 3;
+}
+
+@media (min-width: 640px) {
+  .ps-matrix-table th.ps-matrix-time-col {
+    position: sticky;
+    left: 120px;
+    z-index: 3;
+    border-right: 1px solid var(--border-hair);
+  }
+  .ps-matrix-table td.ps-matrix-time-col {
+    position: sticky;
+    left: 120px;
+    z-index: 1;
+    background-color: var(--bg-sheet);
+    border-right: 1px solid var(--border-hair);
+  }
 }
 
 /* Subtle thin scrollbar for horizontal edition strips & reviewer trail rails */

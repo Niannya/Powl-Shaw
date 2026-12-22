@@ -41,6 +41,7 @@ import {
   readLocalReadingResume,
   saveLocalReadingResume,
   sendReadingProgressBeacon,
+  startReadingTimeTracker,
   type ReadingProgressPayload,
 } from "@/lib/ui/reading-progress-beacon";
 import { BubbleNotesDrawer } from "./BubbleNotesDrawer";
@@ -156,11 +157,12 @@ export function ReadingRoomClient({
   const [activeParagraphIndex, setActiveParagraphIndex] = useState<number>(
     initialParagraphForChapter,
   );
-  const lastReportedRef = useRef<{ paragraph: number; ratio: number; at: number }>({
-    paragraph: initialParagraphForChapter,
-    ratio: initialRatioForChapter,
-    at: 0,
-  });
+  const trackerRef = useRef<ReturnType<typeof startReadingTimeTracker> | null>(null);
+  const dirtyRef = useRef(false);
+  const completedRef = useRef(initialWorkbench.viewerEnrollment.completedChapterIndices);
+  useEffect(() => {
+    completedRef.current = workbench.viewerEnrollment.completedChapterIndices;
+  }, [workbench.viewerEnrollment.completedChapterIndices]);
 
   const { book, viewerEnrollment, tocChapters, currentChapter, bubbles, coReaderOptions } =
     workbench;
@@ -298,8 +300,7 @@ export function ReadingRoomClient({
         ...(overrides?.updatePosition !== undefined
           ? { updatePosition: overrides.updatePosition }
           : { updatePosition: true }),
-        completedChapterIndices:
-          overrides?.completedChapterIndices ?? viewerEnrollment.completedChapterIndices,
+        completedChapterIndices: overrides?.completedChapterIndices ?? completedRef.current,
         ...(overrides?.spoilerLockEnabled !== undefined
           ? { spoilerLockEnabled: overrides.spoilerLockEnabled }
           : {}),
@@ -307,13 +308,7 @@ export function ReadingRoomClient({
         accountScope,
       };
     },
-    [
-      accountScope,
-      book.slug,
-      book.totalChapters,
-      currentChapter.chapterIndex,
-      viewerEnrollment.completedChapterIndices,
-    ],
+    [accountScope, book.slug, book.totalChapters, currentChapter.chapterIndex],
   );
 
   // Flush offline progress queue on mount and online reconnection (strictly scoped to current account)
@@ -327,96 +322,73 @@ export function ReadingRoomClient({
     return () => window.removeEventListener("online", handleOnline);
   }, [accountScope, viewerEnrollment.isEnrolled]);
 
-  // Track live viewport position with trailing debounce, heartbeat, pagehide/visibilitychange, AND SPA unmount flush.
-  useEffect(() => {
-    let debounceTimer: number | null = null;
+  const postNow = useCallback((payload: ReadingProgressPayload) => {
+    const readingIntervals = trackerRef.current?.take();
+    dirtyRef.current = false;
+    return postReadingProgress({ ...payload, readingIntervals });
+  }, []);
 
-    const persistPositionNow = (mode: "post" | "beacon") => {
+  useEffect(() => {
+    let timer: number | undefined;
+    suppressExitSaveRef.current = false;
+    dirtyRef.current = false;
+    const save = () => {
       if (restoringRef.current || suppressExitSaveRef.current) return;
-      const paragraph = scrollParagraphRef.current;
-      const ratio = scrollRatioRef.current;
-      const nowIso = new Date().toISOString();
       saveLocalReadingResume(
         {
           bookSlug: book.slug,
           chapterIndex: currentChapter.chapterIndex,
-          scrollParagraph: paragraph,
-          scrollRatio: ratio,
-          savedAt: nowIso,
+          scrollParagraph: scrollParagraphRef.current,
+          scrollRatio: scrollRatioRef.current,
+          savedAt: new Date().toISOString(),
         },
         accountScope,
       );
-      if (!viewerEnrollment.isEnrolled) return;
-      const payload = buildProgressPayload({
-        currentChapterIndex: currentChapter.chapterIndex,
-        currentScrollParagraph: paragraph,
-        currentScrollRatio: ratio,
-        updatePosition: true,
-      });
-      lastReportedRef.current = { paragraph, ratio, at: Date.now() };
-      if (mode === "beacon") {
-        sendReadingProgressBeacon(payload);
-      } else {
-        void postReadingProgress(payload);
-      }
     };
-
     const onScroll = () => {
-      if (restoringRef.current) return;
+      if (restoringRef.current || suppressExitSaveRef.current) return;
       const { paragraph, ratio } = measureCurrentPosition();
-      const changed =
-        paragraph !== scrollParagraphRef.current ||
-        Math.abs(ratio - scrollRatioRef.current) >= 0.04;
-      if (!changed) return;
+      if (
+        paragraph === scrollParagraphRef.current &&
+        Math.abs(ratio - scrollRatioRef.current) < 0.04
+      )
+        return;
       scrollParagraphRef.current = paragraph;
       scrollRatioRef.current = ratio;
       setActiveParagraphIndex(paragraph);
-
-      // Save local resume promptly and schedule trailing server sync 650ms after scrolling settles.
-      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
-      debounceTimer = window.setTimeout(() => {
-        debounceTimer = null;
-        persistPositionNow("post");
-      }, 650);
-
-      // Periodic 4s heartbeat during continuous long scrolling.
-      const now = Date.now();
-      if (
-        (paragraph !== lastReportedRef.current.paragraph ||
-          Math.abs(ratio - lastReportedRef.current.ratio) >= 0.12) &&
-        now - lastReportedRef.current.at >= 4000
-      ) {
-        persistPositionNow("post");
-      }
+      dirtyRef.current = true;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(save, 650);
     };
-
-    const flushBeacon = () => {
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
+    const flush = (
+      readingIntervals: NonNullable<ReadingProgressPayload["readingIntervals"]>,
+      exit: boolean,
+    ) => {
+      const position = dirtyRef.current && !restoringRef.current && !suppressExitSaveRef.current;
+      if (!position && !readingIntervals.length) return;
+      if (position) {
+        window.clearTimeout(timer);
+        save();
+        dirtyRef.current = false;
       }
-      persistPositionNow("beacon");
+      const payload = { ...buildProgressPayload(), readingIntervals, timeOnly: !position };
+      if (exit) sendReadingProgressBeacon(payload);
+      else void postReadingProgress(payload);
     };
-
-    const onVisibilityChange = () => {
-      if (document.visibilityState === "hidden") {
-        flushBeacon();
-      }
-    };
-
+    const tracker =
+      viewerEnrollment.isEnrolled && accountScope
+        ? startReadingTimeTracker(accountScope, book.slug, flush)
+        : null;
+    trackerRef.current = tracker;
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("pagehide", flushBeacon);
-    document.addEventListener("visibilitychange", onVisibilityChange);
+    if (!tracker) window.addEventListener("pagehide", save);
     return () => {
-      if (debounceTimer !== null) {
-        window.clearTimeout(debounceTimer);
-        debounceTimer = null;
-      }
-      // Flush on SPA route navigation (e.g. clicking "返回书目", navbar links, or browser Back).
-      persistPositionNow("beacon");
+      window.clearTimeout(timer);
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("pagehide", flushBeacon);
-      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("pagehide", save);
+      if (!tracker && dirtyRef.current) save();
+      tracker?.stop();
+      trackerRef.current = null;
     };
   }, [
     accountScope,
@@ -482,9 +454,7 @@ export function ReadingRoomClient({
     setTogglingLock(true);
     setBannerNotice(null);
     const nextEnabled = !viewerEnrollment.spoilerLockEnabled;
-    const outcome = await postReadingProgress(
-      buildProgressPayload({ spoilerLockEnabled: nextEnabled }),
-    );
+    const outcome = await postNow(buildProgressPayload({ spoilerLockEnabled: nextEnabled }));
     if (outcome.ok) {
       setBannerNotice({
         variant: "info",
@@ -501,6 +471,7 @@ export function ReadingRoomClient({
   }, [
     catalog.errors.unexpectedErrorDescription,
     buildProgressPayload,
+    postNow,
     p5.spoilerLockToggledOff,
     p5.spoilerLockToggledOn,
     refreshWorkbench,
@@ -533,7 +504,7 @@ export function ReadingRoomClient({
       const mergedCompleted = Array.from(
         new Set([...viewerEnrollment.completedChapterIndices, currentChapter.chapterIndex]),
       ).sort((a, b) => a - b);
-      const outcome = await postReadingProgress(
+      const outcome = await postNow(
         buildProgressPayload({
           lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
           lastScrollParagraph:
@@ -614,9 +585,7 @@ export function ReadingRoomClient({
       const completed = [
         ...new Set([...viewerEnrollment.completedChapterIndices, finalIndex]),
       ].sort((a, b) => a - b);
-      const result = await postReadingProgress(
-        buildProgressPayload({ completedChapterIndices: completed }),
-      );
+      const result = await postNow(buildProgressPayload({ completedChapterIndices: completed }));
       if (!result.ok) {
         setBannerNotice({ variant: "error", text: catalog.errors.serviceUnavailableDescription });
         return;
@@ -776,7 +745,7 @@ export function ReadingRoomClient({
               accountScope,
             );
             if (viewerEnrollment.isEnrolled) {
-              void postReadingProgress(
+              void postNow(
                 buildProgressPayload({
                   currentChapterIndex: currentChapter.chapterIndex,
                   currentScrollParagraph: pIdx,
@@ -827,7 +796,6 @@ export function ReadingRoomClient({
         scrollParagraphRef.current = targetPara;
         scrollRatioRef.current = targetRatio;
         setActiveParagraphIndex(targetPara);
-        lastReportedRef.current = { paragraph: targetPara, ratio: targetRatio, at: Date.now() };
       };
       const frame = window.requestAnimationFrame(() => {
         applyRestore();
@@ -874,9 +842,8 @@ export function ReadingRoomClient({
       },
       accountScope,
     );
-    if (viewerEnrollment.isEnrolled) {
-      lastReportedRef.current = { paragraph: 0, ratio: 0, at: Date.now() };
-      void postReadingProgress(
+    if (viewerEnrollment.isEnrolled && !matchesCurrentChapter) {
+      void postNow(
         buildProgressPayload({
           currentChapterIndex: currentChapter.chapterIndex,
           currentScrollParagraph: 0,
@@ -894,6 +861,7 @@ export function ReadingRoomClient({
     book.slug,
     book.totalChapters,
     buildProgressPayload,
+    postNow,
     currentChapter.chapterIndex,
     initialWorkbench.viewerEnrollment.lastReadAt,
     scrollToParagraph,

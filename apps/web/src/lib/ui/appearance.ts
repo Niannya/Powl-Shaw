@@ -110,28 +110,28 @@ export const V6_PAPERS: readonly V6PaperOption[] = [
     label: "paperWashi",
     darkLabel: "paperWashiDark",
     dayHex: "#F9F8F5",
-    nightHex: "#181511",
+    nightHex: "#161412",
   },
   {
     key: "porcelain",
     label: "paperPorcelain",
     darkLabel: "paperPorcelainDark",
     dayHex: "#F6F6F4",
-    nightHex: "#161718",
+    nightHex: "#141517",
   },
   {
     key: "dawn",
     label: "paperDawn",
     darkLabel: "paperDawnDark",
     dayHex: "#F4F6F6",
-    nightHex: "#11171B",
+    nightHex: "#10151A",
   },
   {
     key: "gallery",
     label: "paperGallery",
     darkLabel: "paperGalleryDark",
-    dayHex: "#FAFAFA",
-    nightHex: "#0E0E0E",
+    dayHex: "#F8F8F7",
+    nightHex: "#0B0B0C",
   },
 ];
 

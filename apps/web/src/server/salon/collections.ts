@@ -160,7 +160,7 @@ export async function resolveSelectionWithNotes(
 ): Promise<ResolvedCollectionPayload | null> {
   const { rows } = await client.execute({
     sql:
-      `SELECT w.id, w.slug FROM json_each(?) j JOIN works w ON w.slug=j.value
+      `SELECT w.id, w.slug FROM json_each(?) j CROSS JOIN works w ON w.slug=j.value
  WHERE ` +
       eligible +
       ` AND (?=0 OR w.visibility='published') ORDER BY j.key`,
@@ -377,7 +377,7 @@ export async function collectionDraft(
   );
   const items = await client.execute({
     sql:
-      `SELECT w.id, w.slug FROM json_each(?) j JOIN works w ON w.id=j.value WHERE ` +
+      `SELECT w.id, w.slug FROM json_each(?) j CROSS JOIN works w ON w.id=j.value WHERE ` +
       eligible +
       ` ORDER BY j.key`,
     args: [JSON.stringify(refs), Number(personal), userId],

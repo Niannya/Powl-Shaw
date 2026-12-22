@@ -34,7 +34,7 @@ await src.execute("VACUUM INTO '<repo>/.local-data/local.db'"); // 目标文件�
 ```powershell
 # 先看清单（默认即 dry-run，不传 --url 会拒绝执行）
 node --import ./scripts/ts-run.mjs apps/web/scripts/apply-library-corrections.ts `
-  --url "file:E:/Tzimtzum/powlshaw/.local-data/preview-v7.db" --dry-run
+  --url "file:E:/Tzimtzum/powl-shaw/powlshaw/.local-data/preview-v7.db" --dry-run
 
 # 确认后落库
 node --import ./scripts/ts-run.mjs apps/web/scripts/apply-library-corrections.ts `

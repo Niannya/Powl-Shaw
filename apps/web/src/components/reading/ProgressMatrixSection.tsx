@@ -7,6 +7,34 @@ import { Icon, PaperButton, PaperDialog, StatusNotice } from "@/components/primi
 import { formatSiteCopy } from "@/config/site-copy";
 import { getClientAccountScope } from "@/lib/ui/auth-cookie";
 
+function formatReadingDurationCompact(seconds: number | undefined, emptyLabel: string): string {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+    return emptyLabel;
+  }
+  const rounded = Math.floor(seconds);
+  if (rounded < 60) return "< 1m";
+  const totalMinutes = Math.floor(rounded / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours <= 0) return `${minutes}m`;
+  if (minutes === 0) return `${hours}h`;
+  return `${hours}h ${minutes}m`;
+}
+
+function formatReadingDurationVerbose(seconds: number | undefined): string | null {
+  if (typeof seconds !== "number" || !Number.isFinite(seconds) || seconds <= 0) {
+    return null;
+  }
+  const rounded = Math.floor(seconds);
+  if (rounded < 60) return "不足 1 分钟";
+  const totalMinutes = Math.floor(rounded / 60);
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours <= 0) return `${minutes} 分钟`;
+  if (minutes === 0) return `${hours} 小时`;
+  return `${hours} 小时 ${minutes} 分钟`;
+}
+
 export interface ProgressMatrixSectionProps {
   readonly bookSlug: string;
   readonly totalChapters: number;
@@ -113,6 +141,7 @@ export function ProgressMatrixSection({
         lastScrollParagraph: number;
         completedChapterIndices: number[];
         spoilerLockEnabled: boolean;
+        readingSeconds?: number;
       };
 
       const refreshedMatrixRes = await fetch(
@@ -130,6 +159,7 @@ export function ProgressMatrixSection({
           myEnrollment: {
             lastChapterIndex: updated.lastChapterIndex,
             lastScrollParagraph: updated.lastScrollParagraph,
+            readingSeconds: updated.readingSeconds ?? myEnrollment.readingSeconds ?? 0,
             completedChapterIndices: updated.completedChapterIndices,
             spoilerLockEnabled: updated.spoilerLockEnabled,
           },
@@ -193,19 +223,37 @@ export function ProgressMatrixSection({
     );
   }
 
+  const myReadingSeconds = myEnrollment?.readingSeconds ?? 0;
+  const myReadingCompact = formatReadingDurationCompact(myReadingSeconds, p5.matrixTimeEmpty);
+  const myReadingVerbose = formatReadingDurationVerbose(myReadingSeconds);
+
   return (
     <section
       aria-label={readingCopy.progressMatrixTitle}
-      className="border border-[var(--border-hair)] bg-[var(--bg-sheet)]"
+      className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--shadow-sheet-subtle)]"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
         <div className="flex flex-col gap-1">
-          <h2 className="m-0 flex items-center gap-2 font-[family-name:var(--font-display-serif)] text-[1.05rem] font-normal text-[var(--ink-primary)]">
-            <Icon name="grid-3x3" size={15} className="text-[var(--accent-vermilion-ink)]" />
-            <span>{readingCopy.progressMatrixTitle}</span>
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="m-0 flex items-center gap-2 font-[family-name:var(--font-display-serif)] text-[1.05rem] font-normal text-[var(--ink-primary)]">
+              <Icon name="grid-3x3" size={15} className="text-[var(--accent-vermilion-ink)]" />
+              <span>{readingCopy.progressMatrixTitle}</span>
+            </h2>
+            {myReadingSeconds > 0 ? (
+              <span
+                title={
+                  myReadingVerbose
+                    ? formatSiteCopy(p5.matrixTimeAriaTemplate, { time: myReadingVerbose })
+                    : undefined
+                }
+                className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-2 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums"
+              >
+                {formatSiteCopy(p5.matrixMyTimeTemplate, { time: myReadingCompact })}
+              </span>
+            ) : null}
+          </div>
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {p5.matrixEnrolledHint}
+            {p5.matrixEnrolledHint} · {p5.matrixTimeHint}
           </p>
         </div>
 
@@ -253,7 +301,12 @@ export function ProgressMatrixSection({
           </div>
 
           {chapterIndices.length > 0 ? (
-            <div className="ps-matrix-wrap ps-thin-scroll">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={readingCopy.progressMatrixTitle}
+              className="ps-matrix-wrap ps-thin-scroll"
+            >
               <table className="ps-matrix-table">
                 <thead>
                   <tr>
@@ -262,6 +315,12 @@ export function ProgressMatrixSection({
                       className="min-w-[120px] px-3 py-2 text-left font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
                     >
                       {readingCopy.eyebrow}
+                    </th>
+                    <th
+                      scope="col"
+                      className="ps-matrix-time-col min-w-[76px] px-2.5 py-2 text-right font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)]"
+                    >
+                      {p5.matrixTimeColumnLabel}
                     </th>
                     {chapterIndices.map((chapter) => (
                       <th
@@ -289,6 +348,17 @@ export function ProgressMatrixSection({
                       isSelf ? myEnrollment.completedChapterIndices : row.completedChapterIndices,
                     );
                     const frontier = isSelf ? myEnrollment.lastChapterIndex : row.lastChapterIndex;
+                    const rowReadingSeconds = isSelf
+                      ? (myEnrollment.readingSeconds ?? row.readingSeconds ?? 0)
+                      : (row.readingSeconds ?? 0);
+                    const rowTimeCompact = formatReadingDurationCompact(
+                      rowReadingSeconds,
+                      p5.matrixTimeEmpty,
+                    );
+                    const rowTimeVerbose = formatReadingDurationVerbose(rowReadingSeconds);
+                    const rowTimeAria = rowTimeVerbose
+                      ? formatSiteCopy(p5.matrixTimeAriaTemplate, { time: rowTimeVerbose })
+                      : p5.matrixTimeEmptyAria;
 
                     return (
                       <tr
@@ -302,12 +372,25 @@ export function ProgressMatrixSection({
                           <span className="inline-flex items-center gap-1.5">
                             <span>{row.displayName}</span>
                             {isSelf ? (
-                              <span className="border border-[var(--accent-vermilion)] px-1 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-none text-[var(--accent-vermilion-ink)]">
+                              <span className="border border-[var(--accent-vermilion)] px-1 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
                                 {p5.matrixSelfBadge}
                               </span>
                             ) : null}
                           </span>
                         </th>
+                        <td
+                          title={rowTimeAria}
+                          aria-label={rowTimeAria}
+                          className={`ps-matrix-time-col px-2.5 py-1.5 text-right font-[family-name:var(--font-mono)] text-[12px] whitespace-nowrap tabular-nums ${
+                            rowReadingSeconds <= 0
+                              ? "text-[var(--ink-muted)]"
+                              : isSelf
+                                ? "font-medium text-[var(--accent-vermilion-ink)]"
+                                : "text-[var(--ink-secondary)]"
+                          }`}
+                        >
+                          {rowTimeCompact}
+                        </td>
                         {chapterIndices.map((chapter) => {
                           const isDone = doneSet.has(chapter);
                           const isCurrent = !isDone && chapter === frontier;

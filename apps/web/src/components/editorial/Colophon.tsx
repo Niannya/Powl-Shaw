@@ -106,6 +106,14 @@ export function Colophon({
               <Icon name="mail" size={16} />
             </a>
             <Link
+              href="/bulletins"
+              aria-label={p3.bulletinsIconAria}
+              title={p3.bulletinsIconAria}
+              className="ps-icon-action h-[36px] w-[36px] max-sm:h-[44px] max-sm:w-[44px]"
+            >
+              <Icon name="file-text" size={16} />
+            </Link>
+            <Link
               href="/about"
               aria-label={colophon.aboutLabel}
               title={colophon.aboutLabel}

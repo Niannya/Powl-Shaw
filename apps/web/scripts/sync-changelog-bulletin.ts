@@ -51,9 +51,18 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   },
 };
 
-const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.2.10）";
+const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.2.11）";
 
-const DETAIL_HTML = `<h3>v0.2.10（2026-12-22）</h3>
+const DETAIL_HTML = `<h3>v0.2.11（2026-12-23）</h3>
+<ul>
+<li><strong>Turso 数据库读/写行深度治理</strong>：文学时钟接入小时级目录缓存并暂停后台页签轮询；修复全仓 4 处 <code>json_each</code> 连接顺序、策展台活动票数相关子查询、作者主页评议双扫与随机推荐全表扫描；搜索联想调优为 380ms / ≥2 字防抖（按回车仍完整支持单字检索）；新增迁移 0014 精准部分索引并将共读进度同步合批，大幅降低日常数据库消耗。</li>
+<li><strong>共读进度表新增阅读时长统计</strong>：仅计入阅读室前台活跃停留时长并多页签去重，搭车合批同步零额外查询；进度矩阵新增独立等宽「阅读时长」列与顶栏「我的阅读」胶囊，严守已报名成员私有可见边界。</li>
+<li><strong>全站宣纸微光板面（S3-A）与夜间温润墨砚（N1）</strong>：保留四套高明度轻盈页底，将卡片柔化为同温宣白/素瓷/玉白并配顶部微光与两段轻纸影；夜间四套墨砚去浊提纯并同步至离线壳与移动端原生启动底色（840 项对比度校验 0 违规）。</li>
+<li><strong>首页「最近评论」配色与移动端齐边优化</strong>：移除冷靛青色块，改为与左侧目录同亮同温的纸页卡片与清晰的静/动朱砂对比；移动端移除粗左竖边，与上方板块严格齐边并默认展示 3 条可展开。</li>
+<li><strong>公告板块重构与独立全部公告页</strong>：首页置顶公告（更新日志与置顶站务公告享同阶视觉层级）采用素纸单行齐整首卡与版本时间轴清晰差分；新增独立 <code>/bulletins</code> 居中单栏全部公告页（首页与页脚双入口，全部文案支持后台文案管理台编辑）。</li>
+<li><strong>时光机「穿越未来」展开修复</strong>：修复旧站右上角「时间机器」绝对定位宽度塌陷，恢复悬停/轻触原位向左平滑浮展「· 穿越未来 →」（零抖动）。</li>
+</ul>
+<h3>v0.2.10（2026-12-22）</h3>
 <ul>
 <li><strong>书摘分享实时预览</strong>：重构绘制管线，切换版式与排版选项当帧同步重绘样图，手机端固定预览区便于边调边看，并在字体开关旁标示当前生效阅读字体。</li>
 <li><strong>Android 复制图片与选文浮条重构</strong>：Android 10+ 改用单槽 MediaStore 公共图片 URI（自动替换旧槽位不占相册）配合显式包授权与 FileProvider 降级，解决 QQ / 微信确认发送剪贴板图片失效问题；选文浮条重构为底部双层纤窄刊笺条，单行等分不折行。</li>
@@ -103,7 +112,7 @@ async function main() {
   const client = createLibsqlClient(authToken ? { url, authToken } : { url });
   const bodyHtml = sanitize(`<p>${SUMMARY_MD}</p>`);
   const detailHtml = sanitize(DETAIL_HTML);
-  const publishedAt = "2026-12-22T13:30:00.000Z";
+  const publishedAt = new Date().toISOString();
 
   const adminRes = await client.execute({
     sql: "SELECT id FROM users WHERE role = 'admin' AND status = 'active' AND is_active = 1 ORDER BY created_at ASC LIMIT 1",

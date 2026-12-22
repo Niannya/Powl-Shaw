@@ -465,15 +465,21 @@ export async function loadAuthorProfile(
                  e.title AS event_title,
                  t.track_variant AS track_variant,
                  w.title AS work_title, w.slug AS work_slug
-            FROM reviews r
-            LEFT JOIN event_judges j ON j.id = r.judge_id AND j.event_id = r.event_id
+            FROM (
+              SELECT r.id,r.event_id,r.track_id,r.submission_id,r.as_self,r.judge_display_name,r.body_html,r.created_at
+                FROM reviews r INDEXED BY idx_reviews_reviewer_live
+               WHERE r.as_self=1 AND r.reviewer_user_id=? AND r.deleted_at IS NULL
+              UNION ALL
+              SELECT r.id,r.event_id,r.track_id,r.submission_id,r.as_self,r.judge_display_name,r.body_html,r.created_at
+                FROM event_judges j
+                CROSS JOIN reviews r INDEXED BY idx_reviews_judge_live ON r.judge_id=j.id AND r.event_id=j.event_id
+               WHERE j.author_id IN (${visiblePenIdSql}) AND r.as_self=0 AND r.deleted_at IS NULL
+            ) r
             JOIN events e ON e.id = r.event_id
             JOIN event_tracks t ON t.id = r.track_id
             LEFT JOIN event_submissions s ON s.id = r.submission_id
             LEFT JOIN works w ON w.id = s.work_id
-           WHERE ((r.as_self=1 AND r.reviewer_user_id=?) OR (r.as_self=0 AND j.author_id IN (${visiblePenIdSql})))
-             AND e.taken_down_at IS NULL AND (s.id IS NULL OR s.advancement_status<>'withdrawn')
-             AND r.deleted_at IS NULL
+           WHERE e.taken_down_at IS NULL AND (s.id IS NULL OR s.advancement_status<>'withdrawn')
              AND (r.submission_id IS NULL OR w.visibility = 'published')
            ORDER BY r.created_at DESC, r.id DESC
            LIMIT ?`,
@@ -503,12 +509,16 @@ export async function loadAuthorProfile(
   // a publication or withdrawal invalidates this cached profile.
   const reviewDeps = await client.execute({
     sql: `SELECT DISTINCT w.slug AS slug
-            FROM reviews review
-            LEFT JOIN event_judges judge ON judge.id = review.judge_id
+            FROM (
+              SELECT submission_id FROM reviews INDEXED BY idx_reviews_reviewer_live
+               WHERE as_self=1 AND reviewer_user_id=? AND deleted_at IS NULL
+              UNION ALL
+              SELECT r.submission_id FROM event_judges j
+                CROSS JOIN reviews r INDEXED BY idx_reviews_judge_live ON r.judge_id=j.id
+               WHERE j.author_id IN (${authorIdSql}) AND r.deleted_at IS NULL
+            ) review
             JOIN event_submissions submission ON submission.id = review.submission_id
-            JOIN works w ON w.id = submission.work_id
-           WHERE ((review.as_self = 1 AND review.reviewer_user_id = ?) OR judge.author_id IN (${authorIdSql}))
-             AND review.deleted_at IS NULL`,
+            JOIN works w ON w.id = submission.work_id`,
     args: [ownerId, ...scopeAuthorIds],
   });
 

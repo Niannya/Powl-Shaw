@@ -328,6 +328,7 @@ export async function loadReadingProgressMatrixView(
       isSelf: enrollment.user_id === actorId,
       completedChapterIndices: parseCompletedIndices(enrollment.completed_chapters_json),
       lastChapterIndex: enrollment.last_chapter_index,
+      readingSeconds: enrollment.reading_seconds ?? 0,
     });
   }
   // The co-reading strip links a pen to the account homepage only when that
@@ -345,6 +346,7 @@ export async function loadReadingProgressMatrixView(
 
   const myEnrollment: ReadingProgressMatrixPrivateDto["myEnrollment"] = {
     lastChapterIndex: mine.last_chapter_index,
+    readingSeconds: mine.reading_seconds ?? 0,
     lastScrollParagraph: mine.last_scroll_paragraph,
     currentChapterIndex: mine.current_chapter_index ?? mine.last_chapter_index,
     currentScrollParagraph: mine.current_scroll_paragraph ?? mine.last_scroll_paragraph,

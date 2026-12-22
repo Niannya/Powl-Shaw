@@ -24,7 +24,7 @@ import { formatSiteCopy, P6_UI_COPY } from "@/config/site-copy";
 import { useRetryCooldown } from "@/lib/ui/use-retry-cooldown";
 
 const MAX_MENTION_HITS = 6;
-const MENTION_DEBOUNCE_MS = 200;
+const MENTION_DEBOUNCE_MS = 380;
 const NOTES_SOFT_CHAR_LIMIT = 500;
 
 interface InlineMentionMatch {
@@ -75,7 +75,7 @@ async function fetchWorkMentionHits(
   query: string,
   signal: AbortSignal,
 ): Promise<readonly SearchHitDto[]> {
-  const res = await fetch(`/api/search?q=${encodeURIComponent(query)}`, { signal });
+  const res = await fetch(`/api/search?q=${encodeURIComponent(query)}&scope=works`, { signal });
   if (!res.ok) {
     throw new Error(`search_http_${res.status}`);
   }
@@ -183,7 +183,10 @@ export function SalonComposer({
 
   const inlineMentionKey = inlineMention ? `${inlineMention.start}:${inlineMention.query}` : null;
   const inlineOpen =
-    inlineMention !== null && inlineMentionKey !== null && inlineDismissedKey !== inlineMentionKey;
+    inlineMention !== null &&
+    Array.from(inlineMention.query.trim()).length >= 2 &&
+    inlineMentionKey !== null &&
+    inlineDismissedKey !== inlineMentionKey;
   const inlineMatchesQuery =
     inlineOpen && inlineMention !== null && inlineFetch.query === inlineMention.query;
   const inlineLoading = inlineMatchesQuery && inlineFetch.loading;
@@ -272,7 +275,7 @@ export function SalonComposer({
 
   // Debounced search in toolbar `@ 关联作品` bar
   useEffect(() => {
-    if (!toolbarMentionOpen || trimmedToolbarQuery.length === 0) {
+    if (!toolbarMentionOpen || Array.from(trimmedToolbarQuery).length < 2) {
       return;
     }
 

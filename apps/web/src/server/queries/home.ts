@@ -6,6 +6,7 @@
  * "历年破晓" chronicle rails, pinned/recent public bulletins and the frozen
  * founding year. There is intentionally no total-work or total-review count.
  */
+import { createHash } from "node:crypto";
 import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
 
@@ -363,12 +364,9 @@ function mapRecentWorks(
 async function loadRecentWorks(client: LibsqlClient): Promise<WorkIndexItemDto[]> {
   const result = await client.execute({
     sql: `SELECT ${RECENT_WORK_COLUMNS}
-            FROM works w
+            FROM works w INDEXED BY idx_works_recent_public
            WHERE w.visibility = 'published'
-           ORDER BY (w.initial_published_at IS NULL) ASC,
-                    w.initial_published_at DESC,
-                    w.created_at DESC,
-                    w.id ASC
+           ORDER BY w.initial_published_at DESC, w.created_at DESC, w.id ASC
            LIMIT ?`,
     args: [RECENT_WORK_LIMIT],
   });
@@ -494,8 +492,8 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
                         WHEN c.author_id IS NOT NULL THEN a.display_name
                         ELSE u.profile_nickname END AS display_name,
                    w.slug AS work_slug, w.title AS work_title
-              FROM comments c
-              JOIN works w ON w.id = c.work_id
+              FROM comments c INDEXED BY idx_comments_created_live
+              CROSS JOIN works w ON w.id = c.work_id
               LEFT JOIN users u ON c.author_id IS NULL AND u.id=c.user_id AND u.status='active' AND u.is_active=1
               LEFT JOIN authors a ON a.id=c.author_id AND a.claimed_by_user_id IS NOT NULL
              WHERE c.deleted_at IS NULL AND c.has_heimu_spoiler = 0
@@ -615,6 +613,54 @@ export async function loadRecentComments(client: LibsqlClient): Promise<HomeRece
   return [...work, ...salon, ...review]
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
     .slice(0, RECENT_COMMENTS_LIMIT);
+}
+
+export interface PublicBulletinArchiveItem {
+  readonly anchorId: string;
+  readonly isChangelog: boolean;
+  readonly bodyHtml: string;
+  readonly detailHtml: string | null;
+  readonly isPinned: boolean;
+  readonly publishedAt: string;
+}
+
+export async function loadAllPublicBulletins(
+  client: LibsqlClient,
+  nowIso: string = new Date().toISOString(),
+): Promise<PublicBulletinArchiveItem[]> {
+  const result = await client.execute({
+    sql: `SELECT id, body_html, detail_html, is_pinned, published_at FROM bulletins
+           WHERE published_at <= ?
+           ORDER BY is_pinned DESC, published_at DESC, id DESC`,
+    args: [nowIso],
+  });
+  return result.rows.map((row) => {
+    const id = readString(row, "id");
+    const main = id === "bulletin-site-changelog";
+    const detailHtml = readNullableString(row, "detail_html");
+    return {
+      anchorId: main
+        ? "site-changelog"
+        : "b-" + createHash("sha256").update(id).digest("hex").slice(0, 10),
+      isChangelog: main || /<h3[^>]*>\s*v\d+\.\d+/i.test(detailHtml ?? ""),
+      bodyHtml: readString(row, "body_html"),
+      detailHtml,
+      isPinned: readNumber(row, "is_pinned") === 1,
+      publishedAt: readString(row, "published_at"),
+    };
+  });
+}
+
+async function getAllPublicBulletinsCached(): Promise<PublicBulletinArchiveItem[]> {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("home");
+  return loadAllPublicBulletins((await getDatabase()).client);
+}
+
+export async function getAllPublicBulletins(): Promise<PublicBulletinArchiveItem[]> {
+  await connection();
+  return getAllPublicBulletinsCached();
 }
 
 async function loadBulletins(

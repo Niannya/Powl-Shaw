@@ -181,7 +181,7 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
   // Count the same reviews as the reader, including free reviews and keeping
   // withdrawn entries available as history. Deduplicate works across rounds.
   const countsResult = await client.execute({
-    sql: `WITH visible_works AS (
+    sql: `WITH visible_works AS MATERIALIZED (
             SELECT es.event_id, es.work_id, e.edition_number
               FROM event_submissions es
               JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL
@@ -384,10 +384,15 @@ function sqlPlaceholders(count: number): string {
   return Array.from({ length: count }, () => "?").join(", ");
 }
 
+const PAGE_SUBMISSIONS_SQL = `AND r.submission_id IN (
+  SELECT id FROM event_submissions WHERE work_id IN (SELECT value FROM json_each(?))
+)`;
+
 async function loadReviewRows(
   client: LibsqlClient,
   eventIds: readonly string[],
   trackSlug: string,
+  pageIds?: string,
 ): Promise<ReviewJoinRow[]> {
   const result = await client.execute({
     sql: `SELECT r.id, r.event_id, es.advancement_status, (SELECT slug FROM events WHERE id=r.event_id) AS event_slug, r.judge_id,r.version,r.as_self,
@@ -409,8 +414,9 @@ async function loadReviewRows(
             LEFT JOIN authors a ON a.id = ej.author_id
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND r.deleted_at IS NULL
              AND ${ELIGIBLE_REVIEW_PREDICATE_SQL} AND et.slug=?
+             ${pageIds ? PAGE_SUBMISSIONS_SQL : ""}
            ORDER BY et.sort_order ASC, r.created_at ASC, r.id ASC`,
-    args: [...eventIds, trackSlug],
+    args: [...eventIds, trackSlug, ...(pageIds ? [pageIds] : [])],
   });
   return result.rows as unknown as ReviewJoinRow[];
 }
@@ -483,6 +489,7 @@ async function loadPostscriptRows(
   client: LibsqlClient,
   eventIds: readonly string[],
   trackSlug: string,
+  pageIds?: string,
 ): Promise<PostscriptRow[]> {
   const result = await client.execute({
     sql: `SELECT p.id, p.review_id, p.parent_postscript_id,
@@ -494,8 +501,9 @@ async function loadPostscriptRows(
             LEFT JOIN works w ON w.id = es.work_id
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND r.deleted_at IS NULL
              AND ${ELIGIBLE_REVIEW_PREDICATE_SQL} AND et.slug=?
+             ${pageIds ? PAGE_SUBMISSIONS_SQL : ""}
            ORDER BY p.created_at ASC, p.id ASC`,
-    args: [...eventIds, trackSlug],
+    args: [...eventIds, trackSlug, ...(pageIds ? [pageIds] : [])],
   });
   return result.rows as unknown as PostscriptRow[];
 }
@@ -510,6 +518,7 @@ async function loadSecondRows(
   client: LibsqlClient,
   eventIds: readonly string[],
   trackSlug: string,
+  pageIds?: string,
 ): Promise<SecondRow[]> {
   const result = await client.execute({
     sql: `SELECT rs.review_id, rs.judge_id, ej.judge_persona_alias AS alias
@@ -517,8 +526,9 @@ async function loadSecondRows(
             JOIN reviews r ON r.id = rs.review_id
             JOIN event_tracks et ON et.id=r.track_id AND et.event_id=r.event_id LEFT JOIN event_judges ej ON ej.id = rs.judge_id
            WHERE r.event_id IN (${sqlPlaceholders(eventIds.length)}) AND r.deleted_at IS NULL AND et.slug=?
+             ${pageIds ? PAGE_SUBMISSIONS_SQL : ""}
            ORDER BY rs.created_at ASC`,
-    args: [...eventIds, trackSlug],
+    args: [...eventIds, trackSlug, ...(pageIds ? [pageIds] : [])],
   });
   return result.rows as unknown as SecondRow[];
 }
@@ -536,6 +546,7 @@ function cellFor(row: ReviewJoinRow, excerpt: string): ReviewMatrixCellDto {
 }
 
 export interface ReviewEventViewOptions {
+  readonly page?: { offset: number; limit: number; target?: string | undefined };
   readonly eventSlug: string;
   readonly actorId?: string;
   readonly trackSlug?: string;
@@ -635,7 +646,7 @@ function emptyView(event: EventDto): ReviewEventViewDto {
 export async function getReviewEventView(
   client: LibsqlClient,
   options: ReviewEventViewOptions,
-): Promise<ReviewEventViewDto | null> {
+): Promise<(ReviewEventViewDto & { totalWorksInTrack?: number }) | null> {
   const eventRow = await loadReviewEvent(client, options.eventSlug);
   if (eventRow === null) return null;
   if (eventRow.taken_down_at != null) return null;
@@ -752,17 +763,25 @@ export async function getReviewEventView(
   const visibleTracks = tracks.filter(
     (track) => trackHasContent(track) || track.slug === activeTrack.slug,
   );
+  // Keep global numbering and same-slug round deduplication before fetching bodies.
+  const trackWorks = workRows.rows.filter((row) => row["track_slug"] === activeTrack.slug);
+  const page = options.page;
+  const selected = trackWorks
+    .map((row, index) => ({ row, index }))
+    .filter(
+      ({ row, index }) =>
+        !page ||
+        (index >= page.offset && index < page.offset + page.limit) ||
+        row["slug"] === page.target,
+    );
+  const ids = selected.map(({ row }) => s(row["id"]));
+  const pageIds = page ? JSON.stringify(ids) : undefined;
   const [reviews, citations, postscripts, seconds, credits] = await Promise.all([
-    loadReviewRows(client, scopedEventIds, activeTrack.slug),
+    loadReviewRows(client, scopedEventIds, activeTrack.slug, pageIds),
     loadCitationRows(client, scopedEventIds, activeTrack.slug),
-    loadPostscriptRows(client, scopedEventIds, activeTrack.slug),
-    loadSecondRows(client, scopedEventIds, activeTrack.slug),
-    loadWorkCreditsByWorkIds(
-      client,
-      workRows.rows
-        .filter((row) => row["track_slug"] === activeTrack.slug)
-        .map((row) => s(row["id"])),
-    ),
+    loadPostscriptRows(client, scopedEventIds, activeTrack.slug, pageIds),
+    loadSecondRows(client, scopedEventIds, activeTrack.slug, pageIds),
+    loadWorkCreditsByWorkIds(client, ids),
   ]);
   const judgeBadges = await loadPublicBadgesForRows(
     client,
@@ -852,16 +871,14 @@ export async function getReviewEventView(
 
   const matrixRows: ReviewMatrixRowDto[] = [];
   const workGroups: ReviewWorkGroupDto[] = [];
-  let index = 0;
-  for (const raw of workRows.rows) {
-    const work = raw as unknown as WorkRow & { track_id: string; track_slug: string };
-    if (work.track_slug !== activeTrack.slug) continue;
+  for (const { row: raw, index } of selected) {
+    const work = raw as unknown as WorkRow;
     const workCredits = credits.get(work.id) ?? [];
     const bylines = toPublicWorkBylinesDto(work, workCredits) ?? {
       kind: "signed" as const,
       authors: [],
     };
-    index += 1;
+
     const workReviewRows = reviewsByTrackWork.get(work.id) ?? [];
     const cells: Record<string, ReviewMatrixCellDto> = {};
     for (const reviewRow of workReviewRows) {
@@ -878,7 +895,7 @@ export async function getReviewEventView(
       rowKey: `work:${work.slug}`,
       entry: {
         kind: "work",
-        indexLabel: String(index),
+        indexLabel: String(index + 1),
         workSlug: work.slug,
         ...(raw["advancement_status"] === "withdrawn" ? { withdrawn: true } : {}),
         trackVariant: activeTrack.track_variant,
@@ -917,7 +934,7 @@ export async function getReviewEventView(
       groupKey: `work:${work.slug}`,
       work: {
         kind: "work",
-        indexLabel: String(index),
+        indexLabel: String(index + 1),
         workSlug: work.slug,
         ...(raw["advancement_status"] === "withdrawn" ? { withdrawn: true } : {}),
         trackVariant: activeTrack.track_variant,
@@ -969,11 +986,9 @@ export async function getReviewEventView(
     })),
     matrixRows,
     workGroups,
+    ...(page ? { totalWorksInTrack: trackWorks.length } : {}),
     teaRoomReviews,
-    // The contract field stays (`string | null`), but this projection is no
-    // longer paged: everything visible is already in the arrays above. A
-    // core-side truncation made the tail of a long round unreachable (e.g. works
-    // #31..N of a 39-work round), so the reader batches its own rendering.
+    // The full reader batches locally. Continuation loaders use the absolute work offset.
     nextCursor: null,
     viewerState,
   };
