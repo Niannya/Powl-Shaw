@@ -5,6 +5,7 @@ import {
   listOfflineReadingEntries,
   readOfflineReadingEntry,
   removeOfflineReadingEntry,
+  syncNativeOfflineSessionScope,
   upsertOfflineReadingEntry,
   type OfflineReadingEntry,
 } from "../apps/web/src/lib/ui/offline-cache";
@@ -15,6 +16,7 @@ const fs = {
   failure: "" as "" | "item" | "index" | "delete",
   failRead: "",
   files: new Map<string, string>(),
+  writes: [] as string[],
   async readFile({ path }: { path: string }) {
     if (path === fs.failRead) {
       fs.failRead = "";
@@ -27,6 +29,7 @@ const fs = {
   },
   async writeFile({ path, data }: { path: string; data: string }) {
     if (fs.failure === (path === indexPath ? "index" : "item")) throw new Error("Write failed");
+    fs.writes.push(path);
     fs.files.set(path, data);
     return {};
   },
@@ -84,6 +87,7 @@ describe("offline storage commits", () => {
     fs.failure = "";
     fs.files.clear();
     fs.failRead = "";
+    fs.writes = [];
     vi.stubGlobal(
       "window",
       Object.assign(new EventTarget(), {
@@ -121,6 +125,79 @@ describe("offline storage commits", () => {
       });
     },
   );
+
+  describe("unchanged automatic saves", () => {
+    const itemPath = "offline-library/items/work_3a_test.json";
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+      installBrowserDb();
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+    const saveAfter = async (
+      ms: number,
+      input: Parameters<typeof upsertOfflineReadingEntry>[0],
+    ) => {
+      vi.setSystemTime(Date.now() + ms);
+      fs.writes = [];
+      const saved = await upsertOfflineReadingEntry(input, { mode: "auto" });
+      return { saved, writes: fs.writes };
+    };
+
+    it("writes nothing when the newest entry is reopened within five minutes", async () => {
+      const first = await upsertOfflineReadingEntry(work, { mode: "auto" });
+      expect(await saveAfter(60_000, work)).toEqual({ saved: first, writes: [] });
+    });
+
+    it("only refreshes the index after five minutes, without resending the text", async () => {
+      await upsertOfflineReadingEntry(work, { mode: "auto" });
+      const { saved, writes } = await saveAfter(5 * 60_000, work);
+      expect(writes).toEqual([indexPath]);
+      expect(saved?.updatedAt).toBe(1_300_000);
+      expect((await listOfflineReadingEntries())?.[0]?.updatedAt).toBe(1_300_000);
+    });
+
+    it("still moves a reopened entry ahead of others so eviction order stays correct", async () => {
+      await upsertOfflineReadingEntry(work, { mode: "auto" });
+      await saveAfter(1_000, { ...work, key: "work:second" });
+      expect((await saveAfter(1_000, work)).writes).toEqual([indexPath]);
+      expect((await listOfflineReadingEntries())?.map((item) => item.key)).toEqual([
+        work.key,
+        "work:second",
+      ]);
+    });
+
+    it("saves in full when the text, chapter position or native copy differs", async () => {
+      await upsertOfflineReadingEntry(work, { mode: "auto" });
+      const full = [itemPath, indexPath];
+      expect((await saveAfter(1_000, { ...work, contentHtml: "<p>2</p>" })).writes).toEqual(full);
+      const ordered = { ...work, contentHtml: "<p>2</p>", chapterOrder: 3 };
+      expect((await saveAfter(1_000, ordered)).writes).toEqual(full);
+      expect(JSON.parse(fs.files.get(indexPath) ?? "").items[0].chapterOrder).toBe(3);
+      fs.files.clear(); // removed from the native offline center
+      expect((await saveAfter(1_000, ordered)).writes).toEqual(full);
+    });
+
+    it("never treats a pin as unchanged", async () => {
+      await upsertOfflineReadingEntry(work, { mode: "auto" });
+      fs.writes = [];
+      expect(await upsertOfflineReadingEntry(work, { mode: "pin" })).toMatchObject({
+        pinned: true,
+      });
+      expect(fs.writes).toEqual([itemPath, indexPath]);
+    });
+  });
+
+  it("cannot restore the account scope after a sign-out that overlaps a save", async () => {
+    const scope = "a".repeat(16);
+    const saving = upsertOfflineReadingEntry(
+      { ...work, key: "reading:book:1", kind: "reading", accessScope: "member", ownerScope: scope },
+      { mode: "auto" },
+    );
+    await Promise.all([saving, syncNativeOfflineSessionScope(null)]);
+    expect(fs.files.has("offline-library/session.json")).toBe(false);
+  });
 
   it("does not leave a phantom entry when the first native index write fails", async () => {
     fs.failure = "index";

@@ -7,13 +7,18 @@ const ACCOUNT_SCOPE_STORAGE_KEY = "ps:client-account-scope:v1";
 const ACCOUNT_SCOPE_PATTERN = /^[a-f0-9]{16}$/u;
 const NATIVE_SESSION_PATH = "offline-library/session.json";
 
+let mirroredNativeScope: string | null | undefined;
+
+/** Store snapshots call this on every render, so an unchanged scope must not cross the native bridge again. */
 function mirrorNativeSessionScope(scope: string | null): void {
-  if (!isCapacitorNative()) return;
-  if (scope) {
-    void writeNativeDataUtf8(NATIVE_SESSION_PATH, JSON.stringify({ activeScope: scope }));
-  } else {
-    void deleteNativeDataFile(NATIVE_SESSION_PATH);
-  }
+  if (!isCapacitorNative() || mirroredNativeScope === scope) return;
+  mirroredNativeScope = scope;
+  const done = scope
+    ? writeNativeDataUtf8(NATIVE_SESSION_PATH, JSON.stringify({ activeScope: scope }))
+    : deleteNativeDataFile(NATIVE_SESSION_PATH);
+  void done.then((ok) => {
+    if (!ok && mirroredNativeScope === scope) mirroredNativeScope = undefined;
+  });
 }
 
 function subscribeAuthCookie(onStoreChange: () => void): () => void {

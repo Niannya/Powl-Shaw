@@ -161,3 +161,19 @@ Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
   - 离线书架（Web IndexedDB + 原生 `Directory.Data/offline-library/session.json`）、离线进度队列与草稿统一按不可逆 `opaqueAccountScope` 强隔离，登录/注册/登出实时同步并清理受限条目，原生端精确识别 `OS-PLUG-FILE-0008` 并在读错时停止覆盖且提供重试；
   - PWA `/sw.js` 升级至 `v4`：严守零 `/api/`、零动态 HTML 缓存红线，新增 `/audio/` 缓存、提升上限至 260、淘汰策略优先保留 `/fonts/` 防止核心中文字体被 FIFO 驱逐，并在 `install` 阶段强制要求 `/offline-shell.html` 与 `/offline-shell.js`（零内联脚本满足严格 CSP）同时缓存成功才允许 `skipWaiting()`；
   - `.github/workflows/mobile-release.yml` 强制 Android 正式签名校验、`platform=all` 双端成功门禁与 `POWLSHAW_VERSION_NAME` 壳版本一致，统一共享发布说明 `apps/web/src/config/mobile-releases/0.2.5.json`。
+
+---
+
+## 8. Android 客户端与离线阅读器打磨（2026-12-22，未发版）
+
+- **离线阅读器**（`apps/mobile/scripts/build-shell.mjs`）：
+  - 阅读态整页即纸面，状态栏、`theme-color` 与正文底色同取当前纸色，退出后恢复页面底色。Android 15+ 忽略 `StatusBar.setBackgroundColor`，由页面自绘的安全区色带承担同一效果。
+  - 顶栏为浮层，可经 `^` 收起、经右上角耳签恢复，切换时正文零位移，偏好记忆在本机。
+  - 行距三档 `1.68 / 1.92 / 2.16`，与 `READING_LEADING_OPTIONS` 同键同值。阅读位置按「段落序号 + 段内比例」保存，改字号、行距或旋屏后仍停在原处。
+  - 同书上一章 / 下一章只指向已缓存且当前账号可见的章节，点击时再次核对账号；中间有未缓存章节时明示为「下一篇已缓存章节」。作品章节顺序取自目录（`chapterOrder`），此前缓存的作品章节需重新打开一次才有导航。
+  - 页内唯一脚本以 SHA-256 写入 CSP，缓存正文中的内联脚本即使绕过净化也无法执行。
+- **外观同步**：`offline-library/appearance.json` 含 `theme`（`system | light | dark`）、昼夜纸色与 `readingLeading`。主站与离线中心都会写入，以最后一次改动为准；主站设置未变时不重复写盘。
+- **离线缓存**：自动缓存遇到内容完全相同的条目时，5 分钟内且已是最新则不写盘，否则只更新时间索引，不再跨桥重传正文。淘汰顺序不变。
+- **原生体验**：软键盘弹出时隐藏 `AppBottomNav`；轻触当前页签平滑回顶；`<Link>` 导航经 `onRouterTransitionStart` 触发进度线与慢网提示。
+- **Android 外壳**：错误页携带 Chromium 错误名（仅限 `ERR_*`）；渲染进程 30 秒内再次崩溃时停在离线中心；自定义镜像保留端口；站内路由切换后被系统回收也能回到最后一页。
+- **R8 暂不启用**：现有规则下编译无 R8 警告、无缺失类，反射入口全部保留，但压缩包尚未在真机运行。启用方式与真机检查项见 `apps/mobile/android/app/proguard-rules.pro`。

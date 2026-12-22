@@ -165,6 +165,13 @@ export function WorkReadingClient({
     if (viewerAccountScope) syncClientAccountScope(viewerAccountScope);
   }, [viewerAccountScope]);
 
+  // The table of contents lists headings too; chapters are its distinct slugs, in order.
+  const chapterOrder = chapterSlugParam
+    ? [...new Set(view.toc.map((item) => item.chapterSlug).filter(Boolean))].indexOf(
+        chapterSlugParam,
+      )
+    : -1;
+
   const offlinePayload = useMemo(() => {
     const html = view.reading.contentHtml;
     if (!html || html.trim().length === 0) return null;
@@ -188,14 +195,18 @@ export function WorkReadingClient({
       authorLabel,
       href,
       wordCount: view.work.wordCount,
+      ...(chapterOrder >= 0 ? { chapterOrder } : {}),
       contentHtml: html,
+      paragraphMode: view.typography.indentMode,
     };
   }, [
+    chapterOrder,
     chapterSlugParam,
     isMemberRestrictedWork,
     view.bylines,
     view.currentChapter?.title,
     view.reading.contentHtml,
+    view.typography.indentMode,
     view.work.slug,
     view.work.title,
     view.work.wordCount,

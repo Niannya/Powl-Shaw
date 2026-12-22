@@ -1,10 +1,23 @@
+import groovy.json.JsonSlurper
+
 apply plugin: 'com.android.application'
+
+def readMobilePackageVersion() {
+    def pkgFile = file('../../package.json')
+    if (pkgFile.exists()) {
+        def parsed = new JsonSlurper().parse(pkgFile)
+        if (parsed?.version) {
+            return parsed.version.toString()
+        }
+    }
+    return "0.2.8"
+}
 
 android {
     namespace = "com.powlshaw.app"
     compileSdk = rootProject.ext.compileSdkVersion
     def resolvedVersionCode = (System.getenv("POWLSHAW_VERSION_CODE") ?: "100").toInteger()
-    def resolvedVersionName = System.getenv("POWLSHAW_VERSION_NAME") ?: "0.1.0"
+    def resolvedVersionName = System.getenv("POWLSHAW_VERSION_NAME") ?: readMobilePackageVersion()
     def keystoreFilePath = System.getenv("POWLSHAW_KEYSTORE_FILE")
     def hasReleaseKeystore = keystoreFilePath != null && !keystoreFilePath.isEmpty() && file(keystoreFilePath).exists()
 
@@ -14,6 +27,9 @@ android {
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode resolvedVersionCode
         versionName resolvedVersionName
+        androidResources {
+            localeFilters += ["zh", "en"]
+        }
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

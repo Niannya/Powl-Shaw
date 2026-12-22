@@ -247,6 +247,10 @@ export function OfflineShelfClient({
 
           <div
             ref={proseRef}
+            data-paragraph-mode={
+              activeEntry.paragraphMode ??
+              (activeEntry.kind === "reading" ? "cjk_indent" : "modern_block")
+            }
             className="ps-prose ps-reading-chapter-prose mx-auto max-w-[var(--measure-book)] text-[var(--ink-primary)]"
             dangerouslySetInnerHTML={{ __html: activeEntry.contentHtml }}
           />

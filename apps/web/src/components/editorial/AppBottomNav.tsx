@@ -1,5 +1,6 @@
 "use client";
 
+import type { MouseEvent } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/primitives/Icon";
 import { useClientPathname } from "@/lib/ui/client-pathname";
@@ -50,6 +51,20 @@ const BOTTOM_NAV_TABS: readonly BottomNavTabSpec[] = [
   },
 ];
 
+/** Tapping the tab of the page you are already on returns to its top instead of loading it again. */
+function handleTabClick(event: MouseEvent<HTMLAnchorElement>, isCurrentPage: boolean): void {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  triggerNativeHaptic("light");
+  if (!isCurrentPage) return;
+  if (window.scrollY > 8) {
+    event.preventDefault();
+    const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    window.scrollTo({ top: 0, behavior: reduceMotion ? "instant" : "smooth" });
+  } else if (!window.location.search) {
+    event.preventDefault();
+  }
+}
+
 /**
  * Restrained V6 Paper Bottom Navigation Bar (shown ONLY in Capacitor native app or PWA standalone `< 1024px`).
  * - Auto-hidden on `/desk/editor*` and excluded from `(prologue)` `/` & `(book)` immersive reading layouts.
@@ -74,7 +89,7 @@ export function AppBottomNav() {
               key={tab.key}
               href={tab.href}
               aria-current={active ? "page" : undefined}
-              onClick={() => triggerNativeHaptic("light")}
+              onClick={(event) => handleTabClick(event, pathname === tab.href)}
               className="ps-app-bottom-nav__item"
               data-active={active ? "true" : "false"}
             >

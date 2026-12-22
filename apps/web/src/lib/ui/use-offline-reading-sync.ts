@@ -38,11 +38,15 @@ export function useOfflineReadingSync(
   const href = input?.href ?? "";
   const wordCount = input?.wordCount ?? 0;
   const contentHtml = input?.contentHtml ?? "";
+  const chapterOrder = input?.chapterOrder;
+  const paragraphMode = input?.paragraphMode;
 
   useEffect(() => {
     if (!key || contentHtml.trim().length === 0) return;
     const id = ++request.current;
     let cancelled = false;
+    let idleId: number | null = null;
+    let timeoutId: number | null = null;
     const payload: OfflineReadingSaveInput = {
       key,
       kind,
@@ -53,28 +57,49 @@ export function useOfflineReadingSync(
       authorLabel,
       href,
       wordCount,
+      ...(chapterOrder !== undefined ? { chapterOrder } : {}),
       contentHtml,
+      ...(paragraphMode ? { paragraphMode } : {}),
+    };
+    const runAutoSave = () => {
+      if (cancelled || id !== request.current) return;
+      void upsertOfflineReadingEntry(payload, { mode: "auto" }).then((saved) => {
+        if (!cancelled && id === request.current && saved) {
+          setState({ key, pinned: saved.pinned, status: "idle" });
+        }
+      });
     };
     void (async () => {
       const existing = await readOfflineReadingEntry(key, ownerScope);
       if (cancelled || id !== request.current) return;
       setState({ key, pinned: existing?.pinned ?? false, status: "idle" });
-      const saved = await upsertOfflineReadingEntry(payload, { mode: "auto" });
-      if (!cancelled && id === request.current && saved) {
-        setState({ key, pinned: saved.pinned, status: "idle" });
+      if (typeof window !== "undefined" && typeof window.requestIdleCallback === "function") {
+        idleId = window.requestIdleCallback(runAutoSave, { timeout: 1200 });
+      } else if (typeof window !== "undefined") {
+        timeoutId = window.setTimeout(runAutoSave, 250);
+      } else {
+        runAutoSave();
       }
     })();
     return () => {
       cancelled = true;
+      if (idleId !== null && typeof window !== "undefined" && window.cancelIdleCallback) {
+        window.cancelIdleCallback(idleId);
+      }
+      if (timeoutId !== null && typeof window !== "undefined") {
+        window.clearTimeout(timeoutId);
+      }
     };
   }, [
     accessScope,
     authorLabel,
+    chapterOrder,
     contentHtml,
     href,
     key,
     kind,
     ownerScope,
+    paragraphMode,
     subtitle,
     title,
     wordCount,
@@ -95,7 +120,9 @@ export function useOfflineReadingSync(
       authorLabel,
       href,
       wordCount,
+      ...(chapterOrder !== undefined ? { chapterOrder } : {}),
       contentHtml,
+      ...(paragraphMode ? { paragraphMode } : {}),
     };
     void upsertOfflineReadingEntry(payload, { mode: pinned ? "unpin" : "pin" })
       .catch(() => null)
@@ -107,11 +134,13 @@ export function useOfflineReadingSync(
   }, [
     accessScope,
     authorLabel,
+    chapterOrder,
     contentHtml,
     href,
     key,
     kind,
     ownerScope,
+    paragraphMode,
     pinned,
     saving,
     subtitle,
