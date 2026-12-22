@@ -1,21 +1,26 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
+# R8 rules for the PowlShaw shell. R8 is off (`minifyEnabled false`): with these rules a release build has no
+# R8 warnings or missing classes and keeps every reflective entry point, but no shrunk build has run on a device yet.
+# To try it, set in the release build type:
+#   minifyEnabled true, shrinkResources true, getDefaultProguardFile('proguard-android-optimize.txt')
+# and check on a device: cold start and splash, sign-in persistence, sharing and image copy, the offline center,
+# back gesture, status bar and keyboard.
 #
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Capacitor's own consumer rules already cover the bridge. The rules below state what this app relies on, so an
+# upstream change cannot silently drop it.
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+-keepattributes RuntimeVisibleAnnotations,AnnotationDefault,Signature,InnerClasses,EnclosingMethod
+# Readable crash reports without exposing file names.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Plugins are looked up by class name (assets/capacitor.plugins.json) and called by method name.
+-keep @com.getcapacitor.annotation.CapacitorPlugin public class * {
+    public <init>();
+    @com.getcapacitor.PluginMethod public <methods>;
+    @com.getcapacitor.annotation.PermissionCallback <methods>;
+    @com.getcapacitor.annotation.ActivityCallback <methods>;
+}
+-keep class com.powlshaw.app.** { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}

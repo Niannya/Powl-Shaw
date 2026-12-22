@@ -144,6 +144,9 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
       - run: pnpm install --frozen-lockfile
       - name: Build mobile shell and sync Android project
         run: pnpm --filter @powlshaw/mobile sync:android
@@ -172,6 +175,7 @@ jobs:
           POWLSHAW_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
+          ./gradlew testDebugUnitTest --no-daemon
           mkdir -p "${RUNNER_TEMP}/android-out"
           if [[ "${{ steps.sign-check.outputs.signed }}" == "true" ]]; then
             ./gradlew assembleRelease bundleRelease --no-daemon

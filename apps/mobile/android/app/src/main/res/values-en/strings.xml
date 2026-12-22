@@ -2,4 +2,12 @@
 <resources>
     <string name="app_name">PowlShaw</string>
     <string name="title_activity_main">PowlShaw</string>
+    <string name="shortcut_offline_library_short">Offline Shelf</string>
+    <string name="shortcut_offline_library_long">Open local offline shelf</string>
+    <string name="shortcut_reading_short">Co-Reading</string>
+    <string name="shortcut_reading_long">Open dual-track co-reading</string>
+    <string name="shortcut_salon_short">Salon</string>
+    <string name="shortcut_salon_long">Browse PowlShaw Salon</string>
+    <string name="shortcut_offline_network_short">Diagnostics</string>
+    <string name="shortcut_offline_network_long">Check network and mirrors</string>
 </resources>
