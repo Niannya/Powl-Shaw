@@ -78,6 +78,8 @@ export interface ReadingEnrollmentRow {
   current_scroll_paragraph?: number;
   current_scroll_ratio?: number;
   last_read_at?: string;
+  reading_seconds?: number;
+  reading_time_through?: number;
   completed_chapters_json: string;
   spoiler_lock_enabled: 0 | 1;
   enrolled_at: string;

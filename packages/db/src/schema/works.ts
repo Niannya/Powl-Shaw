@@ -1,6 +1,6 @@
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import { index, integer, sqliteTable, text, uniqueIndex } from "drizzle-orm/sqlite-core";
-import { desc, sql } from "drizzle-orm";
+import { asc, desc, sql } from "drizzle-orm";
 import { authors, users } from "./identity";
 import { loreUniverses } from "./salon-lore";
 import { events } from "./events";
@@ -73,6 +73,9 @@ export const works = sqliteTable(
   },
   (t) => [
     index("idx_works_visibility_pub").on(t.visibility, desc(t.initialPublishedAt)),
+    index("idx_works_recent_public")
+      .on(desc(t.initialPublishedAt), desc(t.createdAt), asc(t.id))
+      .where(sql`${t.visibility} = 'published'`),
     index("idx_works_folio_pub").on(t.folioListed, t.visibility, desc(t.initialPublishedAt)),
     index("idx_works_folio_pinned_pub").on(
       t.folioListed,

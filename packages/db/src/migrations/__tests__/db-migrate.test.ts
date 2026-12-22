@@ -53,6 +53,7 @@ describe("db-migrate CLI", () => {
       "0011_admin_audit_logs.sql",
       "0012_performance_indexes.sql",
       "0013_salon_pinning_collections_reading_resume.sql",
+      "0014_turso_indexes_and_reading_time.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -128,6 +129,7 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0011_admin_audit_logs.sql",
       "0012_performance_indexes.sql",
       "0013_salon_pinning_collections_reading_resume.sql",
+      "0014_turso_indexes_and_reading_time.sql",
     ]);
     expect(
       (await client.execute("PRAGMA table_info(works)")).rows.map((row) => row.name),
@@ -143,6 +145,8 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
         "current_scroll_paragraph",
         "current_scroll_ratio",
         "last_read_at",
+        "reading_seconds",
+        "reading_time_through",
       ]),
     );
     expect(

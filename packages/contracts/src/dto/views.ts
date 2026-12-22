@@ -1016,6 +1016,7 @@ export interface ReadingProgressMatrixPrivateDto {
     readonly currentScrollParagraph?: number;
     readonly currentScrollRatio?: number;
     readonly lastReadAt?: string;
+    readonly readingSeconds?: number;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   } | null;
@@ -1028,6 +1029,7 @@ export interface ReadingProgressMatrixPrivateDto {
     readonly isSelf?: boolean;
     readonly completedChapterIndices: readonly number[];
     readonly lastChapterIndex: number;
+    readonly readingSeconds?: number;
   }[];
 }
 export type ReadingProgressMatrixPrivateDTO = ReadingProgressMatrixPrivateDto;
@@ -1063,6 +1065,7 @@ export interface ReadingWorkbenchDto {
     readonly currentScrollParagraph?: number;
     readonly currentScrollRatio?: number;
     readonly lastReadAt?: string;
+    readonly readingSeconds?: number;
     readonly completedChapterIndices: readonly number[];
     readonly spoilerLockEnabled: boolean;
   };

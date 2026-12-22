@@ -147,6 +147,8 @@ export const readingEnrollments = sqliteTable(
     currentScrollParagraph: integer("current_scroll_paragraph").notNull().default(0),
     currentScrollRatio: real("current_scroll_ratio").notNull().default(0),
     lastReadAt: text("last_read_at").notNull().default(""),
+    readingSeconds: integer("reading_seconds").notNull().default(0),
+    readingTimeThrough: integer("reading_time_through").notNull().default(0),
     completedChaptersJson: text("completed_chapters_json").notNull().default("[]"),
     spoilerLockEnabled: integer("spoiler_lock_enabled").notNull().default(1),
     enrolledAt: text("enrolled_at").notNull(),

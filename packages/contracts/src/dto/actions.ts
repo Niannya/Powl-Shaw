@@ -502,6 +502,16 @@ export const enrollReadingBookInputSchema = z.object({
 });
 export type EnrollReadingBookInput = z.input<typeof enrollReadingBookInputSchema>;
 
+export const readingTimeIntervalSchema = z
+  .object({
+    startEpochSec: z.number().int().min(1_577_836_800),
+    endEpochSec: z.number().int().min(1_577_836_800),
+  })
+  .refine((val) => val.endEpochSec > val.startEpochSec && val.endEpochSec - val.startEpochSec <= 900, {
+    message: "Reading interval must be positive and at most 900 seconds",
+  });
+export type ReadingTimeIntervalInput = z.input<typeof readingTimeIntervalSchema>;
+
 export const syncReadingProgressInputSchema = z.object({
   bookSlug: z.string().min(1),
   lastChapterIndex: z.number().int().min(1),
@@ -511,6 +521,10 @@ export const syncReadingProgressInputSchema = z.object({
   currentScrollRatio: z.number().min(0).max(1).optional(),
   /** True when the reading room is recording an active reading position (may move backward when re-reading). */
   updatePosition: z.boolean().optional(),
+  /** True when the payload only flushes foreground reading time without overwriting position timestamps. */
+  timeOnly: z.boolean().optional(),
+  /** Bounded foreground active-reading intervals (Unix seconds) credited idempotently against reading_time_through. */
+  readingIntervals: z.array(readingTimeIntervalSchema).max(24).optional(),
   completedChapterIndices: z.array(z.number().int().min(1)).max(2000),
   replaceCompleted: z.boolean().optional(),
   spoilerLockEnabled: z.boolean().optional(),

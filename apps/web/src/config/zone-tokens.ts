@@ -18,6 +18,7 @@ export const ZONE_TOKENS: Readonly<Record<ZoneId, ZoneTokenSpec>> = Object.freez
     zoneId: "core",
     routes: Object.freeze([
       "/home",
+      "/bulletins",
       "/powlshaw",
       "/powlshaw/*",
       "/events",

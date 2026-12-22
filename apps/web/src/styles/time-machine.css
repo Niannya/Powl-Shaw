@@ -197,6 +197,8 @@ body:has([data-shell="time-machine"]) {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  width: max-content;
+  max-width: calc(100vw - 32px);
   min-height: 36px;
   padding: 6px 8px;
   border: 1px solid transparent;
@@ -262,7 +264,9 @@ body:has([data-shell="time-machine"]) {
 }
 
 .wp-future-anchor__reveal-text {
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   color: var(--wp-future-ink);
   font-weight: 600;
 }

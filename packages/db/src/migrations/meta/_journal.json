@@ -99,6 +99,13 @@
       "when": 1797870000000,
       "tag": "0013_salon_pinning_collections_reading_resume",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "6",
+      "when": 1797954000000,
+      "tag": "0014_turso_indexes_and_reading_time",
+      "breakpoints": true
     }
   ]
 }

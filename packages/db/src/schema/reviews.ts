@@ -69,6 +69,9 @@ export const reviews = sqliteTable(
     index("idx_reviews_judge_live")
       .on(t.judgeId)
       .where(sql`${t.deletedAt} IS NULL AND ${t.judgeId} IS NOT NULL`),
+    index("idx_reviews_submission_live")
+      .on(t.submissionId, t.eventId, t.trackId)
+      .where(sql`${t.deletedAt} IS NULL`),
   ],
 );
 

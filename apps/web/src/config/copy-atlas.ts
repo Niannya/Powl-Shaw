@@ -14,6 +14,7 @@ import {
   ACCOUNT_PROFILE_COPY,
   ADMIN_DESK_COPY,
   APPEARANCE_COPY,
+  BULLETINS_PAGE_COPY,
   DESK_RENEWAL_COPY,
   getSiteCopyByKey,
   INACTIVE_COPY_KEYS,
@@ -294,6 +295,23 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
           span: 6,
         },
         { id: "bulletins", label: "公告手风琴区", hint: "公告标题、置顶标签与空态提示", span: 6 },
+      ],
+    ],
+  },
+  {
+    id: "page-bulletins",
+    tier: "public",
+    title: "全部公告页",
+    route: "/bulletins",
+    liveHref: "/bulletins",
+    zone: "core",
+    summary: "独立全部公告与更新日志页：页面标题、分类标签、置顶/最新印签与展开文案。",
+    wireframe: [
+      [
+        { id: "header", label: "页面标题与分类标签", hint: "标题、简介、返回首页与分类切换", span: 12 },
+      ],
+      [
+        { id: "list", label: "公告列表与更新日志", hint: "置顶公告、版本展开、复制链接与空态", span: 12 },
       ],
     ],
   },
@@ -1027,6 +1045,7 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
 export const EXTENDED_COPY_SOURCES = {
   appearance: APPEARANCE_COPY,
   readingPaper: READING_PAPER_COPY,
+  bulletins: BULLETINS_PAGE_COPY,
   mobileApp: MOBILE_APP_COPY,
   timeMachine: TIME_MACHINE_COPY,
   folios: SALON_FOLIOS_COPY,
@@ -1921,8 +1940,23 @@ function locateExtendedKey(key: string): { pageId: string; sectionId: string } {
   if (key.startsWith("p2.authorProfile."))
     return { pageId: "page-author", sectionId: "reading-wall" };
 
+  if (key.startsWith("bulletins.")) {
+    if (
+      key.includes("eyebrow") ||
+      key.includes("title") ||
+      key.includes("lead") ||
+      key.includes("backHome") ||
+      key.includes("tab")
+    ) {
+      return { pageId: "page-bulletins", sectionId: "header" };
+    }
+    return { pageId: "page-bulletins", sectionId: "list" };
+  }
   if (key.startsWith("p3.colophon.")) return { pageId: "chrome-colophon", sectionId: "contact" };
-  if (key.startsWith("p3.home.")) return { pageId: "page-home", sectionId: "chronicle" };
+  if (key.startsWith("p3.home.")) {
+    if (key.includes("bulletin")) return { pageId: "page-home", sectionId: "bulletins" };
+    return { pageId: "page-home", sectionId: "chronicle" };
+  }
   if (key.startsWith("p3.wander.")) return { pageId: "page-wander", sectionId: "inspector" };
   if (key.startsWith("p3.search.")) {
     if (key.includes("modal")) return { pageId: "chrome-search-modal", sectionId: "modal-quick" };
