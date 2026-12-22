@@ -231,7 +231,9 @@ export function ReadingRoomClient({
       authorLabel: book.bookAuthor,
       href: `/reading/${encodeURIComponent(book.slug)}/${currentChapter.chapterIndex}`,
       wordCount: currentChapter.wordCount,
+      chapterOrder: currentChapter.chapterIndex,
       contentHtml: html,
+      paragraphMode: "cjk_indent" as const,
     };
   }, [
     accountScope,

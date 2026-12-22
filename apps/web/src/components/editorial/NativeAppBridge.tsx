@@ -3,8 +3,9 @@
 import { Component, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { THEME_STORAGE_KEY } from "@powlshaw/contracts";
 import { AppUpdateDialog } from "@/components/editorial/AppUpdateDialog";
-import { useAppearanceState } from "@/lib/ui/appearance";
+import { useAppearanceState, type ThemeSetting } from "@/lib/ui/appearance";
 import { useClientPathname, useClientRoute } from "@/lib/ui/client-pathname";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
@@ -18,10 +19,48 @@ import {
   openExternalUrlNatively,
   syncNativeSystemBars,
   triggerNativeHaptic,
+  writeNativeDataUtf8,
+  type KeyboardEventName,
 } from "@/lib/ui/native-bridge";
+import { ROUTE_PUSH_EVENT } from "@/lib/ui/route-transition";
 
 const PULL_REFRESH_THRESHOLD_PX = 76;
 const PULL_REFRESH_MAX_PX = 104;
+const NATIVE_APPEARANCE_PATH = "offline-library/appearance.json";
+const NATIVE_APPEARANCE_SYNCED_KEY = "ps-native-appearance-synced";
+const KEYBOARD_EVENTS: readonly (readonly [KeyboardEventName, boolean])[] = [
+  ["keyboardWillShow", true],
+  ["keyboardDidShow", true],
+  ["keyboardWillHide", false],
+  ["keyboardDidHide", false],
+];
+
+// The first-paint script resolves "follow the system" to light or dark in the DOM; only storage still tells them apart.
+function readStoredThemeSetting(): ThemeSetting {
+  try {
+    const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+    return stored === "light" || stored === "dark" ? stored : "system";
+  } catch {
+    return "system";
+  }
+}
+
+function readSyncedAppearance(): string | null {
+  try {
+    return window.localStorage.getItem(NATIVE_APPEARANCE_SYNCED_KEY);
+  } catch {
+    return null;
+  }
+}
+
+function rememberSyncedAppearance(payload: string | null): void {
+  try {
+    if (payload === null) window.localStorage.removeItem(NATIVE_APPEARANCE_SYNCED_KEY);
+    else window.localStorage.setItem(NATIVE_APPEARANCE_SYNCED_KEY, payload);
+  } catch {
+    // Ignore storage restrictions
+  }
+}
 
 function isPullRefreshBlockedRoute(pathname: string): boolean {
   return (
@@ -47,21 +86,16 @@ function isInsideNestedScrollOrEditable(target: EventTarget | null): boolean {
   }
   let node: Element | null = target;
   while (node && node !== document.body && node !== document.documentElement) {
-    const style = window.getComputedStyle(node);
-    const overflowY = style.overflowY;
-    const overflowX = style.overflowX;
-    if (
-      (overflowY === "auto" || overflowY === "scroll") &&
-      node.scrollHeight > node.clientHeight + 2 &&
-      node.scrollTop > 0
-    ) {
-      return true;
-    }
-    if (
-      (overflowX === "auto" || overflowX === "scroll") &&
-      node.scrollWidth > node.clientWidth + 4
-    ) {
-      return true;
+    const canScrollY = node.scrollHeight > node.clientHeight + 2 && node.scrollTop > 0;
+    const canScrollX = node.scrollWidth > node.clientWidth + 4;
+    if (canScrollY || canScrollX) {
+      const style = window.getComputedStyle(node);
+      if (canScrollY && (style.overflowY === "auto" || style.overflowY === "scroll")) {
+        return true;
+      }
+      if (canScrollX && (style.overflowX === "auto" || style.overflowX === "scroll")) {
+        return true;
+      }
     }
     node = node.parentElement;
   }
@@ -131,17 +165,29 @@ function NativeAppBridgeInner() {
   const router = useRouter();
   const pathname = useClientPathname();
   const routeKey = useClientRoute();
-  const { paper, effectiveTheme, hydrated } = useAppearanceState();
+  const {
+    paper,
+    readingDayPaper,
+    readingNightPaper,
+    readingLeading,
+    themeSetting,
+    effectiveTheme,
+    hydrated,
+  } = useAppearanceState();
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [pullOffset, setPullOffset] = useState(0);
-  const [pullRefreshing, setPullRefreshing] = useState(false);
+  const [pullPhase, setPullPhase] = useState<"idle" | "pulling" | "ready" | "refreshing">("idle");
   const [isOffline, setIsOffline] = useState(false);
   const [offlineDismissed, setOfflineDismissed] = useState(false);
   const [recheckingNet, setRecheckingNet] = useState(false);
   const [navPendingFromRoute, setNavPendingFromRoute] = useState<string | null>(null);
   const [navSlow, setNavSlow] = useState(false);
   const navLoading = navPendingFromRoute !== null && navPendingFromRoute === routeKey;
+  // Forget a finished navigation, or coming back to the page it started from would show it as loading again.
+  if (navPendingFromRoute !== null && !navLoading) {
+    setNavPendingFromRoute(null);
+    setNavSlow(false);
+  }
 
   const paperRef = useRef(paper);
   const themeRef = useRef(effectiveTheme);
@@ -151,6 +197,8 @@ function NativeAppBridgeInner() {
   const toastTimerRef = useRef<number | null>(null);
   const navTimerRef = useRef<number | null>(null);
   const navSlowTimerRef = useRef<number | null>(null);
+  const pullPillRef = useRef<HTMLDivElement | null>(null);
+  const pullRefreshingRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -216,11 +264,33 @@ function NativeAppBridgeInner() {
     };
   }, []);
 
-  // 2. Sync `<meta name="theme-color">` and native StatusBar / SystemBars with active V6 paper & theme.
+  // 2. Sync `<meta name="theme-color">`, native StatusBar / SystemBars, and offline center appearance.
   useEffect(() => {
     if (!hydrated) return;
     void syncNativeSystemBars(paper, effectiveTheme);
-  }, [paper, effectiveTheme, hydrated]);
+    if (!isCapacitorNative()) return;
+    // The offline center writes this file too. Only pushing real changes keeps what was chosen there,
+    // and saves a bridge write on every page load.
+    const payload = JSON.stringify({
+      theme: readStoredThemeSetting(),
+      readingPaperDay: readingDayPaper,
+      readingPaperNight: readingNightPaper,
+      readingLeading,
+    });
+    if (payload === readSyncedAppearance()) return;
+    rememberSyncedAppearance(payload);
+    void writeNativeDataUtf8(NATIVE_APPEARANCE_PATH, payload).then((ok) => {
+      if (!ok && readSyncedAppearance() === payload) rememberSyncedAppearance(null);
+    });
+  }, [
+    paper,
+    readingDayPaper,
+    readingNightPaper,
+    readingLeading,
+    themeSetting,
+    effectiveTheme,
+    hydrated,
+  ]);
 
   // 3. Real-time online / offline status tracking (browser events + Capacitor Network plugin).
   useEffect(() => {
@@ -282,6 +352,39 @@ function NativeAppBridgeInner() {
 
   // 4. Intercept external links in Capacitor + show immediate 1px progress bar for in-app navigation.
   useEffect(() => {
+    const beginNavigation = (parsed: URL) => {
+      const nextRoute = parsed.pathname + parsed.search;
+      const currentRoute = window.location.pathname + window.location.search;
+      if (nextRoute === currentRoute) return;
+
+      setNavPendingFromRoute(currentRoute);
+      setNavSlow(false);
+      if (navTimerRef.current !== null) {
+        window.clearTimeout(navTimerRef.current);
+      }
+      if (navSlowTimerRef.current !== null) {
+        window.clearTimeout(navSlowTimerRef.current);
+      }
+      navSlowTimerRef.current = window.setTimeout(() => {
+        setNavSlow(true);
+        navSlowTimerRef.current = null;
+      }, 4500);
+      navTimerRef.current = window.setTimeout(() => {
+        setNavPendingFromRoute(null);
+        setNavSlow(false);
+        navTimerRef.current = null;
+      }, 18000);
+    };
+
+    const onRoutePush = (event: Event) => {
+      if (!(event instanceof CustomEvent) || typeof event.detail !== "string") return;
+      try {
+        beginNavigation(new URL(event.detail, window.location.href));
+      } catch {
+        // Ignore unparsable targets
+      }
+    };
+
     const onClick = (event: MouseEvent) => {
       if (
         event.defaultPrevented ||
@@ -327,32 +430,14 @@ function NativeAppBridgeInner() {
 
       // Same-origin navigation feedback for weak networks (skip same-route hash jumps or `_blank`).
       if (anchor.target && anchor.target !== "_self") return;
-      const nextRoute = parsed.pathname + parsed.search;
-      const currentRoute = window.location.pathname + window.location.search;
-      if (nextRoute === currentRoute) return;
-
-      setNavPendingFromRoute(currentRoute);
-      setNavSlow(false);
-      if (navTimerRef.current !== null) {
-        window.clearTimeout(navTimerRef.current);
-      }
-      if (navSlowTimerRef.current !== null) {
-        window.clearTimeout(navSlowTimerRef.current);
-      }
-      navSlowTimerRef.current = window.setTimeout(() => {
-        setNavSlow(true);
-        navSlowTimerRef.current = null;
-      }, 4500);
-      navTimerRef.current = window.setTimeout(() => {
-        setNavPendingFromRoute(null);
-        setNavSlow(false);
-        navTimerRef.current = null;
-      }, 18000);
+      beginNavigation(parsed);
     };
 
     document.addEventListener("click", onClick);
+    window.addEventListener(ROUTE_PUSH_EVENT, onRoutePush);
     return () => {
       document.removeEventListener("click", onClick);
+      window.removeEventListener(ROUTE_PUSH_EVENT, onRoutePush);
       if (navTimerRef.current !== null) {
         window.clearTimeout(navTimerRef.current);
         navTimerRef.current = null;
@@ -436,7 +521,7 @@ function NativeAppBridgeInner() {
     };
   }, [router, showToast]);
 
-  // 6. Gentle pull-to-refresh on editorial list routes inside native app container.
+  // 6. Zero-rerender GPU-composited pull-to-refresh on editorial list routes inside native container.
   useEffect(() => {
     if (!isCapacitorNative()) return;
 
@@ -445,9 +530,30 @@ function NativeAppBridgeInner() {
     let tracking = false;
     let crossedThreshold = false;
     let latestPull = 0;
+    let currentPhase: "idle" | "pulling" | "ready" | "refreshing" = "idle";
     let refreshTimer: number | null = null;
+    let rafId = 0;
+    let pendingPillY = 0;
+
+    const applyPhase = (next: "idle" | "pulling" | "ready" | "refreshing") => {
+      if (currentPhase === next) return;
+      currentPhase = next;
+      setPullPhase(next);
+    };
+
+    const schedulePillTransform = (offsetPx: number) => {
+      pendingPillY = Math.min(60, Math.round(offsetPx * 0.65));
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        if (pullPillRef.current) {
+          pullPillRef.current.style.transform = `translate3d(-50%, ${pendingPillY}px, 0)`;
+        }
+      });
+    };
 
     const canStartPull = () => {
+      if (pullRefreshingRef.current) return false;
       if (window.scrollY > 2) return false;
       if (isPullRefreshBlockedRoute(pathnameRef.current)) return false;
       if (document.querySelector("dialog[open]")) return false;
@@ -459,13 +565,22 @@ function NativeAppBridgeInner() {
       return true;
     };
 
+    // The system taking the gesture over (or a second finger) is not a release: put the pill back, refresh nothing.
+    const cancelPull = () => {
+      if (!tracking) return;
+      tracking = false;
+      latestPull = 0;
+      schedulePillTransform(0);
+      applyPhase("idle");
+    };
+
     const onTouchStart = (event: TouchEvent) => {
+      cancelPull();
       if (
         event.touches.length !== 1 ||
         !canStartPull() ||
         isInsideNestedScrollOrEditable(event.target)
       ) {
-        tracking = false;
         return;
       }
       const touch = event.touches[0];
@@ -485,9 +600,7 @@ function NativeAppBridgeInner() {
       const dy = touch.clientY - startY;
 
       if (dy <= 0 || window.scrollY > 2) {
-        tracking = false;
-        latestPull = 0;
-        setPullOffset(0);
+        cancelPull();
         return;
       }
 
@@ -499,12 +612,18 @@ function NativeAppBridgeInner() {
       const damped = Math.min(PULL_REFRESH_MAX_PX, Math.round(dy * 0.45));
       if (damped < 10) return;
       latestPull = damped;
-      setPullOffset(damped);
-      if (damped >= PULL_REFRESH_THRESHOLD_PX && !crossedThreshold) {
-        crossedThreshold = true;
-        triggerNativeHaptic("light");
-      } else if (damped < PULL_REFRESH_THRESHOLD_PX) {
+      schedulePillTransform(damped);
+      if (damped >= PULL_REFRESH_THRESHOLD_PX) {
+        applyPhase("ready");
+        if (!crossedThreshold) {
+          crossedThreshold = true;
+          triggerNativeHaptic("light");
+        }
+      } else {
         crossedThreshold = false;
+        if (damped > 14) {
+          applyPhase("pulling");
+        }
       }
     };
 
@@ -512,16 +631,19 @@ function NativeAppBridgeInner() {
       if (!tracking) return;
       tracking = false;
       if (latestPull >= PULL_REFRESH_THRESHOLD_PX) {
-        setPullRefreshing(true);
-        setPullOffset(44);
+        pullRefreshingRef.current = true;
+        applyPhase("refreshing");
+        schedulePillTransform(44);
         router.refresh();
         refreshTimer = window.setTimeout(() => {
-          setPullRefreshing(false);
-          setPullOffset(0);
+          pullRefreshingRef.current = false;
+          schedulePillTransform(0);
+          applyPhase("idle");
           refreshTimer = null;
         }, 700);
       } else {
-        setPullOffset(0);
+        schedulePillTransform(0);
+        applyPhase("idle");
       }
       latestPull = 0;
     };
@@ -529,16 +651,44 @@ function NativeAppBridgeInner() {
     window.addEventListener("touchstart", onTouchStart, { passive: true });
     window.addEventListener("touchmove", onTouchMove, { passive: true });
     window.addEventListener("touchend", onTouchEnd, { passive: true });
-    window.addEventListener("touchcancel", onTouchEnd, { passive: true });
+    window.addEventListener("touchcancel", cancelPull, { passive: true });
 
     return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
       if (refreshTimer !== null) window.clearTimeout(refreshTimer);
+      pullRefreshingRef.current = false;
       window.removeEventListener("touchstart", onTouchStart);
       window.removeEventListener("touchmove", onTouchMove);
       window.removeEventListener("touchend", onTouchEnd);
-      window.removeEventListener("touchcancel", onTouchEnd);
+      window.removeEventListener("touchcancel", cancelPull);
     };
   }, [router]);
+
+  // 7. Hide the bottom nav while the soft keyboard is up (`globals.css` reads the attribute).
+  useEffect(() => {
+    if (!isCapacitorNative()) return;
+    const keyboard = getCapacitor()?.Plugins?.Keyboard;
+    const root = document.documentElement;
+    const setKeyboardOpen = (open: boolean) => {
+      if (open) root.dataset.psKeyboardOpen = "1";
+      else delete root.dataset.psKeyboardOpen;
+    };
+    const removers = KEYBOARD_EVENTS.map(([eventName, open]) =>
+      addCapacitorListener<{ keyboardHeight?: number } | undefined>(keyboard, eventName, (info) =>
+        setKeyboardOpen(open && info?.keyboardHeight !== 0),
+      ),
+    );
+    // Leaving the app closes the keyboard, sometimes without a hide event.
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") setKeyboardOpen(false);
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => {
+      removers.forEach((remove) => remove());
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      setKeyboardOpen(false);
+    };
+  }, []);
 
   const handleRecheckNetwork = async () => {
     if (recheckingNet) return;
@@ -571,12 +721,13 @@ function NativeAppBridgeInner() {
     }
   };
 
-  const showPullIndicator = pullOffset > 14 || pullRefreshing;
-  const pullText = pullRefreshing
-    ? mobileAppCopy.pullRefreshingHint
-    : pullOffset >= PULL_REFRESH_THRESHOLD_PX
-      ? mobileAppCopy.pullReleaseHint
-      : mobileAppCopy.pullIdleHint;
+  const showPullIndicator = pullPhase !== "idle";
+  const pullText =
+    pullPhase === "refreshing"
+      ? mobileAppCopy.pullRefreshingHint
+      : pullPhase === "ready"
+        ? mobileAppCopy.pullReleaseHint
+        : mobileAppCopy.pullIdleHint;
 
   const nativeOfflineCenterUrl = getNativeOfflineCenterUrl("network");
 
@@ -659,7 +810,7 @@ function NativeAppBridgeInner() {
               </button>
               <button
                 type="button"
-                aria-label={mobileAppCopy.offlineRemoveAction}
+                aria-label={mobileAppCopy.routeLoadingDismissAction}
                 onClick={() => setOfflineDismissed(true)}
                 className="inline-flex min-h-[32px] min-w-[32px] cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
               >
@@ -670,18 +821,20 @@ function NativeAppBridgeInner() {
         </div>
       ) : null}
 
-      {showPullIndicator ? (
-        <div
-          aria-live="polite"
-          role="status"
-          className="ps-pull-refresh-pill pointer-events-none fixed left-1/2 z-[var(--z-pull-pill,150)] -translate-x-1/2 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
-          style={{
-            top: `calc(var(--safe-area-top) + ${Math.min(60, Math.round(pullOffset * 0.65))}px)`,
-          }}
-        >
-          {pullText}
-        </div>
-      ) : null}
+      <div
+        ref={pullPillRef}
+        aria-live="polite"
+        role="status"
+        className={`ps-pull-refresh-pill pointer-events-none fixed left-1/2 z-[var(--z-pull-pill,150)] border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 py-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] will-change-transform ${
+          showPullIndicator ? "opacity-100" : "opacity-0"
+        }`}
+        style={{
+          top: "var(--safe-area-top)",
+          transform: "translate3d(-50%, 0px, 0)",
+        }}
+      >
+        {showPullIndicator ? pullText : null}
+      </div>
 
       <div
         role="status"

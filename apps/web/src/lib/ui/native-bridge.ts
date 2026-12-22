@@ -35,6 +35,16 @@ interface CapacitorNetworkPlugin {
   ) => MaybePromise<CapacitorPluginListenerHandle>;
 }
 
+export type KeyboardEventName =
+  "keyboardWillShow" | "keyboardDidShow" | "keyboardWillHide" | "keyboardDidHide";
+
+interface CapacitorKeyboardPlugin {
+  addListener?: (
+    eventName: KeyboardEventName,
+    listenerFunc: (info?: { keyboardHeight?: number }) => void,
+  ) => MaybePromise<CapacitorPluginListenerHandle>;
+}
+
 interface CapacitorBrowserPlugin {
   open?: (options: {
     url: string;
@@ -96,6 +106,7 @@ export interface CapacitorGlobal {
     StatusBar?: CapacitorStatusBarPlugin;
     App?: CapacitorAppPlugin;
     Network?: CapacitorNetworkPlugin;
+    Keyboard?: CapacitorKeyboardPlugin;
     Browser?: CapacitorBrowserPlugin;
     Haptics?: CapacitorHapticsPlugin;
     Filesystem?: CapacitorFilesystemPlugin;

@@ -2,6 +2,7 @@
 
 import { getClientAccountScope } from "./auth-cookie";
 import {
+  getCapacitor,
   isCapacitorNative,
   deleteNativeDataFile,
   readNativeDataUtf8,
@@ -14,17 +15,32 @@ export const OFFLINE_AUTO_CACHE_KEY = "ps-offline-auto-cache";
 export const OFFLINE_MAX_RECENT_ITEMS = 30;
 export const OFFLINE_CHANGE_EVENT = "ps-offline-cache-change";
 
+const AUTO_REFRESH_INTERVAL_MS = 5 * 60_000;
 const NATIVE_LIBRARY_DIR = "offline-library";
 const NATIVE_INDEX_PATH = `${NATIVE_LIBRARY_DIR}/index.json`;
 const NATIVE_SESSION_PATH = `${NATIVE_LIBRARY_DIR}/session.json`;
 
+// Deduplicate redundant `offline-library/session.json` bridge writes per Filesystem instance.
+const syncedNativeScopeByPlugin = new WeakMap<object, string>();
+
 /** Syncs the active opaque account scope into native Data storage so `offline.html` can gate member items. */
-export async function syncNativeOfflineSessionScope(scope: string | null): Promise<void> {
+export function syncNativeOfflineSessionScope(scope: string | null): Promise<void> {
+  // Queued behind any save in flight, which could otherwise restore the scope a sign-out just removed.
+  return enqueueWrite(() => writeNativeSessionScope(scope));
+}
+
+async function writeNativeSessionScope(scope: string | null): Promise<void> {
   if (!isCapacitorNative()) return;
+  const fs = getCapacitor()?.Plugins?.Filesystem;
   if (scope) {
-    await writeNativeDataUtf8(NATIVE_SESSION_PATH, JSON.stringify({ activeScope: scope }));
+    const ok = await writeNativeDataUtf8(
+      NATIVE_SESSION_PATH,
+      JSON.stringify({ activeScope: scope }),
+    );
+    if (ok && fs) syncedNativeScopeByPlugin.set(fs, scope);
   } else {
     await deleteNativeDataFile(NATIVE_SESSION_PATH);
+    if (fs) syncedNativeScopeByPlugin.delete(fs);
   }
 }
 
@@ -39,6 +55,8 @@ export interface OfflineReadingMeta {
   readonly authorLabel: string;
   readonly href: string;
   readonly wordCount: number;
+  /** Position within the book, for previous / next links in the native offline center. */
+  readonly chapterOrder?: number;
   readonly pinned: boolean;
   readonly savedAt: number;
   readonly updatedAt: number;
@@ -46,6 +64,7 @@ export interface OfflineReadingMeta {
 
 export interface OfflineReadingEntry extends OfflineReadingMeta {
   readonly contentHtml: string;
+  readonly paragraphMode?: "cjk_indent" | "modern_block";
 }
 
 export interface OfflineReadingSaveInput {
@@ -58,7 +77,27 @@ export interface OfflineReadingSaveInput {
   readonly authorLabel: string;
   readonly href: string;
   readonly wordCount: number;
+  readonly chapterOrder?: number;
   readonly contentHtml: string;
+  readonly paragraphMode?: "cjk_indent" | "modern_block";
+}
+
+const CONTENT_FIELDS = [
+  "kind",
+  "accessScope",
+  "ownerScope",
+  "title",
+  "subtitle",
+  "authorLabel",
+  "href",
+  "wordCount",
+  "chapterOrder",
+  "contentHtml",
+  "paragraphMode",
+] as const satisfies readonly (keyof OfflineReadingEntry)[];
+
+function hasSameContent(a: OfflineReadingEntry, b: OfflineReadingEntry): boolean {
+  return CONTENT_FIELDS.every((field) => a[field] === b[field]);
 }
 
 function safeNativeFilename(key: string): string {
@@ -95,6 +134,7 @@ function toMeta(entry: OfflineReadingMeta): OfflineReadingMeta {
     authorLabel: entry.authorLabel,
     href: entry.href,
     wordCount: entry.wordCount,
+    ...(entry.chapterOrder !== undefined ? { chapterOrder: entry.chapterOrder } : {}),
     pinned: entry.pinned,
     savedAt: entry.savedAt,
     updatedAt: entry.updatedAt,
@@ -392,20 +432,39 @@ export function upsertOfflineReadingEntry(
         savedAt: existing?.savedAt ?? now,
         updatedAt: now,
       };
+
+      if (native && accessScope === "member" && ownerScope) {
+        const fs = getCapacitor()?.Plugins?.Filesystem;
+        if (!fs || syncedNativeScopeByPlugin.get(fs) !== ownerScope) {
+          await writeNativeSessionScope(ownerScope);
+        }
+      }
+
+      // Reopening an unchanged page: the stored text (and its native mirror) can stay as it is.
+      const unchanged =
+        options.mode === "auto" &&
+        previous !== null &&
+        hasSameContent(previous, entry) &&
+        (!native ||
+          nativeRows.some(
+            (item) => item.key === entry.key && item.updatedAt === previous.updatedAt,
+          ));
+      if (unchanged && Math.abs(now - previous.updatedAt) < AUTO_REFRESH_INTERVAL_MS) {
+        const peers = native ? nativeRows : ((db && (await idbGetAll(db))) ?? []);
+        // Eviction goes by `updatedAt`, so a page opened again after others still has to move up.
+        if (!peers.some((item) => item.key !== entry.key && item.updatedAt > previous.updatedAt))
+          return previous;
+      }
+
       if (db && !(await idbPut(db, entry))) return null;
 
       if (native) {
-        if (accessScope === "member" && ownerScope) {
-          await writeNativeDataUtf8(
-            NATIVE_SESSION_PATH,
-            JSON.stringify({ activeScope: ownerScope }),
-          );
-        }
-        const next = withinLimit([
-          toMeta(entry),
-          ...nativeRows.filter((item) => item.key !== entry.key),
-        ]);
-        if (!(await syncNativeMirror(nativeRows, next, entry))) {
+        const rows = [toMeta(entry), ...nativeRows.filter((item) => item.key !== entry.key)];
+        // Nothing was added when only the time changed, so eviction can wait for the next real save.
+        const mirrored = unchanged
+          ? await writeNativeIndex(sortOfflineEntries(rows))
+          : await syncNativeMirror(nativeRows, withinLimit(rows), entry);
+        if (!mirrored) {
           if (db) {
             if (previous) await idbPut(db, previous);
             else await idbDeleteKeys(db, [entry.key]);

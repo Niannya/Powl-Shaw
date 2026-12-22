@@ -2370,6 +2370,16 @@ html[data-bindery-dock-pill="true"] .ps-selection-float-bar {
   }
 }
 
+/* Soft keyboard up (`NativeAppBridge`): the nav would otherwise ride on top of it and cover the field. */
+html[data-ps-native-app="1"][data-ps-keyboard-open="1"] {
+  --app-bottom-nav-h: 0px;
+  scroll-padding-bottom: 16px;
+}
+
+html[data-ps-native-app="1"][data-ps-keyboard-open="1"] .ps-app-bottom-nav {
+  display: none;
+}
+
 .ps-app-bottom-nav__inner {
   margin-inline: auto;
   display: grid;
@@ -2456,6 +2466,14 @@ html[data-ps-native-app="1"] button {
   container-type: inline-size;
   --progress-bar-indeterminate-size: 32%;
   --progress-bar-indeterminate-duration: 1.25s;
+  /* Prefetched pages open at once; only a real wait is worth a line. */
+  animation: ps-nav-progress-appear 1ms linear 140ms both;
+}
+
+@keyframes ps-nav-progress-appear {
+  from {
+    opacity: 0;
+  }
 }
 
 .ps-nav-progress::-webkit-progress-bar {

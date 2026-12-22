@@ -53,30 +53,38 @@ function isSafeToStore(response) {
   return true;
 }
 
+let trimCachePending = null;
+
 async function trimCache(cache) {
-  const keys = await cache.keys();
-  const nonFontEvictable = [];
-  const fontEvictable = [];
-  for (const req of keys) {
-    let pathname = "";
-    try {
-      pathname = new URL(req.url).pathname;
-    } catch {
-      nonFontEvictable.push(req);
-      continue;
+  if (trimCachePending) return trimCachePending;
+  trimCachePending = (async () => {
+    const keys = await cache.keys();
+    const nonFontEvictable = [];
+    const fontEvictable = [];
+    for (const req of keys) {
+      let pathname = "";
+      try {
+        pathname = new URL(req.url).pathname;
+      } catch {
+        nonFontEvictable.push(req);
+        continue;
+      }
+      if (PINNED_CACHE_PATHS.has(pathname)) continue;
+      // Keep self-hosted CJK fonts alive ahead of chunk/avatar churn on slow mobile connections.
+      if (pathname.startsWith("/fonts/")) {
+        fontEvictable.push(req);
+      } else {
+        nonFontEvictable.push(req);
+      }
     }
-    if (PINNED_CACHE_PATHS.has(pathname)) continue;
-    // Keep self-hosted CJK fonts alive ahead of chunk/avatar churn on slow mobile connections.
-    if (pathname.startsWith("/fonts/")) {
-      fontEvictable.push(req);
-    } else {
-      nonFontEvictable.push(req);
-    }
-  }
-  const evictable = nonFontEvictable.concat(fontEvictable);
-  if (evictable.length <= MAX_CACHE_ENTRIES) return;
-  const excess = evictable.length - MAX_CACHE_ENTRIES;
-  await Promise.all(evictable.slice(0, excess).map((req) => cache.delete(req)));
+    const evictable = nonFontEvictable.concat(fontEvictable);
+    if (evictable.length <= MAX_CACHE_ENTRIES) return;
+    const excess = evictable.length - MAX_CACHE_ENTRIES;
+    await Promise.all(evictable.slice(0, excess).map((req) => cache.delete(req)));
+  })().finally(() => {
+    trimCachePending = null;
+  });
+  return trimCachePending;
 }
 
 self.addEventListener("install", (event) => {
