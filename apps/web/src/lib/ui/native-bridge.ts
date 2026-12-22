@@ -263,9 +263,14 @@ export function addCapacitorListener<TEvent>(
 
 export function resolvePaperGroundHex(paper: PaperKey, effectiveTheme: EffectiveTheme): string {
   const matched = V6_PAPERS.find((item) => item.key === paper) ?? V6_PAPERS[0];
-  if (!matched) return effectiveTheme === "dark" ? "#141311" : "#F9F8F5";
+  if (!matched) return effectiveTheme === "dark" ? "#161412" : "#F7F6F3";
   return effectiveTheme === "dark" ? matched.nightHex : matched.dayHex;
 }
+
+// The offline shell has a separate origin. Keep the site paper independent
+// of the bidirectional reading preferences and serialize rapid paper changes.
+let lastPaper: PaperKey | undefined;
+let paperWrite = Promise.resolve();
 
 export async function syncNativeSystemBars(
   paper: PaperKey,
@@ -287,6 +292,14 @@ export async function syncNativeSystemBars(
   }
 
   if (!isCapacitorNative()) return;
+  if (paper !== lastPaper) {
+    lastPaper = paper;
+    paperWrite = paperWrite.then(async () => {
+      if (paper !== lastPaper) return;
+      const ok = await writeNativeDataUtf8("offline-library/paper.json", JSON.stringify({ paper }));
+      if (!ok && lastPaper === paper) lastPaper = undefined;
+    });
+  }
   const plugins = getCapacitor()?.Plugins;
   // In Capacitor SystemBars & StatusBar: "DARK" = light icons on dark background; "LIGHT" = dark icons on light background.
   const barStyle: "DARK" | "LIGHT" = effectiveTheme === "dark" ? "DARK" : "LIGHT";

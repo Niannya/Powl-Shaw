@@ -39,7 +39,16 @@ export function startReadingTimeTracker(
   let lastWall = Date.now();
   let lastTick = performance.now();
   let lastActivity = -Infinity;
-  let focused = document.hasFocus();
+  const idleMs = 120_000;
+  function active() {
+    return (
+      !paused &&
+      !stopped &&
+      document.visibilityState === "visible" &&
+      document.hasFocus() &&
+      Date.now() - lastActivity < idleMs
+    );
+  }
 
   function restore() {
     try {
@@ -106,13 +115,13 @@ export function startReadingTimeTracker(
     lastTick = performance.now();
   }
   function acquire() {
-    if (owned || requesting || paused || (!focused && Date.now() - lastActivity >= 120_000)) return;
+    if (owned || requesting || !active()) return;
     if (useLocks) {
       requesting = true;
       void navigator.locks
         .request(key, { ifAvailable: true }, (lock) => {
           requesting = false;
-          if (!lock || paused || stopped) return;
+          if (!lock || !active()) return;
           owned = true;
           restore();
           persist();
@@ -144,7 +153,7 @@ export function startReadingTimeTracker(
     const tick = performance.now();
     const elapsed = tick - lastTick;
     const wall = now - lastWall;
-    const end = focused ? now : Math.min(now, lastActivity + 120_000);
+    const end = Math.min(now, lastActivity + idleMs);
     if (wall > 0 && wall <= 45_000 && elapsed > 0 && elapsed <= 45_000 && end > lastWall) {
       const endEpochSec = Math.floor(end / 1000);
       const prev = intervals.at(-1);
@@ -187,19 +196,18 @@ export function startReadingTimeTracker(
   function tick() {
     if (paused || document.visibilityState !== "visible") return;
     sample();
-    focused = document.hasFocus();
     if (owned && (seconds() >= 300 || intervals.length >= 24)) flush(take(), false);
-    if (!focused && Date.now() - lastActivity >= 120_000) relinquish();
+    if (!active()) relinquish();
     else acquire();
   }
   function onFocus() {
     sample();
-    focused = document.hasFocus();
-    acquire();
+    if (active()) acquire();
+    else relinquish();
   }
   function activity() {
-    if (paused || document.visibilityState !== "visible") return;
-    if (!focused && Date.now() - lastActivity >= 120_000) sample();
+    if (paused || document.visibilityState !== "visible" || !document.hasFocus()) return;
+    if (Date.now() - lastActivity >= idleMs) sample();
     lastActivity = Date.now();
     if (!owned) acquire();
   }
@@ -217,7 +225,6 @@ export function startReadingTimeTracker(
     }
     if (!paused || stopped) return;
     paused = false;
-    focused = document.hasFocus();
     resetTick();
     acquire();
   }
@@ -579,10 +586,13 @@ export async function flushPendingReadingProgress(explicitScope?: string | null)
   const entries = Object.values(queue).sort((a, b) =>
     a.clientRecordedAt.localeCompare(b.clientRecordedAt),
   );
+  // Keep per-book watermark order without starving unrelated books.
+  const blockedBooks = new Set<string>();
   for (const payload of entries) {
+    if (payload.readingIntervals?.length && blockedBooks.has(payload.bookSlug)) continue;
     if (payload.accountScope && payload.accountScope !== scope) continue;
     const result = await postReadingProgress({ ...payload, accountScope: scope });
-    if (!result.ok && payload.readingIntervals?.length) break;
+    if (!result.ok && payload.readingIntervals?.length) blockedBooks.add(payload.bookSlug);
   }
 }
 

@@ -59,9 +59,11 @@
   cursor: pointer;
   vector-effect: non-scaling-stroke;
 }
-.ps-silk-thread-hit:focus-visible {
-  outline: none;
-  stroke: color-mix(in oklab, var(--border-control) 60%, transparent);
+/* Keep the full hit area transparent even on coarse pointers. */
+.ps-silk-canvas g:has(> .ps-silk-thread-hit:focus-visible) > .ps-silk-thread {
+  stroke: var(--accent-vermilion);
+  stroke-width: 3;
+  stroke-dasharray: none;
 }
 @media (pointer: coarse) {
   .ps-silk-thread-hit {
@@ -107,13 +109,11 @@
   animation-play-state: paused;
 }
 
-.ps-silk-node {
-  transition:
-    opacity 180ms ease-out,
-    color 160ms ease-out;
-}
-.ps-silk-node[data-dimmed="true"] {
+.ps-silk-node[data-dimmed="true"] > :not(.ps-silk-node-label) {
   opacity: 0.3;
+}
+.ps-silk-node[data-dimmed="true"] .ps-silk-node-label {
+  color: var(--ink-muted);
 }
 .ps-silk-node[data-dragging="true"] {
   cursor: grabbing;
@@ -146,73 +146,69 @@
 
 /* ── 四态交叉点阵 ─────────────────────────────────────────── */
 
-.ps-matrix-wrap {
+.ps-reviews-scope .ps-matrix-wrap {
   max-height: min(560px, 72vh);
   overflow: auto;
   border: 1px solid var(--border-control);
 }
-.ps-matrix-table {
+.ps-reviews-scope .ps-matrix-table {
   min-width: 100%;
   width: max-content;
   border-collapse: separate;
   border-spacing: 0;
   font-family: var(--font-ui);
 }
-.ps-matrix-table thead th {
+.ps-reviews-scope .ps-matrix-table thead th {
   position: sticky;
   top: 0;
   z-index: 3;
   background: var(--bg-sheet);
   border-bottom: 1px solid var(--border-control);
 }
-.ps-matrix-table th.ps-matrix-corner {
+.ps-reviews-scope .ps-matrix-table th.ps-matrix-corner {
   left: 0;
   z-index: 4;
 }
-.ps-matrix-table tbody th {
+.ps-reviews-scope .ps-matrix-table tbody th {
   position: sticky;
   left: 0;
   z-index: 2;
   background: var(--bg-sheet);
   border-right: 1px solid var(--border-hair);
 }
-.ps-matrix-table tbody tr:hover > * {
+.ps-reviews-scope .ps-matrix-table tbody tr:is(:hover, :focus-within) > * {
   background: var(--bg-whisper);
 }
-.ps-matrix-table .ps-matrix-cell {
+.ps-reviews-scope .ps-matrix-table .ps-matrix-cell {
   min-height: 36px;
   min-width: 36px;
 }
-.ps-matrix-cell--unreviewed {
+.ps-reviews-scope .ps-matrix-cell--unreviewed {
   color: var(--border-control);
 }
-.ps-matrix-cell--reviewed {
+.ps-reviews-scope .ps-matrix-cell--reviewed {
   color: var(--ink-secondary);
 }
-.ps-matrix-cell--pass {
+.ps-reviews-scope .ps-matrix-cell--pass {
   color: var(--zone-salon-ink);
 }
-.ps-matrix-cell--fail {
+.ps-reviews-scope .ps-matrix-cell--fail {
   color: var(--accent-vermilion-ink);
 }
-.ps-matrix-col--active {
-  background: var(--bg-whisper);
+.ps-reviews-scope .ps-matrix-col--active {
+  background: var(--surface-review-selected);
 }
-.ps-matrix-colhead--active {
+.ps-reviews-scope .ps-matrix-colhead--active {
   box-shadow: inset 0 -2px 0 var(--accent-vermilion);
   color: var(--ink-primary);
 }
-/* 键盘/触摸同等反馈：行焦点与悬停共用一条行底，交叉格只提亮自身。 */
-.ps-matrix-table tbody tr.ps-matrix-row--active > * {
-  background: var(--bg-whisper);
-}
-.ps-matrix-cell--hovered {
+.ps-reviews-scope button.ps-matrix-cell:is(:hover, :focus-visible) {
   outline: 2px solid var(--accent-vermilion);
   outline-offset: -2px;
-  background: var(--bg-whisper);
+  background: var(--surface-review-selected);
 }
 @media (pointer: coarse) {
-  .ps-matrix-table .ps-matrix-cell {
+  .ps-reviews-scope .ps-matrix-table .ps-matrix-cell {
     min-height: 44px;
     min-width: 44px;
   }
@@ -254,8 +250,4 @@
   display: inline-flex;
   align-items: center;
   gap: 0.45em;
-}
-.ps-matrix-col--active,
-.ps-matrix-cell--hovered {
-  background: var(--surface-review-selected);
 }

@@ -519,6 +519,29 @@ export async function saveBulletinAction(
   });
 }
 
+/** 仅切换公告置顶状态，绝不覆写并发编辑中的正文、摘要或署名。 */
+export async function setBulletinPinnedAction(
+  id: string,
+  isPinned: boolean,
+): Promise<ActionResult<{ readonly id: string; readonly isPinned: boolean }>> {
+  return runStaffAction(async (client) => {
+    const bulletinId = typeof id === "string" ? id.trim() : "";
+    if (bulletinId.length === 0) {
+      return fail("invalid_input", "公告编号不能为空", { id: ["公告编号不能为空"] });
+    }
+    if (typeof isPinned !== "boolean") {
+      return fail("invalid_input", "置顶标记必须是布尔值", { isPinned: ["置顶标记必须是布尔值"] });
+    }
+    const updated = await client.execute({
+      sql: "UPDATE bulletins SET is_pinned = ? WHERE id = ?",
+      args: [isPinned ? 1 : 0, bulletinId],
+    });
+    if (updated.rowsAffected !== 1) return fail("not_found", "公告不存在");
+    await revalidateSiteConfigTags(["home"]);
+    return ok({ id: bulletinId, isPinned });
+  });
+}
+
 /** 删除公告；不存在的 id 返回 `not_found`，成功后失效首页缓存。 */
 export async function deleteBulletinAction(
   id: string,
@@ -616,8 +639,43 @@ function parsePublishedAt(value: unknown): PublishedAtResult | { readonly ok: fa
 const BULLETIN_BLOCK_HTML_PATTERN =
   /<(?:p|div|blockquote|ul|ol|li|h[1-6]|pre|table|figure|hr|section|article)\b/i;
 
+function escapeHtmlText(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderInlineBulletinMarkdown(raw: string): string {
+  const tokenPattern =
+    /\[([^\]]+)\]\((https?:\/\/[^\s)]+|mailto:[^\s)]+|#[^\s)]+)\)|\*\*([^*]+)\*\*/g;
+  let out = "";
+  let lastIndex = 0;
+  for (const match of raw.matchAll(tokenPattern)) {
+    const index = match.index ?? 0;
+    if (index > lastIndex) {
+      out += escapeHtmlText(raw.slice(lastIndex, index));
+    }
+    const linkLabel = match[1];
+    const linkHref = match[2];
+    const boldText = match[3];
+    if (linkLabel !== undefined && linkHref !== undefined) {
+      out += `<a href="${escapeHtmlText(linkHref)}" rel="noopener noreferrer nofollow">${escapeHtmlText(linkLabel)}</a>`;
+    } else if (boldText !== undefined) {
+      out += `<strong>${escapeHtmlText(boldText)}</strong>`;
+    }
+    lastIndex = index + match[0].length;
+  }
+  if (lastIndex < raw.length) {
+    out += escapeHtmlText(raw.slice(lastIndex));
+  }
+  return out;
+}
+
 /**
- * 轻量 Markdown：不引入渲染依赖，纯文本按空行分 `<p>`、单换行转 `<br>`；
+ * 轻量 Markdown：支持段落、单换行、无序列表（`- ` / `* `）、`**加粗**` 与安全链接 `[文字](url)`；
  * 已带块级 HTML 的输入原样交给白名单清理。所有输出都会被再次 sanitize。
  */
 function markdownLiteToHtml(markdown: string): string {
@@ -631,7 +689,42 @@ function markdownLiteToHtml(markdown: string): string {
         .split("\n")
         .map((line) => line.trim())
         .filter((line) => line.length > 0);
-      return `<p>${lines.join("<br>")}</p>`;
+      if (lines.length === 0) return "";
+      if (lines.every((line) => /^[-*]\s+/.test(line))) {
+        const items = lines
+          .map((line) => `<li>${renderInlineBulletinMarkdown(line.replace(/^[-*]\s+/, ""))}</li>`)
+          .join("");
+        return `<ul>${items}</ul>`;
+      }
+      const chunks: string[] = [];
+      let listBuf: string[] = [];
+      let paraBuf: string[] = [];
+      const flushList = () => {
+        if (listBuf.length > 0) {
+          chunks.push(
+            `<ul>${listBuf.map((item) => `<li>${renderInlineBulletinMarkdown(item)}</li>`).join("")}</ul>`,
+          );
+          listBuf = [];
+        }
+      };
+      const flushPara = () => {
+        if (paraBuf.length > 0) {
+          chunks.push(`<p>${paraBuf.map(renderInlineBulletinMarkdown).join("<br>")}</p>`);
+          paraBuf = [];
+        }
+      };
+      for (const line of lines) {
+        if (/^[-*]\s+/.test(line)) {
+          flushPara();
+          listBuf.push(line.replace(/^[-*]\s+/, ""));
+        } else {
+          flushList();
+          paraBuf.push(line);
+        }
+      }
+      flushList();
+      flushPara();
+      return chunks.join("");
     })
     .join("");
 }

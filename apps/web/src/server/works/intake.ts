@@ -817,11 +817,16 @@ export interface MailIntakeConsole {
   readonly rows: readonly MailIntakeConsoleRow[];
 }
 
+function claimTargetIds(alias: "p" | "c") {
+  const column = `${alias}.target_work_ids_json`;
+  return `CASE WHEN json_valid(${column}) = 1 AND json_type(${column}) = 'array' THEN ${column} ELSE '[]' END`;
+}
+
 export async function loadMailIntakeConsole(
   client: Executor,
-  eventSlug: string,
+  target: string | EventIntakeRow,
 ): Promise<MailIntakeConsole | null> {
-  const event = await loadIntakeEvent(client, eventSlug);
+  const event = typeof target === "string" ? await loadIntakeEvent(client, target) : target;
   if (!event || event.taken_down_at !== null) return null;
   const tracks = await loadTracks(client, event.id);
   const result = await client.execute({
@@ -842,7 +847,7 @@ export async function loadMailIntakeConsole(
             LEFT JOIN pen_name_claims c ON c.id = (
               SELECT p.id FROM pen_name_claims p
                WHERE p.status = 'pending'
-                 AND EXISTS (SELECT 1 FROM json_each(p.target_work_ids_json) WHERE value = es.work_id)
+                 AND EXISTS (SELECT 1 FROM json_each(${claimTargetIds("p")}) WHERE value = es.work_id)
                ORDER BY p.created_at ASC LIMIT 1
             )
            WHERE es.event_id = ? AND es.intake_idempotency_key IS NOT NULL
@@ -909,11 +914,11 @@ export async function listClaimableIntakeWorks(
                  es.initial_submitted_at,
                  (SELECT p.id FROM pen_name_claims p
                    WHERE p.status = 'pending' AND p.user_id = ?
-                     AND EXISTS (SELECT 1 FROM json_each(p.target_work_ids_json) WHERE value = w.id)
+                     AND EXISTS (SELECT 1 FROM json_each(${claimTargetIds("p")}) WHERE value = w.id)
                    LIMIT 1) AS own_claim_id,
                  (SELECT COUNT(*) FROM pen_name_claims p
                    WHERE p.status = 'pending'
-                     AND EXISTS (SELECT 1 FROM json_each(p.target_work_ids_json) WHERE value = w.id)) AS pending_count
+                     AND EXISTS (SELECT 1 FROM json_each(${claimTargetIds("p")}) WHERE value = w.id)) AS pending_count
             FROM event_submissions es
             JOIN events e ON e.id = es.event_id
             JOIN works w ON w.id = es.work_id
@@ -974,7 +979,7 @@ export async function loadIntakeClaimTarget(
             FROM pen_name_claims c
             JOIN users u ON u.id = c.user_id
             JOIN event_submissions es ON es.intake_idempotency_key IS NOT NULL
-              AND EXISTS (SELECT 1 FROM json_each(c.target_work_ids_json) WHERE value = es.work_id)
+              AND EXISTS (SELECT 1 FROM json_each(${claimTargetIds("c")}) WHERE value = es.work_id)
             JOIN works w ON w.id = es.work_id
             JOIN events e ON e.id = es.event_id
            WHERE c.id = ? AND e.slug = ?

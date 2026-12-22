@@ -14,6 +14,10 @@
   var fontSize = 16;
 
   try {
+    var paper = localStorage.getItem("ps-paper");
+    if (["washi", "porcelain", "dawn", "gallery"].includes(paper)) {
+      document.documentElement.setAttribute("data-paper", paper);
+    }
     var t = localStorage.getItem(THEME_KEY);
     if (t === "dark" || t === "light") document.documentElement.setAttribute("data-theme", t);
   } catch {
@@ -24,7 +28,9 @@
   if (toggleThemeBtn) {
     toggleThemeBtn.addEventListener("click", function () {
       var cur = document.documentElement.getAttribute("data-theme");
-      var next = cur === "dark" ? "light" : "dark";
+      var dark =
+        cur === "dark" || (!cur && window.matchMedia("(prefers-color-scheme: dark)").matches);
+      var next = dark ? "light" : "dark";
       document.documentElement.setAttribute("data-theme", next);
       try {
         localStorage.setItem(THEME_KEY, next);
@@ -99,6 +105,23 @@
         }
       }
     }
+    tpl.content.querySelectorAll(".ps-block-heimu").forEach(function (node) {
+      node.setAttribute("tabindex", "0");
+      node.setAttribute("role", "button");
+      node.setAttribute("data-revealed", "false");
+      node.setAttribute("aria-expanded", "false");
+      function toggle() {
+        var next = node.getAttribute("data-revealed") === "true" ? "false" : "true";
+        node.setAttribute("data-revealed", next);
+        node.setAttribute("aria-expanded", next);
+      }
+      node.addEventListener("click", toggle);
+      node.addEventListener("keydown", function (event) {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.preventDefault();
+        toggle();
+      });
+    });
     return tpl.content;
   }
 

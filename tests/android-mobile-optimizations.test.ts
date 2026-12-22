@@ -163,7 +163,7 @@ describe("Android client optimizations & security hardening", () => {
 
   it("coalesces concurrent Service Worker trimCache sweeps while preserving v4 invariants", () => {
     const sw = readRepoFile("apps/web/public/sw.js");
-    expect(sw).toContain('CACHE_NAME = "powlshaw-static-v4"');
+    expect(sw).toContain('CACHE_NAME = "powlshaw-static-v5"');
     expect(sw).toContain("let trimCachePending = null;");
     expect(sw).toContain("if (trimCachePending) return trimCachePending;");
     expect(sw).toContain("nonFontEvictable.concat(fontEvictable)");

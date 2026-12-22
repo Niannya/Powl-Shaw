@@ -283,7 +283,7 @@ describe("Mainland China direct-connection infrastructure (v0.2.5)", () => {
 
   it("sw.js v4 prioritizes CJK font retention, fails install if core offline shell fails, and never caches /api/", async () => {
     const sw = await readFile(resolve(process.cwd(), "apps/web/public/sw.js"), "utf8");
-    expect(sw).toContain('CACHE_NAME = "powlshaw-static-v4"');
+    expect(sw).toContain('CACHE_NAME = "powlshaw-static-v5"');
     expect(sw).toContain('"/audio/"');
     expect(sw).toContain("nonFontEvictable.concat(fontEvictable)");
     expect(sw).toContain("Failed to precache offline shell asset:");

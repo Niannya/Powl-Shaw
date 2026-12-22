@@ -28,7 +28,7 @@ const config: CapacitorConfig = {
   appId: "com.powlshaw.app",
   appName: "破晓",
   webDir: "dist",
-  backgroundColor: "#F9F8F5",
+  backgroundColor: "#F7F6F3",
   appendUserAgent: "PowlShawApp/1",
   server: {
     url: serverOrigin.origin,
@@ -52,7 +52,7 @@ const config: CapacitorConfig = {
       launchShowDuration: 3000,
       launchAutoHide: true,
       launchFadeOutDuration: 180,
-      backgroundColor: "#F9F8F5",
+      backgroundColor: "#F7F6F3",
       showSpinner: false,
       splashFullScreen: false,
       splashImmersive: false,

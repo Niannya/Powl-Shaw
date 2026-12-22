@@ -338,12 +338,14 @@ export function AdminCopyClient({
     try {
       const result = await saveCopyPendingKeysAction([...nextSet]);
       if (!result.ok) {
+        setPendingKeys(pendingKeys);
         setFeedback({ variant: "error", message: result.error.message });
         return;
       }
       setPendingKeys(new Set(result.data.pendingKeys));
       if (successMsg) setFeedback({ variant: "info", message: successMsg });
     } catch {
+      setPendingKeys(pendingKeys);
       setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
       setSavingPending(false);

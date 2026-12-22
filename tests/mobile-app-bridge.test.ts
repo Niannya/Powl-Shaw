@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { READING_NIGHT_PAPER_OPTIONS, V6_PAPERS } from "../apps/web/src/lib/ui/appearance";
 import manifest from "../apps/web/src/app/manifest";
 import { addCapacitorListener, resolvePaperGroundHex } from "../apps/web/src/lib/ui/native-bridge";
 import { OFFLINE_MAX_RECENT_ITEMS, sortOfflineEntries } from "../apps/web/src/lib/ui/offline-cache";
@@ -14,8 +16,8 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(doc.display).toBe("standalone");
     expect(doc.start_url).toBe("/home");
     expect(doc.lang).toBe("zh-CN");
-    expect(doc.background_color).toBe("#F9F8F5");
-    expect(doc.theme_color).toBe("#F9F8F5");
+    expect(doc.background_color).toBe("#F7F6F3");
+    expect(doc.theme_color).toBe("#F7F6F3");
     expect(doc.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({ src: "/brand/icon-192.png", sizes: "192x192" }),
@@ -33,14 +35,64 @@ describe("PowlShaw mobile app & PWA contract", () => {
     }
   });
 
+  it("keeps offline papers and native launch colours aligned with the site", () => {
+    const shell = readFileSync(resolve(repoRoot, "apps/web/public/offline-shell.html"), "utf8");
+    const native = readFileSync(resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs"), "utf8");
+    for (const source of [shell, native]) {
+      for (const paper of V6_PAPERS) {
+        expect(source).toContain("--bg-page: " + paper.dayHex.toLowerCase());
+        expect(source).toContain("--bg-page: " + paper.nightHex.toLowerCase());
+      }
+      expect(source).toContain("--bg-sheet: #1d1d21");
+      expect(source).toContain("--bg-whisper: #28282e");
+      expect(source).toContain("--border-control: #8d8d94");
+    }
+    expect(mobileConfig.backgroundColor).toBe("#F7F6F3");
+    expect(native).toContain("ps-paper");
+    expect(native).toContain("offline-library/paper.json");
+    expect(native).not.toContain("opacity: 0.55");
+    expect(native).toContain("--bg-whisper: #21211f");
+    expect(native).toContain("--ink-primary: #dbd7cf");
+    expect(READING_NIGHT_PAPER_OPTIONS.find((paper) => paper.key === "obsidian")).toMatchObject({
+      sheetHex: "#151514",
+      inkHex: "#DBD7CF",
+      lineHex: "#928D84",
+    });
+  });
+
+  it("restores Gallery and inverts the effective OS dark theme on the first offline click", () => {
+    const shell = readFileSync(resolve(repoRoot, "apps/web/public/offline-shell.js"), "utf8");
+    const attrs = new Map<string, string>();
+    const storage = new Map([["ps-paper", "gallery"]]);
+    const listeners = new Map<string, () => void>();
+    runInNewContext(shell, {
+      document: {
+        documentElement: {
+          getAttribute: attrs.get.bind(attrs),
+          setAttribute: attrs.set.bind(attrs),
+        },
+        getElementById: (id: string) =>
+          id === "toggle-theme" ? { addEventListener: listeners.set.bind(listeners) } : null,
+      },
+      window: { matchMedia: () => ({ matches: true }) },
+      localStorage: { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) },
+    });
+    expect(attrs.get("data-paper")).toBe("gallery");
+    listeners.get("click")?.();
+    expect(attrs.get("data-theme")).toBe("light");
+    expect(storage.get("ps-theme")).toBe("light");
+    listeners.get("click")?.();
+    expect(attrs.get("data-theme")).toBe("dark");
+  });
+
   it("maps every V6 paper × day/night state to exact ground hex for native system bars", () => {
-    expect(resolvePaperGroundHex("washi", "light")).toBe("#F9F8F5");
+    expect(resolvePaperGroundHex("washi", "light")).toBe("#F7F6F3");
     expect(resolvePaperGroundHex("washi", "dark")).toBe("#161412");
-    expect(resolvePaperGroundHex("porcelain", "light")).toBe("#F6F6F4");
+    expect(resolvePaperGroundHex("porcelain", "light")).toBe("#F4F4F2");
     expect(resolvePaperGroundHex("porcelain", "dark")).toBe("#141517");
-    expect(resolvePaperGroundHex("dawn", "light")).toBe("#F4F6F6");
+    expect(resolvePaperGroundHex("dawn", "light")).toBe("#F2F4F4");
     expect(resolvePaperGroundHex("dawn", "dark")).toBe("#10151A");
-    expect(resolvePaperGroundHex("gallery", "light")).toBe("#F8F8F7");
+    expect(resolvePaperGroundHex("gallery", "light")).toBe("#F6F6F5");
     expect(resolvePaperGroundHex("gallery", "dark")).toBe("#0B0B0C");
   });
 

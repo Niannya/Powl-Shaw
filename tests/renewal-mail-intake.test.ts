@@ -107,6 +107,30 @@ describe("renewal mail intake", () => {
     const unsigned = await listClaimableWorks(database.client, "佚名");
     expect(unsigned.map((work) => work.workId)).toEqual([second["id"]]);
 
+    const claimant = await seedUser(database.client);
+    for (const [id, ids] of [
+      ["invalid", "{"],
+      ["object", JSON.stringify({ work: first["id"] })],
+    ] as const) {
+      await database.client.execute({
+        sql: `INSERT INTO pen_name_claims
+          (id,user_id,author_id,requested_link_visibility,proof_note,status,created_at,target_work_ids_json)
+          VALUES (?,?,?,'public_grouped','','pending',?,?)`,
+        args: [
+          id,
+          claimant,
+          String(id === "invalid" ? first["author_id"] : second["author_id"]),
+          P2_NOW,
+          ids,
+        ],
+      });
+      expect(await loadIntakeClaimTarget(database.client, id, EVENT_SLUG)).toBeNull();
+    }
+    const available = await listClaimableIntakeWorks(database.client, claimant);
+    expect(available).toHaveLength(2);
+    expect(
+      available.every((row) => row.ownPendingClaimId === null && row.otherPendingClaimCount === 0),
+    ).toBe(true);
     const consoleData = await loadMailIntakeConsole(database.client, EVENT_SLUG);
     expect(consoleData?.rows).toHaveLength(2);
     expect(consoleData?.rows.every((row) => row.claimStatus === "unclaimed")).toBe(true);

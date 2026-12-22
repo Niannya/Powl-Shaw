@@ -779,7 +779,7 @@ function BookShellFrameInner({ children }: Readonly<BookShellFrameProps>) {
         <article
           data-reading-surface="true"
           style={{ fontSize: "var(--book-font-size)" }}
-          className="min-h-[65dvh] bg-[var(--bg-sheet)] px-[var(--page-padding-inline)] pt-[var(--page-padding-top)] pb-[var(--page-padding-bottom)] text-[var(--ink-primary)] lg:border lg:border-[var(--border-hair)]"
+          className="min-h-[65dvh] bg-[var(--bg-sheet)] px-[var(--page-padding-inline)] pt-[var(--page-padding-top)] pb-[var(--page-padding-bottom)] text-[var(--ink-primary)] sm:border sm:border-[var(--border-subtle-strong)] sm:shadow-[var(--shadow-sheet-subtle)]"
         >
           <div className="mx-auto w-full max-w-[var(--measure-book)]">{children}</div>
         </article>

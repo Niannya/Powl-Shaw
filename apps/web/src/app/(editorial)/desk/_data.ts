@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import {
+  GRANT_KEYS,
   WORK_SELF_WITHDRAW_WINDOW_MINUTES,
   workTypographyConfigSchema,
   type PublicWorkBgmDto,
@@ -27,6 +28,17 @@ type Row = Record<string, unknown>;
 function str(row: Row, key: string): string {
   const v = row[key];
   return typeof v === "string" ? v : "";
+}
+
+function safeParseJsonStringArray(raw: string): string[] {
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
 }
 
 function nullableStr(row: Row, key: string): string | null {
@@ -703,7 +715,12 @@ export async function loadAdminConsoleData(
       !members
         ? { rows: [] }
         : client.execute({
-            sql: `SELECT c.id,c.user_id,CASE WHEN json_valid(c.target_work_ids_json) = 1 AND json_type(c.target_work_ids_json) = 'array' THEN (SELECT json_group_array(w.title ORDER BY j.key) FROM json_each(c.target_work_ids_json) j CROSS JOIN works w ON w.id=j.value WHERE w.visibility IN ('published','members_only')) ELSE '[]' END AS titles, u.username AS applicant_username, a.slug AS author_slug,
+            sql: `SELECT c.id,c.user_id,CASE WHEN json_valid(c.target_work_ids_json) = 1 AND json_type(c.target_work_ids_json) = 'array' THEN (
+                     SELECT json_group_array(title) FROM (
+                       SELECT w.title AS title FROM json_each(c.target_work_ids_json) j CROSS JOIN works w ON w.id=j.value
+                       WHERE w.visibility IN ('published','members_only') ORDER BY j.key
+                     )
+                   ) ELSE '[]' END AS titles, u.username AS applicant_username, a.slug AS author_slug,
                    a.display_name AS author_display_name, c.requested_link_visibility,
                    c.proof_note, c.status, c.created_at
               FROM pen_name_claims c
@@ -788,7 +805,7 @@ export async function loadAdminConsoleData(
         authorSlug: str(row, "author_slug"),
         displayName: str(row, "display_name"),
         role: str(row, "role") === "coauthor" ? "coauthor" : "owner",
-        isRevealed: true,
+        isRevealed: num(row, "is_revealed") === 1,
         claimedByUserId: nullableStr(row, "claimed_by_user_id"),
         claimedUsername: nullableStr(row, "claimed_username"),
         isClaimable: num(row, "is_claimable") === 1,
@@ -830,7 +847,7 @@ export async function loadAdminConsoleData(
       const proof = parseClaimProofMeta(str(row, "proof_note"));
       return {
         id: str(row, "id"),
-        workTitles: JSON.parse(str(row, "titles") || "[]") as string[],
+        workTitles: safeParseJsonStringArray(str(row, "titles")),
         own: str(row, "user_id") === actor.id,
         applicantUsername: str(row, "applicant_username"),
         authorSlug: str(row, "author_slug"),
@@ -847,7 +864,9 @@ export async function loadAdminConsoleData(
     }),
     users: usersRes.rows.map((row) => ({
       id: str(row, "id"),
-      grants: JSON.parse(str(row, "grants") || "[]") as import("@powlshaw/contracts").GrantKey[],
+      grants: safeParseJsonStringArray(str(row, "grants")).filter(
+        (key): key is (typeof GRANT_KEYS)[number] => GRANT_KEYS.some((grant) => grant === key),
+      ),
       username: str(row, "username"),
       role:
         str(row, "role") === "admin"

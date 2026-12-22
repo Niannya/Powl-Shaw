@@ -1224,6 +1224,21 @@ export async function commitEditorialWorkbookImportAction(options: {
       let skipped = options.rows.length - actionable.length;
 
       for (const row of actionable) {
+        const trackId = trackIdBySlug.get(row.trackSlug);
+        if (!trackId) {
+          skipped += 1;
+          continue;
+        }
+        const teaRoom = !row.workSlug && (row.workTitle === "" || row.workTitle === EVENT_COPY.tea);
+        const submissionId = teaRoom
+          ? null
+          : row.workSlug
+            ? subIdByWorkSlug.get(JSON.stringify([trackId, row.workSlug]))
+            : subIdByTitle.get(JSON.stringify([trackId, row.workTitle]));
+        if (!teaRoom && !submissionId) {
+          skipped += 1;
+          continue;
+        }
         const bodyHtml = renderReviewBodyHtml(row.newBodyMarkdown);
 
         if (row.status === "update") {
@@ -1236,6 +1251,7 @@ export async function commitEditorialWorkbookImportAction(options: {
                          version = version + 1,
                          updated_at = ?
                    WHERE id = ? AND event_id = ? AND version = ? AND deleted_at IS NULL
+                     AND track_id = ? AND submission_id IS ?
                      AND ${workbookReviewInScope("reviews")}`,
             args: [
               staff.actor.id,
@@ -1245,6 +1261,8 @@ export async function commitEditorialWorkbookImportAction(options: {
               row.reviewRef,
               eventId,
               row.version,
+              trackId,
+              submissionId ?? null,
             ],
           });
           if (upd.rowsAffected > 0) {
@@ -1252,22 +1270,6 @@ export async function commitEditorialWorkbookImportAction(options: {
             updated += 1;
           } else skipped += 1;
         } else {
-          const trackId = trackIdBySlug.get(row.trackSlug);
-          if (!trackId) {
-            skipped += 1;
-            continue;
-          }
-          const teaRoom =
-            !row.workSlug && (row.workTitle === "" || row.workTitle === EVENT_COPY.tea);
-          const submissionId = teaRoom
-            ? null
-            : row.workSlug
-              ? subIdByWorkSlug.get(JSON.stringify([trackId, row.workSlug]))
-              : subIdByTitle.get(JSON.stringify([trackId, row.workTitle]));
-          if (!teaRoom && !submissionId) {
-            skipped += 1;
-            continue;
-          }
           const dedupHash = createHash("sha256")
             .update(
               `${eventId}:${trackId}:${submissionId ?? "tea"}:${row.judgeDisplayName}:${row.newBodyMarkdown}`,

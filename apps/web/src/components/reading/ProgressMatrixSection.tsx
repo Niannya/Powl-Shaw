@@ -280,21 +280,21 @@ export function ProgressMatrixSection({
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="inline-block h-3.5 w-3.5 border border-[var(--border-mark-done)] bg-[var(--surface-mark-done)]"
+                className="inline-block h-3.5 w-3.5 border-2 border-[var(--border-mark-done)] bg-[var(--surface-mark-done)]"
               />
               <span>{p5.matrixLegendDone}</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="inline-block h-3.5 w-3.5 border border-[var(--border-mark-reading)] bg-[var(--surface-mark-reading)]"
+                className="inline-block h-3.5 w-3.5 rounded-full border-2 border-[var(--border-mark-reading)] bg-[var(--surface-mark-reading)]"
               />
               <span>{p5.matrixLegendCurrent}</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span
                 aria-hidden="true"
-                className="inline-block h-3.5 w-3.5 border border-[var(--border-mark-want)] bg-[var(--surface-mark-want)]"
+                className="inline-block h-3.5 w-3.5 border border-dashed border-[var(--border-mark-want)] bg-[var(--surface-mark-want)]"
               />
               <span>{p5.matrixLegendUnread}</span>
             </span>
@@ -400,10 +400,10 @@ export function ProgressMatrixSection({
                               ? p5.matrixStateCurrent
                               : p5.matrixStateUnread;
                           const cellBoxClass = isDone
-                            ? "border-[var(--border-mark-done)] bg-[var(--surface-mark-done)] text-[var(--ink-primary)]"
+                            ? "border-2 border-[var(--border-mark-done)] bg-[var(--surface-mark-done)] text-[var(--ink-primary)]"
                             : isCurrent
-                              ? "border-[var(--border-mark-reading)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
-                              : "border-[var(--border-mark-want)] bg-[var(--surface-mark-want)] text-[var(--ink-muted)]";
+                              ? "rounded-full border-2 border-[var(--border-mark-reading)] bg-[var(--surface-mark-reading)] text-[var(--accent-vermilion-ink)]"
+                              : "border border-dashed border-[var(--border-mark-want)] bg-[var(--surface-mark-want)] text-[var(--ink-secondary)]";
 
                           return (
                             <td key={chapter} className="p-0 text-center">
@@ -421,10 +421,10 @@ export function ProgressMatrixSection({
                                     chapter,
                                     state: stateLabel,
                                   })}
-                                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent p-1.5 hover:bg-[var(--bg-whisper)] disabled:cursor-not-allowed"
+                                  className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent p-1.5 hover:bg-[var(--bg-whisper)] focus-visible:outline-2 focus-visible:outline-[var(--accent-vermilion-ink)] disabled:cursor-not-allowed"
                                 >
                                   <span
-                                    className={`inline-flex h-[28px] w-[28px] items-center justify-center border font-[family-name:var(--font-en)] text-[12px] leading-none tabular-nums transition-colors duration-[140ms] ${cellBoxClass}`}
+                                    className={`inline-flex h-[28px] w-[28px] items-center justify-center font-[family-name:var(--font-en)] text-[12px] leading-none tabular-nums transition-colors duration-[140ms] ${cellBoxClass}`}
                                   >
                                     {chapter}
                                   </span>
@@ -438,7 +438,7 @@ export function ProgressMatrixSection({
                                   className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center p-1.5"
                                 >
                                   <span
-                                    className={`inline-flex h-[28px] w-[28px] items-center justify-center border font-[family-name:var(--font-en)] text-[12px] leading-none tabular-nums ${cellBoxClass}`}
+                                    className={`inline-flex h-[28px] w-[28px] items-center justify-center font-[family-name:var(--font-en)] text-[12px] leading-none tabular-nums ${cellBoxClass}`}
                                   >
                                     {chapter}
                                   </span>

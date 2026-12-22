@@ -10,7 +10,7 @@
  * per-request CSP nonces, blind-review isolation, and co-reading spoiler locks.
  */
 
-const CACHE_NAME = "powlshaw-static-v4";
+const CACHE_NAME = "powlshaw-static-v5";
 const MAX_CACHE_ENTRIES = 260;
 const OFFLINE_SHELL_PATH = "/offline-shell.html";
 const OFFLINE_SHELL_SCRIPT_PATH = "/offline-shell.js";

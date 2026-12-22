@@ -33,6 +33,33 @@ afterEach(() => {
   db.client.close();
 });
 
+it("skips older isolated pens when choosing a recipient's default byline", async () => {
+  const { client } = db;
+  const actorId = await seedUser(client, { role: "admin" });
+  const targetUserId = await seedUser(client);
+  await seedAuthor(client, {
+    displayName: "Private",
+    claimedByUserId: targetUserId,
+    linkVisibility: "strictly_isolated",
+    createdAt: "2020-01-01T00:00:00Z",
+  });
+  const publicId = await seedAuthor(client, {
+    displayName: "Public",
+    claimedByUserId: targetUserId,
+  });
+  const workSlug = "assign-default";
+  const workId = await seedWork(client, { slug: workSlug, visibility: "published" });
+  const creditId = await seedWorkAuthor(client, { workId, authorId: await seedAuthor(client) });
+  expect(
+    await adminAssignWorkAuthor(client, { actorId, workSlug, creditId, targetUserId, now: NOW }),
+  ).toMatchObject({ ok: true, displayName: "Public" });
+  const credit = await client.execute({
+    sql: "SELECT author_id FROM work_authors WHERE id=?",
+    args: [creditId],
+  });
+  expect(credit.rows[0]?.["author_id"]).toBe(publicId);
+});
+
 describe("claim self-rollback, admin work-author management, and site-wide editorial access", () => {
   it("allows claimant to cancel a pending claim and roll back a misclaimed work individually", async () => {
     const adminId = await seedUser(db.client, { username: "chief", role: "admin" });

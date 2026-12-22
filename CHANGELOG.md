@@ -4,6 +4,27 @@
 
 ---
 
+## v0.2.12（2026-12-23）
+
+本次更新聚焦**扉页双入口重构（K1-C）、纯黑深色模式（DK2）全面排查修复与日间对比度微调（L1）、`/desk/admin` 等 3 处生产 P0 SQL 崩溃与后台/策展/共读高危缺陷修复、首页「最近评论」齐边对齐与展厅同款悬浮（RC1）、错误页文案更新、公告页双区重构（BL1）与极简公告管理后台**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.12.json)：
+
+- **扉页双入口重构（K1-C 光学精密对齐）**：
+  - 主门文案更新为 **`Fly Me To The Dawn`**（`Newsreader` 480 / `16px` / `224px` 宽），次门由「空房间」改指向 **`/reading` 共读室**（思源宋体 600 / `16px` / `--ink-secondary` / `180px` 宽）；校准前导 `❖` 菱标中线对齐，悬停与聚焦时菱标与文字同步转高对比朱砂/夜窑红（`--zone-accent-ink`）。
+- **纯黑深色模式（DK2 高辨识度分层）与日间轻微拉高（L1）**：
+  - **纯黑 `DK2` 与全站 6 大深色缺陷修复**：保留 `#0B0B0C` 纯黑页底，将纸面抬升至 `#1D1D21`、独立面板 `#242429`、次级层 `#28282E`、悬停 `#303038`、侧栏 `#16161A`；全站暗色边框改为随纸色变化的 `color-mix(in oklab, var(--ink-primary) ..., transparent)`（消除暖灰边框污染冷灰/纯黑）；修复 `--bg-backdrop` 混入亮白主墨导致的弹窗泛白雾问题（改为纯黑 `56% / 68%`）；升级三层暗色阴影、降眩暗色黑幕、阅读器 `obsidian` 纸阶与 `default` 阅读纸全套派生变量、全局 `::placeholder` 实墨、代收稿输入边框、共读矩阵完成态边框（`64% → 80%`）、批注虚线（`65% → 80%`）与章末气泡悬停对比、评议可交互丝线与弱化节点文字可读性及矩阵作用域隔离。
+  - **日间 `L1` 微调**：四套日间素纸仅轻微沉降页底、微亮前三纸面（`#F7F6F3/#FEFDFB`、`#F4F4F2/#FDFDFB`、`#F2F4F4/#FBFDFD`、`#F6F6F5/#FFFFFF`），展厅绿在全四案 `whisper` 上仍保持 `>= 4.51∶1`；同步更新 PWA 离线壳（`sw.js` 升至 `powlshaw-static-v5`）、错误降级页、品牌 SVG 与 Android/iOS 原生资源，`verify-tokens-contrast.mjs` 升至 **1,118 项**对比度检查 0 违规。
+- **生产 P0 SQL 崩溃与后台 / 策展 / 共读高危缺陷修复**：
+  - **3 处 Turso Cloud 生产 SQL 缺陷根治**：重写 `desk/_data.ts`（`/desk/admin`）与 `search.ts`（`/search`）内不被 libSQL/sqld 解析器支持的 `json_group_array(... ORDER BY ...)` 为子查询排序；移除 `rate-limit.ts` `bumpCounter` 中多出的第 9 个参数（修复 `/api/auth/login` 密码输错 500 且限流失效）；新增 `tests/turso-sql-compatibility.test.ts` 静态禁用聚合内 `ORDER BY` 并以严格占位符计数校验器覆盖管理员各标签页、作品检索双路径与认证限流。
+  - **后台与业务加固**：修复 `AdminWorkManagementPanel` 筛选账号时沿用旧笔名、`admin-works.ts` 禁止自动分配 `strictly_isolated` 独立笔名、策展台 XLSX 导入核验 `work_id`/`track_id` 一致性、`intake.ts` 防御畸形 JSON、`intake/page.tsx` 先鉴权后查库、`AdminConsoleClient` 邀请码天数防溢出/`Set` 去重/URL `?tab=` 同步、`AdminReadingClient` 切书防竞态、`AdminCopyClient` 保存失败回滚、`enroll.ts` 时钟偏移裁剪不阻断防剧透翻章及 `reading-progress-beacon.ts` 严格可见获焦活跃统计与分书独立重放队列。
+- **首页「最近评论」RC1 齐边对齐与展厅同款悬浮**：
+  - 下区「历年破晓 / 历年活动 / 公告 / 最近评论」题头统一锁定 `min-h-[44px]` 居中齐平，消除右卡上沿错位；摘录改用展厅同款正文宋体（`--font-body-serif`），悬停复用展厅 `.ps-work-row` `2px` 竖脊 + 篇名右移 `2px` 左起朱砂扫线 + 摘录提亮主墨，并补齐 `prefers-reduced-motion: reduce` 显式覆盖。
+- **错误页文案更新、公告页双区重构（BL1）与极简公告管理后台**：
+  - 全局页面加载错误文案更新为「此门不能从这一侧打开」/「当前入口未加载，请重试或返回首页。」。
+  - `/bulletins` 升级为 **BL1 居中双区单栏**：常驻「站务公告」与「更新日志」专区及分类签（无站务公告时亦保留专区空态提示，置顶事务与更新日志同阶高亮，按 `Asia/Shanghai` 年份分组）；`/desk/admin/bulletins` 重构为极简双栏（标题+可选正文双字段撰写、独立 `setBulletinPinnedAction` 防并发覆盖一键置顶、加粗/列表/链接渲染与安全预览、定时选项独立折叠、编辑会话与脏改保护、更新日志折叠收纳）。
+- **工程防污染加固**：`pnpm-workspace.yaml` 启用 `verifyDepsBeforeRun: error`，`AGENTS.md` 明确隔离 worktree 严禁跨树软链复用主仓 `node_modules`。
+
+---
+
 ## v0.2.11（2026-12-23）
 
 本次更新聚焦**Turso 数据库免费额度深度优化（迁移 `0014`）、共读进度表阅读时长统计、全站宣纸微光（S3-A）与夜间温润墨砚（N1）板面统筹、首页「最近评论」协调化与移动端齐边、公告板块重构与独立 `/bulletins` 全部公告页**以及**时光机「穿越未来」展开修复**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.11.json)：

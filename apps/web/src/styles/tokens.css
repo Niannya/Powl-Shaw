@@ -85,11 +85,10 @@
   --reading-font-scale: 1;
 }
 
-:root,
-:root[data-paper="washi"] {
+:root {
   /* 5. Day · Paper 1 Default: Washi 宣白月晕 (`02 §3.1`, S3-A airy soft paper white) */
-  --bg-page: #f9f8f5;
-  --bg-sheet: #fdfcfa;
+  --bg-page: #f7f6f3;
+  --bg-sheet: #fefdfb;
   --bg-whisper: #f2efe8;
   --bg-editorial: var(--bg-page);
   --bg-book-page: var(--bg-sheet);
@@ -108,8 +107,8 @@
   --zone-accent: var(--accent-vermilion);
   --zone-accent-ink: var(--accent-vermilion-ink);
   --accent-indigo: #264663;
-  --silk-thread-idle: color-mix(in oklab, var(--accent-indigo) 13%, transparent);
-  --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 30%, transparent);
+  --silk-thread-idle: color-mix(in oklab, var(--accent-indigo) 68%, transparent);
+  --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 80%, transparent);
   --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 58%, var(--accent-indigo));
   --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 72%, transparent);
   --silk-pulse-core: var(--accent-vermilion);
@@ -147,7 +146,7 @@
 
   /* 8. Centralized Semi-Transparent State & Halo Tokens (`02 §3.3`, strictly `in oklab`, culori-verified) */
   --surface-mark-done: color-mix(in oklab, #2b665b 12%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #2b665b 64%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #2b665b 80%, var(--bg-sheet));
   --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
   --border-mark-reading: var(--accent-vermilion);
   --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
@@ -242,8 +241,8 @@
 
 /* Day · Paper 2: Porcelain 冷素瓷白 (`02 §3.1`, S3-A) */
 :root[data-paper="porcelain"] {
-  --bg-page: #f6f6f4;
-  --bg-sheet: #fcfcfa;
+  --bg-page: #f4f4f2;
+  --bg-sheet: #fdfdfb;
   --bg-whisper: #f0f0ed;
   --ink-primary: #1b1b19;
   --ink-secondary: #4f4e4a;
@@ -252,8 +251,8 @@
 
 /* Day · Paper 3: Dawn 破晓玉白 (`02 §3.1`, S3-A) */
 :root[data-paper="dawn"] {
-  --bg-page: #f4f6f6;
-  --bg-sheet: #fafcfc;
+  --bg-page: #f2f4f4;
+  --bg-sheet: #fbfdfd;
   --bg-whisper: #edf1f1;
   --ink-primary: #191c1d;
   --ink-secondary: #4b5255;
@@ -262,9 +261,9 @@
 
 /* Day · Paper 4: Gallery 极白画廊 (`02 §3.1`, S3-A) */
 :root[data-paper="gallery"] {
-  --bg-page: #f8f8f7;
+  --bg-page: #f6f6f5;
   --bg-sheet: #ffffff;
-  --bg-whisper: #f0f0ee;
+  --bg-whisper: #eff0ee;
   --ink-primary: #1a1a1a;
   --ink-secondary: #505050;
   --ink-muted: #686868;
@@ -272,15 +271,36 @@
 
 /* Native no-JS OS dark fallback when `data-theme="light"` is not pinned (N1 Velvet Inkstone) */
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]),
-  :root:not([data-theme="light"])[data-paper="washi"] {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
     --bg-page: #161412;
-    --bg-sheet: #1e1b18;
-    --bg-whisper: #26221e;
+    --bg-sheet: #221f1c;
+    --bg-whisper: #292521;
     --ink-primary: #ebe6de;
     --ink-secondary: #c2bbb0;
     --ink-muted: #9e968a;
-    --border-hair: rgba(235, 228, 216, 0.13);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+    --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+    --bg-panel: color-mix(in oklab, var(--bg-whisper) 55%, var(--bg-sheet));
+    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-whisper));
+    --bg-header-frost: color-mix(in oklab, var(--bg-sheet) 96%, transparent);
+    --bg-backdrop: color-mix(in oklab, #000000 56%, transparent);
+    --heimu-bg: #52504c;
+    --shadow-sheet-subtle:
+      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 9%, transparent),
+      0 0 0 1px color-mix(in oklab, var(--ink-primary) 8%, transparent),
+      0 5px 14px -5px color-mix(in oklab, #000000 42%, transparent);
+    --shadow-popover:
+      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent),
+      0 0 0 1px color-mix(in oklab, var(--ink-primary) 16%, transparent),
+      0 12px 32px color-mix(in oklab, #000000 52%, transparent);
+    --surface-admin-sidebar: color-mix(in oklab, var(--bg-sheet) 55%, var(--bg-page));
+    --surface-admin-sticky: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-sheet));
+    --surface-salon-cite: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+    --surface-salon-reply: color-mix(in oklab, var(--zone-salon-accent) 5%, var(--bg-whisper));
+    --surface-notes-fold: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-sheet));
     --border-control: #847d72;
 
     /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
@@ -289,7 +309,8 @@
     --accent-hair: #9e3e37;
     --brand-accent: var(--accent-vermilion);
     --accent-indigo: #86a3ba;
-    --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 16%, transparent);
+    --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 68%, transparent);
+    --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 65%, transparent);
     --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 64%, var(--ink-secondary));
     --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 78%, transparent);
     --silk-pulse-glow: color-mix(in oklab, var(--accent-vermilion) 26%, transparent);
@@ -305,6 +326,13 @@
     --zone-wander-accent: #949eaa;
     --zone-wander-ink: #aeb6c2;
 
+    --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 4%, var(--bg-sheet));
+    --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 4%, var(--bg-sheet));
+    --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 4%, var(--bg-sheet));
+    --lab-wash-4: color-mix(in oklab, var(--lab-accent-4) 4%, var(--bg-sheet));
+    --lab-wash-5: color-mix(in oklab, var(--lab-accent-5) 4%, var(--bg-sheet));
+    --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
+
     --palette-shiqing: #7db0c8;
     --palette-shiqing-ink: #86b8cf;
     --palette-tenghuang: #ddb052;
@@ -319,7 +347,7 @@
     --palette-zheshi-ink: #e39a72;
 
     --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
     --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
     --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
     --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
@@ -330,61 +358,93 @@
     --halo-pct: 8%;
     --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
     --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-    --bg-panel: var(--bg-sheet);
-    --bg-panel-hover: var(--bg-whisper);
-    --shadow-popover: inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent);
-
-    --lab-accent-1: #a0a6a3;
-    --lab-accent-2: #a0a7ae;
-    --lab-accent-3: #a7a49b;
-    --lab-accent-4: #a1a5a8;
-    --lab-accent-5: #aaa39b;
+    --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
+    --lab-accent-1: #7db0c8;
+    --lab-accent-2: #de9268;
+    --lab-accent-3: #8dbe9b;
+    --lab-accent-4: #86a3ba;
+    --lab-accent-5: #c9a47f;
     --lab-accent-6: var(--accent-vermilion);
-    --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 4%, var(--bg-sheet));
-    --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 4%, var(--bg-sheet));
-    --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 4%, var(--bg-sheet));
-    --lab-wash-4: color-mix(in oklab, var(--lab-accent-4) 4%, var(--bg-sheet));
-    --lab-wash-5: color-mix(in oklab, var(--lab-accent-5) 4%, var(--bg-sheet));
-    --lab-wash-6: color-mix(in oklab, var(--lab-accent-6) 5%, var(--bg-sheet));
+    --ink-stat-emphasis: #afc6d8;
+    --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
+    --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
+    --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
+    --surface-home-comments: var(--bg-sheet);
+    --surface-home-comments-hover: var(--bg-whisper);
+    --border-home-comments-spine: var(--accent-vermilion);
+    --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
+    --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
   }
+
   :root:not([data-theme="light"])[data-paper="porcelain"] {
     --bg-page: #141517;
-    --bg-sheet: #1c1d20;
-    --bg-whisper: #24262a;
+    --bg-sheet: #202125;
+    --bg-whisper: #25272b;
     --ink-primary: #e9e8e4;
     --ink-secondary: #bfbdb8;
     --ink-muted: #9c9a95;
   }
+
   :root:not([data-theme="light"])[data-paper="dawn"] {
     --bg-page: #10151a;
-    --bg-sheet: #171e25;
-    --bg-whisper: #1f2831;
+    --bg-sheet: #1b2229;
+    --bg-whisper: #202932;
     --ink-primary: #e6ebef;
     --ink-secondary: #bcc6cd;
     --ink-muted: #98a4ad;
   }
+
   :root:not([data-theme="light"])[data-paper="gallery"] {
     --bg-page: #0b0b0c;
-    --bg-sheet: #141416;
-    --bg-whisper: #1d1d20;
-    --ink-primary: #e7e7e8;
-    --ink-secondary: #bdbdc0;
-    --ink-muted: #99999d;
+    --bg-sheet: #1d1d21;
+    --bg-whisper: #28282e;
+    --ink-primary: #e9e9eb;
+    --ink-secondary: #c0c0c4;
+    --ink-muted: #9d9da2;
+    --border-control: #8d8d94;
+    --bg-panel: #242429;
+    --bg-panel-hover: #303038;
+    --surface-admin-sidebar: #16161a;
+    --surface-admin-sticky: #242429;
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 15%, transparent);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+    --border-panel: color-mix(in oklab, var(--ink-primary) 26%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 30%, transparent);
+    --bg-backdrop: color-mix(in oklab, #000000 68%, transparent);
+    --heimu-bg: #56565e;
   }
 }
 
-/* Explicit dark theme override (`<html data-theme="dark">`, N1 Velvet Inkstone) */
-:root[data-theme="dark"],
-:root[data-theme="dark"][data-paper="washi"] {
+:root[data-theme="dark"] {
   color-scheme: dark;
   --bg-page: #161412;
-  --bg-sheet: #1e1b18;
-  --bg-whisper: #26221e;
+  --bg-sheet: #221f1c;
+  --bg-whisper: #292521;
   --ink-primary: #ebe6de;
   --ink-secondary: #c2bbb0;
   --ink-muted: #9e968a;
-  --border-hair: rgba(235, 228, 216, 0.13);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  --bg-panel: color-mix(in oklab, var(--bg-whisper) 55%, var(--bg-sheet));
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-whisper));
+  --bg-header-frost: color-mix(in oklab, var(--bg-sheet) 96%, transparent);
+  --bg-backdrop: color-mix(in oklab, #000000 56%, transparent);
+  --heimu-bg: #52504c;
+  --shadow-sheet-subtle:
+    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 9%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ink-primary) 8%, transparent),
+    0 5px 14px -5px color-mix(in oklab, #000000 42%, transparent);
+  --shadow-popover:
+    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent),
+    0 0 0 1px color-mix(in oklab, var(--ink-primary) 16%, transparent),
+    0 12px 32px color-mix(in oklab, #000000 52%, transparent);
+  --surface-admin-sidebar: color-mix(in oklab, var(--bg-sheet) 55%, var(--bg-page));
+  --surface-admin-sticky: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-sheet));
+  --surface-salon-cite: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
+  --surface-salon-reply: color-mix(in oklab, var(--zone-salon-accent) 5%, var(--bg-whisper));
+  --surface-notes-fold: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-sheet));
   --border-control: #847d72;
 
   /* V6 Night Three-Tier Kiln Red (`02 §3.2`, `D75`: `#9E3E37` static decorative hairline ONLY) */
@@ -393,7 +453,8 @@
   --accent-hair: #9e3e37;
   --brand-accent: var(--accent-vermilion);
   --accent-indigo: #86a3ba;
-  --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 16%, transparent);
+  --silk-thread-idle: color-mix(in oklab, var(--ink-muted) 68%, transparent);
+  --silk-thread-hover: color-mix(in oklab, var(--accent-indigo) 65%, transparent);
   --silk-dawn: color-mix(in oklab, var(--accent-vermilion) 64%, var(--ink-secondary));
   --silk-thread-selected: color-mix(in oklab, var(--silk-dawn) 78%, transparent);
   --silk-pulse-glow: color-mix(in oklab, var(--accent-vermilion) 26%, transparent);
@@ -409,12 +470,6 @@
   --zone-wander-accent: #949eaa;
   --zone-wander-ink: #aeb6c2;
 
-  --lab-accent-1: #a0a6a3;
-  --lab-accent-2: #a0a7ae;
-  --lab-accent-3: #a7a49b;
-  --lab-accent-4: #a1a5a8;
-  --lab-accent-5: #aaa39b;
-  --lab-accent-6: var(--accent-vermilion);
   --lab-wash-1: color-mix(in oklab, var(--lab-accent-1) 4%, var(--bg-sheet));
   --lab-wash-2: color-mix(in oklab, var(--lab-accent-2) 4%, var(--bg-sheet));
   --lab-wash-3: color-mix(in oklab, var(--lab-accent-3) 4%, var(--bg-sheet));
@@ -436,7 +491,7 @@
   --palette-zheshi-ink: #e39a72;
 
   --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
   --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
   --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
   --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
@@ -447,72 +502,6 @@
   --halo-pct: 8%;
   --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
   --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-  --bg-panel: var(--bg-sheet);
-  --bg-panel-hover: var(--bg-whisper);
-  --shadow-popover: inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 14%, transparent);
-}
-
-:root[data-theme="dark"][data-paper="porcelain"] {
-  --bg-page: #141517;
-  --bg-sheet: #1c1d20;
-  --bg-whisper: #24262a;
-  --ink-primary: #e9e8e4;
-  --ink-secondary: #bfbdb8;
-  --ink-muted: #9c9a95;
-}
-
-:root[data-theme="dark"][data-paper="dawn"] {
-  --bg-page: #10151a;
-  --bg-sheet: #171e25;
-  --bg-whisper: #1f2831;
-  --ink-primary: #e6ebef;
-  --ink-secondary: #bcc6cd;
-  --ink-muted: #98a4ad;
-}
-
-:root[data-theme="dark"][data-paper="gallery"] {
-  --bg-page: #0b0b0c;
-  --bg-sheet: #141416;
-  --bg-whisper: #1d1d20;
-  --ink-primary: #e7e7e8;
-  --ink-secondary: #bdbdc0;
-  --ink-muted: #99999d;
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-
-/* Wave 1-B night semantic overrides: N1 Velvet Inkstone top highlight & quiet mineral surfaces */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --shadow-sheet-subtle:
-      inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 7%, transparent),
-      0 1px 3px color-mix(in oklab, #000000 36%, transparent);
-    --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
-    --lab-accent-1: #7db0c8;
-    --lab-accent-2: #de9268;
-    --lab-accent-3: #8dbe9b;
-    --lab-accent-4: #86a3ba;
-    --lab-accent-5: #c9a47f;
-    --lab-accent-6: var(--accent-vermilion);
-    --ink-stat-emphasis: #afc6d8;
-    --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
-    --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
-    --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
-    --surface-home-comments: var(--bg-sheet);
-    --surface-home-comments-hover: var(--bg-whisper);
-    --border-home-comments-spine: var(--accent-vermilion);
-    --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
-    --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
-  }
-}
-
-:root[data-theme="dark"] {
-  --shadow-sheet-subtle:
-    inset 0 1px 0 color-mix(in oklab, var(--ink-primary) 7%, transparent),
-    0 1px 3px color-mix(in oklab, #000000 36%, transparent);
   --surface-salon-canvas: color-mix(in oklab, var(--zone-salon-accent) 4%, var(--bg-page));
   --lab-accent-1: #7db0c8;
   --lab-accent-2: #de9268;
@@ -529,6 +518,48 @@
   --border-home-comments-spine: var(--accent-vermilion);
   --surface-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 10%, var(--bg-sheet));
   --border-bulletin-latest: color-mix(in oklab, var(--accent-vermilion) 42%, var(--border-hair));
+}
+
+:root[data-theme="dark"][data-paper="porcelain"] {
+  --bg-page: #141517;
+  --bg-sheet: #202125;
+  --bg-whisper: #25272b;
+  --ink-primary: #e9e8e4;
+  --ink-secondary: #bfbdb8;
+  --ink-muted: #9c9a95;
+}
+
+:root[data-theme="dark"][data-paper="dawn"] {
+  --bg-page: #10151a;
+  --bg-sheet: #1b2229;
+  --bg-whisper: #202932;
+  --ink-primary: #e6ebef;
+  --ink-secondary: #bcc6cd;
+  --ink-muted: #98a4ad;
+}
+
+:root[data-theme="dark"][data-paper="gallery"] {
+  --bg-page: #0b0b0c;
+  --bg-sheet: #1d1d21;
+  --bg-whisper: #28282e;
+  --ink-primary: #e9e9eb;
+  --ink-secondary: #c0c0c4;
+  --ink-muted: #9d9da2;
+  --border-control: #8d8d94;
+  --bg-panel: #242429;
+  --bg-panel-hover: #303038;
+  --surface-admin-sidebar: #16161a;
+  --surface-admin-sticky: #242429;
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 15%, transparent);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+  --border-panel: color-mix(in oklab, var(--ink-primary) 26%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 30%, transparent);
+  --bg-backdrop: color-mix(in oklab, #000000 68%, transparent);
+  --heimu-bg: #56565e;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 /* Layer 2 Five-Zone Accent Scoping (`src/config/zone-tokens.ts`, `02 §3.2`) */
@@ -561,18 +592,18 @@
  * non-reading pages continue using global four-paper `--bg-page` / `--bg-sheet` unchanged.
  * Day and Night choices are independent and verified by `verify-tokens-contrast.mjs` via culori.
  */
-:root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"] {
-  --bg-sheet: #faf5ea;
-  --bg-whisper: #f2ebdc;
-  --ink-primary: #221e17;
-  --ink-secondary: #52493d;
-  --ink-muted: #6a6052;
-  --border-hair: rgba(34, 30, 23, 0.14);
-  --border-control: #7a7061;
-  --accent-vermilion: #ad322a;
-  --accent-vermilion-ink: #992820;
-  --accent-indigo-ink: #1c344a;
-  --zone-salon-ink: #275e54;
+:root[data-theme="light"] [data-reading-surface="true"] {
+  --bg-sheet: #ffffff;
+  --bg-whisper: #f4f2ec;
+  --ink-primary: #1b1a18;
+  --ink-secondary: #53504a;
+  --ink-muted: #716d65;
+  --border-control: #807b73;
+  --accent-vermilion: #b2342c;
+  --accent-vermilion-ink: #9e2a22;
+  --accent-indigo-ink: #1d364d;
+  --zone-salon-ink: #2b665b;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 12%, transparent);
   --zone-accent: var(--accent-vermilion);
   --zone-accent-ink: var(--accent-vermilion-ink);
   --bg-book-page: var(--bg-sheet);
@@ -583,7 +614,7 @@
   --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
   --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
   --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 80%, var(--bg-sheet));
   --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
   --border-mark-reading: var(--accent-vermilion);
   --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
@@ -607,6 +638,20 @@
   --ws-hair: var(--border-hair);
   --ws-accent: var(--accent-vermilion-ink);
   --ws-accent-alt: var(--accent-indigo-ink);
+}
+
+:root[data-theme="light"][data-reading-paper-day="warm"] [data-reading-surface="true"] {
+  --bg-sheet: #faf5ea;
+  --bg-whisper: #f2ebdc;
+  --ink-primary: #221e17;
+  --ink-secondary: #52493d;
+  --ink-muted: #6a6052;
+  --border-control: #7a7061;
+  --accent-vermilion: #ad322a;
+  --accent-vermilion-ink: #992820;
+  --accent-indigo-ink: #1c344a;
+  --zone-salon-ink: #275e54;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
 }
 
 :root[data-theme="light"][data-reading-paper-day="sage"] [data-reading-surface="true"] {
@@ -615,46 +660,12 @@
   --ink-primary: #19231d;
   --ink-secondary: #44534a;
   --ink-muted: #5b6c62;
-  --border-hair: rgba(25, 35, 29, 0.14);
   --border-control: #6e7f75;
   --accent-vermilion: #ad322a;
   --accent-vermilion-ink: #992820;
   --accent-indigo-ink: #1b3349;
   --zone-salon-ink: #255b51;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-whisper);
-  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-  --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
 }
 
 :root[data-theme="light"][data-reading-paper-day="mist"] [data-reading-surface="true"] {
@@ -663,46 +674,12 @@
   --ink-primary: #1c1e1e;
   --ink-secondary: #4c5050;
   --ink-muted: #636767;
-  --border-hair: rgba(28, 30, 30, 0.14);
   --border-control: #747979;
   --accent-vermilion: #ad322a;
   --accent-vermilion-ink: #992820;
   --accent-indigo-ink: #1b3349;
   --zone-salon-ink: #255b51;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-whisper);
-  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-  --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
 }
 
 :root[data-theme="light"][data-reading-paper-day="sepia"] [data-reading-surface="true"] {
@@ -711,61 +688,27 @@
   --ink-primary: #272017;
   --ink-secondary: #524536;
   --ink-muted: #665847;
-  --border-hair: rgba(39, 32, 23, 0.14);
   --border-control: #766756;
   --accent-vermilion: #a52e26;
   --accent-vermilion-ink: #93241d;
   --accent-indigo-ink: #1a3146;
   --zone-salon-ink: #24574e;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-whisper);
-  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-  --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
 }
 
 @media (prefers-color-scheme: light) {
-  :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
-    --bg-sheet: #faf5ea;
-    --bg-whisper: #f2ebdc;
-    --ink-primary: #221e17;
-    --ink-secondary: #52493d;
-    --ink-muted: #6a6052;
-    --border-hair: rgba(34, 30, 23, 0.14);
-    --border-control: #7a7061;
-    --accent-vermilion: #ad322a;
-    --accent-vermilion-ink: #992820;
-    --accent-indigo-ink: #1c344a;
-    --zone-salon-ink: #275e54;
+  :root:not([data-theme="dark"]) [data-reading-surface="true"] {
+    --bg-sheet: #ffffff;
+    --bg-whisper: #f4f2ec;
+    --ink-primary: #1b1a18;
+    --ink-secondary: #53504a;
+    --ink-muted: #716d65;
+    --border-control: #807b73;
+    --accent-vermilion: #b2342c;
+    --accent-vermilion-ink: #9e2a22;
+    --accent-indigo-ink: #1d364d;
+    --zone-salon-ink: #2b665b;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 12%, transparent);
     --zone-accent: var(--accent-vermilion);
     --zone-accent-ink: var(--accent-vermilion-ink);
     --bg-book-page: var(--bg-sheet);
@@ -776,7 +719,7 @@
     --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
     --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
     --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 80%, var(--bg-sheet));
     --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
     --border-mark-reading: var(--accent-vermilion);
     --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
@@ -800,6 +743,20 @@
     --ws-hair: var(--border-hair);
     --ws-accent: var(--accent-vermilion-ink);
     --ws-accent-alt: var(--accent-indigo-ink);
+  }
+
+  :root:not([data-theme="dark"])[data-reading-paper-day="warm"] [data-reading-surface="true"] {
+    --bg-sheet: #faf5ea;
+    --bg-whisper: #f2ebdc;
+    --ink-primary: #221e17;
+    --ink-secondary: #52493d;
+    --ink-muted: #6a6052;
+    --border-control: #7a7061;
+    --accent-vermilion: #ad322a;
+    --accent-vermilion-ink: #992820;
+    --accent-indigo-ink: #1c344a;
+    --zone-salon-ink: #275e54;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
   }
 
   :root:not([data-theme="dark"])[data-reading-paper-day="sage"] [data-reading-surface="true"] {
@@ -808,46 +765,12 @@
     --ink-primary: #19231d;
     --ink-secondary: #44534a;
     --ink-muted: #5b6c62;
-    --border-hair: rgba(25, 35, 29, 0.14);
     --border-control: #6e7f75;
     --accent-vermilion: #ad322a;
     --accent-vermilion-ink: #992820;
     --accent-indigo-ink: #1b3349;
     --zone-salon-ink: #255b51;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-whisper);
-    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-    --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
   }
 
   :root:not([data-theme="dark"])[data-reading-paper-day="mist"] [data-reading-surface="true"] {
@@ -856,46 +779,12 @@
     --ink-primary: #1c1e1e;
     --ink-secondary: #4c5050;
     --ink-muted: #636767;
-    --border-hair: rgba(28, 30, 30, 0.14);
     --border-control: #747979;
     --accent-vermilion: #ad322a;
     --accent-vermilion-ink: #992820;
     --accent-indigo-ink: #1b3349;
     --zone-salon-ink: #255b51;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-whisper);
-    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-    --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
   }
 
   :root:not([data-theme="dark"])[data-reading-paper-day="sepia"] [data-reading-surface="true"] {
@@ -904,60 +793,61 @@
     --ink-primary: #272017;
     --ink-secondary: #524536;
     --ink-muted: #665847;
-    --border-hair: rgba(39, 32, 23, 0.14);
     --border-control: #766756;
     --accent-vermilion: #a52e26;
     --accent-vermilion-ink: #93241d;
     --accent-indigo-ink: #1a3146;
     --zone-salon-ink: #24574e;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-whisper);
-    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 5%, var(--bg-whisper));
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 8%, transparent);
-    --surface-mark-done: color-mix(in oklab, var(--zone-salon-ink) 12%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, var(--zone-salon-ink) 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 8%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 12%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 20%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 11%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 11%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #8c6200 18%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 14%, transparent);
   }
 }
 
-:root[data-theme="dark"][data-reading-paper-night="default"] [data-reading-surface="true"],
-:root[data-theme="dark"]:not([data-reading-paper-night]) [data-reading-surface="true"] {
+:root[data-theme="dark"] [data-reading-surface="true"] {
   --bg-sheet: #1c1a18;
   --bg-whisper: #22201d;
   --ink-primary: #e4dfd6;
   --ink-secondary: #b8b1a5;
   --ink-muted: #978f83;
+  --border-control: #7e786e;
+  --accent-vermilion: #cc6258;
+  --accent-vermilion-ink: #f09f95;
+  --accent-indigo-ink: #afc6d8;
+  --zone-salon-ink: #82c2b5;
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --zone-accent: var(--accent-vermilion);
+  --zone-accent-ink: var(--accent-vermilion-ink);
+  --bg-book-page: var(--bg-sheet);
+  --bg-subtle: var(--bg-whisper);
+  --bg-panel: color-mix(in oklab, var(--bg-whisper) 50%, var(--bg-sheet));
+  --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 2%, var(--bg-whisper));
+  --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+  --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+  --border-mark-reading: var(--accent-vermilion);
+  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+  --border-mark-want: var(--border-control);
+  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+  --heimu-bg: #52504c;
+  --heimu-revealed-bg: var(--bg-whisper);
+  --disabled-fg: var(--ink-muted);
+  --disabled-border: var(--border-control);
   --ws-paper: var(--bg-sheet);
   --ws-ink: var(--ink-primary);
   --ws-ink-soft: var(--ink-secondary);
   --ws-muted: var(--ink-muted);
+  --ws-hair: var(--border-hair);
+  --ws-accent: var(--accent-vermilion-ink);
+  --ws-accent-alt: var(--accent-indigo-ink);
 }
 
 :root[data-theme="dark"][data-reading-paper-night="warm"] [data-reading-surface="true"] {
@@ -966,46 +856,12 @@
   --ink-primary: #e4dbce;
   --ink-secondary: #baaea0;
   --ink-muted: #9d9180;
-  --border-hair: rgba(228, 219, 206, 0.15);
   --border-control: #877b6b;
   --accent-vermilion: #d1685e;
   --accent-vermilion-ink: #f2a49a;
   --accent-indigo-ink: #b3cadb;
   --zone-salon-ink: #87c6b9;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-sheet);
-  --bg-panel-hover: var(--bg-whisper);
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
 }
 
 :root[data-theme="dark"][data-reading-paper-night="sage"] [data-reading-surface="true"] {
@@ -1014,46 +870,12 @@
   --ink-primary: #dce5df;
   --ink-secondary: #aebcb3;
   --ink-muted: #90a095;
-  --border-hair: rgba(220, 229, 223, 0.15);
   --border-control: #798a7f;
   --accent-vermilion: #cc645a;
   --accent-vermilion-ink: #f0a096;
   --accent-indigo-ink: #aec6d8;
   --zone-salon-ink: #84c5b8;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-sheet);
-  --bg-panel-hover: var(--bg-whisper);
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
 }
 
 :root[data-theme="dark"][data-reading-paper-night="indigo"] [data-reading-surface="true"] {
@@ -1062,108 +884,76 @@
   --ink-primary: #dce2e8;
   --ink-secondary: #b0b9c3;
   --ink-muted: #929da9;
-  --border-hair: rgba(220, 226, 232, 0.15);
   --border-control: #7d8996;
   --accent-vermilion: #cc645a;
   --accent-vermilion-ink: #f0a096;
   --accent-indigo-ink: #b2cade;
   --zone-salon-ink: #84c5b8;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-sheet);
-  --bg-panel-hover: var(--bg-whisper);
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
 }
 
 :root[data-theme="dark"][data-reading-paper-night="obsidian"] [data-reading-surface="true"] {
+  --heimu-bg: #56565e;
   --bg-sheet: #151514;
-  --bg-whisper: #1d1d1b;
-  --ink-primary: #d6d2ca;
+  --bg-whisper: #21211f;
+  --ink-primary: #dbd7cf;
   --ink-secondary: #aaa59c;
-  --ink-muted: #8e8980;
-  --border-hair: rgba(214, 210, 202, 0.16);
+  --ink-muted: #928d84;
   --border-control: #77736a;
   --accent-vermilion: #ca6258;
   --accent-vermilion-ink: #eea096;
   --accent-indigo-ink: #abc3d5;
   --zone-salon-ink: #7fc0b3;
-  --zone-accent: var(--accent-vermilion);
-  --zone-accent-ink: var(--accent-vermilion-ink);
-  --bg-book-page: var(--bg-sheet);
-  --bg-subtle: var(--bg-whisper);
-  --bg-panel: var(--bg-sheet);
-  --bg-panel-hover: var(--bg-whisper);
-  --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-  --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-  --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-  --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-  --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-  --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-  --border-mark-reading: var(--accent-vermilion);
-  --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-  --border-mark-want: var(--border-control);
-  --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-  --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-  --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-  --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-  --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-  --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-  --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-  --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-  --heimu-bg: var(--ink-primary);
-  --heimu-revealed-bg: var(--bg-whisper);
-  --disabled-fg: var(--ink-muted);
-  --disabled-border: var(--border-control);
-  --ws-paper: var(--bg-sheet);
-  --ws-ink: var(--ink-primary);
-  --ws-ink-soft: var(--ink-secondary);
-  --ws-muted: var(--ink-muted);
-  --ws-hair: var(--border-hair);
-  --ws-accent: var(--accent-vermilion-ink);
-  --ws-accent-alt: var(--accent-indigo-ink);
+  --border-hair: color-mix(in oklab, var(--ink-primary) 19%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"])[data-reading-paper-night="default"] [data-reading-surface="true"],
-  :root:not([data-theme="light"]):not([data-reading-paper-night]) [data-reading-surface="true"] {
+  :root:not([data-theme="light"]) [data-reading-surface="true"] {
     --bg-sheet: #1c1a18;
     --bg-whisper: #22201d;
     --ink-primary: #e4dfd6;
     --ink-secondary: #b8b1a5;
     --ink-muted: #978f83;
+    --border-control: #7e786e;
+    --accent-vermilion: #cc6258;
+    --accent-vermilion-ink: #f09f95;
+    --accent-indigo-ink: #afc6d8;
+    --zone-salon-ink: #82c2b5;
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+    --zone-accent: var(--accent-vermilion);
+    --zone-accent-ink: var(--accent-vermilion-ink);
+    --bg-book-page: var(--bg-sheet);
+    --bg-subtle: var(--bg-whisper);
+    --bg-panel: color-mix(in oklab, var(--bg-whisper) 50%, var(--bg-sheet));
+    --bg-panel-hover: color-mix(in oklab, var(--ink-primary) 2%, var(--bg-whisper));
+    --border-panel: color-mix(in oklab, var(--ink-primary) 18%, transparent);
+    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 24%, transparent);
+    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
+    --border-mark-done: color-mix(in oklab, #65a89b 80%, var(--bg-sheet));
+    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
+    --border-mark-reading: var(--accent-vermilion);
+    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
+    --border-mark-want: var(--border-control);
+    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
+    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
+    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
+    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
+    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
+    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
+    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
+    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
+    --heimu-bg: #52504c;
+    --heimu-revealed-bg: var(--bg-whisper);
+    --disabled-fg: var(--ink-muted);
+    --disabled-border: var(--border-control);
     --ws-paper: var(--bg-sheet);
     --ws-ink: var(--ink-primary);
     --ws-ink-soft: var(--ink-secondary);
     --ws-muted: var(--ink-muted);
+    --ws-hair: var(--border-hair);
+    --ws-accent: var(--accent-vermilion-ink);
+    --ws-accent-alt: var(--accent-indigo-ink);
   }
 
   :root:not([data-theme="light"])[data-reading-paper-night="warm"] [data-reading-surface="true"] {
@@ -1172,46 +962,12 @@
     --ink-primary: #e4dbce;
     --ink-secondary: #baaea0;
     --ink-muted: #9d9180;
-    --border-hair: rgba(228, 219, 206, 0.15);
     --border-control: #877b6b;
     --accent-vermilion: #d1685e;
     --accent-vermilion-ink: #f2a49a;
     --accent-indigo-ink: #b3cadb;
     --zone-salon-ink: #87c6b9;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-sheet);
-    --bg-panel-hover: var(--bg-whisper);
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
   }
 
   :root:not([data-theme="light"])[data-reading-paper-night="sage"] [data-reading-surface="true"] {
@@ -1220,46 +976,12 @@
     --ink-primary: #dce5df;
     --ink-secondary: #aebcb3;
     --ink-muted: #90a095;
-    --border-hair: rgba(220, 229, 223, 0.15);
     --border-control: #798a7f;
     --accent-vermilion: #cc645a;
     --accent-vermilion-ink: #f0a096;
     --accent-indigo-ink: #aec6d8;
     --zone-salon-ink: #84c5b8;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-sheet);
-    --bg-panel-hover: var(--bg-whisper);
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
   }
 
   :root:not([data-theme="light"])[data-reading-paper-night="indigo"] [data-reading-surface="true"] {
@@ -1268,95 +990,28 @@
     --ink-primary: #dce2e8;
     --ink-secondary: #b0b9c3;
     --ink-muted: #929da9;
-    --border-hair: rgba(220, 226, 232, 0.15);
     --border-control: #7d8996;
     --accent-vermilion: #cc645a;
     --accent-vermilion-ink: #f0a096;
     --accent-indigo-ink: #b2cade;
     --zone-salon-ink: #84c5b8;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-sheet);
-    --bg-panel-hover: var(--bg-whisper);
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
   }
 
   :root:not([data-theme="light"])[data-reading-paper-night="obsidian"]
     [data-reading-surface="true"] {
+    --heimu-bg: #56565e;
     --bg-sheet: #151514;
-    --bg-whisper: #1d1d1b;
-    --ink-primary: #d6d2ca;
+    --bg-whisper: #21211f;
+    --ink-primary: #dbd7cf;
     --ink-secondary: #aaa59c;
-    --ink-muted: #8e8980;
-    --border-hair: rgba(214, 210, 202, 0.16);
+    --ink-muted: #928d84;
     --border-control: #77736a;
     --accent-vermilion: #ca6258;
     --accent-vermilion-ink: #eea096;
     --accent-indigo-ink: #abc3d5;
     --zone-salon-ink: #7fc0b3;
-    --zone-accent: var(--accent-vermilion);
-    --zone-accent-ink: var(--accent-vermilion-ink);
-    --bg-book-page: var(--bg-sheet);
-    --bg-subtle: var(--bg-whisper);
-    --bg-panel: var(--bg-sheet);
-    --bg-panel-hover: var(--bg-whisper);
-    --border-panel: color-mix(in oklab, var(--ink-primary) 10%, transparent);
-    --border-subtle-strong: color-mix(in oklab, var(--ink-primary) 20%, transparent);
-    --row-rule-l3: color-mix(in oklab, var(--ink-primary) 9%, transparent);
-    --surface-mark-done: color-mix(in oklab, #65a89b 18%, var(--bg-sheet));
-    --border-mark-done: color-mix(in oklab, #65a89b 64%, var(--bg-sheet));
-    --surface-mark-reading: color-mix(in oklab, var(--accent-vermilion) 16%, var(--bg-sheet));
-    --border-mark-reading: var(--accent-vermilion);
-    --surface-mark-want: color-mix(in oklab, #80603f 12%, var(--bg-sheet));
-    --border-mark-want: var(--border-control);
-    --surface-bubble-drop: color-mix(in oklab, var(--accent-vermilion) 18%, var(--bg-sheet));
-    --surface-bubble-drop-active: color-mix(in oklab, var(--accent-vermilion) 26%, var(--bg-sheet));
-    --surface-diff-del: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-sheet));
-    --surface-diff-ins: color-mix(in oklab, var(--zone-salon-accent) 14%, var(--bg-sheet));
-    --sel-bg: color-mix(in oklab, var(--zone-accent) 14%, transparent);
-    --hl-bg: color-mix(in oklab, #ddb052 20%, transparent);
-    --halo-accent: color-mix(in oklab, var(--zone-accent) var(--halo-pct), transparent);
-    --halo-ink: color-mix(in oklab, var(--ink-primary) var(--halo-pct), transparent);
-    --heimu-bg: var(--ink-primary);
-    --heimu-revealed-bg: var(--bg-whisper);
-    --disabled-fg: var(--ink-muted);
-    --disabled-border: var(--border-control);
-    --ws-paper: var(--bg-sheet);
-    --ws-ink: var(--ink-primary);
-    --ws-ink-soft: var(--ink-secondary);
-    --ws-muted: var(--ink-muted);
-    --ws-hair: var(--border-hair);
-    --ws-accent: var(--accent-vermilion-ink);
-    --ws-accent-alt: var(--accent-indigo-ink);
+    --border-hair: color-mix(in oklab, var(--ink-primary) 19%, transparent);
   }
 }
 
@@ -1441,7 +1096,7 @@
   }
 }
 
-/* Tailwind CSS v4 `@theme inline` — locks 640/1024/1280 breakpoints and erases default `md: 768px` (`02 §2.2`, D74) */
+/* Tailwind CSS v4 `@theme inline` — locks 640/1024/1280 breakpoints and erases default intermediate breakpoint (`02 §2.2`, D74) */
 @theme inline {
   --breakpoint-sm: 640px;
   --breakpoint-md: initial;

@@ -449,7 +449,7 @@ export function MailIntakeClient({
               <select
                 value={batchTrackSlug}
                 onChange={(event) => setBatchTrackSlug(event.target.value)}
-                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] text-[var(--ink-primary)]"
+                className="min-h-[44px] border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] text-[var(--ink-primary)]"
               >
                 <option value="">逐篇选择</option>
                 {tracks.map((track) => (
@@ -533,7 +533,7 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { title: event.target.value })
                               }
-                              className="min-h-[44px] min-w-0 basis-56 flex-1 border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] max-sm:text-[16px] text-[var(--ink-primary)]"
+                              className="min-h-[44px] min-w-0 basis-56 flex-1 border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-serif)] text-[1rem] max-sm:text-[16px] text-[var(--ink-primary)]"
                             />
                             <input
                               aria-label={`第 ${index + 1} 篇署名（可留空）`}
@@ -543,7 +543,7 @@ export function MailIntakeClient({
                               onChange={(event) =>
                                 updateDraft(draft.draftId, { byline: event.target.value })
                               }
-                              className="min-h-[44px] w-[11rem] border-b border-[var(--border-hair)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] max-sm:text-[16px] text-[var(--ink-primary)]"
+                              className="min-h-[44px] w-[11rem] border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 py-1.5 font-[family-name:var(--font-ui)] text-[0.84rem] max-sm:text-[16px] text-[var(--ink-primary)]"
                             />
                             <select
                               aria-label={`${COPY.layout} ${index + 1}`}
@@ -568,7 +568,7 @@ export function MailIntakeClient({
                                 onChange={(event) =>
                                   updateDraft(draft.draftId, { trackSlug: event.target.value })
                                 }
-                                className="min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
+                                className="min-h-[44px] border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
                               >
                                 <option value="">选择赛道</option>
                                 {tracks.map((track) => (
@@ -623,7 +623,7 @@ export function MailIntakeClient({
                                 updateDraft(draft.draftId, { contentText: event.target.value })
                               }
                               rows={5}
-                              className="mt-2 w-full border border-[var(--border-hair)] bg-[var(--bg-subtle)] p-3 font-[family-name:var(--font-serif)] text-[0.9rem] max-sm:text-[16px] leading-[1.8] text-[var(--ink-primary)]"
+                              className="mt-2 w-full border border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-[var(--bg-subtle)] p-3 font-[family-name:var(--font-serif)] text-[0.9rem] max-sm:text-[16px] leading-[1.8] text-[var(--ink-primary)]"
                             />
                             <FieldError
                               id={`${contentId}-error`}
@@ -703,7 +703,7 @@ export function MailIntakeClient({
               <select
                 value={filter}
                 onChange={(event) => setFilter(event.target.value as FilterKey)}
-                className="ml-2 min-h-[44px] border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
+                className="ml-2 min-h-[44px] border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px]"
               >
                 <option value="all">全部</option>
                 <option value="pending">待审核</option>
@@ -717,7 +717,7 @@ export function MailIntakeClient({
               onChange={(event) => setQuery(event.target.value)}
               placeholder="搜标题 / 署名 / slug"
               aria-label="搜索代收作品"
-              className="min-h-[44px] w-full border-b border-[var(--border-hair)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] sm:w-[13rem]"
+              className="min-h-[44px] w-full border-b border-[var(--border-control)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-vermilion-ink)] bg-transparent px-1 font-[family-name:var(--font-ui)] text-[0.82rem] max-sm:text-[16px] sm:w-[13rem]"
             />
           </div>
         </div>

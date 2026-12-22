@@ -148,8 +148,10 @@ describe("Phase 0c · V6.0 site-copy.ts, CopyOverrideKey & Prologue 12-epigraph 
     const resolved = resolveSiteCopy(valid);
     expect(resolved.prologue.primaryActionLabel).toBe("推门入集");
     expect(resolved.errors.notFoundTitle).toBe("卷宗未见");
-    expect(SITE_COPY.prologue.primaryActionLabel).toBe("进入质明集");
-    expect(SITE_COPY.prologue.secondaryActionLabel).toBe("空房间");
+    expect(SITE_COPY.prologue.primaryActionLabel).toBe("Fly Me To The Dawn");
+    expect(SITE_COPY.prologue.secondaryActionLabel).toBe("共读室");
+    expect(SITE_COPY.errors.unexpectedErrorTitle).toBe("此门不能从这一侧打开");
+    expect(SITE_COPY.errors.unexpectedErrorDescription).toBe("当前入口未加载，请重试或返回首页。");
     expect(SITE_COPY.prologue.colophonLabel).toBe("POWLSHAW · EST. 2017");
     expect(SITE_COPY.chrome.nav.lab).toBe("实验室");
     expect(SITE_COPY.pages.lab.title).toBe("实验室");

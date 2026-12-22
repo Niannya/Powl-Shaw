@@ -1254,7 +1254,7 @@ export function ReadingRoomClient({
               aria-hidden="true"
               className={`inline-flex size-[22px] shrink-0 items-center justify-center rounded-full font-[family-name:var(--font-mono)] text-[12px] tabular-nums transition-colors duration-[150ms] ${
                 chapterNotesCount > 0
-                  ? "bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)] group-hover:bg-[var(--accent-vermilion)] group-hover:text-[var(--bg-sheet)]"
+                  ? "bg-[var(--surface-bubble-drop)] text-[var(--accent-vermilion-ink)] group-hover:bg-[var(--accent-vermilion-ink)] group-hover:text-[var(--bg-sheet)]"
                   : "border border-dashed border-[var(--border-control)] bg-transparent text-[var(--ink-muted)] group-hover:border-[var(--accent-vermilion)] group-hover:text-[var(--accent-vermilion-ink)]"
               }`}
             >
@@ -1379,7 +1379,7 @@ export function ReadingRoomClient({
             type="button"
             disabled={advancingChapter}
             onClick={() => void handleAdvanceNextChapter(currentChapter.nextChapterIndex!)}
-            className="inline-flex min-h-[44px] cursor-pointer items-center border border-[var(--ink-primary)] bg-transparent px-4 text-[var(--ink-primary)] hover:bg-[var(--ink-primary)] hover:text-[var(--bg-sheet)] disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-[44px] cursor-pointer items-center border border-[var(--ink-primary)] bg-transparent px-4 text-[var(--ink-primary)] hover:bg-[var(--ink-primary)] hover:text-[var(--bg-sheet)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)]"
           >
             {viewerEnrollment.isEnrolled && !isCurrentChapterCompleted
               ? p5.nextChapterUnlockAction

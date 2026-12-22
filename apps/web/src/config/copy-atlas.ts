@@ -266,7 +266,7 @@ export const COPY_PAGE_SPECS: readonly CopyPageSpec[] = [
           span: 4,
         },
       ],
-      [{ id: "gates", label: "双门主副入口按钮", hint: "进入质明集 / 空房间", span: 12 }],
+      [{ id: "gates", label: "双门主副入口按钮", hint: "Fly Me To The Dawn / 共读室", span: 12 }],
     ],
   },
   {

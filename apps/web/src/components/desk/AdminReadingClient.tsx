@@ -260,6 +260,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
   const fileInputId = useId();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const seqRef = useRef(1);
+  const chapterRequest = useRef(0);
   const mountedRef = useRef(true);
   const pollTimerRef = useRef<number | null>(null);
 
@@ -382,15 +383,23 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     }
   }
 
-  const loadBookChapters = async (slug: string) => {
-    setChaptersLoading(true);
+  const isCurrentChapterRequest = (request: number) =>
+    mountedRef.current && request === chapterRequest.current;
+
+  const loadBookChapters = async (slug: string | null) => {
+    const request = ++chapterRequest.current;
+    setChaptersList([]);
+    setChapterTitleDrafts({});
+    setChapterBusyId(null);
     setChapterFeedback(null);
+    setChaptersLoading(slug !== null);
+    if (slug === null) return;
     try {
       const res = await fetch(`/api/admin/reading/${encodeURIComponent(slug)}/chapters`, {
         cache: "no-store",
       });
+      if (!isCurrentChapterRequest(request)) return;
       if (!res.ok) {
-        setChaptersList([]);
         setChapterFeedback({
           variant: "error",
           message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, res.status),
@@ -398,13 +407,15 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         return;
       }
       const data = (await res.json()) as { chapters?: AdminChapterRow[] };
+      if (!isCurrentChapterRequest(request)) return;
       const rows = Array.isArray(data.chapters) ? data.chapters : [];
       setChaptersList(rows);
       setChapterTitleDrafts(Object.fromEntries(rows.map((r) => [r.id, r.title])));
     } catch {
+      if (!isCurrentChapterRequest(request)) return;
       setChapterFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
-      setChaptersLoading(false);
+      if (isCurrentChapterRequest(request)) setChaptersLoading(false);
     }
   };
 
@@ -416,6 +427,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       | { action: "merge_prev"; chapterId: string }
       | { action: "move"; chapterId: string; direction: "up" | "down" },
   ) => {
+    const request = chapterRequest.current;
     setChapterBusyId(payload.chapterId);
     setChapterFeedback(null);
     try {
@@ -429,6 +441,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         error?: string;
         chapters?: AdminChapterRow[];
       };
+      if (!isCurrentChapterRequest(request)) return;
       if (!res.ok || !data.ok) {
         setChapterFeedback({
           variant: "error",
@@ -443,15 +456,17 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       setChaptersList(rows);
       setChapterTitleDrafts(Object.fromEntries(rows.map((r) => [r.id, r.title])));
       await refreshBooksFromApi();
+      if (!isCurrentChapterRequest(request)) return;
       setChapterFeedback({
         variant: "success",
         message: p5Copy.adminReading.chaptersSavedNotice,
       });
       router.refresh();
     } catch {
+      if (!isCurrentChapterRequest(request)) return;
       setChapterFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
     } finally {
-      setChapterBusyId(null);
+      if (isCurrentChapterRequest(request)) setChapterBusyId(null);
     }
   };
 
@@ -967,9 +982,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
           active={subTab === "chapters"}
           onClick={() => {
             setSubTab("chapters");
-            if (uploadableSelectedBook) {
-              void loadBookChapters(uploadableSelectedBook.slug);
-            }
+            void loadBookChapters(uploadableSelectedBook?.slug ?? null);
           }}
         >
           {p5Copy.adminReading.chaptersTabLabel}
@@ -1522,11 +1535,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 const nextId = e.target.value || null;
                 setSelectedBookId(nextId);
                 const matched = uploadableBooks.find((b) => b.id === nextId);
-                if (matched) {
-                  void loadBookChapters(matched.slug);
-                } else {
-                  setChaptersList([]);
-                }
+                void loadBookChapters(matched?.slug ?? null);
               }}
             >
               <option value="">{p5Copy.adminReading.uploadTargetPlaceholder}</option>

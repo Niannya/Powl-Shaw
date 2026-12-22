@@ -526,7 +526,7 @@ export async function adminAssignWorkAuthor(
     if (requestedPen !== null) {
       const existingPen = await tx.execute({
         sql: `SELECT id, slug, display_name FROM authors
-               WHERE claimed_by_user_id = ? AND (display_name = ? OR slug = ?)
+               WHERE claimed_by_user_id = ? AND link_visibility = 'public_grouped' AND (display_name = ? OR slug = ?)
                ORDER BY created_at ASC, id ASC
                LIMIT 1`,
         args: [input.targetUserId, requestedPen, requestedPen],
@@ -549,7 +549,7 @@ export async function adminAssignWorkAuthor(
     } else {
       const firstPen = await tx.execute({
         sql: `SELECT id, slug, display_name FROM authors
-               WHERE claimed_by_user_id = ?
+               WHERE claimed_by_user_id = ? AND link_visibility = 'public_grouped'
                ORDER BY created_at ASC, id ASC
                LIMIT 1`,
         args: [input.targetUserId],

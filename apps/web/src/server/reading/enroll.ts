@@ -197,12 +197,16 @@ export async function enrollReadingBook(
 function mergeReadingIntervals(input: SyncReadingProgressInput["readingIntervals"], now: Date) {
   if (input === undefined) return [];
   if (!Array.isArray(input) || input.length > 24) return null;
-  const limit = Math.floor(now.getTime() / 1000) + 15;
+  // A fast client clock must neither advance the watermark past server time
+  // nor prevent chapter progress. Credit only the elapsed part of each span.
+  const limit = Math.floor(now.getTime() / 1000);
   const spans: { startEpochSec: number; endEpochSec: number }[] = [];
   for (const interval of input) {
     const parsed = readingTimeIntervalSchema.safeParse(interval);
-    if (!parsed.success || parsed.data.endEpochSec > limit) return null;
-    spans.push(parsed.data);
+    if (!parsed.success) return null;
+    const { startEpochSec, endEpochSec } = parsed.data;
+    if (startEpochSec < limit)
+      spans.push({ startEpochSec, endEpochSec: Math.min(endEpochSec, limit) });
   }
   const merged: typeof spans = [];
   for (const span of spans.sort((a, b) => a.startEpochSec - b.startEpochSec)) {
@@ -226,7 +230,8 @@ export async function syncReadingProgress(
   if (!actor) return failure("unauthorized", 401);
 
   const spans = mergeReadingIntervals(input.readingIntervals, now);
-  if (!spans || (input.timeOnly && !spans.length)) return failure("invalid_input", 400);
+  if (!spans || (input.timeOnly && !input.readingIntervals?.length))
+    return failure("invalid_input", 400);
   // Disjoint spans all compare against the pre-update watermark. Only the last
   // end can advance it, so even concurrent retries need no read-modify-write.
   const timeSet = spans.length

@@ -338,7 +338,7 @@ export function HomeEditorialExperience({
         <div className="min-w-0 space-y-14">
           <section aria-labelledby="home-chronicle-heading">
             <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+              <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <h2
                   id="home-chronicle-heading"
                   className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
@@ -363,7 +363,7 @@ export function HomeEditorialExperience({
 
           <section aria-labelledby="home-activities-heading">
             <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+              <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <h2
                   id="home-activities-heading"
                   className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
@@ -391,7 +391,7 @@ export function HomeEditorialExperience({
           {/* 5. BULLETINS · 公告（B2 + B2-H2 置顶独立首卡 + 其余简行 + 版本时间轴差分） */}
           <section aria-labelledby="home-bulletins-heading">
             <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+              <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
                 <h2
                   id="home-bulletins-heading"
                   className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
@@ -573,12 +573,14 @@ export function HomeEditorialExperience({
           className="min-w-0 lg:sticky lg:top-[calc(var(--shell-visible-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--shell-visible-h)-2.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]"
         >
           <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-            <h2
-              id="home-recent-comments-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
-            >
-              {p3.recentCommentsEyebrow}
-            </h2>
+            <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-x-4 gap-y-2">
+              <h2
+                id="home-recent-comments-heading"
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+              >
+                {p3.recentCommentsEyebrow}
+              </h2>
+            </div>
 
             {recentComments.length === 0 ? (
               <div className="mt-4">

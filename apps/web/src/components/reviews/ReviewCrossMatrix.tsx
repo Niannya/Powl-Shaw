@@ -66,9 +66,9 @@ export function ReviewCrossMatrix({
   const revCopy = siteCopy.pages.reviews;
   const p4 = useExtraCopy("p4").reviews;
   const local = useExtraCopy("reviewsWorkspace").matrix;
-  const [activeColumn, setActiveColumn] = useState<string | null>(null);
-  const [activeRow, setActiveRow] = useState<string | null>(null);
-  const [hoveredCell, setHoveredCell] = useState<string | null>(null);
+  const [hoveredColumn, setHoveredColumn] = useState<string | null>(null);
+  const [focusedColumn, setFocusedColumn] = useState<string | null>(null);
+  const activeColumn = hoveredColumn ?? focusedColumn;
 
   const { columns, rowCellsByWorkSlug, totalReviews } = useMemo(() => {
     const columnCounts = new Map<string, { label: string; reviewCount: number }>();
@@ -115,7 +115,7 @@ export function ReviewCrossMatrix({
   return (
     <section
       aria-label={p4.matrixHeading}
-      className="border border-[var(--border-control)] bg-[var(--bg-sheet)] p-4 sm:p-5"
+      className="ps-reviews-scope border border-[var(--border-control)] bg-[var(--bg-sheet)] p-4 sm:p-5"
     >
       <div className="mb-3 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
         <div className="min-w-0">
@@ -144,17 +144,7 @@ export function ReviewCrossMatrix({
         </ul>
       </div>
 
-      <div
-        tabIndex={0}
-        role="region"
-        aria-label={p4.matrixHeading}
-        onMouseLeave={() => {
-          setActiveColumn(null);
-          setActiveRow(null);
-          setHoveredCell(null);
-        }}
-        className="ps-matrix-wrap"
-      >
+      <div tabIndex={0} role="region" aria-label={p4.matrixHeading} className="ps-matrix-wrap">
         <table className="ps-matrix-table text-left">
           <thead>
             <tr>
@@ -177,8 +167,8 @@ export function ReviewCrossMatrix({
                   key={col.key}
                   scope="col"
                   title={`${col.label}（${col.reviewCount}）`}
-                  onMouseEnter={() => setActiveColumn(col.key)}
-                  onFocus={() => setActiveColumn(col.key)}
+                  onMouseEnter={() => setHoveredColumn(col.key)}
+                  onMouseLeave={() => setHoveredColumn(null)}
                   className={`max-w-[96px] truncate border-b border-[var(--border-hair)] px-2.5 py-2 text-center font-[family-name:var(--font-ui)] text-[12px] font-medium whitespace-nowrap text-[var(--ink-secondary)] ${
                     activeColumn === col.key ? "ps-matrix-colhead--active" : ""
                   }`}
@@ -216,16 +206,8 @@ export function ReviewCrossMatrix({
                 (count, col) => (cells?.has(col.key) ? count + 1 : count),
                 0,
               );
-
-              const isRowActive = activeRow === row.rowKey;
-
               return (
-                <tr
-                  key={row.rowKey}
-                  onMouseEnter={() => setActiveRow(row.rowKey)}
-                  onMouseLeave={() => setActiveRow(null)}
-                  className={isRowActive ? "ps-matrix-row--active" : undefined}
-                >
+                <tr key={row.rowKey}>
                   <th
                     scope="row"
                     className="border-b border-[var(--border-hair)] px-3 py-1.5 font-normal"
@@ -233,7 +215,6 @@ export function ReviewCrossMatrix({
                     <button
                       type="button"
                       onClick={() => onSelectWorkSlug(workSlug)}
-                      onFocus={() => setActiveRow(row.rowKey)}
                       className="inline-flex min-h-[36px] min-w-[36px] max-w-[200px] cursor-pointer items-baseline gap-1.5 truncate border-0 bg-transparent p-0 text-left font-[family-name:var(--font-display-serif)] text-[0.9rem] font-normal text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)] hover:underline [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                     >
                       <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
@@ -261,29 +242,26 @@ export function ReviewCrossMatrix({
                       Boolean(cell),
                     );
                     const activeClass = activeColumn === col.key ? "ps-matrix-col--active" : "";
-                    const cellKey = `${row.rowKey}:${col.key}`;
-                    const isCellHovered = hoveredCell === cellKey;
 
                     return (
                       <td
                         key={col.key}
-                        onMouseEnter={() => setHoveredCell(cellKey)}
+                        onMouseEnter={() => setHoveredColumn(col.key)}
+                        onMouseLeave={() => setHoveredColumn(null)}
                         className={`border-b border-[var(--border-hair)] px-1 text-center ${activeClass}`}
                       >
                         {cell ? (
                           <button
                             type="button"
                             aria-label={`${title} · ${col.label} · ${local.states[state]}`}
-                            onFocus={() => {
-                              setActiveColumn(col.key);
-                              setActiveRow(row.rowKey);
-                            }}
+                            onFocus={() => setFocusedColumn(col.key)}
+                            onBlur={() => setFocusedColumn(null)}
                             onClick={() =>
                               onSelectReview
                                 ? onSelectReview(workSlug, cell.reviewRef)
                                 : onSelectWorkSlug(workSlug)
                             }
-                            className={`ps-matrix-cell inline-flex w-full cursor-pointer items-center justify-center border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion-ink)] ${isCellHovered ? "ps-matrix-cell--hovered" : "hover:bg-[var(--bg-whisper)]"}`}
+                            className="ps-matrix-cell inline-flex w-full cursor-pointer items-center justify-center border-0 bg-transparent focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion-ink)]"
                           >
                             <StateMark state={state} />
                           </button>

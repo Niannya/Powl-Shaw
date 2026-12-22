@@ -8,7 +8,7 @@ import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import { MailIntakeClient } from "@/components/desk/MailIntakeClient";
 import { getDatabase } from "@/server/db";
 import { canManageEvent } from "@/server/auth/management";
-import { loadMailIntakeConsole } from "@/server/works/intake";
+import { loadIntakeEvent, loadMailIntakeConsole } from "@/server/works/intake";
 
 export const instant = false;
 
@@ -25,13 +25,13 @@ export default async function DeskCuratorMailIntakePage({
   const { slug } = await params;
   const actor = await requireDeskActor(`/desk/curator/${slug}/intake`);
   const handle = await getDatabase();
-  const data = await loadMailIntakeConsole(handle.client, slug);
-  if (!data) {
-    notFound();
-  }
-  if (!(await canManageEvent(handle.client, actor.id, data.event.id))) {
+  const event = await loadIntakeEvent(handle.client, slug);
+  if (!event || event.taken_down_at !== null) notFound();
+  if (!(await canManageEvent(handle.client, actor.id, event.id))) {
     return <Forbidden />;
   }
+  const data = await loadMailIntakeConsole(handle.client, event);
+  if (!data) notFound();
 
   return (
     <DeskNavigation actor={actor}>

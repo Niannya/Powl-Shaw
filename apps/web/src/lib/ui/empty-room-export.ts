@@ -93,11 +93,11 @@ export async function renderEmptyRoomPostcardCanvas(
     throw new Error("Canvas 2D context unavailable");
   }
 
-  const bgPage = readCssToken("--bg-page", "#F9F8F5");
-  const bgSheet = readCssToken("--bg-sheet", "#FFFFFF");
+  const bgPage = readCssToken("--bg-page", "#F7F6F3");
+  const bgSheet = readCssToken("--bg-sheet", "#FEFDFB");
   const inkPrimary = readCssToken("--ink-primary", "#1B1A18");
-  const inkMuted = readCssToken("--ink-muted", "#716D65");
-  const borderControl = readCssToken("--border-control", "#807B73");
+  const inkMuted = readCssToken("--ink-muted", "#6A665E");
+  const borderControl = readCssToken("--border-control", "#7D7870");
   const zoneWander = readCssToken("--zone-wander-ink", "#4F545C");
   const vermilion = readCssToken("--accent-vermilion", "#B2342C");
 

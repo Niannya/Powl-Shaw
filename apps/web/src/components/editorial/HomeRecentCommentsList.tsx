@@ -74,7 +74,7 @@ export function HomeRecentCommentsList({
                 </div>
                 <p className="ps-home-comment-excerpt">{item.excerpt}</p>
                 <div className="mt-1 flex items-center justify-between gap-2">
-                  <p className="ps-home-comment-target m-0 min-w-0">《{item.targetTitle}》</p>
+                  <span className="ps-home-comment-target min-w-0">《{item.targetTitle}》</span>
                   <span
                     aria-hidden="true"
                     className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] lg:hidden"

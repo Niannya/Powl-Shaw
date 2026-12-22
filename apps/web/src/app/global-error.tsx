@@ -8,13 +8,28 @@ import { popPreviousInAppUrl } from "@/lib/ui/nav-history";
 const emptySubscribe = () => () => {};
 const getNativeCenterClient = () => getNativeOfflineCenterUrl("network");
 const getNativeCenterServer = () => null;
+const papers = {
+  washi: { light: ["#F7F6F3", "#1B1A18", "#504D47"], dark: ["#161412", "#EBE6DE", "#C2BBB0"] },
+  porcelain: { light: ["#F4F4F2", "#1B1B19", "#4F4E4A"], dark: ["#141517", "#E9E8E4", "#BFBDB8"] },
+  dawn: { light: ["#F2F4F4", "#191C1D", "#4B5255"], dark: ["#10151A", "#E6EBEF", "#BCC6CD"] },
+  gallery: { light: ["#F6F6F5", "#1A1A1A", "#505050"], dark: ["#0B0B0C", "#E9E9EB", "#C0C0C4"] },
+} as const;
+const getPaper = () => {
+  try {
+    const paper = window.localStorage.getItem("ps-paper");
+    if (paper && Object.hasOwn(papers, paper)) return papers[paper as keyof typeof papers];
+  } catch {
+    // Storage can be unavailable on the error page.
+  }
+  return papers.washi;
+};
 const getDarkThemeClient = () => {
+  const osDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
   try {
     const stored = window.localStorage.getItem("ps-theme");
-    const osDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
     return stored === "dark" || (stored !== "light" && osDark);
   } catch {
-    return false;
+    return osDark;
   }
 };
 const getDarkThemeServer = () => false;
@@ -69,12 +84,11 @@ export default function GlobalError({
     window.location.assign(prev ?? "/home");
   };
 
-  const bgPage = dark ? "#181511" : "#F9F8F5";
-  const inkPrimary = dark ? "#EBE6DD" : "#1B1A18";
-  const inkSecondary = dark ? "#BCB5A9" : "#53504A";
+  const paper = useSyncExternalStore(emptySubscribe, getPaper, () => papers.washi);
+  const [bgPage, inkPrimary, inkSecondary] = paper[dark ? "dark" : "light"];
   const accentInk = dark ? "#F09F95" : "#9E2A22";
   const accentBorder = dark ? "#CC6258" : "#B2342C";
-  const controlBorder = dark ? "#7E786E" : "#807B73";
+  const controlBorder = dark ? (paper === papers.gallery ? "#8D8D94" : "#847D72") : "#7D7870";
 
   return (
     <html lang="zh-CN">

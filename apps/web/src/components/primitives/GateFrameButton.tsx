@@ -5,6 +5,8 @@ export interface GateFrameButtonProps {
   href?: string;
   onClick?: () => void;
   variant?: "primary" | "secondary";
+  /** Optional BCP-47 language tag (e.g. `"en"`) so Latin gates use optical Newsreader metrics. */
+  labelLang?: string | undefined;
   /**
    * Tags `<Link>` with `transitionTypes={['bird-return']}` for Ritual ④ (`02`, `D66`).
    */
@@ -14,15 +16,16 @@ export interface GateFrameButtonProps {
 }
 
 /**
- * Prologue dual-hairline offset interlocking frame button (`02 §5.1.1`, `D66`, Scheme B).
- * `0px` right-angle, `min-width: 196px; min-height: 46px`, two `1px` frames offset by `6px × 5px`
+ * Prologue dual-hairline offset interlocking frame button (`02 §5.1.1`, `D66`, Scheme B / K1-C).
+ * `0px` right-angle, `min-height: 46px`, two `1px` frames offset by `6px × 5px`
  * that converge into a single frame on hover/focus-visible while rotating the leading `❖` glyph `45°`
- * into the vermilion accent (respecting `prefers-reduced-motion`).
+ * and shifting both `❖` and label text into the high-contrast vermilion/kiln-red ink.
  */
 export function GateFrameButton({
   href,
   onClick,
   variant = "primary",
+  labelLang,
   birdReturnTransition = false,
   children,
   className = "",
@@ -34,7 +37,9 @@ export function GateFrameButton({
       <span aria-hidden="true" className="ps-gate-diamond">
         ❖
       </span>
-      <span className="ps-gate-label">{children}</span>
+      <span lang={labelLang} className="ps-gate-label">
+        {children}
+      </span>
     </>
   );
 

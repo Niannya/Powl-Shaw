@@ -249,6 +249,16 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
   };
 
   const handleSwitchTab = (tab: AdminTabKey) => {
+    if (tab !== activeTab) {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", tab);
+      const page = tab === "claims" ? claimPage.page : tab === "takedown" ? workPage.page : 1;
+      if (page > 1) url.searchParams.set("page", String(page));
+      else url.searchParams.delete("page");
+      if (tab === "takedown" && workPage.query) url.searchParams.set("q", workPage.query);
+      else url.searchParams.delete("q");
+      window.history.replaceState(null, "", url);
+    }
     setActiveTab(tab);
     setFeedback(null);
   };
@@ -260,15 +270,20 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
     const trimmedLabel = batchLabel.trim();
     const parsedMaxUses = Number(maxUsesInput.trim());
     const trimmedDays = expiresDaysInput.trim();
-    const parsedDays = trimmedDays.length > 0 ? Number(trimmedDays) : null;
-
-    const expiresAt =
-      parsedDays !== null ? new Date(Date.now() + parsedDays * 86400000).toISOString() : null;
 
     setFeedback(null);
     setInviteSubmitting(true);
 
     try {
+      const days = trimmedDays ? Number(trimmedDays) : null;
+      if (
+        days !== null &&
+        (!Number.isFinite(days) || !Number.isInteger(days) || days < 1 || days > 3650)
+      ) {
+        setFeedback({ variant: "error", message: p2Copy.auth.errorInvalidInput });
+        return;
+      }
+      const expiresAt = days === null ? null : new Date(Date.now() + days * 86400000).toISOString();
       const response = await fetch("/api/admin/invites", {
         method: "POST",
         headers: { "content-type": "application/json" },
@@ -411,7 +426,9 @@ export function AdminConsoleClient({ initialData }: Readonly<AdminConsoleClientP
             ? row
             : {
                 ...row,
-                grants: enabled ? [...row.grants, key] : row.grants.filter((k) => k !== key),
+                grants: [
+                  ...new Set(enabled ? [...row.grants, key] : row.grants.filter((k) => k !== key)),
+                ],
               },
         ),
       );

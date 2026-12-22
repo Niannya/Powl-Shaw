@@ -11,8 +11,10 @@
     <title>破晓 · 离线书架</title>
     <style>
       :root {
-        --bg-page: #f9f8f5;
-        --bg-sheet: #fdfcfa;
+        color-scheme: light;
+        --heimu-bg: var(--ink-primary);
+        --bg-page: #f7f6f3;
+        --bg-sheet: #fefdfb;
         --bg-whisper: #f2efe8;
         --ink-primary: #1b1a18;
         --ink-secondary: #504d47;
@@ -23,31 +25,115 @@
         --accent-line: #b2342c;
         --reader-size: 16px;
       }
+      :root[data-paper="porcelain"] {
+        --bg-page: #f4f4f2;
+        --bg-sheet: #fdfdfb;
+        --bg-whisper: #f0f0ed;
+        --ink-primary: #1b1b19;
+        --ink-secondary: #4f4e4a;
+        --ink-muted: #686660;
+      }
+      :root[data-paper="dawn"] {
+        --bg-page: #f2f4f4;
+        --bg-sheet: #fbfdfd;
+        --bg-whisper: #edf1f1;
+        --ink-primary: #191c1d;
+        --ink-secondary: #4b5255;
+        --ink-muted: #61696c;
+      }
+      :root[data-paper="gallery"] {
+        --bg-page: #f6f6f5;
+        --bg-sheet: #ffffff;
+        --bg-whisper: #eff0ee;
+        --ink-primary: #1a1a1a;
+        --ink-secondary: #505050;
+        --ink-muted: #686868;
+      }
       @media (prefers-color-scheme: dark) {
         :root:not([data-theme="light"]) {
+          color-scheme: dark;
+          --heimu-bg: #52504c;
           --bg-page: #161412;
-          --bg-sheet: #1e1b18;
-          --bg-whisper: #26221e;
+          --bg-sheet: #221f1c;
+          --bg-whisper: #292521;
           --ink-primary: #ebe6de;
           --ink-secondary: #c2bbb0;
           --ink-muted: #9e968a;
-          --border-hair: rgba(235, 228, 216, 0.13);
+          --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
           --border-control: #847d72;
           --accent-ink: #f09f95;
           --accent-line: #cc6258;
         }
       }
       :root[data-theme="dark"] {
+        color-scheme: dark;
+        --heimu-bg: #52504c;
         --bg-page: #161412;
-        --bg-sheet: #1e1b18;
-        --bg-whisper: #26221e;
+        --bg-sheet: #221f1c;
+        --bg-whisper: #292521;
         --ink-primary: #ebe6de;
         --ink-secondary: #c2bbb0;
         --ink-muted: #9e968a;
-        --border-hair: rgba(235, 228, 216, 0.13);
+        --border-hair: color-mix(in oklab, var(--ink-primary) 16%, transparent);
         --border-control: #847d72;
         --accent-ink: #f09f95;
         --accent-line: #cc6258;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"])[data-paper="porcelain"] {
+          --bg-page: #141517;
+          --bg-sheet: #202125;
+          --bg-whisper: #25272b;
+          --ink-primary: #e9e8e4;
+          --ink-secondary: #bfbdb8;
+          --ink-muted: #9c9a95;
+        }
+        :root:not([data-theme="light"])[data-paper="dawn"] {
+          --bg-page: #10151a;
+          --bg-sheet: #1b2229;
+          --bg-whisper: #202932;
+          --ink-primary: #e6ebef;
+          --ink-secondary: #bcc6cd;
+          --ink-muted: #98a4ad;
+        }
+        :root:not([data-theme="light"])[data-paper="gallery"] {
+          --bg-page: #0b0b0c;
+          --heimu-bg: #56565e;
+          --bg-sheet: #1d1d21;
+          --bg-whisper: #28282e;
+          --ink-primary: #e9e9eb;
+          --ink-secondary: #c0c0c4;
+          --ink-muted: #9d9da2;
+          --border-control: #8d8d94;
+          --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
+        }
+      }
+      :root[data-theme="dark"][data-paper="porcelain"] {
+        --bg-page: #141517;
+        --bg-sheet: #202125;
+        --bg-whisper: #25272b;
+        --ink-primary: #e9e8e4;
+        --ink-secondary: #bfbdb8;
+        --ink-muted: #9c9a95;
+      }
+      :root[data-theme="dark"][data-paper="dawn"] {
+        --bg-page: #10151a;
+        --bg-sheet: #1b2229;
+        --bg-whisper: #202932;
+        --ink-primary: #e6ebef;
+        --ink-secondary: #bcc6cd;
+        --ink-muted: #98a4ad;
+      }
+      :root[data-theme="dark"][data-paper="gallery"] {
+        --bg-page: #0b0b0c;
+        --heimu-bg: #56565e;
+        --bg-sheet: #1d1d21;
+        --bg-whisper: #28282e;
+        --ink-primary: #e9e9eb;
+        --ink-secondary: #c0c0c4;
+        --ink-muted: #9d9da2;
+        --border-control: #8d8d94;
+        --border-hair: color-mix(in oklab, var(--ink-primary) 22%, transparent);
       }
       * {
         box-sizing: border-box;
@@ -158,6 +244,18 @@
         font-size: var(--reader-size);
         line-height: 1.92;
         overflow-wrap: break-word;
+      }
+      .prose .ps-block-heimu {
+        cursor: pointer;
+        background: var(--bg-whisper);
+      }
+      .prose .ps-block-heimu:not([data-revealed="true"]) {
+        color: var(--heimu-bg);
+        background: var(--heimu-bg);
+        -webkit-text-fill-color: var(--heimu-bg);
+      }
+      .prose .ps-block-heimu:not([data-revealed="true"]) > * {
+        visibility: hidden;
       }
       .prose p {
         margin: 0 0 1em;

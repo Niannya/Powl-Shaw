@@ -192,9 +192,28 @@ it("imports reviews by active event, track and work visibility regardless of old
     data: { created: 2, updated: 0, skipped: works.length - 2 },
   });
   const reviewed = await db.client.execute(
-    "SELECT w.slug FROM reviews r JOIN event_submissions s ON s.id=r.submission_id JOIN works w ON w.id=s.work_id ORDER BY w.slug",
+    "SELECT w.slug,r.id FROM reviews r JOIN event_submissions s ON s.id=r.submission_id JOIN works w ON w.id=s.work_id ORDER BY w.slug",
   );
   expect(reviewed.rows.map((row) => row["slug"])).toEqual(["member-work", "public-work"]);
+  const update = {
+    ...rows[0],
+    status: "update",
+    reviewRef: reviewed.rows[1]!["id"],
+    newBodyMarkdown: "修改评议",
+  };
+  const mismatches = [
+    { ...update, workSlug: "member-work" },
+    { ...update, workSlug: "other-track", trackSlug: "poetry" },
+    { ...update, workSlug: null, workTitle: "" },
+  ];
+  expect(await commitEditorialWorkbookImportAction({ eventSlug, rows: mismatches })).toEqual({
+    ok: true,
+    data: { created: 0, updated: 0, skipped: mismatches.length },
+  });
+  expect(await commitEditorialWorkbookImportAction({ eventSlug, rows: [update] })).toEqual({
+    ok: true,
+    data: { created: 0, updated: 1, skipped: 0 },
+  });
   const legacy = await db.client.execute("SELECT visibility FROM works WHERE slug='legacy-work'");
   expect(legacy.rows[0]?.["visibility"]).toBe("submitted_sealed");
   await db.client.execute({

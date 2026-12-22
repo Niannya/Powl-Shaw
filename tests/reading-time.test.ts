@@ -89,9 +89,43 @@ it("merges unordered overlaps and gaps and only credits time past the stored wat
   });
 });
 
-it("rejects malformed, excessive and future intervals without partial writes", async () => {
+it("clips future time without blocking a spoiler-locked reader's chapter advancement", async () => {
+  const fast = {
+    ...position,
+    lastChapterIndex: 2,
+    currentChapterIndex: 2,
+    clientRecordedAt: new Date(now.getTime() + 3600000).toISOString(),
+    spoilerLockEnabled: true,
+    readingIntervals: [interval(3570, 3600)],
+  };
+  expect(await syncReadingProgress(client, actor, fast, now)).toMatchObject({
+    ok: true,
+    lastChapterIndex: 2,
+    currentChapterIndex: 2,
+    spoilerLockEnabled: true,
+    readingSeconds: 0,
+  });
+  expect(
+    (await client.execute("SELECT reading_time_through FROM reading_enrollments")).rows[0]?.[
+      "reading_time_through"
+    ],
+  ).toBe(0);
+  const overlap = { ...fast, readingIntervals: [interval(-10, 16)] };
+  for (let i = 0; i < 2; i++) {
+    expect(await syncReadingProgress(client, actor, overlap, now)).toMatchObject({
+      ok: true,
+      readingSeconds: 10,
+    });
+  }
+  expect(
+    (await client.execute("SELECT reading_time_through FROM reading_enrollments")).rows[0]?.[
+      "reading_time_through"
+    ],
+  ).toBe(t);
+});
+
+it("rejects malformed and excessive intervals without partial writes", async () => {
   for (const readingIntervals of [
-    [interval(-1, 16)],
     [interval(-901, 0)],
     [interval(-2, -3)],
     [interval(-1.1, 0)],
@@ -160,12 +194,18 @@ it("batches five foreground minutes, drops suspended ticks and sends once on rep
   const { doc, win } = browser();
   const flush = vi.fn();
   const tracker = startReadingTimeTracker("account", "novel", flush);
-  vi.advanceTimersByTime(299000);
+  for (let i = 0; i < 3; i++) {
+    win.dispatchEvent(new Event("scroll"));
+    vi.advanceTimersByTime(99000);
+  }
+  vi.advanceTimersByTime(2000);
   expect(flush).not.toHaveBeenCalled();
   vi.advanceTimersByTime(1000);
   expect(flush).toHaveBeenCalledWith([interval(0, 300)], false);
   vi.setSystemTime(now.getTime() + 500000);
-  vi.advanceTimersByTime(31000);
+  vi.advanceTimersByTime(15000);
+  win.dispatchEvent(new Event("keydown"));
+  vi.advanceTimersByTime(16000);
   doc.visibilityState = "hidden";
   doc.dispatchEvent(new Event("visibilitychange"));
   vi.advanceTimersByTime(60000);
@@ -179,6 +219,7 @@ it("retains short hops for the same account and book, excluding a second tab and
   const flush = vi.fn();
   const a = startReadingTimeTracker("a", "book", flush);
   const b = startReadingTimeTracker("a", "book", flush);
+  window.dispatchEvent(new Event("pointerdown"));
   vi.advanceTimersByTime(8000);
   expect(b.take()).toEqual([]);
   a.stop();
@@ -189,6 +230,7 @@ it("retains short hops for the same account and book, excluding a second tab and
   other.stop();
   vi.advanceTimersByTime(10000);
   const c = startReadingTimeTracker("a", "book", flush);
+  window.dispatchEvent(new Event("keydown"));
   vi.advanceTimersByTime(9000);
   expect(c.take()).toEqual([interval(0, 8), interval(18, 27)]);
   doc.hasFocus = () => false;
@@ -197,7 +239,14 @@ it("retains short hops for the same account and book, excluding a second tab and
   expect(c.take()).toEqual([]);
   window.dispatchEvent(new Event("scroll"));
   vi.advanceTimersByTime(150000);
-  expect(c.take()).toEqual([interval(177, 297)]);
+  expect(c.take()).toEqual([]);
+  doc.hasFocus = () => true;
+  window.dispatchEvent(new Event("focus"));
+  vi.advanceTimersByTime(15000);
+  expect(c.take()).toEqual([]);
+  window.dispatchEvent(new Event("scroll"));
+  vi.advanceTimersByTime(150000);
+  expect(c.take()).toEqual([interval(342, 462)]);
   c.stop();
 });
 
@@ -258,6 +307,38 @@ it("replays offline batches in order only for the owning account", async () => {
     fetch.mock.calls.map(([, init]) => JSON.parse(String(init.body)).readingIntervals),
   ).toEqual([[interval(0, 20)], [interval(20, 40)]]);
 });
+it("keeps a failing book in order without starving later books", async () => {
+  browser();
+  const network = { onLine: false };
+  vi.stubGlobal("navigator", network);
+  const fetch = vi.fn(async (url: string) =>
+    url.includes("/gone/") ? new Response(null, { status: 404 }) : Response.json({ ok: true }),
+  );
+  vi.stubGlobal("fetch", fetch);
+  for (const [bookSlug, end] of [
+    ["gone", 20],
+    ["gone", 40],
+    ["novel", 60],
+  ] as const) {
+    sendReadingProgressBeacon({
+      ...position,
+      bookSlug,
+      accountScope: "a",
+      timeOnly: true,
+      clientRecordedAt: new Date(now.getTime() + end * 1000).toISOString(),
+      readingIntervals: [interval(end - 20, end)],
+    });
+  }
+  network.onLine = true;
+  await flushPendingReadingProgress("a");
+  expect(fetch.mock.calls.map(([url]) => url)).toEqual([
+    "/api/reading/gone/progress",
+    "/api/reading/novel/progress",
+  ]);
+  await flushPendingReadingProgress("a");
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/novel/"))).toHaveLength(1);
+});
+
 it("releases Web Locks on hide and reacquires without charging the background gap", async () => {
   const { doc } = browser();
   const flush = vi.fn();
@@ -278,6 +359,7 @@ it("releases Web Locks on hide and reacquires without charging the background ga
   });
   const a = startReadingTimeTracker("a", "book", flush);
   const b = startReadingTimeTracker("a", "book", flush);
+  window.dispatchEvent(new Event("pointerdown"));
   vi.advanceTimersByTime(20000);
   expect(b.take()).toEqual([]);
   doc.visibilityState = "hidden";

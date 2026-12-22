@@ -1,6 +1,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isDeepStrictEqual } from "node:util";
+import postcss from "postcss";
 import { converter, formatHex, wcagContrast } from "culori";
 
 const toRgb = converter("rgb");
@@ -12,8 +14,8 @@ const V6_PAPERS = [
   {
     key: "washi",
     day: {
-      page: "#f9f8f5",
-      sheet: "#fdfcfa",
+      page: "#f7f6f3",
+      sheet: "#fefdfb",
       whisper: "#f2efe8",
       ink1: "#1b1a18",
       ink2: "#504d47",
@@ -21,8 +23,8 @@ const V6_PAPERS = [
     },
     night: {
       page: "#161412",
-      sheet: "#1e1b18",
-      whisper: "#26221e",
+      sheet: "#221f1c",
+      whisper: "#292521",
       ink1: "#ebe6de",
       ink2: "#c2bbb0",
       ink3: "#9e968a",
@@ -31,8 +33,8 @@ const V6_PAPERS = [
   {
     key: "porcelain",
     day: {
-      page: "#f6f6f4",
-      sheet: "#fcfcfa",
+      page: "#f4f4f2",
+      sheet: "#fdfdfb",
       whisper: "#f0f0ed",
       ink1: "#1b1b19",
       ink2: "#4f4e4a",
@@ -40,8 +42,8 @@ const V6_PAPERS = [
     },
     night: {
       page: "#141517",
-      sheet: "#1c1d20",
-      whisper: "#24262a",
+      sheet: "#202125",
+      whisper: "#25272b",
       ink1: "#e9e8e4",
       ink2: "#bfbdb8",
       ink3: "#9c9a95",
@@ -50,8 +52,8 @@ const V6_PAPERS = [
   {
     key: "dawn",
     day: {
-      page: "#f4f6f6",
-      sheet: "#fafcfc",
+      page: "#f2f4f4",
+      sheet: "#fbfdfd",
       whisper: "#edf1f1",
       ink1: "#191c1d",
       ink2: "#4b5255",
@@ -59,8 +61,8 @@ const V6_PAPERS = [
     },
     night: {
       page: "#10151a",
-      sheet: "#171e25",
-      whisper: "#1f2831",
+      sheet: "#1b2229",
+      whisper: "#202932",
       ink1: "#e6ebef",
       ink2: "#bcc6cd",
       ink3: "#98a4ad",
@@ -69,20 +71,20 @@ const V6_PAPERS = [
   {
     key: "gallery",
     day: {
-      page: "#f8f8f7",
+      page: "#f6f6f5",
       sheet: "#ffffff",
-      whisper: "#f0f0ee",
+      whisper: "#eff0ee",
       ink1: "#1a1a1a",
       ink2: "#505050",
       ink3: "#686868",
     },
     night: {
       page: "#0b0b0c",
-      sheet: "#141416",
-      whisper: "#1d1d20",
-      ink1: "#e7e7e8",
-      ink2: "#bdbdc0",
-      ink3: "#99999d",
+      sheet: "#1d1d21",
+      whisper: "#28282e",
+      ink1: "#e9e9eb",
+      ink2: "#c0c0c4",
+      ink3: "#9d9da2",
     },
   },
 ];
@@ -211,10 +213,10 @@ const READING_SURFACE_PAPERS = {
     {
       key: "obsidian",
       sheet: "#151514",
-      whisper: "#1d1d1b",
-      ink1: "#d6d2ca",
+      whisper: "#21211f",
+      ink1: "#dbd7cf",
       ink2: "#aaa59c",
-      ink3: "#8e8980",
+      ink3: "#928d84",
       borderControl: "#77736a",
       redText: "#eea096",
       redDisplay: "#ca6258",
@@ -250,6 +252,77 @@ function mixOklabOnBackdrop(fgHex, percent, bgHex) {
       b: fg.b * w + bg.b * (1 - w),
     }),
   );
+}
+
+// Compare actual scoped declarations with the locked palettes. A changed CSS
+// mix or a different system-theme fallback must not pass on fixture values alone.
+function readRules(css, issues) {
+  const rules = new Map();
+  postcss.parse(css).walkRules((rule) => {
+    const selector = rule.selector.replace(/\s+/g, " ");
+    if (!selector.startsWith(":root")) return;
+    const declarations = rules.get(selector) ?? {};
+    rule.walkDecls(/^--/, ({ prop, value }) => {
+      declarations[prop] = value.replace(/\s+/g, " ").toLowerCase();
+    });
+    rules.set(selector, declarations);
+  });
+  for (const [selector, values] of rules) {
+    if (
+      !selector.startsWith(':root[data-theme="dark"]') &&
+      !selector.startsWith(':root[data-theme="light"] [data-reading-') &&
+      !selector.startsWith(':root[data-theme="light"][data-reading-')
+    )
+      continue;
+    const fallback = selector.replace('[data-theme="dark"]', ':not([data-theme="light"])');
+    const osSelector =
+      fallback === selector
+        ? selector.replace('[data-theme="light"]', ':not([data-theme="dark"])')
+        : fallback;
+    if (!isDeepStrictEqual(values, rules.get(osSelector))) {
+      issues.push("[tokens.css] system theme differs from " + selector);
+    }
+  }
+  return rules;
+}
+
+function checkPalette(tokens, palette, label, issues) {
+  const expected = {
+    "--bg-page": palette.page,
+    "--bg-sheet": palette.sheet,
+    "--bg-whisper": palette.whisper,
+    "--ink-primary": palette.ink1,
+    "--ink-secondary": palette.ink2,
+    "--ink-muted": palette.ink3,
+    "--border-control": palette.borderControl,
+    "--accent-vermilion": palette.redDisplay,
+    "--accent-vermilion-ink": palette.redText,
+    "--accent-indigo-ink": palette.indigoText,
+    "--zone-salon-ink": palette.salonText,
+  };
+  for (const [name, value] of Object.entries(expected)) {
+    if (value && tokens[name] !== value)
+      issues.push(`[tokens.css] ${label} ${name} expected ${value}, got ${tokens[name]}`);
+  }
+}
+
+// Resolve the two-colour OKLab surface recipes used by the gate. Compositing
+// translucent strokes over their canvas is a separate sRGB operation.
+function surface(tokens, name) {
+  const value = tokens[name]?.replace(/var\((--[\w-]+)\)/g, (_, key) => tokens[key]);
+  if (/^#[\da-f]{6}$/.test(value)) return value;
+  const mix = value?.match(/^color-mix\(in oklab, (#[\da-f]{6}) ([\d.]+)%, (#[\da-f]{6})\)$/);
+  if (!mix) throw new Error("Unsupported colour for " + name + ": " + value);
+  return mixOklabOnBackdrop(mix[1], Number(mix[2]), mix[3]);
+}
+
+function alphaOver(fg, alpha, bg) {
+  const front = toRgb(fg),
+    back = toRgb(bg);
+  const composite = { mode: "rgb" };
+  for (const channel of ["r", "g", "b"])
+    composite[channel] = front[channel] * alpha + back[channel] * (1 - alpha);
+  return composite;
 }
 
 function stripCommentsPreserveLines(code, isCss) {
@@ -357,7 +430,73 @@ export async function verifyTokensContrast() {
     checkContrast(label, actual, min);
   };
 
+  const rules = readRules(tokensCss, issues);
+  const darkRoot = ':root[data-theme="dark"]';
+  const checkMarks = (tokens, label) => {
+    if (!tokens["--border-mark-done"]?.includes(" 80%,"))
+      issues.push(label + " expected 80% done border");
+    for (const state of ["done", "reading", "want"]) {
+      const border = surface(tokens, "--border-mark-" + state);
+      const fill = surface(tokens, "--surface-mark-" + state);
+      runContrast(label + " " + state + " border on fill", wcagContrast(border, fill), 3);
+      const text =
+        state === "reading"
+          ? "--accent-vermilion-ink"
+          : state === "done"
+            ? "--ink-primary"
+            : "--ink-secondary";
+      runContrast(label + " " + state + " text on fill", wcagContrast(tokens[text], fill), 4.5);
+    }
+  };
+  const checkPanel = (tokens, label) => {
+    const surfaces = ["--bg-panel", "--bg-panel-hover"];
+    const distinct = new Set([
+      tokens["--bg-sheet"],
+      tokens["--bg-whisper"],
+      ...surfaces.map((name) => surface(tokens, name)),
+    ]);
+    if (distinct.size !== 4) issues.push(label + " dark surfaces collide");
+    for (const name of surfaces) {
+      const bg = surface(tokens, name);
+      for (const ink of [
+        "--ink-primary",
+        "--ink-secondary",
+        "--ink-muted",
+        "--accent-vermilion-ink",
+        "--zone-salon-ink",
+        "--accent-indigo-ink",
+        "--border-control",
+        "--accent-vermilion",
+      ]) {
+        runContrast(
+          label + " " + name + " " + ink,
+          wcagContrast(tokens[ink], bg),
+          ink === "--border-control" || ink === "--accent-vermilion" ? 3 : 4.5,
+        );
+      }
+    }
+  };
+
   for (const p of V6_PAPERS) {
+    const paperSelector = p.key === "washi" ? "" : `[data-paper="${p.key}"]`;
+    const day = { ...rules.get(":root"), ...rules.get(":root" + paperSelector) };
+    const night = { ...day, ...rules.get(darkRoot), ...rules.get(darkRoot + paperSelector) };
+    const control = p.key === "gallery" ? "#8d8d94" : "#847d72";
+    const dim = p.key === "gallery" ? 68 : 56;
+    if (night["--bg-backdrop"] !== `color-mix(in oklab, #000000 ${dim}%, transparent)`) {
+      issues.push("[tokens.css] " + p.key + " dark backdrop must dim with black");
+    }
+    if (
+      p.key === "gallery" &&
+      (night["--bg-panel"] !== "#242429" || night["--bg-panel-hover"] !== "#303038")
+    ) {
+      issues.push("[tokens.css] Gallery DK2 panel mismatch");
+    }
+    if (day["--zone-salon-accent"] !== "#35786c" || night["--zone-salon-accent"] !== "#65a89b") {
+      issues.push("[tokens.css] " + p.key + " salon accent mismatch");
+    }
+    checkPanel(night, p.key);
+
     const dayBgs = [
       ["page", p.day.page],
       ["sheet", p.day.sheet],
@@ -416,6 +555,34 @@ export async function verifyTokensContrast() {
       const palette = p[theme],
         dark = theme === "night",
         red = dark ? "#cc6258" : "#b2342c";
+      const tokens = dark ? night : day;
+      const label = p.key + " " + theme;
+      checkPalette(
+        tokens,
+        {
+          ...palette,
+          borderControl: dark ? control : "#7d7870",
+          redDisplay: red,
+          redText: dark ? "#f09f95" : "#9e2a22",
+        },
+        label,
+        issues,
+      );
+      checkMarks(tokens, label);
+      for (const state of ["idle", "hover"]) {
+        const stroke = tokens["--silk-thread-" + state].match(
+          /^color-mix\(in oklab, var\((--[\w-]+)\) (\d+)%, transparent\)$/,
+        );
+        if (!stroke) throw new Error("Invalid silk thread " + state);
+        runContrast(
+          label + " silk " + state,
+          wcagContrast(
+            alphaOver(tokens[stroke[1]], Number(stroke[2]) / 100, palette.sheet),
+            palette.sheet,
+          ),
+          3,
+        );
+      }
       runContrast(
         "[" + p.key + " " + theme + "] FOLIOS double rule",
         wcagContrast(dark ? "#65a89b" : "#35786c", palette.sheet),
@@ -423,7 +590,7 @@ export async function verifyTokensContrast() {
       );
       runContrast(
         "[" + p.key + " " + theme + "] avatar focus ring",
-        wcagContrast(dark ? "#7e786e" : "#807b73", palette.sheet),
+        wcagContrast(dark ? control : "#7d7870", palette.sheet),
         3,
       );
       runContrast(
@@ -432,16 +599,12 @@ export async function verifyTokensContrast() {
         4.5,
       );
       const silk = toRgb(mixOklabOnBackdrop(red, dark ? 64 : 58, dark ? palette.ink2 : "#264663"));
-      const sheet = toRgb(palette.sheet),
-        alpha = dark ? 0.78 : 0.72;
-      const composite = { mode: "rgb" };
-      for (const channel of ["r", "g", "b"])
-        composite[channel] = silk[channel] * alpha + sheet[channel] * (1 - alpha);
-      runContrast(`[${p.key} ${theme}] silk selected`, wcagContrast(composite, sheet), 3);
-      runContrast(`[${p.key} ${theme}] silk pulse`, wcagContrast(red, sheet), 3);
+      const composite = alphaOver(silk, dark ? 0.78 : 0.72, palette.sheet);
+      runContrast(label + " silk selected", wcagContrast(composite, palette.sheet), 3);
+      runContrast(`[${p.key} ${theme}] silk pulse`, wcagContrast(red, palette.sheet), 3);
     }
     const dDoneBg = mixOklabOnBackdrop("#2b665b", 12, dSheet);
-    const dDoneBd = mixOklabOnBackdrop("#2b665b", 64, dSheet);
+    const dDoneBd = mixOklabOnBackdrop("#2b665b", 80, dSheet);
     const dWantBg = mixOklabOnBackdrop("#80603f", 8, dSheet);
     const dReadBg = mixOklabOnBackdrop("#b2342c", 11, dSheet);
     const dBubBg = mixOklabOnBackdrop("#b2342c", 12, dSheet);
@@ -451,7 +614,7 @@ export async function verifyTokensContrast() {
     runContrast(`[${p.key} day sheet] mark-done text`, wcagContrast(p.day.ink1, dDoneBg), 4.5);
     runContrast(`[${p.key} day sheet] mark-done border`, wcagContrast(dDoneBd, dSheet), 3.0);
     runContrast(`[${p.key} day sheet] mark-want text`, wcagContrast(p.day.ink1, dWantBg), 4.5);
-    runContrast(`[${p.key} day sheet] mark-want border`, wcagContrast("#807b73", dSheet), 3.0);
+    runContrast(`[${p.key} day sheet] mark-want border`, wcagContrast("#7d7870", dSheet), 3.0);
     runContrast(`[${p.key} day sheet] mark-reading text`, wcagContrast("#9e2a22", dReadBg), 4.5);
     runContrast(`[${p.key} day sheet] mark-reading border`, wcagContrast("#b2342c", dSheet), 3.0);
     runContrast(`[${p.key} day sheet] bubble-drop text`, wcagContrast("#9e2a22", dBubBg), 4.5);
@@ -463,16 +626,16 @@ export async function verifyTokensContrast() {
     runContrast(`[${p.key} day sheet] diff-del text`, wcagContrast("#9e2a22", dDelBg), 4.5);
     runContrast(`[${p.key} day sheet] diff-ins text`, wcagContrast("#2b665b", dInsBg), 4.5);
 
-    // Day editorial index panel tokens (`--bg-panel`, `--bg-panel-hover`, `--brand-accent` #9E262B)
-    const dPanelBg = mixOklabOnBackdrop(p.day.whisper, 45, p.day.page);
-    const dPanelHoverBg = mixOklabOnBackdrop(p.day.ink1, 4.5, p.day.whisper);
+    // Day editorial index panel tokens (`--bg-panel`, `--bg-panel-hover`, `--brand-accent` #B2342C)
+    const dPanelBg = surface(day, "--bg-panel");
+    const dPanelHoverBg = surface(day, "--bg-panel-hover");
     runContrast(`[${p.key} day panel] ink-primary`, wcagContrast(p.day.ink1, dPanelBg), 13.0);
     runContrast(
       `[${p.key} day panel] ink-primary hover`,
       wcagContrast(p.day.ink1, dPanelHoverBg),
       12.0,
     );
-    runContrast(`[${p.key} day panel] brand-accent`, wcagContrast("#9e262b", p.day.page), 3.0);
+    runContrast(`[${p.key} day panel] brand-accent`, wcagContrast("#b2342c", p.day.page), 3.0);
 
     // Day home right-rail recent comments & bulletin latest changelog tier (`v0.2.11`, S3-A unified paper)
     const dHomeCommentsBg = p.day.sheet;
@@ -531,11 +694,7 @@ export async function verifyTokensContrast() {
         7.5,
       );
       runContrast(`[${p.key} night ${surfaceName}] ink-muted`, wcagContrast(p.night.ink3, bg), 4.5);
-      runContrast(
-        `[${p.key} night ${surfaceName}] border-control`,
-        wcagContrast("#847d72", bg),
-        3.0,
-      );
+      runContrast(`[${p.key} night ${surfaceName}] border-control`, wcagContrast(control, bg), 3.0);
 
       for (const z of ZONE_ACCENTS.night) {
         runContrast(
@@ -579,7 +738,7 @@ export async function verifyTokensContrast() {
     // Night sheet semi-transparent state tokens (`02 §3.3`)
     const nSheet = p.night.sheet;
     const nDoneBg = mixOklabOnBackdrop("#65a89b", 18, nSheet);
-    const nDoneBd = mixOklabOnBackdrop("#65a89b", 64, nSheet);
+    const nDoneBd = mixOklabOnBackdrop("#65a89b", 80, nSheet);
     const nWantBg = mixOklabOnBackdrop("#80603f", 12, nSheet);
     const nReadBg = mixOklabOnBackdrop("#cc6258", 16, nSheet);
     const nBubBg = mixOklabOnBackdrop("#cc6258", 18, nSheet);
@@ -589,7 +748,7 @@ export async function verifyTokensContrast() {
     runContrast(`[${p.key} night sheet] mark-done text`, wcagContrast(p.night.ink1, nDoneBg), 4.5);
     runContrast(`[${p.key} night sheet] mark-done border`, wcagContrast(nDoneBd, nSheet), 3.0);
     runContrast(`[${p.key} night sheet] mark-want text`, wcagContrast(p.night.ink1, nWantBg), 4.5);
-    runContrast(`[${p.key} night sheet] mark-want border`, wcagContrast("#7e786e", nSheet), 3.0);
+    runContrast(`[${p.key} night sheet] mark-want border`, wcagContrast(control, nSheet), 3.0);
     runContrast(`[${p.key} night sheet] mark-reading text`, wcagContrast("#f09f95", nReadBg), 4.5);
     runContrast(`[${p.key} night sheet] mark-reading border`, wcagContrast("#cc6258", nSheet), 3.0);
     runContrast(`[${p.key} night sheet] bubble-drop text`, wcagContrast("#f09f95", nBubBg), 4.5);
@@ -601,16 +760,16 @@ export async function verifyTokensContrast() {
     runContrast(`[${p.key} night sheet] diff-del text`, wcagContrast("#f09f95", nDelBg), 4.5);
     runContrast(`[${p.key} night sheet] diff-ins text`, wcagContrast("#82c2b5", nInsBg), 4.5);
 
-    // Night editorial index panel tokens (`--bg-panel`, `--bg-panel-hover`, `--brand-accent` #C4545A)
-    const nPanelBg = mixOklabOnBackdrop(p.night.sheet, 42, p.night.page);
-    const nPanelHoverBg = mixOklabOnBackdrop(p.night.ink1, 7, p.night.sheet);
+    // Night editorial index panel tokens (`--bg-panel`, `--bg-panel-hover`, `--brand-accent` #CC6258)
+    const nPanelBg = surface(night, "--bg-panel");
+    const nPanelHoverBg = surface(night, "--bg-panel-hover");
     runContrast(`[${p.key} night panel] ink-primary`, wcagContrast(p.night.ink1, nPanelBg), 11.0);
     runContrast(
       `[${p.key} night panel] ink-primary hover`,
       wcagContrast(p.night.ink1, nPanelHoverBg),
       10.0,
     );
-    runContrast(`[${p.key} night panel] brand-accent`, wcagContrast("#c4545a", p.night.page), 3.0);
+    runContrast(`[${p.key} night panel] brand-accent`, wcagContrast("#cc6258", p.night.page), 3.0);
 
     // Night home right-rail recent comments & bulletin latest changelog tier (`v0.2.11`, N1 unified paper)
     const nHomeCommentsBg = p.night.sheet;
@@ -665,6 +824,15 @@ export async function verifyTokensContrast() {
   ]) {
     const isNight = mode === "night";
     for (const rp of palettes) {
+      const root = isNight ? darkRoot : ':root[data-theme="light"]';
+      const target = ' [data-reading-surface="true"]';
+      const specific = root + "[data-reading-paper-" + mode + '="' + rp.key + '"]' + target;
+      const tokens = { ...rules.get(root + target), ...rules.get(specific) };
+      const label = "reading " + mode + " " + rp.key;
+      checkPalette(tokens, rp, label, issues);
+      checkMarks(tokens, label);
+      if (isNight) checkPanel(tokens, label);
+      runContrast(label + " chapter-end hover", wcagContrast(rp.sheet, rp.redText), 4.5);
       for (const [surfaceName, bg] of [
         ["sheet", rp.sheet],
         ["whisper", rp.whisper],
@@ -782,7 +950,7 @@ export async function verifyTokensContrast() {
       }
 
       // D75: `#9E3E37` strictly decorative hairline only (`tokens.css` `--accent-hair` or `zone-tokens.ts` `nightDecorativeHairline`),
-      // plus server-side day-ground static OG PNG seal rendering (`src/server/seo/og*.ts`, 6.37:1 AAA on `#F9F8F5`).
+      // plus server-side day-ground static OG PNG seal rendering (`src/server/seo/og*.ts`, 6.37:1 AAA on `#F7F6F3`).
       if (/#9e3e37\b/i.test(line)) {
         const allowedTokensDecl =
           rel === "src/styles/tokens.css" && /^\s*--accent-hair:\s*#9e3e37\s*;/i.test(line);

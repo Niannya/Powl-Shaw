@@ -132,23 +132,33 @@ export default async function ProloguePage() {
           aria-label={`${copy.brandTitle} ${copy.brandLatin}`}
           className="mt-9 flex w-full justify-center sm:mt-10"
         >
-          <ul className="m-0 inline-grid min-w-[min(100%,14rem)] max-w-full list-none grid-cols-1 gap-5 p-0">
-            <li>
+          <ul className="m-0 flex w-full max-w-full list-none flex-col items-center gap-5 p-0">
+            <li className="flex w-full justify-center">
               <GateFrameButton
                 href="/home"
                 variant="primary"
+                labelLang={
+                  /^[A-Za-z0-9\s.,!?'"&\-·]+$/u.test(copy.primaryActionLabel.trim())
+                    ? "en"
+                    : undefined
+                }
                 birdReturnTransition
-                className="w-full"
+                className="w-[min(100%,14rem)]"
               >
                 {copy.primaryActionLabel}
               </GateFrameButton>
             </li>
-            <li>
+            <li className="flex w-full justify-center">
               <GateFrameButton
-                href="/wander"
+                href="/reading"
                 variant="secondary"
+                labelLang={
+                  /^[A-Za-z0-9\s.,!?'"&\-·]+$/u.test(copy.secondaryActionLabel.trim())
+                    ? "en"
+                    : undefined
+                }
                 birdReturnTransition
-                className="w-full"
+                className="w-[min(100%,11.25rem)]"
               >
                 {copy.secondaryActionLabel}
               </GateFrameButton>

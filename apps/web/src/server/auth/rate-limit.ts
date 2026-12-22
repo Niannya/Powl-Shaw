@@ -140,7 +140,7 @@ async function bumpCounter(
               WHEN auth_rate_limits.failure_count + 1 >= ? THEN ?
               ELSE NULL END,
             updated_at = excluded.updated_at`,
-    args: [scopeKey, stamp, stamp, cutoff, cutoff, cutoff, policy.limit, lockUntil, stamp],
+    args: [scopeKey, stamp, stamp, cutoff, cutoff, cutoff, policy.limit, lockUntil],
   });
 }
 

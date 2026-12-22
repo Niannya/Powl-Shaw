@@ -98,8 +98,7 @@ function CreditControlRow({
   const [unbindNameInput, setUnbindNameInput] = useState("");
   const [userFilter, setUserFilter] = useState("");
   const [selectedUserId, setSelectedUserId] = useState(assignableUsers[0]?.id ?? "");
-  const [selectedPenMode, setSelectedPenMode] = useState<string>("__auto__");
-  const [customPenName, setCustomPenName] = useState("");
+  const [pen, setPen] = useState<{ userId: string; mode: string; custom: string } | null>(null);
 
   const filteredUsers = useMemo(() => {
     const q = userFilter.trim().toLowerCase();
@@ -116,6 +115,8 @@ function CreditControlRow({
     ? selectedUserId
     : (filteredUsers[0]?.id ?? "");
   const chosenUser = assignableUsers.find((u) => u.id === effectiveUserId) ?? null;
+  const selectedPenMode = pen?.userId === effectiveUserId ? pen.mode : "__auto__";
+  const customPenName = pen?.userId === effectiveUserId ? pen.custom : "";
 
   const submitAuthorMutation = async (payload: Record<string, unknown>, successMessage: string) => {
     onStartBusy();
@@ -287,14 +288,17 @@ function CreditControlRow({
               label="筛选目标账号"
               placeholder="按用户名、昵称或笔名筛选"
               value={userFilter}
-              onChange={(e) => setUserFilter(e.target.value)}
+              onChange={(e) => {
+                setUserFilter(e.target.value);
+                setPen(null);
+              }}
             />
             <HairlineSelect
               label="选择账号"
               value={effectiveUserId}
               onChange={(e) => {
                 setSelectedUserId(e.target.value);
-                setSelectedPenMode("__auto__");
+                setPen(null);
               }}
             >
               {filteredUsers.length === 0 ? (
@@ -315,7 +319,9 @@ function CreditControlRow({
               <HairlineSelect
                 label="归属笔名"
                 value={selectedPenMode}
-                onChange={(e) => setSelectedPenMode(e.target.value)}
+                onChange={(e) =>
+                  setPen({ userId: effectiveUserId, mode: e.target.value, custom: customPenName })
+                }
               >
                 <option value="__auto__">自动使用该账号默认笔名</option>
                 {chosenUser.penNames.map((pen) => (
@@ -332,7 +338,9 @@ function CreditControlRow({
                   maxLength={24}
                   placeholder="输入要归属的笔名"
                   value={customPenName}
-                  onChange={(e) => setCustomPenName(e.target.value)}
+                  onChange={(e) =>
+                    setPen({ userId: effectiveUserId, mode: "__custom__", custom: e.target.value })
+                  }
                 />
               ) : null}
             </div>

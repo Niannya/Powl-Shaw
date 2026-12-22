@@ -90,7 +90,7 @@ export const READING_NIGHT_PAPER_OPTIONS: readonly ReadingPaperOption<ReadingNig
   { key: "warm", sheetHex: "#221E19", inkHex: "#E4DBCE", lineHex: "#9D9180" },
   { key: "sage", sheetHex: "#1A211E", inkHex: "#DCE5DF", lineHex: "#90A095" },
   { key: "indigo", sheetHex: "#1D2024", inkHex: "#DCE2E8", lineHex: "#929DA9" },
-  { key: "obsidian", sheetHex: "#151514", inkHex: "#D6D2CA", lineHex: "#8E8980" },
+  { key: "obsidian", sheetHex: "#151514", inkHex: "#DBD7CF", lineHex: "#928D84" },
 ];
 
 export type DarkPaperLabelKey =
@@ -109,28 +109,28 @@ export const V6_PAPERS: readonly V6PaperOption[] = [
     key: "washi",
     label: "paperWashi",
     darkLabel: "paperWashiDark",
-    dayHex: "#F9F8F5",
+    dayHex: "#F7F6F3",
     nightHex: "#161412",
   },
   {
     key: "porcelain",
     label: "paperPorcelain",
     darkLabel: "paperPorcelainDark",
-    dayHex: "#F6F6F4",
+    dayHex: "#F4F4F2",
     nightHex: "#141517",
   },
   {
     key: "dawn",
     label: "paperDawn",
     darkLabel: "paperDawnDark",
-    dayHex: "#F4F6F6",
+    dayHex: "#F2F4F4",
     nightHex: "#10151A",
   },
   {
     key: "gallery",
     label: "paperGallery",
     darkLabel: "paperGalleryDark",
-    dayHex: "#F8F8F7",
+    dayHex: "#F6F6F5",
     nightHex: "#0B0B0C",
   },
 ];

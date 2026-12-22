@@ -492,10 +492,12 @@ async function searchWorksGroup(
                    WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
                    ORDER BY es.sort_order ASC, es.id ASC
                    LIMIT 1) AS track_variant,
-                 (SELECT json_group_array(a.display_name ORDER BY wa.sort_order,wa.author_id)
-                    FROM work_authors wa
+                 (SELECT json_group_array(display_name) FROM (
+                    SELECT a.display_name FROM work_authors wa
                     JOIN authors a ON a.id = wa.author_id
-                   WHERE wa.work_id = w.id AND a.claimed_by_user_id IS NOT NULL) AS byline_json
+                   WHERE wa.work_id = w.id AND a.claimed_by_user_id IS NOT NULL
+                   ORDER BY wa.sort_order ASC, wa.author_id ASC
+                 )) AS byline_json
             FROM dedup w
            WHERE w.work_rn = 1
            ORDER BY w.match_rank ASC,

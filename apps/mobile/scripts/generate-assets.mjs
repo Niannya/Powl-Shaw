@@ -9,12 +9,12 @@ const repoRoot = resolve(mobileRoot, "..", "..");
 const webPublicDir = resolve(repoRoot, "apps", "web", "public");
 const brandSvgPath = resolve(webPublicDir, "brand-mark.svg");
 
-const DAY_BG = "#F9F8F5";
+const DAY_BG = "#F7F6F3";
 const DAY_INK = "#1B1A18";
 const DAY_ACCENT = "#B2342C";
 
-const NIGHT_BG = "#181511";
-const NIGHT_INK = "#EBE6DD";
+const NIGHT_BG = "#161412";
+const NIGHT_INK = "#EBE6DE";
 const NIGHT_ACCENT = "#CC6258";
 
 function extractSvgInner(svgSource) {
@@ -44,7 +44,7 @@ function buildCenteredMarkSvg({
   const scale = markSize / 1000;
 
   const coloredInner = inner
-    .replaceAll("var(--brand-accent, #9e262b)", accentColor)
+    .replaceAll("var(--brand-accent, #b2342c)", accentColor)
     .replaceAll("currentColor", inkColor);
 
   const bgRect = background

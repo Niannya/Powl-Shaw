@@ -274,9 +274,9 @@ private final class PowlShawViewController: CAPBridgeViewController {
 
     private static let dynamicBackground = UIColor { traitCollection in
         if traitCollection.userInterfaceStyle == .dark {
-            return UIColor(red: 24.0 / 255.0, green: 21.0 / 255.0, blue: 17.0 / 255.0, alpha: 1.0)
+            return UIColor(red: 22.0 / 255.0, green: 20.0 / 255.0, blue: 18.0 / 255.0, alpha: 1.0)
         }
-        return UIColor(red: 249.0 / 255.0, green: 248.0 / 255.0, blue: 245.0 / 255.0, alpha: 1.0)
+        return UIColor(red: 247.0 / 255.0, green: 246.0 / 255.0, blue: 243.0 / 255.0, alpha: 1.0)
     }
 
     private func applyBackgroundAppearance() {
