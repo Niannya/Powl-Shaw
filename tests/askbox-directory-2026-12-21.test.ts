@@ -8,7 +8,7 @@ import {
 } from "../apps/web/src/server/askbox/targets";
 
 describe("askbox separated nickname/pen directory and hierarchical work/event catalog", () => {
-  it("separates public pen names from account nicknames while strictly respecting privacy and blind-review gates", async () => {
+  it("lists claimed public pens regardless of legacy credit flags and respects account privacy", async () => {
     const { client } = await createP2Database();
     try {
       const userId = await seedUser(client, { username: "alice-login" });
@@ -57,14 +57,14 @@ describe("askbox separated nickname/pen directory and hierarchical work/event ca
       const penNames = pens.map((p) => p.penName);
       expect(penNames).toContain("沧浪客");
       expect(penNames).not.toContain("绝密马甲");
-      expect(penNames).not.toContain("盲审笔名");
+      expect(penNames).toContain("盲审笔名");
       expect(pens.find((p) => p.penName === "沧浪客")?.profileSlug).toBe("alice-home");
     } finally {
       client.close();
     }
   });
 
-  it("groups events by 正赛/活动 and scopes works cleanly without leaking unrevealed authors or members-only works to guests", async () => {
+  it("groups events by 正赛/活动 and restricts members-only works to members", async () => {
     const { client } = await createP2Database();
     try {
       const userId = await seedUser(client, { username: "bob" });
@@ -141,8 +141,15 @@ describe("askbox separated nickname/pen directory and hierarchical work/event ca
       const blindItem = mainWorks.find((w) => w.slug === "w-main-blind");
       expect(openItem?.bylines).toEqual(["白石"]);
       expect(openItem?.unavailable).toBeNull();
-      expect(blindItem?.bylines).toEqual([]);
-      expect(blindItem?.unavailable).toBe("unrevealed");
+      expect(blindItem?.bylines).toEqual(["白石"]);
+      expect(blindItem?.unavailable).toBeNull();
+      await client.execute("UPDATE authors SET claimed_by_user_id=NULL");
+      const unclaimed = await listAskboxWorksByScope(client, null, {
+        kind: "event",
+        eventSlug: "powlshaw-10",
+      });
+      expect(unclaimed.map((item) => item.bylines)).toEqual([[], []]);
+      expect(unclaimed.map((item) => item.unavailable)).toEqual(["unclaimed", "unclaimed"]);
 
       const guestStandalone = await listAskboxWorksByScope(client, null, { kind: "standalone" });
       expect(guestStandalone.map((w) => w.slug)).toEqual(["w-solo-pub"]);

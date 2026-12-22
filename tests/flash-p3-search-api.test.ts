@@ -261,7 +261,7 @@ describe("searchPublicGroups — FTS and LIKE branches", () => {
     expect(groups.works).toEqual([]);
   });
 
-  it("keeps unrevealed bylines out of the hit subtitle", async () => {
+  it("keeps unclaimed historical names out of the hit subtitle", async () => {
     const groups = await searchPublicGroups(handle.client, null, "揭");
     const hit = groups.works.find((candidate) => candidate.title === "未揭面作品");
     expect(hit).toBeDefined();
@@ -295,7 +295,11 @@ describe("searchPublicGroups — FTS and LIKE branches", () => {
       status: "talk",
       blindReleaseMode: "immediate",
     });
-    const trackId = await seedTrack(handle.client, { eventId, trackVariant: "literary" });
+    const trackId = await seedTrack(handle.client, {
+      eventId,
+      slug: "literary",
+      trackVariant: "literary",
+    });
     const reviewerUserId = await seedUser(handle.client, { username: "hidden-reviewer" });
     const reviewId = await seedReview(handle.client, {
       eventId,
@@ -314,6 +318,7 @@ describe("searchPublicGroups — FTS and LIKE branches", () => {
     const groups = await searchPublicGroups(handle.client, null, "评");
     expect(groups.reviews).toHaveLength(1);
     expect(groups.reviews[0]?.subtitleMeta).toContain("自由署名评议");
+    expect(groups.reviews[0]?.href).toBe(`/reviews/review-event?track=literary#review-${reviewId}`);
     expect(JSON.stringify(groups)).not.toContain(reviewerUserId);
   });
 });
@@ -507,15 +512,16 @@ describe("searchPublicGroups — legacy sealed work and public reviews", () => {
 
   it("shows public discussion despite a historical deadline, excluding legacy sealed entries", async () => {
     const groups = await searchPublicGroups(handle.client, null, "盲");
-    expect(groups.reviews).toHaveLength(1);
-    expect(groups.reviews?.[0]?.excerptSegments.map((part) => part.text).join("")).toBe(
-      "盲审评议正文",
-    );
+    expect(groups.reviews).toHaveLength(2);
+    expect(JSON.stringify(groups.reviews)).not.toContain("legacy-1");
+    expect(
+      groups.reviews.map((hit) => hit.excerptSegments.map((part) => part.text).join("")),
+    ).toEqual(expect.arrayContaining(["盲审评议正文", "盲稿不可见"]));
   });
 
   it("shows the same reviews to curators", async () => {
     const groups = await searchPublicGroups(handle.client, curator, "盲");
-    expect(groups.reviews).toHaveLength(1);
+    expect(groups.reviews).toHaveLength(2);
   });
 });
 

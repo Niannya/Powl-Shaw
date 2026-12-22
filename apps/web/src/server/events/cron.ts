@@ -181,8 +181,6 @@ export async function runEventsTick(
     const tags: string[] = [];
     let writingReminders = 0;
     let reviewReminders = 0;
-    const releasedSealedWorks = 0;
-    let reindexedWorks = 0;
 
     const events = await tx.execute({
       sql: `SELECT id, slug, title, writing_deadline_at, review_deadline_at, cron_notified_flags
@@ -218,9 +216,6 @@ export async function runEventsTick(
         tags.push(cacheTag.event(event.slug));
       }
 
-      // Time never discloses a work: releasing the body or the bylines is an
-      // explicit per-work admin/owner action (`setWorkDisclosure`).
-
       if (nextFlags !== flags) {
         await tx.execute({
           sql: "UPDATE events SET cron_notified_flags = ? WHERE id = ?",
@@ -230,15 +225,14 @@ export async function runEventsTick(
     }
 
     const reindex = await reindexPendingWorksInTransaction(tx, nowIso, reindexLimit);
-    reindexedWorks += reindex.reindexedWorks;
     tags.push(...reindex.cacheTags);
 
     const merge = await mergePendingTagsInTransaction(tx, [...new Set(tags)], now);
     return {
       writingReminders,
       reviewReminders,
-      releasedSealedWorks,
-      reindexedWorks,
+      releasedSealedWorks: 0,
+      reindexedWorks: reindex.reindexedWorks,
       cacheTags: merge.requested,
     };
   });

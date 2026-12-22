@@ -17,7 +17,6 @@ interface Pen {
 }
 
 interface Credit extends Pen {
-  hidden: boolean;
   owner: boolean;
   sort: number;
   postscript: string;
@@ -42,14 +41,13 @@ function readPen(row: Record<string, unknown>): Pen {
 export async function loadExistingCredits(tx: Executor, workId: string): Promise<Credit[]> {
   const result = await tx.execute({
     sql: `SELECT a.id, a.slug, a.display_name, a.claimed_by_user_id, wa.sort_order, wa.role,
-               wa.coauthor_postscript_md, wa.is_revealed
+               wa.coauthor_postscript_md
           FROM work_authors wa JOIN authors a ON a.id = wa.author_id
           WHERE wa.work_id = ? ORDER BY wa.sort_order, wa.id`,
     args: [workId],
   });
   return result.rows.map((row) => ({
     ...readPen(row),
-    hidden: readNumber(row["is_revealed"]) !== 1,
     owner: row["role"] === "owner",
     sort: readNumber(row["sort_order"]),
     postscript: readString(row["coauthor_postscript_md"]),
@@ -152,7 +150,6 @@ export async function planBylines(
     return {
       ...pen,
       owner,
-      hidden: prior?.hidden ?? false,
       sort: prior?.sort ?? (owner && previousOwner ? previousOwner.sort : nextSort++),
       postscript:
         prior?.postscript ?? (owner && payload.newPenName ? (previousOwner?.postscript ?? "") : ""),
@@ -199,8 +196,8 @@ export async function applyBylines(
     }
     await tx.execute({
       sql: `INSERT INTO work_authors (id, work_id, author_id, sort_order, role,
-            coauthor_postscript_md, stage_alias_code, is_revealed)
-            VALUES (?, ?, ?, ?, ?, ?, NULL, 1)`,
+            coauthor_postscript_md)
+            VALUES (?, ?, ?, ?, ?, ?)`,
       args: [
         randomUUID(),
         workId,

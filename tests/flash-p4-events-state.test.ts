@@ -9,7 +9,18 @@ import {
   normalizeUtcMilliseconds,
   updateEvent,
 } from "../apps/web/src/server/events/state.js";
-import { createP2Database, seedJudge, seedUser } from "./helpers/p2-db.js";
+import { getEventVolumeView, loadEventCountsById } from "../apps/web/src/server/events/queries";
+import {
+  createP2Database,
+  seedAuthor,
+  seedJudge,
+  seedUser,
+  seedTrack,
+  seedSubmission,
+  seedWork,
+  seedWorkAuthor,
+  seedReview,
+} from "./helpers/p2-db.js";
 
 const NOW = new Date("2026-12-01T00:00:00.000Z");
 const PAST = "2026-11-01T00:00:00.000Z";
@@ -58,6 +69,78 @@ async function prepEvent(): Promise<{
   if (!created.ok) throw new Error("seed failed");
   return { db, userId, eventId: created.eventId, version: created.version };
 }
+
+it("uses publication order, signed results and the keyword setting for legacy events", async () => {
+  const { db, eventId, userId } = await prepEvent();
+  try {
+    const trackId = await seedTrack(db, { eventId });
+    const authorId = await seedAuthor(db, { claimedByUserId: userId, displayName: "作者甲" });
+    const setKeywords = (enabled: boolean) =>
+      db.execute({
+        sql: "UPDATE events SET blind_release_mode='at_deadline', capabilities_config_json=? WHERE id=?",
+        args: [
+          JSON.stringify({
+            visibilityMode: "stage_anonymous",
+            allowOfflineKeywordsDisplay: enabled,
+          }),
+          eventId,
+        ],
+      });
+    await setKeywords(true);
+    for (const [index, visibility] of (
+      ["published", "published", "members_only", "submitted_sealed"] as const
+    ).entries()) {
+      const workId = await seedWork(db, {
+        slug: "story-" + index,
+        visibility,
+        initialPublishedAt: "2026-0" + (index + 1) + "-01T00:00:00.000Z",
+      });
+      await seedWorkAuthor(db, { workId, authorId, isRevealed: 0 });
+      const submissionId = await seedSubmission(db, {
+        eventId,
+        trackId,
+        workId,
+        advancementStatus: "finalist",
+      });
+      await db.execute({
+        sql: "UPDATE event_submissions SET manual_result_label='入围', selected_keywords_json=? WHERE id=?",
+        args: [JSON.stringify(["词" + index]), submissionId],
+      });
+      await seedReview(db, { eventId, trackId, submissionId });
+    }
+    const view = (audience: "guest" | "member") =>
+      getEventVolumeView(db, { eventSlug: "p4-event", audience });
+    const guest = await view("guest");
+    expect(guest?.reviewCount).toBe(2);
+    expect((await loadEventCountsById(db, [eventId])).get(eventId)).toMatchObject({
+      workCount: 3,
+      reviewCount: 2,
+    });
+    expect(guest?.sections[0]?.entries).toMatchObject([
+      {
+        slug: "story-0",
+        publishedDateLabel: "2026-01",
+        advancementStatus: "finalist",
+        manualResultLabel: "入围",
+        isFinalist: true,
+        bylines: { kind: "signed", authors: [{ displayName: "作者甲" }] },
+      },
+      { slug: "story-1", publishedDateLabel: "2026-02" },
+      { kind: "internal_collection" },
+    ]);
+    expect(guest?.keywords).toEqual(["词0", "词1"]);
+    expect((await view("member"))?.keywords).toEqual(["词0", "词1", "词2"]);
+    await setKeywords(false);
+    expect((await view("member"))?.keywords).toEqual([]);
+    await db.execute({
+      sql: "UPDATE events SET taken_down_at=? WHERE id=?",
+      args: [NOW_ISO, eventId],
+    });
+    expect(await view("member")).toBeNull();
+  } finally {
+    db.close();
+  }
+});
 
 describe("normalizeUtcMilliseconds", () => {
   it.each([
@@ -423,7 +506,7 @@ describe("updateEvent", () => {
     if (result.ok) expect(result.version).toBe(2);
   });
 
-  it("rejects changing visibility after start and stale versions", async () => {
+  it("normalizes legacy visibility and rejects stale versions", async () => {
     const { db, userId, version } = await prepEvent();
     await advanceEvent(db, {
       actorId: userId,
@@ -445,8 +528,13 @@ describe("updateEvent", () => {
       },
       NOW,
     );
-    expect(changed.ok).toBe(false);
-    if (!changed.ok) expect(changed.code).toBe("invalid_input");
+    expect(changed.ok).toBe(true);
+    const saved = await db.execute(
+      "SELECT capabilities_config_json FROM events WHERE slug='p4-event'",
+    );
+    expect(JSON.parse(String(saved.rows[0]?.["capabilities_config_json"]))).toMatchObject({
+      visibilityMode: "public_signed",
+    });
 
     const stale = await updateEvent(
       db,

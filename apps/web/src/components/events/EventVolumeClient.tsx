@@ -43,7 +43,7 @@ export interface EventVolumeClientProps {
   readonly activeWheelId: string;
   readonly anthologySlugs: readonly string[];
   readonly askboxItems: readonly EventPublicAskboxEntry[];
-  readonly isBlindImmediate: boolean;
+  readonly isBlindImmediate?: boolean;
   readonly focusViewTransitionName?: string | undefined;
   readonly siteCopy?: SiteCopyCatalog;
   /** A completed round stays current until the entire edition has ended. */
@@ -264,7 +264,6 @@ export function EventVolumeClient({
   activeWheelId,
   anthologySlugs,
   askboxItems,
-  isBlindImmediate,
   focusViewTransitionName,
   siteCopy = SITE_COPY,
   periodScope = "archive",
@@ -505,12 +504,6 @@ export function EventVolumeClient({
                     {para}
                   </p>
                 ))}
-              </div>
-            ) : null}
-
-            {isBlindImmediate ? (
-              <div className="mt-4">
-                <StatusNotice variant="info">{eventsCopy.blindImmediateDisclaimer}</StatusNotice>
               </div>
             ) : null}
 

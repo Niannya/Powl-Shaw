@@ -1,7 +1,6 @@
-import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { hashSessionToken } from "../auth/session";
-import { isWorkAuthor } from "../media/access";
+import { WORK_AUTHOR_SQL } from "../media/access";
 import { hasGrant, canPlanEvents } from "../auth/management.ts";
 import { readingGateSql } from "../reading/permissions.ts";
 import { FORBIDDEN_TARGET, LOGIN_FALLBACK } from "./internal-signature";
@@ -219,49 +218,29 @@ async function gateWorks(
   const segments = segmentsOf(pathname);
   const slug = segments[1] && decodePathSegment(segments[1]);
   if (!slug) return pass(actor, "works_index");
+  const chapterSlug = segments[2] && decodePathSegment(segments[2]);
   const works = await client.execute({
-    sql: "SELECT id, visibility FROM works WHERE slug = ? LIMIT 1",
-    args: [slug],
+    sql: `SELECT w.visibility, c.visibility AS chapter_visibility,
+                 CASE WHEN w.visibility NOT IN ('published','members_only') OR c.visibility='draft'
+                      THEN ${WORK_AUTHOR_SQL} END AS is_author
+            FROM works w LEFT JOIN work_chapters c ON c.work_id=w.id AND c.slug=?
+           WHERE w.slug=? LIMIT 1`,
+    args: [actor?.id ?? null, actor?.id ?? null, chapterSlug || null, slug],
   });
   const work = works.rows[0];
   if (!work) return pass(actor, "work_not_found_passthrough");
-  const workId = String(work["id"]);
-  const visibility = String(work["visibility"]);
-
-  if (visibility === "draft" || visibility === "pending_review") {
-    if (actor && (actor.role === "admin" || (await isWorkAuthor(client, workId, actor.id)))) {
-      return pass(actor, "work_unpublished_author");
-    }
+  const visibility = work["visibility"];
+  const chapter = work["chapter_visibility"];
+  const isAuthor = actor && work["is_author"];
+  if (visibility === "members_only" && !actor) return forbidden("work_members_only_guest");
+  const restricted = visibility !== "published" && visibility !== "members_only";
+  if (restricted && !isAuthor && (visibility === "draft" || actor?.role !== "admin")) {
     return forbidden("work_unpublished");
   }
-  if (visibility === "members_only" && !actor) return forbidden("work_members_only_guest");
-  if (visibility === "submitted_sealed") {
-    if (!actor) return forbidden("work_sealed_guest");
-    if (await isWorkAuthor(client, workId, actor.id)) return pass(actor, "work_sealed_author");
-    if (
-      (await canPlanEvents(client, actor.id)) &&
-      !(await isAdminEngagedWithWork(client, workId, actor.id))
-    )
-      return pass(actor, "work_sealed_neutral_admin");
-    return forbidden("work_sealed_conflict");
-  }
-
-  const chapterSlug = segments[2] && decodePathSegment(segments[2]);
-  if (chapterSlug) {
-    const chapters = await client.execute({
-      sql: "SELECT visibility FROM work_chapters WHERE work_id = ? AND slug = ? LIMIT 1",
-      args: [workId, chapterSlug],
-    });
-    const chapter = chapters.rows[0];
-    if (chapter?.["visibility"] === "members_only" && actor)
-      return pass(actor, "chapter_members_only");
-    if (chapter && chapter["visibility"] !== "published") {
-      if (actor && (actor.role === "admin" || (await isWorkAuthor(client, workId, actor.id)))) {
-        return pass(actor, "chapter_author");
-      }
-      return forbidden("chapter_unpublished");
-    }
-  }
+  if (chapter === "members_only" && actor) return pass(actor, "chapter_members_only");
+  if (chapter && chapter !== "published")
+    return isAuthor ? pass(actor, "chapter_author") : forbidden("chapter_unpublished");
+  if (restricted) return pass(actor, "work_unpublished_author");
   return pass(actor, visibility === "members_only" ? "work_members_only" : "work_public");
 }
 

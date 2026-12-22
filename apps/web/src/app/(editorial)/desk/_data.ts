@@ -149,9 +149,6 @@ export async function loadDeskOverviewData(
   const workIds = worksRes.rows.map((row) => str(row, "id"));
   const authorNamesByWork = new Map<string, string[]>();
   const ownerClaimedByWork = new Map<string, string | null>();
-  const foreignCredits = new Set<string>();
-  const creditCountByWork = new Map<string, number>();
-  const revealedCountByWork = new Map<string, number>();
   if (workIds.length > 0) {
     const creditsRes = await client.execute({
       sql: `SELECT wa.work_id, a.display_name, wa.role, a.claimed_by_user_id
@@ -164,16 +161,11 @@ export async function loadDeskOverviewData(
     for (const row of creditsRes.rows) {
       const workId = str(row, "work_id");
       const list = authorNamesByWork.get(workId) ?? [];
-      const ownCredit = nullableStr(row, "claimed_by_user_id") === actor.id;
-      if (!ownCredit) foreignCredits.add(workId);
       list.push(str(row, "display_name"));
       authorNamesByWork.set(workId, list);
       if (str(row, "role") === "owner") {
         ownerClaimedByWork.set(workId, nullableStr(row, "claimed_by_user_id"));
       }
-      const total = creditCountByWork.get(workId) ?? 0;
-      creditCountByWork.set(workId, total + 1);
-      revealedCountByWork.set(workId, total + 1);
     }
   }
 
@@ -206,9 +198,6 @@ export async function loadDeskOverviewData(
     const owner =
       ownerClaimedByWork.get(id) === actor.id ||
       (row["visibility"] === "draft" && row["draft_owner_user_id"] === actor.id);
-    const visibility = str(row, "visibility") as WorkVisibility;
-    const totalCredits = creditCountByWork.get(id) ?? 0;
-    const revealedCredits = revealedCountByWork.get(id) ?? 0;
     return {
       id,
       slug: str(row, "slug"),
@@ -793,18 +782,16 @@ export async function loadAdminConsoleData(
     for (const row of creditsRes.rows) {
       const workId = str(row, "work_id");
       const list = creditsByWork.get(workId) ?? [];
-      const revealed = num(row, "is_revealed") === 1;
-      // D48/D54: never leak real pen name, author slug, or claimed username on unrevealed blind works.
       list.push({
         creditId: str(row, "credit_id"),
-        authorId: revealed ? str(row, "author_id") : "",
-        authorSlug: revealed ? str(row, "author_slug") : "",
-        displayName: revealed ? str(row, "display_name") : "盲审未揭名",
+        authorId: str(row, "author_id"),
+        authorSlug: str(row, "author_slug"),
+        displayName: str(row, "display_name"),
         role: str(row, "role") === "coauthor" ? "coauthor" : "owner",
-        isRevealed: revealed,
-        claimedByUserId: revealed ? nullableStr(row, "claimed_by_user_id") : null,
-        claimedUsername: revealed ? nullableStr(row, "claimed_username") : null,
-        isClaimable: revealed && num(row, "is_claimable") === 1,
+        isRevealed: true,
+        claimedByUserId: nullableStr(row, "claimed_by_user_id"),
+        claimedUsername: nullableStr(row, "claimed_username"),
+        isClaimable: num(row, "is_claimable") === 1,
       });
       creditsByWork.set(workId, list);
     }

@@ -87,8 +87,7 @@ export async function listPenNames(client: Executor, userId: string) {
   const data = await ownerState(client, userId);
   if (!data) return null;
   const credits = await client.execute({
-    sql: `SELECT a.id AS pen_id,w.id,w.slug,w.title,w.folio_listed,w.visibility,wa.is_revealed,wa.role,
- EXISTS(SELECT 1 FROM work_authors other WHERE other.work_id=w.id AND other.is_revealed=0) AS has_hidden
+    sql: `SELECT a.id AS pen_id,w.id,w.slug,w.title,w.folio_listed,w.visibility,wa.role
  FROM works w JOIN work_authors wa ON w.id=wa.work_id JOIN authors a ON a.id=wa.author_id
  WHERE a.claimed_by_user_id=? ORDER BY w.created_at DESC,w.id`,
     args: [userId],
@@ -107,10 +106,7 @@ export async function listPenNames(client: Executor, userId: string) {
           title: String(w["title"]),
           shown: !data.hiddenWorks.has(String(w["id"])),
           folio: w["folio_listed"] === 1,
-          locked:
-            w["visibility"] === "submitted_sealed" ||
-            w["is_revealed"] !== 1 ||
-            w["has_hidden"] === 1,
+          locked: w["visibility"] === "submitted_sealed",
           owner: w["role"] === "owner",
         })),
     })),
@@ -240,8 +236,7 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
     const affected = source
       ? (
           await tx.execute({
-            sql: `SELECT w.id,w.slug,w.visibility,wa.is_revealed,wa.role,
- EXISTS(SELECT 1 FROM work_authors other WHERE other.work_id=w.id AND other.is_revealed=0) AS has_hidden
+            sql: `SELECT w.id,w.slug,w.visibility,wa.role
  FROM work_authors wa JOIN works w ON w.id=wa.work_id WHERE wa.author_id=? AND (? IS NULL OR w.slug=?)`,
             args: [source.id, "work" in op ? op.work : null, "work" in op ? op.work : null],
           })
@@ -254,13 +249,7 @@ export async function editPenNames(client: LibsqlClient, userId: string, raw: un
       op.action === "replaceNew" ||
       op.action === "merge" ||
       op.action === "rename";
-    if (
-      changesCredit &&
-      affected.some(
-        (w) =>
-          w["is_revealed"] !== 1 || w["has_hidden"] === 1 || w["visibility"] === "submitted_sealed",
-      )
-    )
+    if (changesCredit && affected.some((w) => w["visibility"] === "submitted_sealed"))
       return fail("locked", 409);
     if (op.action === "replace" && target && target.id && work) {
       const dup = await tx.execute({

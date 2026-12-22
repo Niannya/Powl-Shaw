@@ -405,7 +405,7 @@ describe("work marks", () => {
     expect(result.mark).toEqual({ readStatus: "done", tags: ["完读"], shortMemo: "好看" });
   });
 
-  it("withholds the public DTO while credits stay unrevealed or the mark is private", async () => {
+  it("respects mark privacy independently of legacy credit flags", async () => {
     const userId = await seedUser(db.client, { username: "hidden-reader" });
     const authorId = await seedAuthor(db.client, {
       slug: "hidden-pen",
@@ -431,7 +431,7 @@ describe("work marks", () => {
       now: new Date(P2_NOW),
     });
     if (!unrevealed.ok) throw new Error(`unexpected failure: ${unrevealed.code}`);
-    expect(unrevealed.isPublicMark).toBe(false);
+    expect(unrevealed.isPublicMark).toBe(true);
 
     const privateMark = await upsertWorkMark(db.client, {
       actor,
@@ -648,7 +648,7 @@ describe("work comments", () => {
     expect(stored.rows[0]?.["created_at"]).toBe(P2_NOW);
   });
 
-  it("lights the author badge only when the pen name is credited and revealed", async () => {
+  it("lights the author badge only when the pen name is credited", async () => {
     const userId = await seedUser(db.client, { username: "pen-owner" });
     const authorId = await seedAuthor(db.client, {
       slug: "claimed-pen",
@@ -689,10 +689,10 @@ describe("work comments", () => {
     });
     if (!signed.ok) throw new Error(`unexpected failure: ${signed.code}`);
     expect(signed.comment.displayName).toBe("笔名甲");
-    expect(signed.comment.isWorkAuthor).toBe(false);
+    expect(signed.comment.isWorkAuthor).toBe(true);
   });
 
-  it("lets an unrevealed author speak through the stage alias", async () => {
+  it("rejects obsolete anonymous requests without identifying the author", async () => {
     const userId = await seedUser(db.client, { username: "sealed-author" });
     const authorId = await seedAuthor(db.client, {
       slug: "sealed-pen",
@@ -715,20 +715,16 @@ describe("work comments", () => {
       }),
       now: new Date(P2_NOW),
     });
-    if (!result.ok) throw new Error(`unexpected failure: ${result.code}`);
-    expect(result.comment.displayName).toBe("阶段07");
-    expect(result.comment.isWorkAuthor).toBe(true);
+    expect(result).toMatchObject({ ok: false, code: "invalid_input" });
 
     const stored = await db.client.execute({
       sql: "SELECT * FROM comments WHERE work_id = ? LIMIT 1",
       args: [workId],
     });
-    expect(stored.rows[0]?.["author_id"]).toBeNull();
-    expect(stored.rows[0]?.["display_name"]).toBe("阶段07");
-    expect(stored.rows[0]?.["is_work_author_anon"]).toBe(1);
+    expect(stored.rows).toHaveLength(0);
   });
 
-  it("refuses an anonymous identity without an unrevealed credit", async () => {
+  it("also refuses an anonymous request on a normal work", async () => {
     const userId = await seedUser(db.client, { username: "revealed-author" });
     const authorId = await seedAuthor(db.client, {
       slug: "revealed-pen",
@@ -748,8 +744,7 @@ describe("work comments", () => {
         now: new Date(P2_NOW),
       }),
     );
-    expect(revealed.status).toBe(403);
-    expect(revealed.code).toBe("author_not_owned");
+    expect(revealed).toMatchObject({ status: 400, code: "invalid_input" });
 
     const outsiderId = await seedUser(db.client, { username: "outsider" });
     const outsider = expectCommentFailure(
@@ -759,8 +754,7 @@ describe("work comments", () => {
         now: new Date(P2_NOW),
       }),
     );
-    expect(outsider.status).toBe(403);
-    expect(outsider.code).toBe("author_not_owned");
+    expect(outsider).toMatchObject({ status: 400, code: "invalid_input" });
     expect(await countRows(db.client, "comments", "work_id = ?", [workId])).toBe(0);
   });
 
@@ -1136,7 +1130,8 @@ describe("comment routes", () => {
     expect(stored.rows[0]?.["parent_comment_id"]).toBe(parentId);
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:route-reply", { expire: 0 });
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
-    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("home", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(3);
 
     // An opaque ref to a live child reply is accepted; a deleted comment ref must not write.
     cacheMocks.revalidateTag.mockClear();
@@ -1252,7 +1247,8 @@ describe("guest FOLIOS refresh", () => {
     expect(created.status).toBe(200);
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:echo-comment", { expire: 0 });
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
-    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("home", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(3);
 
     cacheMocks.revalidateTag.mockClear();
     const commentId = await seedComment(db.client, { workId, userId, displayName: "回声" });
@@ -1268,7 +1264,8 @@ describe("guest FOLIOS refresh", () => {
     expect(deleted.status).toBe(200);
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("work:echo-comment", { expire: 0 });
     expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("salon:folios", { expire: 0 });
-    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(2);
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledWith("home", { expire: 0 });
+    expect(cacheMocks.revalidateTag).toHaveBeenCalledTimes(3);
     const gone = await db.client.execute({
       sql: "SELECT COUNT(*) AS count FROM comments WHERE id = ?",
       args: [commentId],
@@ -1363,7 +1360,8 @@ describe("pending tag registration", () => {
     expect(result.ok).toBe(true);
 
     const pending = await loadPendingTags(db.client);
-    expect(pending).toHaveLength(2);
+    expect(pending).toHaveLength(3);
+    expect(pending).toContain(cacheTag.home());
     expect(pending).toContain(cacheTag.work("pending-comment"));
     expect(pending).toContain(cacheTag.salon("folios"));
   });

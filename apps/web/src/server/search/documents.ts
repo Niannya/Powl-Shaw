@@ -7,10 +7,7 @@
  * the body from the canonical extractor (`searchBodyText`) and the 200-char
  * excerpt (`buildSearchExcerpt`), then converges document + FTS. Deleting the
  * document is the convergence for every state the public search may not show
- * (draft, pending review, taken_down, soft-deleted). A sealed (`submitted_sealed`)
- * entry is the one exception: spec 01 §R7 requires it to stay indexed with only
- * the author's `stage_alias_code`, never the real title or body, until the reveal
- * transaction rebuilds it.
+ * (draft, pending review, sealed, taken_down, soft-deleted).
  *
  * Call sites own their transaction; these functions only execute SQL on the
  * passed executor.
@@ -152,22 +149,6 @@ function scopeForVisibility(visibility: string): SearchVisibilityScope | null {
   return null;
 }
 
-/**
- * 04 §5.2 / 01 §R7 — the single blind identity string a sealed work may expose.
- * Coauthors share one code, so the first non-empty row is authoritative; a
- * legacy work without one has nothing indexable while sealed.
- */
-async function loadStageAlias(writer: SearchDocumentWriter, workId: string): Promise<string> {
-  const result = await writer.execute({
-    sql: `SELECT stage_alias_code FROM work_authors
-           WHERE work_id = ? AND stage_alias_code IS NOT NULL AND stage_alias_code <> ''
-           ORDER BY sort_order ASC, id ASC
-           LIMIT 1`,
-    args: [workId],
-  });
-  return textValue(result.rows[0]?.["stage_alias_code"]);
-}
-
 interface WorkRow {
   readonly id: string;
   readonly title: string;
@@ -192,31 +173,6 @@ export async function rebuildWorkSearchDocument(
     return;
   }
   const work = row as unknown as WorkRow;
-  if (work.visibility === "submitted_sealed") {
-    // Spec 01 §R7: unrevealed works index only the stage alias (title and body are
-    // withheld), so the doc exists without leaking the work identity.
-    const alias = await loadStageAlias(writer, workId);
-    if (alias.length === 0) {
-      await deleteSearchDocument(writer, "work", workId);
-      return;
-    }
-    await upsertSearchDocument(
-      writer,
-      {
-        docType: "work",
-        entityId: work.id,
-        relatedWorkId: null,
-        visibilityScope: "public",
-        isSpoilerZone: false,
-        titleText: alias,
-        bodyPlain: "",
-        nowIso,
-      },
-      "work",
-      workId,
-    );
-    return;
-  }
   const scope = scopeForVisibility(work.visibility);
   if (scope === null) {
     await deleteSearchDocument(writer, "work", workId);
@@ -248,13 +204,12 @@ interface WorkChapterRow {
   readonly work_id: string | null;
   readonly work_title: string | null;
   readonly work_visibility: string | null;
-  readonly stage_alias: string | null;
 }
 
 /**
  * Rebuilds one `work_chapter` document. Chapters follow their parent work: a
  * withdrawn/drafted work owns no chapter docs, a members-only chapter narrows to
- * `members_only`, and a sealed work keeps only the shared stage alias (spec 01 §R7).
+ * `members_only`.
  */
 export async function rebuildWorkChapterSearchDocument(
   writer: SearchDocumentWriter,
@@ -263,11 +218,7 @@ export async function rebuildWorkChapterSearchDocument(
 ): Promise<void> {
   const result = await writer.execute({
     sql: `SELECT c.id, c.title, c.content_html, c.visibility,
-                 w.id AS work_id, w.title AS work_title, w.visibility AS work_visibility,
-                 (SELECT stage_alias_code FROM work_authors
-                   WHERE work_id = w.id AND stage_alias_code IS NOT NULL
-                     AND stage_alias_code <> ''
-                   ORDER BY sort_order ASC, id ASC LIMIT 1) AS stage_alias
+                 w.id AS work_id, w.title AS work_title, w.visibility AS work_visibility
             FROM work_chapters c
             JOIN works w ON w.id = c.work_id AND w.structure_mode = 'multi_chapter'
            WHERE c.id = ?
@@ -285,29 +236,6 @@ export async function rebuildWorkChapterSearchDocument(
     return;
   }
   const workVisibility = textValue(chapter.work_visibility);
-  if (workVisibility === "submitted_sealed") {
-    const alias = textValue(chapter.stage_alias);
-    if (alias.length === 0 || chapter.visibility === "draft") {
-      await deleteSearchDocument(writer, "work_chapter", chapterId);
-      return;
-    }
-    await upsertSearchDocument(
-      writer,
-      {
-        docType: "work_chapter",
-        entityId: chapter.id,
-        relatedWorkId: chapter.work_id,
-        visibilityScope: "public",
-        isSpoilerZone: false,
-        titleText: alias,
-        bodyPlain: "",
-        nowIso,
-      },
-      "work_chapter",
-      chapterId,
-    );
-    return;
-  }
   const scope = scopeForVisibility(chapter.visibility);
   if (scope === null || scopeForVisibility(workVisibility) === null) {
     await deleteSearchDocument(writer, "work_chapter", chapterId);
@@ -353,9 +281,11 @@ export async function rebuildReviewSearchDocument(
     sql: `SELECT r.id, r.body_markdown, r.judge_display_name, r.deleted_at,
                  w.id AS work_id, w.title AS work_title, w.visibility AS work_visibility
             FROM reviews r
-            LEFT JOIN event_submissions s ON s.id = r.submission_id
+            JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
+            JOIN event_tracks et ON et.id = r.track_id AND et.event_id = r.event_id
+            LEFT JOIN event_submissions s ON s.id = r.submission_id AND s.event_id = r.event_id AND s.track_id = r.track_id
             LEFT JOIN works w ON w.id = s.work_id
-           WHERE r.id = ?
+           WHERE r.id = ? AND (r.submission_id IS NULL OR w.id IS NOT NULL)
            LIMIT 1`,
     args: [reviewId],
   });
@@ -370,31 +300,6 @@ export async function rebuildReviewSearchDocument(
     return;
   }
   const workVisibility = textValue(review.work_visibility);
-  if (review.work_id !== null && workVisibility === "submitted_sealed") {
-    // Spec 01 §R7: while sealed the review document carries only the stage alias;
-    // `reveal.ts` rebuilds it with the real title once credits are revealed.
-    const alias = await loadStageAlias(writer, review.work_id);
-    if (alias.length === 0) {
-      await deleteSearchDocument(writer, "review", reviewId);
-      return;
-    }
-    await upsertSearchDocument(
-      writer,
-      {
-        docType: "review",
-        entityId: review.id,
-        relatedWorkId: review.work_id,
-        visibilityScope: "public",
-        isSpoilerZone: false,
-        titleText: alias,
-        bodyPlain: searchBodyText(textValue(review.body_markdown)),
-        nowIso,
-      },
-      "review",
-      reviewId,
-    );
-    return;
-  }
   const scope: SearchVisibilityScope | null =
     review.work_id === null ? "public" : scopeForVisibility(workVisibility);
   if (scope === null) {

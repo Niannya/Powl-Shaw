@@ -120,7 +120,9 @@ describe("work-first claims · discovery", () => {
       await listClaimableWorks(db.client, "第十届"),
     );
     expect(await listClaimableWorks(db.client, "关闭之书")).toEqual([]);
-    expect(await listClaimableWorks(db.client, "未揭面之书")).toEqual([]);
+    expect(await listClaimableWorks(db.client, "未揭面之书")).toMatchObject([
+      { workSlug: "hidden-work" },
+    ]);
   });
 });
 
@@ -526,6 +528,24 @@ describe("work-first claims · submission and approval", () => {
     expect(credits.rows.map((row) => row["author_id"])).toEqual([oldA, oldA]);
   });
 
+  it.each(["draft", "pending_review", "submitted_sealed"] as const)(
+    "rejects %s work targets with or without an explicit pen",
+    async (visibility) => {
+      const claimant = await seedUser(db.client, { username: "claimant" });
+      const authorId = await seedAuthor(db.client, { slug: "historical" });
+      const workId = await seedWork(db.client, { slug: "restricted", visibility });
+      await seedWorkAuthor(db.client, { workId, authorId, isRevealed: 0 });
+      for (const rawInput of [
+        { targetWorkSlugs: ["restricted"] },
+        { authorSlug: "historical", targetWorkSlugs: ["restricted"] },
+      ]) {
+        await expect(
+          submitPenNameClaim(db.client, { userId: claimant, rawInput, now: new Date(P2_NOW) }),
+        ).resolves.toMatchObject({ ok: false, code: "invalid_target" });
+      }
+    },
+  );
+
   it("rejects targets that are not unclaimed visible works", async () => {
     const claimant = await seedUser(db.client, { username: "claimant" });
     const owned = await seedAuthor(db.client, {
@@ -629,7 +649,7 @@ describe("work-first claims · submission and approval", () => {
 });
 
 describe("author profile · full reveal guard", () => {
-  it("keeps works with any unrevealed coauthor off the named profile", async () => {
+  it("lists published works while omitting unclaimed coauthor names", async () => {
     const owner = await seedUser(db.client, { username: "profile-owner" });
     const author = await seedAuthor(db.client, {
       slug: "profile-author",
@@ -666,7 +686,16 @@ describe("author profile · full reveal guard", () => {
     });
 
     const profile = await loadAuthorProfile(db.client, "profile-author");
-    expect(profile?.works.map((work) => work.slug)).toEqual(["visible-work"]);
+    expect(profile?.works.map((work) => work.slug).sort()).toEqual([
+      "anonymous-work",
+      "mixed-work",
+      "visible-work",
+    ]);
+    for (const work of profile!.works)
+      expect(work.bylines).toMatchObject({
+        kind: "signed",
+        authors: [{ displayName: "具名作者" }],
+      });
   });
 });
 

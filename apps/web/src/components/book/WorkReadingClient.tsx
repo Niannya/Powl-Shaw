@@ -82,7 +82,7 @@ const MEASURE_CSS_MAP: Readonly<Record<WorkTypographyConfigDto["measureWidth"], 
 
 export interface WorkReadingClientProps {
   view: WorkReadingViewDto;
-  /** Strictly true ONLY for publicly published, fully revealed original works (`08 §3.2`, `D75`). */
+  /** True only for publicly readable, signed original works (`08 §3.2`, `D75`). */
   canQuoteToPublicNotes?: boolean;
   /** Staff/author direct edit link rendered beside the bindery basket button at work footer. */
   editWorkHref?: string | null;
@@ -172,14 +172,17 @@ export function WorkReadingClient({
       )
     : -1;
 
+  const { bylines } = view;
+  const authorLabel =
+    bylines.kind === "signed"
+      ? bylines.authors.map((author) => author.displayName).join(" · ")
+      : bylines.stageAliasCode;
+  const canSharePublicly = canQuoteToPublicNotes && bylines.kind === "signed";
+
   const offlinePayload = useMemo(() => {
     const html = view.reading.contentHtml;
     if (!html || html.trim().length === 0) return null;
     if (isMemberRestrictedWork && !viewerAccountScope) return null;
-    const authorLabel =
-      view.bylines.kind === "signed"
-        ? view.bylines.authors.map((a) => a.displayName).join(" · ")
-        : view.bylines.stageAliasCode;
     const href = chapterSlugParam
       ? `/works/${encodeURIComponent(view.work.slug)}/${encodeURIComponent(chapterSlugParam)}`
       : `/works/${encodeURIComponent(view.work.slug)}`;
@@ -203,7 +206,7 @@ export function WorkReadingClient({
     chapterOrder,
     chapterSlugParam,
     isMemberRestrictedWork,
-    view.bylines,
+    authorLabel,
     view.currentChapter?.title,
     view.reading.contentHtml,
     view.typography.indentMode,
@@ -257,16 +260,11 @@ export function WorkReadingClient({
   }, [workBubbles]);
 
   const openExcerptShareFromText = useCallback(
-    (quoteText: string) => {
-      const authorLabel =
-        view.bylines.kind === "signed"
-          ? view.bylines.authors.map((a) => a.displayName).join(" · ")
-          : view.bylines.stageAliasCode;
+    (quoteText: string, note?: Pick<ExcerptShareSeed, "noteText" | "noteAuthor" | "dateLabel">) => {
       const origin = typeof window !== "undefined" ? window.location.origin : "";
-      const publicUrl =
-        canQuoteToPublicNotes && view.bylines.kind === "signed"
-          ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
-          : null;
+      const publicUrl = canSharePublicly
+        ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
+        : null;
       setExcerptShareSeed({
         quoteText,
         sourceTitle: view.work.title,
@@ -274,16 +272,11 @@ export function WorkReadingClient({
         chapterTitle: view.currentChapter?.title ?? null,
         sourceKind: "work",
         publicUrlLabel: publicUrl,
-        dateLabel: new Date().toISOString().slice(0, 10),
+        ...note,
+        dateLabel: note?.dateLabel ?? new Date().toISOString().slice(0, 10),
       });
     },
-    [
-      canQuoteToPublicNotes,
-      view.bylines,
-      view.currentChapter?.title,
-      view.work.slug,
-      view.work.title,
-    ],
+    [canSharePublicly, authorLabel, view.currentChapter?.title, view.work.slug, view.work.title],
   );
 
   // Register Track 1 bubbles toggle, title, TOC & contextual share in `(book)` eyebrow (`07 §3.1`, guest = zero bubble toggle)
@@ -446,8 +439,7 @@ export function WorkReadingClient({
     if (data) setViewerState(data);
   }, [fetchViewerState, isLoggedIn]);
 
-  const canTransferHighlightToNotes =
-    isLoggedIn && canQuoteToPublicNotes && view.bylines.kind === "signed";
+  const canTransferHighlightToNotes = isLoggedIn && canSharePublicly;
 
   const currentChapterIndex = useMemo(() => {
     if (!view.currentChapter) return undefined;
@@ -637,13 +629,11 @@ export function WorkReadingClient({
   };
 
   const authorLine =
-    view.bylines.kind === "anonymous" ? (
-      <span className="font-[family-name:var(--font-mono)] text-[12px]">
-        {view.bylines.stageAliasCode}
-      </span>
-    ) : view.bylines.authors.length === 0 ? null : (
+    bylines.kind !== "signed" ? (
+      <span className="font-[family-name:var(--font-mono)] text-[12px]">{authorLabel}</span>
+    ) : bylines.authors.length === 0 ? null : (
       <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
-        {view.bylines.authors.map((au, idx) => (
+        {bylines.authors.map((au, idx) => (
           <span key={au.slug} className="inline-flex items-baseline gap-1">
             {idx > 0 ? <span aria-hidden="true">·</span> : null}
             {/* 每个合著者各自解析；只有服务端投影出合法 profileSlug 才链到账号主页 */}
@@ -887,10 +877,10 @@ export function WorkReadingClient({
         ) : null}
 
         {/* Author Postscripts (when signed & non-empty) */}
-        {view.bylines.kind === "signed" &&
-        view.bylines.authors.some((a) => a.postscriptMarkdown.trim().length > 0) ? (
+        {bylines.kind === "signed" &&
+        bylines.authors.some((a) => a.postscriptMarkdown.trim().length > 0) ? (
           <div className="w-full border-t border-[var(--border-hair)] pt-4">
-            {view.bylines.authors
+            {bylines.authors
               .filter((a) => a.postscriptMarkdown.trim().length > 0)
               .map((au) => (
                 <div key={au.slug} className="mb-3 last:mb-0">
@@ -1077,35 +1067,20 @@ export function WorkReadingClient({
           pendingAnchor={pendingWorkAnchor}
           onClearPendingAnchor={() => setPendingWorkAnchor(null)}
           initialComposeMode={workComposeMode}
-          onShareBubble={(bubble) => {
-            const authorLabel =
-              view.bylines.kind === "signed"
-                ? view.bylines.authors.map((a) => a.displayName).join(" · ")
-                : view.bylines.stageAliasCode;
-            const origin = typeof window !== "undefined" ? window.location.origin : "";
-            const publicUrl =
-              canQuoteToPublicNotes && view.bylines.kind === "signed"
-                ? `${origin}/works/${encodeURIComponent(view.work.slug)}`
-                : null;
-            setExcerptShareSeed({
-              quoteText: bubble.anchor.exact,
+          onShareBubble={(bubble) =>
+            openExcerptShareFromText(bubble.anchor.exact, {
               noteText: bubble.noteText || null,
               noteAuthor: bubble.displayName,
-              sourceTitle: view.work.title,
-              sourceAuthor: authorLabel,
-              chapterTitle: view.currentChapter?.title ?? null,
-              sourceKind: "work",
-              publicUrlLabel: publicUrl,
               dateLabel: bubble.createdDateLabel,
-            });
-          }}
+            })
+          }
           onMutated={refreshWorkViewerState}
         />
       ) : null}
 
       <ExcerptShareDialog seed={excerptShareSeed} onClose={() => setExcerptShareSeed(null)} />
 
-      {/* One-Click Public Revealed Original Highlight -> Salon NOTES Dialog (`08 §3.2`, `D75`) */}
+      {/* Public Work Highlight -> Salon NOTES Dialog (`08 §3.2`, `D75`) */}
       <PaperDialog
         open={pendingNotesSelection !== null}
         onClose={() => setPendingNotesSelection(null)}

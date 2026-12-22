@@ -55,7 +55,7 @@ export async function searchClaimableWorksAction(
     sql: `SELECT wa.work_id,a.slug,a.display_name,
           EXISTS(SELECT 1 FROM event_submissions es WHERE es.work_id=wa.work_id AND es.intake_idempotency_key IS NOT NULL) AS intake
           FROM work_authors wa JOIN authors a ON a.id=wa.author_id
-          WHERE wa.work_id IN (SELECT value FROM json_each(?)) AND wa.is_revealed=1
+          WHERE wa.work_id IN (SELECT value FROM json_each(?))
            AND a.claimed_by_user_id IS NULL AND a.is_claimable=1`,
     args: [JSON.stringify(works.map((work) => work.workId))],
   });

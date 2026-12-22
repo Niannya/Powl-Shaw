@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { cacheTag } from "@powlshaw/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -41,6 +40,11 @@ import {
   seedWorkMark,
   type SeedWorkInput,
 } from "../helpers/p2-db";
+
+// Reload route dependencies before registering this suite's mocks in shared workers.
+vi.hoisted(() => {
+  vi.resetModules();
+});
 
 vi.mock("../../apps/web/src/server/db", async (original) => ({
   ...(await original<typeof import("../../apps/web/src/server/db")>()),
@@ -179,7 +183,7 @@ describe("P2 defensive lock — public content and identity", () => {
     expect(JSON.stringify([grouped, isolated])).not.toContain(userId);
   });
 
-  it("keeps a partially revealed work off named profiles until all credits are revealed", async () => {
+  it("keeps unclaimed coauthors out of a public byline regardless of old flags", async () => {
     const { workId, authorSlug } = await creditedWork("joint-folio");
     const hiddenAuthor = await seedAuthor(db.client, { linkVisibility: "strictly_isolated" });
     const blindCredit = await seedWorkAuthor(db.client, {
@@ -194,11 +198,10 @@ describe("P2 defensive lock — public content and identity", () => {
       sql: "UPDATE work_authors SET stage_alias_code = '署名甲' WHERE work_id = ?",
       args: [workId],
     });
-    expect((await view("joint-folio"))?.bylines).toEqual({
-      kind: "anonymous",
-      stageAliasCode: "署名甲",
+    expect((await view("joint-folio"))?.bylines).toMatchObject({
+      kind: "signed",
+      authors: [{ slug: authorSlug }],
     });
-    expect((await loadAuthorProfile(db.client, authorSlug))?.works).toEqual([]);
     await db.client.execute({
       sql: "UPDATE work_authors SET is_revealed = 1 WHERE id = ?",
       args: [blindCredit],
@@ -261,7 +264,7 @@ describe("P2 defensive lock — public content and identity", () => {
     ).toBe(2);
   });
 
-  it("omits raw source for a sealed or blind work and for a signed work without opt-in", async () => {
+  it("omits raw source for sealed works and when sharing is disabled", async () => {
     const rawCustomCss = "/* editorial note */ .ornament { letter-spacing: .02em; }";
     const compiledScopedCss = scopeWorkskinCss(rawCustomCss, CSS_WORK).css;
     const { workId, ownerId } = await creditedWork(CSS_WORK.workSlug, {
@@ -282,7 +285,7 @@ describe("P2 defensive lock — public content and identity", () => {
       args: [workId],
     });
     const blind = await view(CSS_WORK.workSlug, reader);
-    expect(blind?.rawCustomCssSource).toBeNull();
+    expect(blind?.rawCustomCssSource).toBe(rawCustomCss);
     expect(blind?.compiledScopedCss).toContain(".ws-ornament");
     expect(blind?.compiledScopedCss).not.toContain("editorial note");
     await db.client.execute({
@@ -314,10 +317,13 @@ describe("P2 defensive lock — public content and identity", () => {
         slug: "preview-folio",
         title: "preview-folio",
         motifTag: "",
-        bylines: { kind: "anonymous", stageAliasCode: "署名甲" },
+        bylines: {
+          kind: "signed",
+          authors: [expect.objectContaining({ slug: "preview-folio-pen" })],
+        },
         wordCount: 2,
         excerpt: "一页 纸本。",
-        isRevealed: false,
+        isRevealed: true,
       },
     });
     const missing = await preview("not-found-folio");
@@ -326,7 +332,7 @@ describe("P2 defensive lock — public content and identity", () => {
     expect(await invalid.text()).toBe(await missing.text());
   });
 
-  it("orders visible blind neighbours by a digest even when submission chronology changes", async () => {
+  it("orders visible neighbours by slug across submission time changes", async () => {
     const event = await volume();
     const books = [];
     for (const [index, slug] of ["north-folio", "east-folio", "west-folio"].entries()) {
@@ -336,10 +342,9 @@ describe("P2 defensive lock — public content and identity", () => {
         workId,
         initialSubmittedAt: isoAt(index * 1000),
       });
-      const digest = createHash("sha256").update(`${event.eventId}:${workId}`).digest("hex");
-      books.push({ slug, submissionId, digest });
+      books.push({ slug, submissionId });
     }
-    books.sort((a, b) => a.digest.localeCompare(b.digest));
+    books.sort((a, b) => a.slug.localeCompare(b.slug));
     const [first, middle, last] = books;
     if (!first || !middle || !last) throw new Error("Missing volume work fixtures");
     const expected = { prevWork: { slug: first.slug }, nextWork: { slug: last.slug } };

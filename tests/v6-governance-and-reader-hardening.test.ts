@@ -1,6 +1,6 @@
 /**
  * Behavior-level regression tests for the V6.0+ governance & reader hardening pass:
- * - EPUB HTML5/sanitize-html XSS & SVG neutralization + ZIP64 bomb guard + upload draft/blind isolation
+ * - EPUB HTML5/sanitize-html XSS & SVG neutralization + ZIP64 bomb guard + upload target isolation
  * - Co-reading concluded_members_readonly status enforcement, bookmarks CRUD & chapter move/merge sync,
  *   spoiler-locked search & annotations zero-leakage
  * - Review bindPublicJudgeProfile privilege-escalation closure (must not grant event-team askbox)
@@ -125,15 +125,18 @@ describe("V6 governance & reader hardening", () => {
       expect(() => assertZipSafe(inspectZip(buf))).toThrow(UploadValidationError);
     });
 
-    it("blocks admin uploads to another user's private draft and unrevealed blind works", async () => {
+    it("keeps private drafts and sealed manuscripts separate from editable published works", async () => {
       const authorUser = await seedUser(handle.client, { username: "draft-owner", role: "member" });
       const adminUser = await seedUser(handle.client, { username: "staff-admin", role: "admin" });
       const pen = await seedAuthor(handle.client, { claimedByUserId: authorUser });
       const draftWork = await seedWork(handle.client, { visibility: "draft" });
       await seedWorkAuthor(handle.client, { workId: draftWork, authorId: pen, isRevealed: 1 });
 
-      const blindWork = await seedWork(handle.client, { visibility: "published" });
-      await seedWorkAuthor(handle.client, { workId: blindWork, authorId: pen, isRevealed: 0 });
+      const publishedWork = await seedWork(handle.client, { visibility: "published" });
+      await seedWorkAuthor(handle.client, { workId: publishedWork, authorId: pen, isRevealed: 0 });
+
+      const sealedWork = await seedWork(handle.client, { visibility: "submitted_sealed" });
+      await seedWorkAuthor(handle.client, { workId: sealedWork, authorId: pen, isRevealed: 0 });
 
       const adminActor = {
         id: adminUser,
@@ -148,7 +151,10 @@ describe("V6 governance & reader hardening", () => {
         reason: "forbidden",
       });
       expect(
-        await authorizeUploadTarget(handle.client, adminActor, "work_media", blindWork),
+        await authorizeUploadTarget(handle.client, adminActor, "work_media", publishedWork),
+      ).toEqual({ ok: true });
+      expect(
+        await authorizeUploadTarget(handle.client, adminActor, "work_media", sealedWork),
       ).toEqual({
         ok: false,
         reason: "forbidden",

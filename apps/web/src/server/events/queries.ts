@@ -1,8 +1,5 @@
 /**
  * P4 — 05 §3/§4 event volume, cycle wheel and event index projections.
- *
- * Public projections exclude sealed rows and use deterministic hash order
- * rather than submission chronology while entries are anonymous.
  */
 import {
   toEventDto,
@@ -19,7 +16,6 @@ import {
 } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
-import { blindOrderKey, isBlindEvent } from "../works/adjacent.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 import { readEventVisibility } from "./visibility.ts";
 
@@ -123,15 +119,10 @@ const VISIBLE_WORKS_SQL = `
     JOIN scope s ON s.id = es.event_id
     JOIN works w ON w.id = es.work_id
    WHERE es.advancement_status <> 'withdrawn'
-     AND w.visibility IN ('published', 'members_only')
-     AND (s.is_protected = 0 OR w.visibility = 'published')`;
+     AND w.visibility IN ('published', 'members_only')`;
 
 function eventScopeSql(eventIds?: readonly string[]): string {
-  return `SELECT id, edition_number, blind_release_mode = 'at_deadline' OR CASE
-            WHEN json_valid(capabilities_config_json) THEN COALESCE(
-              json_extract(capabilities_config_json, '$.visibilityMode') = 'stage_anonymous', 0
-            ) ELSE 0 END AS is_protected
-          FROM events WHERE taken_down_at IS NULL
+  return `SELECT id, edition_number FROM events WHERE taken_down_at IS NULL
           ${eventIds ? "AND id IN (" + eventIds.map(() => "?").join(", ") + ")" : ""}`;
 }
 
@@ -153,9 +144,7 @@ export async function loadEventCountsById(
               LEFT JOIN event_submissions es ON es.id = r.submission_id AND es.event_id = r.event_id
               LEFT JOIN works w ON w.id = es.work_id
              WHERE r.deleted_at IS NULL AND (r.submission_id IS NULL OR (
-               es.track_id=r.track_id AND w.visibility = 'published' AND NOT EXISTS (
-                 SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-               )
+               es.track_id=r.track_id AND w.visibility = 'published'
              ))
              GROUP BY r.event_id
           )
@@ -371,25 +360,18 @@ export async function getEventVolumeView(
   if (eventRow === null) return null;
 
   const audience = options.audience ?? "guest";
-  const nowIso = new Date().toISOString();
   const currentRound = await currentNamedRound(client, eventRow);
   const eventIds = currentRound ? [eventRow.id] : await loadEditionEventIds(client, eventRow);
   const eventIdSql = eventIds.map(() => "?").join(", ");
 
-  const isSingleEvent = eventIds.length === 1 && eventIds[0] === eventRow.id;
-  const [sourceEventResult, submissions, eventCounts, wheelItems] = await Promise.all([
-    isSingleEvent
-      ? Promise.resolve(null)
-      : client.execute({
-          sql: `SELECT * FROM events WHERE id IN (${eventIdSql})`,
-          args: eventIds,
-        }),
+  const [submissions, eventCounts, wheelItems] = await Promise.all([
     client.execute({
       sql: `WITH dedup AS (
               SELECT w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag,
                      w.word_count, w.visibility, w.initial_published_at, w.created_at,
-                     es.advancement_status, es.manual_result_label, es.selected_keywords_json, es.event_id AS source_event_id,
+                     es.advancement_status, es.manual_result_label, es.selected_keywords_json,
                      src.sort_order AS round_order, src.created_at AS round_created_at,
+                     src.slug AS event_slug, src.title AS event_title, src.round_code, src.capabilities_config_json,
                      et.sort_order AS track_order,
                      et.slug AS track_slug, et.name AS track_name,
                      et.track_variant AS track_variant,
@@ -399,7 +381,7 @@ export async function getEventVolumeView(
                      ) AS dedup_rank
                 FROM event_submissions es
                 JOIN works w ON w.id = es.work_id
-                JOIN events src ON src.id=es.event_id
+                JOIN events src ON src.id=es.event_id AND src.taken_down_at IS NULL
                 JOIN event_tracks et ON et.id = es.track_id
                WHERE es.event_id IN (${eventIdSql})
                  AND w.visibility IN ('published', 'members_only')
@@ -413,57 +395,20 @@ export async function getEventVolumeView(
     loadEventCountsById(client, eventIds),
     getCycleWheelItems(client),
   ]);
-  const sourceEvents = new Map<string, EventRow>();
-  if (sourceEventResult !== null) {
-    for (const row of sourceEventResult.rows) {
-      sourceEvents.set(String(row["id"]), row as unknown as EventRow);
-    }
-  }
-  sourceEvents.set(eventRow.id, eventRow);
-  const blindByEvent = new Map<string, boolean>();
-  for (const [eventId, sourceEvent] of sourceEvents) {
-    blindByEvent.set(eventId, isBlindEvent(sourceEvent, nowIso));
-  }
-  const workIds = submissions.rows.map((row) => String(row["id"]));
+  const workIds = submissions.rows
+    .filter((row) => audience === "member" || row["visibility"] === "published")
+    .map((row) => String(row["id"]));
   const credits = await loadWorkCreditsByWorkIds(client, workIds);
 
   type VolumeBucket = { header: EventVolumeSectionDto; entries: WorkIndexListEntryDto[] };
   const sectionsByKey = new Map<string, VolumeBucket>();
   const keywords = new Set<string>();
 
-  const blindByWork = new Map<string, boolean>();
   for (const row of submissions.rows) {
-    const workId = String(row["id"]);
-    const sourceEventId = String(row["source_event_id"] ?? eventRow.id);
-    const sourceBlind = blindByEvent.get(sourceEventId) ?? isBlindEvent(eventRow, nowIso);
-    const hiddenCredit = (credits.get(workId) ?? []).some(({ credit }) => credit.is_revealed !== 1);
-    blindByWork.set(workId, sourceBlind || hiddenCredit);
-  }
-  const anyBlind = [...blindByWork.values()].some(Boolean);
-  const rows = anyBlind
-    ? submissions.rows
-        .map((row) => ({
-          row,
-          key: blindOrderKey(String(row["source_event_id"] ?? eventRow.id), String(row["id"])),
-        }))
-        .sort(
-          (a, b) =>
-            Number(a.row["round_order"] ?? 0) - Number(b.row["round_order"] ?? 0) ||
-            String(a.row["round_created_at"] ?? "").localeCompare(
-              String(b.row["round_created_at"] ?? ""),
-            ) ||
-            Number(a.row["track_order"]) - Number(b.row["track_order"]) ||
-            String(a.row["track_slug"]).localeCompare(String(b.row["track_slug"])) ||
-            a.key.localeCompare(b.key),
-        )
-        .map(({ row }) => row)
-    : submissions.rows;
-  for (const row of rows) {
     const work = row as unknown as WorkRow;
     const trackSlug = String(row["track_slug"]);
-    const sourceEventId = String(row["source_event_id"] ?? eventRow.id);
-    const sourceEvent = sourceEvents.get(sourceEventId) ?? eventRow;
-    const rowBlind = blindByWork.get(work.id) ?? false;
+    const roundCode = row["round_code"] as string | null;
+    const eventTitle = String(row["event_title"]);
     // A guest D22 placeholder must not depend on the private byline being available.
     const bylines =
       work.visibility === "members_only" && audience === "guest"
@@ -475,8 +420,7 @@ export async function getEventVolumeView(
     if (bylines === null) continue;
     const round =
       eventIds.length > 1
-        ? sourceEvent.round_code?.trim() ||
-          (eventRow.category === "special_event" ? sourceEvent.title : null)
+        ? roundCode?.trim() || (eventRow.category === "special_event" ? eventTitle : null)
         : null;
     const key = round ? trackSlug + ":" + round : trackSlug;
     let bucket = sectionsByKey.get(key);
@@ -511,18 +455,15 @@ export async function getEventVolumeView(
       bylines,
       trackVariant: row["track_variant"] as TrackVariant,
       trackName: String(row["track_name"]),
-      advancementStatus: rowBlind ? "none" : advancementStatus,
-      manualResultLabel: rowBlind ? null : manualResultLabel,
-      isFinalist: !rowBlind && advancementStatus === "finalist",
-      publishedDateLabel:
-        rowBlind || work.initial_published_at === null
-          ? null
-          : work.initial_published_at.slice(0, 7),
+      advancementStatus,
+      manualResultLabel,
+      isFinalist: advancementStatus === "finalist",
+      publishedDateLabel: work.initial_published_at?.slice(0, 7) ?? null,
       eventBadge: {
-        slug: sourceEvent.slug,
-        title: sourceEvent.title,
+        slug: String(row["event_slug"]),
+        title: eventTitle,
         editionNumber: eventRow.edition_number,
-        roundCode: sourceEvent.round_code,
+        roundCode,
       },
       reviewsHref: null,
       audience,
@@ -543,8 +484,8 @@ export async function getEventVolumeView(
     bucket.entries.push(entry);
     if (work.visibility === "members_only" && audience === "guest") continue;
     const selected = row["selected_keywords_json"];
-    const sourceVisibility = readEventVisibility(sourceEvent.capabilities_config_json);
-    if (!rowBlind && sourceVisibility.allowOfflineKeywordsDisplay && typeof selected === "string") {
+    const sourceVisibility = readEventVisibility(String(row["capabilities_config_json"]));
+    if (sourceVisibility.allowOfflineKeywordsDisplay && typeof selected === "string") {
       try {
         const parsed = JSON.parse(selected) as unknown;
         if (Array.isArray(parsed)) {

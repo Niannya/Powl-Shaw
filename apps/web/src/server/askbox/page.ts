@@ -36,7 +36,10 @@ async function letters(db: Reader, actor: string | null, input: BoxQuery, owner?
     args: (string | number | null)[] = [actor];
   if (sent || received) {
     if (!actor) return { groups: [], more: false };
-    conditions.push(readable(true), "i.status NOT IN ('archived_hidden','reported')");
+    conditions.push(
+      readable(true),
+      "i.status IN ('pending_private','answered_private','answered_public','withdrawn')",
+    );
     if (received) {
       conditions.push(recipient(VIEWER), UNMUTED, "i.status<>'withdrawn'");
       if (!input.item && input.filter !== "all") {
@@ -107,7 +110,7 @@ async function letters(db: Reader, actor: string | null, input: BoxQuery, owner?
   if (actor && workIds.length) {
     const credits = await db.execute({
       sql: `SELECT wa.work_id,a.slug,a.display_name FROM work_authors wa JOIN authors a ON a.id=wa.author_id
- WHERE a.claimed_by_user_id=? AND wa.is_revealed=1 AND wa.work_id IN (${workIds.map(() => "?").join(",")}) ORDER BY wa.sort_order,wa.id`,
+ WHERE a.claimed_by_user_id=? AND wa.work_id IN (${workIds.map(() => "?").join(",")}) ORDER BY wa.sort_order,wa.id`,
       args: [actor, ...workIds],
     });
     for (const r of credits.rows) {
@@ -153,11 +156,9 @@ async function letters(db: Reader, actor: string | null, input: BoxQuery, owner?
         ? "public"
         : row.status === "answered_private"
           ? "private"
-          : row.status === "answered_held"
-            ? "held"
-            : row.status === "withdrawn"
-              ? "withdrawn"
-              : "pending";
+          : row.status === "withdrawn"
+            ? "withdrawn"
+            : "pending";
     const capabilities = received || sent ? operations(row, actor) : [];
     group.deliveries.push({
       ref: row.id,

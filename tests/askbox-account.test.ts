@@ -100,17 +100,40 @@ describe("account-addressed letters", () => {
     expect((await page(reader, { work })).work?.membersOnly).toBe(true);
     await db.execute("UPDATE work_authors SET is_revealed=0 WHERE sort_order=2");
     expect((await page(reader, { work })).work).toMatchObject({
-      unavailable: "unrevealed",
+      unavailable: null,
+      bylines: ["笔名0", "笔名1", "笔名2"],
+    });
+    expect((await page(reader, { q: "笔名2" })).search!.works).toHaveLength(1);
+    expect((await act(reader, mail({ work }))).ok).toBe(true);
+    await db.execute("UPDATE authors SET claimed_by_user_id=NULL");
+    await db.execute("UPDATE event_submissions SET intake_operator_user_id='owner'");
+    expect((await page(reader, { work })).work).toMatchObject({
+      unavailable: "unclaimed",
       bylines: [],
       recipients: [],
     });
     expect((await page(reader, { q: "笔名0" })).search!.works).toEqual([]);
-    expect((await act(reader, mail({ work }))).ok).toBe(false);
-    await db.execute("UPDATE work_authors SET is_revealed=1");
-    await db.execute("UPDATE authors SET claimed_by_user_id=NULL");
-    await db.execute("UPDATE event_submissions SET intake_operator_user_id='owner'");
-    expect((await page(reader, { work })).work?.unavailable).toBe("unclaimed");
     expect((await act(reader, mail({ work, event }))).ok).toBe(false);
+  });
+  it("does not match or attach ineligible coauthors to a visible work", async () => {
+    await db.execute("UPDATE authors SET link_visibility='strictly_isolated' WHERE slug='pen0'");
+    await db.execute(
+      "UPDATE users SET profile_hidden_author_ids_json=json_array((SELECT id FROM authors WHERE slug='pen1')) WHERE id='owner'",
+    );
+    expect((await page(null, { work })).work?.bylines).toEqual(["笔名2"]);
+    for (const q of ["笔名0", "笔名1"]) {
+      expect((await page(null, { q })).search!.works).toEqual([]);
+      expect((await page(null, { q, mode: "person" })).search!.people).toEqual([]);
+    }
+    await db.execute(
+      "UPDATE users SET profile_hidden_work_ids_json=json_array('winter') WHERE id='second'",
+    );
+    expect((await page(null, { q: "笔名2" })).search!.works).toEqual([]);
+    await db.execute(
+      "UPDATE users SET profile_hidden_work_ids_json='[]',is_active=0 WHERE id='second'",
+    );
+    expect((await page(null, { work })).work).toMatchObject({ bylines: [], recipients: [] });
+    expect((await page(null, { q: "笔名2" })).search!.works).toEqual([]);
   });
   it("sends once per confirmed active account, never auto-signs, and permits asking another coauthor", async () => {
     const letter = mail({ work, all: true, recipients: [owner, second] });

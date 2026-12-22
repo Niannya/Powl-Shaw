@@ -16,7 +16,6 @@ import {
   SectionRule,
   StatusNotice,
 } from "@/components/primitives";
-import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 
 export interface CuratorAdvancementPanelProps {
   readonly eventSlug: string;
@@ -233,14 +232,6 @@ export function CuratorAdvancementPanel({
                     </button>
                   </div>
                 </div>
-                {(row.canReleaseBody || row.canRevealBylines) && (
-                  <WorkDisclosureActions
-                    workSlug={row.workSlug}
-                    version={row.workVersion}
-                    canReleaseBody={row.canReleaseBody}
-                    canRevealBylines={row.canRevealBylines}
-                  />
-                )}
                 <div className="grid items-end gap-3 @sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @xl:grid-cols-[minmax(8rem,1fr)_minmax(0,2fr)_auto] @3xl:grid-cols-[auto_minmax(8rem,1fr)_minmax(0,2fr)_auto]">
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-[family-name:var(--font-ui)] text-[0.82rem] font-medium text-[var(--ink-secondary)] @sm:col-span-full @3xl:col-span-1 @3xl:block">
                     <span>

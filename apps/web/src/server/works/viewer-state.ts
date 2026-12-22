@@ -3,7 +3,7 @@
  *
  * The endpoint is only reachable for an authenticated session. It never exposes
  * a work that the caller cannot already read: non-authors get `null` for drafts
- * and sealed works, and the blind stage alias plus the private pen-name links
+ * and sealed works, and the private pen-name links
  * are only populated for an actual credited work author.
  *
  * Margin bubbles belong to module 07; until that module lands the field is an
@@ -53,14 +53,6 @@ function ownAuthors(credits: readonly WorkCredit[], userId: string): PublicAutho
     authors.push({ slug: credit.author.slug, displayName: credit.author.display_name });
   }
   return authors;
-}
-
-function blindAlias(credits: readonly WorkCredit[], userId: string): string | null {
-  const unrevealed = credits.filter((credit) => credit.credit.is_revealed !== 1);
-  if (unrevealed.length === 0) return null;
-  const mine = unrevealed.find((credit) => credit.author.claimed_by_user_id === userId);
-  const alias = mine?.credit.stage_alias_code ?? unrevealed[0]?.credit.stage_alias_code ?? "";
-  return alias.trim() === "" ? null : alias;
 }
 
 function parseTags(raw: string): string[] {
@@ -160,7 +152,7 @@ export async function loadPrivateWorkViewerState(
     workSlug: work.slug,
     isWorkAuthor,
     canSelfWithdrawToDraft: canWithdraw,
-    blindStageAliasCode: isWorkAuthor ? blindAlias(credits, params.viewer.id) : null,
+    blindStageAliasCode: null,
     ownAuthors: mine,
     myMark: mark,
     bubbles,

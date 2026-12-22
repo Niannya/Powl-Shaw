@@ -14,7 +14,6 @@ import { canManageEvent, canPlanEvents, listManageableEventIds } from "@/server/
 import type { SessionActor } from "@/server/auth/session";
 import { getDatabase } from "@/server/db";
 import { readEventLifecycle, eventAllowsIntake } from "@/server/events/lifecycle";
-import { isAdminEngagedWithEvent, conflictedWorkIds } from "@/server/events/conflicts";
 import { manuscriptAccessForWorks } from "@/server/works/manuscript-access";
 
 export interface CuratorTrackSummary {

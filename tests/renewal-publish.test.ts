@@ -899,7 +899,7 @@ describe("D77–D79 free publishing", () => {
     expect(await creditIds(draft.workId)).toHaveLength(2);
     expect((await workRow(draft.workId))?.["draft_owner_user_id"]).toBeNull();
   });
-  it("does not claim a namesake and limits collision hints to published, revealed historical pens", async () => {
+  it("does not claim a namesake and limits collision hints to published historical pens", async () => {
     const actorId = await seedUser(handle.client);
     for (const [displayName, hidden] of [
       ["同名", false],
@@ -914,7 +914,7 @@ describe("D77–D79 free publishing", () => {
       existingWorkId: null,
       payload: payload([], { bylines: [{ penName: "同名" }, { penName: "隐藏" }] }),
     });
-    expect(result).toMatchObject({ ok: true, result: { historicalNameMatches: ["同名"] } });
+    expect(result).toMatchObject({ ok: true, result: { historicalNameMatches: ["同名", "隐藏"] } });
     expect(await countRows(handle.client, "authors", "claimed_by_user_id IS NULL")).toBe(2);
   });
 

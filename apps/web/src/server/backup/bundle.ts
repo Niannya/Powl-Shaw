@@ -287,6 +287,7 @@ export const SOVEREIGN_STRIPPED_COLUMNS: Readonly<Partial<Record<TableName, read
     events: Object.freeze(["management_members_json"]),
     works: Object.freeze(["draft_owner_user_id"]),
     authors: Object.freeze(["claimed_by_user_id", "inbox_rss_token_hash"]),
+    work_authors: Object.freeze(["stage_alias_code", "is_revealed"]),
     review_postscripts: Object.freeze(["user_id", "author_id"]),
     reviews: Object.freeze(["reviewer_user_id", "last_editor_id", "edit_history_json"]),
     event_match_votes: Object.freeze(["voter_user_id"]),
@@ -352,13 +353,21 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       .filter((row) => row["taken_down_at"] === null || row["taken_down_at"] === undefined)
       .map((row) => row["id"]),
   );
+  const submissions = dump.tables.find((t) => t.name === "event_submissions");
+  const publicSubmissions = (submissions?.rows ?? []).filter(
+    (row) =>
+      (!eventsTable || row["event_id"] === undefined || liveEventIds.has(row["event_id"])) &&
+      (!worksTable || publicIds.has(row["work_id"])),
+  );
+  const publicSubmissionIds = new Set(publicSubmissions.map((row) => row["id"]));
   const reviewsTable = dump.tables.find((t) => t.name === "reviews");
   const liveReviewIds = new Set(
     (reviewsTable?.rows ?? [])
       .filter(
         (row) =>
           (row["deleted_at"] === null || row["deleted_at"] === undefined) &&
-          (!eventsTable || row["event_id"] === undefined || liveEventIds.has(row["event_id"])),
+          (!eventsTable || row["event_id"] === undefined || liveEventIds.has(row["event_id"])) &&
+          (row["submission_id"] == null || publicSubmissionIds.has(row["submission_id"])),
       )
       .map((row) => row["id"]),
   );
@@ -368,15 +377,16 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       .filter(
         (row) =>
           (row["visibility"] === undefined || row["visibility"] === "public") &&
+          (!worksTable || row["source_work_id"] == null || publicIds.has(row["source_work_id"])) &&
           (row["deleted_at"] === null || row["deleted_at"] === undefined),
       )
       .map((row) => row["id"]),
   );
-  const hidden = new Set(
+  const claimedAuthorIds = new Set(
     dump.tables
-      .find((t) => t.name === "work_authors")
-      ?.rows.filter((row) => row["is_revealed"] !== 1)
-      .map((row) => row["work_id"]),
+      .find((t) => t.name === "authors")
+      ?.rows.filter((row) => typeof row["claimed_by_user_id"] === "string")
+      .map((row) => row["id"]),
   );
   const sharedBubbleIds = new Set(
     dump.tables
@@ -423,7 +433,7 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
           } catch {
             /* Missing or malformed means private. */
           }
-          if (!shared || hidden.has(row["id"])) delete copy["raw_custom_css"];
+          if (!shared) delete copy["raw_custom_css"];
           // Historical book roots could be copies of the focused private chapter.
           if (row["structure_mode"] === "multi_chapter") {
             delete copy["content_doc_json"];
@@ -433,15 +443,21 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
           }
           return copy;
         });
+    if (table.name === "authors") rows = rows.filter((row) => claimedAuthorIds.has(row["id"]));
     if (table.name === "work_authors")
-      rows = rows.filter((row) => publicIds.has(row["work_id"]) && !hidden.has(row["work_id"]));
+      rows = rows.filter(
+        (row) => publicIds.has(row["work_id"]) && claimedAuthorIds.has(row["author_id"]),
+      );
     if (table.name === "work_chapters")
       rows = rows.filter(
         (row) => chapterParents.has(row["work_id"]) && row["visibility"] === "published",
       );
-    if (table.name === "search_documents")
-      rows = rows.filter((row) => row["doc_type"] !== "work" && row["doc_type"] !== "work_chapter");
-    if (table.name === "search_documents_fts") rows = [];
+    // Derived text can retain stale excerpts after a visibility change.
+    if (table.name === "search_documents" || table.name === "search_documents_fts") rows = [];
+    if (table.name === "work_relations" && worksTable)
+      rows = rows.filter(
+        (row) => publicIds.has(row["source_work_id"]) && publicIds.has(row["derived_work_id"]),
+      );
     if (table.name === "askbox_mutes") rows = [];
     if (table.name === "askbox_items") {
       const allowed = new Set(dump.publicAskboxIds);
@@ -463,7 +479,13 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
         }));
     }
     if (table.name === "work_marks") {
-      rows = rows.filter((row) => row["is_public"] === 1);
+      rows = rows.filter(
+        (row) =>
+          row["is_public"] === 1 &&
+          (row["target_type"] === "reading_book"
+            ? !readingBooksTable || activeReadingBookIds.has(row["target_id"])
+            : !worksTable || publicIds.has(row["target_id"])),
+      );
     }
     if (table.name === "salon_posts") {
       rows = rows.filter((row) => publicSalonPostIds.has(row["id"]));
@@ -489,7 +511,8 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
         (row) => row["taken_down_at"] === null || row["taken_down_at"] === undefined,
       );
     }
-    if ((table.name === "event_tracks" || table.name === "event_submissions") && eventsTable) {
+    if (table.name === "event_submissions") rows = publicSubmissions;
+    if ((table.name === "event_tracks" || table.name === "event_judges") && eventsTable) {
       rows = rows.filter(
         (row) => row["event_id"] === undefined || liveEventIds.has(row["event_id"]),
       );
@@ -517,7 +540,9 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
             (!worksTable || publicIds.has(row["work_id"])),
         )
         .map((row) =>
-          row["is_work_author_anon"] === 1 ? { ...row, user_id: null, author_id: null } : row,
+          row["is_work_author_anon"] === 1
+            ? { ...row, user_id: null, author_id: null, display_name: "匿名作者" }
+            : row,
         );
     }
     if (table.name === "margin_bubbles") {
@@ -530,6 +555,7 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       rows = rows.filter(
         (row) =>
           row["owner_type"] !== "private_drawer" &&
+          (!worksTable || row["owner_type"] !== "work" || publicIds.has(row["owner_id"])) &&
           row["scope"] !== "draft_only" &&
           row["status"] !== "deleted",
       );

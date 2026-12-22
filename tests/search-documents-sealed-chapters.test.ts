@@ -1,5 +1,5 @@
 /**
- * 01 §R7 / t23 — sealed works index only `stage_alias_code`, chapters follow
+ * Sealed manuscripts have no search documents. Chapters follow
  * their parent through the real cron drain, and withdraw deletes both docs in
  * the same transaction. These tests drive production entry points
  * (`reindexPendingWorks`, `withdrawWork`, `runEventsTick`, `advanceEvent`)
@@ -67,7 +67,7 @@ async function seedOwner(): Promise<{ userId: string; authorId: string }> {
 }
 
 describe("sealed work search projection", () => {
-  it("indexes a sealed work and its chapters by stage alias only through the cron drain", async () => {
+  it("removes sealed work and chapter documents even with a stage alias through the cron drain", async () => {
     const authorId = await seedAuthor(client, { slug: "pen-alias" });
     const workId = await seedWork(client, {
       structureMode: "multi_chapter",
@@ -86,25 +86,8 @@ describe("sealed work search projection", () => {
 
     await reindexPendingWorks(client, { now: new Date(P2_NOW) });
 
-    const aliasTokens = buildSegmentedColumns("青梧");
-    const work = await readDocument("work", workId);
-    expect(work).toMatchObject({
-      related_work_id: null,
-      visibility_scope: "public",
-      plain_excerpt_text: "",
-      title_seg_tokens: aliasTokens.segTokens,
-      body_seg_tokens: "",
-    });
-    const chapter = await readDocument("work_chapter", chapterId);
-    expect(chapter).toMatchObject({
-      related_work_id: workId,
-      visibility_scope: "public",
-      plain_excerpt_text: "",
-      title_seg_tokens: aliasTokens.segTokens,
-      body_seg_tokens: "",
-    });
-    expect(String(work?.["title_seg_tokens"])).not.toContain("真实");
-    expect(String(chapter?.["body_seg_tokens"])).not.toContain("绝密");
+    expect(await readDocument("work", workId)).toBeUndefined();
+    expect(await readDocument("work_chapter", chapterId)).toBeUndefined();
   });
 
   it("deletes a sealed work's document when no stage alias exists (nothing indexable)", async () => {
@@ -220,16 +203,12 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     return { eventId, workId, reviewId, slug: "sealed-work" };
   }
 
-  it("keeps the stage alias while sealed, then rebuilds the real title on release", async () => {
+  it("omits the review while sealed, then rebuilds the real title on release", async () => {
     const { workId, reviewId, slug } = await seedSealedEvent();
     await rebuildReviewSearchDocument(client, reviewId, P2_NOW);
 
     const sealed = await readDocument("review", reviewId);
-    expect(sealed).toMatchObject({
-      related_work_id: workId,
-      visibility_scope: "public",
-      title_seg_tokens: buildSegmentedColumns("青梧").segTokens,
-    });
+    expect(sealed).toBeUndefined();
 
     const tick = await runEventsTick(client, { now: new Date(P2_NOW) });
     expect(tick.releasedSealedWorks).toBe(0);
@@ -256,7 +235,7 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     expect(String(work?.["body_seg_tokens"]).length).toBeGreaterThan(0);
   });
 
-  it("rebuilds review docs again when the owner reveals the bylines", async () => {
+  it("does not rewrite documents for the byline compatibility action", async () => {
     const { eventId, reviewId, slug } = await seedSealedEvent();
     const admin = await seedUser(client, { role: "admin" });
     expect(
@@ -286,11 +265,11 @@ describe("sealed reviews become real-title reviews at reveal", () => {
     ).toMatchObject({ ok: true, action: "reveal_bylines" });
 
     const after = await readDocument("review", reviewId);
-    expect(after?.["plain_excerpt_text"]).not.toBe("漂移摘要");
+    expect(after?.["plain_excerpt_text"]).toBe("漂移摘要");
     const credits = await client.execute({
       sql: "SELECT is_revealed FROM work_authors WHERE work_id = (SELECT work_id FROM event_submissions WHERE event_id = ? LIMIT 1)",
       args: [eventId],
     });
-    expect(Number(credits.rows[0]?.["is_revealed"])).toBe(1);
+    expect(Number(credits.rows[0]?.["is_revealed"])).toBe(0);
   });
 });

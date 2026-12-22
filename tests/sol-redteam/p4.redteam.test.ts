@@ -41,6 +41,11 @@ import {
   seedWorkAuthor,
 } from "../helpers/p2-db";
 
+// Reload route dependencies before registering this suite's mocks in shared workers.
+vi.hoisted(() => {
+  vi.resetModules();
+});
+
 const { afterResponse } = vi.hoisted(() => ({
   afterResponse: vi.fn<(callback: () => void | Promise<void>) => void>(),
 }));
@@ -257,14 +262,10 @@ describe("P4 defensive invariants · events", () => {
     ).toMatchObject({ ok: false, code: "slug_immutable" });
   });
 
-  it("orders anonymous volume entries by the stable event hash and omits author and time metadata", async () => {
+  it("uses publication order and public bylines regardless of historical event settings", async () => {
     const f = await event("review", { anonymous: true });
     const slugs = ["first-work", "second-work", "third-work"];
-    const order = slugs.toSorted((left, right) =>
-      sha256(`${f.eventId}:internal-${left}`).localeCompare(
-        sha256(`${f.eventId}:internal-${right}`),
-      ),
-    );
+    const order = slugs.toSorted();
     for (const [index, slug] of order.toReversed().entries()) {
       await entry(f, { slug, anonymous: true, order: index });
     }
@@ -273,18 +274,21 @@ describe("P4 defensive invariants · events", () => {
     expect(entries.map((item) => ("slug" in item ? item.slug : null))).toEqual(order);
     for (const row of entries) {
       expect(row).toMatchObject({
-        bylines: { kind: "anonymous" },
-        publishedDateLabel: null,
+        bylines: {
+          kind: "signed",
+          authors: [expect.objectContaining({ slug: expect.stringMatching(/^pen-/) })],
+        },
+        publishedDateLabel: fixture.clock.slice(0, 7),
         stampBadge: null,
       });
     }
     expect(JSON.stringify(entries)).not.toMatch(
-      /pen-|internal-|user_id|createdAt|created_at|initialSubmittedAt|initial_submitted_at/,
+      /Q7WR|internal-|user_id|createdAt|created_at|initialSubmittedAt|initial_submitted_at/,
     );
     expect(JSON.stringify(entries)).not.toContain(fixture.clock);
   });
 
-  it("blocks competing staff from sealed work and allows neutral staff", async () => {
+  it("applies the same legacy sealed access check to both admins", async () => {
     const f = await event("review", { anonymous: true, sealed: true });
     const work = await entry(f, { visibility: "submitted_sealed", anonymous: true });
     const competing = await seedUser(db, { role: "admin" });
@@ -305,12 +309,12 @@ describe("P4 defensive invariants · events", () => {
       });
     };
     expect(await check(competing, "fixture-competing-staff-session")).toMatchObject({
-      kind: "rewrite",
-      status: 403,
+      kind: "pass",
+      reason: "work_unpublished_author",
     });
     expect(await check(neutral, "fixture-neutral-staff-session")).toMatchObject({
       kind: "pass",
-      reason: "work_sealed_neutral_admin",
+      reason: "work_unpublished_author",
     });
   });
 
@@ -432,11 +436,19 @@ describe("P4 defensive invariants · events", () => {
     );
   });
 
-  it("schedules FTS after committed reveal and preserves the durable fallback when scheduling is unavailable", async () => {
+  it("schedules FTS after explicit legacy release and preserves durable fallback on scheduling failure", async () => {
     const f = await event("review", { anonymous: true, reviewDeadline: fixture.clock });
     const admin = await seedUser(db, { role: "admin" });
-    const first = await entry(f, { slug: "first-reveal", anonymous: true });
-    const second = await entry(f, { slug: "second-reveal", anonymous: true });
+    const first = await entry(f, {
+      slug: "first-reveal",
+      visibility: "submitted_sealed",
+      anonymous: true,
+    });
+    const second = await entry(f, {
+      slug: "second-reveal",
+      visibility: "submitted_sealed",
+      anonymous: true,
+    });
     afterResponse.mockImplementationOnce(() => {
       throw new Error("No response scope");
     });
@@ -445,7 +457,7 @@ describe("P4 defensive invariants · events", () => {
         await setWorkDisclosure(db, {
           actorId: admin,
           workSlug: work.slug,
-          action: "reveal_bylines",
+          action: "release_body",
           expectedVersion: 1,
           now: NOW,
         }),

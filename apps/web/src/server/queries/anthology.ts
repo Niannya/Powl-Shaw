@@ -5,8 +5,7 @@
  * - 仅 `works.visibility = 'published'` 进入合订本，草稿 / 待审 / 封存 / 会员稿
  *   与不存在的 slug 一并进入 `skippedSlugs`（按请求顺序）；
  * - 去重保序、上限 50 篇，超出部分同样记入 `skippedSlugs`；
- * - 全部 credit 揭面才显示笔名；全员隐名且阶段码一致时仅印阶段码，其余用
- *   「佚名」。查询不 JOIN `users`，从数据源上隔离账号名与评议人身份；
+ * - 仅展示已认领的署名。查询不 JOIN `users`，从数据源上隔离账号名与评议人身份；
  * - 内容归一化全部委托 `lib/server/anthology-normalizer.ts`（纯函数）。
  */
 
@@ -14,7 +13,6 @@ import type { AnthologyBundleDto, AnthologyExportWorkDto } from "@powlshaw/contr
 import type { PublicWorkSidenoteDto } from "@powlshaw/contracts";
 
 import {
-  ANTHOLOGY_ANONYMOUS_BYLINE,
   ANTHOLOGY_MAX_WORKS,
   estimateA5Pages,
   normalizeAnthologyWork,
@@ -35,12 +33,9 @@ interface WorkRow {
 interface CreditRow {
   readonly work_id: string;
   readonly sort_order: number;
-  readonly stage_alias_code: string | null;
-  readonly is_revealed: number;
   readonly display_name: string;
 }
 
-/** 公开署名与服务端阶段码单独传递，防止把笔名当作阶段码。 */
 export interface AnthologyCreditResolution {
   readonly bylineText: string;
   readonly revealed: boolean;
@@ -74,27 +69,12 @@ export function normalizeAnthologySlugs(slugs: readonly string[]): string[] {
   return result;
 }
 
-/** 已揭面按 `sort_order` 用「、」连接；未揭面只交付作品级一致的阶段码。 */
 export function resolveAnthologyCredit(credits: readonly CreditRow[]): AnthologyCreditResolution {
-  if (credits.length === 0) return { bylineText: ANTHOLOGY_ANONYMOUS_BYLINE, revealed: false };
-  if (credits.some((credit) => credit.is_revealed !== 1)) {
-    const code = credits[0]?.stage_alias_code ?? null;
-    const consistent = credits.every(
-      (credit) => credit.is_revealed === 0 && credit.stage_alias_code === code,
-    );
-    return {
-      bylineText: ANTHOLOGY_ANONYMOUS_BYLINE,
-      revealed: false,
-      stageAliasCode: consistent ? code : null,
-    };
-  }
   const ordered = [...credits].sort((left, right) => left.sort_order - right.sort_order);
   const names = ordered
     .map((credit) => readString(credit.display_name).trim())
     .filter((name) => name.length > 0);
-  return names.length > 0
-    ? { bylineText: names.join("、"), revealed: true }
-    : { bylineText: ANTHOLOGY_ANONYMOUS_BYLINE, revealed: false };
+  return { bylineText: names.join("、"), revealed: true };
 }
 
 /** 与 `packages/contracts/src/dto/works.ts` 的 `projectSidenotes` 同口径校验。 */
@@ -168,12 +148,10 @@ export async function loadAnthologyBundle(
     const creditPlaceholders = workIds.map(() => "?").join(",");
     const creditResult = await client.execute({
       sql: `SELECT wa.work_id AS work_id, wa.sort_order AS sort_order,
-                   wa.stage_alias_code AS stage_alias_code, wa.is_revealed AS is_revealed,
-                   CASE WHEN wa.is_revealed = 1 AND a.claimed_by_user_id IS NOT NULL
-                     THEN a.display_name ELSE '' END AS display_name
+                   a.display_name
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
-             WHERE wa.work_id IN (${creditPlaceholders})
+             WHERE a.claimed_by_user_id IS NOT NULL AND wa.work_id IN (${creditPlaceholders})
              ORDER BY wa.work_id ASC, wa.sort_order ASC, wa.id ASC`,
       args: workIds,
     });
@@ -210,10 +188,11 @@ export async function loadAnthologyBundle(
       initialPublishedAt: readNullableString(work.initial_published_at),
       visibility: "published",
       bylineRevealed: credit.revealed,
-      stageAliasCode: credit.stageAliasCode ?? null,
     });
     works.push({
       ...normalized,
+      // The shared print normalizer substitutes a placeholder for empty text.
+      bylineText: credit.bylineText,
       sidenotes: parseAnthologySidenotes(work.sidenotes_json),
     });
   }

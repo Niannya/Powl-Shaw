@@ -6,14 +6,10 @@
  * never leaks even its title, byline or CSS through this module. For
  * `members_only` works the audience gate accepts a signed-in member and the
  * shared projectors are then called with a gate-satisfied clone (see
- * `asPublished` in `adjacent.ts`); every other projector rule (reveal state,
- * credit consistency, mark visibility) still applies.
+ * `asPublished` in `adjacent.ts`); every other projector rule (credit consistency,
+ * mark visibility) still applies.
  *
- * D75: `rawCustomCssSource` follows the shared public gate: the work is
- * published, every credit is revealed (signed byline), and the author explicitly
- * set `typography_config_json.shareCustomCssSource === true`. Every reader of
- * such a work may open the read-only source drawer; blind, unpublished,
- * unrevealed or non-opted-in works always get `null`.
+ * Custom CSS source requires publication and explicit author consent.
  */
 import {
   toPublicCommentDto,
@@ -312,7 +308,7 @@ async function loadMarkSummary(
   const recentMemos: { author: PublicAuthorLinkDto; mark: PublicWorkMarkDto }[] = [];
   for (const row of memoRows) {
     const author = row.author_id === null ? undefined : authorById.get(row.author_id);
-    if (author === undefined) continue;
+    if (author === undefined || author.claimed_by_user_id === null) continue;
     const mark = toPublicWorkMarkDto(row, author, publicWork, creditRows);
     if (mark === null) continue;
     recentMemos.push({
@@ -497,9 +493,6 @@ export async function loadWorkReadingView(
         }
       : rawBylines;
   const typography = readTypography(work.typography_config_json);
-  // D75: the shared gate already requires `published` + revealed signed
-  // bylines + the author's explicit opt-in; every reader of a revealed work may
-  // therefore open the read-only source drawer.
   const rawCustomCssSource = toPublicCustomCssSource(work, bylines);
   const chapter = await loadToc(client, work, options.chapterSlug, viewer);
   const [backlinks, adjacentNavigation, markSummary, comments] = await Promise.all([

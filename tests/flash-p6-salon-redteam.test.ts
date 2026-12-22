@@ -32,6 +32,11 @@ import { createDatabase } from "../packages/db/src/client";
 import { migrate } from "../packages/db/src/migrate";
 import type { SessionActor } from "../apps/web/src/server/auth/session";
 
+// Reload route dependencies before registering this suite's mocks in shared workers.
+vi.hoisted(() => {
+  vi.resetModules();
+});
+
 const cacheTagMock = vi.hoisted(() => vi.fn());
 // `next` 只声明在 apps/web 子包；从仓库根解析 "next/cache" 会失败，mock 键必须
 // 与 queries/*.ts 实际解析到的物理模块一致，否则 mock 会被真实模块绕过。
@@ -163,7 +168,10 @@ interface QuotableWork {
 
 async function seedQuotableWork(seed: QuotableWorkSeed = {}): Promise<QuotableWork> {
   const displayName = seed.displayName ?? "引文作者";
-  const authorId = await seedAuthor(db.client, { displayName });
+  const authorId = await seedAuthor(db.client, {
+    displayName,
+    claimedByUserId: seed.revealed === false ? null : await seedUser(db.client),
+  });
   const slug = `quote-${randomUUID().slice(0, 8)}`;
   const title = seed.title ?? "引文作品";
   const visibility = seed.visibility ?? "published";
@@ -596,11 +604,6 @@ describe("R2 未揭面作品 / 成员作品 / 成员章节的摘引组合穷举"
     readonly target: "work" | "work_chapter";
   }> = [
     {
-      label: "public × 已发布未揭面作品",
-      seed: { title: "未揭面作品", revealed: false },
-      target: "work",
-    },
-    {
       label: "public × members_only 作品",
       seed: { title: "成员作品", visibility: "members_only", revealed: true },
       target: "work",
@@ -631,7 +634,7 @@ describe("R2 未揭面作品 / 成员作品 / 成员章节的摘引组合穷举"
     });
   }
 
-  it("members_only 帖摘未揭面作品 → 允许但署名降级为「匿名」", async () => {
+  it("引用未认领作品保持来源署名为空", async () => {
     const owner = await claimOwner();
     const work = await seedQuotableWork({ title: "匿迹之书", revealed: false, alias: "阿甲" });
     const resolution = await resolveSalonQuoteSource(
@@ -642,7 +645,8 @@ describe("R2 未揭面作品 / 成员作品 / 成员章节的摘引组合穷举"
     );
     expect(resolution.ok).toBe(true);
     if (!resolution.ok) return;
-    expect(resolution.value.displayNameOverride).toBe("匿名");
+    expect(resolution.value.displayNameOverride).toBeNull();
+    expect(resolution.value.source?.authorDisplayName).toBe("");
     expect(resolution.value.quoteText).toBe("成员区摘录");
   });
 
@@ -667,7 +671,7 @@ describe("R2 未揭面作品 / 成员作品 / 成员章节的摘引组合穷举"
     );
     expect(resolution.ok).toBe(true);
     if (!resolution.ok) return;
-    expect(resolution.value.displayNameOverride).toBe("阿甲");
+    expect(resolution.value.displayNameOverride).toBeNull();
   });
 
   it("members_only 帖摘已揭面作品 → 允许且用真名", async () => {
@@ -740,20 +744,20 @@ describe("R2 未揭面作品 / 成员作品 / 成员章节的摘引组合穷举"
     expect(resolution.code).toBe("quote_source_not_found");
   });
 
-  it("loadSalonQuoteSourcesByWorkIds 只返回已发布且完全揭面的作品", async () => {
+  it("批量来源包含无认领署名的公开作品", async () => {
     const revealed = await seedQuotableWork({ title: "揭面源", displayName: "甲作者" });
     const anonymous = await seedQuotableWork({ title: "未揭源", revealed: false });
     const sources = await loadSalonQuoteSourcesByWorkIds(db.client, [
       revealed.workId,
       anonymous.workId,
     ]);
-    expect(sources.size).toBe(1);
+    expect(sources.size).toBe(2);
     const source = sources.get(revealed.workId);
     expect(source).toBeDefined();
     expect(source?.visibility).toBe("published");
     expect(source?.isRevealed).toBe(true);
     expect(source?.authorDisplayName).toContain("甲作者");
-    expect(sources.has(anonymous.workId)).toBe(false);
+    expect(sources.get(anonymous.workId)?.authorDisplayName).toBe("");
   });
 });
 
@@ -1577,7 +1581,7 @@ describe("R14 缓存 tag 集合语义断言", () => {
 // ---------------------------------------------------------------------------
 
 describe("R15 微匣署名与计数、合订本触发阈值", () => {
-  it("未揭面署名恒为「匿名」，计数只算 is_public=1，members_only 作品对游客不可见", async () => {
+  it("未认领署名留空，仅统计公开标记，游客看不到成员作品", async () => {
     const works = await seedQuotableWork({
       title: "微匣作品",
       revealed: false,
@@ -1625,7 +1629,7 @@ describe("R15 微匣署名与计数、合订本触发阈值", () => {
       allowMembersOnly: false,
     });
     expect(guestCards).toHaveLength(1);
-    expect(guestCards[0]?.bylineText).toBe("匿名");
+    expect(guestCards[0]?.bylineText).toBe("");
     expect(guestCards[0]?.doneCount).toBe(2);
     expect(guestCards[0]?.wishCount).toBe(1);
     expect(guestCards[0]?.memoCount).toBe(1);
@@ -1633,7 +1637,7 @@ describe("R15 微匣署名与计数、合订本触发阈值", () => {
     const memberCards = await loadSalonWorkMicroCards(db.client, [works.workId], {
       allowMembersOnly: true,
     });
-    expect(memberCards[0]?.bylineText).toBe("匿名");
+    expect(memberCards[0]?.bylineText).toBe("");
 
     const guestMembersCards = await loadSalonWorkMicroCards(db.client, [membersOnlyWork.workId], {
       allowMembersOnly: false,

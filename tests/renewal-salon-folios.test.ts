@@ -8,7 +8,6 @@
  * 覆盖裁定与红线：
  * - 上线空白：旧稿 `folio_listed` 默认 0，绝不自动陈列；
  * - 只有作者自己勾选（`folio_listed = 1`）才出现；
- * - 盲审零泄露：任一未揭面署名即整条隐藏（`D48`/`D71`）；
  * - guest / member 视图分离：`members_only` 只进成员读路径；
  * - 每作一次：多活动投稿不产生重复行；
  * - 聚合先过滤：主题词计数与回声都只来自可见集合，无模拟计数。
@@ -122,7 +121,7 @@ function query(overrides: Partial<SalonFoliosQuery> = {}): SalonFoliosQuery {
 }
 
 describe("salon folios · 可见性与盲审", () => {
-  it("游客只看到已勾选、已公开、全部揭面的作品；旧稿默认不陈列", async () => {
+  it("游客可见所有勾选陈列的已发布作品", async () => {
     const db = await createFoliosDatabase();
     const authorId = await seedAuthor(db, { slug: "lin-shen", displayName: "林深" });
 
@@ -134,11 +133,11 @@ describe("salon folios · 可见性与盲审", () => {
     await seedFolio(db, authorId, { slug: "blind", revealed: 0 });
 
     const view = await loadSalonFoliosView(db, GUEST, query());
-    expect(view.entries.map((entry) => entry.slug)).toEqual([visible.slug]);
+    expect(view.entries.map((e) => e.slug).sort()).toEqual(["blind", visible.slug]);
     expect(view.hasAny).toBe(true);
   });
 
-  it("成员视角纳入 members_only，但盲审稿件对成员同样不可见", async () => {
+  it("成员视角纳入所有成员作品", async () => {
     const db = await createFoliosDatabase();
     const authorId = await seedAuthor(db, { slug: "shen-chi", displayName: "沈迟" });
     await seedFolio(db, authorId, { slug: "gong-kai" });
@@ -152,6 +151,7 @@ describe("salon folios · 可见性与盲审", () => {
     expect(memberView.entries.map((entry) => entry.slug).sort()).toEqual([
       "gong-kai",
       "jin-cheng-yuan",
+      "mang-shen",
     ]);
   });
 
@@ -249,7 +249,7 @@ describe("salon folios · 形态、主题词与连载", () => {
 
     const view = await loadSalonFoliosView(db, GUEST, query());
     expect(view.motifs).toEqual([
-      { tag: "都市怪谈", count: 2 },
+      { tag: "都市怪谈", count: 3 },
       { tag: "短诗", count: 1 },
     ]);
 
@@ -429,7 +429,7 @@ describe("salon folios · 摘录、回声与计数", () => {
     await seedComment(db, {
       workId: hidden.workId,
       displayName: "盲审读者",
-      contentHtml: "<p>不该出现</p>",
+      contentHtml: "<p>历史作品评论</p>",
       createdAt: isoAt(99 * 60_000),
     });
     await seedComment(db, {
@@ -448,12 +448,14 @@ describe("salon folios · 摘录、回声与计数", () => {
 
     const guestView = await loadSalonFoliosView(db, GUEST, query());
     expect(guestView.echoes).toHaveLength(SALON_FOLIOS_ECHO_LIMIT);
-    expect(guestView.echoes.every((echo) => echo.workSlug === "visible-work")).toBe(true);
+    expect(new Set(guestView.echoes.map((e) => e.workSlug))).toEqual(
+      new Set(["visible-work", "hidden-work"]),
+    );
     expect(guestView.echoes.map((echo) => echo.displayName)).not.toContain("已删除");
 
     const memberView = await loadSalonFoliosView(db, memberActor(), query());
     expect(memberView.echoes.map((echo) => echo.workSlug)).toContain("members-work");
-    expect(memberView.echoes.map((echo) => echo.workSlug)).not.toContain("hidden-work");
+    expect(memberView.echoes.map((echo) => echo.workSlug)).toContain("hidden-work");
   });
 
   it("账号发言采用实时昵称，署名和匿名回声保留原名，私密身份及剧透不进入回声栏", async () => {

@@ -28,7 +28,6 @@ import type { LibsqlClient } from "../db/index.ts";
 import { rebuildSalonPostSearchDocument } from "../search/documents.ts";
 import { CLOCK_EXCLUDED_KEY, SALON_D22_RESTRICTION_FIELD } from "../works/audience-restriction.ts";
 import { sanitizeCommentHtml } from "../works/comment-html.ts";
-import { ALL_WORK_CREDITS_REVEALED_SQL } from "../works/credits.ts";
 import { insertSalonReplyNotification } from "./notify.ts";
 import { resolveSalonQuoteSource } from "./quotes.ts";
 import type { SalonQuoteErrorCode } from "./quotes.ts";
@@ -220,30 +219,25 @@ async function referencesStillVisible(
 
 type AuthorLookup = { readonly slug: string } | { readonly id: string };
 
-/** A public byline cannot identify a credited pen on a still-blind cited work. */
 async function requireReferencedOwnedAuthor(
   client: SalonReader,
   actorId: string,
   lookup: AuthorLookup,
   workIds: readonly string[],
-  publicPost: boolean,
 ): Promise<{ ok: true; authorId: string; displayName: string } | SalonWriteFailure> {
   const unique = [...new Set(workIds)];
   if (unique.length === 0) return fail(403, "author_not_owned");
   const credited = await client.execute({
     sql: `SELECT a.id, a.display_name
             FROM authors a JOIN work_authors credit ON credit.author_id = a.id
-            JOIN works w ON w.id = credit.work_id
            WHERE a.claimed_by_user_id = ? AND (a.slug = ? OR a.id = ?)
              AND credit.work_id IN (${unique.map(() => "?").join(", ")})
-           GROUP BY a.id, a.display_name
-          HAVING (? = 0 OR MIN(${ALL_WORK_CREDITS_REVEALED_SQL}) = 1)`,
+           LIMIT 1`,
     args: [
       actorId,
       "slug" in lookup ? lookup.slug : null,
       "id" in lookup ? lookup.id : null,
       ...unique,
-      publicPost ? 1 : 0,
     ],
   });
   const author = credited.rows[0];
@@ -339,7 +333,6 @@ export async function createSalonPost(
 
     let sourceWorkId: string | null = null;
     let sourceRefJson: string | null = null;
-    let quoteDisplayName: string | null = null;
     if (input.quoteSource) {
       const quote = await resolveSalonQuoteSource(
         tx,
@@ -350,7 +343,6 @@ export async function createSalonPost(
       if (!quote.ok) return fail(quote.status, quote.code);
       sourceWorkId = quote.value.sourceWorkId;
       sourceRefJson = quote.value.sourceRefJson;
-      quoteDisplayName = quote.value.displayNameOverride;
     }
 
     let authorId: string | null = null;
@@ -364,13 +356,11 @@ export async function createSalonPost(
           ...references.map((reference) => reference.workId),
           ...(sourceWorkId === null ? [] : [sourceWorkId]),
         ],
-        input.visibility === "public",
       );
       if (!owned.ok) return owned;
       authorId = owned.authorId;
       displayName = owned.displayName;
     }
-    if (quoteDisplayName !== null) displayName = quoteDisplayName;
     await tx.execute({
       sql: `INSERT INTO salon_posts (
               id, user_id, author_id, display_name, prefix_tag, channel,
@@ -558,7 +548,6 @@ export async function updateSalonPost(
       sourceRefJson = null;
     }
     let quoteInput = input.quoteSource;
-    let quoteDisplayName: string | null = null;
     if (quoteInput === undefined && (sourceRefJson !== null || sourceWorkId !== null)) {
       quoteInput = quoteSourceFromSnapshot(snapshot);
       if (quoteInput === null) return fail(404, "quote_source_not_found");
@@ -571,9 +560,6 @@ export async function updateSalonPost(
       if (!quote.ok) return fail(quote.status, quote.code);
       sourceWorkId = quote.value.sourceWorkId;
       sourceRefJson = quote.value.sourceRefJson;
-      if (input.quoteSource !== undefined || row["visibility"] !== input.visibility) {
-        quoteDisplayName = quote.value.displayNameOverride;
-      }
     }
 
     // Retaining an excerpt keeps its frozen byline, subject to the public credit gate.
@@ -587,21 +573,14 @@ export async function updateSalonPost(
     if (input.authorSlug !== null) lookup = { slug: input.authorSlug };
     else if (publicPost && authorId !== null) lookup = { id: authorId };
     if (lookup !== null) {
-      const owned = await requireReferencedOwnedAuthor(
-        tx,
-        actor.id,
-        lookup,
-        [
-          ...references.map((reference) => reference.workId),
-          ...(sourceWorkId === null ? [] : [sourceWorkId]),
-        ],
-        publicPost,
-      );
+      const owned = await requireReferencedOwnedAuthor(tx, actor.id, lookup, [
+        ...references.map((reference) => reference.workId),
+        ...(sourceWorkId === null ? [] : [sourceWorkId]),
+      ]);
       if (!owned.ok) return owned;
       authorId = owned.authorId;
       if (!keepByline) displayName = owned.displayName;
     }
-    if (quoteDisplayName !== null) displayName = quoteDisplayName;
     if (d22Restricted) {
       sourceRefJson = JSON.stringify({
         ...sourceSnapshot(sourceRefJson),

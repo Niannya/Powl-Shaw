@@ -30,7 +30,7 @@ import { isPublicWorkSlug } from "./ids";
  * A mark is a reader's private shelf entry (liked / reading status / tags / memo)
  * that may be published on the reader's public profile. Publication is stricter
  * than storage: `toPublicWorkMarkDto` renders it only for a published work, a
- * bound pen name, and fully revealed credits. Anything short of that stays a
+ * bound pen name and a public mark. Anything short of that stays a
  * private summary with no author/user identifiers.
  */
 

@@ -48,10 +48,7 @@ async function resolveCachedPublicWorkViewSafe(
  */
 export interface WorkReadingPageBundle {
   readonly view: WorkReadingViewDto;
-  /**
-   * True strictly for publicly visible, fully revealed original works (and published chapters).
-   * Strictly false for `members_only`, blind/unrevealed works, or co-reading books (`08 §3.2`, `D75`).
-   */
+  /** Public notes require a signed byline and a publicly readable work and chapter. */
   readonly canQuoteToPublicNotes: boolean;
   /** Non-null only for signed-in authors or staff (`moderation`/event planner) permitted to edit this work. */
   readonly editWorkHref: string | null;
@@ -66,7 +63,6 @@ async function resolveWorkMetaForViewer(
   chapterSlug?: string,
 ): Promise<{
   readonly workId: string | null;
-  readonly publicAndRevealed: boolean;
   readonly isPublicReadable: boolean;
 }> {
   const handle = await getDatabase();
@@ -78,13 +74,12 @@ async function resolveWorkMetaForViewer(
     args: [slug],
   });
   const row = workRes.rows[0];
-  if (!row) return { workId: null, publicAndRevealed: false, isPublicReadable: false };
+  if (!row) return { workId: null, isPublicReadable: false };
   const workId = String(row["id"] ?? "");
   const workIsPublished = String(row["visibility"] ?? "") === "published";
   if (!chapterSlug) {
     return {
       workId: workId || null,
-      publicAndRevealed: workIsPublished,
       isPublicReadable: workIsPublished,
     };
   }
@@ -97,7 +92,6 @@ async function resolveWorkMetaForViewer(
   const chapterIsPublished = Boolean(chRow && String(chRow["visibility"] ?? "") === "published");
   return {
     workId: workId || null,
-    publicAndRevealed: workIsPublished && chapterIsPublished,
     isPublicReadable: workIsPublished && chapterIsPublished,
   };
 }
@@ -152,7 +146,7 @@ export async function resolveWorkReadingPageBundle(
     : false;
   return {
     view,
-    canQuoteToPublicNotes: meta.publicAndRevealed && view.bylines.kind === "signed",
+    canQuoteToPublicNotes: meta.isPublicReadable && view.bylines.kind === "signed",
     editWorkHref: canEdit && meta.workId ? `/desk/editor/${encodeURIComponent(meta.workId)}` : null,
     isMemberRestrictedWork: !meta.isPublicReadable,
     viewerAccountScope: opaqueAccountScope(actor.id),

@@ -6,15 +6,8 @@
  * maps `status`/`code` onto the structured action result.
  *
  * Hard rules encoded here:
- * - A `public` post may only ever expose a source that is already publicly
- *   displayable: `works.visibility='published'`, every credit revealed and,
- *   for chapters, `work_chapters.visibility='published'`. Anything blind is a
- *   flat 403 `blind_work_public_quote_blocked` — the response must not reveal
- *   whether the unrevealed work even exists behind the slug.
- * - A `members_only` post may quote blind work / members-only work or chapter.
- *   Nothing is exposed through `source` (always `null`), the stored snapshot is
- *   still written, and the byline degrades to the actor's own unrevealed
- *   `stage_alias_code`, else `匿名`.
+ * - Public posts require published works and chapters. Members-only sources
+ *   may only appear in members-only posts and have no public projection.
  * - `book_chapter` quotes are never public (the contract schema blocks them
  *   first; a direct call must still 403) and stay behind the co-reading gate:
  *   `reading_enrollments` row + not `taken_down` + spoiler progress. `taken_down`
@@ -36,7 +29,7 @@ import type { CreateSalonPostInput, PublicSalonQuoteSource } from "@powlshaw/con
 import type { SessionActor } from "../auth/session.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { findEnrollment, findReadingBookBySlug } from "../reading/permissions.ts";
-import { ALL_WORK_CREDITS_REVEALED_SQL, loadWorkCreditsByWorkIds } from "../works/credits.ts";
+import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
 
 export type SalonQuoteErrorCode =
@@ -54,7 +47,6 @@ export interface ResolvedSalonQuote {
   readonly sourceWorkId: string | null;
   /** Serialized §1.3 snapshot persisted to `salon_posts.source_ref_json`. */
   readonly sourceRefJson: string;
-  /** `members_only` blind-work byline override (`stage_alias_code` or `匿名`). */
   readonly displayNameOverride: string | null;
   /** Verbatim client text; persistence is handled by the caller. */
   readonly quoteText: string;
@@ -64,19 +56,13 @@ export type SalonQuoteResolution =
   | { readonly ok: true; readonly value: ResolvedSalonQuote }
   | { readonly ok: false; readonly status: 400 | 403 | 404; readonly code: SalonQuoteErrorCode };
 
-/** §1.4 — fallback byline when the actor holds no alias on a blind work. */
 export const SALON_QUOTE_ANONYMOUS_BYLINE = "匿名";
-/** §MT-P6-02 — revealed authors are joined with this separator (micro-card parity). */
+/** §MT-P6-02 — claimed authors are joined with this separator (micro-card parity). */
 export const SALON_QUOTE_BYLINE_SEPARATOR = " · ";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
 const text = (value: unknown): string => (typeof value === "string" ? value : "");
-
-const integer = (value: unknown): number => {
-  const parsed = typeof value === "number" ? value : Number(value ?? 0);
-  return Number.isFinite(parsed) ? parsed : 0;
-};
 
 const fail = (
   status: 400 | 403 | 404,
@@ -96,14 +82,6 @@ interface WorkProbe {
   readonly slug: string;
   readonly title: string;
   readonly visibility: string;
-}
-
-interface CreditProbe {
-  readonly displayName: string;
-  readonly sortOrder: number;
-  readonly isRevealed: boolean;
-  readonly stageAliasCode: string | null;
-  readonly claimedByUserId: string | null;
 }
 
 interface ChapterProbe {
@@ -128,26 +106,18 @@ async function findQuotableWork(client: Reader, slug: string): Promise<WorkProbe
   };
 }
 
-async function loadCreditProbes(client: Reader, workId: string): Promise<CreditProbe[]> {
+async function loadQuoteByline(client: Reader, workId: string): Promise<string> {
   const result = await client.execute({
-    sql: `SELECT wa.sort_order AS sort_order,
-                 wa.stage_alias_code AS stage_alias_code,
-                 wa.is_revealed AS is_revealed,
-                 a.display_name AS display_name,
-                 a.claimed_by_user_id AS claimed_by_user_id
-            FROM work_authors wa
+    sql: `SELECT a.display_name FROM work_authors wa
             JOIN authors a ON a.id = wa.author_id
-           WHERE wa.work_id = ?
-           ORDER BY wa.sort_order ASC, wa.author_id ASC`,
+           WHERE wa.work_id = ? AND a.claimed_by_user_id IS NOT NULL
+           ORDER BY wa.sort_order, wa.author_id`,
     args: [workId],
   });
-  return result.rows.map((row) => ({
-    displayName: text(row["display_name"]).trim(),
-    sortOrder: integer(row["sort_order"]),
-    isRevealed: integer(row["is_revealed"]) === 1,
-    stageAliasCode: row["stage_alias_code"] === null ? null : text(row["stage_alias_code"]),
-    claimedByUserId: row["claimed_by_user_id"] === null ? null : text(row["claimed_by_user_id"]),
-  }));
+  return result.rows
+    .map((row) => text(row["display_name"]).trim())
+    .filter(Boolean)
+    .join(SALON_QUOTE_BYLINE_SEPARATOR);
 }
 
 async function loadQuotableChapters(client: Reader, workId: string): Promise<ChapterProbe[]> {
@@ -180,32 +150,12 @@ async function findBookChapter(
   return { id: text(row["id"]), title: text(row["title"]) };
 }
 
-/** Revealed authors only, in credit order, joined with ` · ` (§MT-P6-02). */
-function revealedByline(credits: readonly CreditProbe[]): string {
-  return credits
-    .filter((credit) => credit.isRevealed && credit.displayName.length > 0)
-    .map((credit) => credit.displayName)
-    .join(SALON_QUOTE_BYLINE_SEPARATOR);
-}
-
-/** §1.4 — the actor's own unrevealed alias, otherwise `匿名`. Never another person's alias. */
-function actorBlindByline(credits: readonly CreditProbe[], actor: SessionActor): string {
-  const own = credits.find(
-    (credit) =>
-      !credit.isRevealed &&
-      credit.claimedByUserId === actor.id &&
-      credit.stageAliasCode !== null &&
-      credit.stageAliasCode.trim().length > 0,
-  );
-  return own?.stageAliasCode?.trim() ?? SALON_QUOTE_ANONYMOUS_BYLINE;
-}
-
 const chapterIndexFrom = (value: number | undefined): number | null =>
   typeof value === "number" && Number.isInteger(value) && value >= 1 ? value : null;
 
 function publicWorkSource(
   work: WorkProbe,
-  credits: readonly CreditProbe[],
+  byline: string,
   quoteText: string,
   chapterIndex: number | null,
 ): PublicSalonQuoteSource {
@@ -213,7 +163,7 @@ function publicWorkSource(
     slug: work.slug,
     title: work.title,
     quoteText,
-    authorDisplayName: revealedByline(credits),
+    authorDisplayName: byline,
     workId: work.id,
     visibility: "published",
     isRevealed: true,
@@ -223,22 +173,14 @@ function publicWorkSource(
 
 function resolveWorkQuote(
   work: WorkProbe,
-  credits: readonly CreditProbe[],
+  byline: string,
   quoteText: string,
-  visibility: "public" | "members_only",
-  hasUnrevealed: boolean,
-  actor: SessionActor,
 ): SalonQuoteResolution {
-  if (visibility === "public") {
-    if (work.visibility === "members_only" || hasUnrevealed) {
-      return fail(403, "blind_work_public_quote_blocked");
-    }
-  }
-  const publiclyDisplayable = work.visibility === "published" && !hasUnrevealed;
+  const publiclyDisplayable = work.visibility === "published";
   return {
     ok: true,
     value: {
-      source: publiclyDisplayable ? publicWorkSource(work, credits, quoteText, null) : null,
+      source: publiclyDisplayable ? publicWorkSource(work, byline, quoteText, null) : null,
       sourceWorkId: work.id,
       sourceRefJson: JSON.stringify({
         targetType: "work",
@@ -247,8 +189,7 @@ function resolveWorkQuote(
         chapterIndex: null,
         quoteText,
       }),
-      displayNameOverride:
-        visibility === "members_only" && hasUnrevealed ? actorBlindByline(credits, actor) : null,
+      displayNameOverride: null,
       quoteText,
     },
   };
@@ -257,16 +198,10 @@ function resolveWorkQuote(
 async function resolveWorkChapterQuote(
   client: Reader,
   work: WorkProbe,
-  credits: readonly CreditProbe[],
+  byline: string,
   quoteSource: NonNullable<CreateSalonPostInput["quoteSource"]>,
   visibility: "public" | "members_only",
-  hasUnrevealed: boolean,
-  actor: SessionActor,
 ): Promise<SalonQuoteResolution> {
-  // A blind work's public answer must not depend on chapter existence.
-  if (visibility === "public" && (work.visibility === "members_only" || hasUnrevealed)) {
-    return fail(403, "blind_work_public_quote_blocked");
-  }
   // An omitted `chapterIndex` means "the work's opening chapter": the contract
   // leaves the field optional, and the chapter gate must still answer without an
   // index. An explicitly malformed index is a hard 404 instead of being coerced.
@@ -280,12 +215,11 @@ async function resolveWorkChapterQuote(
     return fail(403, "blind_work_public_quote_blocked");
   }
   const quoteText = quoteSource.quoteText;
-  const publiclyDisplayable =
-    work.visibility === "published" && !hasUnrevealed && chapter.visibility === "published";
+  const publiclyDisplayable = work.visibility === "published" && chapter.visibility === "published";
   return {
     ok: true,
     value: {
-      source: publiclyDisplayable ? publicWorkSource(work, credits, quoteText, chapterIndex) : null,
+      source: publiclyDisplayable ? publicWorkSource(work, byline, quoteText, chapterIndex) : null,
       sourceWorkId: work.id,
       sourceRefJson: JSON.stringify({
         targetType: "work_chapter",
@@ -294,8 +228,7 @@ async function resolveWorkChapterQuote(
         chapterIndex,
         quoteText,
       }),
-      displayNameOverride:
-        visibility === "members_only" && hasUnrevealed ? actorBlindByline(credits, actor) : null,
+      displayNameOverride: null,
       quoteText,
     },
   };
@@ -362,25 +295,18 @@ export async function resolveSalonQuoteSource(
   if (!work || (work.visibility !== "published" && work.visibility !== "members_only")) {
     return fail(404, "quote_source_not_found");
   }
-  const credits = await loadCreditProbes(client, work.id);
-  const hasUnrevealed = credits.some((credit) => !credit.isRevealed);
-  if (quoteSource.targetType === "work") {
-    return resolveWorkQuote(work, credits, quoteSource.quoteText, visibility, hasUnrevealed, actor);
+  if (visibility === "public" && work.visibility !== "published") {
+    return fail(403, "blind_work_public_quote_blocked");
   }
-  return resolveWorkChapterQuote(
-    client,
-    work,
-    credits,
-    quoteSource,
-    visibility,
-    hasUnrevealed,
-    actor,
-  );
+  const byline = work.visibility === "published" ? await loadQuoteByline(client, work.id) : "";
+  return quoteSource.targetType === "work"
+    ? resolveWorkQuote(work, byline, quoteSource.quoteText)
+    : resolveWorkChapterQuote(client, work, byline, quoteSource, visibility);
 }
 
 /**
  * List/detail batch projection: the sources that are *still* publicly
- * displayable right now (`published` + every credit revealed + safe slug).
+ * displayable right now (`published` + safe slug).
  * One works query plus one credits query regardless of how many posts point at
  * the same work — callers must not fall back to N+1.
  *
@@ -401,8 +327,7 @@ export async function loadSalonQuoteSourcesByWorkIds(
     sql: `SELECT w.id AS id, w.slug AS slug, w.title AS title
             FROM works w
            WHERE w.id IN (${placeholders})
-             AND w.visibility = 'published'
-             AND ${ALL_WORK_CREDITS_REVEALED_SQL}`,
+             AND w.visibility = 'published'`,
     args: unique,
   });
   const rows = result.rows
@@ -415,7 +340,7 @@ export async function loadSalonQuoteSourcesByWorkIds(
   );
   for (const row of rows) {
     const byline = (credits.get(row.id) ?? [])
-      .filter((credit) => credit.credit.is_revealed === 1)
+      .filter((credit) => credit.author.claimed_by_user_id !== null)
       .map((credit) => credit.author.display_name.trim())
       .filter((name) => name.length > 0)
       .join(SALON_QUOTE_BYLINE_SEPARATOR);

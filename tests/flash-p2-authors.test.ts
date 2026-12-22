@@ -176,9 +176,7 @@ describe("author profile · 评议专栏 (D71)", () => {
     const profile = await loadAuthorProfile(db.client, "review-author");
     expect(profile).not.toBeNull();
     if (!profile) return;
-    expect(profile.reviews).toHaveLength(1);
-    expect(profile.reviews[0]?.workSlug).toBeNull();
-    expect(profile.reviews[0]?.workTitle).toBe("");
+    expect(profile.reviews).toEqual([]);
   });
 });
 
@@ -252,8 +250,8 @@ describe("author profile · one account homepage", () => {
 });
 
 describe("author profile · 作品陈列", () => {
-  it("keeps only published, revealed credits and surfaces motif and event badge", async () => {
-    const author = await seedAuthor(db.client, { slug: "works-author" });
+  it("lists all published works regardless of legacy credit flags", async () => {
+    const author = await seedAuthor(db.client, { slug: "works-author", displayName: "历史署名" });
     const coauthor = await seedAuthor(db.client, { slug: "works-coauthor" });
     const event = await seedEvent(db.client, { slug: "event-w", title: "冬季赛" });
     const track = await seedTrack(db.client, {
@@ -323,7 +321,16 @@ describe("author profile · 作品陈列", () => {
     const profile = await loadAuthorProfile(db.client, "works-author");
     expect(profile).not.toBeNull();
     if (!profile) return;
-    expect(profile.works.map((work) => work.slug)).toEqual(["visible-work"]);
+    expect(JSON.stringify(profile)).not.toContain("历史署名");
+    expect(profile.works.map((work) => work.slug).sort()).toEqual([
+      "anonymous-work",
+      "orphan-alias-work",
+      "unrevealed-work",
+      "visible-work",
+    ]);
+    expect(
+      profile.works.every((w) => w.bylines.kind === "signed" && !w.bylines.authors.length),
+    ).toBe(true);
     expect(profile.works[0]?.motifTag).toBe("海");
     expect(profile.works[0]?.tags).toEqual(["海"]);
     expect(profile.works[0]?.eventBadge).toEqual({

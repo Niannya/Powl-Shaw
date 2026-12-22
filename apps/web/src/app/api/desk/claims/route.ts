@@ -47,7 +47,7 @@ export async function POST(request: Request): Promise<Response> {
       sql: `SELECT w.slug FROM json_each(?) j JOIN works w ON w.id=j.value
            WHERE w.visibility IN ('published','members_only')
              AND EXISTS (SELECT 1 FROM work_authors wa JOIN authors a ON a.id=wa.author_id
-                         WHERE wa.work_id=w.id AND wa.is_revealed=1 AND a.claimed_by_user_id IS NULL AND a.is_claimable=1)
+                         WHERE wa.work_id=w.id AND a.claimed_by_user_id IS NULL AND a.is_claimable=1)
            ORDER BY j.key`,
       args: [JSON.stringify(ids)],
     });

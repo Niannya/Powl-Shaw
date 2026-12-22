@@ -27,7 +27,6 @@ import { computeWordDiff } from "@/lib/ui/text-diff";
 
 export interface CuratorXlsxImportModalProps {
   readonly eventSlug: string;
-  readonly blindConflictLocked: boolean;
   readonly onImported: () => void;
 }
 
@@ -92,7 +91,6 @@ function formatPassVoteLabel(
 
 export function CuratorXlsxImportModal({
   eventSlug,
-  blindConflictLocked,
   onImported,
 }: Readonly<CuratorXlsxImportModalProps>) {
   const catalog = useSiteCopy();
@@ -110,7 +108,7 @@ export function CuratorXlsxImportModal({
   const copy = p4Copy.curator;
 
   const handleExport = async () => {
-    if (blindConflictLocked || exporting) return;
+    if (exporting) return;
     setExporting(true);
     setFeedback(null);
 
@@ -137,7 +135,7 @@ export function CuratorXlsxImportModal({
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
-    if (!file || blindConflictLocked || previewing) return;
+    if (!file || previewing) return;
 
     setPreviewing(true);
     setFeedback(null);
@@ -168,7 +166,7 @@ export function CuratorXlsxImportModal({
   const actionableCount = preview ? preview.counts.create + preview.counts.update : 0;
 
   const handleCommit = async () => {
-    if (!preview || actionableCount === 0 || blindConflictLocked || committing) return;
+    if (!preview || actionableCount === 0 || committing) return;
     setCommitting(true);
     setFeedback(null);
 
@@ -210,10 +208,6 @@ export function CuratorXlsxImportModal({
         {copy.xlsxExportHint}
       </p>
 
-      {blindConflictLocked ? (
-        <StatusNotice variant="error">{catalog.desk.curator.conflictOfInterestBanner}</StatusNotice>
-      ) : null}
-
       {feedback ? <StatusNotice variant={feedback.variant}>{feedback.message}</StatusNotice> : null}
 
       <div className="grid grid-cols-1 gap-5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-5 sm:grid-cols-2">
@@ -227,12 +221,7 @@ export function CuratorXlsxImportModal({
             </p>
           </div>
           <div>
-            <PaperButton
-              variant="primary"
-              busy={exporting}
-              disabled={blindConflictLocked}
-              onClick={() => void handleExport()}
-            >
+            <PaperButton variant="primary" busy={exporting} onClick={() => void handleExport()}>
               <Icon name="download" size={14} />
               <span>{catalog.desk.curator.exportEditorWorkbook}</span>
             </PaperButton>
@@ -258,7 +247,7 @@ export function CuratorXlsxImportModal({
               id={fileInputId}
               type="file"
               accept=".xlsx"
-              disabled={blindConflictLocked || previewing}
+              disabled={previewing}
               onChange={(e) => void handleFileChange(e)}
               className="min-h-[44px] w-full cursor-pointer border-b border-[var(--border-control)] py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] file:mr-3 file:min-h-[36px] file:cursor-pointer file:border file:border-[var(--ink-primary)] file:bg-transparent file:px-3 file:py-1 file:font-[family-name:var(--font-ui)] file:text-[12px] file:font-medium file:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:border-dashed disabled:text-[var(--ink-muted)]"
             />
@@ -292,7 +281,7 @@ export function CuratorXlsxImportModal({
             <ArictiaButton
               type="button"
               tone="zone"
-              disabled={blindConflictLocked || actionableCount === 0 || committing}
+              disabled={actionableCount === 0 || committing}
               onClick={() => void handleCommit()}
             >
               <Icon name="upload" size={14} />

@@ -25,8 +25,8 @@ const FIXTURES: FixtureRow[] = [
     args: ["u-curator", "curator", NOW],
   },
   {
-    sql: "INSERT INTO authors (id, slug, display_name, created_at) VALUES (?, ?, ?, ?)",
-    args: ["a-revealed", "shining", "曜", NOW],
+    sql: "INSERT INTO authors (id, slug, display_name, claimed_by_user_id, created_at) VALUES (?, ?, ?, ?, ?)",
+    args: ["a-revealed", "shining", "曜", "u-curator", NOW],
   },
   {
     sql: "INSERT INTO authors (id, slug, display_name, created_at) VALUES (?, ?, ?, ?)",
@@ -157,7 +157,7 @@ describe("literal LIKE search fallback", () => {
     expect(underscoreWorkIds).not.toContain("w-unrelated");
   });
 
-  it("returns only authors whose work_authors row is revealed", async () => {
+  it("returns only claimed authors whose work is visible (independent of legacy is_revealed)", async () => {
     const revealed = await runLiteralSearch(handle.client, "曜", null);
     expect(resultIds(revealed.results, "author")).toEqual(["a-revealed"]);
 

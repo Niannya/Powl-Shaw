@@ -14,7 +14,8 @@ import {
 } from "@powlshaw/contracts";
 
 import type { DatabaseHandle, LibsqlClient } from "../packages/db/src/client";
-import { loadHomePageData } from "../apps/web/src/server/queries/home";
+import { publicCommentRef } from "../apps/web/src/server/works/comments";
+import { loadHomePageData, loadRecentComments } from "../apps/web/src/server/queries/home";
 import { loadPrologueData } from "../apps/web/src/server/queries/prologue";
 import {
   parseSearchFilter,
@@ -27,6 +28,9 @@ import {
   P2_NOW,
   seedAuthor,
   seedSiteSetting,
+  seedComment,
+  seedSalonPost,
+  seedReview,
   seedSubmission,
   seedTrack,
   seedUser,
@@ -184,6 +188,125 @@ describe("loadPrologueData", () => {
     expect(copy.brandTitle).toBe("破晓·改");
     expect(Object.keys(copy)).not.toContain("notAKey");
     expect(copy.primaryActionLabel.length).toBeGreaterThan(0);
+  });
+});
+
+describe("loadRecentComments", () => {
+  it("fills eight safe slots past a full invalid batch and suppresses heimu descendants", async () => {
+    const workId = await seedWork(client, { slug: "home-comments" });
+    const userId = await seedUser(client, { username: "private-name" });
+    const parent = await seedComment(client, { workId, hasHeimuSpoiler: 1, contentHtml: "hidden" });
+    const child = await seedComment(client, {
+      workId,
+      parentCommentId: parent,
+      contentHtml: "child spoiler",
+    });
+    await seedComment(client, { workId, parentCommentId: child, contentHtml: "nested spoiler" });
+    for (let i = 0; i < 26; i++)
+      await seedComment(client, {
+        workId,
+        contentHtml: i % 2 ? "<p> </p>" : "<span data-heimu>secret</span>",
+        createdAt: isoAt(i + 1),
+      });
+    for (let i = 0; i < 9; i++)
+      await seedComment(client, {
+        id: "raw-id-" + i,
+        workId,
+        userId,
+        isWorkAuthorAnon: 1,
+        contentHtml: "<p>正文" + i + "</p>",
+        createdAt: isoAt(-i - 1),
+      });
+    const items = await loadRecentComments(client);
+    expect(items.map((x) => x.excerpt)).toEqual(Array.from({ length: 8 }, (_, i) => "正文" + i));
+    expect(items[0]).toMatchObject({
+      source: "work",
+      authorName: "匿名作者",
+      href: "/works/home-comments#comment-" + publicCommentRef("raw-id-0"),
+    });
+    expect(JSON.stringify(items)).not.toMatch(/raw-id|private-name|secret|spoiler/);
+  });
+  it("links to the actual thread floor and note and hides replies to spoiler posts", async () => {
+    const userId = await seedUser(client);
+    for (const [id, channel, bodyHtml] of [
+      ["topic", "threads", "普通"],
+      ["note", "notes", "普通"],
+      ["hidden", "notes", "<span class='ps-block-heimu'>secret</span>"],
+    ] as const) {
+      await seedSalonPost(client, { id, channel, userId, bodyHtml });
+      await client.execute({
+        sql: "INSERT INTO salon_replies(id,post_id,user_id,display_name,content_html,created_at) VALUES(?,?,?,'读者','回复',?)",
+        args: [id, id, userId, P2_NOW],
+      });
+    }
+    await client.execute({
+      sql: "INSERT INTO salon_replies(id,post_id,user_id,display_name,content_html,created_at) VALUES('a','topic',?,'读者','||secret||',?)",
+      args: [userId, P2_NOW],
+    });
+    await client.execute({
+      sql: "INSERT INTO salon_replies(id,post_id,user_id,display_name,content_html,parent_reply_id,created_at) VALUES('z','topic',?,'读者','透底','a',?)",
+      args: [userId, P2_NOW],
+    });
+    const items = await loadRecentComments(client);
+    expect(items.map((x) => x.href).sort()).toEqual([
+      "/salon/notes?month=2026-12#note-note",
+      "/salon/threads/topic#floor-02",
+    ]);
+    await client.execute(
+      `UPDATE salon_posts SET source_ref_json='{"d22AudienceRestricted":true}' WHERE id='topic'`,
+    );
+    expect((await loadRecentComments(client)).map((item) => item.href)).toEqual([
+      "/salon/notes?month=2026-12#note-note",
+    ]);
+  });
+  it("uses only postscript aliases and valid published event, track and submission links", async () => {
+    const userId = await seedUser(client, { username: "private-review-login" });
+    await client.execute({
+      sql: "UPDATE users SET profile_nickname='昵称不能公开' WHERE id=?",
+      args: [userId],
+    });
+    const eventId = await seedEventExtra(client, { id: "evt", slug: "edition", title: "正赛" });
+    const trackId = await seedTrack(client, { eventId, slug: "main" });
+    const workId = await seedWork(client, { slug: "essay" });
+    await seedWorkAuthor(client, { workId, authorId: await seedAuthor(client), isRevealed: 0 });
+    const submissionId = await seedSubmission(client, { eventId, trackId, workId });
+    const reviewId = await seedReview(client, {
+      id: "review-id",
+      eventId,
+      trackId,
+      submissionId,
+      reviewerUserId: userId,
+    });
+    await client.execute({
+      sql: "INSERT INTO review_postscripts(id,review_id,user_id,display_alias,content_text,created_at) VALUES('p',?,?,'临时署名','附言',?)",
+      args: [reviewId, userId, P2_NOW],
+    });
+    await client.execute({
+      sql: "INSERT INTO review_postscripts(id,review_id,user_id,display_alias,content_text,parent_postscript_id,created_at) VALUES('parent',?,?,'匿名','%%隐藏\n段落%%',NULL,?),('child',?,?,'匿名','透底','parent',?)",
+      args: [reviewId, userId, P2_NOW, reviewId, userId, P2_NOW],
+    });
+    const items = (await loadHomePageData(client)).recentComments;
+    expect(items).toHaveLength(1);
+    expect(items?.[0]).toMatchObject({
+      authorName: "临时署名",
+      href: "/reviews/edition?track=main&work=essay#review-review-id",
+    });
+    expect(JSON.stringify(items)).not.toMatch(/private-review-login|昵称不能公开|reviewer_user_id/);
+    await client.execute("UPDATE reviews SET body_html='<span data-heimu>剧透</span>'");
+    expect(await loadRecentComments(client)).toEqual([]);
+    await client.execute("UPDATE reviews SET body_html='普通'");
+    await client.execute("UPDATE works SET visibility='members_only'");
+    expect(await loadRecentComments(client)).toEqual([]);
+    await client.execute("UPDATE works SET visibility='published'");
+    await client.execute("UPDATE events SET taken_down_at='2026-12-01'");
+    expect(await loadRecentComments(client)).toEqual([]);
+    await client.execute("UPDATE events SET taken_down_at=NULL");
+    const otherTrack = await seedTrack(client, { eventId, slug: "other" });
+    await client.execute({ sql: "UPDATE reviews SET track_id=?", args: [otherTrack] });
+    expect(await loadRecentComments(client)).toEqual([]);
+    await client.execute({ sql: "UPDATE reviews SET track_id=?", args: [trackId] });
+    await client.execute("UPDATE event_submissions SET advancement_status='withdrawn'");
+    expect(await loadRecentComments(client)).toEqual([]);
   });
 });
 
@@ -442,6 +565,7 @@ describe("loadHomePageData", () => {
       "chronicleSpecialYears",
       "colophon",
       "cover",
+      "recentComments",
       "recentWorks",
     ]);
     expect(home.colophon.foundedYear).toBe(2017);
@@ -486,7 +610,7 @@ describe("loadWanderFragments", () => {
       slug: "unrevealed",
       title: "未揭面",
       visibility: "published",
-      contentHtml: CONTENT,
+      contentHtml: "<p>没有认领笔名的作品也有足够长的一句话。</p>",
       initialPublishedAt: isoAt(-DAY),
     });
     await seedWorkAuthor(client, {
@@ -516,7 +640,7 @@ describe("loadWanderFragments", () => {
       slug: "mixed",
       title: "混合署名",
       visibility: "published",
-      contentHtml: CONTENT,
+      contentHtml: "<p>混合署名的作品应该只显示已经认领的作者。</p>",
       initialPublishedAt: isoAt(-2 * DAY),
     });
     await seedWorkAuthor(client, {
@@ -537,28 +661,30 @@ describe("loadWanderFragments", () => {
       slug: "orphan",
       title: "无署名",
       visibility: "published",
-      contentHtml: CONTENT,
+      contentHtml: "<p>没有任何署名也不影响这句文字出现在空房间。</p>",
     });
     void orphanWork;
   }
 
-  it("only emits fragments from published works whose credits are all revealed", async () => {
+  it("keeps every published work regardless of credit flags", async () => {
     await seedWanderFixtures();
     const pool = await loadWanderFragments(client);
     expect(pool.fragments.length).toBeGreaterThanOrEqual(1);
-    expect(pool.fragments.length).toBeLessThanOrEqual(3);
-    expect(pool.fragments.every((fragment) => fragment.workSlug === "public-quotes")).toBe(true);
-    const titles = new Set(pool.fragments.map((fragment) => fragment.sourceTitle));
-    expect(titles).toEqual(new Set(["公开作品"]));
+    expect(new Set(pool.fragments.map((f) => f.workSlug))).toEqual(
+      new Set(["public-quotes", "mixed", "orphan", "unrevealed"]),
+    );
+    expect(JSON.stringify(pool)).not.toMatch(/沈舟|alias-hidden|alias-shared/);
   });
 
-  it("exposes only the revealed pen name and public work href", async () => {
+  it("exposes only the claimed pen name and public work href", async () => {
     await seedWanderFixtures();
     const pool = await loadWanderFragments(client);
     for (const fragment of pool.fragments) {
       expect(fragment.kind).toBe("work_quote");
-      expect(fragment.sourceAuthorLabel).toBe("苏晚");
-      expect(fragment.sourceHref).toBe("/works/public-quotes");
+      expect(fragment.sourceAuthorLabel).toBe(
+        ["public-quotes", "mixed"].includes(fragment.workSlug) ? "苏晚" : "",
+      );
+      expect(fragment.sourceHref).toBe("/works/" + fragment.workSlug);
       expect(fragment.text).not.toContain("<");
       expect(fragment.text.length).toBeGreaterThanOrEqual(12);
       expect(fragment.text.length).toBeLessThanOrEqual(120);
@@ -569,7 +695,7 @@ describe("loadWanderFragments", () => {
     await seedWanderFixtures();
     const pool = await loadWanderFragments(client);
     for (const fragment of pool.fragments) {
-      expect(fragment.fragmentId).toMatch(/^w:work-public:\d+:\d+-\d+$/);
+      expect(fragment.fragmentId).toMatch(/^w:work-(public|mixed|orphan|unrevealed):\d+:\d+-\d+$/);
       expect(fragment.fragmentId).not.toContain("author-revealed");
       expect(fragment.offsetEnd).toBeGreaterThan(fragment.offsetStart);
       expect(fragment.paragraphIndex).toBeGreaterThanOrEqual(0);
@@ -875,20 +1001,18 @@ describe("searchDirectoryWorks", () => {
     expect(itemSlugs(motif)).toEqual(["work-lamp"]);
   });
 
-  it("include_author requires every credit to have been revealed", async () => {
+  it("include_author matches claimed pens on mixed works", async () => {
     await seedSearchFixtures();
     const page = await searchDirectoryWorks(client, filterOf({ includeAuthorSlugs: ["author-a"] }));
-    expect(itemSlugs(page)).toEqual(["work-lamp"]);
-    expect(page.totalCount).toBe(1);
+    expect(itemSlugs(page)).toEqual(["work-lamp", "work-gamma"]);
+    expect(page.totalCount).toBe(2);
   });
 
-  it("exclude_author uses NOT EXISTS: an unrevealed credit cannot change the result", async () => {
+  it("exclude_author matches claimed pens regardless of old flags", async () => {
     await seedSearchFixtures();
     const page = await searchDirectoryWorks(client, filterOf({ excludeAuthorSlugs: ["author-b"] }));
-    // `author-b` only holds unrevealed credits, so excluding them is a no-op.
-    expect(page.totalCount).toBe(4);
-    expect(itemSlugs(page)).toContain("work-gamma");
-    expect(itemSlugs(page)).toContain("work-beta");
+    expect(page.totalCount).toBe(2);
+    expect(itemSlugs(page).sort()).toEqual(["work-delta", "work-lamp"]);
   });
 
   it("exclude_author removes works with a revealed matching credit", async () => {
@@ -905,8 +1029,8 @@ describe("searchDirectoryWorks", () => {
       filterOf({ includeAuthorSlugs: ["author-a"], excludeAuthorSlugs: ["author-a"] }),
     );
     expect(page.hasIncludeExcludeConflict).toBe(true);
-    expect(page.totalCount).toBe(3);
-    expect(itemSlugs(page).sort()).toEqual(["work-beta", "work-delta", "work-gamma"]);
+    expect(page.totalCount).toBe(2);
+    expect(itemSlugs(page).sort()).toEqual(["work-beta", "work-delta"]);
   });
 
   it("filters by edition, track and event category", async () => {
@@ -1011,6 +1135,7 @@ describe("searchDirectoryWorks", () => {
     expect(page.facets.editions).toEqual([3, 1]);
     expect(page.facets.authors.map((author) => author.slug).sort()).toEqual([
       "author-a",
+      "author-b",
       "author-c",
     ]);
     expect(page.facets.tags).toEqual(["海", "灯下"]);

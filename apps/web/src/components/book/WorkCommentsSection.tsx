@@ -3,7 +3,6 @@
 import { useSiteCopy, useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   useEffect,
-  useId,
   useRef,
   useState,
   type FormEvent,
@@ -180,7 +179,6 @@ export function WorkCommentsSection({
 
   const router = useRouter();
   const formRef = useRef<HTMLFormElement | null>(null);
-  const blindCheckboxId = useId();
 
   const [prevInitialComments, setPrevInitialComments] = useState(initialComments);
   const [comments, setComments] = useState<readonly WorkCommentThreadDto[]>(initialComments);
@@ -195,7 +193,6 @@ export function WorkCommentsSection({
     displayName: string;
   } | null>(null);
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState("");
-  const [asAnonymousWorkAuthor, setAsAnonymousWorkAuthor] = useState(false);
   const [contentMarkdown, setContentMarkdown] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
@@ -204,7 +201,6 @@ export function WorkCommentsSection({
   const workCopy = catalog.pages.work;
   const p2Copy = useExtraCopy("p2");
   const p2WorkCopy = p2Copy.work;
-  const canUseBlindAlias = Boolean(viewerState?.isWorkAuthor && viewerState.blindStageAliasCode);
   const ownAuthors = viewerState?.ownAuthors ?? [];
 
   const handleStartReply = (commentRef: string, floorNumber: number, displayName: string) => {
@@ -292,9 +288,6 @@ export function WorkCommentsSection({
     const normalizedMarkdown = contentMarkdown.trim().replace(/\/heimu\{([^{}]+)\}/g, "%%$1%%");
     setSubmitting(true);
 
-    const effectiveAsBlindAuthor = canUseBlindAlias && asAnonymousWorkAuthor;
-    const effectiveAuthorSlug =
-      !effectiveAsBlindAuthor && selectedAuthorSlug.length > 0 ? selectedAuthorSlug : null;
     const parentRef = replyTarget?.commentRef ?? null;
 
     try {
@@ -304,8 +297,7 @@ export function WorkCommentsSection({
         body: JSON.stringify({
           workSlug,
           parentCommentRef: parentRef,
-          authorSlug: effectiveAuthorSlug,
-          asAnonymousWorkAuthor: effectiveAsBlindAuthor,
+          authorSlug: selectedAuthorSlug || null,
           contentMarkdown: normalizedMarkdown,
         }),
       });
@@ -652,7 +644,7 @@ export function WorkCommentsSection({
                 label={p2WorkCopy.commentIdentityLabel}
                 value={selectedAuthorSlug}
                 onChange={(e) => setSelectedAuthorSlug(e.target.value)}
-                disabled={submitting || (canUseBlindAlias && asAnonymousWorkAuthor)}
+                disabled={submitting}
               >
                 <option value="">{p2WorkCopy.commentIdentityAccount}</option>
                 {ownAuthors.map((author) => (
@@ -661,32 +653,6 @@ export function WorkCommentsSection({
                   </option>
                 ))}
               </HairlineSelect>
-            ) : null}
-
-            {canUseBlindAlias && viewerState?.blindStageAliasCode ? (
-              <div className="flex flex-col gap-1 border border-[var(--border-hair)] bg-[var(--bg-sheet)] px-3.5 py-2.5">
-                <label
-                  htmlFor={blindCheckboxId}
-                  className="inline-flex min-h-[44px] cursor-pointer items-center gap-2.5 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-primary)]"
-                >
-                  <input
-                    id={blindCheckboxId}
-                    type="checkbox"
-                    checked={asAnonymousWorkAuthor}
-                    onChange={(e) => setAsAnonymousWorkAuthor(e.target.checked)}
-                    disabled={submitting}
-                    className="h-4 w-4 accent-[var(--ink-primary)]"
-                  />
-                  <span>
-                    {formatSiteCopy(workCopy.blindAuthorOptInTemplate, {
-                      code: viewerState.blindStageAliasCode,
-                    })}
-                  </span>
-                </label>
-                <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]">
-                  {workCopy.blindAuthorTimingHint}
-                </p>
-              </div>
             ) : null}
 
             <HairlineTextarea

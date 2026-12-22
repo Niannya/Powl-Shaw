@@ -155,7 +155,7 @@ describe("sitewide audit regressions", () => {
     expect(byPrivateLogin.authors).toEqual([]);
 
     // Full-width CJK punctuation must match raw & NFKC queries,
-    // malformed JSON profile columns must not break search, and unrevealed blind-review pens must NOT leak.
+    // malformed JSON profile columns must not break search, and pens used only on sealed works must stay private.
     const adminLike = await seedUser(db.client, { username: "login-fixture-c" });
     await db.client.execute({
       sql: `UPDATE users
@@ -177,7 +177,8 @@ describe("sitewide audit regressions", () => {
       title: "盲审稿",
       visibility: "submitted_sealed",
     });
-    await seedWorkAuthor(db.client, { workId: blindWork, authorId: blindPen, isRevealed: 0 });
+    await seedWorkAuthor(db.client, { workId: blindWork, authorId: blindPen });
+    expect(await searchAskboxWorks(db.client, null, { q: "盲审稿" })).toEqual([]);
 
     const byFullWidth = await searchPublicGroups(db.client, null, "样例（丙）");
     expect(byFullWidth.authors).toHaveLength(1);

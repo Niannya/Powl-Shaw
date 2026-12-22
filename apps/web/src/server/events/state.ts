@@ -12,12 +12,10 @@ import {
 } from "@powlshaw/contracts";
 
 import { withWriteTransaction } from "../auth/identity.ts";
-import { canManageEvent, canPlanEvents } from "../auth/management.ts";
+import { canPlanEvents } from "../auth/management.ts";
 import { recordAdminAuditLog } from "../admin/audit.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { isAdminEngagedWithEvent } from "./conflicts.ts";
-import { readEventVisibility } from "./visibility.ts";
 import { eventAllowsIntake, eventAllowsReview } from "./lifecycle.ts";
 
 export type EventWriteErrorCode =
@@ -68,8 +66,6 @@ type EventStateRow = {
   readonly round_code: string | null;
   readonly category: "powlshaw_main" | "special_event";
   readonly edition_number: number | null;
-  readonly blind_release_mode: "immediate" | "at_deadline";
-  readonly capabilities_config_json: string;
   readonly intake_open: number | null;
   readonly review_open: number | null;
   readonly taken_down_at: string | null;
@@ -98,7 +94,7 @@ async function loadEventBySlug(
 ): Promise<EventStateRow | null> {
   const result = await tx.execute({
     sql: `SELECT id, slug, title, round_code, status, version, parent_event_id, category, edition_number,
-                 blind_release_mode, capabilities_config_json, intake_open, review_open,
+                 intake_open, review_open,
                  taken_down_at, taken_down_reason, writing_deadline_at,
                  review_deadline_at, errata_log_json
             FROM events WHERE ${eventId ? "id" : "slug"} = ? LIMIT 1`,
@@ -474,12 +470,7 @@ async function saveEvent(
   if (!parsed.success) return eventWriteFailure("invalid_input", 400);
   const input = parsed.data;
   if (input.slug === "current") return eventWriteFailure("reserved_slug", 400);
-  if (
-    input.blindReleaseMode !== "immediate" ||
-    input.capabilities.visibilityMode !== "public_signed" ||
-    !input.title.trim()
-  )
-    return eventWriteFailure("invalid_input", 400);
+  if (!input.title.trim()) return eventWriteFailure("invalid_input", 400);
   return withWriteTransaction(client, async (tx) => {
     if (!(await canPlanEvents(tx, actorId))) return eventWriteFailure("forbidden", 403);
     const event = mode === "edit" ? await loadEventBySlug(tx, input.slug, input.eventId) : null;
@@ -566,12 +557,30 @@ async function saveEvent(
     const roster = await planRoster(tx, id, input, now);
     if (!roster.ok) return roster;
     const intake = input.acceptingSubmissions ?? (event ? eventAllowsIntake(event) : false);
-    // Never turn a legacy blind event into a public source through a metadata edit.
-    const capabilities = JSON.stringify(
-      Object.assign({}, input.capabilities, {
-        visibilityMode: readEventVisibility(event?.capabilities_config_json ?? "{}").visibilityMode,
-      }),
-    );
+    const capabilities = JSON.stringify({
+      visibilityMode: "public_signed",
+      ...(input.capabilities.allowOfflineKeywordsDisplay !== undefined
+        ? { allowOfflineKeywordsDisplay: input.capabilities.allowOfflineKeywordsDisplay }
+        : {}),
+      ...(input.capabilities.talkSummaryThreadId !== undefined
+        ? { talkSummaryThreadId: input.capabilities.talkSummaryThreadId }
+        : {}),
+      ...(input.capabilities.pairingMode !== undefined
+        ? { pairingMode: input.capabilities.pairingMode }
+        : {}),
+      ...(input.capabilities.credentialMode !== undefined
+        ? { credentialMode: input.capabilities.credentialMode }
+        : {}),
+      ...(input.capabilities.readingMode !== undefined
+        ? { readingMode: input.capabilities.readingMode }
+        : {}),
+      ...(input.capabilities.interactionMode !== undefined
+        ? { interactionMode: input.capabilities.interactionMode }
+        : {}),
+      ...(input.capabilities.ruleSnapshotKind !== undefined
+        ? { ruleSnapshotKind: input.capabilities.ruleSnapshotKind }
+        : {}),
+    });
     const fields = [
       parentId,
       input.slug,
@@ -646,7 +655,7 @@ export async function appendEventErratum(
   return withWriteTransaction(client, async (tx) => {
     const event = await loadEventBySlug(tx, input.eventSlug);
     if (!event || event.taken_down_at) return eventWriteFailure("not_found", 404);
-    if (!(await canManageEvent(tx, actorId, event.id))) {
+    if (!(await canPlanEvents(tx, actorId))) {
       return eventWriteFailure("forbidden", 403);
     }
     if (event.status !== "archived") {
@@ -720,8 +729,7 @@ async function changeLifecycle(
   return withWriteTransaction(client, async (tx) => {
     const event = await loadEventBySlug(tx, input.eventSlug);
     if (!event) return eventWriteFailure("not_found", 404);
-    if (!(await canManageEvent(tx, input.actorId, event.id)))
-      return eventWriteFailure("forbidden", 403);
+    if (!(await canPlanEvents(tx, input.actorId))) return eventWriteFailure("forbidden", 403);
     if (event.version !== input.expectedVersion)
       return eventWriteFailure("version_conflict", 409, { currentVersion: event.version });
     if (Boolean(event.taken_down_at) !== "restore" in change)
@@ -858,11 +866,7 @@ export async function decideSubmission(
   return withWriteTransaction(client, async (tx) => {
     const event = await loadEventBySlug(tx, input.eventSlug);
     if (!event || event.taken_down_at) return eventWriteFailure("not_found", 404);
-    if (
-      !(await canManageEvent(tx, actorId, event.id)) ||
-      (await isAdminEngagedWithEvent(tx, event.id, actorId))
-    )
-      return eventWriteFailure("forbidden", 403);
+    if (!(await canPlanEvents(tx, actorId))) return eventWriteFailure("forbidden", 403);
     const updated = await tx.execute({
       sql: `UPDATE event_submissions SET status_history_json=CASE WHEN ?='withdrawn' THEN json_insert(status_history_json,'$[#]',json_object('at',?,'status','withdrawn')) ELSE status_history_json END, advancement_status=?,manual_result_label=?,decided_by_id=?,decided_at=?
           WHERE id=? AND event_id=? AND advancement_status <> 'withdrawn'`,

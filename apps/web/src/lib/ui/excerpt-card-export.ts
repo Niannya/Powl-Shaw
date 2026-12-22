@@ -1,6 +1,5 @@
 import type { ReadingFont } from "@powlshaw/contracts";
 import {
-  ensureFontFamiliesReadyForText,
   ensureReadingFontReadyForText,
   extractCustomFontId,
   resolveReadingFontStack,
@@ -468,12 +467,9 @@ function drawHorizontalCard(
   const firstLineIndentPx = input.firstLineIndent ? Math.round(quoteFontSize * 2) : 0;
 
   measureCtx.font = `400 ${quoteFontSize}px ${activeFont.family}`;
-  let quoteLines = wrapKinsokuLines(
-    (s) => measureCtx.measureText(s).width,
-    quote,
-    quoteMaxW,
-    { firstLineIndentPx },
-  );
+  let quoteLines = wrapKinsokuLines((s) => measureCtx.measureText(s).width, quote, quoteMaxW, {
+    firstLineIndentPx,
+  });
 
   const rawNote = input.includeNote && input.noteText ? input.noteText.trim() : "";
   const trimmedNote =
@@ -511,8 +507,7 @@ function drawHorizontalCard(
   measureCtx.font = `400 11px ${FONT_MONO}`;
   const urlLines = urlText ? wrapBoundedLines(measureCtx, urlText, contentW, 1) : [];
 
-  const headerZoneH =
-    input.style === "vermilion" ? 48 : input.style === "celadon" ? 36 : 32;
+  const headerZoneH = input.style === "vermilion" ? 48 : input.style === "celadon" ? 36 : 32;
   const footerMetaH =
     sourceLines.length * 23 +
     chapterLines.length * 20 +
@@ -522,7 +517,13 @@ function drawHorizontalCard(
 
   // Enforce strict safe canvas height so dense multi-line excerpts never blow mobile WebView pixel budgets.
   const maxBodyBudgetH =
-    MAX_SAFE_CANVAS_HEIGHT - outerPad * 2 - innerPadTop - headerZoneH - 30 - footerZoneH - innerPadBottom;
+    MAX_SAFE_CANVAS_HEIGHT -
+    outerPad * 2 -
+    innerPadTop -
+    headerZoneH -
+    30 -
+    footerZoneH -
+    innerPadBottom;
   let truncated = initialTruncated;
 
   const measureNoteHeight = (lines: readonly WrappedExcerptLine[]) => {
@@ -936,7 +937,10 @@ export function drawExcerptCardSync(
  * Returns `false` synchronously (`0ms`) when warm; otherwise awaits only missing font shards
  * with a bounded timeout and returns `true` so callers can trigger a single crisp repaint.
  */
-export async function ensureExcerptFontsReady(input: ExcerptCardInput): Promise<boolean> {
+export async function ensureExcerptFontsReady(
+  input: ExcerptCardInput,
+  onLateReady?: () => void,
+): Promise<boolean> {
   if (typeof document === "undefined" || !document.fonts) return false;
   const { text } = clampExcerptText(input.quoteText, input.sourceKind);
   const titleAndAuthor = `${input.sourceTitle}${input.sourceAuthor}`;
@@ -987,11 +991,25 @@ export async function ensureExcerptFontsReady(input: ExcerptCardInput): Promise<
 
   if (tasks.length === 0) return false;
 
+  let timedOut = false;
+  const allSettled = Promise.allSettled(tasks).then((list) =>
+    list.some((item) => item.status === "fulfilled" && item.value),
+  );
+  if (onLateReady) {
+    void allSettled.then((loadedAny) => {
+      if (timedOut && loadedAny) {
+        onLateReady();
+      }
+    });
+  }
   const outcome = await Promise.race([
-    Promise.allSettled(tasks).then((list) =>
-      list.some((item) => item.status === "fulfilled" && item.value),
+    allSettled,
+    new Promise<boolean>((resolve) =>
+      window.setTimeout(() => {
+        timedOut = true;
+        resolve(false);
+      }, FONT_READY_TIMEOUT_MS),
     ),
-    new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), FONT_READY_TIMEOUT_MS)),
   ]);
   if (outcome && document.fonts.ready) {
     await Promise.race([

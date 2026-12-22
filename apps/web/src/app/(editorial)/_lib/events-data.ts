@@ -337,18 +337,8 @@ async function loadEventVolume(
   eventSlug: string,
   audience: "guest" | "member",
 ) {
-  const [volume, isBlindImmediate] = await Promise.all([
-    getEventVolumeView(client, { eventSlug, audience }),
-    checkBlindImmediate(client, eventSlug),
-  ]);
-  return { volume, isBlindImmediate };
-}
-
-async function checkBlindImmediate(
-  _client: Awaited<ReturnType<typeof getDatabase>>["client"],
-  _eventSlug: string,
-): Promise<boolean> {
-  return false;
+  const volume = await getEventVolumeView(client, { eventSlug, audience });
+  return { volume, isBlindImmediate: false };
 }
 
 export async function loadEventPublicAskbox(

@@ -1,4 +1,6 @@
 import { it, expect, vi, beforeEach, afterEach } from "vitest";
+import { ensureFtsTable } from "../packages/db/src/fts";
+import { hashSessionToken } from "../apps/web/src/server/auth/session";
 import {
   createP2Database,
   seedAuthor,
@@ -8,6 +10,7 @@ import {
   seedChapter,
   seedEvent,
   seedJudge,
+  seedSession,
   seedTrack,
   seedSubmission,
   seedComment,
@@ -26,16 +29,32 @@ const { loadCuratorEventDetailData } = await vi.importActual<{
   loadCuratorEventDetailData(
     actor: Awaited<ReturnType<typeof staff>>,
     slug: string,
-  ): Promise<{ submissions: { canEdit: boolean }[] } | null>;
+  ): Promise<{ submissions: { workId: string; canEdit: boolean }[] } | null>;
 }>("../apps/web/src/app/(editorial)/desk/curator/_data");
 vi.mock("server-only", () => ({}));
-vi.mock("next/headers", () => ({}));
+vi.mock("../apps/web/node_modules/next/headers.js", () => ({
+  cookies: async () => ({ get: () => ({ value: "workbook-session" }) }),
+}));
 vi.mock("next/navigation", () => ({}));
 vi.mock("@/server/db", () => ({ getDatabase: async () => db }));
 vi.mock("@/app/(editorial)/desk/_data", () => ({}));
 vi.mock("@/server/auth/management", () => import("../apps/web/src/server/auth/management"));
 vi.mock("@/server/events/lifecycle", () => import("../apps/web/src/server/events/lifecycle"));
 vi.mock("@/server/events/conflicts", () => import("../apps/web/src/server/events/conflicts"));
+vi.mock("@/config/event-copy", () => import("../apps/web/src/config/event-copy"));
+vi.mock("@/lib/ui/site-copy-server", () => ({
+  getResolvedSiteCopyCached: async () => ({ errors: {} }),
+}));
+vi.mock(
+  "@/lib/server/review-body-html",
+  () => import("../apps/web/src/lib/server/review-body-html"),
+);
+vi.mock("@/lib/server/xlsx-bridge", () => ({}));
+vi.mock("@/server/uploads/validation", () => ({}));
+vi.mock("@/server/auth/identity", () => import("../apps/web/src/server/auth/identity"));
+vi.mock("@/server/search/documents", () => import("../apps/web/src/server/search/documents"));
+vi.mock("@/server/cache/pending-tags", () => import("../apps/web/src/server/cache/pending-tags"));
+vi.mock("@/server/events/state", () => ({}));
 vi.mock(
   "@/server/works/manuscript-access",
   () => import("../apps/web/src/server/works/manuscript-access"),
@@ -93,7 +112,7 @@ it("keeps overview eligibility queries bounded across fresh works and matches in
   expect(data.works.filter((w) => w.canSelfWithdraw)).toHaveLength(11);
   expect(spy.mock.calls.length).toBeLessThanOrEqual(6);
 });
-it("loads 100 manuscripts with a fixed query budget and checks hidden conflicts", async () => {
+it("loads all 100 editable published manuscripts within budget and excludes sealed submissions", async () => {
   const actor = await staff();
   const eventId = await seedEvent(db.client, { slug: "edition" });
   const trackId = await seedTrack(db.client, { eventId });
@@ -113,6 +132,77 @@ it("loads 100 manuscripts with a fixed query budget and checks hidden conflicts"
   const spy = vi.spyOn(db.client, "execute");
   const data = await loadCuratorEventDetailData(actor, "edition");
   expect(data?.submissions).toHaveLength(100);
-  expect(data?.submissions.filter((w) => w.canEdit)).toHaveLength(99);
+  expect(data?.submissions.map((row) => row.workId)).not.toContain(hidden);
+  expect(data?.submissions.filter((w) => w.canEdit)).toHaveLength(100);
   expect(spy.mock.calls.length).toBeLessThanOrEqual(25);
+});
+
+it("imports reviews by active event, track and work visibility regardless of old credit flags", async () => {
+  const { commitEditorialWorkbookImportAction } = await vi.importActual<{
+    commitEditorialWorkbookImportAction(input: {
+      eventSlug: string;
+      rows: readonly Record<string, unknown>[];
+    }): Promise<unknown>;
+  }>("../apps/web/src/app/(editorial)/desk/curator/actions");
+  const actor = await staff();
+  await ensureFtsTable(db.db);
+  await seedSession(db.client, {
+    userId: actor.id,
+    tokenHash: hashSessionToken("workbook-session"),
+    expiresAt: new Date(Date.now() + 60_000).toISOString(),
+  });
+  const eventSlug = "import-edition";
+  const eventId = await seedEvent(db.client, { slug: eventSlug });
+  const trackId = await seedTrack(db.client, { eventId, slug: "fiction" });
+  const otherTrack = await seedTrack(db.client, { eventId, slug: "poetry" });
+  const otherEvent = await seedEvent(db.client, { slug: "other-edition" });
+  const otherEventTrack = await seedTrack(db.client, { eventId: otherEvent, slug: "fiction" });
+  const authorId = await seedAuthor(db.client, { slug: "import-writer" });
+  const works = [
+    ["public-work", "published"],
+    ["member-work", "members_only"],
+    ["legacy-work", "submitted_sealed"],
+    ["draft-work", "draft"],
+    ["pending-work", "pending_review"],
+    ["withdrawn-work", "published", { advancementStatus: "withdrawn" }],
+    ["other-track", "published", { trackId: otherTrack }],
+    ["other-event", "published", { eventId: otherEvent, trackId: otherEventTrack }],
+  ] as const;
+  for (const [slug, visibility, overrides] of works) {
+    const workId = await seedWork(db.client, { slug, visibility });
+    await seedWorkAuthor(db.client, {
+      workId,
+      authorId,
+      isRevealed: visibility === "submitted_sealed" ? 1 : 0,
+    });
+    await seedSubmission(db.client, { eventId, trackId, workId, ...overrides });
+  }
+  const rows = works.map(([workSlug], index) => ({
+    status: "create",
+    reviewRef: "ref-" + index,
+    workSlug,
+    trackSlug: "fiction",
+    judgeDisplayName: "评委甲",
+    newBodyMarkdown: "评议正文",
+    passVote: null,
+    version: 1,
+  }));
+  expect(await commitEditorialWorkbookImportAction({ eventSlug, rows })).toEqual({
+    ok: true,
+    data: { created: 2, updated: 0, skipped: works.length - 2 },
+  });
+  const reviewed = await db.client.execute(
+    "SELECT w.slug FROM reviews r JOIN event_submissions s ON s.id=r.submission_id JOIN works w ON w.id=s.work_id ORDER BY w.slug",
+  );
+  expect(reviewed.rows.map((row) => row["slug"])).toEqual(["member-work", "public-work"]);
+  const legacy = await db.client.execute("SELECT visibility FROM works WHERE slug='legacy-work'");
+  expect(legacy.rows[0]?.["visibility"]).toBe("submitted_sealed");
+  await db.client.execute({
+    sql: "UPDATE events SET taken_down_at = ? WHERE id = ?",
+    args: [new Date().toISOString(), eventId],
+  });
+  expect(await commitEditorialWorkbookImportAction({ eventSlug, rows })).toMatchObject({
+    ok: false,
+    error: { code: "not_found" },
+  });
 });

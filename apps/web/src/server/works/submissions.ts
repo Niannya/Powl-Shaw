@@ -25,7 +25,7 @@ export async function planSubmissions(
   workId: string,
   actorId: string,
   payload: PublishWorkPayload,
-  anonymous: boolean,
+  legacySealed: boolean,
   actorIsOwner: boolean,
 ): Promise<SubmissionPlan | WorksWriteFailure> {
   if (
@@ -62,7 +62,7 @@ export async function planSubmissions(
     (plan.events.length || requests.length || withdraw.size) &&
     payload.visibility !== "published" &&
     payload.visibility !== "members_only" &&
-    payload.visibility !== "submitted_sealed"
+    !legacySealed
   )
     return worksWriteFailure("invalid_input", 400);
   if (!requests.length && !withdraw.size) return plan;
@@ -78,7 +78,7 @@ export async function planSubmissions(
     if (!prior) return worksWriteFailure("event_not_found", 404);
     if (!allowed(prior)) return worksWriteFailure("event_closed", 409);
     if (prior["advancement_status"] === "withdrawn") continue;
-    if (anonymous) return worksWriteFailure("event_conflict", 409);
+    if (legacySealed) return worksWriteFailure("event_conflict", 409);
     plan.withdraw.push(readString(prior["id"]));
   }
   const seen = new Set<string>();
@@ -92,7 +92,7 @@ export async function planSubmissions(
         return worksWriteFailure("event_conflict", 409);
       continue;
     }
-    if (anonymous) return worksWriteFailure("event_conflict", 409);
+    if (legacySealed) return worksWriteFailure("event_conflict", 409);
     const event = (
       await tx.execute({
         sql: "SELECT id, status, intake_open, taken_down_at FROM events WHERE slug = ?",

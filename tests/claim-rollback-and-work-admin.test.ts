@@ -65,7 +65,7 @@ describe("claim self-rollback, admin work-author management, and site-wide edito
       workId: workB,
       authorId: sourceAuthor,
       role: "owner",
-      isRevealed: 1,
+      isRevealed: 0,
     });
 
     // Submit & cancel a pending claim first

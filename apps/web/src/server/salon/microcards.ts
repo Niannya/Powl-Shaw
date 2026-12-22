@@ -3,8 +3,7 @@
  *
  * 微匣只服务已可见的站内作品：公开（`published`）与登录成员视角下的
  * `members_only`。计数只认 `work_marks.is_public = 1` 的公开点格子（已读 /
- * 想读 / 非空短评），私有标记永不外泄；署名只要有一条 `work_authors` 未揭面
- * 就将整条署名降级为「匿名」，绝不输出部分笔名或阶段码。
+ * 想读 / 非空短评），私有标记永不外泄。仅展示已认领的署名。
  */
 import type { SalonWorkMicroCardDto } from "@powlshaw/contracts";
 
@@ -16,7 +15,6 @@ export interface SalonReferenceResolveOptions {
   readonly allowMembersOnly: boolean;
 }
 
-const ANONYMOUS_BYLINE = "匿名";
 const BYLINE_SEPARATOR = " · ";
 const IN_CHUNK = 100;
 
@@ -31,7 +29,6 @@ interface MicroCardCreditRow {
   readonly work_id: string;
   readonly sort_order: number;
   readonly author_id: string;
-  readonly is_revealed: number;
   readonly display_name: string;
   readonly claimed_by_user_id: string | null;
 }
@@ -78,11 +75,7 @@ function visibilityAllowed(row: MicroCardWorkRow, options: SalonReferenceResolve
   return options.allowMembersOnly === true && row.visibility === "members_only";
 }
 
-/** 缺少署名或存在未揭面署名时显示匿名。全部揭面后仅显示已认领的署名。 */
 export function resolveSalonWorkByline(credits: readonly MicroCardCreditRow[]): string {
-  if (credits.length === 0 || credits.some((credit) => credit.is_revealed !== 1)) {
-    return ANONYMOUS_BYLINE;
-  }
   const ordered = credits
     .filter((credit) => credit.claimed_by_user_id !== null)
     .sort(
@@ -131,11 +124,11 @@ async function loadCredits(
     const placeholders = chunk.map(() => "?").join(",");
     const result = await client.execute({
       sql: `SELECT wa.work_id AS work_id, wa.sort_order AS sort_order,
-                   wa.author_id AS author_id, wa.is_revealed AS is_revealed,
+                   wa.author_id AS author_id,
                    a.display_name AS display_name, a.claimed_by_user_id AS claimed_by_user_id
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
-             WHERE wa.work_id IN (${placeholders})
+             WHERE a.claimed_by_user_id IS NOT NULL AND wa.work_id IN (${placeholders})
              ORDER BY wa.work_id ASC, wa.sort_order ASC, wa.author_id ASC`,
       args: chunk,
     });
@@ -145,7 +138,6 @@ async function loadCredits(
         work_id: readString(row.work_id),
         sort_order: readCount(row.sort_order),
         author_id: readString(row.author_id),
-        is_revealed: readCount(row.is_revealed),
         display_name: readString(row.display_name),
         claimed_by_user_id:
           typeof row.claimed_by_user_id === "string" ? row.claimed_by_user_id : null,

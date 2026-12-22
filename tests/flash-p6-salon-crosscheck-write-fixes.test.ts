@@ -192,7 +192,6 @@ async function seedNotification(db: LibsqlClient, input: NotificationSeed): Prom
   return id;
 }
 
-/** 建一篇 members_only 盲引帖（未揭面作品 → 阶段代称「夜航」）。 */
 async function createBlindMembersPost(f: Fixture): Promise<string> {
   const created = await createSalonPost(f.db, {
     actor: f.owner,
@@ -218,10 +217,10 @@ beforeEach(async () => {
 // ---------------------------------------------------------------------------
 
 describe("F1 盲引署名：编辑三态与公开翻转", () => {
-  it("F1-1 仅改正文（quoteSource 键缺失）：display_name 保持「夜航」，author_id 与引用快照不变", async () => {
+  it("仅改正文保留昵称及引用快照", async () => {
     const postId = await createBlindMembersPost(f);
     const before = await readPost(f.db, postId);
-    expect(before?.["display_name"]).toBe("夜航");
+    expect(before?.["display_name"]).toBe("沙龙主笔");
     expect(before?.["author_id"]).toBeNull();
     expect(before?.["source_work_id"]).toBe(f.blindWorkId);
 
@@ -237,14 +236,14 @@ describe("F1 盲引署名：编辑三态与公开翻转", () => {
     expect(updated.ok).toBe(true);
 
     const after = await readPost(f.db, postId);
-    expect(after?.["display_name"]).toBe("夜航");
+    expect(after?.["display_name"]).toBe("沙龙主笔");
     expect(after?.["author_id"]).toBeNull();
     expect(after?.["source_work_id"]).toBe(f.blindWorkId);
     expect(after?.["source_ref_json"]).toBe(before?.["source_ref_json"]);
     expect(after?.["body_markdown"]).toBe("改稿，夜色仍在");
   });
 
-  it("F1-2 带自有笔名创建的盲引帖：无键编辑仍保留 author_id 与阶段代称", async () => {
+  it("仅改正文保留已选笔名和 author_id", async () => {
     const created = await createSalonPost(f.db, {
       actor: f.owner,
       now: NOW,
@@ -257,7 +256,7 @@ describe("F1 盲引署名：编辑三态与公开翻转", () => {
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const before = await readPost(f.db, created.postId);
-    expect(before?.["display_name"]).toBe("夜航");
+    expect(before?.["display_name"]).toBe("认领笔名");
     expect(before?.["author_id"]).toBe(f.ownerAuthorId);
 
     const updated = await updateSalonPost(f.db, {
@@ -268,7 +267,7 @@ describe("F1 盲引署名：编辑三态与公开翻转", () => {
     });
     expect(updated.ok).toBe(true);
     const after = await readPost(f.db, created.postId);
-    expect(after?.["display_name"]).toBe("夜航");
+    expect(after?.["display_name"]).toBe("认领笔名");
     expect(after?.["author_id"]).toBe(f.ownerAuthorId);
   });
 
@@ -324,7 +323,7 @@ describe("F1 盲引署名：编辑三态与公开翻转", () => {
     expect(afterPublish?.["display_name"]).not.toBe("匿名");
   });
 
-  it("F1-5 members_only→public 未重传引用：§1.4 重跑返 403，整行零变化", async () => {
+  it("转为公开时保留公开作品的来源快照", async () => {
     const postId = await createBlindMembersPost(f);
     const before = await readPost(f.db, postId);
 
@@ -334,17 +333,13 @@ describe("F1 盲引署名：编辑三态与公开翻转", () => {
       rawInput: postInputKeepingQuote({ bodyMarkdown: "想公开的改稿", visibility: "public" }),
       now: new Date(NOW.getTime() + MINUTE),
     });
-    expect(published.ok).toBe(false);
-    if (published.ok) return;
-    expect(published.code).toBe("blind_work_public_quote_blocked");
-    expect(published.status).toBe(403);
-
+    expect(published.ok).toBe(true);
     const after = await readPost(f.db, postId);
-    expect(JSON.stringify(after)).toBe(JSON.stringify(before));
-    expect(after?.["visibility"]).toBe("members_only");
-    expect(after?.["display_name"]).toBe("夜航");
-    expect(after?.["body_markdown"]).toBe(before?.["body_markdown"]);
-    expect(after?.["updated_at"]).toBeNull();
+    expect(after?.["visibility"]).toBe("public");
+    expect(after?.["source_ref_json"]).toBe(before?.["source_ref_json"]);
+    expect(after?.["display_name"]).toBe("沙龙主笔");
+    expect(after?.["body_markdown"]).toBe("想公开的改稿");
+    expect(after?.["updated_at"]).not.toBeNull();
   });
 
   it("F1-6 显式改引公开作品并转 public：display_name 为 username，不残留匿名/阶段代称", async () => {

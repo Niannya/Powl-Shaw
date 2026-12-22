@@ -334,7 +334,7 @@ describe("createSalonPost", () => {
     expect(source["workId"]).toBe(f.secondWorkId);
   });
 
-  it("public 帖引用未揭面作品引文返回 403 且不落库", async () => {
+  it("公开帖子可以引用带有旧标记的已发布作品", async () => {
     const f = await setup();
     const result = await createSalonPost(f.db, {
       actor: f.owner,
@@ -349,14 +349,11 @@ describe("createSalonPost", () => {
       }),
       now: NOW,
     });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.status).toBe(403);
-    expect(result.code).toBe("blind_work_public_quote_blocked");
-    expect(await countRows(f.db, "salon_posts")).toBe(0);
+    expect(result.ok).toBe(true);
+    expect(await countRows(f.db, "salon_posts")).toBe(1);
   });
 
-  it("members_only 帖引用未揭面作品成功且不泄漏真实署名", async () => {
+  it("成员帖可摘引公开作品，快照不保存额外署名", async () => {
     const f = await setup();
     const result = await createSalonPost(f.db, {
       actor: f.owner,
@@ -382,17 +379,10 @@ describe("createSalonPost", () => {
     expect(source["workId"]).toBe(f.blindWorkId);
     expect(source["quoteText"]).toBe("被藏起的句子");
 
-    // 匿名称谓：任何落库快照都不得出现未揭面笔名的真实 display_name。
-    const snapshot = JSON.stringify(source);
-    expect(snapshot).not.toContain("认领笔名");
-    const storedDisplay =
-      source["displayName"] ?? source["displayNameOverride"] ?? source["authorDisplayName"];
-    if (storedDisplay !== undefined && storedDisplay !== null) {
-      expect(["夜航", "匿名"]).toContain(String(storedDisplay));
-    }
+    expect(JSON.stringify(source)).not.toMatch(/夜航|认领笔名/);
   });
 
-  it("members_only 帖不泄漏未揭面真名（无自有未揭面 credit 时为匿名）", async () => {
+  it("非作者摘引的快照不含原作者笔名或阶段码", async () => {
     const f = await setup();
     const result = await createSalonPost(f.db, {
       actor: f.other,
@@ -667,7 +657,7 @@ describe("updateSalonPost", () => {
     expect(row?.["visibility"]).toBe("members_only");
   });
 
-  it("members_only 盲引文帖改为 public 且未重发 quoteSource 仍 403", async () => {
+  it("引用公开作品的成员帖可以保留引用转为公开", async () => {
     const f = await setup();
     const created = await createSalonPost(f.db, {
       actor: f.owner,
@@ -693,13 +683,11 @@ describe("updateSalonPost", () => {
       rawInput,
       now: new Date(NOW.getTime() + MINUTE),
     });
-    expect(result.ok).toBe(false);
-    if (result.ok) return;
-    expect(result.status).toBe(403);
-    expect(result.code).toBe("blind_work_public_quote_blocked");
+    expect(result.ok).toBe(true);
 
     const row = await readPost(f.db, created.postId);
-    expect(row?.["visibility"]).toBe("members_only");
+    expect(row?.["visibility"]).toBe("public");
+    expect(row?.["source_work_id"]).toBe(f.blindWorkId);
   });
 
   it("members_only 盲引文帖显式撤销引文后可改为 public", async () => {
@@ -756,7 +744,7 @@ describe("updateSalonPost", () => {
   });
 });
 
-it("F1 回归：盲引帖仅改正文时保留阶段代称与 author_id", async () => {
+it("仅改正文保留已选笔名和 author_id", async () => {
   const f = await setup();
   const created = await createSalonPost(f.db, {
     actor: f.owner,
@@ -776,7 +764,7 @@ it("F1 回归：盲引帖仅改正文时保留阶段代称与 author_id", async 
   if (!created.ok) return;
 
   const before = await readPost(f.db, created.postId);
-  expect(before?.["display_name"]).toBe("夜航");
+  expect(before?.["display_name"]).toBe("认领笔名");
   expect(before?.["author_id"]).toBe(f.ownerAuthorId);
 
   const editInput = postInput({
@@ -794,7 +782,7 @@ it("F1 回归：盲引帖仅改正文时保留阶段代称与 author_id", async 
   expect(edited.ok).toBe(true);
 
   const after = await readPost(f.db, created.postId);
-  expect(after?.["display_name"]).toBe("夜航");
+  expect(after?.["display_name"]).toBe("认领笔名");
   expect(after?.["author_id"]).toBe(f.ownerAuthorId);
   expect(after?.["source_work_id"]).toBe(f.blindWorkId);
   expect(after?.["source_ref_json"]).not.toBeNull();
@@ -817,7 +805,7 @@ it("F1 回归：显式撤销引文后署名回退登录用户名", async () => {
   });
   expect(created.ok).toBe(true);
   if (!created.ok) return;
-  expect((await readPost(f.db, created.postId))?.["display_name"]).toBe("夜航");
+  expect((await readPost(f.db, created.postId))?.["display_name"]).toBe("沙龙主笔");
 
   const edited = await updateSalonPost(f.db, {
     actor: f.owner,

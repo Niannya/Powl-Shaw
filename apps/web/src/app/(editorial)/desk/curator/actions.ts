@@ -11,10 +11,10 @@ import {
   type AppendEventErratumInput,
   type EventStatus,
   type ReviewPassVote,
+  type SiteCopyCatalog,
   type UpsertEventInput,
 } from "@powlshaw/contracts";
 import { EVENT_COPY } from "@/config/event-copy";
-import { isAdminEngagedWithEvent } from "@/server/events/conflicts";
 import { getResolvedSiteCopyCached } from "@/lib/ui/site-copy-server";
 import { renderReviewBodyHtml } from "@/lib/server/review-body-html";
 import {
@@ -132,26 +132,29 @@ function workbookReviewInScope(alias: "r" | "tr" | "reviews") {
  ))`;
 }
 
-async function isEventBlindConflictBlocked(
-  client: Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">,
+async function resolveWorkbookEvent(
+  client: ManagementClient,
+  actorId: string,
   eventSlug: string,
-  _actorId: string,
-): Promise<{
-  readonly eventId: string | null;
-  readonly eventTitle: string;
-  readonly blocked: boolean;
-}> {
-  const evRes = await client.execute({
+  errors: SiteCopyCatalog["errors"],
+): Promise<ActionResult<{ eventId: string; eventTitle: string }>> {
+  const result = await client.execute({
     sql: "SELECT id, title FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
     args: [eventSlug],
   });
-  const ev = evRes.rows[0];
-  if (!ev) return { eventId: null, eventTitle: "", blocked: false };
-  return {
-    eventId: String(ev["id"]),
-    eventTitle: String(ev["title"] ?? ""),
-    blocked: false,
-  };
+  const event = result.rows[0];
+  if (!event) return { ok: false, error: { code: "not_found", message: errors.notFoundTitle } };
+  const eventId = String(event["id"]);
+  if (!(await canManageEvent(client, actorId, eventId))) {
+    return {
+      ok: false,
+      error: {
+        code: "forbidden",
+        message: mapEventError(errors.unexpectedErrorDescription, "forbidden"),
+      },
+    };
+  }
+  return { ok: true, data: { eventId, eventTitle: String(event["title"] ?? "") } };
 }
 
 type ManagementClient = Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">;
@@ -675,7 +678,7 @@ export async function appendCuratorErratumAction(
 
 /**
  * Manual Finalist / Advancement Confirmation (`05 §4 R3`, `D09`):
- * Never automatic; strictly records explicit curator/admin confirmation and rejects competing staff during blind phase.
+ * Requires explicit curator/admin confirmation.
  */
 export async function confirmSubmissionAdvancementAction(options: {
   readonly eventSlug: string;
@@ -737,34 +740,14 @@ export async function exportEditorialWorkbookAction(
     if (!staff) {
       return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
-    const conflictCheck = await isEventBlindConflictBlocked(
+    const event = await resolveWorkbookEvent(
       staff.client,
-      eventSlug,
       staff.actor.id,
+      eventSlug,
+      siteCopy.errors,
     );
-    if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
-    }
-    if (conflictCheck.blocked) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
-    const eventId = conflictCheck.eventId;
-    const eventTitle = conflictCheck.eventTitle;
-    if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
+    if (!event.ok) return event;
+    const { eventId, eventTitle } = event.data;
 
     const rowsRes = await staff.client.execute({
       sql: `SELECT r.id, COALESCE(NULLIF(u.profile_nickname,''),r.judge_display_name) AS judge_display_name, r.body_markdown, r.pass_vote,
@@ -895,33 +878,14 @@ export async function previewEditorialWorkbookImportAction(
       };
     }
 
-    const conflictCheck = await isEventBlindConflictBlocked(
+    const event = await resolveWorkbookEvent(
       staff.client,
-      eventSlug,
       staff.actor.id,
+      eventSlug,
+      siteCopy.errors,
     );
-    if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
-    }
-    if (conflictCheck.blocked) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
-    const eventId = conflictCheck.eventId;
-    if (!(await canManageEvent(staff.client, staff.actor.id, eventId))) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
+    if (!event.ok) return event;
+    const { eventId } = event.data;
 
     const bytes = new Uint8Array(await file.arrayBuffer());
     assertZipSafe(inspectZip(bytes));
@@ -1182,32 +1146,13 @@ export async function commitEditorialWorkbookImportAction(options: {
     if (!staff) {
       return { ok: false, error: { code: "forbidden", message: siteCopy.errors.unauthorized } };
     }
-    const conflictCheck = await isEventBlindConflictBlocked(
+    const event = await resolveWorkbookEvent(
       staff.client,
-      options.eventSlug,
       staff.actor.id,
+      options.eventSlug,
+      siteCopy.errors,
     );
-    if (!conflictCheck.eventId) {
-      return { ok: false, error: { code: "not_found", message: siteCopy.errors.notFoundTitle } };
-    }
-    if (conflictCheck.blocked) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
-    if (!(await canManageEvent(staff.client, staff.actor.id, conflictCheck.eventId!))) {
-      return {
-        ok: false,
-        error: {
-          code: "forbidden",
-          message: mapEventError(siteCopy.errors.unexpectedErrorDescription, "forbidden"),
-        },
-      };
-    }
+    if (!event.ok) return event;
 
     if (!Array.isArray(options.rows) || options.rows.length > 3000) {
       return {
@@ -1240,19 +1185,14 @@ export async function commitEditorialWorkbookImportAction(options: {
     const nowIso = now.toISOString();
 
     const outcome = await withWriteTransaction(staff.client, async (tx) => {
-      const evRes = await tx.execute({
-        sql: "SELECT id, slug FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
-        args: [options.eventSlug],
-      });
-      const ev = evRes.rows[0];
-      if (!ev) return null;
-      const eventId = String(ev["id"]);
-
-      if (
-        !(await canManageEvent(tx, staff.actor.id, eventId)) ||
-        (await isAdminEngagedWithEvent(tx, eventId, staff.actor.id))
-      )
-        return null;
+      const current = await resolveWorkbookEvent(
+        tx,
+        staff.actor.id,
+        options.eventSlug,
+        siteCopy.errors,
+      );
+      if (!current.ok || current.data.eventId !== event.data.eventId) return null;
+      const { eventId } = current.data;
       const [tracksRes, subsRes] = await Promise.all([
         tx.execute({
           sql: "SELECT id, slug FROM event_tracks WHERE event_id = ?",
@@ -1263,8 +1203,7 @@ export async function commitEditorialWorkbookImportAction(options: {
                   FROM event_submissions es
                   JOIN works w ON w.id = es.work_id
                  WHERE es.event_id = ? AND es.advancement_status <> 'withdrawn'
-                   AND w.visibility IN ('published','members_only')
-                   AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)`,
+                   AND w.visibility IN ('published','members_only')`,
           args: [eventId],
         }),
       ]);

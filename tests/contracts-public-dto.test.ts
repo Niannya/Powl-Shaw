@@ -197,7 +197,7 @@ describe("V6 public DTO projectors & zero-leak guarantees", () => {
     });
   });
 
-  it("projects single-layer WorkHoverPreviewDto with strict visibility/blind masking and explicit opt-in CSS source gate (D75)", () => {
+  it("projects single-layer WorkHoverPreviewDto with strict visibility and byline masking and explicit opt-in CSS source gate (D75)", () => {
     const rawCssWithNote =
       "/* 装帧手记：以潮汐行距模拟暗礁回声 */\n.poem { letter-spacing: 0.12em; }";
     const work = {
@@ -250,16 +250,20 @@ describe("V6 public DTO projectors & zero-leak guarantees", () => {
     expect(blindPreview?.isRevealed).toBe(false);
     expect(toPublicCustomCssSource(work, blindBylines)).toBeNull();
 
-    // members_only hidden from guest, visible to member, and never exposes public CSS drawer; draft/sealed always blocked.
+    // Member access does not make the work or its CSS public.
     const internalWork = { ...work, visibility: "members_only" as const };
     expect(toWorkHoverPreviewDto(internalWork, revealedBylines, "guest")).toBeNull();
     expect(toWorkHoverPreviewDto(internalWork, revealedBylines, "member")?.slug).toBe(
       "winter-bell",
     );
     expect(toPublicCustomCssSource(internalWork, revealedBylines)).toBeNull();
-    expect(
-      toWorkHoverPreviewDto({ ...work, visibility: "submitted_sealed" }, blindBylines, "member"),
-    ).toBeNull();
+    for (const visibility of ["draft", "pending_review", "submitted_sealed"] as const) {
+      const restricted = { ...work, visibility };
+      expect(toWorkHoverPreviewDto(restricted, revealedBylines, "guest")).toBeNull();
+      expect(toWorkHoverPreviewDto(restricted, revealedBylines, "member")).toBeNull();
+      expect(toWorkHoverPreviewDto(restricted, blindBylines, "member")).toBeNull();
+      expect(toPublicCustomCssSource(restricted, revealedBylines)).toBeNull();
+    }
     expect(
       toWorkHoverPreviewDto({ ...work, slug: "01ARZ3NDEKTSV4RRFFQ69G5FAV" }, revealedBylines),
     ).toBeNull();
@@ -281,11 +285,11 @@ describe("V6 public DTO projectors & zero-leak guarantees", () => {
       taken_down_reason: null,
       version: 1,
       cron_notified_flags: 0,
-      blind_release_mode: "at_deadline",
+      blind_release_mode: "immediate",
       require_submission_audit: 0,
       enable_pass_ticket: 1,
       capabilities_config_json: JSON.stringify({
-        visibilityMode: "stage_anonymous",
+        visibilityMode: "public_signed",
         talkSummaryThreadId: "ps10-talk-summary",
       }),
       active_rule_snapshot_id: null,

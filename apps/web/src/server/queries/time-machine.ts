@@ -6,9 +6,6 @@
  * - Dynamically maps all live editions (`powlshaw_main`), special events (`special_event`),
  *   multi-round series (D91), friendship matches (`*-friendship`), exchange writing buckets,
  *   and standalone/FOLIOS public works (`未分类`) onto the 2021 WordPress category tree.
- * - Preserves V6 blind-review safety (`D48`/`D54`): unrevealed or blind-phase works hide
- *   real pen names (`safeBylines`), omit exact dates/monthly archive buckets, and use
- *   deterministic hash ordering rather than submission timestamps.
  */
 import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
@@ -29,13 +26,11 @@ import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import { getDatabase } from "../db/index.ts";
 import {
   bylineLabel,
-  isBlindEvent,
   plainText,
   readNullableString,
   readNumber,
   readString,
   safeBylines,
-  sha256Hex,
   toChapterRow,
   toCommentRow,
   toEventRow,
@@ -327,10 +322,7 @@ function toPastCategoryRef(
   };
 }
 
-async function loadPastSnapshot(
-  client: LibsqlClient,
-  nowIso: string = new Date().toISOString(),
-): Promise<PastSnapshot> {
+async function loadPastSnapshot(client: LibsqlClient): Promise<PastSnapshot> {
   const [eventsRes, tracksRes, subsRes, worksRes, commentCountsRes, recentCommentsRes] =
     await Promise.all([
       client.execute({
@@ -376,12 +368,27 @@ async function loadPastSnapshot(
         args: [],
       }),
       client.execute({
-        sql: `SELECT c.id, c.work_id, c.user_id, c.author_id, c.display_name,
+        sql: `SELECT c.id, c.work_id, c.user_id, c.author_id, CASE WHEN c.author_id IS NULL THEN c.display_name ELSE a.display_name END AS display_name,
                      c.is_work_author_anon, c.content_html, c.created_at,
                      w.slug AS work_slug, w.title AS work_title
                 FROM comments c
+                LEFT JOIN authors a ON a.id=c.author_id AND a.claimed_by_user_id IS NOT NULL
                 JOIN works w ON w.id = c.work_id AND w.visibility = 'published'
-               WHERE c.deleted_at IS NULL
+               WHERE c.deleted_at IS NULL AND c.has_heimu_spoiler=0
+                 AND c.content_html NOT LIKE '%ps-block-heimu%'
+                 AND c.content_html NOT LIKE '%data-heimu%'
+                 AND (c.parent_comment_id IS NULL OR NOT EXISTS (
+                   WITH RECURSIVE anc(id) AS (
+                     SELECT c.parent_comment_id
+                     UNION
+                     SELECT pc.parent_comment_id FROM comments pc JOIN anc ON pc.id = anc.id
+                      WHERE pc.parent_comment_id IS NOT NULL
+                   )
+                   SELECT 1 FROM anc JOIN comments pc ON pc.id = anc.id
+                    WHERE pc.has_heimu_spoiler = 1
+                       OR pc.content_html LIKE '%ps-block-heimu%'
+                       OR pc.content_html LIKE '%data-heimu%'
+                 ))
                ORDER BY c.created_at DESC, c.id DESC
                LIMIT ?`,
         args: [RECENT_COMMENTS_LIMIT * 2],
@@ -421,7 +428,7 @@ async function loadPastSnapshot(
     commentCountByWorkId.set(readString(rec, "work_id"), readNumber(rec, "cnt"));
   }
 
-  // Filter out invalid/ULID-only works if anonymous; load credits in one batch.
+  // Filter out invalid/ULID-only works; load credits in one batch.
   const rawWorkRows: Array<{
     work: WorkRow;
     previewHtml: string;
@@ -460,16 +467,10 @@ async function loadPastSnapshot(
   const creditsByWorkId = await loadWorkCreditsByWorkIds(client, workIds);
   const workById = new Map(rawWorkRows.map((entry) => [entry.work.id, entry.work]));
 
-  // Detect works attached to any currently blind event so timestamps & ordering never leak.
-  const blindEventIds = new Set(
-    events.filter((event) => isBlindEvent(event, nowIso)).map((event) => event.id),
-  );
-  const blindWorkIds = new Set<string>();
   const subsByEventId = new Map<string, SubmissionRowLite[]>();
   const subsByEventTrack = new Map<string, Set<string>>();
   for (const sub of submissions) {
     if (!workById.has(sub.workId)) continue;
-    if (blindEventIds.has(sub.eventId)) blindWorkIds.add(sub.workId);
     const list = subsByEventId.get(sub.eventId);
     if (list) list.push(sub);
     else subsByEventId.set(sub.eventId, [sub]);
@@ -808,19 +809,18 @@ async function loadPastSnapshot(
   const finalizedSpecial = specialRootNodes.map((root) => nodeBySlug.get(root.slug)!);
   const finalizedUncategorized = nodeBySlug.get("uncategorized")!;
 
-  // Project summaries with strict blind safety and build monthly archive buckets.
+  // Project summaries and build monthly archive buckets.
   const archiveCounts = new Map<string, { year: number; month: number; count: number }>();
   const orderedPosts: SnapshotWork[] = [];
 
   for (const { work, previewHtml } of rawWorkRows) {
     const credits = creditsByWorkId.get(work.id) ?? [];
     const bylines = safeBylines(work, credits);
-    const isBlind = bylines.kind === "anonymous" || blindWorkIds.has(work.id);
     const byline = bylineLabel(bylines);
     const rawTimestamp = work.initial_published_at ?? work.created_at;
-    const publishedAt = isBlind ? null : rawTimestamp;
-    const dateLabel = isBlind ? null : formatChineseDate(rawTimestamp);
-    const ym = isBlind ? null : parseYearMonth(rawTimestamp);
+    const publishedAt = rawTimestamp;
+    const dateLabel = formatChineseDate(rawTimestamp);
+    const ym = parseYearMonth(rawTimestamp);
     if (ym) {
       const key = `${ym.year}-${String(ym.month).padStart(2, "0")}`;
       const existing = archiveCounts.get(key);
@@ -836,7 +836,7 @@ async function loadPastSnapshot(
       slug: work.slug,
       title: work.title,
       byline,
-      isBlind,
+      isBlind: false,
       publishedAt,
       dateLabel,
       archiveYear: ym?.year ?? null,
@@ -846,10 +846,7 @@ async function loadPastSnapshot(
       categories,
       href: postHref(work.slug),
     };
-    // Blind works never sort by submission timestamp; place them with deterministic hash key.
-    const sortKey = isBlind
-      ? `0000-00-00:${sha256Hex(`past:${work.id}`)}`
-      : `${rawTimestamp}:${work.id}`;
+    const sortKey = `${rawTimestamp}:${work.id}`;
     orderedPosts.push({ summary, sortKey, primaryBreadcrumb });
   }
 
@@ -907,7 +904,7 @@ async function loadPastSnapshot(
     if (!workEntry) continue;
     const badge = recentBadges.get(entry.id);
     const authorName = entry.isWorkAuthorAnon
-      ? entry.displayName || "匿名作者"
+      ? "匿名作者"
       : entry.authorId === null && badge
         ? badge.nickname
         : entry.displayName || "匿名读者";
@@ -976,11 +973,7 @@ async function searchPublishedWorkIds(
                     FROM work_authors wa
                     JOIN authors a ON a.id = wa.author_id
                    WHERE wa.work_id = w.id
-                     AND wa.is_revealed = 1
-                     AND NOT EXISTS (
-                       SELECT 1 FROM work_authors pending
-                        WHERE pending.work_id = w.id AND pending.is_revealed <> 1
-                     )) AS revealed_authors,
+                     AND a.claimed_by_user_id IS NOT NULL) AS claimed_authors,
                  (SELECT group_concat(wc.title || ' ' || wc.content_html, ' ')
                     FROM work_chapters wc
                    WHERE w.structure_mode = 'multi_chapter'
@@ -1007,11 +1000,7 @@ async function searchPublishedWorkIds(
                  SELECT 1 FROM work_authors wa
                  JOIN authors a ON a.id = wa.author_id
                   WHERE wa.work_id = w.id
-                    AND wa.is_revealed = 1
-                    AND NOT EXISTS (
-                      SELECT 1 FROM work_authors pending
-                       WHERE pending.work_id = w.id AND pending.is_revealed <> 1
-                    )
+                    AND a.claimed_by_user_id IS NOT NULL
                     AND (a.display_name LIKE ? ESCAPE '\\' OR a.display_name LIKE ? ESCAPE '\\')
                )
              )
@@ -1041,7 +1030,7 @@ async function searchPublishedWorkIds(
     const row = rawRow as RowRecord;
     const title = readString(row, "title").normalize("NFKC").toLowerCase();
     const subtitle = readString(row, "subtitle_hook").normalize("NFKC").toLowerCase();
-    const authorsText = readString(row, "revealed_authors").normalize("NFKC").toLowerCase();
+    const authorsText = readString(row, "claimed_authors").normalize("NFKC").toLowerCase();
     if (
       title.includes(needleLower) ||
       subtitle.includes(needleLower) ||
@@ -1209,7 +1198,9 @@ export async function loadPastSidebar(
   client: LibsqlClient,
   nowIso?: string,
 ): Promise<PastSidebarData> {
-  const snapshot = await loadPastSnapshot(client, nowIso);
+  // Retain the optional timestamp for existing sidebar callers.
+  void nowIso;
+  const snapshot = await loadPastSnapshot(client);
   return snapshot.sidebar;
 }
 
@@ -1221,7 +1212,7 @@ export async function loadPastHomeFeed(
   readonly feed: PastPaginatedFeed;
   readonly query: string;
 }> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  const snapshot = await loadPastSnapshot(client);
   const query = (options.query ?? "").trim();
   let items = snapshot.orderedPosts.map((item) => item.summary);
   if (query.length > 0) {
@@ -1262,7 +1253,7 @@ export async function loadPastCategoryArchive(
   segments: readonly string[],
   options: { readonly page?: number; readonly nowIso?: string } = {},
 ): Promise<{ readonly sidebar: PastSidebarData; readonly view: PastCategoryView | null }> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  const snapshot = await loadPastSnapshot(client);
   return projectCategoryArchive(snapshot, segments, options.page ?? 1);
 }
 
@@ -1289,12 +1280,7 @@ function projectMonthlyArchive(
     return { sidebar: snapshot.sidebar, label, feed: paginatePosts([], 1), valid: false };
   }
   const items = snapshot.orderedPosts
-    .filter(
-      (entry) =>
-        !entry.summary.isBlind &&
-        entry.summary.archiveYear === year &&
-        entry.summary.archiveMonth === month,
-    )
+    .filter((entry) => entry.summary.archiveYear === year && entry.summary.archiveMonth === month)
     .map((entry) => entry.summary);
   return {
     sidebar: snapshot.sidebar,
@@ -1315,7 +1301,7 @@ export async function loadPastMonthlyArchive(
   readonly feed: PastPaginatedFeed;
   readonly valid: boolean;
 }> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  const snapshot = await loadPastSnapshot(client);
   return projectMonthlyArchive(snapshot, year, month, options.page ?? 1);
 }
 
@@ -1367,7 +1353,7 @@ async function buildPastPostDetailFromSnapshot(
     credits,
   );
 
-  // Adjacent prev/next posts in the same primary leaf category (blind-safe ordering).
+  // Adjacent prev/next posts in the same primary leaf category.
   const leafCat = indexed.primaryBreadcrumb[indexed.primaryBreadcrumb.length - 1];
   const siblingIds = leafCat
     ? (snapshot.workIdsByCategorySlug.get(leafCat.slug) ?? new Set<string>())
@@ -1426,7 +1412,7 @@ export async function loadPastPostDetail(
   slug: string,
   options: { readonly chapterSlug?: string; readonly nowIso?: string } = {},
 ): Promise<{ readonly sidebar: PastSidebarData; readonly post: PastPostDetail | null }> {
-  const snapshot = await loadPastSnapshot(client, options.nowIso);
+  const snapshot = await loadPastSnapshot(client);
   return buildPastPostDetailFromSnapshot(client, snapshot, slug, options);
 }
 

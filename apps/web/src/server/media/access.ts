@@ -1,10 +1,6 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
-import { canPlanEvents } from "../auth/management.ts";
-import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import type { SessionActor } from "../auth/session";
 import { readingGateSql } from "../reading/permissions.ts";
-
-export { isAdminEngagedWithEvent, isAdminEngagedWithWork } from "../events/conflicts.ts";
 
 export type MediaDenialStatus = 403 | 404;
 export type MediaDecision =
@@ -14,34 +10,34 @@ export type MediaDecision =
 const DENY_NOT_FOUND: MediaDecision = { allow: false, status: 404, reason: "not_found" };
 const DENY_FORBIDDEN: MediaDecision = { allow: false, status: 403, reason: "forbidden" };
 
-interface AssetRow {
-  storage_key: unknown;
-  file_name: unknown;
-  mime_type: unknown;
-  scope: unknown;
-  chapter_index: unknown;
-  status: unknown;
-}
-
 async function findAsset(
   client: LibsqlClient,
   ownerType: string,
   ownerId: string,
   fileName: string,
-): Promise<AssetRow | null> {
+) {
   const result = await client.execute({
-    sql: `SELECT storage_key, file_name, mime_type, scope, chapter_index, status
+    sql: `SELECT storage_key, file_name
             FROM media_assets
            WHERE owner_type = ? AND owner_id = ? AND file_name = ? AND status = 'active'
            LIMIT 1`,
     args: [ownerType, ownerId, fileName],
   });
-  return (result.rows[0] as AssetRow | undefined) ?? null;
+  return result.rows[0] ?? null;
 }
 
-function allow(asset: AssetRow): MediaDecision {
-  return { allow: true, storageKey: String(asset.storage_key), fileName: String(asset.file_name) };
+function allow(asset: Record<string, unknown>): MediaDecision {
+  return {
+    allow: true,
+    storageKey: String(asset["storage_key"]),
+    fileName: String(asset["file_name"]),
+  };
 }
+
+/** Alias the work as w and bind the actor ID twice. */
+export const WORK_AUTHOR_SQL = `((w.visibility='draft' AND w.draft_owner_user_id=?)
+  OR EXISTS (SELECT 1 FROM work_authors wa JOIN authors pen ON pen.id=wa.author_id
+              WHERE wa.work_id=w.id AND pen.claimed_by_user_id=?))`;
 
 export async function isWorkAuthor(
   client: LibsqlClient,
@@ -49,53 +45,41 @@ export async function isWorkAuthor(
   userId: string,
 ): Promise<boolean> {
   const result = await client.execute({
-    sql: `SELECT 1 AS ok FROM work_authors wa
-            JOIN authors a ON a.id = wa.author_id
-           WHERE wa.work_id = ? AND a.claimed_by_user_id = ? UNION ALL SELECT 1 FROM works WHERE id=? AND visibility='draft' AND draft_owner_user_id=? LIMIT 1`,
-    args: [workId, userId, workId, userId],
+    sql: `SELECT 1 FROM works w WHERE w.id=? AND ${WORK_AUTHOR_SQL}`,
+    args: [workId, userId, userId],
   });
   return result.rows.length > 0;
 }
 
-/**
- * 01 §4 R4 + 04 — workRef is the immutable slug, never the work id.
- * draft_only: author or staff. submitted_sealed: author or unconflicted event staff.
- */
+/** Resolve the immutable work slug and file together, checking ownership only for restricted media. */
 export async function resolveWorkMedia(
   client: LibsqlClient,
   input: { workRef: string; fileName: string; actor: SessionActor | null },
 ): Promise<MediaDecision> {
-  const works = await client.execute({
-    sql: "SELECT id, visibility FROM works WHERE slug = ? LIMIT 1",
-    args: [input.workRef],
+  const actor = input.actor?.status === "active" ? input.actor : null;
+  const result = await client.execute({
+    sql: `SELECT w.visibility, a.storage_key, a.file_name, a.scope,
+                 CASE WHEN w.visibility NOT IN ('published','members_only') OR a.scope='draft_only'
+                      THEN ${WORK_AUTHOR_SQL} END AS is_author
+            FROM works w LEFT JOIN media_assets a
+              ON a.owner_type = 'work' AND a.owner_id = w.id AND a.file_name = ? AND a.status = 'active'
+           WHERE w.slug = ? LIMIT 1`,
+    args: [actor?.id ?? null, actor?.id ?? null, input.fileName, input.workRef],
   });
-  const work = works.rows[0];
-  if (!work) return DENY_NOT_FOUND;
-  const workId = String(work["id"]);
-  const visibility = String(work["visibility"]);
-  const actor = input.actor;
-
-  const isAuthor = actor ? await isWorkAuthor(client, workId, actor.id) : false;
-  const isAdmin = actor?.role === "admin";
-
-  if (visibility === "draft" || visibility === "pending_review") {
-    if (!isAuthor && !isAdmin) return DENY_NOT_FOUND;
+  const row = result.rows[0];
+  if (!row) return DENY_NOT_FOUND;
+  const visibility = row["visibility"];
+  if (visibility === "members_only" && !actor) return DENY_FORBIDDEN;
+  const restricted = visibility !== "published" && visibility !== "members_only";
+  if (restricted || row["scope"] === "draft_only") {
+    const admin = actor?.role === "admin" && visibility !== "draft";
+    if (!admin && (!actor || !row["is_author"])) {
+      return visibility === "draft" || visibility === "pending_review"
+        ? DENY_NOT_FOUND
+        : DENY_FORBIDDEN;
+    }
   }
-  if (visibility === "submitted_sealed" && !isAuthor) {
-    if (
-      !actor ||
-      !(await canPlanEvents(client, actor.id)) ||
-      (await isAdminEngagedWithWork(client, workId, actor.id))
-    )
-      return DENY_FORBIDDEN;
-  }
-  if (visibility === "members_only" && actor === null) return DENY_FORBIDDEN;
-
-  const asset = await findAsset(client, "work", workId, input.fileName);
-  if (!asset) return DENY_NOT_FOUND;
-  if (asset.scope === "draft_only" && visibility !== "submitted_sealed" && !isAuthor && !isAdmin)
-    return DENY_FORBIDDEN;
-  return allow(asset);
+  return row["file_name"] ? allow(row) : DENY_NOT_FOUND;
 }
 
 /**

@@ -2,7 +2,7 @@
  * RSS 2.0 feeds (`T3.6`, `09 §3 R3`).
  *
  * Pure renderer + pure DB loaders so tests can drive both without HTTP. Feed
- * payloads may only contain published works / public salon posts / revealed
+ * payloads may only contain published works / public salon posts / claimed
  * authors; member-only, sealed and anonymous aliases are never serialized.
  */
 import { cacheTag as publicTag, toPublicWorkBylinesDto, type WorkRow } from "@powlshaw/contracts";
@@ -13,14 +13,13 @@ import { getDatabase } from "../db/index.ts";
 import { penProfileSlug, loadPenProfileSlugs } from "../auth/profile-links.ts";
 import { resolveSiteOrigin } from "./sitemap.ts";
 import { plainText, readNullableString, readString, toWorkRow } from "../works/adjacent.ts";
-import { ALL_WORK_CREDITS_REVEALED_SQL, loadWorkCreditsByWorkIds } from "../works/credits.ts";
+import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 
 export const FEED_ITEM_LIMIT = 30;
 export const FEED_EXCERPT_CHARS = 120;
 export const RSS_CACHE_CONTROL = "public, s-maxage=600, stale-while-revalidate=3600";
 export const RSS_CONTENT_TYPE = "application/rss+xml; charset=utf-8";
 
-const ANONYMOUS_AUTHOR_LABEL = "匿名";
 const FEED_WORK_BODY_HEAD_CHARS = 1200;
 const FEED_WORK_COLUMNS =
   `w.id, w.slug, w.title, w.subtitle_hook, w.visibility, w.initial_published_at, w.content_updated_at, w.created_at, ` +
@@ -152,11 +151,6 @@ function workDescription(work: WorkRow): string {
   return truncate(plainText(work.content_html).trim(), FEED_EXCERPT_CHARS);
 }
 
-/**
- * Public projections share one byline decision (`toPublicWorkBylinesDto`):
- * a work with an unresolved/anonymous-but-unlabelable credit is not serialized
- * anywhere, while a resolved anonymous byline is labelled `匿名`.
- */
 async function itemsForWorks(
   client: LibsqlClient,
   works: readonly WorkRow[],
@@ -168,17 +162,16 @@ async function itemsForWorks(
   const items: FeedItemInput[] = [];
   for (const work of works) {
     const credits = creditsByWork.get(work.id) ?? [];
-    const bylines = credits.length === 0 ? null : toPublicWorkBylinesDto(work, credits);
-    if (bylines === null) continue;
+    const bylines = toPublicWorkBylinesDto(work, credits);
     items.push({
       title: work.title,
       link: `/works/${work.slug}`,
       description: workDescription(work),
       pubDate: work.initial_published_at ?? work.content_updated_at,
       authorLabel:
-        bylines.kind === "anonymous"
-          ? ANONYMOUS_AUTHOR_LABEL
-          : bylines.authors.map((author) => author.displayName).join("、"),
+        bylines?.kind === "signed"
+          ? bylines.authors.map((author) => author.displayName).join("、")
+          : "",
     });
   }
   return items;
@@ -224,11 +217,18 @@ interface SalonFeedRow {
 
 export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Promise<string> {
   const result = await client.execute({
-    sql: `SELECT p.id, p.title, p.body_html, COALESCE(NULLIF(u.profile_nickname,''),p.display_name) AS display_name, p.channel, p.created_at
+    sql: `SELECT p.id, p.title, p.body_html, CASE WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(u.profile_nickname,''),p.display_name) END AS display_name, p.channel, p.created_at
             FROM salon_posts p
+            LEFT JOIN authors a ON a.id = p.author_id AND a.claimed_by_user_id IS NOT NULL
             LEFT JOIN users u ON p.author_id IS NULL AND p.user_id = u.id
                  AND u.status='active' AND u.is_active=1 AND u.public_profile_slug IS NOT NULL
-           WHERE p.visibility = 'public' AND p.deleted_at IS NULL
+           WHERE p.visibility = 'public' AND p.deleted_at IS NULL AND p.is_collapsed=0
+             AND (p.source_work_id IS NULL OR EXISTS (SELECT 1 FROM works w WHERE w.id=p.source_work_id AND w.visibility='published'))
+             AND (p.source_ref_json IS NULL OR CASE WHEN json_valid(p.source_ref_json) THEN
+               COALESCE(json_extract(p.source_ref_json,'$.d22AudienceRestricted'),0)=0
+               AND COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') <> 'book_chapter'
+               AND (p.source_work_id IS NOT NULL OR COALESCE(json_extract(p.source_ref_json,'$.targetType'),'') NOT IN ('work','work_chapter'))
+             ELSE 0 END)
            ORDER BY p.created_at DESC, p.id DESC
            LIMIT ?`,
     args: [FEED_ITEM_LIMIT],
@@ -244,8 +244,12 @@ export async function loadSalonFeed(client: LibsqlClient, siteUrl: string): Prom
       created_at: readString(record, "created_at"),
     };
   });
+  const stripSpoilers = (raw: string): string =>
+    raw
+      .replace(/<span\b[^>]*(?:ps-block-heimu|data-heimu)[^>]*>[\s\S]*?<\/span>/gi, "")
+      .replace(/\|\|[^|\n]+\|\|/g, "");
   const items: FeedItemInput[] = rows.map((row) => {
-    const excerpt = truncate(plainText(row.body_html).trim(), FEED_EXCERPT_CHARS);
+    const excerpt = truncate(plainText(stripSpoilers(row.body_html)).trim(), FEED_EXCERPT_CHARS);
     const title = row.title?.trim() || truncate(excerpt, 40) || "展厅随笔";
     // `08 §1` exposes no `/salon/notes/[id]` page: notes permalinks are the
     // `#note-<postId>` anchors on the notes stream (the same contract `/search`
@@ -281,7 +285,7 @@ export async function loadAuthorFeed(
   slug: string,
 ): Promise<string | null> {
   const authorResult = await client.execute({
-    sql: "SELECT id, slug, display_name FROM authors WHERE slug = ? LIMIT 1",
+    sql: "SELECT a.id, a.slug, a.display_name FROM authors a WHERE a.slug = ? AND a.claimed_by_user_id IS NOT NULL LIMIT 1",
     args: [slug],
   });
   const authorRow = authorResult.rows[0] as Record<string, unknown> | undefined;
@@ -325,8 +329,6 @@ export async function loadAuthorFeed(
                 FROM works w
                 JOIN work_authors wa ON wa.work_id = w.id
                WHERE wa.author_id IN (${ph})
-                 AND wa.is_revealed = 1
-                 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                  AND w.visibility = 'published'
                ORDER BY (w.initial_published_at IS NULL) ASC,
                         w.initial_published_at DESC,
@@ -356,8 +358,6 @@ export async function loadAuthorFeed(
             FROM works w
             JOIN work_authors wa ON wa.work_id = w.id
            WHERE wa.author_id = ?
-             AND wa.is_revealed = 1
-             AND ${ALL_WORK_CREDITS_REVEALED_SQL}
              AND w.visibility = 'published'
            ORDER BY (w.initial_published_at IS NULL) ASC,
                     w.initial_published_at DESC,

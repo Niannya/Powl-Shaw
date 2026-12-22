@@ -14,6 +14,8 @@ import {
   type DatabaseDump,
 } from "../apps/web/src/server/backup/bundle";
 
+import { seedWork } from "./helpers/p2-db";
+
 const now = "2026-01-01T00:00:00.000Z";
 
 describe("sovereign cultural archive (01 §4 R8)", () => {
@@ -145,7 +147,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
           rows: [
             { id: "d", visibility: "draft", content_html: "secret draft" },
             { id: "p", visibility: "published", raw_custom_css: "secret css" },
-            { id: "b", ...open, raw_custom_css: "secret blind" },
+            { id: "b", ...open, raw_custom_css: "shared legacy css" },
             { id: "o", structure_mode: "single", ...open, raw_custom_css: "shared" },
           ],
         },
@@ -154,7 +156,19 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
           rows: [
             { work_id: "d", is_revealed: 1, coauthor_postscript_md: "secret draft postscript" },
             { work_id: "b", is_revealed: 0, author_id: "secret identity" },
-            { work_id: "o", is_revealed: 1 },
+            {
+              work_id: "b",
+              is_revealed: 0,
+              stage_alias_code: "secret alias",
+              author_id: "claimed",
+            },
+          ],
+        },
+        {
+          name: "authors",
+          rows: [
+            { id: "claimed", claimed_by_user_id: "secret user", display_name: "公开笔名" },
+            { id: "secret identity", claimed_by_user_id: null, display_name: "secret pen" },
           ],
         },
         {
@@ -177,7 +191,8 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     const original = structuredClone(dump);
     const result = sanitizeSovereignDump(dump, "20261220");
     expect(JSON.stringify(result)).not.toContain("secret");
-    expect(JSON.stringify(result)).toContain("shared");
+    expect(JSON.stringify(result)).toContain("shared legacy css");
+    expect(result.tables[2]?.rows).toEqual([{ work_id: "b", author_id: "claimed" }]);
     expect(result.tables[0]?.rows).toEqual([
       { work_id: "p", visibility: "published", content_html: "chapter" },
     ]);
@@ -253,7 +268,8 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
         {
           name: "event_submissions",
           rows: [
-            { id: "sub-live", event_id: "ev-live" },
+            { id: "sub-live", event_id: "ev-live", work_id: "w-pub" },
+            { id: "sub-private", event_id: "ev-live", work_id: "w-mem" },
             { id: "sub-down", event_id: "ev-down" },
           ],
         },
@@ -261,6 +277,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
           name: "reviews",
           rows: [
             { id: "r-live", event_id: "ev-live", deleted_at: null },
+            { id: "r-private", event_id: "ev-live", submission_id: "sub-private" },
             { id: "r-del", event_id: "ev-live", deleted_at: now },
             { id: "r-down", event_id: "ev-down", deleted_at: null },
           ],
@@ -269,6 +286,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
           name: "review_postscripts",
           rows: [
             { id: "rp-live", review_id: "r-live", content_text: "公开附言" },
+            { id: "rp-private", review_id: "r-private", content_text: "private" },
             { id: "rp-del", review_id: "r-del", content_text: "已删评议附言" },
           ],
         },
@@ -362,7 +380,9 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     expect(byName.get("salon_replies")).toEqual([{ id: "sr-pub", post_id: "sp-pub" }]);
     expect(byName.get("events")).toEqual([{ id: "ev-live", slug: "live-ev", taken_down_at: null }]);
     expect(byName.get("event_tracks")).toEqual([{ id: "tr-live", event_id: "ev-live" }]);
-    expect(byName.get("event_submissions")).toEqual([{ id: "sub-live", event_id: "ev-live" }]);
+    expect(byName.get("event_submissions")).toEqual([
+      { id: "sub-live", event_id: "ev-live", work_id: "w-pub" },
+    ]);
     expect(byName.get("reviews")).toEqual([
       { id: "r-live", event_id: "ev-live", deleted_at: null },
     ]);
@@ -378,6 +398,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
         id: "c-anon",
         work_id: "w-pub",
         user_id: null,
+        display_name: "匿名作者",
         author_id: null,
         is_work_author_anon: 1,
         deleted_at: null,
@@ -414,6 +435,7 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
         sql: "INSERT INTO authors (id, slug, display_name, claimed_by_user_id, created_at) VALUES ('a1','a-one','A One','u1', ?)",
         args: [now],
       });
+      await seedWork(handle.client, { id: "w1", slug: "public-media" });
       await handle.client.execute({
         sql: "INSERT INTO media_assets (id, owner_type, owner_id, file_name, storage_key, mime_type, byte_size, sha256, scope, chapter_index, status, created_at, updated_at) VALUES ('m1','work','w1','a.webp','cas/a.webp','image/webp',10,'sha','published',NULL,'active', ?, ?), ('m2','private_drawer','u1','d.webp','cas/d.webp','image/webp',10,'sha','published',NULL,'active', ?, ?)",
         args: [now, now, now, now],

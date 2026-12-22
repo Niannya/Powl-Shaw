@@ -124,7 +124,6 @@ interface LoadedWorkCredit {
   readonly authorSlug: string;
   readonly displayName: string;
   readonly claimedByUserId: string | null;
-  readonly isRevealed: boolean;
 }
 
 async function loadWorkAndCredit(
@@ -134,7 +133,7 @@ async function loadWorkAndCredit(
 ): Promise<LoadedWorkCredit | null> {
   const res = await executor.execute({
     sql: `SELECT w.id AS work_id, w.slug AS work_slug, w.title AS work_title, w.visibility AS visibility,
-                 wa.id AS credit_id, wa.author_id AS author_id, wa.is_revealed AS is_revealed,
+                 wa.id AS credit_id, wa.author_id AS author_id,
                  a.slug AS author_slug, a.display_name AS display_name,
                  a.claimed_by_user_id AS claimed_by_user_id
             FROM works w
@@ -156,7 +155,6 @@ async function loadWorkAndCredit(
     authorSlug: readString(row, "author_slug"),
     displayName: readString(row, "display_name"),
     claimedByUserId: readNullableString(row, "claimed_by_user_id"),
-    isRevealed: readNumber(row, "is_revealed") === 1,
   };
 }
 
@@ -259,12 +257,7 @@ export async function adminUnbindWorkAuthor(
     if (!(await hasGrant(tx, input.actorId, "members"))) return fail("forbidden", 403);
     const loaded = await loadWorkAndCredit(tx, input.workSlug, input.creditId);
     if (!loaded) return fail("not_found", 404);
-    if (
-      loaded.workVisibility === "submitted_sealed" ||
-      loaded.workVisibility === "draft" ||
-      loaded.workVisibility === "pending_review" ||
-      !loaded.isRevealed
-    ) {
+    if (loaded.workVisibility !== "published" && loaded.workVisibility !== "members_only") {
       return fail("forbidden", 403);
     }
     if (loaded.claimedByUserId === null) return fail("already_unclaimed", 409);
@@ -407,12 +400,7 @@ export async function adminRenameUnclaimedAuthor(
     if (!(await hasGrant(tx, input.actorId, "moderation"))) return fail("forbidden", 403);
     const loaded = await loadWorkAndCredit(tx, input.workSlug, input.creditId);
     if (!loaded) return fail("not_found", 404);
-    if (
-      loaded.workVisibility === "submitted_sealed" ||
-      loaded.workVisibility === "draft" ||
-      loaded.workVisibility === "pending_review" ||
-      !loaded.isRevealed
-    ) {
+    if (loaded.workVisibility !== "published" && loaded.workVisibility !== "members_only") {
       return fail("forbidden", 403);
     }
     if (loaded.claimedByUserId !== null) return fail("already_claimed", 409);
@@ -520,12 +508,7 @@ export async function adminAssignWorkAuthor(
     if (!(await hasGrant(tx, input.actorId, "members"))) return fail("forbidden", 403);
     const loaded = await loadWorkAndCredit(tx, input.workSlug, input.creditId);
     if (!loaded) return fail("not_found", 404);
-    if (
-      loaded.workVisibility === "submitted_sealed" ||
-      loaded.workVisibility === "draft" ||
-      loaded.workVisibility === "pending_review" ||
-      !loaded.isRevealed
-    ) {
+    if (loaded.workVisibility !== "published" && loaded.workVisibility !== "members_only") {
       return fail("forbidden", 403);
     }
     if (loaded.claimedByUserId === null && input.targetUserId === input.actorId) {

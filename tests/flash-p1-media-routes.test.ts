@@ -13,7 +13,6 @@ import {
   type UserRole,
 } from "../apps/web/src/server/auth/session";
 import {
-  isAdminEngagedWithWork,
   isWorkAuthor,
   resolveBookMedia,
   resolveDrawerMedia,
@@ -21,6 +20,7 @@ import {
   type MediaDecision,
 } from "../apps/web/src/server/media/access";
 import { mediaDenied, mediaRedirect } from "../apps/web/src/server/media/respond";
+import { authorizeUploadTarget } from "../apps/web/src/server/uploads/authorize";
 import {
   PROLOGUE_AUDIO_TTL_SECONDS,
   readPrologueAudioAssetKey,
@@ -46,6 +46,13 @@ const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/flash-p1-media-matrix.json", import.meta.url), "utf8"),
 ) as MatrixFixture;
 
+// The shared historical matrix predates author-only drafts and uniform admin access.
+const expectedById: Record<string, MatrixFixture["cases"][number]["expect"]> = {
+  "works-draft-admin": "deny404",
+  "works-sealed-engaged-admin": "allow",
+  "works-sealed-contestant-admin": "allow",
+  "works-sealed-reviewer-admin": "allow",
+};
 describe("media authorization matrix (fixtures/flash-p1-media-matrix.json)", () => {
   let handle: DatabaseHandle;
   const actors = new Map<string, SessionActor>();
@@ -94,8 +101,7 @@ describe("media authorization matrix (fixtures/flash-p1-media-matrix.json)", () 
       sql: "INSERT INTO work_authors (id, work_id, author_id) VALUES ('wa-draft','w-draft','a1'), ('wa-review','w-review','a1'), ('wa-sealed','w-sealed','a1'), ('wa-members','w-members','a1')",
       args: [],
     });
-    // D71 conflict fixtures: a contestant admin, a recorded free-signature
-    // reviewer, and a withdrawn contestant who is no longer conflicted.
+    // Event participation must not change an administrator’s access.
     await handle.client.execute({
       sql: "INSERT INTO authors (id, slug, display_name, claimed_by_user_id, created_at) VALUES ('a-contest','a-contest','Contest', 'contestantAdmin', ?), ('a-withdrawn','a-withdrawn','Withdrawn', 'withdrawnAdmin', ?)",
       args: [now, now],
@@ -136,6 +142,7 @@ describe("media authorization matrix (fixtures/flash-p1-media-matrix.json)", () 
       args: [now, now],
     });
 
+    await handle.client.execute("UPDATE work_authors SET is_revealed=0 WHERE work_id='w-sealed'");
     const assets: Array<[string, string, string, string, string, number | null, string]> = [
       ["ma-pub", "work", "w-pub", "pub.webp", "published", null, "active"],
       ["ma-draft", "work", "w-draft", "draft.webp", "published", null, "active"],
@@ -231,7 +238,8 @@ describe("media authorization matrix (fixtures/flash-p1-media-matrix.json)", () 
     );
   });
 
-  for (const entry of fixture.cases) {
+  for (const testCase of fixture.cases) {
+    const entry = { ...testCase, expect: expectedById[testCase.id] ?? testCase.expect };
     it(`${entry.id}: ${entry.route} ${entry.ref}/${entry.file} as ${entry.actor} -> ${entry.expect}`, async () => {
       const decision = await decide(entry);
       if (entry.expect === "allow") {
@@ -243,15 +251,44 @@ describe("media authorization matrix (fixtures/flash-p1-media-matrix.json)", () 
       }
     });
   }
+  it("denies non-author admin uploads to legacy sealed manuscripts while permitting event xlsx and denying strangers/drafts", async () => {
+    const actor = actors.get("engagedAdmin")!;
+    expect(await authorizeUploadTarget(handle.client, actor, "work_media", "w-sealed")).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(await authorizeUploadTarget(handle.client, actor, "reviews_xlsx", "e1")).toEqual({
+      ok: true,
+    });
+    expect(await authorizeUploadTarget(handle.client, actor, "work_media", "w-draft")).toEqual({
+      ok: false,
+      reason: "forbidden",
+    });
+    expect(
+      await authorizeUploadTarget(handle.client, actors.get("member")!, "work_media", "w-sealed"),
+    ).toEqual({ ok: false, reason: "forbidden" });
+  });
+  it("checks active status for member media and permits admins to access draft-only files on member works", async () => {
+    const actor = actors.get("admin")!;
+    expect(
+      await resolveWorkMedia(handle.client, {
+        workRef: "members-work",
+        fileName: "members-draft.webp",
+        actor,
+      }),
+    ).toMatchObject({ allow: true });
+    expect(
+      await resolveWorkMedia(handle.client, {
+        workRef: "members-work",
+        fileName: "members.webp",
+        actor: { ...actor, status: "suspended" },
+      }),
+    ).toMatchObject({ allow: false, status: 403 });
+  });
 
-  it("keeps author lookup and blocks staff conflicts for legacy sealed works", async () => {
+  it("distinguishes an author from an unrelated member", async () => {
     expect(await isWorkAuthor(handle.client, "w-sealed", "author1")).toBe(true);
     expect(await isWorkAuthor(handle.client, "w-sealed", "member1")).toBe(false);
-    expect(await isAdminEngagedWithWork(handle.client, "w-sealed", "judgeAdmin")).toBe(true);
-    expect(await isAdminEngagedWithWork(handle.client, "w-sealed", "contestantAdmin")).toBe(true);
-    expect(await isAdminEngagedWithWork(handle.client, "w-sealed", "reviewerAdmin")).toBe(true);
-    expect(await isAdminEngagedWithWork(handle.client, "w-sealed", "withdrawnAdmin")).toBe(false);
-    expect(await isAdminEngagedWithWork(handle.client, "w-sealed", "admin1")).toBe(false);
   });
 });
 

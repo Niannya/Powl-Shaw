@@ -1,0 +1,192 @@
+/**
+ * Idempotent script to upsert the pinned sitewide changelog accordion bulletin (`bulletin-site-changelog`)
+ * on `/home` (`bulletins` table). Keeps every other existing bulletin untouched.
+ *
+ * Usage:
+ *   node --import ./scripts/ts-run.mjs apps/web/scripts/sync-changelog-bulletin.ts --dry-run
+ *   node --import ./scripts/ts-run.mjs apps/web/scripts/sync-changelog-bulletin.ts --apply
+ */
+import { createLibsqlClient } from "../../../packages/db/src/client.ts";
+import sanitizeHtml from "sanitize-html";
+
+export const CHANGELOG_BULLETIN_ID = "bulletin-site-changelog";
+
+const BULLETIN_ALLOWED_TAGS: readonly string[] = [
+  "a",
+  "blockquote",
+  "br",
+  "code",
+  "del",
+  "em",
+  "h3",
+  "h4",
+  "hr",
+  "ins",
+  "li",
+  "mark",
+  "ol",
+  "p",
+  "pre",
+  "strong",
+  "ul",
+];
+
+const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
+  allowedTags: [...BULLETIN_ALLOWED_TAGS],
+  allowedAttributes: { a: ["href", "rel"] },
+  allowedSchemes: ["http", "https", "mailto"],
+  allowedSchemesAppliedToAttributes: ["href"],
+  allowProtocolRelative: false,
+  enforceHtmlBoundary: true,
+  disallowedTagsMode: "discard",
+  transformTags: {
+    a: (tagName, attribs) => {
+      const href = typeof attribs["href"] === "string" ? attribs["href"].trim() : "";
+      const safeHref = /^https?:\/\//i.test(href) || /^mailto:/i.test(href) || href.startsWith("#");
+      const out: sanitizeHtml.Attributes = {};
+      if (safeHref) out["href"] = href;
+      out["rel"] = "noopener noreferrer nofollow";
+      return { tagName, attribs: out };
+    },
+  },
+};
+
+const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.2.10）";
+
+const DETAIL_HTML = `<h3>v0.2.10（2026-12-22）</h3>
+<ul>
+<li><strong>书摘分享实时预览</strong>：重构绘制管线，切换版式与排版选项当帧同步重绘样图，手机端固定预览区便于边调边看，并在字体开关旁标示当前生效阅读字体。</li>
+<li><strong>Android 复制图片与选文浮条重构</strong>：Android 10+ 改用单槽 MediaStore 公共图片 URI（自动替换旧槽位不占相册）配合显式包授权与 FileProvider 降级，解决 QQ / 微信确认发送剪贴板图片失效问题；选文浮条重构为底部双层纤窄刊笺条，单行等分不折行。</li>
+<li><strong>时光机展开与安全区修复</strong>：/past 右上角「时间机器」锁定占位原位向左浮展（零抖动），补齐顶部状态栏安全区。</li>
+<li><strong>首页「最近评论」板块</strong>：桌面端倒悬塔尖下方右侧吸顶呈现靛青眉批卡片，移动端置于「近期新作」与「历年破晓」之间，聚合公开作品评论、展厅回复与评议附言（严格隔离 D85 评议临时别名、黑幕剧透与非公开内容）。</li>
+<li><strong>全面移除盲审规则并精简热路径</strong>：移除全仓已无存量数据的盲审封存、未揭面拦截、利益冲突锁定、SHA-256 邻篇乱序、双步揭面与匿名评论入口，保留 draft / pending_review / members_only、永久地址、已认领笔名保护、共读防剧透锁、黑幕剧透与评议隐私隔离。</li>
+<li><strong>统一置顶更新日志</strong>：后续每次版本发版均在本条置顶公告中持续修订记录。</li>
+</ul>
+<h3>v0.2.9（2026-12-22）</h3>
+<ul>
+<li>顶栏「共读」下拉与目录抽屉实时展示当期共读中/招募中书目直达阅读页。</li>
+<li>全站阅读字体切换（6 款开源按需分片 + 系统黑/宋体）与纯本地 IndexedDB 字体导入（零上传）。</li>
+<li>书摘图重构为素纸刊页、朱砂批笺、墨砚夜读、青瓷清笺 4 套横排版式，新增避头尾推落、跟随阅读字体与首行缩进两字开关。</li>
+<li>合入 PR #1 Android WebView 崩溃恢复、离线阅读器净化与外观双向同步，并瘦身 Vercel 函数包。</li>
+</ul>
+<h3>v0.2.8（2026-12-22）</h3>
+<ul>
+<li>目录抽屉折叠实验室子项；阅读顶栏三档响应式去重并外置独立隐藏钮（^ / v）。</li>
+<li>重构跨段/诗歌/注音选区提取，书摘上限放宽至共读 900 字 / 作品与文章 1500 字，覆盖全站多阅读面并新增双端原生剪贴板插件。</li>
+</ul>
+<h3>v0.2.7（2026-12-21）</h3>
+<ul>
+<li>展厅重构（迁移 0013）：FOLIOS 专管个人合集并落地三阶摘要，THREADS 合并统一「清单」，支持全板块原位一键置顶。</li>
+<li>提问箱拆分账号昵称与公开笔名双选择器、两级联动问作品与一键问整场活动创作谈；共读室升级双轨进度记忆。</li>
+</ul>
+<h3>v0.2.6（2026-12-20）</h3>
+<ul>
+<li>安装包下载接入 R2 指纹镜像 307 直连保留真实 Content-Length 与断点续传；Android 端交接系统完整浏览器下载根治 Custom Tab 卡死。</li>
+</ul>
+<h3>v0.2.5（2026-12-20）</h3>
+<ul>
+<li>国内直连与弱网专项优化（同源下载、/api/ping、SW v4）；完成迁移 0012 热路径索引与数据库深度治理、全站检索重构、提问箱选人及跨账号离线隔离。</li>
+</ul>`;
+
+function sanitize(html: string): string {
+  return sanitizeHtml(html, SANITIZE_OPTIONS).trim();
+}
+
+async function main() {
+  const apply = process.argv.includes("--apply");
+  const dryRun = process.argv.includes("--dry-run") || !apply;
+  const url = process.env["TURSO_DATABASE_URL"] || process.env["DATABASE_URL"];
+  const authToken = process.env["TURSO_AUTH_TOKEN"] || process.env["DATABASE_AUTH_TOKEN"];
+  if (!url) {
+    throw new Error("Missing TURSO_DATABASE_URL / DATABASE_URL");
+  }
+  const client = createLibsqlClient(authToken ? { url, authToken } : { url });
+  const bodyHtml = sanitize(`<p>${SUMMARY_MD}</p>`);
+  const detailHtml = sanitize(DETAIL_HTML);
+  const publishedAt = "2026-12-22T13:30:00.000Z";
+
+  const adminRes = await client.execute({
+    sql: "SELECT id FROM users WHERE role = 'admin' AND status = 'active' AND is_active = 1 ORDER BY created_at ASC LIMIT 1",
+    args: [],
+  });
+  const adminId = adminRes.rows[0]?.["id"];
+  if (typeof adminId !== "string" || !adminId) {
+    throw new Error("No active admin user found to attribute changelog bulletin");
+  }
+
+  const existing = await client.execute({
+    sql: "SELECT id, is_pinned, published_at, body_md FROM bulletins WHERE id = ? LIMIT 1",
+    args: [CHANGELOG_BULLETIN_ID],
+  });
+
+  if (dryRun) {
+    console.log(
+      JSON.stringify(
+        {
+          mode: "dry-run",
+          id: CHANGELOG_BULLETIN_ID,
+          exists: existing.rows.length > 0,
+          adminId,
+          bodyHtmlLength: bodyHtml.length,
+          detailHtmlLength: detailHtml.length,
+          publishedAt,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  if (existing.rows.length > 0) {
+    await client.execute({
+      sql: `UPDATE bulletins
+               SET body_md = ?, body_html = ?, detail_markdown = ?, detail_html = ?,
+                   author_user_id = ?, is_pinned = 1, published_at = ?
+             WHERE id = ?`,
+      args: [
+        SUMMARY_MD,
+        bodyHtml,
+        DETAIL_HTML,
+        detailHtml,
+        adminId,
+        publishedAt,
+        CHANGELOG_BULLETIN_ID,
+      ],
+    });
+  } else {
+    await client.execute({
+      sql: `INSERT INTO bulletins
+              (id, body_md, body_html, detail_markdown, detail_html, author_user_id,
+               is_pinned, published_at, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)`,
+      args: [
+        CHANGELOG_BULLETIN_ID,
+        SUMMARY_MD,
+        bodyHtml,
+        DETAIL_HTML,
+        detailHtml,
+        adminId,
+        publishedAt,
+        publishedAt,
+      ],
+    });
+  }
+
+  const after = await client.execute({
+    sql: "SELECT id, is_pinned, published_at, body_md FROM bulletins ORDER BY is_pinned DESC, published_at DESC LIMIT 8",
+    args: [],
+  });
+  console.log(
+    JSON.stringify(
+      { mode: "applied", totalTopBulletins: after.rows.length, rows: after.rows },
+      null,
+      2,
+    ),
+  );
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

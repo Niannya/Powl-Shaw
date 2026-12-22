@@ -27,6 +27,7 @@ it("publishes ordered collections with ownership, membership and visibility chec
     }
     expect((await collectionOptions(client, actor.id, true)).map((x) => x.slug).sort()).toEqual([
       "first",
+      "hidden",
       "private",
       "second",
     ]);
@@ -49,7 +50,7 @@ it("publishes ordered collections with ownership, membership and visibility chec
       "first",
     ]);
     expect(await folioCollections(client, false)).toHaveLength(1);
-    for (const slug of ["private", "another", "unpublished", "hidden"]) {
+    for (const slug of ["private", "another", "unpublished"]) {
       expect(
         await updateSalonPost(client, {
           actor,

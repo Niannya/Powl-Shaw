@@ -1,24 +1,17 @@
 /**
  * Explicit per-work disclosure.
  *
- * A sealed body and the byline identities are two separate public acts:
- * `release_body` publishes the sealed manuscript without touching
- * `work_authors.is_revealed`, and `reveal_bylines` reveals the credited names
- * without publishing a sealed body. Nothing calls these implicitly: the event
- * tick, a stage transition or `events.blind_release_mode` must never disclose a
- * work on its own.
- *
- * An active author may disclose only their own name. Event planners and
- * administrators may act as neutral trustees, subject to legacy conflicts.
+ * Only explicit release_body requests can publish legacy sealed manuscripts.
+ * The legacy reveal_bylines action acknowledges already-public names without
+ * modifying credits or releasing held answers.
  */
 import type { CacheTag, WorkVisibility } from "@powlshaw/contracts";
 
 import { withWriteTransaction } from "../auth/identity.ts";
 import { isActiveAdmin, canPlanEvents } from "../auth/management.ts";
-import { isAdminEngagedWithWork } from "../events/conflicts.ts";
 import { schedulePendingTagDrain } from "../cache/drain.ts";
 import { scheduleSearchReindex } from "../events/reveal-drain.ts";
-import { rebuildWorkReviewDocuments, revealWorkCreditsInTransaction } from "../events/reveal.ts";
+import { rebuildWorkReviewDocuments } from "../events/reveal.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { isWorkOwner } from "./drafts.ts";
 import {
@@ -109,17 +102,6 @@ async function isActiveUser(
   return result.rows.length > 0;
 }
 
-async function countUnrevealedCredits(
-  client: Pick<LibsqlClient, "execute">,
-  workId: string,
-): Promise<number> {
-  const result = await client.execute({
-    sql: "SELECT COUNT(*) AS total FROM work_authors WHERE work_id = ? AND is_revealed = 0",
-    args: [workId],
-  });
-  return readNumber(result.rows[0]?.["total"]);
-}
-
 async function hasForeignCredits(
   client: Pick<LibsqlClient, "execute">,
   workId: string,
@@ -197,21 +179,6 @@ async function revealBylines(
   if (work.visibility !== "published") {
     return { ok: false, outcome: failure("invalid_state", 409, work.version) };
   }
-  // An already-revealed work has no identity left to disclose. Bump the CAS
-  // version, but never publish held askbox answers as a side effect of a
-  // redundant explicit reveal.
-  if ((await countUnrevealedCredits(tx, work.id)) > 0) {
-    const revealed = await revealWorkCreditsInTransaction(tx, work.id);
-    if (!revealed.ok) {
-      return {
-        ok: false,
-        outcome:
-          revealed.code === "not_found"
-            ? failure("not_found", 404)
-            : failure("invalid_state", 409, work.version),
-      };
-    }
-  }
   const bumped = await tx.execute({
     sql: "UPDATE works SET version = version + 1 WHERE id = ? AND version = ? RETURNING version",
     args: [work.id, work.version],
@@ -248,8 +215,7 @@ export async function setWorkDisclosure(
     const trustee =
       !actorOwnsWork &&
       ((await isActiveAdmin(tx, params.actorId)) ||
-        (linked.rows.length > 0 && (await canPlanEvents(tx, params.actorId)))) &&
-      !(await isAdminEngagedWithWork(tx, work.id, params.actorId));
+        (linked.rows.length > 0 && (await canPlanEvents(tx, params.actorId))));
     if (!trustee && !actorOwnsWork) return failure("forbidden", 403);
     if (work.version !== params.expectedVersion) {
       return failure("version_conflict", 409, work.version);
@@ -278,7 +244,7 @@ export async function setWorkDisclosure(
   });
 
   if (outcome.ok) {
-    scheduleSearchReindex(client);
+    if (action === "release_body") scheduleSearchReindex(client);
     await revalidateWorkTags(outcome.cacheTags);
     schedulePendingTagDrain();
   }

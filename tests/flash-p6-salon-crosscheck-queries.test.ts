@@ -1020,7 +1020,7 @@ describe("crosscheck · D22 quote degradation and referenced works", () => {
     expect(postRefs(threads.items)).not.toContain("thread-quote");
   });
 
-  it("never exposes an unrevealed work quote to guests and nulls it for members", async () => {
+  it("projects the same published source for guests and members", async () => {
     const { handle, actors } = await setup();
     const workId = await seedWorkWithAuthor(handle.client, {
       slug: "sealed-work",
@@ -1038,9 +1038,9 @@ describe("crosscheck · D22 quote degradation and referenced works", () => {
       actors.otherActor,
       "thread-sealed-quote",
     );
-    expect(guestDetail).toBeNull();
+    expect(guestDetail?.item.post.quote).toMatchObject({ slug: "sealed-work" });
     expect(memberDetail).not.toBeNull();
-    expect(memberDetail?.item.post.quote).toBeNull();
+    expect(memberDetail?.item.post.quote).toEqual(guestDetail?.item.post.quote);
   });
 
   it("projects referencedWorks by audience and safe slug only", async () => {

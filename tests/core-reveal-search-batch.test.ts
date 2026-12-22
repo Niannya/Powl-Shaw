@@ -1,23 +1,10 @@
-/**
- * Round-7 follow-up (audit P2-3) — the reveal transaction must not rebuild one
- * review search document per review. A 667-review event used to execute thousands
- * of statements while holding the Turso write lock, so the 300 s `events-tick`
- * cron could time out and roll the whole reveal back, leaving works sealed.
- *
- * This test pins the rewritten helper in `server/events/reveal.ts`:
- *   (a) the full document + FTS projection after reveal is byte-identical to the
- *       former per-row `rebuildReviewSearchDocument` loop (sha256 over every
- *       review document row joined to its FTS row, rowids included);
- *   (b) statement count is bounded and identical for 60 and 210 reviews;
- *   (c) a second tick is a no-op (no sealed work left);
- *   (d) sealed-before (alias title) / public-after (real work title) holds,
- *       while the review body stays searchable in both states.
- */
+/** Compare batched indexing against the canonical writer for existing and new review documents. */
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
 import type { DatabaseHandle, LibsqlClient } from "../packages/db/src/client";
 import {
+  rebuildWorkReviewDocuments,
   releaseEventSealsInTransaction,
   revealEventCreditsInTransaction,
 } from "../apps/web/src/server/events/reveal";
@@ -67,12 +54,7 @@ interface RevealFixture {
   readonly outsideReviewId: string;
 }
 
-/**
- * Two sealed works in one event: work 0 carries a stage alias (so alias-only
- * documents exist while sealed), work 1 has none (so the reveal must create new
- * rows). Everything is seeded with deterministic ids so two independent
- * databases hold identical rows and their projections are comparable.
- */
+/** Deterministic IDs allow comparison across two independent databases. */
 async function createFixture(
   client: LibsqlClient,
   key: string,
@@ -92,13 +74,10 @@ async function createFixture(
     await seedWork(client, {
       id: workId,
       slug: `wrk-slug-${key}-${index}`,
-      title: `封存作品 ${index}`,
-      visibility: "submitted_sealed",
-      contentHtml: "<p>封存正文</p>",
+      title: `原始作品 ${index}`,
+      visibility: "published",
     });
-    if (index === 0) {
-      await seedWorkAuthor(client, { workId, authorId, stageAliasCode: `ALIAS-${key}` });
-    }
+    await seedWorkAuthor(client, { workId, authorId });
     const submissionId = `sub-${key}-${index}`;
     await seedSubmission(client, { id: submissionId, eventId, trackId, workId });
     for (let offset = 0; offset < perWork; offset += 1) {
@@ -117,11 +96,14 @@ async function createFixture(
     workIds.push(workId);
   }
 
-  // Only work 0 has an alias, so only its reviews own a document while sealed.
+  // Seed existing documents for one work and leave the second unindexed.
   for (const reviewId of reviewIds.slice(0, perWork)) {
     await rebuildReviewSearchDocument(client, reviewId, NOW);
   }
-
+  await client.execute({
+    sql: "UPDATE works SET title = ? WHERE id = ?",
+    args: ["修订作品", workIds[0]!],
+  });
   const deletedReviewId = `rev-${key}-deleted`;
   await seedReview(client, {
     id: deletedReviewId,
@@ -170,10 +152,6 @@ async function createFixture(
   return { eventId, workIds, reviewIds, deletedReviewId, outsideReviewId };
 }
 
-/**
- * The exact pre-change algorithm: the same sealed-work UPDATE followed by one
- * `rebuildReviewSearchDocument` per review. Used as the byte-identical reference.
- */
 async function revealByFormerPerReviewLoop(
   handle: DatabaseHandle,
   fixture: RevealFixture,
@@ -181,16 +159,6 @@ async function revealByFormerPerReviewLoop(
   const tx = await handle.client.transaction("write");
   const counter = countingExecutor(tx as unknown as Executor);
   try {
-    await counter.executor.execute({
-      sql: `UPDATE works
-               SET visibility = 'published', version = version + 1, needs_search_reindex = 1,
-                   initial_published_at = COALESCE(initial_published_at, ?)
-             WHERE visibility = 'submitted_sealed'
-               AND id IN (SELECT work_id FROM event_submissions
-                           WHERE event_id = ? AND advancement_status <> 'withdrawn')
-             RETURNING id, slug`,
-      args: [NOW, fixture.eventId],
-    });
     const placeholders = fixture.workIds.map(() => "?").join(", ");
     const reviews = await counter.executor.execute({
       sql: `SELECT r.id
@@ -210,11 +178,14 @@ async function revealByFormerPerReviewLoop(
   }
 }
 
-async function revealBySetBasedHelper(handle: DatabaseHandle, eventId: string): Promise<number> {
+async function revealBySetBasedHelper(
+  handle: DatabaseHandle,
+  fixture: RevealFixture,
+): Promise<number> {
   const tx = await handle.client.transaction("write");
   const counter = countingExecutor(tx as unknown as Executor);
   try {
-    await releaseEventSealsInTransaction(counter.executor, eventId, NOW);
+    await rebuildWorkReviewDocuments(counter.executor, fixture.workIds, NOW);
     await tx.commit();
     return counter.count();
   } catch (error) {
@@ -280,19 +251,14 @@ describe("reveal review-document rebuild", () => {
     const referenceFixture = await createFixture(reference.client, "ref", perWork);
     const rewrittenFixture = await createFixture(rewritten.client, "ref", perWork);
 
-    // Sealed-before: work 0's documents carry the stage alias as the title while
-    // the review body stays searchable (the writer withholds the work identity,
-    // not the review text).
-    const sealedBefore = await readDocument(rewritten.client, rewrittenFixture.reviewIds[0] ?? "");
-    expect(sealedBefore).not.toBeNull();
-    expect(sealedBefore?.["plain_excerpt_text"]).toBe("评议正文 0-0。");
-    expect(sealedBefore?.["title_seg_tokens"]).toBe("alias ref");
-    expect(String(sealedBefore?.["body_seg_tokens"] ?? "").length).toBeGreaterThan(0);
+    const existing = await readDocument(rewritten.client, rewrittenFixture.reviewIds[0] ?? "");
+    expect(existing?.["plain_excerpt_text"]).toBe("评议正文 0-0。");
+    expect(String(existing?.["title_seg_tokens"])).toContain("原始");
 
     const before = await reviewProjection(rewritten.client);
     const outsideBefore = await readDocument(rewritten.client, rewrittenFixture.outsideReviewId);
     const referenceStatements = await revealByFormerPerReviewLoop(reference, referenceFixture);
-    const rewrittenStatements = await revealBySetBasedHelper(rewritten, rewrittenFixture.eventId);
+    const rewrittenStatements = await revealBySetBasedHelper(rewritten, rewrittenFixture);
 
     const referenceProjection = await reviewProjection(reference.client);
     const rewrittenProjection = await reviewProjection(rewritten.client);
@@ -305,32 +271,19 @@ describe("reveal review-document rebuild", () => {
     expect(rewrittenStatements).toBeLessThanOrEqual(10);
     expect(rewrittenStatements * 20).toBeLessThan(referenceStatements);
 
-    // Public-after: the real work title replaces the alias; the review body stays.
     const revealed = await readDocument(rewritten.client, rewrittenFixture.reviewIds[0] ?? "");
     expect(revealed?.["plain_excerpt_text"]).toBe("评议正文 0-0。");
-    expect(String(revealed?.["title_seg_tokens"] ?? "")).not.toBe("alias ref");
-    expect(String(revealed?.["title_seg_tokens"] ?? "")).toContain("封存");
+    expect(String(revealed?.["title_seg_tokens"] ?? "")).toContain("修订");
     expect(String(revealed?.["body_seg_tokens"] ?? "").length).toBeGreaterThan(0);
-    expect(String(revealed?.["rowid"])).toBe(String(sealedBefore?.["rowid"]));
+    expect(String(revealed?.["rowid"])).toBe(String(existing?.["rowid"]));
 
     // A review that was already soft-deleted must not gain a document.
     expect(await readDocument(rewritten.client, rewrittenFixture.deletedReviewId)).toBeNull();
 
-    // No sealed alias title survives the reveal, and an outside work's review
-    // document is byte-identical before and after.
-    const aliasesLeft = await rewritten.client.execute(
-      `SELECT COUNT(*) AS count
-         FROM search_documents sd
-         JOIN search_documents_fts f ON f.rowid = sd.rowid
-        WHERE sd.doc_type = 'review' AND f.title_seg_tokens = 'alias ref'`,
-    );
-    expect(Number(aliasesLeft.rows[0]?.["count"] ?? -1)).toBe(0);
     const outsideAfter = await readDocument(rewritten.client, rewrittenFixture.outsideReviewId);
     expect(outsideAfter).toEqual(outsideBefore);
 
-    // A second tick finds no sealed work: 1 statement, nothing changes.
-    const secondStatements = await revealBySetBasedHelper(rewritten, rewrittenFixture.eventId);
-    expect(secondStatements).toBe(1);
+    await revealBySetBasedHelper(rewritten, rewrittenFixture);
     expect((await reviewProjection(rewritten.client)).digest).toBe(rewrittenProjection.digest);
     expect((await reviewProjection(rewritten.client)).documents).toBe(before.documents + perWork);
   });
@@ -341,8 +294,8 @@ describe("reveal review-document rebuild", () => {
     const smallFixture = await createFixture(small.client, "small", 30);
     const largeFixture = await createFixture(large.client, "large", 350);
 
-    const smallStatements = await revealBySetBasedHelper(small, smallFixture.eventId);
-    const largeStatements = await revealBySetBasedHelper(large, largeFixture.eventId);
+    const smallStatements = await revealBySetBasedHelper(small, smallFixture);
+    const largeStatements = await revealBySetBasedHelper(large, largeFixture);
 
     expect(largeStatements).toBe(smallStatements);
     expect(largeStatements).toBeLessThanOrEqual(10);
@@ -353,12 +306,6 @@ describe("reveal review-document rebuild", () => {
   it("also bounds the credits-reveal path that shares the helper", async () => {
     const handle = await createP2Database();
     const fixture = await createFixture(handle.client, "credits", 105);
-    // Credits reveal only applies to already-public works; publish them without
-    // running the seal release so every review document is rebuilt in one go.
-    await handle.client.execute({
-      sql: "UPDATE works SET visibility = 'published' WHERE id IN (?, ?)",
-      args: [...fixture.workIds],
-    });
 
     const tx = await handle.client.transaction("write");
     const counter = countingExecutor(tx as unknown as Executor);
@@ -371,5 +318,27 @@ describe("reveal review-document rebuild", () => {
       await tx.rollback().catch(() => undefined);
       throw error;
     }
+  });
+  it("leaves restricted works untouched even when the legacy release entry point is called", async () => {
+    const { client } = await createP2Database();
+    const fixture = await createFixture(client, "legacy", 1);
+    await client.execute({
+      sql: "UPDATE works SET visibility='submitted_sealed' WHERE id=?",
+      args: [fixture.workIds[0]!],
+    });
+    const counter = countingExecutor(client);
+    expect(await releaseEventSealsInTransaction(counter.executor, fixture.eventId, NOW)).toEqual(
+      [],
+    );
+    expect(counter.count()).toBe(0);
+    expect(
+      (
+        await client.execute({
+          sql: "SELECT visibility FROM works WHERE id=?",
+          args: [fixture.workIds[0]!],
+        })
+      ).rows[0]?.["visibility"],
+    ).toBe("submitted_sealed");
+    client.close();
   });
 });

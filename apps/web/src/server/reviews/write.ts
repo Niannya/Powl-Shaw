@@ -701,11 +701,7 @@ export async function createReviewPostscript(
         return reviewWriteFailure("forbidden", 403);
       }
       const ownedWork = await tx.execute({
-        sql: `SELECT wa.is_revealed,
-                     NOT EXISTS(
-                       SELECT 1 FROM work_authors pending
-                        WHERE pending.work_id = es.work_id AND pending.is_revealed <> 1
-                     ) AS all_revealed
+        sql: `SELECT 1
                 FROM event_submissions es
                 JOIN work_authors wa ON wa.work_id = es.work_id
                WHERE es.id = ? AND wa.author_id = ? LIMIT 1`,
@@ -717,10 +713,7 @@ export async function createReviewPostscript(
       }
       authorId = s(row["id"]);
       isWorkAuthor = 1;
-      const canRevealCredit =
-        Number(ownedRow["is_revealed"] ?? 0) === 1 && Number(ownedRow["all_revealed"] ?? 0) === 1;
-      displayAlias =
-        input.asAnonymousWorkAuthor || !canRevealCredit ? "匿名作者" : s(row["display_name"]);
+      displayAlias = input.asAnonymousWorkAuthor ? "匿名作者" : s(row["display_name"]);
     } else if (review.reviewer_user_id === actorId) {
       displayAlias = review.judge_display_name;
     } else if (!(await canPlanEvents(tx, actorId))) {

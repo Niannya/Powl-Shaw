@@ -4,6 +4,29 @@
 
 ---
 
+## v0.2.10（2026-12-22）
+
+本次更新聚焦**书摘实时预览、Android 剪贴板粘贴修复、选文浮条重构、时光机展开与安全区修复、首页右侧「最近评论」板块、统一置顶更新日志公告**以及**全仓彻底移除盲审规则与热路径精简**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.10.json)：
+
+- **书摘分享实时预览与移动端体验优化**：
+  - `excerpt-card-export.ts` 抽离同步绘制 `drawExcerptCardSync()` 与有界已确认字体缓存（支持失败/超时不误缓存与 `onLateReady` 晚到字体自动补刷）。
+  - `ExcerptShareDialog` 改用 `useLayoutEffect` 同步重绘可见 `<canvas>` 并即刻预编码 `<img>` 预览，关闭弹窗彻底清理 `previewState` 防止重开复用已撤销 URL；移动端 `< 640px` 采用不透明无缝粘顶预览栏并在「跟随当前阅读字体」旁标示当前生效字体名。
+- **Android 图片复制粘贴彻底修复（适配 QQ / 微信）**：
+  - `PowlShawClipboardPlugin.java` 在 Android 10+ 改用单槽 `MediaStore` 公共图片 URI（`Pictures/PowlShaw`，`IS_PENDING=1 -> 0` 且严格校验 `update == 1`），串行化主线程剪贴板提交与超时保护（5s 超时拒绝迟到回调，防误删已生效槽位），仅清理精确匹配且 `powlshaw-clip-*.png` 自有旧槽位，避免连点复制污染相册。
+  - 在 `AndroidManifest.xml` 补齐 `<queries>`（QQ / TIM / 微信 / 企业微信 / 常见输入法），降级路径 `FileProvider` 仅向显式白名单与当前默认输入法授予只读权限；补充 `PowlShawAndroidUtilsTest` 单元校验。
+- **选文浮条重构与时光机展开修复**：
+  - `SelectionFloatBar` 重构为底部双层纤窄刊笺条（`popover="manual"` + `role="toolbar"` + `focusgroup` 及隐藏节点过滤 roaming tabindex fallback），手机端 `< 640px` 总高度 `<= 96px`、单行等分不折行、平板与触控端全按钮（含关闭钮）热区 `>= 44×44px`。
+  - `/past` 右上角「时间机器」锁定占位原位向左浮展（`heightDelta = 0px`、`CLS = 0`），并补齐 `var(--safe-area-top)` 解决 Android 状态栏压字问题。
+- **首页「最近评论」靛青眉批与置顶汇总更新日志**：
+  - 新增 `HomeRecentCommentsList` 与靛青冷暖纸阶令牌（`verify-tokens-contrast.mjs` 升至 **832 项**含悬停态全部 0 违规）；桌面端 `>= 1024px` 吸顶于倒悬东京塔尖下方右侧空白栏并限高独立滚动，移动端采用自然 DOM 顺序置于「公告」后且默认展示 4 条可展开其余，按 `Asia/Shanghai` 格式化日期并补齐 `@media (hover: hover)` 与 `:active` 反馈。
+  - `loadRecentComments()` 键集分页补足 8 条公开作品评论 / 展厅公开回复 / 评议附言（严格隔离 D85 临时别名、未认领历史笔名、孤儿引用及多级父评论黑幕剧透，旧随记直达 `?month=YYYY-MM#note-`、评议直达 `&work=...#review-`），同步补齐写路径 `home` 缓存失效与 `seo/feed.ts`、`salon/folios.ts`、`time-machine.ts` 黑幕防泄。
+  - 新增幂等脚本 `apps/web/scripts/sync-changelog-bulletin.ts` 在首页公告区沉淀单条置顶汇总更新日志（`bulletin-site-changelog`），后续每次发版均持续修订本条公告。
+- **全仓彻底移除盲审规则与热路径精简**：
+  - 经现网核实盲审相关存量数据全部为 0，在保持数据库迁移 `0000`–`0013` 只追加兼容与物理列不变的前提下，通过 3 个并行隔离工作树重构并合并 112 个文件：移除 `ALL_WORK_CREDITS_REVEALED_SQL` / `is_revealed` 冗余关联子查询、`conflicts.ts` 利益冲突锁定、`SHA-256` 邻篇乱序、双步揭面 UI/徽签、盲审声明与匿名评论入口，并收口 `repair-search-index.ts` 对下架活动评议的一致性判断。
+  - 严格保留非盲审隐私与权限边界：`draft` / `pending_review` / `members_only`、历史 `submitted_sealed` 非公开不可被非作者管理员上传覆盖、永久不可变 `works.slug`、`claimed_by_user_id IS NOT NULL` 未认领笔名保护、共读防剧透锁、`has_heimu_spoiler` 黑幕过滤与 D85 `reviewer_user_id` 零暴露。
+
+---
+
 ## v0.2.9（2026-12-22）
 
 本次更新汇合 PR #1 的 Android 客户端安全/稳定性/离线阅读器打磨，并上线**当期共读动态导航、全站阅读字体切换（含开源按需分片与纯本地导入）、4 套横排书摘图重构**以及 **Vercel 函数包体积瘦身**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.9.json)：

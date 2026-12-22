@@ -91,7 +91,7 @@ async function loadAuthor(client: LibsqlClient, slug: string): Promise<AuthorRow
   return row ? (row as unknown as AuthorRow) : null;
 }
 
-/** Owner inbox: pending, held and public questions, never muted rows. */
+/** Owner inbox excludes muted questions. */
 export async function getAskboxInbox(
   client: LibsqlClient,
   options: { authorSlug: string; actorId: string },
@@ -105,7 +105,7 @@ export async function getAskboxInbox(
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
            WHERE ${VISIBLE_TO_ASKBOX_RECIPIENT} AND i.group_ref IS NULL AND (i.recipient_user_id IS NULL OR i.recipient_user_id=?) AND ${UNMUTED} AND ${readable(true)}
-             AND i.status IN ('pending_private', 'answered_held', 'answered_public')
+             AND i.status IN ('pending_private', 'answered_public')
            ORDER BY i.created_at DESC, i.id DESC
            LIMIT 200`,
     args: [author.id, author.id, author.id, options.actorId],
@@ -145,9 +145,7 @@ export interface AskboxPublicItem extends AskboxItemDto {
 }
 
 /**
- * Public drawer / RSS items: answered-and-public, not muted, work still
- * readable and unrevealed credits hidden. Pass `audience` to tighten for
- * guests (members-only works disappear).
+ * Public answers require a readable target and an unmuted sender.
  */
 export async function listAskboxPublicItems(
   client: LibsqlClient,
@@ -183,6 +181,16 @@ export async function listEventAskboxPublicItems(
   );
 }
 
+/** Adapt eligible answers to the shared DTO, which still requires the legacy flag. */
+export function publicAnswerDto(row: Record<string, unknown>, audience: "guest" | "member") {
+  const item = row as unknown as AskboxItemRow;
+  if (item.target_work_id === null) return toAskboxItemDto(item, null, audience);
+  const visibility = row["work_visibility"];
+  if (visibility !== "published" && !(visibility === "members_only" && audience === "member"))
+    return null;
+  return toAskboxItemDto(item, { visibility, isRevealed: true }, audience);
+}
+
 async function publicItems(
   client: LibsqlClient,
   audience: "guest" | "member",
@@ -199,17 +207,9 @@ async function publicItems(
   const badges = await loadAskboxBadges(client, result.rows);
   const items: AskboxPublicItem[] = [];
   for (const row of result.rows) {
-    const record = row as unknown as AskboxItemRow;
-    let work: { visibility: "published" | "members_only"; isRevealed: boolean } | null = null;
-    if (record.target_work_id !== null) {
-      const visibility = s(row["work_visibility"]);
-      if (visibility !== "published" && visibility !== "members_only") continue;
-      if (audience === "guest" && visibility !== "published") continue;
-      work = { visibility: visibility as "published" | "members_only", isRevealed: true };
-    }
-    const dto = toAskboxItemDto(record, work, audience);
+    const dto = publicAnswerDto(row, audience);
     if (dto === null) continue;
-    const badge = badges.get(record.id);
+    const badge = badges.get(s(row["id"]));
     items.push({
       ...dto,
       ...(badge
@@ -218,8 +218,8 @@ async function publicItems(
             senderDisplayName: row["sender_author_id"] ? dto.senderDisplayName : badge.nickname,
           }
         : {}),
-      itemRef: record.id,
-      answeredAt: record.answered_at,
+      itemRef: s(row["id"]),
+      answeredAt: nullable(row["answered_at"]),
     });
   }
   return items;

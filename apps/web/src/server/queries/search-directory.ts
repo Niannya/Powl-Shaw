@@ -37,11 +37,7 @@ import {
   toWorkRow,
 } from "../works/adjacent.ts";
 import type { SessionActor } from "../auth/session.ts";
-import {
-  ALL_WORK_CREDITS_REVEALED_SQL,
-  loadWorkCreditsByWorkIds,
-  type WorkCredit,
-} from "../works/credits.ts";
+import { loadWorkCreditsByWorkIds, type WorkCredit } from "../works/credits.ts";
 
 type RowRecord = Record<string, unknown>;
 type SearchParamsInput = URLSearchParams | Record<string, string | string[] | undefined>;
@@ -172,12 +168,6 @@ interface WhereParts {
   readonly args: SqlArg[];
 }
 
-/**
- * D48 anti-inference: author *exclude* must be expressed as `NOT EXISTS (... AND
- * wa.is_revealed = 1)`. `NOT IN (author_id)` or an inner `work_authors` join would
- * change the result set whenever a work carries an unrevealed credit, turning the
- * filter into an existence oracle for the blind-review alias.
- */
 interface DirectoryAudience {
   /** Members may discover `members_only` works they can already read (00 §D22). */
   readonly memberView?: boolean;
@@ -275,7 +265,7 @@ function buildQueryClause(
       OR EXISTS (
         SELECT 1 FROM work_authors wa
         JOIN authors a ON a.id = wa.author_id
-         WHERE wa.work_id = w.id AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+         WHERE wa.work_id = w.id AND a.claimed_by_user_id IS NOT NULL
            AND (a.display_name LIKE ? ESCAPE '\\' OR a.display_name LIKE ? ESCAPE '\\')
       )
       OR ${ftsOrBodySql}
@@ -327,7 +317,7 @@ function buildWhere(
           FROM work_authors wa
           JOIN authors a ON a.id = wa.author_id
          WHERE wa.work_id = w.id
-           AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+           AND a.claimed_by_user_id IS NOT NULL
            AND a.slug IN (${placeholders(slugs.length)})
       )`,
     );
@@ -540,7 +530,7 @@ function mapDirectoryRow(
     bylines,
     trackVariant: event?.trackVariant ?? "literary",
     trackName: event?.trackName ?? null,
-    publishedDateLabel: bylines.kind === "anonymous" ? null : isoDay(work.initial_published_at),
+    publishedDateLabel: isoDay(work.initial_published_at),
     eventBadge:
       event === undefined
         ? null
@@ -617,7 +607,7 @@ async function loadFacets(
               FROM authors a
               JOIN work_authors wa ON wa.author_id = a.id
               JOIN works w ON w.id = wa.work_id
-             WHERE ${visClause} AND wa.is_revealed = 1 AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+             WHERE ${visClause}
                AND a.claimed_by_user_id IS NOT NULL
              ORDER BY a.display_name ASC, a.slug ASC`,
       args: [],

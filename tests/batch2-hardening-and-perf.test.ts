@@ -724,7 +724,7 @@ describe("Batch 2 hardening, cross-account isolation & perf regressions", () => 
     await rebuildSalonPostSearchDocument(client, "sp-blind", NOW);
     const blindHits = await searchPublicGroups(client, readerActor, "盲审摘句正文", 10);
     const blindHit = blindHits.salon.find((hit) => hit.href.includes("sp-blind"));
-    expect(blindHit?.subtitleMeta).toBe("夜航代号");
+    expect(blindHit?.subtitleMeta).toBe("读者乙");
 
     // 4. Inbox notifications sanitize legacy username to generic '成员' even when colliding with another user's pen name,
     //    while preserving a verified explicit-pen-name comment whose author_id backs that exact target (`P1-2`)

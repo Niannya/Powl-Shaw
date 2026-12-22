@@ -341,7 +341,7 @@ describe("loadAnthologyBundle — 署名与侧记", () => {
     expect(bylineOf(bundle, "sign-team")).toBe("甲笔名、乙笔名");
   });
 
-  it("未揭面与无 credit 一律佚名，合订本不出现账号名", async () => {
+  it("未认领与无 credit 的署名留空，合订本不出现账号名", async () => {
     const hidden = await seedWork(client, { slug: "sign-hidden" });
     const hiddenAuthor = await seedAuthor(client, { displayName: "马甲真名" });
     await seedWorkAuthor(client, {
@@ -365,8 +365,8 @@ describe("loadAnthologyBundle — 署名与侧记", () => {
       "sign-nocredit",
       "sign-linked",
     ]);
-    expect(bylineOf(bundle, "sign-hidden")).toBe(ANTHOLOGY_ANONYMOUS_BYLINE);
-    expect(bylineOf(bundle, "sign-nocredit")).toBe(ANTHOLOGY_ANONYMOUS_BYLINE);
+    expect(bylineOf(bundle, "sign-hidden")).toBe("");
+    expect(bylineOf(bundle, "sign-nocredit")).toBe("");
     expect(bylineOf(bundle, "sign-linked")).toBe("公开笔名");
     expect(JSON.stringify(bundle)).not.toContain("leak-user");
     expect(JSON.stringify(bundle)).not.toContain("马甲真名");

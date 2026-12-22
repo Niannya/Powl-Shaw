@@ -20,6 +20,7 @@ import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { realJudgeExistsSql } from "../events/judge-visibility.ts";
 import { renderReviewBodyHtml } from "../reviews/write.ts";
+import { readable } from "./policy";
 
 export type AskboxWriteErrorCode =
   | "invalid_input"
@@ -47,7 +48,7 @@ export interface SubmitAskboxQuestionSuccess {
 export interface AnswerAskboxItemSuccess {
   readonly ok: true;
   readonly itemRef: string;
-  readonly status: "answered_held" | "answered_public";
+  readonly status: "answered_public";
   readonly version: number;
   readonly cacheTags: readonly CacheTag[];
 }
@@ -151,7 +152,7 @@ async function resolveTarget(
       sql: `SELECT w.id, w.slug, w.visibility
               FROM works w
               JOIN event_submissions es ON es.work_id = w.id
-             WHERE w.slug = ? AND es.event_id = ?
+             WHERE w.slug = ? AND es.event_id = ? AND es.advancement_status <> 'withdrawn'
              LIMIT 1`,
       args: [input.targetWorkSlug, eventId],
     });
@@ -246,14 +247,12 @@ export async function submitAskboxQuestion(
 interface AnswerTargetRow {
   readonly id: string;
   readonly scope_type: "event_talk" | "author_room";
-  readonly status: string;
   readonly version: number;
   readonly sender_user_id: string;
   readonly target_event_id: string | null;
   readonly target_author_id: string | null;
   readonly target_work_id: string | null;
   readonly event_slug: string | null;
-  readonly event_status: string | null;
   readonly work_slug: string | null;
   readonly author_slug: string | null;
   readonly author_claimed_by: string | null;
@@ -265,7 +264,7 @@ async function loadAnswerTarget(
   itemRef: string,
 ): Promise<AnswerTargetRow | null> {
   const result = await tx.execute({
-    sql: `SELECT i.*, e.slug AS event_slug, e.status AS event_status,
+    sql: `SELECT i.*, e.slug AS event_slug,
                  w.slug AS work_slug, a.slug AS author_slug,
                  COALESCE(i.recipient_user_id,a.claimed_by_user_id) AS author_claimed_by,
                  a.askbox_enabled AS author_askbox_enabled
@@ -273,7 +272,11 @@ async function loadAnswerTarget(
             LEFT JOIN events e ON e.id = i.target_event_id
             LEFT JOIN works w ON w.id = i.target_work_id
             LEFT JOIN authors a ON a.id = i.target_author_id
-           WHERE i.id = ? AND i.group_ref IS NULL AND i.status IN ('pending_private','answered_public','answered_held') AND (i.scope_type='author_room' OR (e.id IS NOT NULL AND e.taken_down_at IS NULL)) LIMIT 1`,
+           WHERE i.id = ? AND i.group_ref IS NULL AND i.status IN ('pending_private','answered_public')
+             AND ${readable(true)}
+             AND NOT EXISTS (SELECT 1 FROM askbox_mutes m WHERE m.muted_user_id=i.sender_user_id
+               AND (m.author_id=i.target_author_id OR m.owner_user_id=COALESCE(i.recipient_user_id,a.claimed_by_user_id)))
+           LIMIT 1`,
     args: [itemRef],
   });
   const row = result.rows[0];
@@ -314,14 +317,8 @@ async function mutedForAnswerer(
   item: AnswerTargetRow,
   actorId: string,
 ): Promise<boolean> {
-  if (item.target_author_id !== null) {
-    const result = await tx.execute({
-      sql: "SELECT 1 FROM askbox_mutes WHERE muted_user_id = ? AND author_id = ? LIMIT 1",
-      args: [item.sender_user_id, item.target_author_id],
-    });
-    return result.rows.length > 0;
-  }
-  if (item.target_work_id === null) return false;
+  // loadAnswerTarget already applies account mutes and direct pen mutes.
+  if (item.target_author_id !== null || item.target_work_id === null) return false;
 
   // A work-target question reaches every credit independently. A coauthor
   // who muted the sender cannot answer from their inbox; another credit can.
@@ -337,7 +334,7 @@ async function mutedForAnswerer(
   return total > 0 && n(result.rows[0]?.["muted"]) === total;
 }
 
-/** Owner / staff answer. Event-talk answers stay held until the reveal. */
+/** An eligible owner or event team member can answer immediately. */
 export async function answerAskboxItem(
   client: LibsqlClient,
   actorId: string,
@@ -349,18 +346,13 @@ export async function answerAskboxItem(
     if (actor === null) return failure("forbidden", 403);
     const item = await loadAnswerTarget(tx, input.itemRef);
     if (item === null) return failure("not_found", 404);
-    if (item.status === "reported" || item.status === "archived_hidden") {
-      return failure("not_found", 404);
-    }
     if (!(await canAnswer(tx, item, actor))) return failure("forbidden", 403);
     if (await mutedForAnswerer(tx, item, actorId)) return failure("not_found", 404);
     if (item.author_askbox_enabled === 0 && item.scope_type === "author_room") {
       return failure("askbox_disabled", 403);
     }
 
-    const isEventTalk = item.scope_type === "event_talk";
-    const revealed = item.event_status === "talk" || item.event_status === "archived";
-    const status = isEventTalk && !revealed ? "answered_held" : "answered_public";
+    const status = "answered_public";
     const version = item.version + 1;
     const updated = await tx.execute({
       sql: `UPDATE askbox_items
@@ -386,7 +378,7 @@ export async function answerAskboxItem(
     if (item.author_slug !== null) tags.push(cacheTag.author(item.author_slug));
     if (item.event_slug !== null) tags.push(cacheTag.event(item.event_slug));
     if (item.work_slug !== null) tags.push(cacheTag.work(item.work_slug));
-    if (item.target_work_id !== null && status === "answered_public") {
+    if (item.target_work_id !== null) {
       // Work-target answers are also projected onto each eligible credit's page.
       const credits = await tx.execute({
         sql: `SELECT a.slug FROM work_authors wa JOIN authors a ON a.id = wa.author_id

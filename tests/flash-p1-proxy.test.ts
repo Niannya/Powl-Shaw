@@ -339,6 +339,7 @@ describe("first-byte gate matrix (fixture-driven)", () => {
     expect(await gate("/works/w-members/private-ch", TOKENS.member!)).toMatchObject({
       status: 403,
     });
+    expect(await gate("/works/w-members/private-ch", TOKENS.admin!)).toMatchObject({ status: 403 });
   });
   for (const testCase of fixture.cases) {
     it(testCase.name, async () => {

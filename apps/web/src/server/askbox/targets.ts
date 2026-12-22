@@ -9,7 +9,7 @@ import {
 } from "@powlshaw/contracts";
 import { PROFILE_SLUG, publicAvatarUrl } from "../auth/profile-shared";
 import { isPublicWorkSlug } from "../works/ids";
-import { ACTIVE, REVEALED, type Reader } from "./policy";
+import { ACTIVE, type Reader } from "./policy";
 
 export const PER_PAGE = 10;
 export function offset(n?: number) {
@@ -58,7 +58,7 @@ export async function pens(db: Reader, id: string, workId?: string) {
   const rows = (
     await db.execute({
       sql: `SELECT a.id,a.slug,a.display_name FROM authors a
- ${workId ? "JOIN work_authors wa ON wa.author_id=a.id AND wa.work_id=? AND wa.is_revealed=1" : ""}
+ ${workId ? "JOIN work_authors wa ON wa.author_id=a.id AND wa.work_id=?" : ""}
  WHERE a.claimed_by_user_id=? ORDER BY ${workId ? "wa.sort_order," : ""}a.created_at,a.id`,
       args: workId ? [workId, id] : [id],
     })
@@ -69,11 +69,24 @@ export async function pens(db: Reader, id: string, workId?: string) {
     name: String(r["display_name"]),
   }));
 }
+// Public pen matching and projection must agree, including for mixed-owner works.
+const PUBLIC_PEN = `a.claimed_by_user_id IS NOT NULL AND a.link_visibility='public_grouped'
+ AND ${ACTIVE} AND length(u.public_profile_slug) BETWEEN 2 AND 32
+ AND u.public_profile_slug NOT GLOB '*[^a-z0-9_-]*' AND trim(u.profile_nickname)<>''
+ AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(u.profile_hidden_author_ids_json)
+ THEN u.profile_hidden_author_ids_json ELSE json_array(a.id) END) h WHERE h.value=a.id)`;
+const LISTED_WORK = `NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(u.profile_hidden_work_ids_json)
+ THEN u.profile_hidden_work_ids_json ELSE json_array(w.id) END) h WHERE h.value=w.id)`;
+const WORK_RECIPIENTS = `LEFT JOIN work_authors wa ON wa.work_id=w.id
+ LEFT JOIN authors a ON a.id=wa.author_id AND a.claimed_by_user_id IS NOT NULL
+ LEFT JOIN users u ON u.id=a.claimed_by_user_id AND ${PUBLIC_PEN} AND ${LISTED_WORK}`;
+
 const VISIBLE_PENS_CTE = (actor: string | null) => `WITH visible AS (
- SELECT a.claimed_by_user_id AS owner,a.display_name FROM authors a JOIN users u ON u.id=a.claimed_by_user_id
- WHERE a.link_visibility='public_grouped' AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(u.profile_hidden_author_ids_json) THEN u.profile_hidden_author_ids_json ELSE json_array(a.id) END) h WHERE h.value=a.id)
+ SELECT a.claimed_by_user_id AS owner,a.slug,a.display_name FROM authors a JOIN users u ON u.id=a.claimed_by_user_id
+ WHERE ${PUBLIC_PEN}
  AND (NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.author_id=a.id)
- OR EXISTS(SELECT 1 FROM work_authors wa JOIN works w ON w.id=wa.work_id WHERE wa.author_id=a.id AND ${REVEALED} AND w.visibility IN (${actor ? "'published','members_only'" : "'published'"}))))`;
+ OR EXISTS(SELECT 1 FROM work_authors wa JOIN works w ON w.id=wa.work_id WHERE wa.author_id=a.id
+ AND w.visibility IN (${actor ? "'published','members_only'" : "'published'"}) AND ${LISTED_WORK})))`;
 
 function parseVisibleBylines(raw: unknown): string[] {
   try {
@@ -113,7 +126,6 @@ export async function listAskboxPeople(
 
 /**
  * Lists publicly-linked pen names separately from account nicknames for `/askbox?mode=person`.
- * Enforces the exact same `public_grouped` + hidden-pen + revealed-work gate as `VISIBLE_PENS_CTE`.
  */
 export async function listAskboxPens(
   db: Reader,
@@ -123,33 +135,11 @@ export async function listAskboxPens(
   const safeLimit = Math.max(1, Math.min(limit, 600));
   const rows = (
     await db.execute({
-      sql: `SELECT a.slug AS pen_slug, a.display_name AS pen_name,
-                   u.id AS account_id, u.public_profile_slug, u.profile_nickname, u.askbox_enabled
-              FROM authors a
-              JOIN users u ON u.id = a.claimed_by_user_id
-             WHERE ${ACTIVE}
-               AND u.public_profile_slug IS NOT NULL
-               AND trim(u.public_profile_slug) <> ''
-               AND trim(u.profile_nickname) <> ''
-               AND a.link_visibility = 'public_grouped'
-               AND NOT EXISTS (
-                 SELECT 1 FROM json_each(
-                   CASE WHEN json_valid(u.profile_hidden_author_ids_json)
-                        THEN u.profile_hidden_author_ids_json
-                        ELSE json_array(a.id) END
-                 ) h WHERE h.value = a.id
-               )
-               AND (
-                 NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.author_id = a.id)
-                 OR EXISTS (
-                   SELECT 1 FROM work_authors wa
-                   JOIN works w ON w.id = wa.work_id
-                  WHERE wa.author_id = a.id
-                    AND ${REVEALED}
-                    AND w.visibility IN (${actor ? "'published','members_only'" : "'published'"})
-                 )
-               )
-             ORDER BY a.display_name COLLATE NOCASE ASC, a.slug ASC
+      sql: `${VISIBLE_PENS_CTE(actor)}
+             SELECT v.slug AS pen_slug, v.display_name AS pen_name,
+                    u.id AS account_id, u.public_profile_slug, u.profile_nickname, u.askbox_enabled
+               FROM visible v JOIN users u ON u.id=v.owner
+              ORDER BY v.display_name COLLATE NOCASE ASC, v.slug ASC
              LIMIT ?`,
       args: [safeLimit],
     })
@@ -237,7 +227,7 @@ export async function listAskboxWorkCatalog(
 
 /**
  * Lists works within one live event (`scope='event'`) or standalone works (`scope='standalone'`)
- * for the cascading picker in `/askbox`. Strictly honors visibility & blind-review gates.
+ * for the cascading picker in `/askbox`.
  */
 export async function listAskboxWorksByScope(
   db: Reader,
@@ -256,7 +246,7 @@ export async function listAskboxWorksByScope(
 
   const result = await db.execute({
     sql: `WITH selected AS (
-      SELECT w.id, w.slug, w.title, w.visibility, ${REVEALED} AS revealed,
+      SELECT w.id, w.slug, w.title, w.visibility,
              COALESCE(w.initial_published_at, w.created_at) AS pub_at
         FROM works w
        WHERE w.visibility IN (${visList})
@@ -279,58 +269,16 @@ export async function listAskboxWorksByScope(
        ORDER BY ${eventInfo ? "w.title COLLATE NOCASE ASC, w.slug ASC" : "pub_at DESC, w.id ASC"}
        LIMIT ?
     )
-    SELECT w.id, w.slug, w.title, w.visibility, w.revealed, w.pub_at,
+    SELECT w.id, w.slug, w.title, w.visibility, w.pub_at,
            a.id AS pen_id, a.display_name, ${ACCOUNT}
       FROM selected w
-      LEFT JOIN work_authors wa ON wa.work_id = w.id AND w.revealed = 1
-      LEFT JOIN authors a ON a.id = wa.author_id
-      LEFT JOIN users u ON u.id = a.claimed_by_user_id AND ${ACTIVE}
+      ${WORK_RECIPIENTS}
      ORDER BY ${eventInfo ? "w.title COLLATE NOCASE ASC, w.slug ASC" : "w.pub_at DESC, w.id ASC"},
               wa.sort_order ASC, wa.id ASC`,
     args: eventInfo ? [eventInfo.id, safeLimit] : [safeLimit],
   });
 
-  const found = new Map<
-    string,
-    {
-      slug: string;
-      title: string;
-      bylines: string[];
-      membersOnly: boolean;
-      recipients: BoxPerson[];
-      unavailable: BoxWork["unavailable"];
-    }
-  >();
-
-  for (const row of result.rows) {
-    const id = String(row["id"] ?? "");
-    const slug = String(row["slug"] ?? "");
-    if (!id || !isPublicWorkSlug(slug)) continue;
-    let entry = found.get(id);
-    if (!entry) {
-      entry = {
-        slug,
-        title: String(row["title"] ?? ""),
-        bylines: [],
-        membersOnly: row["visibility"] === "members_only",
-        recipients: [],
-        unavailable: row["revealed"] === 1 ? "unclaimed" : "unrevealed",
-      };
-      found.set(id, entry);
-    }
-    if (!row["pen_id"]) continue;
-    const name = formatVisibleDisplayName(String(row["display_name"] ?? ""), "");
-    if (name) entry.bylines.push(name);
-    const owner = person(row, actor, name ? [name] : []);
-    if (!owner) continue;
-    if (entry.recipients.some((r) => r.slug === owner.slug)) continue;
-    entry.recipients.push(owner);
-    const others = entry.recipients.filter((p) => !p.self);
-    entry.unavailable =
-      others.length === 0 ? "self" : others.some((p) => p.enabled) ? null : "disabled";
-  }
-
-  return [...found.values()].map((item) => ({
+  return collectWorkTargets(result.rows, actor).map(({ work: item }) => ({
     slug: item.slug,
     title: item.title,
     bylines: item.bylines,
@@ -406,8 +354,10 @@ export async function works(
   const predicate =
     slug !== null
       ? "w.slug=?"
-      : `(instr(lower(w.title),lower(?))>0 OR instr(lower(w.title),lower(?))>0 OR (${REVEALED} AND EXISTS(
- SELECT 1 FROM work_authors s JOIN authors pen ON pen.id=s.author_id WHERE s.work_id=w.id AND (instr(lower(pen.display_name),lower(?))>0 OR instr(lower(pen.display_name),lower(?))>0))))`;
+      : `(instr(lower(w.title),lower(?))>0 OR instr(lower(w.title),lower(?))>0 OR EXISTS(
+ SELECT 1 FROM work_authors s JOIN authors a ON a.id=s.author_id JOIN users u ON u.id=a.claimed_by_user_id
+ WHERE s.work_id=w.id AND ${PUBLIC_PEN} AND ${LISTED_WORK}
+ AND (instr(lower(a.display_name),lower(?))>0 OR instr(lower(a.display_name),lower(?))>0)))`;
   const rankExpr =
     slug !== null
       ? "0"
@@ -419,14 +369,13 @@ export async function works(
          END`;
   const result = await db.execute({
     sql: `WITH selected AS (
- SELECT w.id,w.slug,w.title,w.created_at,w.visibility,${REVEALED} AS revealed,${rankExpr} AS match_rank,
+ SELECT w.id,w.slug,w.title,w.created_at,w.visibility,${rankExpr} AS match_rank,
  (SELECT ev.title FROM event_submissions es JOIN events ev ON ev.id=es.event_id WHERE es.work_id=w.id AND es.advancement_status<>'withdrawn' AND ev.taken_down_at IS NULL
  ${eventId ? "AND ev.id=?" : ""} ORDER BY es.initial_submitted_at DESC,es.id LIMIT 1) AS event_title
  FROM works w WHERE w.visibility IN (${actor ? "'published','members_only'" : "'published'"}) AND ${predicate}
  ${eventId ? "AND event_title IS NOT NULL" : ""} ORDER BY match_rank ASC,w.created_at DESC,w.id LIMIT ? OFFSET ?)
  SELECT w.*,a.id AS pen_id,a.display_name,${ACCOUNT}
- FROM selected w LEFT JOIN work_authors wa ON wa.work_id=w.id AND w.revealed=1
- LEFT JOIN authors a ON a.id=wa.author_id LEFT JOIN users u ON u.id=a.claimed_by_user_id AND ${ACTIVE}
+ FROM selected w ${WORK_RECIPIENTS}
  ORDER BY w.match_rank ASC,w.created_at DESC,w.id,wa.sort_order,wa.id`,
     args: [
       ...(slug !== null ? [] : [rawQ, nfkcQ, rawQ, nfkcQ, rawQ, nfkcQ]),
@@ -436,34 +385,41 @@ export async function works(
       offset(input.searchPage),
     ],
   });
+  return collectWorkTargets(result.rows, actor);
+}
+
+// Both pickers and the send-time check use the same eligible recipients.
+function collectWorkTargets(rows: readonly Row[], actor: string | null): WorkTarget[] {
   const found = new Map<string, WorkTarget>();
-  for (const row of result.rows) {
-    const id = String(row["id"]);
+  for (const row of rows) {
+    const id = String(row["id"] ?? "");
+    const slug = String(row["slug"] ?? "");
+    if (!id || !isPublicWorkSlug(slug)) continue;
     let entry = found.get(id);
     if (!entry) {
       entry = {
         id,
         addresses: [],
         work: {
-          slug: String(row["slug"]),
+          slug,
           title: String(row["title"]),
           eventTitle: row["event_title"] ? String(row["event_title"]) : null,
           membersOnly: row["visibility"] === "members_only",
           bylines: [],
           recipients: [],
-          unavailable: row["revealed"] === 1 ? "unclaimed" : "unrevealed",
+          unavailable: "unclaimed",
         },
       };
       found.set(id, entry);
     }
-    if (!row["pen_id"]) continue;
-    const name = formatVisibleDisplayName(String(row["display_name"]));
-    entry.work.bylines.push(name);
-    const owner = person(row, actor, [name]);
+    if (!row["account_id"]) continue;
+    const name = formatVisibleDisplayName(String(row["display_name"] ?? ""), "");
+    const owner = person(row, actor, name ? [name] : []);
     if (!owner) continue;
+    if (name) entry.work.bylines.push(name);
     const existing = entry.addresses.find((a) => a.id === row["account_id"]);
     if (existing) {
-      existing.person.bylines.push(name);
+      if (name) existing.person.bylines.push(name);
       continue;
     }
     entry.addresses.push({

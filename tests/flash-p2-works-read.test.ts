@@ -281,7 +281,7 @@ describe("P2 works read — GET /api/works/[slug]/preview", () => {
     expect(guest.text).toBe(signedIn.text);
   });
 
-  it("projects unrevealed works as the stage alias without leaking the author or a date", async () => {
+  it("keeps unclaimed names and obsolete aliases out of previews", async () => {
     const client = handle.client;
     const authorId = await seedAuthor(client, { slug: "secret-author", displayName: "真名作者" });
     await seedSignedWork(client, {
@@ -295,8 +295,9 @@ describe("P2 works read — GET /api/works/[slug]/preview", () => {
     const response = await requestPreview("preview-blind");
     expect(response.status).toBe(200);
     const preview = parsePreview(response.text).preview;
-    expect(preview?.isRevealed).toBe(false);
-    expect(preview?.bylines).toEqual({ kind: "anonymous", stageAliasCode: "S7Q2" });
+    expect(preview?.isRevealed).toBe(true);
+    expect(preview?.bylines).toEqual({ kind: "signed", authors: [] });
+    expect(response.text).not.toContain("S7Q2");
     expect(response.text).not.toContain("真名作者");
     expect(response.text).not.toContain("secret-author");
     expect(response.text).not.toContain("2026-");
@@ -541,7 +542,7 @@ describe("P2 works read — loadWorkReadingView", () => {
     expect(noShare.compiledScopedCss).not.toContain("/*");
   });
 
-  it("never returns raw CSS before reveal or outside published visibility", async () => {
+  it("respects CSS opt-in only for published works", async () => {
     const client = handle.client;
     const owner = await seedMember(client);
     const reader = await seedMember(client);
@@ -554,9 +555,9 @@ describe("P2 works read — loadWorkReadingView", () => {
       rawCustomCss: rawCss,
       typographyConfigJson: JSON.stringify({ shareCustomCssSource: true }),
     });
-    expect(
-      requireView(await loadView(client, "read-css-unrevealed")).rawCustomCssSource,
-    ).toBeNull();
+    expect(requireView(await loadView(client, "read-css-unrevealed")).rawCustomCssSource).toBe(
+      rawCss,
+    );
 
     await seedSignedWork(client, {
       slug: "read-css-members",
@@ -604,7 +605,7 @@ describe("P2 works read — loadWorkReadingView", () => {
     expect(authorView.rawCustomCssSource).toBe(rawCss);
   });
 
-  it("never leaks author notes from compiled CSS on an unrevealed work", async () => {
+  it("never leaks author notes from compiled CSS when sharing is disabled", async () => {
     const client = handle.client;
     const owner = await seedMember(client);
     await seedSignedWork(client, {
@@ -614,7 +615,7 @@ describe("P2 works read — loadWorkReadingView", () => {
       rawCustomCss: "/* ARTIST_NOTE_LEAK_MARKER_RAW */ .hero{color:red}",
       compiledScopedCss:
         "/* ARTIST_NOTE_LEAK_MARKER_BLIND */ .work-skin-canvas .ws-hero{color:red}",
-      typographyConfigJson: JSON.stringify({ shareCustomCssSource: true }),
+      typographyConfigJson: JSON.stringify({ shareCustomCssSource: false }),
     });
 
     const guest = requireView(await loadView(client, "read-css-blind"));
@@ -781,11 +782,11 @@ describe("P2 works read — loadWorkReadingView", () => {
     const user3 = await seedUser(client);
     const user4 = await seedUser(client);
     const user5 = await seedUser(client);
-    const author1 = await seedAuthor(client, { slug: "marker-1" });
-    const author2 = await seedAuthor(client, { slug: "marker-2" });
-    const author3 = await seedAuthor(client, { slug: "marker-3" });
-    const author4 = await seedAuthor(client, { slug: "marker-4" });
-    const author5 = await seedAuthor(client, { slug: "marker-5" });
+    const author1 = await seedAuthor(client, { slug: "marker-1", claimedByUserId: user1 });
+    const author2 = await seedAuthor(client, { slug: "marker-2", claimedByUserId: user2 });
+    const author3 = await seedAuthor(client, { slug: "marker-3", claimedByUserId: user3 });
+    const author4 = await seedAuthor(client, { slug: "marker-4", claimedByUserId: user4 });
+    const author5 = await seedAuthor(client, { slug: "marker-5", claimedByUserId: user5 });
 
     await seedMark({
       userId: user1,
@@ -1027,7 +1028,7 @@ describe("P2 works read — computeBacklinks", () => {
 });
 
 describe("P2 works read — computeAdjacentNavigation", () => {
-  it("orders blind-event neighbours by SHA256(event:id), ignoring timestamps and sort_order", async () => {
+  it("orders event neighbours by slug, ignoring timestamps and sort_order", async () => {
     const client = handle.client;
     const eventId = await seedEvent(client, {
       slug: "blind-event",
@@ -1036,12 +1037,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     });
     const trackId = await seedTrack(client, { eventId, slug: "literary" });
     const ids = ["wb-0", "wb-1", "wb-2", "wb-3", "wb-4", "wb-5"];
-    const expected = [...ids].sort((left, right) => {
-      const leftKey = sha256(`${eventId}:${left}`);
-      const rightKey = sha256(`${eventId}:${right}`);
-      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    });
-    // Adversarial timestamps: the submission order is the exact reverse of the hash order.
+    const expected = [...ids].sort();
     const reversed = [...expected].reverse();
     for (const [index, id] of reversed.entries()) {
       await seedWork(client, {
@@ -1088,7 +1084,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     expect(first).toEqual(second);
   });
 
-  it("classifies the blind phase from status, blind_release_mode and the review deadline", () => {
+  it("ignores obsolete event modes and deadlines", () => {
     const at = (
       status: string,
       mode: string,
@@ -1096,10 +1092,10 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     ): ReturnType<typeof toEventRow> =>
       toEventRow({ status, blind_release_mode: mode, review_deadline_at: deadline });
     const now = isoAt(0);
-    expect(isBlindEvent(at("review", "immediate", null), now)).toBe(true);
+    expect(isBlindEvent(at("review", "immediate", null), now)).toBe(false);
     expect(isBlindEvent(at("writing", "immediate", null), now)).toBe(false);
-    expect(isBlindEvent(at("prep", "at_deadline", null), now)).toBe(true);
-    expect(isBlindEvent(at("writing", "at_deadline", isoAt(3_600_000)), now)).toBe(true);
+    expect(isBlindEvent(at("prep", "at_deadline", null), now)).toBe(false);
+    expect(isBlindEvent(at("writing", "at_deadline", isoAt(3_600_000)), now)).toBe(false);
     expect(isBlindEvent(at("writing", "at_deadline", isoAt(3_600_000)), isoAt(7_200_000))).toBe(
       false,
     );
@@ -1107,7 +1103,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     expect(isBlindEvent(at("archived", "at_deadline", null), now)).toBe(false);
   });
 
-  it("falls back to deterministic slug order outside the blind phase", async () => {
+  it("uses deterministic slug order", async () => {
     const client = handle.client;
     const eventId = await seedEvent(client, {
       slug: "open-event",
@@ -1137,7 +1133,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     expect(again).toEqual(navigation);
   });
 
-  it("switches from SHA256 to slug order once an at_deadline event reaches its deadline", async () => {
+  it("keeps slug order before and after the historical deadline", async () => {
     const client = handle.client;
     const eventId = await seedEvent(client, {
       slug: "deadline-event",
@@ -1151,24 +1147,19 @@ describe("P2 works read — computeAdjacentNavigation", () => {
       await seedWork(client, { id, slug: `ad-${id}`, title: `ad-${id}` });
       await seedSubmission(client, { eventId, trackId, workId: id, initialSubmittedAt: isoAt(0) });
     }
-    const hashOrder = [...ids].sort((left, right) => {
-      const leftKey = sha256(`${eventId}:${left}`);
-      const rightKey = sha256(`${eventId}:${right}`);
-      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    });
     const slugOrder = [...ids].sort((left, right) => (`ad-${left}` < `ad-${right}` ? -1 : 1));
     const linkSlug = (value: string | null | undefined): string | null => value ?? null;
-    for (const [index, id] of hashOrder.entries()) {
+    for (const [index, id] of slugOrder.entries()) {
       const navigation = await computeAdjacentNavigation(client, {
         work: await requireWork(client, `ad-${id}`),
         viewerMember: null,
         now: isoAt(0),
       });
       expect(linkSlug(navigation.prevWork?.slug)).toBe(
-        index > 0 ? `ad-${hashOrder[index - 1]}` : null,
+        index > 0 ? `ad-${slugOrder[index - 1]}` : null,
       );
       expect(linkSlug(navigation.nextWork?.slug)).toBe(
-        index < hashOrder.length - 1 ? `ad-${hashOrder[index + 1]}` : null,
+        index < slugOrder.length - 1 ? `ad-${slugOrder[index + 1]}` : null,
       );
     }
     for (const [index, id] of slugOrder.entries()) {
@@ -1233,7 +1224,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
     expect(memberFromC.prevWork?.slug).toBe("adj-b");
   });
 
-  it("keeps blind neighbours strictly inside the audience-visible set", async () => {
+  it("keeps neighbours strictly inside the audience-visible set", async () => {
     const client = handle.client;
     const eventId = await seedEvent(client, {
       slug: "blind-sealed",
@@ -1258,11 +1249,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
       initialSubmittedAt: isoAt(1_000),
     });
 
-    const ordered = [...entries].sort((left, right) => {
-      const leftKey = sha256(`${eventId}:${left.workId}`);
-      const rightKey = sha256(`${eventId}:${right.workId}`);
-      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
-    });
+    const ordered = [...entries].sort((a, b) => a.slug.localeCompare(b.slug));
     const current = ordered[1];
     if (current === undefined) throw new Error("expected three visible works");
     const navigation = await computeAdjacentNavigation(client, {
@@ -1312,7 +1299,7 @@ describe("P2 works read — computeAdjacentNavigation", () => {
 });
 
 describe("P2 private work state — immutable slug gate", () => {
-  it("returns private pen names, blind alias and the caller's own mark to a credited author", async () => {
+  it("returns private pen names and the caller's own mark to a credited author", async () => {
     const userId = await seedUser(handle.client);
     const authorId = await seedAuthor(handle.client, {
       slug: "state-author",
@@ -1347,7 +1334,7 @@ describe("P2 private work state — immutable slug gate", () => {
       workSlug: "state-draft",
       isWorkAuthor: true,
       canSelfWithdrawToDraft: false,
-      blindStageAliasCode: "星-03",
+      blindStageAliasCode: null,
       bubbles: [],
     });
     expect(state?.ownAuthors).toEqual([{ slug: "state-author", displayName: "马甲甲" }]);

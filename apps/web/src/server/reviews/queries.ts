@@ -40,14 +40,11 @@ import { readEventLifecycle } from "../events/lifecycle.ts";
 import {
   isEditionCompanionEvent,
   isFriendshipEvent,
-  loadEditionWorkCounts,
   loadEditionEventIds,
   activeEditions,
   currentNamedRound,
-  loadEventCountsById,
   selectEditionEntry,
 } from "../events/queries.ts";
-import { blindOrderKey, isBlindEvent } from "../works/adjacent.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 
 export { extractVisibleText };
@@ -147,7 +144,6 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
   const rows = result.rows as unknown as EventRowLite[];
   const mainEvents: ReviewsIndexItem[] = [];
   const specialEvents: ReviewsIndexItem[] = [];
-  const countsById = await loadEventCountsById(client);
 
   const active = activeEditions(rows);
   const inProgress = (r: EventRowLite) =>
@@ -182,7 +178,52 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
   const mergedIds = [...archivedCompanionsByEdition.values()]
     .filter((companions) => companions.length > 1)
     .flatMap((companions) => companions.map((event) => event.id));
-  const editionWorkCounts = await loadEditionWorkCounts(client, mergedIds);
+  // Count the same reviews as the reader, including free reviews and keeping
+  // withdrawn entries available as history. Deduplicate works across rounds.
+  const countsResult = await client.execute({
+    sql: `WITH visible_works AS (
+            SELECT es.event_id, es.work_id, e.edition_number
+              FROM event_submissions es
+              JOIN events e ON e.id = es.event_id AND e.taken_down_at IS NULL
+              JOIN event_tracks et ON et.id = es.track_id AND et.event_id = es.event_id
+              JOIN works w ON w.id = es.work_id
+             WHERE es.advancement_status <> 'withdrawn'
+               AND w.visibility IN ('published', 'members_only')
+          ), work_counts AS (
+            SELECT event_id, COUNT(*) AS works FROM visible_works GROUP BY event_id
+          ), edition_counts AS (
+            SELECT edition_number, COUNT(DISTINCT work_id) AS works FROM visible_works
+             WHERE event_id IN (SELECT value FROM json_each(?))
+             GROUP BY edition_number
+          ), review_counts AS (
+            SELECT r.event_id, COUNT(*) FILTER (WHERE es.advancement_status IS NOT 'withdrawn') AS reviews,
+                   COUNT(*) FILTER (WHERE es.advancement_status = 'withdrawn') AS history
+              FROM reviews r
+              JOIN event_tracks et ON et.id = r.track_id
+              LEFT JOIN event_submissions es ON es.id = r.submission_id
+              LEFT JOIN works w ON w.id = es.work_id
+             WHERE r.deleted_at IS NULL AND ${ELIGIBLE_REVIEW_PREDICATE_SQL}
+             GROUP BY r.event_id
+          )
+          SELECT e.id, w.works, r.reviews, r.history, d.works AS edition_works
+            FROM events e
+            LEFT JOIN work_counts w ON w.event_id = e.id
+            LEFT JOIN review_counts r ON r.event_id = e.id
+            LEFT JOIN edition_counts d ON d.edition_number = e.edition_number
+           WHERE e.taken_down_at IS NULL`,
+    args: [JSON.stringify(mergedIds)],
+  });
+  const countsById = new Map(
+    countsResult.rows.map((row) => [
+      String(row["id"]),
+      {
+        workCount: Number(row["works"] ?? 0),
+        reviewCount: Number(row["reviews"] ?? 0),
+        hasHistory: Number(row["history"] ?? 0) > 0,
+        editionWorkCount: Number(row["edition_works"] ?? 0),
+      },
+    ]),
+  );
   const consumed = new Set<string>();
   for (const row of rows) {
     if (row.status === "archived" && isFriendshipEvent(row)) continue;
@@ -227,7 +268,7 @@ export async function getReviewsIndexView(client: LibsqlClient): Promise<Reviews
         workCount:
           companions.length === 1
             ? (countsById.get(row.id)?.workCount ?? 0)
-            : (editionWorkCounts.get(row.edition_number) ?? 0),
+            : (countsById.get(row.id)?.editionWorkCount ?? 0),
         reviewCount,
         href: `/reviews/${editionRow.slug}`,
       };
@@ -323,7 +364,6 @@ interface ReviewJoinRow {
   readonly work_id: string | null;
   readonly work_slug: string | null;
   readonly work_title: string | null;
-  readonly work_visibility: string | null;
   readonly judge_author_id: string | null;
   readonly judge_author_slug: string | null;
   readonly judge_author_name: string | null;
@@ -337,8 +377,6 @@ export const ELIGIBLE_REVIEW_PREDICATE_SQL = `
     es.event_id = r.event_id
     AND es.track_id = r.track_id
     AND w.visibility = 'published'
-    AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
-    AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1)
   ))
 `;
 
@@ -358,7 +396,6 @@ async function loadReviewRows(
                  r.body_markdown, r.body_html, r.pass_vote, r.created_at,
                  r.track_id, et.slug AS track_slug, r.submission_id,
                  w.id AS work_id, w.slug AS work_slug, w.title AS work_title,
-                 w.visibility AS work_visibility,
                  ej.author_id AS judge_author_id,
                  a.slug AS judge_author_slug, a.display_name AS judge_author_name,
                  a.link_visibility AS judge_author_link_visibility,
@@ -425,8 +462,6 @@ async function loadCitationRows(
                AND (tr.submission_id IS NULL OR (
                  tes.event_id = tr.event_id AND tes.track_id = tr.track_id
                  AND tw.visibility = 'published'
-                 AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id)
-                 AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id AND wa.is_revealed<>1)
                ))
              ))`,
     args: [...eventIds, trackSlug, trackSlug],
@@ -438,8 +473,6 @@ interface PostscriptRow {
   readonly id: string;
   readonly review_id: string;
   readonly parent_postscript_id: string | null;
-  readonly user_id: string | null;
-  readonly author_id: string | null;
   readonly display_alias: string;
   readonly is_work_author: number;
   readonly content_text: string;
@@ -452,11 +485,10 @@ async function loadPostscriptRows(
   trackSlug: string,
 ): Promise<PostscriptRow[]> {
   const result = await client.execute({
-    sql: `SELECT p.id, p.review_id, p.parent_postscript_id, p.user_id, p.author_id,
+    sql: `SELECT p.id, p.review_id, p.parent_postscript_id,
                  p.display_alias, p.is_work_author, p.content_text, p.created_at
             FROM review_postscripts p
             JOIN reviews r ON r.id = p.review_id
-            LEFT JOIN users u ON r.as_self=1 AND u.id=r.reviewer_user_id AND u.is_active=1 AND u.status='active'
             JOIN event_tracks et ON et.id = r.track_id
             LEFT JOIN event_submissions es ON es.id = r.submission_id
             LEFT JOIN works w ON w.id = es.work_id
@@ -489,12 +521,6 @@ async function loadSecondRows(
     args: [...eventIds, trackSlug],
   });
   return result.rows as unknown as SecondRow[];
-}
-
-function scopeReadable(visibility: string | null, isRevealed: boolean): boolean {
-  if (visibility === null) return true;
-  if (visibility !== "published" && visibility !== "members_only") return false;
-  return isRevealed;
 }
 
 function excerptFor(bodyMarkdown: string): string {
@@ -670,7 +696,7 @@ export async function getReviewEventView(
                    ) AS dedup_rank
               FROM event_submissions es
               JOIN works w ON w.id = es.work_id
-              JOIN event_tracks et ON et.id = es.track_id
+              JOIN event_tracks et ON et.id = es.track_id AND et.event_id = es.event_id
              WHERE es.event_id IN (${sqlPlaceholders(scopedEventIds.length)})
                AND w.visibility = 'published'
           )
@@ -680,24 +706,12 @@ export async function getReviewEventView(
       args: scopedEventIds,
     }),
   ]);
-  const credits = await loadWorkCreditsByWorkIds(
-    client,
-    workRows.rows.map((row) => s(row["id"])),
-  );
-
-  // Resolve every readable work once, so the per-track counts and the rendered
-  // rows share one visibility decision. Tracks are keyed by slug because the
-  // edition envelope spans several events whose sibling rows carry different
+  // The edition envelope spans several events whose sibling rows carry different
   // `track_id` values for the same logical track.
   const workCountByTrack = new Map<string, number>();
   const historyTracks = new Set<string>();
   for (const raw of workRows.rows) {
     const work = raw as unknown as WorkRow & { track_id: string; track_slug: string };
-    const workCredits = credits.get(work.id) ?? [];
-    const bylines = toPublicWorkBylinesDto(work, workCredits);
-    if (bylines === null) continue;
-    const workRevealed = workCredits.every((credit) => credit.credit.is_revealed === 1);
-    if (!scopeReadable(work.visibility, workRevealed)) continue;
     if (raw["advancement_status"] === "withdrawn") {
       historyTracks.add(work.track_slug);
       continue;
@@ -738,11 +752,17 @@ export async function getReviewEventView(
   const visibleTracks = tracks.filter(
     (track) => trackHasContent(track) || track.slug === activeTrack.slug,
   );
-  const [reviews, citations, postscripts, seconds] = await Promise.all([
+  const [reviews, citations, postscripts, seconds, credits] = await Promise.all([
     loadReviewRows(client, scopedEventIds, activeTrack.slug),
     loadCitationRows(client, scopedEventIds, activeTrack.slug),
     loadPostscriptRows(client, scopedEventIds, activeTrack.slug),
     loadSecondRows(client, scopedEventIds, activeTrack.slug),
+    loadWorkCreditsByWorkIds(
+      client,
+      workRows.rows
+        .filter((row) => row["track_slug"] === activeTrack.slug)
+        .map((row) => s(row["id"])),
+    ),
   ]);
   const judgeBadges = await loadPublicBadgesForRows(
     client,
@@ -799,10 +819,6 @@ export async function getReviewEventView(
       if (entry !== null) teaRoomReviews.push(entry);
       continue;
     }
-    const allRevealed = (credits.get(row.work_id ?? "") ?? []).every(
-      (credit) => credit.credit.is_revealed === 1,
-    );
-    if (!scopeReadable(row.work_visibility, allRevealed)) continue;
 
     if (row.track_slug !== activeTrack.slug) continue;
     // Same-slug companion rounds share one track. Keep all their visible reviews.
@@ -816,7 +832,8 @@ export async function getReviewEventView(
       const link =
         row.judge_author_id !== null &&
         row.judge_author_slug !== null &&
-        row.judge_author_name !== null
+        row.judge_author_name !== null &&
+        row.judge_author_claimed_by_user_id !== null
           ? toPublicAuthorLinkDto({
               id: row.judge_author_id,
               slug: row.judge_author_slug,
@@ -835,24 +852,15 @@ export async function getReviewEventView(
 
   const matrixRows: ReviewMatrixRowDto[] = [];
   const workGroups: ReviewWorkGroupDto[] = [];
-  const blind =
-    isBlindEvent(eventRow, nowIso) ||
-    [...credits.values()].some((bylines) => bylines.some(({ credit }) => credit.is_revealed !== 1));
-  const rows = blind
-    ? workRows.rows
-        .map((row) => ({ row, key: blindOrderKey(eventRow.id, s(row["id"])) }))
-        .sort((a, b) => a.key.localeCompare(b.key))
-        .map(({ row }) => row)
-    : workRows.rows;
   let index = 0;
-  for (const raw of rows) {
+  for (const raw of workRows.rows) {
     const work = raw as unknown as WorkRow & { track_id: string; track_slug: string };
     if (work.track_slug !== activeTrack.slug) continue;
     const workCredits = credits.get(work.id) ?? [];
-    const bylines = toPublicWorkBylinesDto(work, workCredits);
-    if (bylines === null) continue;
-    const workRevealed = workCredits.every((credit) => credit.credit.is_revealed === 1);
-    if (!scopeReadable(work.visibility, workRevealed)) continue;
+    const bylines = toPublicWorkBylinesDto(work, workCredits) ?? {
+      kind: "signed" as const,
+      authors: [],
+    };
     index += 1;
     const workReviewRows = reviewsByTrackWork.get(work.id) ?? [];
     const cells: Record<string, ReviewMatrixCellDto> = {};
@@ -1062,7 +1070,7 @@ function buildEntry(
     isBoundJudge: row.judge_id !== null,
     judgeAuthorLink: publicProfile
       ? { slug: publicProfile.slug, displayName: row.judge_display_name }
-      : row.judge_author_slug === null
+      : row.judge_author_slug === null || row.judge_author_claimed_by_user_id === null
         ? null
         : { slug: row.judge_author_slug, displayName: row.judge_author_name ?? "" },
     publishedDateLabel: row.created_at.slice(0, 10),

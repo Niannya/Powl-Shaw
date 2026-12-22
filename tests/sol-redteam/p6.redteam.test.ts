@@ -258,7 +258,7 @@ describe("P6 salon defensive acceptance", () => {
     expect((await loadSalonNotesView(db.client, null, {})).items).toEqual([]);
   });
 
-  it("blocks public quotes from a work with even one unrevealed credit without printing a real name", async () => {
+  it("accepts public quotes regardless of legacy credit flags", async () => {
     await seedBlindWork();
     const result = await createSalonPost(db.client, {
       actor: writer,
@@ -267,12 +267,12 @@ describe("P6 salon defensive acceptance", () => {
       }),
       now,
     });
-    expect(result).toMatchObject({ ok: false, status: 403 });
+    expect(result.ok).toBe(true);
     expect(JSON.stringify(result)).not.toContain(fixture.blind.byline);
-    expect(await countRows(db.client, "salon_posts")).toBe(0);
+    expect(await countRows(db.client, "salon_posts")).toBe(1);
   });
 
-  it("keeps an unrevealed pen out of the public byline of a regular work reference", async () => {
+  it("shows only claimed pens in a public work reference", async () => {
     await seedBlindWork();
     const bodyMarkdown = `阅读札记 @${fixture.blind.slug}`;
     const result = await createSalonPost(db.client, {
@@ -280,14 +280,13 @@ describe("P6 salon defensive acceptance", () => {
       rawInput: input({ authorSlug: fixture.blind.pen, bodyMarkdown }),
       now,
     });
-    expect(result).toMatchObject({ ok: false, status: 403 });
-    expect(await countRows(db.client, "salon_posts")).toBe(0);
-    const postId = await post(input({ bodyMarkdown }));
-    const guest = await loadSalonThreadDetailView(db.client, null, postId);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw Error(result.code);
+    const guest = await loadSalonThreadDetailView(db.client, null, result.postId);
     expect(guest?.item.post.referencedWorks).toEqual([
-      expect.objectContaining({ bylineText: "匿名" }),
+      expect.objectContaining({ bylineText: fixture.blind.byline }),
     ]);
-    expect(JSON.stringify(guest)).not.toContain(fixture.blind.byline);
+    expect(JSON.stringify(guest)).not.toMatch(/已揭面合著者|#W26-7K3M/);
   });
 
   it("narrows a quote, single-work micro-card, three-work list and backlinks together on D22", async () => {

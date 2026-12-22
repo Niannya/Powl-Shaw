@@ -385,7 +385,7 @@ describe("Wave 1 · edition aggregation", () => {
     expect(selectEditionEntry(rows, 99)).toBeUndefined();
   });
 
-  it("applies each source event's own blind status to dates and ordering", async () => {
+  it("keeps an active round separate and displays its published dates during review", async () => {
     const owner = await seedUser(db.client, { username: "volume-owner" });
     const author = await seedAuthor(db.client, {
       slug: "volume-author",
@@ -398,37 +398,37 @@ describe("Wave 1 · edition aggregation", () => {
       status: "archived",
     });
     await setEdition(main, 4);
-    const blindSub = await seedEvent(db.client, {
+    const activeSub = await seedEvent(db.client, {
       slug: "legacy-4-friendship",
       title: "第4届友谊赛",
       category: "special_event",
       status: "review",
     });
-    await setEdition(blindSub, 4);
+    await setEdition(activeSub, 4);
     const mainTrack = await seedTrack(db.client, { eventId: main, slug: "fiction" });
-    const blindTrack = await seedTrack(db.client, { eventId: blindSub, slug: "poetry" });
+    const activeTrack = await seedTrack(db.client, { eventId: activeSub, slug: "poetry" });
 
     const mainWork = await seedWork(db.client, {
       slug: "main-work",
       title: "主活动作品",
       initialPublishedAt: "2024-01-15T00:00:00.000Z",
     });
-    const blindWork = await seedWork(db.client, {
-      slug: "blind-work",
-      title: "盲审作品",
+    const activeWork = await seedWork(db.client, {
+      slug: "active-work",
+      title: "评议期作品",
       initialPublishedAt: "2024-02-15T00:00:00.000Z",
     });
     await seedWorkAuthor(db.client, { workId: mainWork, authorId: author });
-    await seedWorkAuthor(db.client, { workId: blindWork, authorId: author });
+    await seedWorkAuthor(db.client, { workId: activeWork, authorId: author });
     const mainSubmission = await seedSubmission(db.client, {
       eventId: main,
       trackId: mainTrack,
       workId: mainWork,
     });
-    const blindSubmission = await seedSubmission(db.client, {
-      eventId: blindSub,
-      trackId: blindTrack,
-      workId: blindWork,
+    const activeSubmission = await seedSubmission(db.client, {
+      eventId: activeSub,
+      trackId: activeTrack,
+      workId: activeWork,
     });
     await seedReview(db.client, {
       eventId: main,
@@ -436,9 +436,9 @@ describe("Wave 1 · edition aggregation", () => {
       submissionId: mainSubmission,
     });
     await seedReview(db.client, {
-      eventId: blindSub,
-      trackId: blindTrack,
-      submissionId: blindSubmission,
+      eventId: activeSub,
+      trackId: activeTrack,
+      submissionId: activeSubmission,
     });
 
     const volume = await getEventVolumeView(db.client, { eventSlug: "legacy-4" });
@@ -450,17 +450,17 @@ describe("Wave 1 · edition aggregation", () => {
         .flatMap((entry) => ("slug" in entry ? [[entry.slug, entry] as const] : [])),
     );
     expect(entries.get("main-work")?.publishedDateLabel).toBe("2024-01");
-    expect(entries.has("blind-work")).toBe(false);
+    expect(entries.has("active-work")).toBe(false);
     expect(volume.reviewCount).toBe(1);
     const current = await getEventVolumeView(db.client, { eventSlug: "legacy-4-friendship" });
-    const blindEntry = current?.sections
+    const activeEntry = current?.sections
       .flatMap((section) => section.entries)
-      .find((entry) => "slug" in entry && entry.slug === "blind-work");
-    expect(blindEntry).toMatchObject({ publishedDateLabel: null });
+      .find((entry) => "slug" in entry && entry.slug === "active-work");
+    expect(activeEntry).toMatchObject({ publishedDateLabel: "2024-02" });
     expect(current?.reviewCount).toBe(1);
   });
 
-  it("protects review counts with each source event's own anonymous visibility", async () => {
+  it("excludes member-only works from public review counts across archived events", async () => {
     const owner = await seedUser(db.client, { username: "count-owner" });
     const author = await seedAuthor(db.client, {
       slug: "count-author",

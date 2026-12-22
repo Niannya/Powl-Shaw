@@ -3,9 +3,7 @@
  *
  * The resolver is the only place that may turn a client-supplied quote target
  * into the frozen `source_work_id` + `source_ref_json` snapshot, so every gate
- * is asserted from the outside: public posts never learn anything about a
- * blind work, `members_only` posts degrade to the actor's stage alias (or
- * `匿名`), co-reading quotes stay behind the enrollment + spoiler gate, and a
+ * is tested with public and members-only sources. Co-reading quotes stay behind the enrollment + spoiler gate, and a
  * `taken_down` book is indistinguishable from a missing one.
  *
  * Evidence type: unit tests over the real `:memory:` schema. No Next runtime.
@@ -88,7 +86,10 @@ async function seedQuotableWork(
   for (const [index, credit] of credits.entries()) {
     const authorId = await seedAuthor(handle.client, {
       displayName: credit.displayName,
-      claimedByUserId: credit.claimedByUserId ?? null,
+      claimedByUserId:
+        credit.claimedByUserId === undefined
+          ? await seedUser(handle.client)
+          : credit.claimedByUserId,
     });
     await seedWorkAuthor(handle.client, {
       workId,
@@ -246,19 +247,22 @@ describe("resolveSalonQuoteSource · work", () => {
     });
   });
 
-  it("public 帖引用存在未揭面 credit 的作品：403 blind_work_public_quote_blocked（绝不返回来源）", async () => {
+  it("公开引用只展示已认领的署名", async () => {
     const { slug } = await seedQuotableWork({
-      credits: [{ displayName: "甲" }, { displayName: "未揭面", revealed: false }],
+      credits: [
+        { displayName: "甲" },
+        { displayName: "未揭面", revealed: false, claimedByUserId: null },
+      ],
     });
 
-    expectFail(
-      await resolveSalonQuoteSource(handle.client, await seedActor(), workQuote(slug), "public"),
-      403,
-      "blind_work_public_quote_blocked",
-    );
+    expect(
+      expectOk(
+        await resolveSalonQuoteSource(handle.client, await seedActor(), workQuote(slug), "public"),
+      ).source?.authorDisplayName,
+    ).toBe("甲");
   });
 
-  it("即使 actor 本人就是未揭面作者，public 帖仍 403（盲审侧信道零泄露）", async () => {
+  it("自引公开作品也显示已认领笔名", async () => {
     const actor = await seedActor();
     const { slug } = await seedQuotableWork({
       credits: [
@@ -267,14 +271,13 @@ describe("resolveSalonQuoteSource · work", () => {
       ],
     });
 
-    expectFail(
-      await resolveSalonQuoteSource(handle.client, actor, workQuote(slug), "public"),
-      403,
-      "blind_work_public_quote_blocked",
-    );
+    expect(
+      expectOk(await resolveSalonQuoteSource(handle.client, actor, workQuote(slug), "public"))
+        .source?.authorDisplayName,
+    ).toBe("公开作者 · 本人");
   });
 
-  it("members_only 帖引用未揭面作品：允许，署名取 actor 未揭面 credit 的 stage_alias_code", async () => {
+  it("成员帖自引公开作品不覆盖发帖人署名", async () => {
     const actor = await seedActor();
     const { workId, slug } = await seedQuotableWork({
       credits: [
@@ -287,9 +290,9 @@ describe("resolveSalonQuoteSource · work", () => {
       await resolveSalonQuoteSource(handle.client, actor, workQuote(slug, "摘句"), "members_only"),
     );
 
-    expect(value.source).toBeNull();
+    expect(value.source?.authorDisplayName).toBe("公开作者 · 本人");
     expect(value.sourceWorkId).toBe(workId);
-    expect(value.displayNameOverride).toBe("夜航船");
+    expect(value.displayNameOverride).toBeNull();
     expect(value.quoteText).toBe("摘句");
     expect(parseRef(value)).toEqual({
       targetType: "work",
@@ -300,9 +303,9 @@ describe("resolveSalonQuoteSource · work", () => {
     });
   });
 
-  it("members_only 帖引用未揭面作品且 actor 没有对应笔名：署名回落为 匿名", async () => {
+  it("成员引用无认领笔名的公开作品时来源署名留空", async () => {
     const { slug } = await seedQuotableWork({
-      credits: [{ displayName: "未揭面", revealed: false }],
+      credits: [{ displayName: "未揭面", revealed: false, claimedByUserId: null }],
     });
 
     const value = expectOk(
@@ -314,8 +317,8 @@ describe("resolveSalonQuoteSource · work", () => {
       ),
     );
 
-    expect(value.source).toBeNull();
-    expect(value.displayNameOverride).toBe("匿名");
+    expect(value.source?.authorDisplayName).toBe("");
+    expect(value.displayNameOverride).toBeNull();
   });
 
   it("public 帖引用 works.visibility='members_only' 的作品：403 同一错误码", async () => {
@@ -823,7 +826,7 @@ describe("resolveSalonQuoteSource · identity & serialization", () => {
 // ---------------------------------------------------------------------------
 
 describe("loadSalonQuoteSourcesByWorkIds", () => {
-  it("只返回当前仍可公开展示的来源：published + 全揭面 + slug 安全", async () => {
+  it("批量来源只需公开且 slug 安全", async () => {
     const visible = await seedQuotableWork({
       title: "公开全书",
       credits: [{ displayName: "甲" }, { displayName: "乙" }],
@@ -848,7 +851,8 @@ describe("loadSalonQuoteSourcesByWorkIds", () => {
       "",
     ]);
 
-    expect(map.size).toBe(1);
+    expect(map.size).toBe(2);
+    expect(map.get(unrevealed.workId)?.authorDisplayName).toBe("甲 · 隐");
     expect(map.get(visible.workId)).toEqual({
       slug: visible.slug,
       title: "公开全书",

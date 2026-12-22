@@ -224,13 +224,9 @@ describe("feeds keep no /authors address for an unlinkable pen", () => {
     expect(body).not.toContain(`<link>${ORIGIN}/authors/link-public</link>`);
   });
 
-  it("serves an unclaimed pen without any /authors address", async () => {
+  it("omits unclaimed pens from author feeds entirely so unclaimed names never leak", async () => {
     await seedAuthorLinks();
-    const body = (await loadAuthorFeed(db.client, ORIGIN, "link-unclaimed")) ?? "";
-    expect(body).toContain("<item>");
-    expect(body).toContain(`<link>${ORIGIN}/</link>`);
-    expect(body).not.toContain("/authors/");
-    expect(body).not.toContain("atom:link");
+    expect(await loadAuthorFeed(db.client, ORIGIN, "link-unclaimed")).toBeNull();
   });
 
   it("keeps the previously isolated pen feed while linking its account", async () => {
@@ -288,9 +284,8 @@ describe("the three states stay consistent across surfaces", () => {
       expect(feed).not.toContain(`href="${ORIGIN}/authors/${entry.pen}"`);
 
       if (linked === undefined) {
-        // Unlinkable pens advertise no feed of their own.
-        expect(feed).not.toContain("atom:link");
-        expect(feed).toContain(`<link>${ORIGIN}/</link>`);
+        // Unclaimed pens expose no author feed at all so their historical name never leaks.
+        expect(feed).toBe("");
       } else {
         expect(feed).toContain(`<link>${ORIGIN}/authors/${linked}</link>`);
       }

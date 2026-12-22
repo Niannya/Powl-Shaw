@@ -459,7 +459,7 @@ async function publishIntoDatabase(
         input.workId,
         input.actorId,
         input.payload,
-        seal || existingCredits.some((c) => c.hidden),
+        seal,
         actorIsOwner,
       );
       if (!("events" in submissions)) return submissions;
@@ -472,7 +472,7 @@ async function publishIntoDatabase(
       const robots = editor && current ? current.allowRobotsIndex : input.payload.allowRobotsIndex;
       const nextVersion = current === null ? 1 : current.version + 1;
       const initialPublishedAt =
-        current?.initialPublishedAt ?? (isPublishedLike(finalVisibility) ? nowIso : null);
+        current?.initialPublishedAt ?? (!seal && isPublishedLike(finalVisibility) ? nowIso : null);
       const typographyJson = JSON.stringify(
         editor && current
           ? { ...input.payload.typographyConfig, shareCustomCssSource: current.sharedCss }

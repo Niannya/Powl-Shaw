@@ -5,17 +5,12 @@
  * prev/next projection reads only `id`, `slug`, `title` and `visibility`. The
  * narrowed SELECT must produce byte-identical neighbours: same slug ordering
  * (with a prefix-extended slug, not prefix grouping), same visibility filtering
- * for guests vs members, and the same blind-phase `SHA256(event_id + work_id)`
- * order.
+ * for guests vs members, and stable order across event phases.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { DatabaseHandle } from "../packages/db/src/client";
-import {
-  blindOrderKey,
-  computeAdjacentNavigation,
-  loadWorkBySlug,
-} from "../apps/web/src/server/works/adjacent";
+import { computeAdjacentNavigation, loadWorkBySlug } from "../apps/web/src/server/works/adjacent";
 import {
   createP2Database,
   isoAt,
@@ -83,7 +78,6 @@ beforeEach(async () => {
     slug: "adjacent-blind-event",
     status: "review",
     blindReleaseMode: "at_deadline",
-    // Always in the future relative to the wall clock, so `isBlindEvent` is true
     // regardless of when the suite runs.
     reviewDeadlineAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString(),
   });
@@ -182,20 +176,15 @@ describe("neighbour scan statement shape", () => {
   });
 });
 
-describe("blind event neighbours", () => {
+describe("event neighbours", () => {
   async function expectedOrder(viewer: { id: string; status: "active" } | null) {
     const candidates = [...eventWorks.values()].filter(
       (work) => viewer !== null || work.slug !== "ev-m",
     );
-    return candidates.sort((left, right) => {
-      const leftKey = blindOrderKey(eventId, left.id);
-      const rightKey = blindOrderKey(eventId, right.id);
-      if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
-      return left.id < right.id ? -1 : 1;
-    });
+    return candidates.sort((a, b) => a.slug.localeCompare(b.slug));
   }
 
-  it("guest prev/next follow SHA256(event_id + work_id) over visible works", async () => {
+  it("guest prev/next follow slug order over visible works", async () => {
     const ordered = await expectedOrder(null);
     expect(ordered).toHaveLength(3);
     for (let index = 0; index < ordered.length; index += 1) {
@@ -205,7 +194,7 @@ describe("blind event neighbours", () => {
     }
   });
 
-  it("member prev/next add the members-only work at its hash position", async () => {
+  it("member prev/next add the members-only work at its slug position", async () => {
     const ordered = await expectedOrder({ id: "member-viewer", status: "active" });
     expect(ordered).toHaveLength(4);
     expect(ordered.some((work) => work.slug === "ev-m")).toBe(true);

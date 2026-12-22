@@ -59,7 +59,6 @@ interface ReferenceWorkRow {
   readonly title: string;
   readonly visibility: string;
   readonly initial_published_at: string | null;
-  readonly credits_revealed: number | null;
 }
 
 const readString = (value: unknown): string => (typeof value === "string" ? value : "");
@@ -179,11 +178,7 @@ async function loadReferenceCandidates(
     if (clauses.length === 0) continue;
     const result = await client.execute({
       sql: `SELECT w.id AS id, w.slug AS slug, w.title AS title, w.visibility AS visibility,
-                   w.initial_published_at AS initial_published_at,
-                   CASE WHEN EXISTS (
-                     SELECT 1 FROM work_authors pending_credit
-                      WHERE pending_credit.work_id = w.id AND pending_credit.is_revealed <> 1
-                   ) THEN 0 ELSE 1 END AS credits_revealed
+                   w.initial_published_at AS initial_published_at
               FROM works w
              WHERE w.visibility IN ('published', 'members_only')
                AND (${clauses.join(" OR ")})
@@ -199,7 +194,6 @@ async function loadReferenceCandidates(
         visibility: readString(row.visibility),
         initial_published_at:
           typeof row.initial_published_at === "string" ? row.initial_published_at : null,
-        credits_revealed: Number(row.credits_revealed ?? 1),
       });
     }
   }
@@ -224,7 +218,6 @@ function indexCandidates(rows: readonly ReferenceWorkRow[]): {
 
 /**
  * 解析引用并过滤为可见作品：按首次出现顺序去重（workId），上限 30 篇。
- * `creditsRevealed` 供渲染层决定是否显示笔名，盲审作品本身仍可被引用。
  */
 export async function resolveSalonReferences(
   client: LibsqlClient,
@@ -265,7 +258,7 @@ export async function resolveSalonReferences(
       slug: row.slug,
       title: row.title,
       visibility: row.visibility,
-      creditsRevealed: Number(row.credits_revealed ?? 1) === 1,
+      creditsRevealed: true,
     });
   }
   return resolved;

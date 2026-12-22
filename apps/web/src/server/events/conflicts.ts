@@ -4,29 +4,40 @@ type Executor = Pick<LibsqlClient, "execute">;
 
 /** Blind review has been abolished sitewide; legacy blind conflict locks are inactive. */
 export async function isAdminEngagedWithEvent(
-  _tx: Executor,
-  _eventId: string,
-  _userId: string,
+  tx: Executor,
+  eventId: string,
+  userId: string,
 ): Promise<boolean> {
+  void tx;
+  void eventId;
+  void userId;
   return false;
 }
 
 export async function isAdminEngagedWithWork(
-  _tx: Executor,
-  _workId: string,
-  _userId: string,
+  tx: Executor,
+  workId: string,
+  userId: string,
 ): Promise<boolean> {
+  void tx;
+  void workId;
+  void userId;
   return false;
 }
 
 export async function conflictedWorkIds(
-  _tx: Executor,
-  _workIds: readonly string[],
-  _userId: string,
+  tx: Executor,
+  workIds: readonly string[],
+  userId: string,
 ): Promise<Set<string>> {
+  void tx;
+  void workIds;
+  void userId;
   return new Set<string>();
 }
 
-export async function hasNeutralTrustee(_tx: Executor, _eventId: string): Promise<boolean> {
+export async function hasNeutralTrustee(tx: Executor, eventId: string): Promise<boolean> {
+  void tx;
+  void eventId;
   return true;
 }

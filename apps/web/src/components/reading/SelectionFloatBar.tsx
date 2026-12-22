@@ -293,8 +293,10 @@ export function SelectionFloatBar({
       if (currentIdx < 0) return;
       const isRtl = getComputedStyle(bar).direction === "rtl";
       let nextIdx = -1;
-      if (event.key === "ArrowRight") nextIdx = (currentIdx + (isRtl ? -1 : 1) + buttons.length) % buttons.length;
-      else if (event.key === "ArrowLeft") nextIdx = (currentIdx + (isRtl ? 1 : -1) + buttons.length) % buttons.length;
+      if (event.key === "ArrowRight")
+        nextIdx = (currentIdx + (isRtl ? -1 : 1) + buttons.length) % buttons.length;
+      else if (event.key === "ArrowLeft")
+        nextIdx = (currentIdx + (isRtl ? 1 : -1) + buttons.length) % buttons.length;
       else if (event.key === "Home") nextIdx = 0;
       else if (event.key === "End") nextIdx = buttons.length - 1;
       if (nextIdx >= 0) {
@@ -428,7 +430,7 @@ export function SelectionFloatBar({
             type="button"
             aria-label={p5.selectionBarCancel}
             onClick={clearSelection}
-            className="hidden min-h-[40px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center border-0 border-l border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion)] sm:inline-flex"
+            className="ps-selection-float-bar__close-desktop hidden min-h-[40px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center border-0 border-l border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion)] sm:inline-flex"
           >
             <Icon name="x" size={14} />
           </button>

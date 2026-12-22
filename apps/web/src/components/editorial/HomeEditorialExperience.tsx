@@ -8,6 +8,7 @@ import { RouteHeadingFocus } from "@/components/primitives/RouteHeadingFocus";
 import { Stamp } from "@/components/primitives/Stamp";
 import { PRIMARY_TOWER_PLATE } from "@/components/editorial/HomeVisualCatalog";
 import { HomeEditionNumeral } from "@/components/editorial/HomeEditionNumeral";
+import { HomeRecentCommentsList } from "@/components/editorial/HomeRecentCommentsList";
 import { LiteraryClockWidget } from "@/components/editorial/LiteraryClockWidget";
 import { P3_UI_COPY, SITE_COPY } from "@/config/site-copy";
 import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
@@ -328,59 +329,11 @@ export function HomeEditorialExperience({
         </section>
       </div>
 
-      {/* Lower Stage: Left chronicle + bulletins track aligned with Recent Works;
-          Right sticky indigo marginalia rail under the inverted tower spire (`>= 1024px`). */}
+      {/* Lower Stage: natural DOM reading order (chronicles -> bulletins -> recent comments)
+          keeps all three pure-white work archives contiguous on `< 1024px` and fixes desktop
+          Tab order, while placing Recent Comments sticky in the right rail under the spire at `>= 1024px`. */}
       <div className="relative z-[10] mt-14 grid grid-cols-1 gap-y-12 lg:grid-cols-[minmax(0,1fr)_calc(var(--track-mr)-1.5rem)] lg:items-start lg:gap-x-6">
-        <aside
-          aria-labelledby="home-recent-comments-heading"
-          className="order-1 min-w-0 lg:sticky lg:top-[calc(var(--shell-visible-h)+1.5rem)] lg:order-2"
-        >
-          <div className="border-t border-[var(--border-home-comments-spine)] pt-[var(--spacing-h)]">
-            <h2
-              id="home-recent-comments-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--accent-indigo-ink)]"
-            >
-              {p3.recentCommentsEyebrow}
-            </h2>
-
-            {recentComments.length === 0 ? (
-              <div className="mt-4">
-                <EmptyState message={p3.recentCommentsEmpty} />
-              </div>
-            ) : (
-              <ul className="ps-home-comments-panel m-0 mt-4 list-none p-0">
-                {recentComments.map((item) => {
-                  const dateLabel = item.createdAt.slice(5, 10);
-                  return (
-                    <li key={item.id} className="border-b border-[var(--row-rule-l3)] last:border-b-0">
-                      <Link href={item.href} className="ps-home-comment-link">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <div className="flex min-w-0 items-baseline gap-1.5">
-                            <span className="truncate font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
-                              {item.authorName}
-                            </span>
-                            <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-indigo-ink)]">
-                              · {sourceLabelMap[item.source]}
-                            </span>
-                          </div>
-                          {dateLabel ? (
-                            <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                              {dateLabel}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="ps-home-comment-excerpt">{item.excerpt}</p>
-                        <p className="ps-home-comment-target">《{item.targetTitle}》</p>
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
-        </aside>
-
-        <div className="order-2 min-w-0 space-y-14 lg:order-1">
+        <div className="min-w-0 space-y-14">
           <section aria-labelledby="home-chronicle-heading">
             <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
               <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
@@ -502,6 +455,33 @@ export function HomeEditorialExperience({
             </div>
           </section>
         </div>
+
+        <aside
+          aria-labelledby="home-recent-comments-heading"
+          className="min-w-0 lg:sticky lg:top-[calc(var(--shell-visible-h)+1.5rem)] lg:max-h-[calc(100dvh-var(--shell-visible-h)-2.5rem)] lg:overflow-y-auto lg:overscroll-contain lg:[scrollbar-width:thin]"
+        >
+          <div className="border-t border-[var(--border-home-comments-spine)] pt-[var(--spacing-h)]">
+            <h2
+              id="home-recent-comments-heading"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--accent-indigo-ink)]"
+            >
+              {p3.recentCommentsEyebrow}
+            </h2>
+
+            {recentComments.length === 0 ? (
+              <div className="mt-4">
+                <EmptyState message={p3.recentCommentsEmpty} />
+              </div>
+            ) : (
+              <HomeRecentCommentsList
+                items={recentComments}
+                sourceLabels={sourceLabelMap}
+                expandTemplate={p3.recentCommentsExpandTemplate}
+                collapseLabel={p3.recentCommentsCollapseLabel}
+              />
+            )}
+          </div>
+        </aside>
       </div>
     </div>
   );

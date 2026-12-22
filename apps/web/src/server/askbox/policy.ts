@@ -3,8 +3,6 @@ import type { LibsqlClient } from "../db/index.ts";
 
 export type Reader = Pick<LibsqlClient, "execute">;
 export const ACTIVE = "u.status='active' AND u.is_active=1";
-export const REVEALED =
-  "NOT EXISTS (SELECT 1 FROM work_authors hidden WHERE hidden.work_id=w.id AND hidden.is_revealed<>1)";
 export const TEAM =
   "(i.scope_type='event_talk' AND i.target_work_id IS NULL AND i.target_author_id IS NULL)";
 
@@ -24,7 +22,7 @@ export function readable(member: boolean) {
   return `(i.target_event_id IS NULL OR EXISTS(SELECT 1 FROM events live WHERE live.id=i.target_event_id AND live.taken_down_at IS NULL))
  AND (i.scope_type<>'event_talk' OR i.target_event_id IS NOT NULL)
  AND (i.target_work_id IS NULL OR EXISTS(SELECT 1 FROM works w WHERE w.id=i.target_work_id
- AND w.visibility IN (${member ? "'published','members_only'" : "'published'"}) AND ${REVEALED}
+ AND w.visibility IN (${member ? "'published','members_only'" : "'published'"})
  AND (i.target_event_id IS NULL OR EXISTS(SELECT 1 FROM event_submissions es WHERE es.event_id=i.target_event_id AND es.work_id=w.id AND es.advancement_status<>'withdrawn'))))`;
 }
 
@@ -33,7 +31,7 @@ export function published(member: boolean) {
 }
 
 export function notificationAccess() {
-  return `(n.target_type<>'askbox' OR EXISTS(SELECT 1 FROM askbox_items i WHERE i.id=n.target_id AND ${readable(true)} AND i.status NOT IN ('reported','withdrawn','archived_hidden') AND
+  return `(n.target_type<>'askbox' OR EXISTS(SELECT 1 FROM askbox_items i WHERE i.id=n.target_id AND ${readable(true)} AND i.status IN ('pending_private','answered_private','answered_public') AND
  ((n.recipient_user_id=i.sender_user_id AND n.type<>'askbox_question') OR (${recipient("n.recipient_user_id")} AND ${UNMUTED}))))`;
 }
 export const VIEWER = "(SELECT id FROM viewer)";
@@ -64,7 +62,8 @@ export const FIELDS = `i.*, w.slug AS work_slug,w.title AS work_title,w.visibili
 // One authorization decision for rendering controls and changing a row inside a write transaction.
 export function operations(item: DeliveryRow, viewer: string | null): BoxOperation[] {
   const result: BoxOperation[] = [];
-  if (!viewer || ["reported", "withdrawn", "archived_hidden"].includes(item.status)) return result;
+  if (!viewer || !["pending_private", "answered_private", "answered_public"].includes(item.status))
+    return result;
   const pending = item.status === "pending_private",
     live = item.status === "answered_public";
   if (item.is_recipient) {

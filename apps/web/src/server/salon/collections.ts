@@ -1,6 +1,5 @@
 import { z } from "@powlshaw/contracts";
 import type { LibsqlClient } from "../db/index.ts";
-import { ALL_WORK_CREDITS_REVEALED_SQL } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
 import { parseSalonReferenceIds } from "./references.ts";
 
@@ -89,13 +88,10 @@ export function parseCollectionNotesJson(raw: string | null | undefined): Record
   }
 }
 
-const eligible =
-  `w.visibility IN ('published','members_only')
- AND (?=0 OR (` +
-  ALL_WORK_CREDITS_REVEALED_SQL +
-  ` AND EXISTS(
+const eligible = `w.visibility IN ('published','members_only')
+ AND (?=0 OR EXISTS(
  SELECT 1 FROM work_authors c JOIN authors a ON a.id=c.author_id
- WHERE c.work_id=w.id AND c.is_revealed=1 AND a.claimed_by_user_id=?)))`;
+ WHERE c.work_id=w.id AND a.claimed_by_user_id=?))`;
 
 export interface CollectionOptionItem {
   readonly slug: string;
@@ -116,10 +112,7 @@ export async function collectionOptions(
   const { rows } = await client.execute({
     sql:
       `SELECT w.slug, w.title, w.visibility,
- CASE WHEN ` +
-      ALL_WORK_CREDITS_REVEALED_SQL +
-      ` THEN
- (SELECT group_concat(a.display_name,'、') FROM work_authors c JOIN authors a ON a.id=c.author_id WHERE c.work_id=w.id AND c.is_revealed=1) END AS byline,
+ (SELECT group_concat(a.display_name,'、') FROM work_authors c JOIN authors a ON a.id=c.author_id WHERE c.work_id=w.id AND a.claimed_by_user_id IS NOT NULL) AS byline,
  (SELECT e.slug FROM event_submissions es JOIN events e ON e.id = es.event_id
    WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn' AND e.taken_down_at IS NULL
    ORDER BY e.edition_number DESC, e.created_at DESC, e.id DESC LIMIT 1) AS event_slug,

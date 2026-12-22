@@ -292,7 +292,8 @@ async function resolveTargetWorkIds(
     sql: `SELECT DISTINCT w.id AS id, w.slug AS slug
             FROM works w
             JOIN work_authors wa ON wa.work_id = w.id AND wa.author_id = ?
-           WHERE w.slug IN (${placeholders(uniqueSlugs.length)})`,
+           WHERE w.slug IN (${placeholders(uniqueSlugs.length)})
+             AND w.visibility IN ('published', 'members_only')`,
     args: [authorId, ...uniqueSlugs],
   });
   const idBySlug = new Map<string, string>();
@@ -326,7 +327,6 @@ async function resolveUnclaimedWorkTargets(
             JOIN authors a ON a.id = wa.author_id
            WHERE w.slug IN (${placeholders(uniqueSlugs.length)})
              AND w.visibility IN ('published', 'members_only')
-             AND wa.is_revealed = 1
              AND a.claimed_by_user_id IS NULL
              AND a.is_claimable = 1
            ORDER BY w.slug ASC, wa.sort_order ASC, wa.id ASC`,
@@ -399,7 +399,6 @@ async function createClaimantPen(
 interface WorkCreditCandidate {
   readonly creditId: string;
   readonly authorId: string;
-  readonly isRevealed: boolean;
   readonly claimedUserId: string | null;
   readonly isClaimable: boolean;
 }
@@ -427,7 +426,7 @@ async function revalidateWorkTargets(
 ): Promise<{ ok: true; value: RevalidatedWorkTargets } | ClaimFailure> {
   const result = await executor.execute({
     sql: `SELECT w.id AS work_id, w.slug AS work_slug, w.visibility AS work_visibility,
-                 wa.id AS credit_id, wa.author_id AS author_id, wa.is_revealed AS is_revealed,
+                 wa.id AS credit_id, wa.author_id AS author_id,
                  a.claimed_by_user_id AS claimed_user_id, a.is_claimable AS is_claimable
             FROM works w
             LEFT JOIN work_authors wa ON wa.work_id = w.id
@@ -448,7 +447,6 @@ async function revalidateWorkTargets(
       credits.push({
         creditId,
         authorId: readString(record, "author_id"),
-        isRevealed: readNumber(record, "is_revealed") === 1,
         claimedUserId: readNullableString(record, "claimed_user_id"),
         isClaimable: readNumber(record, "is_claimable") === 1,
       });
@@ -469,7 +467,7 @@ async function revalidateWorkTargets(
       return failure("invalid_target", 400);
     }
     const eligible = work.credits.filter(
-      (credit) => credit.isRevealed && credit.claimedUserId === null && credit.isClaimable,
+      (credit) => credit.claimedUserId === null && credit.isClaimable,
     );
     if (eligible.length === 0) {
       const claimedByAnother = work.credits.some(
@@ -1223,7 +1221,7 @@ export async function rollbackClaimedWork(
     if (!workRow) return failure("not_found", 404);
     const workSlug = readString(workRow, "slug");
     const workTitle = readString(workRow, "title");
-    if (workRow["visibility"] === "submitted_sealed") {
+    if (workRow["visibility"] !== "published" && workRow["visibility"] !== "members_only") {
       return failure("forbidden", 403);
     }
 
@@ -1235,7 +1233,7 @@ export async function rollbackClaimedWork(
       return failure("ambiguous_credit", 409);
     const originalAuthorId = transfer?.originalAuthorId ?? claim.authorId;
     const creditRes = await tx.execute({
-      sql: `SELECT wa.id AS credit_id, wa.author_id AS author_id, wa.is_revealed AS is_revealed,
+      sql: `SELECT wa.id AS credit_id, wa.author_id AS author_id,
                    a.slug AS author_slug, a.display_name AS display_name
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
@@ -1250,7 +1248,6 @@ export async function rollbackClaimedWork(
     if (creditRes.rows.length > 1) return failure("ambiguous_credit", 409);
     const creditRow = creditRes.rows[0] as RowRecord | undefined;
     if (!creditRow) return failure("already_reverted", 409);
-    if (readNumber(creditRow, "is_revealed") !== 1) return failure("forbidden", 403);
 
     const creditId = readString(creditRow, "credit_id");
     const oldAuthorSlug = readString(creditRow, "author_slug");
@@ -1405,9 +1402,8 @@ export async function listOwnClaims(
       sql: `SELECT wa.work_id AS work_id,wa.id,wa.author_id
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
-             WHERE wa.work_id IN (${placeholders(ids.length)})
-               AND a.claimed_by_user_id = ?
-               AND wa.is_revealed = 1`,
+              JOIN works w ON w.id = wa.work_id AND w.visibility IN ('published','members_only')
+             WHERE wa.work_id IN (${placeholders(ids.length)}) AND a.claimed_by_user_id = ?`,
       args: [...ids, userId],
     });
     for (const row of heldRes.rows) {
@@ -1513,7 +1509,6 @@ export async function listClaimableWorks(
             JOIN authors a ON a.id = wa.author_id
            WHERE a.claimed_by_user_id IS NULL
              AND a.is_claimable = 1
-             AND wa.is_revealed = 1
              AND w.visibility IN ('published', 'members_only')
              AND (
                w.title LIKE ? ESCAPE '\\'

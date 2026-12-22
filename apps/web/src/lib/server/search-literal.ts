@@ -124,12 +124,12 @@ function authorStatement(
     sql: `SELECT a.id AS id, a.slug AS slug, a.display_name AS display_name
 FROM authors a
 WHERE a.display_name LIKE ? ESCAPE '\\'
+  AND a.claimed_by_user_id IS NOT NULL
   AND EXISTS (
     SELECT 1
     FROM work_authors wa
     JOIN works w ON w.id = wa.work_id
     WHERE wa.author_id = a.id
-      AND wa.is_revealed = 1
       AND ${visibilityPredicate(actor)}
   )
 ORDER BY CASE

@@ -11,7 +11,7 @@ import {
 } from "../apps/web/src/server/queries/time-machine.ts";
 import { createP2Database, seedAuthor, seedUser } from "./helpers/p2-db.ts";
 
-describe("Time Machine (/past) real-time taxonomy, blind safety & read-only gate", () => {
+describe("Time Machine (/past) real-time taxonomy, claimed bylines & read-only gate", () => {
   let db: DatabaseHandle;
 
   beforeAll(async () => {
@@ -28,7 +28,6 @@ describe("Time Machine (/past) real-time taxonomy, blind safety & read-only gate
     const authorSecret = await seedAuthor(c, {
       slug: "author-secret",
       displayName: "绝密真身笔名",
-      claimedByUserId: userId,
     });
 
     // 1. Single-round main edition (4th) + friendship event attached to 4th
@@ -210,33 +209,30 @@ describe("Time Machine (/past) real-time taxonomy, blind safety & read-only gate
     expect(friendView?.feed.posts.map((p) => p.slug)).toEqual(["friend-tea"]);
   });
 
-  it("enforces D48/D54 blind safety on bylines, dates, monthly archives, and search", async () => {
+  it("keeps dates and monthly archives visible while excluding unclaimed names from search", async () => {
     const { feed, sidebar } = await loadPastHomeFeed(db.client, {
       nowIso: "2026-12-12T00:00:00.000Z",
     });
 
     const blindPost = feed.posts.find((p) => p.slug === "blind-echo");
-    expect(blindPost?.isBlind).toBe(true);
-    expect(blindPost?.byline).toBe("#W11-BLIND");
-    expect(blindPost?.byline).not.toContain("绝密真身笔名");
-    expect(blindPost?.dateLabel).toBeNull();
-    expect(blindPost?.publishedAt).toBeNull();
-
-    // Blind work's submission month (2026-11) must NOT appear in monthly archives
-    expect(sidebar.archives.some((a) => a.year === 2026 && a.month === 11)).toBe(false);
+    expect(blindPost?.isBlind).toBe(false);
+    expect(blindPost?.byline).toBe("");
+    expect(blindPost?.dateLabel).toBe("2026年11月15日");
+    expect(blindPost?.publishedAt).toBe("2026-11-15T10:00:00.000Z");
+    expect(sidebar.archives.some((a) => a.year === 2026 && a.month === 11)).toBe(true);
     const novArchive = await loadPastMonthlyArchive(db.client, 2026, 11, {
       nowIso: "2026-12-12T00:00:00.000Z",
     });
-    expect(novArchive.feed.posts).toEqual([]);
+    expect(novArchive.feed.posts.map((p) => p.slug)).toContain("blind-echo");
 
-    // Searching unrevealed author's real pen name must NEVER match blind work
+    // Unclaimed historical names cannot be searched.
     const leakSearch = await loadPastHomeFeed(db.client, {
       query: "绝密真身笔名",
       nowIso: "2026-12-12T00:00:00.000Z",
     });
     expect(leakSearch.feed.posts).toEqual([]);
 
-    // Searching revealed pen name finds revealed works
+    // A claimed pen name finds its published works
     const validSearch = await loadPastHomeFeed(db.client, {
       query: "林间星",
       nowIso: "2026-12-12T00:00:00.000Z",

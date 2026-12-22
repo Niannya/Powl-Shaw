@@ -67,21 +67,28 @@ function formatEventOption(ev: BoxEventDirectoryItem): string {
   return `${parentPrefix}${ev.title}${countSuffix}`;
 }
 
-function formatWorkOption(
-  work: BoxWorkDirectoryItem,
-  unavailableLabels: Readonly<Record<NonNullable<BoxWorkDirectoryItem["unavailable"]>, string>>,
-): string {
+type AskboxCopy = ReturnType<typeof useExtraCopy<"askbox">>;
+
+function unavailableMessage(
+  reason: NonNullable<BoxWorkDirectoryItem["unavailable"]>,
+  copy: AskboxCopy,
+) {
+  return reason === "self" || reason === "unclaimed" || reason === "disabled"
+    ? copy.unavailable[reason]
+    : copy.errors.unavailable;
+}
+
+function formatWorkOption(work: BoxWorkDirectoryItem, copy: AskboxCopy): string {
   const bylineSuffix = work.bylines.length > 0 ? ` · ${work.bylines.slice(0, 3).join("、")}` : "";
-  const statusTag = work.unavailable
-    ? work.unavailable === "unrevealed"
-      ? "〔未揭名〕"
-      : work.unavailable === "unclaimed"
-        ? "〔未认领〕"
-        : work.unavailable === "disabled"
-          ? "〔暂停收信〕"
-          : `〔${unavailableLabels.self.replace(/。$/u, "")}〕`
-    : "";
-  return `《${work.title}》${bylineSuffix}${statusTag ? ` ${statusTag}` : ""}`;
+  const title = `《${work.title}》${bylineSuffix}`;
+  if (!work.unavailable) return title;
+  const status =
+    work.unavailable === "unclaimed"
+      ? "未认领"
+      : work.unavailable === "disabled"
+        ? copy.pickPersonPaused
+        : unavailableMessage(work.unavailable, copy).replace(/。$/u, "");
+  return `${title} 〔${status}〕`;
 }
 
 function PersonSeparatedPickers({
@@ -450,7 +457,7 @@ function WorkCascadingPicker({
               </option>
               {(activeWorks ?? []).map((w) => (
                 <option key={w.slug} value={w.slug}>
-                  {formatWorkOption(w, copy.unavailable)}
+                  {formatWorkOption(w, copy)}
                 </option>
               ))}
             </select>
@@ -468,7 +475,7 @@ function WorkCascadingPicker({
 
         {pickedWorkObj?.unavailable ? (
           <p role="status" className={styles.note}>
-            {copy.unavailable[pickedWorkObj.unavailable]}
+            {unavailableMessage(pickedWorkObj.unavailable, copy)}
           </p>
         ) : null}
 
@@ -612,7 +619,7 @@ function Results({ search, route }: { search: NonNullable<BoxPage["search"]>; ro
                   {[work.bylines.join("、"), work.eventTitle].filter(Boolean).join(" · ")}
                 </p>
                 {work.unavailable ? (
-                  <p className={styles.note}>{copy.unavailable[work.unavailable]}</p>
+                  <p className={styles.note}>{unavailableMessage(work.unavailable, copy)}</p>
                 ) : null}
               </div>
               {!work.unavailable ? (
@@ -737,7 +744,7 @@ export function AskboxFind({ page, route }: { page: BoxPage; route: BoxRoute }) 
               </div>
             ) : blocked ? (
               <p role="status" className={styles.note}>
-                {copy.unavailable[blocked]}
+                {unavailableMessage(blocked, copy)}
               </p>
             ) : viewer ? (
               <AskboxWrite

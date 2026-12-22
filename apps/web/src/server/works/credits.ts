@@ -10,7 +10,7 @@ export interface WorkCredit {
   readonly author: AuthorRow;
 }
 
-type CreditRow = WorkAuthorRow & {
+type CreditRow = Omit<WorkAuthorRow, "stage_alias_code" | "is_revealed"> & {
   author_slug: string;
   author_display_name: string;
   author_bio_markdown: string;
@@ -20,7 +20,6 @@ type CreditRow = WorkAuthorRow & {
   author_allow_robots_index: 0 | 1;
   author_askbox_enabled: 0 | 1;
   author_askbox_allow_anonymous: 0 | 1;
-  author_inbox_rss_token_hash: string | null;
   author_created_at: string;
 };
 
@@ -35,7 +34,7 @@ const toAuthor = (row: CreditRow): AuthorRow => ({
   allow_robots_index: row.author_allow_robots_index,
   askbox_enabled: row.author_askbox_enabled,
   askbox_allow_anonymous: row.author_askbox_allow_anonymous,
-  inbox_rss_token_hash: row.author_inbox_rss_token_hash,
+  inbox_rss_token_hash: null,
   created_at: row.author_created_at,
 });
 
@@ -47,15 +46,15 @@ const toCredit = (row: CreditRow): WorkCredit => ({
     sort_order: row.sort_order,
     role: row.role,
     coauthor_postscript_md: row.coauthor_postscript_md,
-    stage_alias_code: row.stage_alias_code,
-    is_revealed: row.is_revealed,
+    stage_alias_code: null,
+    is_revealed: 1,
   },
   author: toAuthor(row),
 });
 
 const CREDIT_COLUMNS = `
   wa.id, wa.work_id, wa.author_id, wa.sort_order, wa.role,
-  wa.coauthor_postscript_md, wa.stage_alias_code, wa.is_revealed,
+  wa.coauthor_postscript_md,
   a.slug AS author_slug, a.display_name AS author_display_name,
   a.bio_markdown AS author_bio_markdown,
   a.claimed_by_user_id AS author_claimed_by_user_id,
@@ -64,12 +63,11 @@ const CREDIT_COLUMNS = `
   a.allow_robots_index AS author_allow_robots_index,
   a.askbox_enabled AS author_askbox_enabled,
   a.askbox_allow_anonymous AS author_askbox_allow_anonymous,
-  a.inbox_rss_token_hash AS author_inbox_rss_token_hash,
   a.created_at AS author_created_at
 `;
 
 /**
- * Load the full credit list (including unrevealed stage aliases) for one work.
+ * Load the full credit list for one work.
  * Ordering is deterministic: sort_order, then author_id.
  */
 export async function loadWorkCredits(client: LibsqlClient, workId: string): Promise<WorkCredit[]> {

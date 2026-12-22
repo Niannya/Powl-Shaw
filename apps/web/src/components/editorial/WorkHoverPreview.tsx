@@ -26,7 +26,6 @@ interface ActivePreviewState {
   readonly y: number;
   readonly anchored: boolean;
   readonly loading: boolean;
-  readonly unavailable: boolean;
   readonly data: WorkPreviewPayload | null;
 }
 
@@ -41,7 +40,7 @@ function supportsCssAnchorPositioning(): boolean {
   return CSS.supports("position-area: block-end") && CSS.supports("anchor-name: --a");
 }
 
-const previewCache = new Map<string, WorkPreviewPayload | null>();
+const previewCache = new Map<string, WorkPreviewPayload>();
 
 function extractWorkSlugFromAnchor(anchor: HTMLAnchorElement): string | null {
   const rawHref = anchor.getAttribute("href");
@@ -67,16 +66,14 @@ function normalizePreviewResponse(slug: string, raw: unknown): WorkPreviewPayloa
   const title = typeof rec["title"] === "string" ? rec["title"] : null;
   if (!title) return null;
   const bylines = rec["bylines"] as
-    { kind?: string; stageAliasCode?: string; authors?: { displayName?: string }[] } | undefined;
+    { kind?: string; authors?: { displayName?: string }[] } | undefined;
   let bylineLabel = "";
-  if (bylines?.kind === "anonymous" && typeof bylines.stageAliasCode === "string") {
-    bylineLabel = bylines.stageAliasCode;
-  } else if (bylines?.kind === "signed" && Array.isArray(bylines.authors)) {
+  if (bylines?.kind === "signed" && Array.isArray(bylines.authors)) {
     bylineLabel = bylines.authors
       .map((a) => (typeof a?.displayName === "string" ? a.displayName : ""))
       .filter(Boolean)
       .join(" · ");
-  } else if (typeof rec["bylineLabel"] === "string") {
+  } else if (!bylines && typeof rec["bylineLabel"] === "string") {
     bylineLabel = rec["bylineLabel"];
   }
   const excerpt =
@@ -180,21 +177,20 @@ export function WorkHoverPreviewScope({
           anchor.style.setProperty("anchor-name", anchorName);
         }
 
-        if (previewCache.has(slug)) {
-          const cached = previewCache.get(slug) ?? null;
+        abortRef.current?.abort();
+        const cached = previewCache.get(slug);
+        if (cached) {
           setPreview({
             slug,
             x,
             y,
             anchored: useCssAnchor,
             loading: false,
-            unavailable: cached === null,
             data: cached,
           });
           return;
         }
 
-        abortRef.current?.abort();
         const controller = new AbortController();
         abortRef.current = controller;
 
@@ -204,7 +200,6 @@ export function WorkHoverPreviewScope({
           y,
           anchored: useCssAnchor,
           loading: true,
-          unavailable: false,
           data: null,
         });
 
@@ -220,34 +215,23 @@ export function WorkHoverPreviewScope({
           })
           .then((payload) => {
             if (controller.signal.aborted) return;
-            if (payload !== null) {
-              previewCache.set(slug, payload);
-            }
+            if (!payload) return clearActive();
+            previewCache.set(slug, payload);
             setPreview({
               slug,
               x,
               y,
               anchored: useCssAnchor,
               loading: false,
-              unavailable: payload === null,
               data: payload,
             });
           })
           .catch(() => {
-            if (controller.signal.aborted) return;
-            setPreview({
-              slug,
-              x,
-              y,
-              anchored: useCssAnchor,
-              loading: false,
-              unavailable: true,
-              data: null,
-            });
+            if (!controller.signal.aborted) clearActive();
           });
       }, 220);
     },
-    [anchorName, detachActiveAnchor, tooltipId],
+    [anchorName, clearActive, detachActiveAnchor, tooltipId],
   );
 
   useEffect(() => {
@@ -354,11 +338,7 @@ export function WorkHoverPreviewScope({
           <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
             {p4Copy.reviews.hoverPreviewLoading}
           </p>
-        ) : preview?.unavailable || !preview?.data ? (
-          <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
-            {p4Copy.reviews.hoverPreviewSealed}
-          </p>
-        ) : (
+        ) : preview?.data ? (
           <div className="flex flex-col gap-1.5">
             <div className="flex items-baseline justify-between gap-2">
               <p className="m-0 font-[family-name:var(--font-display-serif)] text-[0.98rem] leading-[1.35] font-medium text-[var(--ink-primary)]">
@@ -391,7 +371,7 @@ export function WorkHoverPreviewScope({
               </p>
             ) : null}
           </div>
-        )}
+        ) : null}
       </div>
     </div>
   );

@@ -159,7 +159,7 @@ describe("updateEvent legacy config compatibility", () => {
     if (result.ok) expect(result.version).toBe(2);
   });
 
-  it("still rejects an actual visibility change after start", async () => {
+  it("normalizes legacy stage_anonymous input to public_signed after blind review removal", async () => {
     const database = await fixture();
     const admin = await seedUser(database.client, { role: "admin" });
     const eventId = await seedEvent(database.client, { slug: "vis", status: "writing" });
@@ -174,10 +174,14 @@ describe("updateEvent legacy config compatibility", () => {
         capabilities: { visibilityMode: "stage_anonymous" },
       }),
     );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.code).toBe("invalid_input");
-    }
+    expect(result.ok).toBe(true);
+    const stored = await database.client.execute({
+      sql: "SELECT capabilities_config_json FROM events WHERE id = ?",
+      args: [eventId],
+    });
+    expect(
+      JSON.parse(String(stored.rows[0]?.["capabilities_config_json"] ?? "{}")).visibilityMode,
+    ).toBe("public_signed");
   });
 
   it("allows a normal save to shorten a started writing cutoff", async () => {

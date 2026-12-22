@@ -40,7 +40,6 @@ import {
   type SalonReferenceResolveOptions,
 } from "../apps/web/src/server/salon/references";
 import {
-  SALON_QUOTE_ANONYMOUS_BYLINE,
   SALON_QUOTE_BYLINE_SEPARATOR,
   loadSalonQuoteSourcesByWorkIds,
   resolveSalonQuoteSource,
@@ -129,7 +128,10 @@ async function seedQuoteWork(options: QuoteWorkSeed = {}): Promise<{
   for (const [index, credit] of (options.credits ?? [{ displayName: "甲作者" }]).entries()) {
     const authorId = await seedAuthor(handle.client, {
       displayName: credit.displayName,
-      claimedByUserId: credit.claimedByUserId ?? null,
+      claimedByUserId:
+        credit.claimedByUserId === undefined
+          ? await seedUser(handle.client)
+          : credit.claimedByUserId,
     });
     await seedWorkAuthor(handle.client, {
       workId,
@@ -307,7 +309,7 @@ describe("交叉核验 · references 抽取边界", () => {
     expect(refs.map((item) => item.slug)).toEqual(slugs.slice(0, SALON_REFERENCE_MAX));
   });
 
-  it("未揭面但已发布的作品仍可被引用，只把 creditsRevealed 标为 false", async () => {
+  it("作品可引用性与历史署名标记无关", async () => {
     const work = await seedQuoteWork({
       slug: "blind-ref",
       credits: [{ displayName: "隐名", revealed: false }],
@@ -323,7 +325,7 @@ describe("交叉核验 · references 抽取边界", () => {
         slug: "blind-ref",
         title: work.title,
         visibility: "published",
-        creditsRevealed: false,
+        creditsRevealed: true,
       },
     ]);
   });
@@ -466,10 +468,12 @@ describe("交叉核验 · quotes work 门禁", () => {
     });
   });
 
-  it("members_only 帖引用 published 未揭面作品：source 为 null，非作者署名回落为「匿名」", async () => {
+  it("成员帖保留公开来源，未认领的署名为空", async () => {
     const work = await seedQuoteWork({
       slug: "member-blind-work",
-      credits: [{ displayName: "隐名作者", revealed: false, alias: "甲笔名" }],
+      credits: [
+        { displayName: "隐名作者", revealed: false, claimedByUserId: null, alias: "甲笔名" },
+      ],
     });
     const actor = await seedActor();
     const value = expectOk(
@@ -480,8 +484,8 @@ describe("交叉核验 · quotes work 门禁", () => {
         "members_only",
       ),
     );
-    expect(value.source).toBeNull();
-    expect(value.displayNameOverride).toBe(SALON_QUOTE_ANONYMOUS_BYLINE);
+    expect(value.source?.authorDisplayName).toBe("");
+    expect(value.displayNameOverride).toBeNull();
     expect(value.sourceWorkId).toBe(work.workId);
     const ref = parseRef(value);
     expect(ref).toEqual({
@@ -495,7 +499,7 @@ describe("交叉核验 · quotes work 门禁", () => {
     expect(JSON.stringify(ref)).not.toContain("隐名作者");
   });
 
-  it("阶段代称只用于 actor 自己认领的 credit，绝不跨作品借用他人别名", async () => {
+  it("本人及他人引用均不使用历史代称", async () => {
     const othersBlind = await seedQuoteWork({
       slug: "others-blind",
       credits: [{ displayName: "他人", revealed: false, alias: "甲笔名" }],
@@ -523,11 +527,11 @@ describe("交叉核验 · quotes work 门禁", () => {
     const own = expectOk(
       await resolveSalonQuoteSource(handle.client, actor, workQuote(ownBlind.slug), "members_only"),
     );
-    expect(foreign.displayNameOverride).toBe(SALON_QUOTE_ANONYMOUS_BYLINE);
-    expect(own.displayNameOverride).toBe("乙笔名");
+    expect(foreign.displayNameOverride).toBeNull();
+    expect(own.displayNameOverride).toBeNull();
   });
 
-  it("public 帖引用未揭面作品：403 盲墙先于章节存在性，绝不泄露章节/报名状态", async () => {
+  it("历史署名标记不干扰章节存在性检查", async () => {
     const work = await seedQuoteWork({
       slug: "blind-no-chapter",
       credits: [{ displayName: "隐名", revealed: false }],
@@ -540,8 +544,8 @@ describe("交叉核验 · quotes work 门禁", () => {
         workChapterQuote(work.slug, undefined),
         "public",
       ),
-      403,
-      "blind_work_public_quote_blocked",
+      404,
+      "chapter_not_found",
     );
     const beyond = await resolveSalonQuoteSource(
       handle.client,
@@ -549,7 +553,7 @@ describe("交叉核验 · quotes work 门禁", () => {
       workChapterQuote(work.slug, 99),
       "public",
     );
-    expectFail(beyond, 403, "blind_work_public_quote_blocked");
+    expectFail(beyond, 404, "chapter_not_found");
   });
 });
 
@@ -917,7 +921,7 @@ describe("交叉核验 · quotes 契约边界与快照一致性", () => {
 // ---------------------------------------------------------------------------
 
 describe("交叉核验 · loadSalonQuoteSourcesByWorkIds 投影", () => {
-  it("只保留 published + 全揭面 + 安全 slug，按 sort_order 连接署名并去重", async () => {
+  it("批量投影已发布作品并按署名顺序去重", async () => {
     const revealed = await seedQuoteWork({
       slug: "batch-ok",
       title: "批量可见",
@@ -946,7 +950,8 @@ describe("交叉核验 · loadSalonQuoteSourcesByWorkIds 投影", () => {
       randomUUID(),
       revealed.workId,
     ]);
-    expect(sources.size).toBe(1);
+    expect(sources.size).toBe(2);
+    expect(sources.has(blind.workId)).toBe(true);
     expect(sources.get(revealed.workId)).toEqual({
       slug: "batch-ok",
       title: "批量可见",

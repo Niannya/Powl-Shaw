@@ -441,7 +441,6 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       acceptingSubmissions: true,
       reviewOpen: true,
       parentEventSlug: null,
-      blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
       capabilities: {
@@ -469,7 +468,6 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       acceptingSubmissions: true,
       reviewOpen: true,
       parentEventSlug: "pawlkmon-r1",
-      blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
       capabilities: {
@@ -514,14 +512,21 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       title: "二轮作品",
       visibility: "published",
     });
-    await seedWorkAuthor(db.client, { workId: w1, authorId, isRevealed: 1 });
-    await seedWorkAuthor(db.client, { workId: w2, authorId, isRevealed: 1 });
+    await seedWorkAuthor(db.client, { workId: w1, authorId });
+    await seedWorkAuthor(db.client, { workId: w2, authorId });
     const sub1 = await seedSubmission(db.client, {
       eventId: r1.eventId,
       trackId: r1TrackId,
       workId: w1,
     });
     await seedSubmission(db.client, { eventId: r2.eventId, trackId: r2TrackId, workId: w2 });
+
+    const sealed = await seedWork(db.client, {
+      slug: "pgo-legacy",
+      visibility: "submitted_sealed",
+    });
+    await seedWorkAuthor(db.client, { workId: sealed, authorId });
+    await seedSubmission(db.client, { eventId: r2.eventId, trackId: r2TrackId, workId: sealed });
 
     // Confirm advancement on round 1 submission
     const adv = await decideSubmission(db.client, adminId, {
@@ -555,6 +560,13 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
     // Merged volume must contain both rounds, their tracks, and advancement metadata!
     const mergedVolume = await getEventVolumeView(db.client, { eventSlug: "pawlkmon-r1" });
     expect(mergedVolume?.sections.map((s) => s.title)).toEqual(["一轮·A组", "二轮·B组"]);
+    expect(mergedVolume?.sections[1]?.entries).toHaveLength(1);
+    expect(mergedVolume?.sections[1]?.entries[0]).toMatchObject({ slug: "pgo-work-2" });
+    const legacy = await db.client.execute({
+      sql: "SELECT slug, visibility FROM works WHERE id=?",
+      args: [sealed],
+    });
+    expect(legacy.rows[0]).toMatchObject({ slug: "pgo-legacy", visibility: "submitted_sealed" });
     const firstEntry = mergedVolume?.sections[0]?.entries[0];
     expect(firstEntry && !("kind" in firstEntry) ? firstEntry : null).toMatchObject({
       slug: "pgo-work-1",
@@ -574,7 +586,6 @@ describe("Issues 4 & 8: Strict intake/review toggles & multi-round special event
       roundCode: "二轮",
       status: "archived",
       parentEventSlug: "pawlkmon-r1",
-      blindReleaseMode: "immediate",
       requireSubmissionAudit: false,
       enablePassTicket: true,
       capabilities: {

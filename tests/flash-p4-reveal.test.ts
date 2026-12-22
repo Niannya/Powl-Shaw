@@ -1,10 +1,4 @@
-/**
- * 05 §R4 / D22 — reveal transaction guard.
- *
- * The reveal may only publish held askbox answers while the work is still
- * `published`; a work taken down or withdrawn before the ceremony keeps them
- * held, and the read projections re-check the live visibility.
- */
+/** Legacy callers can refresh public documents without changing access or answers. */
 import { beforeEach, describe, expect, it } from "vitest";
 
 import { cacheTag } from "@powlshaw/contracts";
@@ -27,7 +21,7 @@ beforeEach(async () => {
 });
 
 describe("reveal transaction", () => {
-  it("reveals credits and publishes held answers for a still-public work", async () => {
+  it("reindexes public works without rewriting credits or publishing legacy answers", async () => {
     const owner = await seedAuthor(handle.client, { slug: "reveal-owner" });
     const sender = await seedUser(handle.client);
     const askTarget = await seedAuthor(handle.client, { slug: "reveal-ask-target" });
@@ -58,22 +52,22 @@ describe("reveal transaction", () => {
     expect(outcome.ok).toBe(true);
     if (!outcome.ok) return;
     expect(outcome.published).toBe(true);
-    expect(outcome.creditsRevealed).toBe(1);
-    expect(outcome.askboxItemsPublished).toBe(2);
+    expect(outcome.creditsRevealed).toBe(0);
+    expect(outcome.askboxItemsPublished).toBe(0);
     expect(outcome.cacheTags).toContain(cacheTag.work("reveal-public"));
     expect(outcome.cacheTags).toContain(cacheTag.author("reveal-owner"));
-    expect(outcome.cacheTags).toContain(cacheTag.author("reveal-ask-target"));
+    expect(outcome.cacheTags).not.toContain(cacheTag.author("reveal-ask-target"));
 
     const credits = await handle.client.execute({
       sql: "SELECT is_revealed FROM work_authors WHERE work_id = ?",
       args: [workId],
     });
-    expect(credits.rows[0]?.["is_revealed"]).toBe(1);
+    expect(credits.rows[0]?.["is_revealed"]).toBe(0);
     const asks = await handle.client.execute({
       sql: "SELECT status FROM askbox_items WHERE target_work_id = ?",
       args: [workId],
     });
-    expect(asks.rows[0]?.["status"]).toBe("answered_public");
+    expect(asks.rows.map((row) => row["status"])).toEqual(["answered_held", "answered_held"]);
     const work = await handle.client.execute({
       sql: "SELECT needs_search_reindex FROM works WHERE id = ?",
       args: [workId],

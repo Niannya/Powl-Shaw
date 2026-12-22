@@ -1248,6 +1248,8 @@ export const P3_UI_COPY = Object.freeze({
     recentCommentsSourceWork: "作品",
     recentCommentsSourceSalon: "展厅",
     recentCommentsSourceReview: "评议",
+    recentCommentsExpandTemplate: "展开其余 {count} 条",
+    recentCommentsCollapseLabel: "收起评论",
   },
   wander: {
     clearRoomIconAria: "清空房间",

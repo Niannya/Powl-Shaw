@@ -385,7 +385,7 @@ describe("strict body validation", () => {
 });
 
 describe("displayable works predicate", () => {
-  it("needs a revealed credit of a claimed pen and no unrevealed credit", async () => {
+  it("requires a published work credited to a claimed pen, regardless of coauthor flags", async () => {
     const { userId, workA, draft } = await seedOwner();
     const sealed = await seedWork(db.client, {
       slug: "curation-work-sealed",
@@ -404,7 +404,6 @@ describe("displayable works predicate", () => {
     await seedWorkAuthor(db.client, { workId: sealed, authorId: penA });
     await seedWorkAuthor(db.client, { workId: membersOnly, authorId: penA });
     await seedWorkAuthor(db.client, { workId: shared, authorId: penA, sortOrder: 0 });
-    // A blind co-author keeps the whole work off the owner's homepage.
     const outsider = await seedAuthor(db.client, { slug: "curation-blind", displayName: "匿" });
     await seedWorkAuthor(db.client, {
       workId: shared,
@@ -417,11 +416,15 @@ describe("displayable works predicate", () => {
 
     const rows = await loadDisplayableAccountWorks(db.client, userId);
     const slugs = rows.map((work) => work.slug).sort();
-    expect(slugs).toEqual(["curation-work-a", "curation-work-b", "curation-work-joint"]);
+    expect(slugs).toEqual([
+      "curation-work-a",
+      "curation-work-b",
+      "curation-work-joint",
+      "curation-work-shared",
+    ]);
     expect(slugs).not.toContain("curation-work-draft");
     expect(slugs).not.toContain("curation-work-sealed");
     expect(slugs).not.toContain("curation-work-members");
-    expect(slugs).not.toContain("curation-work-shared");
     expect(draft).toBeTypeOf("string");
     expect(workA).toBeTypeOf("string");
   });

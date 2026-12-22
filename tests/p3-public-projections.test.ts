@@ -11,14 +11,14 @@ import {
   seedWorkAuthor,
 } from "./helpers/p2-db";
 
-it("only attributes a public coauthored work in search hits and author feeds after all credits are revealed", async () => {
+it("matches only claimed pens in search and feeds regardless of legacy flags", async () => {
   const { client } = await createP2Database();
   try {
     const writerId = await seedUser(client, { id: "user-coauthor", username: "coauthor-account" });
     const lead = await seedAuthor(client, {
       slug: "reed-pen",
       displayName: "芦苇署名",
-      claimedByUserId: writerId,
+      claimedByUserId: null,
     });
     const coauthor = await seedAuthor(client, {
       slug: "lake-pen",
@@ -32,7 +32,7 @@ it("only attributes a public coauthored work in search hits and author feeds aft
     });
     const stageAliasCode = "#W26-7K3M";
     await seedWorkAuthor(client, { workId: work, authorId: lead, stageAliasCode });
-    const pending = await seedWorkAuthor(client, {
+    await seedWorkAuthor(client, {
       workId: work,
       authorId: coauthor,
       role: "coauthor",
@@ -50,13 +50,13 @@ it("only attributes a public coauthored work in search hits and author feeds aft
     const before = await searchPublicGroups(client, null, "潮");
     expect(before.works).toHaveLength(1);
     expect(before.works[0]?.subtitleMeta ?? "").not.toContain("芦苇署名");
-    expect(before.works[0]?.subtitleMeta ?? "").not.toContain("湖水署名");
+    expect(before.works[0]?.subtitleMeta ?? "").toContain("湖水署名");
     expect((await searchPublicGroups(client, null, "芦苇署名")).authors).toEqual([]);
-    expect(await authorFeed()).not.toContain("/works/tidal-page");
+    expect(await authorFeed()).toBeNull();
 
     await client.execute({
-      sql: "UPDATE work_authors SET is_revealed = 1 WHERE id = ?",
-      args: [pending],
+      sql: "UPDATE authors SET claimed_by_user_id = ? WHERE id = ?",
+      args: [writerId, lead],
     });
 
     const after = await searchPublicGroups(client, null, "潮");

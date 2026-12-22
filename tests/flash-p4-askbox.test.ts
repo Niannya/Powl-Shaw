@@ -293,7 +293,7 @@ describe("answerAskboxItem", () => {
     if (!stale.ok) expect(stale.code).toBe("version_conflict");
   });
 
-  it("keeps event-talk answers held until the reveal and rejects non-owners", async () => {
+  it("publishes authorized event-talk answers immediately and rejects non-owners", async () => {
     const f = await setup();
     const submitted = await submitAskboxQuestion(
       f.db,
@@ -318,14 +318,18 @@ describe("answerAskboxItem", () => {
     expect(denied.ok).toBe(false);
     if (!denied.ok) expect(denied.code).toBe("forbidden");
 
-    const held = await answerAskboxItem(
+    const first = await answerAskboxItem(
       f.db,
       f.owner,
       { itemRef: submitted.itemRef, expectedVersion: 1, answerMarkdown: "创作谈回答。" },
       NOW,
     );
-    expect(held.ok).toBe(true);
-    if (held.ok) expect(held.status).toBe("answered_held");
+    expect(first).toMatchObject({ ok: true, status: "answered_public" });
+    expect(
+      (await listAskboxPublicItems(f.db, { authorSlug: f.authorSlug, audience: "guest" })).map(
+        (item) => item.itemRef,
+      ),
+    ).toEqual([submitted.itemRef]);
 
     await f.db.execute({
       sql: "UPDATE events SET status = 'talk' WHERE id = ?",
@@ -345,15 +349,71 @@ describe("answerAskboxItem", () => {
     );
     expect(second.ok).toBe(true);
     if (!second.ok) return;
-    const revealed = await answerAskboxItem(
+    const next = await answerAskboxItem(
       f.db,
       f.owner,
-      { itemRef: second.itemRef, expectedVersion: 1, answerMarkdown: "揭面后的回答。" },
+      { itemRef: second.itemRef, expectedVersion: 1, answerMarkdown: "第二次回答。" },
       NOW,
     );
-    expect(revealed.ok).toBe(true);
-    if (revealed.ok) expect(revealed.status).toBe("answered_public");
+    expect(next).toMatchObject({ ok: true, status: "answered_public" });
   });
+
+  it.each(["reported", "archived_hidden", "withdrawn", "answered_held"])(
+    "does not publish a %s question",
+    async (status) => {
+      const f = await setup();
+      await seedAskboxRow(f.db, {
+        id: "restricted",
+        authorId: f.authorId,
+        senderUserId: f.asker,
+        status,
+      });
+      expect(
+        await answerAskboxItem(
+          f.db,
+          f.owner,
+          { itemRef: "restricted", expectedVersion: 1, answerMarkdown: "答复" },
+          NOW,
+        ),
+      ).toMatchObject({ ok: false, code: "not_found" });
+      expect(
+        (await f.db.execute("SELECT status FROM askbox_items WHERE id='restricted'")).rows[0]?.[
+          "status"
+        ],
+      ).toBe(status);
+    },
+  );
+  it.each(["withdrawn", "taken_down", "submitted_sealed"])(
+    "rechecks a %s event or work before answering",
+    async (state) => {
+      const f = await setup();
+      const question = input({
+        scopeType: "event_talk",
+        targetAuthorSlug: null,
+        targetEventSlug: f.eventSlug,
+        targetWorkSlug: f.workSlug,
+      });
+      const sent = await submitAskboxQuestion(f.db, f.asker, question, NOW);
+      if (!sent.ok) throw new Error(sent.code);
+      if (state === "withdrawn")
+        await f.db.execute("UPDATE event_submissions SET advancement_status='withdrawn'");
+      else if (state === "taken_down")
+        await f.db.execute({ sql: "UPDATE events SET taken_down_at=?", args: [NOW_ISO] });
+      else await f.db.execute("UPDATE works SET visibility='submitted_sealed'");
+      expect(
+        await answerAskboxItem(
+          f.db,
+          f.owner,
+          { itemRef: sent.itemRef, expectedVersion: 1, answerMarkdown: "答复" },
+          NOW,
+        ),
+      ).toMatchObject({ ok: false, code: "not_found" });
+      expect(await submitAskboxQuestion(f.db, f.asker, question, NOW)).toMatchObject({
+        ok: false,
+        code: "not_found",
+      });
+    },
+  );
 
   it("will not answer a muted sender", async () => {
     const f = await setup();
@@ -418,7 +478,7 @@ describe("public askbox read models", () => {
     expect(guest.map((item) => item.itemRef)).toEqual(["public-1"]);
   });
 
-  it("hides work questions whose credits are still sealed", async () => {
+  it("shows public work questions regardless of credit flags", async () => {
     const f = await setup();
     await f.db.execute({
       sql: "UPDATE work_authors SET is_revealed = 0 WHERE work_id = ?",
@@ -436,6 +496,6 @@ describe("public askbox read models", () => {
       authorSlug: f.authorSlug,
       audience: "member",
     });
-    expect(items).toHaveLength(0);
+    expect(items.map((item) => item.itemRef)).toEqual(["sealed-1"]);
   });
 });

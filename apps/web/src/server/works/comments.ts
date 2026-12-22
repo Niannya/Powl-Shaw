@@ -10,22 +10,13 @@ import type { SessionActor } from "../auth/session";
 import { mergePendingTagsInTransaction, PendingTagsCapacityError } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db";
 import { sanitizeCommentHtml } from "./comment-html";
-import { loadAuthorBySlug, loadWorkCredits } from "./credits";
+import { loadWorkCredits } from "./credits";
 import type { WorkCredit } from "./credits";
 import { sha256Hex } from "./adjacent";
 import { isPublicWorkSlug } from "./ids";
 
 /**
- * P2 — comments on works: one physical reply layer, three server-derived
- * identities, spoilers derived from the body.
- *
- * Identity precedence:
- * 1. `asAnonymousWorkAuthor` — an author who has an unrevealed credit on this
- *    work may speak through the stage alias. The alias is copied from the credit
- *    server-side; the client never supplies a display name.
- * 2. `authorSlug` — a pen name claimed by the actor and credited on this work.
- *    The `(作者)` badge still depends on every credit being revealed.
- * 3. Ordinary member — the account username.
+ * Work comments use the account nickname or one of the actor's credited pens.
  */
 
 const COMMENTABLE_WORK_VISIBILITIES = new Set(["published", "members_only"]);
@@ -89,16 +80,11 @@ function createFail(
  * the harness itself did not write.
  */
 function toSafeComment(row: CommentRow, credits: readonly WorkCredit[]): CreatedCommentDto {
-  const allRevealed =
-    credits.length > 0 &&
-    credits.every(
-      (entry) => entry.credit.work_id === row.work_id && entry.credit.is_revealed === 1,
-    );
   const isWorkAuthor =
-    row.is_work_author_anon === 1 ||
-    (row.author_id !== null &&
-      allRevealed &&
-      credits.some((entry) => entry.credit.author_id === row.author_id));
+    row.author_id !== null &&
+    credits.some(
+      ({ credit }) => credit.work_id === row.work_id && credit.author_id === row.author_id,
+    );
   return {
     kind: "comment",
     displayName: row.display_name,
@@ -179,6 +165,8 @@ export async function createWorkComment(
   const parsed = createWorkCommentInputSchema.safeParse(params.rawInput);
   if (!parsed.success) return createFail(400, "invalid_input");
   const input = parsed.data;
+  // Never silently identify the author of an obsolete anonymous request.
+  if (input.asAnonymousWorkAuthor) return createFail(400, "invalid_input");
   const now = params.now ?? new Date();
 
   const limited = await enforceNamedAction(client, "work_comment", params.actor.id, now);
@@ -202,29 +190,13 @@ export async function createWorkComment(
     if (parentId === null) return createFail(400, "invalid_parent");
   }
 
-  const credits = await loadWorkCredits(client, work.id);
+  const credits = input.authorSlug === null ? [] : await loadWorkCredits(client, work.id);
 
   let authorId: string | null = null;
   let displayName: string;
-  let isWorkAuthorAnon: 0 | 1 = 0;
-
-  if (input.asAnonymousWorkAuthor) {
-    const eligible = credits.find(
-      (entry) =>
-        entry.author.claimed_by_user_id === params.actor.id &&
-        entry.credit.is_revealed === 0 &&
-        entry.credit.work_id === work.id,
-    );
-    const alias = eligible?.credit.stage_alias_code ?? "";
-    if (alias.length === 0) return createFail(403, "author_not_owned");
-    displayName = alias;
-    isWorkAuthorAnon = 1;
-  } else if (input.authorSlug !== null) {
-    const author = await loadAuthorBySlug(client, input.authorSlug);
+  if (input.authorSlug !== null) {
+    const author = credits.find((entry) => entry.author.slug === input.authorSlug)?.author;
     if (!author || author.claimed_by_user_id !== params.actor.id) {
-      return createFail(403, "author_not_owned");
-    }
-    if (!credits.some((entry) => entry.credit.author_id === author.id)) {
       return createFail(403, "author_not_owned");
     }
     authorId = author.id;
@@ -247,7 +219,7 @@ export async function createWorkComment(
     user_id: params.actor.id,
     author_id: authorId,
     display_name: displayName,
-    is_work_author_anon: isWorkAuthorAnon,
+    is_work_author_anon: 0,
     parent_comment_id: parentId,
     content_html: body.html,
     has_heimu_spoiler: body.hasHeimuSpoiler ? 1 : 0,
@@ -268,9 +240,9 @@ export async function createWorkComment(
       await tx.execute({
         sql: `
           INSERT INTO comments (
-            id, work_id, user_id, author_id, display_name, is_work_author_anon,
+            id, work_id, user_id, author_id, display_name,
             parent_comment_id, content_html, has_heimu_spoiler, deleted_at, created_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)
         `,
         args: [
           row.id,
@@ -278,7 +250,6 @@ export async function createWorkComment(
           row.user_id,
           row.author_id,
           row.display_name,
-          row.is_work_author_anon,
           row.parent_comment_id,
           row.content_html,
           row.has_heimu_spoiler,
@@ -318,7 +289,7 @@ export async function createWorkComment(
       key: row.id,
       userId: row.user_id,
       authorId: row.author_id,
-      anonymous: row.is_work_author_anon === 1,
+      anonymous: false,
     },
   ]);
   const badge = badges.get(row.id);

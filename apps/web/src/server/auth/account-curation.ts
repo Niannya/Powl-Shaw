@@ -171,9 +171,7 @@ export async function loadClaimedPens(
 }
 
 /**
- * Works this account may list on its own homepage: published, credited to one
- * of the account's pens through a revealed byline, and free of unrevealed
- * credits. `submitted_sealed`, `draft` and `members_only` never qualify.
+ * Homepage selections must be published and credited to an account pen.
  *
  * Passing `workIds` narrows the result to the owner's explicit selection; the
  * same predicate backs both the checklist and the public read, so a work can

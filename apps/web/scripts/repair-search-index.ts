@@ -238,26 +238,20 @@ const EXTRA_DOC_TYPE_SPECS: readonly ExtraDocTypeSpec[] = [
     liveIdsSql: `SELECT c.id AS id
                    FROM work_chapters c
                    JOIN works w ON w.id = c.work_id AND w.structure_mode = 'multi_chapter'
-                  WHERE (w.visibility IN ('published', 'members_only') AND c.visibility IN ('published', 'members_only'))
-                     OR (w.visibility = 'submitted_sealed' AND c.visibility <> 'draft' AND EXISTS (
-                           SELECT 1 FROM work_authors wa
-                            WHERE wa.work_id = w.id AND wa.stage_alias_code IS NOT NULL AND wa.stage_alias_code <> ''
-                         ))`,
+                  WHERE w.visibility IN ('published', 'members_only')
+                    AND c.visibility IN ('published', 'members_only')`,
     rebuild: rebuildWorkChapterSearchDocument,
   },
   {
     docType: "review",
     liveIdsSql: `SELECT r.id AS id
                    FROM reviews r
+                   LEFT JOIN events e ON e.id = r.event_id
                    LEFT JOIN event_submissions s ON s.id = r.submission_id
                    LEFT JOIN works w ON w.id = s.work_id
                   WHERE r.deleted_at IS NULL
-                    AND (w.id IS NULL
-                         OR w.visibility IN ('published', 'members_only')
-                         OR (w.visibility = 'submitted_sealed' AND EXISTS (
-                               SELECT 1 FROM work_authors wa
-                                WHERE wa.work_id = w.id AND wa.stage_alias_code IS NOT NULL AND wa.stage_alias_code <> ''
-                             )))`,
+                    AND (e.id IS NULL OR e.taken_down_at IS NULL)
+                    AND (w.id IS NULL OR w.visibility IN ('published', 'members_only'))`,
     rebuild: rebuildReviewSearchDocument,
   },
   {

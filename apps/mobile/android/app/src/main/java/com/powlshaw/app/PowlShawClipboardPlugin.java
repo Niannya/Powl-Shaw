@@ -147,8 +147,13 @@ public class PowlShawClipboardPlugin extends Plugin {
             // consecutive copies serialize cleanly and never orphan unrecorded MediaStore entries.
             final CountDownLatch latch = new CountDownLatch(1);
             final AtomicBoolean clipCommitted = new AtomicBoolean(false);
+            final AtomicBoolean timedOut = new AtomicBoolean(false);
             new Handler(Looper.getMainLooper()).post(() -> {
                 try {
+                    if (timedOut.get()) {
+                        call.reject("Clipboard commit timed out");
+                        return;
+                    }
                     ClipboardManager clipboard = (ClipboardManager) appContext.getSystemService(
                         Context.CLIPBOARD_SERVICE
                     );
@@ -174,15 +179,19 @@ public class PowlShawClipboardPlugin extends Plugin {
                 }
             });
 
+            boolean finished = false;
             try {
-                latch.await(5, TimeUnit.SECONDS);
+                finished = latch.await(5, TimeUnit.SECONDS);
             } catch (InterruptedException ignored) {
                 Thread.currentThread().interrupt();
+            }
+            if (!finished) {
+                timedOut.set(true);
             }
 
             if (finalUsedMediaStore) {
                 String nextUriString = finalContentUri.toString();
-                if (clipCommitted.get()) {
+                if (finished && clipCommitted.get()) {
                     appContext
                         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                         .edit()

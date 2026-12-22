@@ -219,11 +219,12 @@ describe("works feed", () => {
     expect(xml).not.toContain("&lt;p&gt;正文");
   });
 
-  it("prints only revealed author labels and never usernames", async () => {
+  it("prints only claimed author labels and never usernames", async () => {
     await seedWorksFeed();
     const xml = await loadWorksFeed(client, ORIGIN);
     expect(xml).toContain("<dc:creator>苏晚</dc:creator>");
-    expect(xml).toContain("<dc:creator>匿名</dc:creator>");
+    expect(xml).toContain("/works/feed-unrevealed");
+    expect(xml).not.toContain("<dc:creator>匿名</dc:creator>");
     expect(xml).not.toContain("隐秘笔名");
     expect(xml).not.toContain("user-");
   });
@@ -333,6 +334,7 @@ describe("author feed", () => {
   async function seedAuthorFeed(): Promise<void> {
     const author = await seedAuthor(client, {
       id: "author-owner",
+      claimedByUserId: await seedUser(client),
       slug: "su-wan",
       displayName: "苏晚",
     });
@@ -381,19 +383,14 @@ describe("author feed", () => {
     await seedWorkAuthor(client, { workId: foreign, authorId: other, isRevealed: 1 });
   }
 
-  it("returns only that author's published, revealed works", async () => {
+  it("returns only that author's published works", async () => {
     await seedAuthorFeed();
     const xml = await loadAuthorFeed(client, ORIGIN, "su-wan");
     expect(xml).not.toBeNull();
     expect(xml ?? "").toContain("<title>苏晚 · 破晓</title>");
-    // One-homepage ruling (2026-12-12): `su-wan` is unclaimed, so it has no
-    // page and no account homepage. Its feed may not advertise a `/authors`
-    // address of any kind (self link included) and falls back to the site root.
-    expect(xml ?? "").not.toContain("/authors/");
-    expect(xml ?? "").not.toContain("atom:link");
-    expect(xml ?? "").toContain(`<link>${ORIGIN}/</link>`);
-    expect(occurrences(xml ?? "", "<item>")).toBe(2);
-    expect(xml ?? "").not.toContain("author-unrevealed");
+    expect(await loadAuthorFeed(client, ORIGIN, "other")).toBeNull();
+    expect(occurrences(xml ?? "", "<item>")).toBe(3);
+    expect(xml ?? "").toContain("author-unrevealed");
     expect(xml ?? "").not.toContain("author-draft");
     expect(xml ?? "").not.toContain("author-foreign");
   });

@@ -504,9 +504,8 @@ async function insertOneIntakeWork(
 
         await tx.execute({
           sql: `INSERT INTO work_authors
-                  (id, work_id, author_id, sort_order, role, coauthor_postscript_md,
-                   stage_alias_code, is_revealed)
-                VALUES (?, ?, ?, 0, 'owner', '', NULL, 1)`,
+                  (id, work_id, author_id, sort_order, role, coauthor_postscript_md)
+                VALUES (?, ?, ?, 0, 'owner', '')`,
           args: [randomUUID(), workId, authorId],
         });
 
@@ -848,7 +847,6 @@ export async function loadMailIntakeConsole(
             )
            WHERE es.event_id = ? AND es.intake_idempotency_key IS NOT NULL
              AND es.advancement_status <> 'withdrawn' AND w.visibility IN ('published','members_only')
-             AND NOT EXISTS (SELECT 1 FROM work_authors h WHERE h.work_id=w.id AND h.is_revealed=0)
            ORDER BY es.initial_submitted_at DESC, es.sort_order ASC, es.id ASC`,
     args: [event.id],
   });
@@ -919,7 +917,7 @@ export async function listClaimableIntakeWorks(
             FROM event_submissions es
             JOIN events e ON e.id = es.event_id
             JOIN works w ON w.id = es.work_id
-            JOIN work_authors wa ON wa.work_id = w.id AND wa.is_revealed = 1
+            JOIN work_authors wa ON wa.work_id = w.id
             JOIN authors a ON a.id = wa.author_id
            WHERE es.intake_idempotency_key IS NOT NULL
              AND e.taken_down_at IS NULL AND es.advancement_status <> 'withdrawn'

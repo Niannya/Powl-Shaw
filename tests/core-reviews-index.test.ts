@@ -369,7 +369,7 @@ describe("getReviewsIndexView catalogue grouping", () => {
     expect(volume?.reviewCount).toBe(2);
   });
 
-  it("filters archived volume counts by source-event and unrevealed state", async () => {
+  it("counts published reviews regardless of legacy credit flags and excludes sealed works", async () => {
     const { client: db } = await createP2Database();
     const authorId = await seedAuthor(db, {
       id: "author-hidden",
@@ -385,8 +385,6 @@ describe("getReviewsIndexView catalogue grouping", () => {
       editionNumber: 7,
       createdIndex: 1,
     });
-    // Published work whose author is still unrevealed: its review must not be
-    // counted into the archived catalogue row.
     await seedCatalogEvent(db, authorId, {
       id: "event-blind-7",
       slug: "legacy-7-round-2",
@@ -411,8 +409,7 @@ describe("getReviewsIndexView catalogue grouping", () => {
 
     const view = await getReviewsIndexView(db);
     const merged = findBySlug(view.mainEvents, "legacy-7");
-    expect(merged).toBeDefined();
-    expect(merged!.reviewCount).toBe(1);
+    expect(merged).toMatchObject({ reviewCount: 2, workCount: 2 });
   });
 
   it("lists a current zero-review round without granting review write permission", async () => {

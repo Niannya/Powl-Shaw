@@ -2,19 +2,6 @@
  * 04 §3.2 / §4 R5 / 05 §4 R4 — deterministic prev/next navigation for
  * `/works/[slug]` plus the "随机漫游" entry.
  *
- * ## Blind-review ordering rule (D48 / D71 / D75)
- *
- * An event is in its *blind phase* when the audience must not learn anything
- * that correlates with submission time: during review, during an explicitly
- * stage-anonymous event before talk, or during a legacy at-deadline blind
- * window. A stage-anonymous event stays blind until the actual reveal.
- *
- * During the blind phase the adjacent works of the same event volume are
- * ordered by `SHA256(event_id + ":" + work_id)` ascending (ties by `work_id`).
- * Timestamps, `event_submissions.sort_order` and every other insertion-order
- * column are deliberately ignored: a prev/next pair otherwise leaks which
- * submission came first and lets a reviewer correlate two sealed works.
- *
  * This module is also the leaf home of the read-only row readers shared by
  * `reading.ts`, `backlinks.ts` and `preview.ts`. It imports none of them, so the
  * dependency graph stays acyclic.
@@ -133,7 +120,8 @@ export function toCommentRow(row: RowRecord): CommentRow {
     work_id: readString(row, "work_id"),
     user_id: readNullableString(row, "user_id"),
     author_id: readNullableString(row, "author_id"),
-    display_name: readString(row, "display_name"),
+    display_name:
+      readNumber(row, "is_work_author_anon") === 1 ? "匿名作者" : readString(row, "display_name"),
     is_work_author_anon: readNumber(row, "is_work_author_anon") === 1 ? 1 : 0,
     parent_comment_id: readNullableString(row, "parent_comment_id"),
     content_html: readString(row, "content_html"),
@@ -249,7 +237,7 @@ export function plainText(html: string): string {
  * viewer. The shared `toPublic*` projectors hard-gate on
  * `visibility === "published"`, while a `members_only` work is legitimately
  * readable by a signed-in member. Returning a clone with the gate satisfied
- * keeps every other projector rule (reveal state, consistency checks) intact.
+ * keeps every other projector rule (consistency checks) intact.
  */
 export function asPublished(work: WorkRow): WorkRow {
   return work.visibility === "published" ? work : { ...work, visibility: "published" };
@@ -263,14 +251,14 @@ export function safeBylines(
 ): PublicWorkBylinesDto {
   return (
     toPublicWorkBylinesDto(asPublished(work), credits) ?? {
-      kind: "anonymous",
-      stageAliasCode: UNKNOWN_STAGE_ALIAS,
+      kind: "signed",
+      authors: [],
     }
   );
 }
 
 export function bylineLabel(bylines: PublicWorkBylinesDto): string {
-  if (bylines.kind === "anonymous") return bylines.stageAliasCode;
+  if (bylines.kind !== "signed") return "";
   const names = bylines.authors
     .map((author) => author.displayName.trim())
     .filter((name) => name.length > 0);
@@ -312,12 +300,14 @@ function loadPrimaryEvent(client: LibsqlClient, workId: string): Promise<EventRo
 
 /** Blind review has been removed sitewide; events are never in a blind phase. */
 export function isBlindEvent(
-  _event: Pick<
+  event: Pick<
     EventRow,
     "status" | "blind_release_mode" | "review_deadline_at" | "capabilities_config_json"
   >,
-  _nowIso: string,
+  nowIso: string,
 ): boolean {
+  void event;
+  void nowIso;
   return false;
 }
 
@@ -392,8 +382,7 @@ async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<
   const result = await client.execute({
     sql: `SELECT w.id, w.slug
             FROM works w
-           WHERE w.visibility = 'published' AND w.id <> ?
-             AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)`,
+           WHERE w.visibility = 'published' AND w.id <> ?`,
     args: [work.id],
   });
   const pool = result.rows
@@ -413,12 +402,12 @@ async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<
 export interface ComputeAdjacentOptions {
   readonly work: WorkRow;
   readonly viewerMember: WorksViewer | null;
-  /** Test/SSR pin for the reveal point; defaults to the wall clock. */
+  /** Retained for caller compatibility. */
   readonly now?: string;
 }
 
 /**
- * Prev/next links inside the work's event volume (blind phase: SHA-256 order),
+ * Prev/next links inside the work's event volume in slug order,
  * or inside the global published catalogue when the work was never submitted.
  * A work that is not in the audience-visible list yields `null` links, so a
  * sealed or restricted neighbour is never echoed.

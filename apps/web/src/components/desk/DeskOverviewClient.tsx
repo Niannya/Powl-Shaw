@@ -18,7 +18,6 @@ import {
   StatusNotice,
 } from "@/components/primitives";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
-import { WorkDisclosureActions } from "@/components/desk/WorkDisclosureActions";
 import type { DeskOverviewData, DeskWorkSummary } from "@/app/(editorial)/desk/_data";
 import { formatSiteCopy } from "@/config/site-copy";
 import type { EXTENDED_COPY_SOURCES } from "@/config/copy-atlas";
@@ -546,6 +545,9 @@ export function DeskWorksClient({
     { key: "all", label: "全部" },
     { key: "draft", label: p2Copy.desk.visibilityDraft },
     { key: "pending_review", label: p2Copy.desk.visibilityPendingReview },
+    ...(works.some((work) => work.visibility === "submitted_sealed")
+      ? [{ key: "submitted_sealed" as const, label: p2Copy.desk.visibilitySealed }]
+      : []),
     { key: "published", label: p2Copy.desk.visibilityPublished },
     { key: "members_only", label: p2Copy.desk.visibilityMembersOnly },
   ];
@@ -701,14 +703,6 @@ export function DeskWorksClient({
                               v{work.version}
                             </span>
                           </div>
-                          {work.canReleaseBody || work.canRevealBylines ? (
-                            <WorkDisclosureActions
-                              workSlug={work.slug}
-                              version={work.version}
-                              canReleaseBody={work.canReleaseBody}
-                              canRevealBylines={work.canRevealBylines}
-                            />
-                          ) : null}
                         </div>
 
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">

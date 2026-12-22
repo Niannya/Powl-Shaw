@@ -351,7 +351,6 @@ export async function exportReaderWorkbookAction(
                    AND (tr.submission_id IS NULL OR (
                      tes.event_id = tr.event_id AND tes.track_id = tr.track_id AND tw.visibility='published'
                      AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id)
-                     AND NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id=tw.id AND wa.is_revealed<>1)
                    ))`,
           args: [JSON.stringify(reviewIds)],
         }),

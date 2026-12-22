@@ -59,7 +59,7 @@ function mapAuthorApiError(code: string | undefined, status: number): string {
     case "self_assign_forbidden":
       return "不可将未认领作品直接指派给自己，请通过认领申请由其他管理员复核。";
     case "forbidden":
-      return "无权修改该作品（盲审未揭名作品、草稿或权限不足）。";
+      return "无权修改该作品。";
     case "not_found":
       return "未找到对应的作品、署名或目标账号。";
     case "invalid_input":
@@ -149,11 +149,7 @@ function CreditControlRow({
           <span className="border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
             {credit.role === "owner" ? "主作者" : "合著者"}
           </span>
-          {!credit.isRevealed ? (
-            <span className="border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)]">
-              盲审未揭名
-            </span>
-          ) : credit.claimedByUserId ? (
+          {credit.claimedByUserId ? (
             <span className="border border-[var(--border-control)] bg-[var(--bg-whisper)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
               已关联账号：{credit.claimedUsername ?? credit.claimedByUserId}
             </span>
@@ -164,52 +160,50 @@ function CreditControlRow({
           )}
         </div>
 
-        {credit.isRevealed ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {credit.claimedByUserId ? (
-              canAssignAuthors ? (
-                <>
-                  <PaperButton
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => setMode((m) => (m === "unbind" ? "idle" : "unbind"))}
-                  >
-                    解除关联 / 回退认领
-                  </PaperButton>
-                  <PaperButton
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
-                  >
-                    改绑账号
-                  </PaperButton>
-                </>
-              ) : null
-            ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {credit.claimedByUserId ? (
+            canAssignAuthors ? (
               <>
                 <PaperButton
                   variant="secondary"
                   disabled={busy}
-                  onClick={() => {
-                    setDisplayNameInput(credit.displayName);
-                    setMode((m) => (m === "rename" ? "idle" : "rename"));
-                  }}
+                  onClick={() => setMode((m) => (m === "unbind" ? "idle" : "unbind"))}
                 >
-                  修改署名
+                  解除关联 / 回退认领
                 </PaperButton>
-                {canAssignAuthors ? (
-                  <PaperButton
-                    variant="secondary"
-                    disabled={busy}
-                    onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
-                  >
-                    绑定到账号
-                  </PaperButton>
-                ) : null}
+                <PaperButton
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
+                >
+                  改绑账号
+                </PaperButton>
               </>
-            )}
-          </div>
-        ) : null}
+            ) : null
+          ) : (
+            <>
+              <PaperButton
+                variant="secondary"
+                disabled={busy}
+                onClick={() => {
+                  setDisplayNameInput(credit.displayName);
+                  setMode((m) => (m === "rename" ? "idle" : "rename"));
+                }}
+              >
+                修改署名
+              </PaperButton>
+              {canAssignAuthors ? (
+                <PaperButton
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setMode((m) => (m === "assign" ? "idle" : "assign"))}
+                >
+                  绑定到账号
+                </PaperButton>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
 
       {mode === "unbind" && credit.claimedByUserId ? (
@@ -479,13 +473,13 @@ export function AdminWorkManagementPanel({
               work.visibility === "published"
                 ? p2Copy.desk.visibilityPublished
                 : p2Copy.desk.visibilityMembersOnly;
-            const creditSummary = work.credits
+            // A redacted credit has no author ID and cannot be managed here.
+            const credits = work.credits.filter((credit) => credit.authorId);
+            const creditSummary = credits
               .map((c) =>
-                !c.isRevealed
-                  ? "盲审未揭名"
-                  : c.claimedUsername
-                    ? `${c.displayName}（@${c.claimedUsername}）`
-                    : `${c.displayName}（未认领）`,
+                c.claimedUsername
+                  ? `${c.displayName}（@${c.claimedUsername}）`
+                  : `${c.displayName}（未认领）`,
               )
               .join("、");
 
@@ -573,13 +567,13 @@ export function AdminWorkManagementPanel({
                     <p className="m-0 mb-3 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
                       管理作品与作者/账号之间的归属关系（解除误认领后自动恢复为可认领状态）：
                     </p>
-                    {work.credits.length === 0 ? (
+                    {credits.length === 0 ? (
                       <p className="m-0 font-[family-name:var(--font-ui)] text-[12px] text-[var(--ink-muted)]">
                         该作品暂无署名记录。
                       </p>
                     ) : (
                       <ul className="m-0 space-y-2.5 p-0 list-none">
-                        {work.credits.map((credit) => (
+                        {credits.map((credit) => (
                           <CreditControlRow
                             key={credit.creditId}
                             work={work}

@@ -168,10 +168,13 @@ describe("P3 | migration acceptance", () => {
 });
 
 describe("P3 | search privacy", () => {
-  it("keeps anonymous directory items and counts independent of which pen name holds a hidden credit", async () => {
+  it("keeps directory results independent of unclaimed credit names", async () => {
     const a = await seedAuthor(handle.client, { slug: "fixture-a", displayName: "隐藏甲" });
     const b = await seedAuthor(handle.client, { slug: "fixture-b", displayName: "隐藏乙" });
-    const signed = await seedAuthor(handle.client, { slug: "fixture-signed" });
+    const signed = await seedAuthor(handle.client, {
+      claimedByUserId: await seedUser(handle.client),
+      slug: "fixture-signed",
+    });
     const anonWork = await seedWork(handle.client, { slug: "blind-page" });
     const signedWork = await seedWork(handle.client, { slug: "signed-page" });
     const creditId = await seedWorkAuthor(handle.client, {
@@ -232,8 +235,9 @@ describe("P3 | search privacy", () => {
     const two = await search("灯", second.cookie);
     for (const result of [guest, one, two]) {
       expect(Object.keys(result.body.groups).sort()).toEqual(PUBLIC_GROUPS);
+      expect(JSON.stringify(result.body)).toContain("隐名作者");
       expect(JSON.stringify(result.body)).not.toMatch(
-        /隐名作者|masked-pen-name|reader-one|reader-two|retired-record/,
+        /masked-pen-name|reader-one|reader-two|retired-record/,
       );
     }
     expect(guest.body.groups.works.map(({ href }) => href)).toEqual(["/works/lamp-public"]);
@@ -350,7 +354,7 @@ describe("P3 | search privacy", () => {
 });
 
 describe("P3 | public discovery surfaces", () => {
-  it("keeps mixed credits, sealed and members-only prose out of the wander pool", async () => {
+  it("includes mixed credits while excluding sealed and members-only prose from the wander pool", async () => {
     const writerId = await seedUser(handle.client, { username: "wander-public-account" });
     const publicAuthor = await seedAuthor(handle.client, {
       displayName: "公开笔名",
@@ -381,10 +385,11 @@ describe("P3 | public discovery surfaces", () => {
       }
     }
     const pool = await loadWanderFragments(handle.client);
-    expect(pool.fragments).toMatchObject([
+    expect(pool.fragments.toSorted((a, b) => a.workSlug.localeCompare(b.workSlug))).toMatchObject([
       { workSlug: "fully-signed", text: cases[0][1], sourceAuthorLabel: "公开笔名" },
+      { workSlug: "mixed-credits", text: cases[1][1], sourceAuthorLabel: "公开笔名" },
     ]);
-    expect(JSON.stringify(pool)).not.toMatch(/混合长句|会员长句|封存长句|隐藏笔名/);
+    expect(JSON.stringify(pool)).not.toMatch(/会员长句|封存长句|隐藏笔名/);
   });
 
   it("returns the same full no-store sheet for every non-public OG work and a missing one", async () => {
@@ -433,7 +438,7 @@ describe("P3 | public discovery surfaces", () => {
     expect(outbound).not.toHaveBeenCalled();
   });
 
-  it("rechecks anthology visibility at export and never substitutes a real name for a stage code", async () => {
+  it("rechecks anthology visibility and omits unclaimed authors and aliases", async () => {
     const hidden = await seedAuthor(handle.client, { displayName: "匿名作者真名" });
     const publicId = await seedWork(handle.client, {
       slug: "anonymous-print",
@@ -490,19 +495,23 @@ describe("P3 | public discovery surfaces", () => {
     ];
     const bundle = await loadAnthologyBundle(handle.client, ["anonymous-print", ...slugs]);
     expect(bundle.skippedSlugs).toEqual(slugs);
-    expect(bundle.works).toMatchObject([{ slug: "anonymous-print", bylineText: STAGE_CODE }]);
+    expect(bundle.works).toMatchObject([{ slug: "anonymous-print", bylineText: "" }]);
     expect(JSON.stringify(bundle)).not.toMatch(
       /匿名作者真名|private-print|撤回导出内容|非公开导出内容/,
     );
   });
 
-  it("keeps hidden attributions and member-only material out of global, author and salon feeds", async () => {
+  it("keeps unclaimed attributions and member-only material out of feeds", async () => {
     const userId = await seedUser(handle.client, { username: "account-fixture" });
-    const reveal = await seedAuthor(handle.client, { slug: "public-pen", displayName: "公开笔名" });
+    const reveal = await seedAuthor(handle.client, {
+      claimedByUserId: userId,
+      slug: "public-pen",
+      displayName: "公开笔名",
+    });
     const hidden = await seedAuthor(handle.client, {
       slug: "isolated-pen",
       displayName: "隐藏真名",
-      claimedByUserId: userId,
+      claimedByUserId: null,
       linkVisibility: "strictly_isolated",
     });
     const named = await seedWork(handle.client, { slug: "published-rss", title: "公开条目" });
@@ -535,8 +544,7 @@ describe("P3 | public discovery surfaces", () => {
     expect(works).toContain("匿名条目");
     expect(works).not.toContain("隐藏真名");
     expect(signed).toContain("/works/published-rss");
-    expect(isolated).toContain("<channel>");
-    expect(isolated).not.toContain("<item>");
+    expect(isolated).toBeNull();
     expect(salon).toContain("公开讨论");
     expect([works, signed, isolated, salon].join(" ")).not.toMatch(
       /会员正文|member-rss|共读会员讨论|会员摘句|account-fixture/,

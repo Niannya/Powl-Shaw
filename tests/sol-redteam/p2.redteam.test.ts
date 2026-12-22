@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { cacheTag } from "@powlshaw/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -38,6 +37,11 @@ import {
   seedWorkAuthor,
   seedWorkMark,
 } from "../helpers/p2-db";
+
+// Reload route dependencies before registering this suite's mocks in shared workers.
+vi.hoisted(() => {
+  vi.resetModules();
+});
 
 vi.mock("../../apps/web/src/server/db", async (original) => ({
   ...(await original<typeof import("../../apps/web/src/server/db")>()),
@@ -219,7 +223,7 @@ describe("P2 Sol — identity and reading audiences", () => {
     expect(JSON.stringify(profile)).not.toContain(reviewer);
   });
 
-  it("filters member-only echoes before both counts and slicing and never attaches the blind byline", async () => {
+  it("filters member-only echoes before both counts and slicing and uses the claimed byline", async () => {
     const { workId, userId, authorId, authorSlug } = await ownedWork("catalog-echo");
     await db.client.execute({
       sql: "UPDATE work_authors SET is_revealed = 0, stage_alias_code = ? WHERE work_id = ?",
@@ -247,12 +251,12 @@ describe("P2 Sol — identity and reading audiences", () => {
       salonEchoes: [expect.objectContaining({ title: "Public mention" })],
     });
     const wire = JSON.stringify(view);
-    expect(wire).toContain("STAGE-41");
-    expect(wire).not.toContain(authorSlug);
+    expect(wire).not.toContain("STAGE-41");
+    expect(wire).toContain(authorSlug);
     expect(wire).not.toContain("Member commentary");
   });
 
-  it("never ships a CSS note for unpublished, unsigned, or non-boolean opt-in states", async () => {
+  it("requires publication and boolean CSS opt-in", async () => {
     const { workId, userId } = await ownedWork("bound-volume");
     const rawCss = "/* private note 41 */ .paper { margin: 1em }";
     const viewer = { id: userId, status: "active" } as const;
@@ -277,7 +281,7 @@ describe("P2 Sol — identity and reading audiences", () => {
       sql: "UPDATE work_authors SET is_revealed = 0, stage_alias_code = 'STAGE-42' WHERE work_id = ?",
       args: [workId],
     });
-    expect((await reading("bound-volume", viewer))?.rawCustomCssSource).toBeNull();
+    expect((await reading("bound-volume", viewer))?.rawCustomCssSource).toBe(rawCss);
   });
 
   it("makes a guest's denied previews indistinguishable from a missing work", async () => {
@@ -301,7 +305,7 @@ describe("P2 Sol — identity and reading audiences", () => {
     }
   });
 
-  it("returns only the stage byline and a flat plain-text preview for an unrevealed public work", async () => {
+  it("returns claimed bylines and plain text without private identifiers in previews", async () => {
     const { workId, authorId, authorSlug, userId } = await ownedWork("masked-volume");
     await db.client.execute({
       sql: "UPDATE works SET content_html = ?, raw_custom_css = ?, motif_tag = ? WHERE id = ?",
@@ -321,16 +325,16 @@ describe("P2 Sol — identity and reading audiences", () => {
         motifTag: "copper",
         wordCount: 2,
         excerpt: "Visible folio",
-        isRevealed: false,
-        bylines: { kind: "anonymous", stageAliasCode: "STAGE-43" },
+        isRevealed: true,
+        bylines: { kind: "signed", authors: [expect.objectContaining({ slug: authorSlug })] },
       },
     });
-    for (const privateValue of [authorId, authorSlug, userId, workId, "private-source-41"]) {
+    for (const privateValue of [authorId, "STAGE-43", userId, workId, "private-source-41"]) {
       expect(JSON.stringify(body)).not.toContain(privateValue);
     }
   });
 
-  it("keeps blind neighbours in canonical digest order after reversing submission chronology", async () => {
+  it("keeps neighbours in slug order after reversing submission chronology", async () => {
     const event = await eventTrack("blind-order", "review");
     const entries = [];
     for (const slug of ["blind-oak", "blind-ash", "blind-yew"]) {
@@ -343,10 +347,9 @@ describe("P2 Sol — identity and reading audiences", () => {
       entries.push({
         slug,
         id: work.workId,
-        digest: createHash("sha256").update(`${event.eventId}:${work.workId}`).digest("hex"),
       });
     }
-    entries.sort((left, right) => left.digest.localeCompare(right.digest));
+    entries.sort((left, right) => left.slug.localeCompare(right.slug));
     const [prev, mid, next] = entries;
     if (!prev || !mid || !next) throw new Error("Missing blind order fixtures");
     const work = await workForNavigation(mid.slug);
@@ -365,13 +368,13 @@ describe("P2 Sol — identity and reading audiences", () => {
       expect(
         await computeAdjacentNavigation(db.client, { work, viewerMember: null, now: P2_NOW }),
       ).toMatchObject({
-        prevWork: { slug: prev.slug, bylineLabel: `STAGE-${prev.slug}` },
-        nextWork: { slug: next.slug, bylineLabel: `STAGE-${next.slug}` },
+        prevWork: { slug: prev.slug, bylineLabel: `${prev.slug}-pen` },
+        nextWork: { slug: next.slug, bylineLabel: `${next.slug}-pen` },
       });
     }
   });
 
-  it("does not offer a blind or partially revealed work through random navigation", async () => {
+  it("offers all published works and excludes members-only works from guest random navigation", async () => {
     await ownedWork("random-origin");
     const partial = await ownedWork("random-partial");
     const unnamed = await seedAuthor(db.client, { slug: "secondary-pen" });
@@ -386,9 +389,9 @@ describe("P2 Sol — identity and reading audiences", () => {
     const work = await workForNavigation("random-origin");
     const randomHref = async () =>
       (await computeAdjacentNavigation(db.client, { work, viewerMember: null })).randomWorkHref;
-    expect(await randomHref()).toBeNull();
+    expect(await randomHref()).toBe("/works/random-partial");
     await ownedWork("random-signed");
-    expect(await randomHref()).toBe("/works/random-signed");
+    expect(["/works/random-partial", "/works/random-signed"]).toContain(await randomHref());
   });
 });
 

@@ -73,7 +73,7 @@ describe("event manuscript editing", () => {
     expect(await gate("/works/" + encodeURIComponent(sealedSlug))).toMatchObject({
       kind: "rewrite",
       status: 403,
-      reason: "work_sealed_guest",
+      reason: "work_unpublished",
     });
   });
   it.each(["powlshaw_main", "special_event"])(

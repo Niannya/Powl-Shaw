@@ -129,12 +129,12 @@ export async function renderInboxRss(client: Reader, token: string): Promise<str
              ))
              OR (n.target_type = 'review' AND EXISTS (
                 SELECT 1 FROM reviews r
-                JOIN event_submissions s ON s.id = r.submission_id
+                JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
+                JOIN event_tracks et ON et.id = r.track_id AND et.event_id = r.event_id
+                JOIN event_submissions s ON s.id = r.submission_id AND s.event_id = r.event_id AND s.track_id = r.track_id
                 JOIN works w ON w.id = s.work_id
                WHERE r.id = n.target_id AND r.deleted_at IS NULL AND w.visibility = 'published'
-                 AND NOT EXISTS (
-                   SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed = 0
-                 )
+                 AND s.advancement_status <> 'withdrawn'
              ))
              OR (n.target_type = 'bubble' AND EXISTS (
                  SELECT 1 FROM margin_bubbles mb

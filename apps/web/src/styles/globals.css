@@ -1872,13 +1872,57 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   transition: background-color var(--dur-hover) var(--ease-editorial);
 }
 
-.ps-home-comment-link:hover,
+@media (hover: hover) {
+  .ps-home-comment-link:hover {
+    background-color: var(--surface-home-comments-hover);
+    text-decoration: none;
+  }
+  .ps-home-comment-link:hover .ps-home-comment-target {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+}
+
+.ps-home-comment-link:active,
 .ps-home-comment-link:focus-visible {
   background-color: var(--surface-home-comments-hover);
   text-decoration: none;
 }
 
 .ps-home-comment-link:focus-visible {
+  outline: 2px solid var(--accent-indigo-ink);
+  outline-offset: -2px;
+}
+
+.ps-home-comments-toggle {
+  display: inline-flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-inline-start: 2px solid var(--border-home-comments-spine);
+  border-block-end: 1px solid var(--border-hair);
+  background-color: var(--surface-home-comments);
+  color: var(--accent-indigo-ink);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .ps-home-comments-toggle:hover {
+    background-color: var(--surface-home-comments-hover);
+  }
+}
+
+.ps-home-comments-toggle:active,
+.ps-home-comments-toggle:focus-visible {
+  background-color: var(--surface-home-comments-hover);
+}
+
+.ps-home-comments-toggle:focus-visible {
   outline: 2px solid var(--accent-indigo-ink);
   outline-offset: -2px;
 }
@@ -1906,11 +1950,6 @@ html[data-bindery-dock-pill="true"] .ps-back-to-top {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.ps-home-comment-link:hover .ps-home-comment-target {
-  text-decoration: underline;
-  text-underline-offset: 0.2em;
 }
 
 /* V6 Native `<details>` Announcement Accordion (`09 §2.2` + `modern-web-guidance` `accordion`) */
@@ -2308,7 +2347,9 @@ dialog.ps-paper-drawer[data-mobile-bottom="true"] {
 }
 
 @media (pointer: coarse) {
-  .ps-selection-float-bar__btn {
+  .ps-selection-float-bar__btn,
+  .ps-selection-float-bar__close-desktop {
+    min-inline-size: 44px;
     min-block-size: 44px;
   }
 }

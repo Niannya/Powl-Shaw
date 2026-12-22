@@ -1175,16 +1175,10 @@ function EventEditor({
             </FormCard>
           ) : null}
         </>
-      ) : detail?.blindConflictLocked ? (
-        <StatusNotice variant="info">{c.legacyLock}</StatusNotice>
       ) : detail && tab === "submit" ? (
         <CuratorAdvancementPanel eventSlug={detail.event.slug} submissions={detail.submissions} />
       ) : detail ? (
-        <CuratorXlsxImportModal
-          eventSlug={detail.event.slug}
-          blindConflictLocked={detail.blindConflictLocked}
-          onImported={() => router.refresh()}
-        />
+        <CuratorXlsxImportModal eventSlug={detail.event.slug} onImported={() => router.refresh()} />
       ) : null}
       <PaperDialog
         open={dialog !== null}

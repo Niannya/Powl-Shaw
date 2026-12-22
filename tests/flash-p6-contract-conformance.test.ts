@@ -823,7 +823,7 @@ const LIST_ITEM_KEYS = [
 describe("C · 读模型运行时投影 vs 契约键集", () => {
   it("public work 摘句帖：详情键集恰为契约，quote 只含 PublicSalonQuoteDto 的 4 键", async () => {
     const actor = await seedActor();
-    const { slug } = await seedQuotableWork([{ displayName: "甲" }]);
+    const { slug } = await seedQuotableWork([{ displayName: "甲", claimedByUserId: actor.id }]);
     const postId = await expectPostCreated(
       await createSalonPost(handle.client, {
         actor,
@@ -962,7 +962,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
     assertDtoSurface(view, "detail-with-replies");
   });
 
-  it("members_only 未揭面摘句：署名取 stage_alias_code，quote 降级 null 但帖子保留（含 body）", async () => {
+  it("members_only 摘句（历史未揭面字段已失效）：沿用成员公开昵称且 quote 正常解析", async () => {
     const actor = await seedActor("成员甲");
     const { workId, slug } = await seedQuotableWork([
       { displayName: "盲名", revealed: 0, alias: "阶段笔名", claimedByUserId: actor.id },
@@ -982,21 +982,20 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
       }),
     );
     const row = await readPostRow(postId);
-    expect(row["display_name"]).toBe("阶段笔名");
+    expect(row["display_name"]).toBe("成员甲");
     expect(row["source_work_id"]).toBe(workId);
     expect(row["visibility"]).toBe("members_only");
 
     const memberView = expectPresent(await loadSalonThreadDetailView(handle.client, actor, postId));
     expect(memberView.item.visibility).toBe("members_only");
-    expect(memberView.item.post.displayName).toBe("阶段笔名");
-    expect(memberView.item.post.publicProfile).toBeUndefined();
-    expect(memberView.item.post.quote).toBeNull();
+    expect(memberView.item.post.displayName).toBe("成员甲");
+    expect(memberView.item.post.quote?.quoteText).toBe("盲评摘句");
     expect(memberView.item.post.bodyHtml).not.toBeNull();
     expect(await loadSalonThreadDetailView(handle.client, null, postId)).toBeNull();
-    assertDtoSurface(memberView, "members-only-alias");
+    assertDtoSurface(memberView, "members-only-quote");
   });
 
-  it("members_only 未揭面无别名：署名回落契约常量 '匿名'（不是 username）", async () => {
+  it("members_only 历史未揭面无别名：盲审已移除，沿用成员公开昵称", async () => {
     const actor = await seedActor("成员乙");
     const { slug } = await seedQuotableWork([
       { displayName: "无名盲作", revealed: 0, alias: null, claimedByUserId: actor.id },
@@ -1016,7 +1015,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
       }),
     );
     expect(SALON_QUOTE_ANONYMOUS_BYLINE).toBe("匿名");
-    expect((await readPostRow(postId))["display_name"]).toBe(SALON_QUOTE_ANONYMOUS_BYLINE);
+    expect((await readPostRow(postId))["display_name"]).toBe("成员乙");
   });
 
   it("book_chapter members_only：source 恒 null、source_work_id 为 NULL，快照键集固定", async () => {
@@ -1225,7 +1224,9 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
 describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
   it("work 解析：source 恰为 7 键（含 workId/visibility/isRevealed），chapterIndex 缺省不出现", async () => {
     const actor = await seedActor();
-    const { workId, slug } = await seedQuotableWork([{ displayName: "独舟" }]);
+    const { workId, slug } = await seedQuotableWork([
+      { displayName: "独舟", claimedByUserId: actor.id },
+    ]);
     const resolution = await resolveSalonQuoteSource(
       handle.client,
       actor,
@@ -1266,10 +1267,10 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
   it("多作者署名按 sort_order 用 ' · ' 连接；单作者不拼接（与微匣同一口径）", async () => {
     const actor = await seedActor();
     const multi = await seedQuotableWork([
-      { displayName: "乙", sortOrder: 1 },
-      { displayName: "甲", sortOrder: 0 },
+      { displayName: "乙", sortOrder: 1, claimedByUserId: actor.id },
+      { displayName: "甲", sortOrder: 0, claimedByUserId: actor.id },
     ]);
-    const single = await seedQuotableWork([{ displayName: "独舟" }]);
+    const single = await seedQuotableWork([{ displayName: "独舟", claimedByUserId: actor.id }]);
     expect(SALON_QUOTE_BYLINE_SEPARATOR).toBe(" · ");
     const multiResolution = await resolveSalonQuoteSource(
       handle.client,
@@ -1293,22 +1294,25 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
     }
   });
 
-  it("loader：quoteText 恒 ''、chapterIndex 不出现、未揭面作品不返回、空/重复 id 去重", async () => {
+  it("loader：quoteText 恒 ''、chapterIndex 不出现、历史 is_revealed=0 作品仍正常返回、空/重复 id 去重", async () => {
+    const owner = await seedActor("已认领");
     const multi = await seedQuotableWork([
-      { displayName: "乙", sortOrder: 1 },
-      { displayName: "甲", sortOrder: 0 },
+      { displayName: "乙", sortOrder: 1, claimedByUserId: owner.id },
+      { displayName: "甲", sortOrder: 0, claimedByUserId: owner.id },
     ]);
-    const single = await seedQuotableWork([{ displayName: "独舟" }]);
-    const blind = await seedQuotableWork([{ displayName: "盲名", revealed: 0 }]);
+    const single = await seedQuotableWork([{ displayName: "独舟", claimedByUserId: owner.id }]);
+    const legacyUnrevealed = await seedQuotableWork([
+      { displayName: "盲名", revealed: 0, claimedByUserId: owner.id },
+    ]);
     const sources = await loadSalonQuoteSourcesByWorkIds(handle.client, [
       multi.workId,
       multi.workId,
       "",
       single.workId,
-      blind.workId,
+      legacyUnrevealed.workId,
     ]);
-    expect(sources.size).toBe(2);
-    expect(sources.has(blind.workId)).toBe(false);
+    expect(sources.size).toBe(3);
+    expect(sources.has(legacyUnrevealed.workId)).toBe(true);
     const multiSource = expectPresent(sources.get(multi.workId));
     expect(sortedKeys(multiSource)).toEqual([
       "authorDisplayName",
@@ -1326,8 +1330,8 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
     await expect(loadSalonQuoteSourcesByWorkIds(handle.client, [])).resolves.toEqual(new Map());
   });
 
-  it("未揭面作品：public 403 blind_work_public_quote_blocked，members_only 允许并给 alias 署名", async () => {
-    const actor = await seedActor();
+  it("历史未揭面字段已失效：published 作品的 public 与 members_only 引用均正常署名放行", async () => {
+    const actor = await seedActor("常规读者");
     const aliased = await seedQuotableWork([
       { displayName: "盲名", revealed: 0, alias: "盲舟", claimedByUserId: actor.id },
     ]);
@@ -1340,10 +1344,10 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
       { targetType: "work", slug: aliased.slug, quoteText: "q" },
       "public",
     );
-    expect(publicResolution.ok).toBe(false);
-    if (!publicResolution.ok) {
-      expect(publicResolution.status).toBe(403);
-      expect(publicResolution.code).toBe("blind_work_public_quote_blocked");
+    expect(publicResolution.ok).toBe(true);
+    if (publicResolution.ok) {
+      expect(publicResolution.value.source?.authorDisplayName).toBe("盲名");
+      expect(publicResolution.value.displayNameOverride).toBeNull();
     }
     const membersResolution = await resolveSalonQuoteSource(
       handle.client,
@@ -1353,8 +1357,8 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
     );
     expect(membersResolution.ok).toBe(true);
     if (membersResolution.ok) {
-      expect(membersResolution.value.source).toBeNull();
-      expect(membersResolution.value.displayNameOverride).toBe("盲舟");
+      expect(membersResolution.value.source?.authorDisplayName).toBe("盲名");
+      expect(membersResolution.value.displayNameOverride).toBeNull();
     }
     const anonymousResolution = await resolveSalonQuoteSource(
       handle.client,
@@ -1364,7 +1368,7 @@ describe("D · PublicSalonQuoteSource 形状与署名拼接规则", () => {
     );
     expect(anonymousResolution.ok).toBe(true);
     if (anonymousResolution.ok) {
-      expect(anonymousResolution.value.displayNameOverride).toBe(SALON_QUOTE_ANONYMOUS_BYLINE);
+      expect(anonymousResolution.value.displayNameOverride).toBeNull();
     }
   });
 });

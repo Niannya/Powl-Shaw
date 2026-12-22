@@ -137,7 +137,7 @@ describe("explicit per-work disclosure", () => {
     expect(held.rows[0]?.["status"]).toBe("answered_held");
   });
 
-  it("lets an owner reveal bylines on an already published work without changing the body", async () => {
+  it("acknowledges the compatibility action on an already published work without changing the body", async () => {
     const work = await ownedWork({ visibility: "published" });
     const askboxId = await seedAskboxItem(db.client, {
       scopeType: "work",
@@ -159,12 +159,12 @@ describe("explicit per-work disclosure", () => {
     const row = await workRow(work.workId);
     expect(row["visibility"]).toBe("published");
     expect(row["version"]).toBe(2);
-    expect(await authorRevealed(work.workId)).toBe(1);
+    expect(await authorRevealed(work.workId)).toBe(0);
     const held = await db.client.execute({
       sql: "SELECT status FROM askbox_items WHERE id = ?",
       args: [askboxId],
     });
-    expect(held.rows[0]?.["status"]).toBe("answered_public");
+    expect(held.rows[0]?.["status"]).toBe("answered_held");
   });
 
   it("keeps the two disclosures independent across sequential calls", async () => {
@@ -187,7 +187,7 @@ describe("explicit per-work disclosure", () => {
       now: new Date(P2_NOW),
     });
     expect(revealed.ok).toBe(true);
-    expect(await authorRevealed(work.workId)).toBe(1);
+    expect(await authorRevealed(work.workId)).toBe(0);
   });
 
   it("refuses an owner who would reveal a co-author's identity", async () => {
@@ -266,7 +266,7 @@ describe("explicit per-work disclosure", () => {
     expect((await workRow(work.workId))["visibility"]).toBe("submitted_sealed");
   });
 
-  it("authorizes a neutral planner but excludes an engaged trustee at both disclosure steps", async () => {
+  it("checks both admin and event planner authority without a blind conflict probe", async () => {
     const { workId, slug } = await ownedWork({});
     const eventId = await seedEvent(db.client, { status: "writing" });
     const trackId = await seedTrack(db.client, { eventId });
@@ -283,14 +283,12 @@ describe("explicit per-work disclosure", () => {
       ["reveal_bylines", 2],
     ] as const) {
       const params = { workSlug: slug, action, expectedVersion };
-      expect(await setWorkDisclosure(db.client, { ...params, actorId: trustee })).toMatchObject({
-        ok: false,
-        code: "forbidden",
-      });
-      expect(await setWorkDisclosure(db.client, { ...params, actorId: planner })).toMatchObject({
+      const actorId = action === "release_body" ? trustee : planner;
+      expect(await setWorkDisclosure(db.client, { ...params, actorId })).toMatchObject({
         ok: true,
+        version: expectedVersion + 1,
       });
-      expect(await authorRevealed(workId)).toBe(expectedVersion - 1);
+      expect(await authorRevealed(workId)).toBe(0);
     }
   });
 

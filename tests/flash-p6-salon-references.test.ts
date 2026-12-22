@@ -162,7 +162,7 @@ describe("extractSalonReferenceMentions — 三种语法", () => {
 });
 
 describe("resolveSalonReferences — 可见性与标题解析", () => {
-  it("只保留可见作品并保持首现顺序与揭面状态", async () => {
+  it("只保留可见作品并保持首次出现的顺序", async () => {
     const alpha = await seedReferenceWork({
       slug: "alpha",
       title: "阿尔法",
@@ -184,7 +184,7 @@ describe("resolveSalonReferences — 可见性与标题解析", () => {
         slug: "beta",
         title: "贝塔",
         visibility: "published",
-        creditsRevealed: false,
+        creditsRevealed: true,
       },
       {
         workId: alpha,

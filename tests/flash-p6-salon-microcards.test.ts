@@ -2,8 +2,7 @@
  * P6 — 单篇引用朱砂作品微匣（08 §3.1 / §MT-P6-01）。
  *
  * 每个用例一份迁移后的 `:memory:` 数据库。计数只认 `work_marks.is_public = 1`
- * 的公开点格子（已读 / 想读 / 非空短评），署名只要有一条 credit 未揭面就整条
- * 降级为「匿名」，可见性过滤与引用解析同口径。
+ * 的公开点格子，按顺序展示所有已认领笔名。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -74,7 +73,7 @@ function card(slug: string, overrides: Partial<SalonWorkMicroCardDto> = {}): Sal
   return {
     slug,
     title: slug,
-    bylineText: "匿名",
+    bylineText: "",
     doneCount: 0,
     wishCount: 0,
     memoCount: 0,
@@ -141,7 +140,7 @@ describe("loadSalonWorkMicroCards — 聚合计数", () => {
 });
 
 describe("loadSalonWorkMicroCards — 署名降级", () => {
-  it("存在未揭面 credit 时整条署名降级为匿名，不泄露已揭面笔名", async () => {
+  it("按顺序展示已认领笔名，忽略旧标记", async () => {
     const workId = await seedCardWork({
       slug: "blind-work",
       credits: [
@@ -150,9 +149,7 @@ describe("loadSalonWorkMicroCards — 署名降级", () => {
       ],
     });
     const cards = await loadSalonWorkMicroCards(client, [workId], ALLOW_MEMBERS);
-    expect(cards[0]?.bylineText).toBe("匿名");
-    expect(cards[0]?.bylineText).not.toContain("甲");
-    expect(cards[0]?.bylineText).not.toContain("乙");
+    expect(cards[0]?.bylineText).toBe("甲 · 乙");
   });
 
   it("全部揭面时按 sort_order 用「 · 」连接署名", async () => {
@@ -164,7 +161,7 @@ describe("loadSalonWorkMicroCards — 署名降级", () => {
     expect(cards[0]?.bylineText).toBe("甲 · 乙 · 丙");
   });
 
-  it("没有 credit 的作品同样显示匿名", async () => {
+  it("没有 credit 的署名留空", async () => {
     const workId = await seedCardWork({ slug: "orphan-work" });
     const cards = await loadSalonWorkMicroCards(client, [workId], ALLOW_MEMBERS);
     expect(cards).toEqual([card("orphan-work")]);

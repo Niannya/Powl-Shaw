@@ -36,7 +36,6 @@ import {
   splitSentences,
 } from "../../lib/server/search-segmenter.ts";
 import { readingGateSql } from "../reading/permissions.ts";
-import { ALL_WORK_CREDITS_REVEALED_SQL } from "../works/credits.ts";
 
 export const SEARCH_HITS_PER_GROUP = 8;
 
@@ -477,11 +476,10 @@ async function searchWorksGroup(
                    WHERE es.work_id = w.id AND es.advancement_status <> 'withdrawn'
                    ORDER BY es.sort_order ASC, es.id ASC
                    LIMIT 1) AS track_variant,
-                 (SELECT json_group_array(a.display_name)
+                 (SELECT json_group_array(a.display_name ORDER BY wa.sort_order,wa.author_id)
                     FROM work_authors wa
                     JOIN authors a ON a.id = wa.author_id
-                   WHERE wa.work_id = w.id AND wa.is_revealed = 1
-                      AND ${ALL_WORK_CREDITS_REVEALED_SQL}) AS byline_json
+                   WHERE wa.work_id = w.id AND a.claimed_by_user_id IS NOT NULL) AS byline_json
             FROM dedup w
            WHERE w.work_rn = 1
            ORDER BY w.match_rank ASC,
@@ -568,9 +566,7 @@ async function searchAuthorsGroup(
                              FROM work_authors wa
                              JOIN works w ON w.id = wa.work_id
                             WHERE wa.author_id = a.id
-                              AND wa.is_revealed = 1
                               AND w.visibility = 'published'
-                              AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                          )
                        )) AS public_pens_json,
                    CASE
@@ -644,9 +640,7 @@ async function searchAuthorsGroup(
                       FROM work_authors wa
                       JOIN works w ON w.id = wa.work_id
                      WHERE wa.author_id = a.id
-                       AND wa.is_revealed = 1
                        AND w.visibility = 'published'
-                       AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                      ORDER BY (w.initial_published_at IS NULL) ASC,
                               w.initial_published_at DESC,
                               w.slug ASC
@@ -660,7 +654,7 @@ async function searchAuthorsGroup(
                    END AS match_rank
               FROM authors a
               JOIN users u ON u.id = a.claimed_by_user_id AND u.status = 'active' AND u.is_active = 1
-             WHERE (
+             WHERE a.claimed_by_user_id IS NOT NULL AND (
                a.display_name LIKE ? ESCAPE '\\'
                OR a.display_name LIKE ? ESCAPE '\\'
                OR a.slug LIKE ? ESCAPE '\\'
@@ -676,9 +670,7 @@ async function searchAuthorsGroup(
                      FROM work_authors wa
                      JOIN works w ON w.id = wa.work_id
                     WHERE wa.author_id = a.id
-                      AND wa.is_revealed = 1
                       AND w.visibility = 'published'
-                      AND ${ALL_WORK_CREDITS_REVEALED_SQL}
                  )
                )
              ORDER BY match_rank ASC, a.display_name COLLATE NOCASE ASC, a.slug ASC
@@ -825,7 +817,7 @@ async function searchReviewsGroup(
     (match) => ({
       sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
                  COALESCE(u.profile_nickname,r.judge_display_name) AS judge_display_name, e.slug AS event_slug,
-                 w.title AS work_title, et.slug AS track_slug,es.advancement_status,
+                 w.title AS work_title, w.slug AS work_slug, et.slug AS track_slug,
                  CASE
                    WHEN w.title IS NOT NULL AND LOWER(w.title) = LOWER(?) THEN 0
                    WHEN w.title IS NOT NULL AND LOWER(w.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
@@ -845,7 +837,7 @@ async function searchReviewsGroup(
                (r.submission_id IS NULL AND sd.related_work_id IS NULL)
                OR (${workScope} AND (sd.related_work_id IS NULL OR sd.related_work_id = w.id))
              )
-             AND (r.submission_id IS NULL OR (es.track_id=r.track_id AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=w.id AND wa.is_revealed=0)))
+             AND (r.submission_id IS NULL OR es.track_id=r.track_id)
              AND ${match.sql}
            ORDER BY match_rank ASC, r.created_at DESC, r.id ASC
            LIMIT ?`,
@@ -859,14 +851,11 @@ async function searchReviewsGroup(
       const judge = readNullableString(row, "judge_display_name");
       const title = workTitle ?? "评议";
       const eventSlug = readString(row, "event_slug");
+      const workSlug = readNullableString(row, "work_slug");
       return {
         group: "reviews",
         title,
-        href:
-          `/reviews/${eventSlug}` +
-          (row["advancement_status"] === "withdrawn"
-            ? "?track=" + encodeURIComponent(readString(row, "track_slug"))
-            : ""),
+        href: `/reviews/${encodeURIComponent(eventSlug)}?track=${encodeURIComponent(readString(row, "track_slug"))}${workSlug ? `&work=${encodeURIComponent(workSlug)}` : ""}#review-${encodeURIComponent(readString(row, "entity_id"))}`,
         subtitleMeta: judge === null ? "评议" : `评议 · ${judge}`,
         trackVariant: null,
         isSpoilerZone: readNumber(row, "is_spoiler_zone") === 1,
@@ -904,7 +893,7 @@ async function searchEssaysGroup(
             FROM ${DOCUMENT_SOURCE}
             JOIN reading_essays e ON e.id = sd.entity_id
             JOIN reading_books b ON b.id = e.book_id
-            LEFT JOIN authors a ON a.id = e.author_id
+            LEFT JOIN authors a ON a.id = e.author_id AND a.claimed_by_user_id IS NOT NULL
             LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
            WHERE sd.doc_type = 'essay'
              AND b.status <> 'taken_down'
@@ -986,17 +975,12 @@ async function searchSalonGroup(
         )`;
   const normalized = normalizeSearchQuery(raw);
   const pattern = likePattern(normalized);
-  const isBlindSalonQuoteSql = `(
-    (p.source_work_id IS NOT NULL AND EXISTS (
-      SELECT 1 FROM work_authors wa WHERE wa.work_id = p.source_work_id AND wa.is_revealed = 0
-    ))
-    OR (
+  const restrictedQuoteSql = `(
       p.source_ref_json IS NOT NULL
       AND json_valid(p.source_ref_json)
       AND COALESCE(json_extract(p.source_ref_json, '$.d22AudienceRestricted'), 0) = 1
-    )
   )`;
-  const displayExpr = `CASE WHEN p.author_id IS NOT NULL OR ${isBlindSalonQuoteSql} THEN p.display_name ELSE COALESCE(NULLIF(trim(u.profile_nickname), ''), '成员') END`;
+  const displayExpr = `CASE WHEN ${restrictedQuoteSql} THEN p.display_name WHEN p.author_id IS NOT NULL THEN a.display_name ELSE COALESCE(NULLIF(trim(u.profile_nickname), ''), '成员') END`;
   const rows = await runDocumentGroup(client, raw, ["p.title", displayExpr], limit, (match) => ({
     sql: `SELECT sd.entity_id, sd.plain_excerpt_text,
                  p.channel, p.title AS post_title,
@@ -1009,9 +993,10 @@ async function searchSalonGroup(
                  END AS match_rank
             FROM ${DOCUMENT_SOURCE}
             JOIN salon_posts p ON p.id = sd.entity_id AND p.deleted_at IS NULL
+            LEFT JOIN authors a ON a.id=p.author_id AND a.claimed_by_user_id IS NOT NULL
             LEFT JOIN users u
               ON p.author_id IS NULL
-             AND NOT ${isBlindSalonQuoteSql}
+             AND NOT ${restrictedQuoteSql}
              AND p.user_id = u.id
              AND u.status = 'active'
              AND u.is_active = 1

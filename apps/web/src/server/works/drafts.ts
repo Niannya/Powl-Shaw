@@ -194,9 +194,7 @@ function nextUpdatedAt(now: Date, previous: string | null): string {
 /**
  * Saves (creates or replaces) the caller's draft for one work or one chapter.
  *
- * Drafts are refused for sealed works: once `submitted_sealed` the body must
- * stay byte-identical until the blind review release, so a late editor cannot
- * leak a changed revision through a private draft.
+ * Legacy sealed manuscripts cannot be edited through the draft endpoint.
  */
 export async function saveWorkDraft(
   client: LibsqlClient,

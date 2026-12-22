@@ -8,7 +8,6 @@
  *
  * 不变量（写在 SQL 层，不依赖调用方）：
  * - `folio_listed = 1` 且 `visibility` 在观者口径内（guest 仅 `published`，成员另加 `members_only`）；
- * - 盲审零泄露（`D48`/`D71`）：只要存在一条 `work_authors.is_revealed = 0`，整条作品不出现；
  * - 每作一次：活动出处用相关子查询取「最新一届」单值，绝不因多活动投稿产生重复行；
  * - 聚合先过滤：主题词计数与「回声」都从同一可见集合派生，无模拟计数；
  * - 正文零图：摘要只输出纯文本，标签与图片标记在服务端剥净。
@@ -309,16 +308,13 @@ export function decodeSalonFoliosCursor(
 }
 
 // ---------------------------------------------------------------------------
-// SQL 拼装：所有可见性/盲审条件集中在这里，任何聚合都先套同一套谓词。
+// SQL 拼装：所有可见性条件集中在这里，任何聚合都先套同一套谓词。
 // ---------------------------------------------------------------------------
 
 interface SqlParts {
   readonly clauses: string[];
   readonly args: (string | number)[];
 }
-
-const BLIND_GATE = (alias: string): string =>
-  `NOT EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = ${alias}.id AND wa.is_revealed = 0)`;
 
 /** 已撤下（`taken_down_at` 非空）的活动不再作为作品出处，也不参与「兼发」筛选。 */
 const EVENT_LINK = (alias: string): string =>
@@ -335,7 +331,6 @@ function pushVisibility(parts: SqlParts, alias: string, isMember: boolean): void
       ? `${alias}.visibility IN ('published','members_only')`
       : `${alias}.visibility = 'published'`,
   );
-  parts.clauses.push(BLIND_GATE(alias));
 }
 
 function pushScope(parts: SqlParts, alias: string, scope: SalonFoliosScope): void {
@@ -381,7 +376,7 @@ function pushSearchQuery(parts: SqlParts, alias: string, q: string | null | unde
       OR EXISTS (
         SELECT 1 FROM work_authors wa
         JOIN authors a ON a.id = wa.author_id
-        WHERE wa.work_id = ${alias}.id AND wa.is_revealed = 1 AND a.display_name LIKE ? ESCAPE '\\'
+        WHERE wa.work_id = ${alias}.id AND a.claimed_by_user_id IS NOT NULL AND a.display_name LIKE ? ESCAPE '\\'
       ))`,
   );
   parts.args.push(pattern, pattern, pattern, pattern);
@@ -520,7 +515,7 @@ async function loadAuthors(
             FROM work_authors wa
             JOIN authors a ON a.id = wa.author_id
            WHERE wa.work_id IN (${placeholders(workIds.length)})
-             AND wa.is_revealed = 1
+             AND a.claimed_by_user_id IS NOT NULL
            ORDER BY wa.sort_order ASC, wa.author_id ASC`,
     args: [...workIds],
   });
@@ -636,12 +631,27 @@ async function loadEchoes(client: LibsqlClient, isMember: boolean): Promise<Salo
   const result = await client.execute({
     sql: `SELECT w.slug AS work_slug,
                  w.title AS work_title,
-                 c.id, c.user_id, c.author_id, c.is_work_author_anon, c.display_name AS display_name,
+                 c.id, c.user_id, c.author_id, c.is_work_author_anon, CASE WHEN c.is_work_author_anon=1 THEN '匿名' WHEN c.author_id IS NULL THEN c.display_name ELSE a.display_name END AS display_name,
                  c.content_html AS content_html,
                  c.created_at AS created_at
             FROM comments c
+            LEFT JOIN authors a ON a.id=c.author_id AND a.claimed_by_user_id IS NOT NULL
             JOIN works w ON w.id = c.work_id
            WHERE c.deleted_at IS NULL AND c.has_heimu_spoiler = 0
+             AND c.content_html NOT LIKE '%ps-block-heimu%'
+             AND c.content_html NOT LIKE '%data-heimu%'
+             AND (c.parent_comment_id IS NULL OR NOT EXISTS (
+               WITH RECURSIVE anc(id) AS (
+                 SELECT c.parent_comment_id
+                 UNION
+                 SELECT pc.parent_comment_id FROM comments pc JOIN anc ON pc.id = anc.id
+                  WHERE pc.parent_comment_id IS NOT NULL
+               )
+               SELECT 1 FROM anc JOIN comments pc ON pc.id = anc.id
+                WHERE pc.has_heimu_spoiler = 1
+                   OR pc.content_html LIKE '%ps-block-heimu%'
+                   OR pc.content_html LIKE '%data-heimu%'
+             ))
              AND ${parts.clauses.join(" AND ")}
            ORDER BY c.created_at DESC, c.id DESC
            LIMIT ${SALON_FOLIOS_ECHO_LIMIT}`,

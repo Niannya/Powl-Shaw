@@ -1,9 +1,7 @@
 /**
  * `/wander` Empty Room fragment pool (`09 §2.3`, `09 §3 R1`).
  *
- * Only fully revealed, published works are eligible: every `work_authors` row
- * must carry `is_revealed = 1` (a mixed byline collapses to the anonymous
- * placeholder in `toPublicWorkBylinesDto` and is therefore skipped). Quotes are
+ * Quotes are
  * derived deterministically from sanitized `content_html`; the draw happens on
  * the client, so the cached pool itself must be random-free and stable.
  */
@@ -11,7 +9,6 @@ import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
 
 import {
-  toPublicWorkBylinesDto,
   type PublicWorkBylinesDto,
   type WanderFragmentDto,
   type WanderPageViewDto,
@@ -20,7 +17,7 @@ import {
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { getDatabase } from "../db/index.ts";
-import { plainText, toWorkRow } from "../works/adjacent.ts";
+import { bylineLabel, plainText, safeBylines, toWorkRow } from "../works/adjacent.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 
 type RowRecord = Record<string, unknown>;
@@ -90,23 +87,12 @@ export function extractQuoteSentences(paragraph: string): WorkQuote[] {
   return quotes;
 }
 
-function authorLabelOf(bylines: PublicWorkBylinesDto): string | null {
-  if (bylines.kind !== "signed") return null;
-  if (bylines.authors.length === 0) return "";
-  const label = bylines.authors
-    .map((author) => author.displayName.trim())
-    .filter((name) => name.length > 0)
-    .join("、");
-  return label.length > 0 ? label : null;
-}
-
 function fragmentsForWork(
   work: WorkRow,
   bylines: PublicWorkBylinesDto,
   seen: Set<string>,
 ): WanderFragmentDto[] {
-  const authorLabel = authorLabelOf(bylines);
-  if (authorLabel === null) return [];
+  const authorLabel = bylineLabel(bylines);
   const fragments: WanderFragmentDto[] = [];
   const boundedHtml =
     work.content_html.length >= WANDER_BODY_PREVIEW_CHARS
@@ -148,10 +134,6 @@ export async function loadWanderFragments(client: LibsqlClient): Promise<WanderP
                    w.visibility, w.initial_published_at
               FROM works w
              WHERE w.visibility = 'published'
-               AND EXISTS (
-                 SELECT 1 FROM work_authors wa
-                  WHERE wa.work_id = w.id AND wa.is_revealed = 1
-               )
              ORDER BY (w.initial_published_at IS NULL) ASC,
                       w.initial_published_at DESC,
                       w.id ASC
@@ -167,12 +149,7 @@ export async function loadWanderFragments(client: LibsqlClient): Promise<WanderP
     for (const work of works) {
       if (fragments.length >= POOL_CAP) break;
       const credits = creditsByWork.get(work.id) ?? [];
-      if (credits.length === 0) continue;
-      // Every credit must be public: a single unrevealed co-author drops the work
-      // out of the Empty Room pool entirely (never expose a partial byline).
-      if (!credits.every((credit) => credit.credit.is_revealed === 1)) continue;
-      const bylines = toPublicWorkBylinesDto(work, credits);
-      if (bylines === null || bylines.kind !== "signed") continue;
+      const bylines = safeBylines(work, credits);
       for (const fragment of fragmentsForWork(work, bylines, seenText)) {
         if (fragments.length >= POOL_CAP) break;
         fragments.push(fragment);

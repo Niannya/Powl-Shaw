@@ -137,9 +137,9 @@ describe("askbox judge authorization ignores the review_seconds sentinel", () =>
 
     expect(result.ok).toBe(true);
     if (!result.ok) throw new Error(`expected answer, got ${result.code}`);
-    expect(result.status).toBe("answered_held");
+    expect(result.status).toBe("answered_public");
     expect(await itemState(f.db, f.itemRef)).toEqual({
-      status: "answered_held",
+      status: "answered_public",
       version: 2,
       answer: "标准见评审细则。",
       answeredBy: judge,

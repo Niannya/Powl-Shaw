@@ -6,6 +6,13 @@
 
 ---
 
+## 2026-12-22 书摘实时预览、Android 剪贴板修复、选文浮条/时光机重构、首页「最近评论」、全仓去盲审及统一公告日志基线（`v0.2.10`）
+
+- **书摘实时同步预览与选文浮条重构**：`excerpt-card-export.ts` 与 `ExcerptShareDialog` 抽离 `drawExcerptCardSync()`（`useLayoutEffect` 同步绘制可见 `<canvas>`、有界确认字体缓存与 `onLateReady` 晚到补绘、立即预编码 `<img>`、关闭清理 `previewState` 防复用已撤销 URL、手机端不透明无缝粘顶预览栏并在字体开关旁显示当前生效字体名）；`SelectionFloatBar` 升级底部双层纤窄刊笺条（`popover="manual"` + `role="toolbar"` + `focusgroup` 及隐藏节点过滤 fallback、手机 `<= 96px` 单行等分、平板/触控全热区 `>= 44×44px`）。
+- **Android 剪贴板单槽 `MediaStore` 与时光机零抖动安全区**：`PowlShawClipboardPlugin.java` 在 Android 10+ 改用单槽 `Pictures/PowlShaw` 公共 `MediaStore` URI（严格校验 `update == 1`、串行提交并在超时时拒绝迟到主线程回调防误删、仅删除正则匹配且 `powlshaw-clip-*.png` 自有旧槽位）+ 显式包名 `<queries>` 授权与 `FileProvider` 降级；`/past` `.wp-future-anchor` 锁定占位原位向左浮展（`CLS = 0`）并补齐 `var(--safe-area-top)`。
+- **首页「最近评论」靛青眉批与方案 A 布局**：`HomeEditorialExperience` 与 `HomeRecentCommentsList` 采用自然 DOM 顺序（`近期新作 → 历年破晓 → 历年活动 → 公告 → 最近评论`），桌面端 `>= 1024px` 落于倒悬塔尖下方右侧吸顶并限高独立滚动，移动端默认折叠 4 条可展开其余；`tokens.css` 新增靛青冷暖纸阶令牌并通过 **832 项**对比度校验（含悬停态）；`home.ts` `loadRecentComments()` 分批补足 8 条公开作品评论 / 展厅回复 / 评议附言（严格隔离 D85 临时别名、未认领历史笔名、孤儿引用与多级父评论黑幕剧透，随记直达 `?month=YYYY-MM#note-`、评议直达 `&work=...#review-`、日期按 `Asia/Shanghai` 格式化），同步补齐评论/展厅/评议写路径 `home` 缓存失效与 `/seo/feed.ts` / `/salon/folios.ts` / `time-machine.ts` 黑幕防泄。
+- **全仓移除盲审规则与持续公告约定**：基于现网 `0` 存量盲审数据核实结果，在保持 `0000`–`0013` 迁移只追加兼容与物理列不变的前提下，移除全仓盲审封存/未揭面 SQL 拦截、`conflicts.ts` 利益冲突锁、`SHA-256` 邻篇乱序、双步揭面 UI 与匿名评论入口（历史 `submitted_sealed` 仍严守非公开不可由非作者管理员上传覆盖）；完整保留 `draft` / `pending_review` / `members_only`、永久 `slug`、`claimed_by_user_id IS NOT NULL` 未认领笔名保护、共读防剧透锁、`has_heimu_spoiler` 与 D85 `reviewer_user_id` 零暴露。**后续每次发版均须同步修订生产库 `bulletins` 表 ID `bulletin-site-changelog` 的置顶汇总更新日志公告（`apps/web/scripts/sync-changelog-bulletin.ts --apply` 或 `/desk/admin/bulletins`）**。网页与双端共用 `apps/web/src/config/mobile-releases/0.2.10.json` 升级至 `v0.2.10`。
+
 ## 2026-12-22 当期共读导航、全站阅读字体与本地导入、四套横排书摘图及 Android 稳定性基线（`v0.2.9`）
 
 - **顶栏与目录当期共读动态导航**：`packages/contracts/src/cache-tags.ts` 新增 `reading-index`（`minutes`），`events-data.ts` 新增 `loadCurrentReadingNavigation()` 并在 `EditorialLayout` 注入 `EditorialHeader`，桌面端顶栏「共读」悬停下拉与 `< 1024px` 侧滑「目录」抽屉仅实时展示当期共读中/招募中书目直达 `/reading/[slug]`（不附往期共读，带视口限高滚动）；共读管理写接口在响应前即时失效 `reading-index` 并在后台同步 `router.refresh()`。
