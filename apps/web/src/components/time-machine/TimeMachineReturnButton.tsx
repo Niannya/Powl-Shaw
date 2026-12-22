@@ -127,7 +127,15 @@ export function TimeMachineReturnButton() {
   };
 
   return (
-    <div ref={rootRef} className="inline-flex items-center">
+    <div ref={rootRef} className="wp-future-slot">
+      {/* Invisible static spacer reserves exact quiet-state footprint so expansion causes zero layout shift. */}
+      <span aria-hidden="true" className="wp-future-slot__spacer">
+        <span className="wp-future-anchor__cross">
+          <TimeMachineCrossGlyph size={17} />
+        </span>
+        <span>{copy.idleLabel}</span>
+      </span>
+
       <button
         type="button"
         onPointerDown={handlePointerDown}

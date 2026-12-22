@@ -35,8 +35,7 @@ export function StudioPublicationFields({
   );
   const { names, submissions, withdrawEventSlugs } = value;
   const { existingWork: work, events, ownAuthors } = initialData;
-  const mutable =
-    (!work || work.isOwner) && !work?.hiddenCredits && work?.visibility !== "submitted_sealed";
+  const mutable = !work || work.isOwner;
   const maxPens = 12 - (work?.otherCredits ?? 0);
   const [matches, setMatches] = useState<string[]>([]);
   useEffect(() => {

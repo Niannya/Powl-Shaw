@@ -62,17 +62,7 @@ export type PublicWorkBylinesDto =
 
 type WorkAuthorJoin = { credit: WorkAuthorRow; author: AuthorRow };
 
-function hasOnlyRevealedCredits(
-  work: Pick<WorkRow, "id">,
-  credits: readonly WorkAuthorRow[],
-): boolean {
-  return (
-    credits.length > 0 &&
-    credits.every((credit) => credit.work_id === work.id && credit.is_revealed === 1)
-  );
-}
-
-/** Supply the complete byline set for this work, including unrevealed credits. */
+/** Supply the complete signed byline set for this published work (blind review removed). */
 export function toPublicWorkBylinesDto(
   work: Pick<WorkRow, "id" | "visibility">,
   bylines: readonly WorkAuthorJoin[],
@@ -80,13 +70,6 @@ export function toPublicWorkBylinesDto(
   if (work.visibility !== "published" || bylines.length === 0) return null;
   const credits = bylines.map(({ credit }) => credit);
   if (credits.some((credit) => credit.work_id !== work.id)) return null;
-  if (credits.some((credit) => credit.is_revealed !== 1)) {
-    const stageAliasCode = credits[0]?.stage_alias_code;
-    if (!stageAliasCode || !credits.every((credit) => credit.stage_alias_code === stageAliasCode)) {
-      return null;
-    }
-    return { kind: "anonymous", stageAliasCode };
-  }
   if (bylines.some(({ credit, author }) => credit.author_id !== author.id)) return null;
   return {
     kind: "signed",
@@ -338,7 +321,8 @@ export function toPublicWorkMarkDto(
     row.target_id !== work.id ||
     row.read_status === null ||
     work.visibility !== "published" ||
-    !hasOnlyRevealedCredits(work, credits)
+    credits.length === 0 ||
+    credits.some((credit) => credit.work_id !== work.id)
   ) {
     return null;
   }
@@ -372,21 +356,8 @@ export function toPublicCommentDto(
   if (work.visibility !== "published" || row.work_id !== work.id) return null;
   if (row.deleted_at !== null) return { kind: "removed" };
   if (credits.some((credit) => credit.work_id !== work.id)) return null;
-  const isAnonymous = row.is_work_author_anon === 1;
-  if (
-    isAnonymous &&
-    (row.author_id !== null ||
-      !row.display_name ||
-      credits.length === 0 ||
-      !credits.every((credit) => credit.stage_alias_code === row.display_name))
-  ) {
-    return null;
-  }
   const isWorkAuthor =
-    isAnonymous ||
-    (row.author_id !== null &&
-      hasOnlyRevealedCredits(work, credits) &&
-      credits.some((credit) => credit.author_id === row.author_id));
+    row.author_id !== null && credits.some((credit) => credit.author_id === row.author_id);
   return {
     kind: "comment",
     displayName: row.display_name,

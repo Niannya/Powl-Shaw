@@ -345,26 +345,10 @@ async function loadEventVolume(
 }
 
 async function checkBlindImmediate(
-  client: Awaited<ReturnType<typeof getDatabase>>["client"],
-  eventSlug: string,
+  _client: Awaited<ReturnType<typeof getDatabase>>["client"],
+  _eventSlug: string,
 ): Promise<boolean> {
-  const res = await client.execute({
-    sql: "SELECT blind_release_mode, capabilities_config_json, status FROM events WHERE slug = ? AND taken_down_at IS NULL LIMIT 1",
-    args: [eventSlug],
-  });
-  const row = res.rows[0];
-  if (!row) return false;
-  const status = String(row["status"] ?? "");
-  if (status === "talk" || status === "archived") return false;
-  if (String(row["blind_release_mode"] ?? "") !== "immediate") return false;
-  try {
-    const parsed = JSON.parse(String(row["capabilities_config_json"] ?? "{}")) as {
-      visibilityMode?: string;
-    };
-    return parsed.visibilityMode === "stage_anonymous";
-  } catch {
-    return false;
-  }
+  return false;
 }
 
 export async function loadEventPublicAskbox(

@@ -5,18 +5,16 @@ export function eventDeadlineReached(deadline: string | null, now: Date): boolea
   return deadline !== null && Date.parse(deadline) <= now.getTime();
 }
 
-/** Read only V6 fields; an old unsupported key must not unmask a stage-anonymous event. */
+/** Blind review has been removed sitewide; every event is `public_signed`. */
 export function readEventVisibility(
   json: string,
 ): Pick<EventCapabilitiesConfigDto, "visibilityMode" | "allowOfflineKeywordsDisplay"> {
   try {
     const value = JSON.parse(json) as {
-      visibilityMode?: unknown;
       allowOfflineKeywordsDisplay?: unknown;
     } | null;
     return {
-      visibilityMode:
-        value?.visibilityMode === "stage_anonymous" ? "stage_anonymous" : "public_signed",
+      visibilityMode: "public_signed",
       allowOfflineKeywordsDisplay: value?.allowOfflineKeywordsDisplay === true,
     };
   } catch {

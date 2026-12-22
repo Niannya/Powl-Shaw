@@ -1243,6 +1243,11 @@ export const P3_UI_COPY = Object.freeze({
     chronicleAllEventsLink: "全部活动",
     chronicleAllMainLink: "全部正赛",
     coverNumeralFallback: "10",
+    recentCommentsEyebrow: "最近评论",
+    recentCommentsEmpty: "暂无公开评论",
+    recentCommentsSourceWork: "作品",
+    recentCommentsSourceSalon: "展厅",
+    recentCommentsSourceReview: "评议",
   },
   wander: {
     clearRoomIconAria: "清空房间",

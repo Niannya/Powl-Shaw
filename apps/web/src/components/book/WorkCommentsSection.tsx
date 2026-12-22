@@ -396,7 +396,11 @@ export function WorkCommentsSection({
           const isPendingReply = reply.commentRef.startsWith("pending-");
           const childReplies = reply.replies ?? [];
           return (
-            <li key={reply.commentRef} className="pt-1">
+            <li
+              key={reply.commentRef}
+              id={`comment-${reply.commentRef}`}
+              className="scroll-mt-[calc(var(--shell-total-h)+1.5rem)] pt-1"
+            >
               {reply.entry.kind === "removed" ? (
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <p className="m-0 font-[family-name:var(--font-ui)] text-[13px] font-medium text-[var(--ink-muted)]">
@@ -516,7 +520,11 @@ export function WorkCommentsSection({
             {comments.map((thread) => {
               const isPendingFloor = thread.commentRef.startsWith("pending-");
               return (
-                <li key={thread.commentRef} className="py-5">
+                <li
+                  key={thread.commentRef}
+                  id={`comment-${thread.commentRef}`}
+                  className="scroll-mt-[calc(var(--shell-total-h)+1.5rem)] py-5"
+                >
                   {thread.entry.kind === "removed" ? (
                     <div className="flex flex-wrap items-baseline justify-between gap-2">
                       <span className="font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">

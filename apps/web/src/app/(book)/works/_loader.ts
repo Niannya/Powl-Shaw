@@ -71,10 +71,7 @@ async function resolveWorkMetaForViewer(
 }> {
   const handle = await getDatabase();
   const workRes = await handle.client.execute({
-    sql: `SELECT w.id, w.visibility,
-                 CASE WHEN EXISTS (
-                   SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-                 ) THEN 0 ELSE 1 END AS all_revealed
+    sql: `SELECT w.id, w.visibility
             FROM works w
            WHERE w.slug = ?
            LIMIT 1`,
@@ -84,11 +81,10 @@ async function resolveWorkMetaForViewer(
   if (!row) return { workId: null, publicAndRevealed: false, isPublicReadable: false };
   const workId = String(row["id"] ?? "");
   const workIsPublished = String(row["visibility"] ?? "") === "published";
-  const allRevealed = Number(row["all_revealed"] ?? 0) === 1;
   if (!chapterSlug) {
     return {
       workId: workId || null,
-      publicAndRevealed: workIsPublished && allRevealed,
+      publicAndRevealed: workIsPublished,
       isPublicReadable: workIsPublished,
     };
   }
@@ -101,7 +97,7 @@ async function resolveWorkMetaForViewer(
   const chapterIsPublished = Boolean(chRow && String(chRow["visibility"] ?? "") === "published");
   return {
     workId: workId || null,
-    publicAndRevealed: workIsPublished && allRevealed && chapterIsPublished,
+    publicAndRevealed: workIsPublished && chapterIsPublished,
     isPublicReadable: workIsPublished && chapterIsPublished,
   };
 }

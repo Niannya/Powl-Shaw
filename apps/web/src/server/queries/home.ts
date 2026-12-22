@@ -11,6 +11,7 @@ import { connection } from "next/server";
 
 import {
   FOUNDED_YEAR,
+  formatVisibleDisplayName,
   isTrackVariant,
   toPublicBulletinDto,
   toWorkIndexListEntryDto,
@@ -18,6 +19,7 @@ import {
   type EventRow,
   type HomeCoverViewDto,
   type HomePageViewDto,
+  type HomeRecentCommentDto,
   type PublicWorkBylinesDto,
   type TrackVariant,
   type WorkIndexItemDto,
@@ -26,7 +28,9 @@ import {
 
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { SITE_COPY } from "../../config/site-copy";
+import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import { getDatabase } from "../db/index.ts";
+import { ELIGIBLE_REVIEW_PREDICATE_SQL } from "../reviews/queries.ts";
 import {
   isoDay,
   readNumber,
@@ -37,21 +41,65 @@ import {
   toEventRow,
   toWorkRow,
 } from "../works/adjacent.ts";
-import {
-  ALL_WORK_CREDITS_REVEALED_SQL,
-  loadWorkCreditsByWorkIds,
-  type WorkCredit,
-} from "../works/credits.ts";
+import { publicCommentRef } from "../works/comments.ts";
+import { loadWorkCreditsByWorkIds, type WorkCredit } from "../works/credits.ts";
+import { isPublicWorkSlug } from "../works/ids.ts";
 import { loadPublicWorkTags } from "./search-directory.ts";
 
 type RowRecord = Record<string, unknown>;
 
 const RECENT_WORK_LIMIT = 12;
+const RECENT_COMMENTS_LIMIT = 8;
+const RECENT_COMMENTS_FETCH_LIMIT = 24;
+const RECENT_COMMENT_EXCERPT_CHARS = 72;
 const RECENT_WORK_COLUMNS =
   "w.id, w.slug, w.title, w.subtitle_hook, w.motif_tag, w.word_count, w.visibility, w.initial_published_at, w.created_at";
 const BULLETIN_LIMIT = 5;
 const COVER_KEYWORD_LIMIT = 6;
 const FEATURED_EVENT_KEY = "home.featured_event_id";
+
+const HEIMU_SPOILER_PATTERN = /ps-block-heimu|data-heimu|\|\|[^|\n]+\|\|/i;
+const HEIMU_SPAN_BLOCK_PATTERN =
+  /<span\b[^>]*(?:ps-block-heimu|data-heimu)[^>]*>[\s\S]*?<\/span>/gi;
+
+function decodeBasicEntities(value: string): string {
+  return value
+    .replace(/&nbsp;/gi, " ")
+    .replace(/&lt;/gi, "<")
+    .replace(/&gt;/gi, ">")
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&#(\d+);/g, (match, code) => {
+      const parsed = Number.parseInt(code, 10);
+      return Number.isInteger(parsed) && parsed > 0 && parsed <= 0x10ffff
+        ? String.fromCodePoint(parsed)
+        : match;
+    })
+    .replace(/&amp;/gi, "&");
+}
+
+function toPlainCommentExcerpt(raw: string, limit = RECENT_COMMENT_EXCERPT_CHARS): string {
+  if (!raw) return "";
+  const stripped = raw
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, " ")
+    .replace(HEIMU_SPAN_BLOCK_PATTERN, " ")
+    .replace(/\|\|[^|\n]+\|\|/g, " ")
+    .replace(/<\/?(?:p|div|br|li|blockquote|h[1-6])\b[^>]*>/gi, " ")
+    .replace(/<[^>]*>/g, "");
+  const normalized = decodeBasicEntities(stripped).replace(/\s+/g, " ").trim();
+  if (!normalized) return "";
+  const chars = Array.from(normalized);
+  if (chars.length <= limit) return normalized;
+  return `${chars
+    .slice(0, limit - 1)
+    .join("")
+    .trimEnd()}…`;
+}
+
+function sanitizeHomeAuthorLabel(raw: string, fallback = "匿名读者"): string {
+  const cleaned = formatVisibleDisplayName(raw, fallback);
+  return cleaned.trim() || fallback;
+}
 
 const placeholders = (count: number): string => Array.from({ length: count }, () => "?").join(",");
 
@@ -143,7 +191,7 @@ async function loadCoverKeywords(client: LibsqlClient, eventId: string): Promise
             JOIN works w ON w.id = es.work_id AND w.visibility='published'
             JOIN json_each(es.selected_keywords_json) AS je
            WHERE es.event_id = ?
-             AND es.advancement_status <> 'withdrawn' AND ${ALL_WORK_CREDITS_REVEALED_SQL}
+             AND es.advancement_status <> 'withdrawn'
              AND je.type = 'text'
              AND trim(CAST(je.value AS TEXT)) <> ''
            ORDER BY je.value ASC
@@ -388,6 +436,183 @@ async function loadChronicleSpecialYears(
   return years;
 }
 
+async function loadRecentComments(client: LibsqlClient): Promise<HomeRecentCommentDto[]> {
+  const [workRes, salonRes, reviewRes] = await Promise.all([
+    client.execute({
+      sql: `SELECT c.id, c.user_id, c.author_id, c.is_work_author_anon,
+                   c.display_name, c.content_html, c.created_at,
+                   w.slug AS work_slug, w.title AS work_title
+              FROM comments c
+              JOIN works w ON w.id = c.work_id
+             WHERE c.deleted_at IS NULL
+               AND c.has_heimu_spoiler = 0
+               AND w.visibility = 'published'
+               AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
+             ORDER BY c.created_at DESC, c.id DESC
+             LIMIT ?`,
+      args: [RECENT_COMMENTS_FETCH_LIMIT],
+    }),
+    client.execute({
+      sql: `SELECT r.id, r.post_id, r.user_id, r.author_id, r.display_name,
+                   r.content_html, r.created_at,
+                   p.channel AS post_channel, p.title AS post_title,
+                   p.prefix_tag AS post_prefix_tag, p.body_html AS post_body_html
+              FROM salon_replies r
+              JOIN salon_posts p ON p.id = r.post_id
+             WHERE p.deleted_at IS NULL
+               AND p.visibility = 'public'
+               AND p.is_collapsed = 0
+             ORDER BY r.created_at DESC, r.id DESC
+             LIMIT ?`,
+      args: [RECENT_COMMENTS_FETCH_LIMIT],
+    }),
+    client.execute({
+      sql: `SELECT p.id, p.review_id, p.display_alias,
+                   p.is_work_author, p.content_text, p.created_at,
+                   e.slug AS event_slug, e.title AS event_title,
+                   et.slug AS track_slug, w.slug AS work_slug, w.title AS work_title
+              FROM review_postscripts p
+              JOIN reviews r ON r.id = p.review_id
+              JOIN events e ON e.id = r.event_id AND e.taken_down_at IS NULL
+              JOIN event_tracks et ON et.id = r.track_id
+              LEFT JOIN event_submissions es ON es.id = r.submission_id
+              LEFT JOIN works w ON w.id = es.work_id
+             WHERE r.deleted_at IS NULL
+               AND ${ELIGIBLE_REVIEW_PREDICATE_SQL}
+             ORDER BY p.created_at DESC, p.id DESC
+             LIMIT ?`,
+      args: [RECENT_COMMENTS_FETCH_LIMIT],
+    }),
+  ]);
+
+  // Never resolve account badges for review postscripts so D85 temporary reviewer aliases stay isolated.
+  const badgeRequests: Array<{
+    key: string;
+    userId: string | null;
+    authorId: string | null;
+    anonymous: boolean;
+  }> = [];
+
+  for (const row of workRes.rows) {
+    const rec = row as RowRecord;
+    const isAnon = readNumber(rec, "is_work_author_anon") === 1;
+    badgeRequests.push({
+      key: `w:${readString(rec, "id")}`,
+      userId: readNullableString(rec, "user_id"),
+      authorId: readNullableString(rec, "author_id"),
+      anonymous: isAnon,
+    });
+  }
+  for (const row of salonRes.rows) {
+    const rec = row as RowRecord;
+    badgeRequests.push({
+      key: `s:${readString(rec, "id")}`,
+      userId: readNullableString(rec, "user_id"),
+      authorId: readNullableString(rec, "author_id"),
+      anonymous: false,
+    });
+  }
+
+  const badges = await loadPublicBadgesForRows(client, badgeRequests);
+  const items: HomeRecentCommentDto[] = [];
+
+  for (const row of workRes.rows) {
+    const rec = row as RowRecord;
+    const rawId = readString(rec, "id");
+    const workSlug = readString(rec, "work_slug");
+    const workTitle = readString(rec, "work_title").trim();
+    const contentHtml = readString(rec, "content_html");
+    if (!rawId || !isPublicWorkSlug(workSlug) || !workTitle) continue;
+    if (HEIMU_SPOILER_PATTERN.test(contentHtml)) continue;
+    const excerpt = toPlainCommentExcerpt(contentHtml);
+    if (!excerpt) continue;
+    const isAnon = readNumber(rec, "is_work_author_anon") === 1;
+    const badge = badges.get(`w:${rawId}`);
+    const authorName = isAnon
+      ? "匿名作者"
+      : !readNullableString(rec, "author_id") && badge
+        ? sanitizeHomeAuthorLabel(badge.nickname)
+        : sanitizeHomeAuthorLabel(readString(rec, "display_name"));
+    const commentRef = publicCommentRef(rawId);
+    items.push({
+      id: `work-${commentRef}`,
+      source: "work",
+      authorName,
+      excerpt,
+      targetTitle: workTitle,
+      href: `/works/${encodeURIComponent(workSlug)}#comment-${commentRef}`,
+      createdAt: readString(rec, "created_at"),
+    });
+  }
+
+  for (const row of salonRes.rows) {
+    const rec = row as RowRecord;
+    const rawId = readString(rec, "id");
+    const postId = readString(rec, "post_id");
+    const contentHtml = readString(rec, "content_html");
+    if (!rawId || !postId || HEIMU_SPOILER_PATTERN.test(contentHtml)) continue;
+    const excerpt = toPlainCommentExcerpt(contentHtml);
+    if (!excerpt) continue;
+    const channel = readString(rec, "post_channel") === "notes" ? "notes" : "threads";
+    const postTitleRaw = readNullableString(rec, "post_title")?.trim() ?? "";
+    const prefixTag = readNullableString(rec, "post_prefix_tag")?.trim() ?? "";
+    const bodyFallback = toPlainCommentExcerpt(readString(rec, "post_body_html"), 22);
+    const targetTitle = postTitleRaw || bodyFallback || prefixTag || "展厅随记";
+    const badge = badges.get(`s:${rawId}`);
+    const authorName =
+      !readNullableString(rec, "author_id") && badge
+        ? sanitizeHomeAuthorLabel(badge.nickname)
+        : sanitizeHomeAuthorLabel(readString(rec, "display_name"));
+    const href =
+      channel === "notes"
+        ? `/salon/notes#note-${encodeURIComponent(postId)}`
+        : `/salon/threads/${encodeURIComponent(postId)}`;
+    items.push({
+      id: `salon-${rawId}`,
+      source: "salon",
+      authorName,
+      excerpt,
+      targetTitle,
+      href,
+      createdAt: readString(rec, "created_at"),
+    });
+  }
+
+  for (const row of reviewRes.rows) {
+    const rec = row as RowRecord;
+    const rawId = readString(rec, "id");
+    const reviewId = readString(rec, "review_id");
+    const eventSlug = readString(rec, "event_slug");
+    const trackSlug = readString(rec, "track_slug");
+    const contentText = readString(rec, "content_text");
+    if (!rawId || !reviewId || !eventSlug || !trackSlug) continue;
+    if (HEIMU_SPOILER_PATTERN.test(contentText)) continue;
+    const excerpt = toPlainCommentExcerpt(contentText);
+    if (!excerpt) continue;
+    const rawAlias = readString(rec, "display_alias").trim();
+    const authorName = sanitizeHomeAuthorLabel(rawAlias, "评议人");
+    const workSlug = readNullableString(rec, "work_slug")?.trim() ?? "";
+    const targetTitle =
+      readNullableString(rec, "work_title")?.trim() ||
+      readString(rec, "event_title").trim() ||
+      "活动评议";
+    const workParam = workSlug ? `&work=${encodeURIComponent(workSlug)}` : "";
+    items.push({
+      id: `review-${rawId}`,
+      source: "review",
+      authorName,
+      excerpt,
+      targetTitle,
+      href: `/reviews/${encodeURIComponent(eventSlug)}?track=${encodeURIComponent(trackSlug)}${workParam}#review-${encodeURIComponent(reviewId)}`,
+      createdAt: readString(rec, "created_at"),
+    });
+  }
+
+  return items
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+    .slice(0, RECENT_COMMENTS_LIMIT);
+}
+
 async function loadBulletins(
   client: LibsqlClient,
   nowIso: string,
@@ -420,10 +645,11 @@ export async function loadHomePageData(
   client: LibsqlClient,
   nowMs: number = Date.now(),
 ): Promise<HomePageViewDto> {
-  const [cover, recentWorks, chronicleEditions, chronicleSpecialYears, bulletins] =
+  const [cover, recentWorks, recentComments, chronicleEditions, chronicleSpecialYears, bulletins] =
     await Promise.all([
       loadCover(client, nowMs),
       loadRecentWorks(client),
+      loadRecentComments(client),
       loadChronicleEditions(client),
       loadChronicleSpecialYears(client),
       loadBulletins(client, new Date(nowMs).toISOString()),
@@ -431,6 +657,7 @@ export async function loadHomePageData(
   return {
     cover,
     recentWorks,
+    recentComments,
     chronicleEditions,
     chronicleSpecialYears,
     bulletins,

@@ -199,4 +199,54 @@ public class PowlShawAndroidUtilsTest {
             dir.delete();
         }
     }
+
+    @Test
+    public void validatesSingleSlotClipboardMediaUriCleanup() {
+        String oldUri = "content://media/external/images/media/101";
+        String newUri = "content://media/external/images/media/102";
+        assertTrue(PowlShawAndroidUtils.shouldDeletePreviousClipboardMediaUri(oldUri, newUri));
+        assertFalse(PowlShawAndroidUtils.shouldDeletePreviousClipboardMediaUri(newUri, newUri));
+        assertFalse(PowlShawAndroidUtils.shouldDeletePreviousClipboardMediaUri(null, newUri));
+        assertFalse(
+            PowlShawAndroidUtils.shouldDeletePreviousClipboardMediaUri(
+                "content://com.powlshaw.app.fileprovider/clipboard_images/a.png",
+                newUri
+            )
+        );
+    }
+
+    @Test
+    public void extractsImePackageSafely() {
+        assertEquals(
+            "com.sohu.inputmethod.sogou",
+            PowlShawAndroidUtils.extractPackageFromImeComponent(
+                "com.sohu.inputmethod.sogou/.SogouIME"
+            )
+        );
+        assertEquals(
+            "com.google.android.inputmethod.latin",
+            PowlShawAndroidUtils.extractPackageFromImeComponent(
+                "com.google.android.inputmethod.latin/com.android.inputmethod.latin.LatinIME"
+            )
+        );
+        assertEquals(null, PowlShawAndroidUtils.extractPackageFromImeComponent("invalid"));
+        assertEquals(null, PowlShawAndroidUtils.extractPackageFromImeComponent("bad pkg/.IME"));
+        assertEquals(null, PowlShawAndroidUtils.extractPackageFromImeComponent(null));
+    }
+
+    @Test
+    public void buildsUniqueMediaStoreDisplayNames() {
+        String a = PowlShawAndroidUtils.buildMediaStoreClipboardDisplayName(123456L, 1);
+        String b = PowlShawAndroidUtils.buildMediaStoreClipboardDisplayName(123456L, 2);
+        assertTrue(PowlShawAndroidUtils.isOwnedClipboardDisplayName(a));
+        assertTrue(PowlShawAndroidUtils.isOwnedClipboardDisplayName(b));
+        assertFalse(PowlShawAndroidUtils.isOwnedClipboardDisplayName("IMG_001.png"));
+        assertFalse(
+            PowlShawAndroidUtils.shouldDeletePreviousClipboardMediaUri(
+                "content://media/external/images/media/101/extra",
+                "content://media/external/images/media/102"
+            )
+        );
+        assertFalse(a.equals(b));
+    }
 }

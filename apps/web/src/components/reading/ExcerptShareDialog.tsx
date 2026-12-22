@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArictiaButton,
   Icon,
@@ -14,10 +14,17 @@ import { useExtraCopy } from "@/lib/ui/site-copy-context";
 import {
   canvasToPngBlob,
   clampExcerptText,
+  drawExcerptCardSync,
+  ensureExcerptFontsReady,
   exportExcerptCardPngBlob,
-  renderExcerptCardCanvas,
+  type ExcerptCardInput,
   type ExcerptCardStyle,
 } from "@/lib/ui/excerpt-card-export";
+import {
+  extractCustomFontId,
+  isBuiltinReadingFont,
+  listCustomReadingFonts,
+} from "@/lib/ui/reading-fonts";
 import {
   copyImageBlobToClipboard,
   isCapacitorNative,
@@ -75,6 +82,7 @@ const STYLE_OPTIONS: ReadonlyArray<{
 export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialogProps>) {
   const p5 = useExtraCopy("p5").reading;
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const readingPaperCopy = useExtraCopy("readingPaper");
   const { readingFont } = useAppearanceState();
   const isNative = useSyncExternalStore(emptySubscribe, getIsNativeClient, getIsNativeServer);
   const isCoarsePointer = useSyncExternalStore(
@@ -96,7 +104,10 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
   const [includeChapter, setIncludeChapter] = useState<boolean>(true);
   const [includeMeta, setIncludeMeta] = useState<boolean>(true);
   const [includePublicUrl, setIncludePublicUrl] = useState<boolean>(true);
+  const [customFontLabel, setCustomFontLabel] = useState<string | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [previewReady, setPreviewReady] = useState<boolean>(false);
+  const [fontLoading, setFontLoading] = useState<boolean>(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [copiedTick, setCopiedTick] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{
@@ -110,6 +121,29 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     seed?.sourceKind === "work" && seed.publicUrlLabel && seed.publicUrlLabel.trim().length > 0,
   );
   const clamped = seed ? clampExcerptText(seed.quoteText, seed.sourceKind) : null;
+
+  useEffect(() => {
+    const customId = extractCustomFontId(readingFont);
+    if (!customId) {
+      setCustomFontLabel(null);
+      return;
+    }
+    let active = true;
+    void listCustomReadingFonts(readingPaperCopy.readingFontCustomSectionTitle).then((list) => {
+      if (!active) return;
+      const found = list.find((item) => item.id === customId);
+      setCustomFontLabel(found?.label ?? readingPaperCopy.readingFontCustomSectionTitle);
+    });
+    return () => {
+      active = false;
+    };
+  }, [readingFont, readingPaperCopy.readingFontCustomSectionTitle]);
+
+  const activeReadingFontLabel = extractCustomFontId(readingFont)
+    ? (customFontLabel ?? readingPaperCopy.readingFontCustomSectionTitle)
+    : isBuiltinReadingFont(readingFont)
+      ? readingPaperCopy.readingFontLabels[readingFont]
+      : readingPaperCopy.readingFontLabels.default;
 
   const announceStatus = (variant: "success" | "info" | "error", rawText: string) => {
     // Append NBSP when repeating identical status text so VoiceOver re-announces (`modern-web-guidance`).
@@ -126,10 +160,16 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
     };
   }, []);
 
-  useEffect(() => {
+  // Phase 1 (synchronous before paint): immediately repaint the visible `<canvas>` so every style
+  // or checkbox change reflects on screen in `< 16ms` without waiting for webfonts or PNG encoding.
+  // Phase 2 (background): load any cold font shards with a bounded timeout (repaint once if loaded),
+  // then encode the latest PNG Blob for synchronous-gesture clipboard copy and mobile long-press `<img>`.
+  useLayoutEffect(() => {
     const seq = ++renderSeqRef.current;
     cachedBlobRef.current = null;
+    setPreviewReady(false);
     if (!seed || !canvasRef.current) {
+      setFontLoading(false);
       if (previewUrlRef.current) {
         URL.revokeObjectURL(previewUrlRef.current);
         previewUrlRef.current = null;
@@ -137,9 +177,9 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       setPreviewUrl(null);
       return;
     }
-    let cancelled = false;
+
     const canvas = canvasRef.current;
-    void renderExcerptCardCanvas(canvas, {
+    const payload: ExcerptCardInput = {
       quoteText: seed.quoteText,
       noteText: hasNote ? (seed.noteText ?? null) : null,
       noteAuthor: seed.noteAuthor ?? null,
@@ -158,23 +198,57 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       followReadingFont,
       readingFont,
       firstLineIndent,
-    })
-      .then(() => canvasToPngBlob(canvas))
-      .then((blob) => {
+    };
+
+    try {
+      drawExcerptCardSync(canvas, payload);
+    } catch {
+      announceStatus("error", p5.shareCardCopyFallbackNotice);
+      return;
+    }
+
+    let cancelled = false;
+    const encodeCurrent = async () => {
+      const blob = await canvasToPngBlob(canvas);
+      if (cancelled || seq !== renderSeqRef.current) return;
+      cachedBlobRef.current = { seq, blob };
+      const nextUrl = URL.createObjectURL(blob);
+      if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+      previewUrlRef.current = nextUrl;
+      setPreviewUrl(nextUrl);
+      setPreviewReady(true);
+    };
+
+    // Start async font hydration check + encode without hiding the live canvas frame.
+    const fontTask = ensureExcerptFontsReady(payload);
+    setFontLoading(false);
+    const loadingTimer = window.setTimeout(() => {
+      if (!cancelled && seq === renderSeqRef.current) {
+        setFontLoading(true);
+      }
+    }, 120);
+
+    void fontTask
+      .then((didLoadNewFonts) => {
+        window.clearTimeout(loadingTimer);
         if (cancelled || seq !== renderSeqRef.current) return;
-        cachedBlobRef.current = { seq, blob };
-        const nextUrl = URL.createObjectURL(blob);
-        if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
-        previewUrlRef.current = nextUrl;
-        setPreviewUrl(nextUrl);
+        setFontLoading(false);
+        if (didLoadNewFonts) {
+          drawExcerptCardSync(canvas, payload);
+        }
+        return encodeCurrent();
       })
       .catch(() => {
+        window.clearTimeout(loadingTimer);
         if (!cancelled && seq === renderSeqRef.current) {
+          setFontLoading(false);
           announceStatus("error", p5.shareCardCopyFallbackNotice);
         }
       });
+
     return () => {
       cancelled = true;
+      window.clearTimeout(loadingTimer);
     };
   }, [
     firstLineIndent,
@@ -347,29 +421,33 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
       maxWidthClass="max-w-[760px]"
     >
       {seed ? (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-[minmax(0,1fr)_220px]">
-          <div className="flex flex-col items-center justify-center gap-2 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3">
-            <canvas
-              ref={canvasRef}
-              aria-hidden={previewUrl ? "true" : undefined}
-              aria-label={
-                previewUrl ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`
-              }
-              className={
-                previewUrl
-                  ? "sr-only"
-                  : "max-h-[40dvh] w-auto max-w-full border border-[var(--border-hair)] sm:max-h-[58vh]"
-              }
-            />
-            {previewUrl ? (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img
-                src={previewUrl}
-                alt={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
-                className="max-h-[40dvh] w-auto max-w-full select-none border border-[var(--border-hair)] sm:max-h-[58vh]"
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-[minmax(0,1fr)_228px] sm:gap-5">
+          <div className="sticky top-0 z-10 flex flex-col items-center justify-center gap-2 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-2.5 sm:static sm:top-auto sm:z-auto sm:p-3">
+            <div className="grid place-items-center">
+              <canvas
+                ref={canvasRef}
+                aria-hidden={previewReady ? "true" : undefined}
+                aria-label={
+                  previewReady ? undefined : `${p5.shareCardDialogTitle}：${seed.sourceTitle}`
+                }
+                className="col-start-1 row-start-1 block max-h-[30dvh] w-auto max-w-full border border-[var(--border-hair)] sm:max-h-[58vh]"
               />
-            ) : null}
-            {showMobileLongPressHint ? (
+              {previewUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={previewUrl}
+                  alt={`${p5.shareCardDialogTitle}：${seed.sourceTitle}`}
+                  className={`col-start-1 row-start-1 block max-h-[30dvh] w-auto max-w-full border border-[var(--border-hair)] select-none sm:max-h-[58vh] ${
+                    previewReady ? "pointer-events-auto opacity-100" : "pointer-events-none opacity-0"
+                  }`}
+                />
+              ) : null}
+            </div>
+            {fontLoading ? (
+              <p className="m-0 text-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
+                {readingPaperCopy.readingFontLoadingHint}
+              </p>
+            ) : showMobileLongPressHint ? (
               <p className="m-0 text-center font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)]">
                 {p5.shareCardLongPressHint}
               </p>
@@ -409,7 +487,10 @@ export function ExcerptShareDialog({ seed, onClose }: Readonly<ExcerptShareDialo
                   onChange={(e) => setFollowReadingFont(e.target.checked)}
                   className="size-4 accent-[var(--accent-vermilion)]"
                 />
-                <span>{p5.shareCardFollowFontLabel}</span>
+                <span className="min-w-0 leading-[1.4]">
+                  {p5.shareCardFollowFontLabel}
+                  <span className="ml-1 text-[var(--ink-muted)]">（{activeReadingFontLabel}）</span>
+                </span>
               </label>
               <label className="flex min-h-[36px] cursor-pointer items-center gap-2 [@media(pointer:coarse)]:min-h-[44px]">
                 <input

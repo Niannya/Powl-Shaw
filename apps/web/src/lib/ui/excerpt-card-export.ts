@@ -2,6 +2,7 @@ import type { ReadingFont } from "@powlshaw/contracts";
 import {
   ensureFontFamiliesReadyForText,
   ensureReadingFontReadyForText,
+  extractCustomFontId,
   resolveReadingFontStack,
 } from "./reading-fonts";
 
@@ -841,43 +842,172 @@ function drawHorizontalCard(
   return { logicalWidth, logicalHeight, truncated };
 }
 
+const FONT_READY_TIMEOUT_MS = 1800;
+const MAX_CONFIRMED_GLYPHS_PER_FAMILY = 2000;
+const confirmedFontGlyphs = new Map<string, Set<string>>();
+
+function getConfirmedSet(family: string): Set<string> {
+  let set = confirmedFontGlyphs.get(family);
+  if (!set) {
+    set = new Set<string>();
+    confirmedFontGlyphs.set(family, set);
+  }
+  return set;
+}
+
+function getMissingCharsForFamilies(families: readonly string[], rawText: string): string {
+  if (families.length === 0 || !rawText) return "";
+  const missing = new Set<string>();
+  const sampleChars = Array.from(rawText).slice(0, 1600);
+  for (const ch of sampleChars) {
+    if (/\s/.test(ch)) continue;
+    for (const family of families) {
+      if (!confirmedFontGlyphs.get(family)?.has(ch)) {
+        missing.add(ch);
+        break;
+      }
+    }
+  }
+  return [...missing].join("");
+}
+
+function markCharsConfirmed(families: readonly string[], rawText: string): void {
+  const sampleChars = Array.from(rawText).slice(0, 1600);
+  for (const family of families) {
+    const set = getConfirmedSet(family);
+    for (const ch of sampleChars) {
+      if (/\s/.test(ch)) continue;
+      if (set.size >= MAX_CONFIRMED_GLYPHS_PER_FAMILY && !set.has(ch)) {
+        const oldest = set.values().next().value;
+        if (oldest !== undefined) set.delete(oldest);
+      }
+      set.add(ch);
+    }
+  }
+}
+
+async function loadFamiliesStrict(families: readonly string[], sample: string): Promise<boolean> {
+  if (typeof document === "undefined" || !document.fonts?.load || families.length === 0) {
+    return false;
+  }
+  const uniqueSample = [...new Set(Array.from(sample))].slice(0, 1600).join("");
+  if (!uniqueSample) return false;
+  const results = await Promise.allSettled(
+    families.map((fam) => document.fonts.load(`400 18px "${fam}"`, uniqueSample)),
+  );
+  let loadedAny = false;
+  for (let i = 0; i < families.length; i += 1) {
+    const r = results[i];
+    if (r?.status === "fulfilled" && r.value.some((face) => face.status === "loaded")) {
+      markCharsConfirmed([families[i]!], uniqueSample);
+      loadedAny = true;
+    }
+  }
+  return loadedAny;
+}
+
+function isCustomFontFaceLoadedSync(font: ReadingFont | null | undefined): boolean {
+  if (!font || typeof document === "undefined" || !document.fonts) return true;
+  const customId = extractCustomFontId(font);
+  if (!customId) return true;
+  const { loadTarget } = resolveReadingFontStack(font, "canvas");
+  if (!loadTarget) return false;
+  for (const face of document.fonts) {
+    const fam = face.family.replace(/^["']|["']$/g, "");
+    if (fam === loadTarget && face.status === "loaded") return true;
+  }
+  return false;
+}
+
+/**
+ * Synchronously draws the excerpt card onto `canvas` using already-loaded font faces so
+ * style/toggle edits repaint visibly inside the current frame (`< 16ms`).
+ */
+export function drawExcerptCardSync(
+  canvas: HTMLCanvasElement,
+  input: ExcerptCardInput,
+): ExcerptCardRenderSummary {
+  const { text, truncated } = clampExcerptText(input.quoteText, input.sourceKind);
+  return drawHorizontalCard(canvas, input, text, truncated);
+}
+
+/**
+ * Checks whether all fonts/shards required for `input` are already warm in memory.
+ * Returns `false` synchronously (`0ms`) when warm; otherwise awaits only missing font shards
+ * with a bounded timeout and returns `true` so callers can trigger a single crisp repaint.
+ */
+export async function ensureExcerptFontsReady(input: ExcerptCardInput): Promise<boolean> {
+  if (typeof document === "undefined" || !document.fonts) return false;
+  const { text } = clampExcerptText(input.quoteText, input.sourceKind);
+  const titleAndAuthor = `${input.sourceTitle}${input.sourceAuthor}`;
+  const noteChars = input.includeNote && input.noteText ? input.noteText : "";
+
+  const displayFamilies = ["PS-CJK-Punct-Display", "Newsreader", "Source Han Serif SC"];
+  const bodyFamilies = ["PS-CJK-Punct-Body", "Newsreader", "Source Han Serif SC"];
+  const fangsongFamilies = ["PS-CJK-Punct-Fangsong", "Zhuque Fangsong"];
+
+  const tasks: Promise<boolean>[] = [];
+  const missingDisplay = getMissingCharsForFamilies(displayFamilies, titleAndAuthor);
+  if (missingDisplay.length > 0) {
+    tasks.push(loadFamiliesStrict(displayFamilies, missingDisplay));
+  }
+
+  if (input.followReadingFont && input.readingFont) {
+    const customId = extractCustomFontId(input.readingFont);
+    if (customId) {
+      if (!isCustomFontFaceLoadedSync(input.readingFont)) {
+        tasks.push(
+          ensureReadingFontReadyForText(input.readingFont, text).then(() =>
+            isCustomFontFaceLoadedSync(input.readingFont),
+          ),
+        );
+      }
+    } else {
+      const { loadFamilies } = resolveReadingFontStack(input.readingFont, "canvas");
+      if (loadFamilies.length > 0) {
+        const missingCustomBuiltin = getMissingCharsForFamilies(loadFamilies, text);
+        if (missingCustomBuiltin.length > 0) {
+          tasks.push(loadFamiliesStrict(loadFamilies, missingCustomBuiltin));
+        }
+      }
+    }
+  } else {
+    const missingBody = getMissingCharsForFamilies(bodyFamilies, text);
+    if (missingBody.length > 0) {
+      tasks.push(loadFamiliesStrict(bodyFamilies, missingBody));
+    }
+  }
+
+  if (noteChars.trim().length > 0) {
+    const missingNote = getMissingCharsForFamilies(fangsongFamilies, noteChars);
+    if (missingNote.length > 0) {
+      tasks.push(loadFamiliesStrict(fangsongFamilies, missingNote));
+    }
+  }
+
+  if (tasks.length === 0) return false;
+
+  const outcome = await Promise.race([
+    Promise.allSettled(tasks).then((list) =>
+      list.some((item) => item.status === "fulfilled" && item.value),
+    ),
+    new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), FONT_READY_TIMEOUT_MS)),
+  ]);
+  if (outcome && document.fonts.ready) {
+    await Promise.race([
+      document.fonts.ready.catch(() => undefined),
+      new Promise<void>((resolve) => window.setTimeout(resolve, FONT_READY_TIMEOUT_MS)),
+    ]);
+  }
+  return outcome;
+}
+
 export async function renderExcerptCardCanvas(
   canvas: HTMLCanvasElement,
   input: ExcerptCardInput,
 ): Promise<ExcerptCardRenderSummary> {
-  const { text, truncated } = clampExcerptText(input.quoteText, input.sourceKind);
-  const titleAndAuthor = `${input.sourceTitle}${input.sourceAuthor}`;
-  const noteChars = input.includeNote && input.noteText ? input.noteText : "";
-
-  const fontTasks: Promise<void>[] = [
-    ensureFontFamiliesReadyForText(
-      ["PS-CJK-Punct-Display", "Newsreader", "Source Han Serif SC"],
-      titleAndAuthor,
-    ),
-  ];
-  if (input.followReadingFont && input.readingFont) {
-    fontTasks.push(ensureReadingFontReadyForText(input.readingFont, text));
-  } else {
-    fontTasks.push(
-      ensureFontFamiliesReadyForText(
-        ["PS-CJK-Punct-Body", "Newsreader", "Source Han Serif SC"],
-        text,
-      ),
-    );
-  }
-  if (noteChars.trim().length > 0) {
-    fontTasks.push(
-      ensureFontFamiliesReadyForText(
-        ["PS-CJK-Punct-Fangsong", "Zhuque Fangsong"],
-        noteChars,
-      ),
-    );
-  }
-  await Promise.allSettled(fontTasks);
-  if (typeof document !== "undefined" && document.fonts?.ready) {
-    await document.fonts.ready;
-  }
-  return drawHorizontalCard(canvas, input, text, truncated);
+  await ensureExcerptFontsReady(input);
+  return drawExcerptCardSync(canvas, input);
 }
 
 export function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {

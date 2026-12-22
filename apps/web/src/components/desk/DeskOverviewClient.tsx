@@ -546,7 +546,6 @@ export function DeskWorksClient({
     { key: "all", label: "全部" },
     { key: "draft", label: p2Copy.desk.visibilityDraft },
     { key: "pending_review", label: p2Copy.desk.visibilityPendingReview },
-    { key: "submitted_sealed", label: p2Copy.desk.visibilitySealed },
     { key: "published", label: p2Copy.desk.visibilityPublished },
     { key: "members_only", label: p2Copy.desk.visibilityMembersOnly },
   ];

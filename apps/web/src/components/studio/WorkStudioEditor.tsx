@@ -209,8 +209,7 @@ export function WorkStudioEditor({
     existing?.allowRobotsIndex ?? false,
   );
   const isOwner = existing?.isOwner ?? true;
-  const fixedCredits =
-    !isOwner || existing?.hiddenCredits === true || existing?.visibility === "submitted_sealed";
+  const fixedCredits = !isOwner;
   const [folioListed, setFolioListed] = useState(existing?.folioListed ?? true);
   const [folioStatus, setFolioStatus] = useState<"completed" | "serializing" | "wip">(
     existing?.folioStatus ?? "completed",
@@ -1247,9 +1246,7 @@ export function WorkStudioEditor({
         variant: "success",
         text: draft
           ? editorCopy.autosaveSavedHint
-          : nextVis === "submitted_sealed"
-            ? studioCopy.publishSealedNotice
-            : studioCopy.publishSuccessTemplate.replace("{version}", String(nextVersion)),
+          : studioCopy.publishSuccessTemplate.replace("{version}", String(nextVersion)),
       });
 
       if (!existing && nextId) {
@@ -1881,23 +1878,22 @@ export function WorkStudioEditor({
                     <HairlineSelect
                       label={studioCopy.visibilityLabel}
                       value={visibility}
-                      disabled={!isOwner || visibility === "submitted_sealed"}
+                      disabled={!isOwner}
                       onChange={(e) => setVisibility(e.target.value as WorkVisibility)}
                     >
                       {WORK_VISIBILITIES.filter(
                         (vis) =>
-                          vis === "published" || vis === "members_only" || vis === visibility,
+                          vis !== "submitted_sealed" &&
+                          (vis === "published" || vis === "members_only" || vis === visibility),
                       ).map((vis) => (
                         <option key={vis} value={vis}>
                           {vis === "draft"
                             ? deskCopy.visibilityDraft
                             : vis === "pending_review"
                               ? deskCopy.visibilityPendingReview
-                              : vis === "submitted_sealed"
-                                ? deskCopy.visibilitySealed
-                                : vis === "published"
-                                  ? deskCopy.visibilityPublished
-                                  : deskCopy.visibilityMembersOnly}
+                              : vis === "published"
+                                ? deskCopy.visibilityPublished
+                                : deskCopy.visibilityMembersOnly}
                         </option>
                       ))}
                     </HairlineSelect>

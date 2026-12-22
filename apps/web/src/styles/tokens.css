@@ -220,6 +220,11 @@
 
   --surface-admin-sidebar: color-mix(in oklab, var(--ink-primary) 3%, var(--bg-page));
   --surface-admin-sticky: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+
+  /* Home Right-Rail Recent Comments Marginalia (`v0.2.10` indigo cool-warm paper tier) */
+  --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 3.2%, var(--bg-sheet));
+  --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
+  --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 46%, var(--border-hair));
 }
 
 /* Reflect `<meta name="color-scheme">` override per `modern-web-guidance` `dark-mode-toggle` */
@@ -489,6 +494,9 @@
     --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
     --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
     --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
+    --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
+    --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 10%, var(--bg-sheet));
+    --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 54%, var(--border-hair));
   }
 }
 
@@ -505,6 +513,9 @@
   --wander-swatch-paper: color-mix(in oklab, #d8d2c6 18%, var(--bg-sheet));
   --wander-swatch-mist: color-mix(in oklab, #b9b4aa 22%, var(--bg-sheet));
   --wander-swatch-stone: color-mix(in oklab, #8f8a80 34%, var(--bg-sheet));
+  --surface-home-comments: color-mix(in oklab, var(--accent-indigo) 6%, var(--bg-sheet));
+  --surface-home-comments-hover: color-mix(in oklab, var(--accent-indigo) 10%, var(--bg-sheet));
+  --border-home-comments-spine: color-mix(in oklab, var(--accent-indigo) 54%, var(--border-hair));
 }
 
 /* Layer 2 Five-Zone Accent Scoping (`src/config/zone-tokens.ts`, `02 §3.2`) */

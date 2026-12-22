@@ -44,4 +44,20 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 11+ package visibility for explicit FileProvider read grants on clipboard fallback -->
+    <queries>
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.tim" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.tencent.wework" />
+        <package android:name="com.sohu.inputmethod.sogou" />
+        <package android:name="com.iflytek.inputmethod" />
+        <package android:name="com.baidu.input" />
+        <package android:name="com.google.android.inputmethod.latin" />
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="image/png" />
+        </intent>
+    </queries>
 </manifest>

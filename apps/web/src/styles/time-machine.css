@@ -110,24 +110,26 @@ body:has([data-shell="time-machine"]) {
 
 .wp-masthead-top {
   display: flex;
+  flex-wrap: nowrap;
   align-items: flex-end;
   justify-content: space-between;
   gap: 16px;
-  padding: 26px 32px 22px;
+  padding: calc(26px + var(--safe-area-top, 0px)) 32px 22px;
   border-bottom: 1px solid #e6e2da;
 }
 
 @media (max-width: 639px) {
   .wp-masthead-top {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    padding: 18px 16px 14px;
+    padding: calc(18px + var(--safe-area-top, 0px)) 16px 14px;
     gap: 10px;
   }
 }
 
 .wp-brand {
   min-width: 0;
+  flex: 1 1 auto;
 }
 
 .wp-site-title {
@@ -137,6 +139,12 @@ body:has([data-shell="time-machine"]) {
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: 0.02em;
+}
+
+@media (max-width: 639px) {
+  .wp-site-title {
+    font-size: 1.42rem;
+  }
 }
 
 .wp-site-title a {
@@ -156,15 +164,42 @@ body:has([data-shell="time-machine"]) {
   letter-spacing: 0.03em;
 }
 
-/* Scheme H1: Frameless Quiet Header-Right Time Machine Anchor (`design.md §6.5`) */
-.wp-future-anchor {
+/* Scheme H1: Frameless Quiet Header-Right Time Machine Anchor — expands leftward in place (`CLS = 0`) */
+.wp-future-slot {
   position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.wp-future-slot__spacer {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   min-height: 36px;
-  padding: 6px 4px;
-  border: 0;
+  padding: 6px 8px;
+  font-family: var(--wp-font-sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.wp-future-anchor {
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 45;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
   border-radius: 0;
   background: transparent;
   color: var(--wp-future-idle);
@@ -175,6 +210,7 @@ body:has([data-shell="time-machine"]) {
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
+  box-shadow: none;
 }
 
 .wp-future-anchor:hover,
@@ -182,6 +218,10 @@ body:has([data-shell="time-machine"]) {
 .wp-future-anchor[data-tm-armed="true"],
 .wp-future-anchor[data-tm-warping="true"] {
   color: var(--wp-future-ink);
+  background-color: var(--wp-sheet);
+  border-color: var(--wp-border-strong);
+  box-shadow: 0 3px 12px color-mix(in oklab, #1b1a18 14%, transparent);
+  padding-inline: 10px;
 }
 
 .wp-future-anchor:focus-visible {
@@ -194,6 +234,7 @@ body:has([data-shell="time-machine"]) {
   align-items: center;
   justify-content: center;
   color: currentColor;
+  flex-shrink: 0;
 }
 
 .wp-future-anchor:hover .wp-future-anchor__cross,
@@ -236,7 +277,12 @@ body:has([data-shell="time-machine"]) {
 
 @media (prefers-reduced-motion: no-preference) {
   .wp-future-anchor {
-    transition: color 220ms ease;
+    transition:
+      color 220ms ease,
+      background-color 200ms ease,
+      border-color 200ms ease,
+      box-shadow 200ms ease,
+      padding-inline 200ms ease;
   }
 
   .wp-future-anchor__cross {
@@ -256,8 +302,8 @@ body:has([data-shell="time-machine"]) {
 
   .wp-future-anchor__reveal {
     transition:
-      grid-template-columns 280ms cubic-bezier(0.22, 1, 0.36, 1) 110ms,
-      opacity 220ms ease 110ms;
+      grid-template-columns 260ms cubic-bezier(0.22, 1, 0.36, 1) 60ms,
+      opacity 200ms ease 60ms;
   }
 
   .wp-future-anchor:not(:hover):not(:focus-visible):not([data-tm-armed="true"]):not(
@@ -265,14 +311,14 @@ body:has([data-shell="time-machine"]) {
     )
     .wp-future-anchor__reveal {
     transition-delay: 0ms;
-    transition-duration: 160ms;
+    transition-duration: 150ms;
   }
 }
 
 @media (pointer: coarse) {
+  .wp-future-slot__spacer,
   .wp-future-anchor {
     min-height: 44px;
-    padding-inline: 6px;
   }
 }
 

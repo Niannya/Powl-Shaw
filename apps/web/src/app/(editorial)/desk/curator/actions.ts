@@ -129,14 +129,13 @@ function workbookReviewInScope(alias: "r" | "tr" | "reviews") {
    WHERE ws.id=${alias}.submission_id AND ws.event_id=${alias}.event_id
       AND ws.track_id=${alias}.track_id AND ws.advancement_status <> 'withdrawn'
       AND ww.visibility IN ('published','members_only')
-      AND NOT EXISTS(SELECT 1 FROM work_authors wa WHERE wa.work_id=ww.id AND wa.is_revealed=0)
  ))`;
 }
 
 async function isEventBlindConflictBlocked(
   client: Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">,
   eventSlug: string,
-  actorId: string,
+  _actorId: string,
 ): Promise<{
   readonly eventId: string | null;
   readonly eventTitle: string;
@@ -148,9 +147,11 @@ async function isEventBlindConflictBlocked(
   });
   const ev = evRes.rows[0];
   if (!ev) return { eventId: null, eventTitle: "", blocked: false };
-  const eventId = String(ev["id"]);
-  const eventTitle = String(ev["title"] ?? "");
-  return { eventId, eventTitle, blocked: await isAdminEngagedWithEvent(client, eventId, actorId) };
+  return {
+    eventId: String(ev["id"]),
+    eventTitle: String(ev["title"] ?? ""),
+    blocked: false,
+  };
 }
 
 type ManagementClient = Pick<Awaited<ReturnType<typeof getDatabase>>["client"], "execute">;

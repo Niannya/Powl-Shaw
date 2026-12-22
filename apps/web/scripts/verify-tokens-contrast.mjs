@@ -474,6 +474,45 @@ export async function verifyTokensContrast() {
     );
     runContrast(`[${p.key} day panel] brand-accent`, wcagContrast("#9e262b", p.day.page), 3.0);
 
+    // Day home right-rail recent comments indigo marginalia tier (`v0.2.10`)
+    const dHomeCommentsBg = mixOklabOnBackdrop("#264663", 3.2, p.day.sheet);
+    const dHomeCommentsHoverBg = mixOklabOnBackdrop("#264663", 6, p.day.sheet);
+    runContrast(
+      `[${p.key} day home-comments] ink-primary`,
+      wcagContrast(p.day.ink1, dHomeCommentsBg),
+      12.0,
+    );
+    runContrast(
+      `[${p.key} day home-comments] ink-secondary`,
+      wcagContrast(p.day.ink2, dHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} day home-comments] ink-muted`,
+      wcagContrast(p.day.ink3, dHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} day home-comments hover] ink-secondary`,
+      wcagContrast(p.day.ink2, dHomeCommentsHoverBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} day home-comments hover] ink-muted`,
+      wcagContrast(p.day.ink3, dHomeCommentsHoverBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} day home-comments] accent-indigo-ink`,
+      wcagContrast("#1d364d", dHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} day home-comments hover] accent-indigo-ink`,
+      wcagContrast("#1d364d", dHomeCommentsHoverBg),
+      4.5,
+    );
+
     for (const [surfaceName, bg] of nightBgs) {
       runContrast(
         `[${p.key} night ${surfaceName}] ink-primary`,
@@ -566,6 +605,45 @@ export async function verifyTokensContrast() {
       10.0,
     );
     runContrast(`[${p.key} night panel] brand-accent`, wcagContrast("#c4545a", p.night.page), 3.0);
+
+    // Night home right-rail recent comments indigo marginalia tier (`v0.2.10`)
+    const nHomeCommentsBg = mixOklabOnBackdrop("#86a3ba", 6, p.night.sheet);
+    const nHomeCommentsHoverBg = mixOklabOnBackdrop("#86a3ba", 10, p.night.sheet);
+    runContrast(
+      `[${p.key} night home-comments] ink-primary`,
+      wcagContrast(p.night.ink1, nHomeCommentsBg),
+      10.0,
+    );
+    runContrast(
+      `[${p.key} night home-comments] ink-secondary`,
+      wcagContrast(p.night.ink2, nHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night home-comments] ink-muted`,
+      wcagContrast(p.night.ink3, nHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night home-comments] accent-indigo-ink`,
+      wcagContrast("#afc6d8", nHomeCommentsBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night home-comments hover] ink-secondary`,
+      wcagContrast(p.night.ink2, nHomeCommentsHoverBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night home-comments hover] ink-muted`,
+      wcagContrast(p.night.ink3, nHomeCommentsHoverBg),
+      4.5,
+    );
+    runContrast(
+      `[${p.key} night home-comments hover] accent-indigo-ink`,
+      wcagContrast("#afc6d8", nHomeCommentsHoverBg),
+      4.5,
+    );
   }
 
   // 3b. Dedicated reading-surface palettes (5 Day + 5 Night, scoped to `[data-reading-surface="true"]`)

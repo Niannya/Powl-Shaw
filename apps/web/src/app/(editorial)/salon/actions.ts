@@ -27,11 +27,13 @@ function invalidateSalonCaches(
   channel?: SalonChannel,
   postId?: string,
   includeFolios = false,
+  includeHome = false,
 ): void {
   revalidateTag(cacheTag.salon(), { expire: 0 });
   if (!channel || channel === "notes") revalidateTag(cacheTag.salon("notes"), { expire: 0 });
   if (!channel || channel === "threads") revalidateTag(cacheTag.salon("threads"), { expire: 0 });
   if (includeFolios || !channel) revalidateTag(cacheTag.salon("folios"), { expire: 0 });
+  if (includeHome) revalidateTag(cacheTag.home(), { expire: 0 });
   revalidatePath("/salon/folios");
   revalidatePath("/salon/folios/collections");
   revalidatePath("/salon");
@@ -176,7 +178,7 @@ export async function updateSalonPostAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
-  invalidateSalonCaches(input.channel, result.postId);
+  invalidateSalonCaches(input.channel, result.postId, false, true);
   return { ok: true, postId: result.postId };
 }
 
@@ -198,7 +200,7 @@ export async function deleteSalonPostAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
-  invalidateSalonCaches(input.channel, input.postId);
+  invalidateSalonCaches(input.channel, input.postId, false, true);
   return { ok: true, mode: result.mode };
 }
 
@@ -226,7 +228,7 @@ export async function createSalonReplyAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
-  invalidateSalonCaches(input.channel, input.postId);
+  invalidateSalonCaches(input.channel, input.postId, false, true);
   return { ok: true, replyId: result.replyId };
 }
 
@@ -250,7 +252,7 @@ export async function deleteSalonReplyAction(input: {
       retryAfterSeconds: result.retryAfterSeconds,
     };
   }
-  invalidateSalonCaches(input.channel, input.postId);
+  invalidateSalonCaches(input.channel, input.postId, false, true);
   return { ok: true };
 }
 
@@ -281,7 +283,7 @@ export async function saveCollectionAction(input: {
     : await createSalonPost(handle.client, params);
   if (!result.ok)
     return { ok: false, code: result.code, retryAfterSeconds: result.retryAfterSeconds };
-  invalidateSalonCaches("threads", result.postId, true);
+  invalidateSalonCaches("threads", result.postId, true, true);
   return { ok: true, postId: result.postId };
 }
 

@@ -15,6 +15,7 @@ import java.util.regex.Pattern;
 final class PowlShawAndroidUtils {
 
     static final String DEFAULT_CLIPBOARD_FILENAME = "powlshaw-excerpt.png";
+    static final String CLIPBOARD_MEDIA_PREFIX = "powlshaw-clip-";
     static final int MAX_CLIPBOARD_BASE_LENGTH = 80;
     static final int MAX_HOST_LENGTH = 253;
     static final int WEBVIEW_ERROR_UNKNOWN = -1;
@@ -31,6 +32,9 @@ final class PowlShawAndroidUtils {
     };
 
     private static final Pattern NET_ERROR_TOKEN = Pattern.compile("\\bERR_[A-Z0-9_]{2,60}\\b");
+    private static final Pattern MEDIASTORE_IMAGE_ITEM_URI = Pattern.compile(
+        "^content://media/external/images/media/[0-9]+$"
+    );
 
     private PowlShawAndroidUtils() {}
 
@@ -225,6 +229,66 @@ final class PowlShawAndroidUtils {
             }
         }
         return false;
+    }
+
+    /**
+     * Returns {@code true} only when {@code previousUri} is a safe, distinct MediaStore image URI
+     * that we previously created for the single-slot clipboard cache (so cleanup can never delete
+     * arbitrary user gallery photos or the freshly written clip URI).
+     */
+    static boolean shouldDeletePreviousClipboardMediaUri(String previousUri, String currentUri) {
+        if (previousUri == null || previousUri.isEmpty()) {
+            return false;
+        }
+        if (previousUri.equals(currentUri)) {
+            return false;
+        }
+        return MEDIASTORE_IMAGE_ITEM_URI.matcher(previousUri).matches();
+    }
+
+    static boolean isOwnedClipboardDisplayName(String displayName) {
+        return (
+            displayName != null &&
+            displayName.startsWith(CLIPBOARD_MEDIA_PREFIX) &&
+            displayName.endsWith(".png")
+        );
+    }
+
+    /**
+     * Extracts the package name from Android's {@code DEFAULT_INPUT_METHOD} setting
+     * (e.g. {@code com.sohu.inputmethod.sogou/.SogouIME} -> {@code com.sohu.inputmethod.sogou}).
+     */
+    static String extractPackageFromImeComponent(String component) {
+        if (component == null) {
+            return null;
+        }
+        String trimmed = component.trim();
+        int slash = trimmed.indexOf('/');
+        String pkg = slash > 0 ? trimmed.substring(0, slash) : trimmed;
+        if (pkg.isEmpty() || pkg.length() > 160) {
+            return null;
+        }
+        for (int i = 0; i < pkg.length(); i += 1) {
+            char ch = pkg.charAt(i);
+            boolean ok =
+                (ch >= 'a' && ch <= 'z') ||
+                (ch >= 'A' && ch <= 'Z') ||
+                (ch >= '0' && ch <= '9') ||
+                ch == '.' ||
+                ch == '_';
+            if (!ok) {
+                return null;
+            }
+        }
+        return pkg.contains(".") ? pkg : null;
+    }
+
+    /**
+     * Builds a unique MediaStore PNG filename for the single-slot clipboard image so messaging apps
+     * such as QQ never reuse a stale cached preview thumbnail.
+     */
+    static String buildMediaStoreClipboardDisplayName(long nowMs, int seq) {
+        return CLIPBOARD_MEDIA_PREFIX + Math.max(0L, nowMs) + "-" + Math.max(0, seq) + ".png";
     }
 
     /**

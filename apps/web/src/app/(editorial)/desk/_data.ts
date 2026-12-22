@@ -154,7 +154,7 @@ export async function loadDeskOverviewData(
   const revealedCountByWork = new Map<string, number>();
   if (workIds.length > 0) {
     const creditsRes = await client.execute({
-      sql: `SELECT wa.work_id, a.display_name, wa.role, a.claimed_by_user_id, wa.is_revealed
+      sql: `SELECT wa.work_id, a.display_name, wa.role, a.claimed_by_user_id
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
              WHERE wa.work_id IN (SELECT value FROM json_each(?))
@@ -166,17 +166,14 @@ export async function loadDeskOverviewData(
       const list = authorNamesByWork.get(workId) ?? [];
       const ownCredit = nullableStr(row, "claimed_by_user_id") === actor.id;
       if (!ownCredit) foreignCredits.add(workId);
-      if (ownCredit || num(row, "is_revealed") === 1) list.push(str(row, "display_name"));
+      list.push(str(row, "display_name"));
       authorNamesByWork.set(workId, list);
       if (str(row, "role") === "owner") {
         ownerClaimedByWork.set(workId, nullableStr(row, "claimed_by_user_id"));
       }
-      if (num(row, "is_revealed") === 1) {
-        const current = revealedCountByWork.get(workId) ?? 0;
-        revealedCountByWork.set(workId, current + 1);
-      }
       const total = creditCountByWork.get(workId) ?? 0;
       creditCountByWork.set(workId, total + 1);
+      revealedCountByWork.set(workId, total + 1);
     }
   }
 
@@ -227,12 +224,8 @@ export async function loadDeskOverviewData(
       canSelfWithdraw,
       isOwner: owner,
       authorNames: authorNamesByWork.get(id) ?? [],
-      canReleaseBody: visibility === "submitted_sealed" && owner,
-      canRevealBylines:
-        visibility === "published" &&
-        totalCredits > revealedCredits &&
-        owner &&
-        !foreignCredits.has(id),
+      canReleaseBody: false,
+      canRevealBylines: false,
     };
   });
 
@@ -481,9 +474,9 @@ export async function loadStudioInitialData(
     typographyConfig = workTypographyConfigSchema.parse({});
   }
 
-  const hiddenCredits = creditsRes.rows.some((row) => num(row, "is_revealed") === 0);
+  const hiddenCredits = false;
   const privateRoot = !owned && workRow["structure_mode"] === "multi_chapter";
-  const cssVisible = owned || (!hiddenCredits && typographyConfig.shareCustomCssSource);
+  const cssVisible = owned || typographyConfig.shareCustomCssSource;
   const visibility = (str(workRow, "visibility") || "draft") as WorkVisibility;
   const slugLocked =
     nullableStr(workRow, "initial_published_at") !== null ||

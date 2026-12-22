@@ -183,9 +183,22 @@ export interface HomeCoverViewDto {
 }
 export type HomeCoverViewDTO = HomeCoverViewDto;
 
+export type HomeRecentCommentSource = "work" | "salon" | "review";
+
+export interface HomeRecentCommentDto {
+  readonly id: string;
+  readonly source: HomeRecentCommentSource;
+  readonly authorName: string;
+  readonly excerpt: string;
+  readonly targetTitle: string;
+  readonly href: string;
+  readonly createdAt: string;
+}
+
 export interface HomePageViewDto {
   readonly cover: HomeCoverViewDto;
   readonly recentWorks: readonly WorkIndexItemDto[];
+  readonly recentComments?: readonly HomeRecentCommentDto[];
   readonly chronicleEditions: readonly {
     readonly editionNumber: number;
     readonly title: string;

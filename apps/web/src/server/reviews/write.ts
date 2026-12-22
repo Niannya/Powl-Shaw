@@ -747,7 +747,7 @@ export async function createReviewPostscript(
     });
     const merge = await mergePendingTagsInTransaction(
       tx,
-      [cacheTag.reviews(review.event_id), cacheTag.reviewsIndex()],
+      [cacheTag.reviews(review.event_id), cacheTag.reviewsIndex(), cacheTag.home()],
       now,
     );
     return { ok: true as const, postscriptId, cacheTags: merge.requested };
@@ -820,6 +820,7 @@ export async function deleteReview(
       cacheTag.reviewsIndex(),
       cacheTag.publicProfiles(),
       cacheTag.searchFacets(),
+      cacheTag.home(),
       ...(target?.["work_slug"] ? [cacheTag.work(s(target["work_slug"]))] : []),
     ];
     await mergePendingTagsInTransaction(tx, tags, now);

@@ -111,7 +111,7 @@ function toSafeComment(row: CommentRow, credits: readonly WorkCredit[]): Created
 const PUBLIC_COMMENT_REF_PATTERN = /^c-[0-9a-f]{16}$/;
 
 /** Must stay byte-for-byte identical to `commentRef` in `reading.ts` (D48). */
-function publicCommentRef(commentId: string): string {
+export function publicCommentRef(commentId: string): string {
   return `c-${sha256Hex(`comment:${commentId}`).slice(0, 16)}`;
 }
 
@@ -259,7 +259,7 @@ export async function createWorkComment(
   // way the works write chain does it: a request that dies between the commit
   // and the best-effort `revalidateTag` leaves the tag in `cache.pending_tags`
   // for the off-request drain, instead of losing the refresh entirely.
-  const commentTags = [cacheTag.work(work.slug), cacheTag.salon("folios")];
+  const commentTags = [cacheTag.work(work.slug), cacheTag.salon("folios"), cacheTag.home()];
   // Only a queue failure is retryable here; an INSERT failure still surfaces as
   // an unexpected error instead of being disguised as a capacity problem.
   let tagFailure: unknown = null;
@@ -368,7 +368,7 @@ export async function deleteWorkComment(
     commentId = resolved;
   }
 
-  const commentTags = [cacheTag.work(params.workSlug), cacheTag.salon("folios")];
+  const commentTags = [cacheTag.work(params.workSlug), cacheTag.salon("folios"), cacheTag.home()];
   let tagFailure: unknown = null;
   try {
     return await withWriteTransaction(client, async (tx): Promise<DeleteWorkCommentResult> => {

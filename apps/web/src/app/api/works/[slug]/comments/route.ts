@@ -69,7 +69,7 @@ export async function POST(
   // The reading page renders the new floor and its count; guest FOLIOS echoes
   // derive from the same row. Refresh both only after the comment committed
   // (no failed or rejected identity path reaches this line).
-  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
+  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios"), cacheTag.home()]);
 
   return respond(
     { ok: true, commentRef: outcome.commentRef, comment: outcome.comment },

@@ -357,11 +357,10 @@ export async function loadCuratorEventDetailData(
   // and every server action re-verify the same per-event grant.
   if (!(await canManageEvent(client, actor.id, event.id))) return null;
 
-  const blindConflictLocked = await isAdminEngagedWithEvent(client, event.id, actor.id);
-  if (blindConflictLocked || event.takenDownAt)
+  const blindConflictLocked = false;
+  if (event.takenDownAt)
     return { actor, event, allEventSlugs: [], submissions: [], blindConflictLocked };
-  const visibilitySql =
-    "w.visibility IN ('published', 'members_only', 'submitted_sealed', 'pending_review')";
+  const visibilitySql = "w.visibility IN ('published', 'members_only', 'pending_review')";
 
   const subRes = await client.execute({
     sql: `SELECT es.id AS submission_id, es.advancement_status, es.manual_result_label,
@@ -397,8 +396,7 @@ export async function loadCuratorEventDetailData(
   if (workIds.length > 0) {
     const placeholders = workIds.map(() => "?").join(", ");
     const credRes = await client.execute({
-      sql: `SELECT wa.work_id, wa.is_revealed, wa.stage_alias_code, wa.role,
-                   a.display_name, a.claimed_by_user_id
+      sql: `SELECT wa.work_id, wa.role, a.display_name, a.claimed_by_user_id
               FROM work_authors wa
               JOIN authors a ON a.id = wa.author_id
              WHERE wa.work_id IN (${placeholders})
@@ -411,24 +409,17 @@ export async function loadCuratorEventDetailData(
       const cw = String(r["work_id"]);
       const stat = creditStats.get(cw) ?? { total: 0, revealed: 0, ownerUserId: null };
       stat.total += 1;
-      if (Number(r["is_revealed"] ?? 0) === 1) stat.revealed += 1;
+      stat.revealed += 1;
       if (String(r["role"] ?? "") === "owner") {
         const claimed = r["claimed_by_user_id"];
         stat.ownerUserId = typeof claimed === "string" ? claimed : null;
       }
       creditStats.set(cw, stat);
       const wid = String(r["work_id"]);
-      const revealed = Number(r["is_revealed"] ?? 0) === 1;
       const visibility = visibilityByWork.get(wid) ?? "";
-      // Sealed/hidden works never carry a real byline to the editorial client,
-      // even if `is_revealed` was set by an earlier release. Only works that are
-      // already public (or members-only) may surface `authors.display_name`.
       const bylineIsPublic = visibility === "published" || visibility === "members_only";
       const displayName = String(r["display_name"] ?? "").trim();
-      const label =
-        revealed && bylineIsPublic && displayName.length > 0
-          ? displayName
-          : String(r["stage_alias_code"] ?? "").trim() || "—";
+      const label = bylineIsPublic && displayName.length > 0 ? displayName : "—";
       const list = buckets.get(wid) ?? [];
       list.push(label);
       buckets.set(wid, list);
@@ -438,54 +429,38 @@ export async function loadCuratorEventDetailData(
     }
   }
 
-  const [access, conflicted] = await Promise.all([
-    manuscriptAccessForWorks(client, workIds, actor.id),
-    conflictedWorkIds(
-      client,
-      workIds.filter((id) => {
-        const stats = creditStats.get(id);
-        return (
-          visibilityByWork.get(id) === "submitted_sealed" || (stats && stats.total > stats.revealed)
-        );
-      }),
-      actor.id,
-    ),
-  ]);
-  const submissions: CuratorSubmissionRow[] = subRes.rows
-    .filter((r) => !conflicted.has(String(r["work_id"])))
-    .map((r) => {
-      const rawAdv = String(r["advancement_status"] ?? "none");
-      const advancementStatus: CuratorSubmissionRow["advancementStatus"] =
-        rawAdv === "passed" ||
-        rawAdv === "finalist" ||
-        rawAdv === "loss_once" ||
-        rawAdv === "eliminated"
-          ? rawAdv
-          : "none";
-      const workId = String(r["work_id"]);
-      const visibility = String(r["work_visibility"] ?? "");
-      const stats = creditStats.get(workId) ?? { total: 0, revealed: 0, ownerUserId: null };
-      return {
-        submissionId: String(r["submission_id"]),
-        workId: String(r["work_id"]),
-        workSlug: String(r["work_slug"]),
-        workTitle: String(r["work_title"]),
-        authorDisplay: authorLabelByWork.get(String(r["work_id"])) ?? "—",
-        trackName: String(r["track_name"]),
-        trackVariant: String(r["track_variant"]) as TrackVariant,
-        advancementStatus,
-        manualResultLabel:
-          typeof r["manual_result_label"] === "string" ? r["manual_result_label"] : "",
-        passVotes: Number(r["pass_votes"] ?? 0),
-        failVotes: Number(r["fail_votes"] ?? 0),
-        abstainVotes: Number(r["abstain_votes"] ?? 0),
-        reviewCount: Number(r["review_count"] ?? 0),
-        canEdit: access.has(workId),
-        workVersion: Number(r["work_version"] ?? 0),
-        canReleaseBody: visibility === "submitted_sealed",
-        canRevealBylines: visibility === "published" && stats.total > stats.revealed,
-      };
-    });
+  const access = await manuscriptAccessForWorks(client, workIds, actor.id);
+  const submissions: CuratorSubmissionRow[] = subRes.rows.map((r) => {
+    const rawAdv = String(r["advancement_status"] ?? "none");
+    const advancementStatus: CuratorSubmissionRow["advancementStatus"] =
+      rawAdv === "passed" ||
+      rawAdv === "finalist" ||
+      rawAdv === "loss_once" ||
+      rawAdv === "eliminated"
+        ? rawAdv
+        : "none";
+    const workId = String(r["work_id"]);
+    return {
+      submissionId: String(r["submission_id"]),
+      workId,
+      workSlug: String(r["work_slug"]),
+      workTitle: String(r["work_title"]),
+      authorDisplay: authorLabelByWork.get(workId) ?? "—",
+      trackName: String(r["track_name"]),
+      trackVariant: String(r["track_variant"]) as TrackVariant,
+      advancementStatus,
+      manualResultLabel:
+        typeof r["manual_result_label"] === "string" ? r["manual_result_label"] : "",
+      passVotes: Number(r["pass_votes"] ?? 0),
+      failVotes: Number(r["fail_votes"] ?? 0),
+      abstainVotes: Number(r["abstain_votes"] ?? 0),
+      reviewCount: Number(r["review_count"] ?? 0),
+      canEdit: access.has(workId),
+      workVersion: Number(r["work_version"] ?? 0),
+      canReleaseBody: false,
+      canRevealBylines: false,
+    };
+  });
 
   return {
     actor,

@@ -57,7 +57,7 @@ export async function loadExistingCredits(tx: Executor, workId: string): Promise
 }
 
 /** Only public, claimable work can justify a same-name hint. Never disclose
- * a sealed, hidden or privately held manuscript through autocomplete. */
+ * a draft or privately held manuscript through autocomplete. */
 export async function historicalPenMatches(
   tx: Executor,
   names: readonly string[],
@@ -65,11 +65,10 @@ export async function historicalPenMatches(
   if (!names.length) return [];
   const result = await tx.execute({
     sql: `SELECT DISTINCT a.display_name FROM authors a
-          JOIN work_authors wa ON wa.author_id = a.id AND wa.is_revealed = 1
+          JOIN work_authors wa ON wa.author_id = a.id
           JOIN works w ON w.id = wa.work_id AND w.visibility = 'published'
           WHERE a.claimed_by_user_id IS NULL AND a.is_claimable = 1
-            AND a.display_name IN (${names.map(() => "?").join(",")})
-            AND NOT EXISTS (SELECT 1 FROM work_authors h WHERE h.work_id = w.id AND h.is_revealed = 0)`,
+            AND a.display_name IN (${names.map(() => "?").join(",")})`,
     args: [...names],
   });
   return result.rows.map((row) => readString(row["display_name"]));
@@ -146,13 +145,6 @@ export async function planBylines(
   const removed = existing.filter(
     (c) => c.claimedBy === actorId && !pens.some((p) => p.id === c.id),
   );
-  const hidden = existing.some((c) => c.hidden);
-  if (
-    hidden &&
-    (removed.some((c) => c.hidden) || pens.length !== existing.length - foreign.length)
-  ) {
-    return worksWriteFailure("authors_immutable", 409);
-  }
   let nextSort = Math.max(-1, ...existing.map((c) => c.sort)) + 1;
   const credits: Credit[] = pens.map((pen) => {
     const prior = existing.find((c) => c.id === pen.id);

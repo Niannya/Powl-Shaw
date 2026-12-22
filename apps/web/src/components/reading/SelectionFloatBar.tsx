@@ -257,13 +257,74 @@ export function SelectionFloatBar({
         })
     : "";
 
+  // Roving-tabindex keyboard fallback only when native `focusgroup` is absent (`modern-web-guidance` `toolbar`).
+  useEffect(() => {
+    const bar = barRef.current;
+    if (!bar || typeof HTMLElement === "undefined" || "focusGroup" in HTMLElement.prototype) {
+      return;
+    }
+    const getButtons = () =>
+      Array.from(bar.querySelectorAll<HTMLButtonElement>("button:not([disabled])")).filter(
+        (btn) => btn.getClientRects().length > 0,
+      );
+    const syncInitial = () => {
+      const buttons = getButtons();
+      if (buttons.length === 0) return;
+      const focused = document.activeElement;
+      if (focused && buttons.includes(focused as HTMLButtonElement)) return;
+      buttons.forEach((btn, idx) => {
+        btn.tabIndex = idx === 0 ? 0 : -1;
+      });
+    };
+    syncInitial();
+    const onResize = () => syncInitial();
+    const onFocusIn = (event: FocusEvent) => {
+      const buttons = getButtons();
+      const target = event.target as HTMLButtonElement;
+      if (!buttons.includes(target)) return;
+      buttons.forEach((btn) => {
+        btn.tabIndex = btn === target ? 0 : -1;
+      });
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      const buttons = getButtons();
+      if (buttons.length === 0) return;
+      const currentIdx = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      if (currentIdx < 0) return;
+      const isRtl = getComputedStyle(bar).direction === "rtl";
+      let nextIdx = -1;
+      if (event.key === "ArrowRight") nextIdx = (currentIdx + (isRtl ? -1 : 1) + buttons.length) % buttons.length;
+      else if (event.key === "ArrowLeft") nextIdx = (currentIdx + (isRtl ? 1 : -1) + buttons.length) % buttons.length;
+      else if (event.key === "Home") nextIdx = 0;
+      else if (event.key === "End") nextIdx = buttons.length - 1;
+      if (nextIdx >= 0) {
+        event.preventDefault();
+        buttons[nextIdx]?.focus();
+      }
+    };
+    window.addEventListener("resize", onResize, { passive: true });
+    bar.addEventListener("focusin", onFocusIn);
+    bar.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("resize", onResize);
+      bar.removeEventListener("focusin", onFocusIn);
+      bar.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeCapture, shouldShow]);
+
   const activeBubbleAnchor = activeCapture?.bubbleAnchor ?? null;
+  const hasActions =
+    Boolean(showBubbleActions && onDropBubble && activeBubbleAnchor) ||
+    Boolean(showBubbleActions && onQuickPrivateSave && activeBubbleAnchor) ||
+    Boolean(onShareExcerpt) ||
+    Boolean(onTransferToNotes);
 
   return (
     <div
       ref={barRef}
       popover="manual"
-      role="region"
+      role="toolbar"
+      {...({ focusgroup: "toolbar wrap" } as Record<string, string>)}
       aria-label={p5.selectionBarShareCard}
       data-selection-float-bar="true"
       data-open={shouldShow ? "true" : "false"}
@@ -275,85 +336,99 @@ export function SelectionFloatBar({
         pointerDownInBarRef.current = true;
         e.preventDefault();
       }}
-      className="ps-selection-float-bar flex-wrap items-center gap-2 font-[family-name:var(--font-ui)] text-[12px] font-medium"
+      className="ps-selection-float-bar font-[family-name:var(--font-ui)] text-[12px] font-medium"
     >
       {activeCapture ? (
         <>
-          <span className="inline-flex max-w-[14rem] items-center gap-1.5 truncate text-[var(--ink-muted)] sm:max-w-[18rem]">
-            <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums">
-              {selectionSummaryLabel}
-            </span>
-            <span className="hidden truncate font-[family-name:var(--font-marginalia)] text-[12.5px] sm:inline">
-              「{previewText}」
-            </span>
-          </span>
-
-          {showBubbleActions && onDropBubble && activeBubbleAnchor ? (
+          <div className="ps-selection-float-bar__meta">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="shrink-0 text-[12px] font-medium text-[var(--ink-secondary)] tabular-nums">
+                {selectionSummaryLabel}
+              </span>
+              <span className="hidden min-w-0 truncate font-[family-name:var(--font-marginalia)] text-[12.5px] font-normal text-[var(--ink-muted)] lg:inline">
+                「{previewText}」
+              </span>
+            </div>
             <button
               type="button"
-              onClick={() => {
-                const anchor = activeBubbleAnchor;
-                clearSelection();
-                onDropBubble(anchor);
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--accent-vermilion)] bg-[var(--surface-bubble-drop)] px-3 text-[var(--accent-vermilion-ink)] hover:bg-[var(--surface-bubble-drop-active)]"
+              aria-label={p5.selectionBarCancel}
+              onClick={clearSelection}
+              className="ps-selection-float-bar__close-mobile inline-flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion)] sm:hidden"
             >
-              <Icon name="message-square" size={13} />
-              <span>{p5.selectionBarDropBubble}</span>
+              <Icon name="x" size={15} />
             </button>
-          ) : null}
+          </div>
 
-          {showBubbleActions && onQuickPrivateSave && activeBubbleAnchor ? (
-            <button
-              type="button"
-              disabled={savingQuickPrivate}
-              onClick={() => {
-                const anchor = activeBubbleAnchor;
-                clearSelection();
-                onQuickPrivateSave(anchor);
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-transparent px-3 text-[var(--ink-primary)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-whisper)] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Icon name="lock" size={12} />
-              <span>{p5.selectionBarPrivateSave}</span>
-            </button>
-          ) : null}
+          {hasActions ? (
+            <div className="ps-selection-float-bar__actions">
+              {showBubbleActions && onDropBubble && activeBubbleAnchor ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const anchor = activeBubbleAnchor;
+                    clearSelection();
+                    onDropBubble(anchor);
+                  }}
+                  className="ps-selection-float-bar__btn ps-selection-float-bar__btn--primary"
+                >
+                  <Icon name="message-square" size={14} />
+                  <span>{p5.selectionBarDropBubble}</span>
+                </button>
+              ) : null}
 
-          {onShareExcerpt ? (
-            <button
-              type="button"
-              onClick={() => {
-                const snapshot = activeCapture;
-                clearSelection();
-                onShareExcerpt(snapshot);
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--border-control)] bg-transparent px-3 text-[var(--ink-primary)] hover:border-[var(--accent-vermilion)] hover:text-[var(--accent-vermilion-ink)]"
-            >
-              <Icon name="image" size={13} />
-              <span>{p5.selectionBarShareCard}</span>
-            </button>
-          ) : null}
+              {showBubbleActions && onQuickPrivateSave && activeBubbleAnchor ? (
+                <button
+                  type="button"
+                  disabled={savingQuickPrivate}
+                  onClick={() => {
+                    const anchor = activeBubbleAnchor;
+                    clearSelection();
+                    onQuickPrivateSave(anchor);
+                  }}
+                  className="ps-selection-float-bar__btn"
+                >
+                  <Icon name="lock" size={13} />
+                  <span>{p5.selectionBarPrivateSave}</span>
+                </button>
+              ) : null}
 
-          {onTransferToNotes ? (
-            <button
-              type="button"
-              onClick={() => {
-                const snapshot = activeCapture;
-                clearSelection();
-                onTransferToNotes(snapshot);
-              }}
-              className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 border border-[var(--zone-salon-accent)] bg-transparent px-3 text-[var(--zone-salon-ink)] hover:bg-[var(--bg-whisper)]"
-            >
-              <Icon name="send" size={12} />
-              <span>{catalog.pages.salon.sendHighlightToNotesAction}</span>
-            </button>
+              {onShareExcerpt ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snapshot = activeCapture;
+                    clearSelection();
+                    onShareExcerpt(snapshot);
+                  }}
+                  className="ps-selection-float-bar__btn"
+                >
+                  <Icon name="image" size={14} />
+                  <span>{p5.selectionBarShareCard}</span>
+                </button>
+              ) : null}
+
+              {onTransferToNotes ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const snapshot = activeCapture;
+                    clearSelection();
+                    onTransferToNotes(snapshot);
+                  }}
+                  className="ps-selection-float-bar__btn ps-selection-float-bar__btn--salon"
+                >
+                  <Icon name="send" size={13} />
+                  <span>{catalog.pages.salon.sendHighlightToNotesAction}</span>
+                </button>
+              ) : null}
+            </div>
           ) : null}
 
           <button
             type="button"
             aria-label={p5.selectionBarCancel}
             onClick={clearSelection}
-            className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border-0 bg-transparent px-2 text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"
+            className="hidden min-h-[40px] min-w-[40px] shrink-0 cursor-pointer items-center justify-center border-0 border-l border-[var(--border-hair)] bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-vermilion)] sm:inline-flex"
           >
             <Icon name="x" size={14} />
           </button>

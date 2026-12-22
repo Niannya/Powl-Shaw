@@ -98,7 +98,12 @@ export function HomeEditorialExperience({
   const emptyCopy = siteCopy.empty;
   const p3 = p3Copy.home;
 
-  const { cover, recentWorks, bulletins } = data;
+  const { cover, recentWorks, recentComments = [], bulletins } = data;
+  const sourceLabelMap = {
+    work: p3.recentCommentsSourceWork,
+    salon: p3.recentCommentsSourceSalon,
+    review: p3.recentCommentsSourceReview,
+  } as const;
   const coverEyebrow =
     cover.kind === "offseason_archive"
       ? homeCopy.offseasonEyebrow
@@ -323,126 +328,181 @@ export function HomeEditorialExperience({
         </section>
       </div>
 
-      <section aria-labelledby="home-chronicle-heading" className="relative z-[10] mt-14">
-        <div className="ps-home-track border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+      {/* Lower Stage: Left chronicle + bulletins track aligned with Recent Works;
+          Right sticky indigo marginalia rail under the inverted tower spire (`>= 1024px`). */}
+      <div className="relative z-[10] mt-14 grid grid-cols-1 gap-y-12 lg:grid-cols-[minmax(0,1fr)_calc(var(--track-mr)-1.5rem)] lg:items-start lg:gap-x-6">
+        <aside
+          aria-labelledby="home-recent-comments-heading"
+          className="order-1 min-w-0 lg:sticky lg:top-[calc(var(--shell-visible-h)+1.5rem)] lg:order-2"
+        >
+          <div className="border-t border-[var(--border-home-comments-spine)] pt-[var(--spacing-h)]">
             <h2
-              id="home-chronicle-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+              id="home-recent-comments-heading"
+              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--accent-indigo-ink)]"
             >
-              {homeCopy.chronicleEyebrow}
+              {p3.recentCommentsEyebrow}
             </h2>
-            <Link href={navigation.main} className="ps-spine-action ps-tap-44">
-              <span>{p3.chronicleAllMainLink}</span>
-              <span aria-hidden="true" className="ps-spine-action__arrow">
-                →
-              </span>
-            </Link>
-          </div>
 
-          <ul className="m-0 mt-4 list-none border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-0">
-            {mainChronicleRows.map((row) => (
-              <ChronicleRow key={row.year} year={row.year} entries={row.editions} />
-            ))}
-          </ul>
-        </div>
-      </section>
-
-      <section aria-labelledby="home-activities-heading" className="relative z-[10] mt-14">
-        <div className="ps-home-track border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
-            <h2
-              id="home-activities-heading"
-              className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
-            >
-              {homeCopy.chronicleSpecialLabel}
-            </h2>
-            <Link href={navigation.special} className="ps-spine-action ps-tap-44">
-              <span>{p3.chronicleAllEventsLink}</span>
-              <span aria-hidden="true" className="ps-spine-action__arrow">
-                →
-              </span>
-            </Link>
-          </div>
-
-          <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
-            <ul className="m-0 list-none p-0">
-              {specialActivityRows.map((row) => (
-                <ChronicleRow key={row.year} year={row.year} entries={row.activities} />
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {/* 5. BULLETINS · 公告（手风琴展开） */}
-      <section aria-labelledby="home-bulletins-heading" className="relative z-[10] mt-14">
-        <div className="ps-home-track border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
-          <h2
-            id="home-bulletins-heading"
-            className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
-          >
-            {homeCopy.bulletinsEyebrow}
-          </h2>
-
-          {bulletins.length === 0 ? (
-            <div className="mt-4">
-              <EmptyState message={emptyCopy.homeBulletins} />
-            </div>
-          ) : (
-            <div className="mt-4 border-y border-[var(--border-panel)] bg-[var(--bg-panel)] px-4 py-1">
-              {bulletins.map((item, bIdx) => {
-                const dateLabel = item.publishedAt.slice(0, 10);
-                const itemKey = `${item.publishedAt}-${bIdx}`;
-                if (!item.detailHtml) {
+            {recentComments.length === 0 ? (
+              <div className="mt-4">
+                <EmptyState message={p3.recentCommentsEmpty} />
+              </div>
+            ) : (
+              <ul className="ps-home-comments-panel m-0 mt-4 list-none p-0">
+                {recentComments.map((item) => {
+                  const dateLabel = item.createdAt.slice(5, 10);
                   return (
-                    <div
-                      key={itemKey}
-                      className="flex items-baseline gap-3 border-b border-[var(--row-rule-l3)] py-3 last:border-b-0"
-                    >
-                      <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                        {dateLabel}
-                      </span>
-                      {item.isPinned ? (
-                        <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
-                          {homeCopy.bulletinPinnedBadge}
-                        </span>
-                      ) : null}
-                      <div
-                        className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0"
-                        dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
-                      />
-                    </div>
+                    <li key={item.id} className="border-b border-[var(--row-rule-l3)] last:border-b-0">
+                      <Link href={item.href} className="ps-home-comment-link">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="flex min-w-0 items-baseline gap-1.5">
+                            <span className="truncate font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-primary)]">
+                              {item.authorName}
+                            </span>
+                            <span className="shrink-0 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-indigo-ink)]">
+                              · {sourceLabelMap[item.source]}
+                            </span>
+                          </div>
+                          {dateLabel ? (
+                            <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                              {dateLabel}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="ps-home-comment-excerpt">{item.excerpt}</p>
+                        <p className="ps-home-comment-target">《{item.targetTitle}》</p>
+                      </Link>
+                    </li>
                   );
-                }
+                })}
+              </ul>
+            )}
+          </div>
+        </aside>
 
-                return (
-                  <details key={itemKey} className="ps-bulletin-item">
-                    <summary className="ps-bulletin-summary">
-                      <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
-                        {dateLabel}
-                      </span>
-                      {item.isPinned ? (
-                        <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
-                          {homeCopy.bulletinPinnedBadge}
-                        </span>
-                      ) : null}
-                      <span
-                        className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
-                        dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
-                      />
-                    </summary>
-                    <div
-                      className="pr-4 pb-3.5 pl-6 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.82] text-[var(--ink-secondary)] [&_p]:my-2"
-                      dangerouslySetInnerHTML={{ __html: item.detailHtml }}
-                    />
-                  </details>
-                );
-              })}
+        <div className="order-2 min-w-0 space-y-14 lg:order-1">
+          <section aria-labelledby="home-chronicle-heading">
+            <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+                <h2
+                  id="home-chronicle-heading"
+                  className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+                >
+                  {homeCopy.chronicleEyebrow}
+                </h2>
+                <Link href={navigation.main} className="ps-spine-action ps-tap-44">
+                  <span>{p3.chronicleAllMainLink}</span>
+                  <span aria-hidden="true" className="ps-spine-action__arrow">
+                    →
+                  </span>
+                </Link>
+              </div>
+
+              <ul className="m-0 mt-4 list-none border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-0">
+                {mainChronicleRows.map((row) => (
+                  <ChronicleRow key={row.year} year={row.year} entries={row.editions} />
+                ))}
+              </ul>
             </div>
-          )}
+          </section>
+
+          <section aria-labelledby="home-activities-heading">
+            <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-2">
+                <h2
+                  id="home-activities-heading"
+                  className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+                >
+                  {homeCopy.chronicleSpecialLabel}
+                </h2>
+                <Link href={navigation.special} className="ps-spine-action ps-tap-44">
+                  <span>{p3.chronicleAllEventsLink}</span>
+                  <span aria-hidden="true" className="ps-spine-action__arrow">
+                    →
+                  </span>
+                </Link>
+              </div>
+
+              <div className="mt-4 border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
+                <ul className="m-0 list-none p-0">
+                  {specialActivityRows.map((row) => (
+                    <ChronicleRow key={row.year} year={row.year} entries={row.activities} />
+                  ))}
+                </ul>
+              </div>
+            </div>
+          </section>
+
+          {/* 5. BULLETINS · 公告（手风琴展开） */}
+          <section aria-labelledby="home-bulletins-heading">
+            <div className="border-t-2 border-[var(--ink-primary)] pt-[var(--spacing-h)]">
+              <h2
+                id="home-bulletins-heading"
+                className="m-0 font-[family-name:var(--font-display-serif)] text-[0.95rem] leading-none font-normal tracking-[0.12em] text-[var(--ink-primary)]"
+              >
+                {homeCopy.bulletinsEyebrow}
+              </h2>
+
+              {bulletins.length === 0 ? (
+                <div className="mt-4">
+                  <EmptyState message={emptyCopy.homeBulletins} />
+                </div>
+              ) : (
+                <div className="mt-4 border-y border-[var(--border-panel)] bg-[var(--bg-panel)] px-4 py-1">
+                  {bulletins.map((item, bIdx) => {
+                    const dateLabel = item.publishedAt.slice(0, 10);
+                    const itemKey = `${item.publishedAt}-${bIdx}`;
+                    if (!item.detailHtml) {
+                      return (
+                        <div
+                          key={itemKey}
+                          className="flex items-baseline gap-3 border-b border-[var(--row-rule-l3)] py-3 last:border-b-0"
+                        >
+                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                            {dateLabel}
+                          </span>
+                          {item.isPinned ? (
+                            <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
+                              {homeCopy.bulletinPinnedBadge}
+                            </span>
+                          ) : null}
+                          <div
+                            className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0"
+                            dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
+                          />
+                        </div>
+                      );
+                    }
+
+                    return (
+                      <details key={itemKey} className="ps-bulletin-item">
+                        <summary className="ps-bulletin-summary">
+                          <span className="shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)] tabular-nums">
+                            {dateLabel}
+                          </span>
+                          {item.isPinned ? (
+                            <span className="shrink-0 border border-[var(--accent-vermilion)] px-1.5 py-0.5 font-[family-name:var(--font-ui)] text-[12px] leading-none font-medium text-[var(--accent-vermilion-ink)]">
+                              {homeCopy.bulletinPinnedBadge}
+                            </span>
+                          ) : null}
+                          <span
+                            className="font-[family-name:var(--font-body-serif)] text-[0.95rem] text-[var(--ink-primary)] [&_p]:m-0 [&_p]:inline"
+                            dangerouslySetInnerHTML={{ __html: item.bodyHtml }}
+                          />
+                        </summary>
+                        <div
+                          className="pr-4 pb-3.5 pl-6 font-[family-name:var(--font-body-serif)] text-[0.9rem] leading-[1.82] text-[var(--ink-secondary)] [&_p]:my-2"
+                          dangerouslySetInnerHTML={{ __html: item.detailHtml }}
+                        />
+                      </details>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
         </div>
-      </section>
+      </div>
     </div>
   );
 }

@@ -35,7 +35,6 @@ import {
 
 import type { SessionActor } from "../auth/session.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { readEventVisibility } from "../events/visibility.ts";
 import { loadWorkCreditsByWorkIds } from "./credits.ts";
 import { isPublicWorkSlug } from "./ids.ts";
 
@@ -311,40 +310,20 @@ function loadPrimaryEvent(client: LibsqlClient, workId: string): Promise<EventRo
     });
 }
 
-/**
- * The blind-phase predicate documented at the top of this file. `nowIso` is an
- * explicit parameter so callers/tests can pin the reveal point.
- */
+/** Blind review has been removed sitewide; events are never in a blind phase. */
 export function isBlindEvent(
-  event: Pick<
+  _event: Pick<
     EventRow,
     "status" | "blind_release_mode" | "review_deadline_at" | "capabilities_config_json"
   >,
-  nowIso: string,
+  _nowIso: string,
 ): boolean {
-  if (event.status === "talk" || event.status === "archived") return false;
-  return (
-    event.status === "review" ||
-    readEventVisibility(event.capabilities_config_json).visibilityMode === "stage_anonymous" ||
-    (event.blind_release_mode === "at_deadline" &&
-      (event.review_deadline_at === null ||
-        Date.parse(nowIso) < Date.parse(event.review_deadline_at)))
-  );
+  return false;
 }
 
-/** `SHA256(event_id + ":" + work_id)` — the only permitted blind-phase key. */
+/** Deterministic SHA-256 key retained only as a helper signature for callers. */
 export function blindOrderKey(eventId: string, workId: string): string {
   return sha256Hex(`${eventId}:${workId}`);
-}
-
-function orderBlind(works: readonly WorkRow[], eventId: string): WorkRow[] {
-  return [...works].sort((left, right) => {
-    const leftKey = blindOrderKey(eventId, left.id);
-    const rightKey = blindOrderKey(eventId, right.id);
-    if (leftKey !== rightKey) return leftKey < rightKey ? -1 : 1;
-    if (left.id === right.id) return 0;
-    return left.id < right.id ? -1 : 1;
-  });
 }
 
 function orderBySlug(works: readonly WorkRow[]): WorkRow[] {
@@ -414,10 +393,7 @@ async function loadRandomWorkHref(client: LibsqlClient, work: WorkRow): Promise<
     sql: `SELECT w.id, w.slug
             FROM works w
            WHERE w.visibility = 'published' AND w.id <> ?
-             AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)
-             AND NOT EXISTS (
-               SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed <> 1
-             )`,
+             AND EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id)`,
     args: [work.id],
   });
   const pool = result.rows
@@ -456,15 +432,12 @@ export async function computeAdjacentNavigation(
   readonly randomWorkHref: string | null;
 }> {
   const { work, viewerMember } = options;
-  const nowIso = options.now ?? new Date().toISOString();
   const event = await loadPrimaryEvent(client, work.id);
   let previous: WorkRow | undefined;
   let next: WorkRow | undefined;
   if (event !== null) {
     const candidates = await loadEventWorks(client, event.id, viewerMember);
-    const ordered = isBlindEvent(event, nowIso)
-      ? orderBlind(candidates, event.id)
-      : orderBySlug(candidates);
+    const ordered = orderBySlug(candidates);
     const index = ordered.findIndex((candidate) => candidate.id === work.id);
     previous = index > 0 ? ordered[index - 1] : undefined;
     next = index >= 0 ? ordered[index + 1] : undefined;

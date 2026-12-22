@@ -49,7 +49,7 @@ export async function DELETE(
   // A hard delete removes the floor from the reading page; a soft delete blanks
   // it in place. Guest FOLIOS echoes change too. Both are already committed, so
   // only this success path refreshes them.
-  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios")]);
+  await revalidateWorkTags([cacheTag.work(slug), cacheTag.salon("folios"), cacheTag.home()]);
 
   return respond({ ok: true, mode: outcome.mode }, 200, token, sessionExpiresAt);
 }
