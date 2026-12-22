@@ -76,14 +76,8 @@ export function PaperSchemePopover({
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const [open, setOpen] = useState(false);
-  const {
-    paper,
-    readingDayPaper,
-    readingNightPaper,
-    readingLeading,
-    readingFont,
-    effectiveTheme,
-  } = useAppearanceState();
+  const { paper, readingDayPaper, readingNightPaper, readingLeading, readingFont, effectiveTheme } =
+    useAppearanceState();
   const { fontStepIndex, activeFontSizePx } = useReaderPrefs(null);
   const supportsAnchor = useSyncExternalStore(
     noopSubscribe,

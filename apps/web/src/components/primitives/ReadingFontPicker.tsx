@@ -1,7 +1,11 @@
 "use client";
 
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { DEFAULT_READING_FONT, type BuiltinReadingFont, type ReadingFont } from "@powlshaw/contracts";
+import {
+  DEFAULT_READING_FONT,
+  type BuiltinReadingFont,
+  type ReadingFont,
+} from "@powlshaw/contracts";
 import { Icon, PaperDialog, StatusNotice } from "@/components/primitives";
 import { formatSiteCopy } from "@/config/site-copy";
 import { applyReadingFontToDom, useAppearanceState } from "@/lib/ui/appearance";
@@ -205,7 +209,10 @@ export function ReadingFontPicker({ compact = false }: Readonly<ReadingFontPicke
   const activeFontLabel = useMemo(() => {
     const customId = extractCustomFontId(readingFont);
     if (customId) {
-      return customFonts.find((f) => f.id === customId)?.label ?? readingPaperCopy.readingFontCustomSectionTitle;
+      return (
+        customFonts.find((f) => f.id === customId)?.label ??
+        readingPaperCopy.readingFontCustomSectionTitle
+      );
     }
     const builtinKey = readingFont as BuiltinReadingFont;
     return (
@@ -303,7 +310,9 @@ export function ReadingFontPicker({ compact = false }: Readonly<ReadingFontPicke
                     aria-pressed={active}
                     onClick={() => handleSelectCustom(meta)}
                     className={`flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 border-0 bg-transparent px-2 text-left ${
-                      compact ? "min-h-[44px]" : "min-h-[34px] [@media(pointer:coarse)]:min-h-[44px]"
+                      compact
+                        ? "min-h-[44px]"
+                        : "min-h-[34px] [@media(pointer:coarse)]:min-h-[44px]"
                     } ${active ? "text-[var(--accent-vermilion-ink)]" : "text-[var(--ink-primary)]"}`}
                   >
                     <span className="min-w-0 truncate text-[14px] font-normal">{meta.label}</span>
@@ -318,7 +327,9 @@ export function ReadingFontPicker({ compact = false }: Readonly<ReadingFontPicke
                     })}
                     onClick={() => void handleDeleteCustom(meta)}
                     className={`inline-flex shrink-0 cursor-pointer items-center justify-center border-0 border-l border-[var(--border-hair)] bg-transparent px-2 text-[var(--ink-muted)] hover:text-[var(--accent-vermilion-ink)] ${
-                      compact ? "min-h-[44px] min-w-[44px]" : "min-h-[34px] min-w-[34px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
+                      compact
+                        ? "min-h-[44px] min-w-[44px]"
+                        : "min-h-[34px] min-w-[34px] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
                     }`}
                   >
                     <Icon name="x" size={13} />
@@ -416,7 +427,9 @@ export function ReadingFontPicker({ compact = false }: Readonly<ReadingFontPicke
                     >
                       {item.fullName || item.family}
                     </span>
-                    <span className="shrink-0 text-[12px] text-[var(--ink-muted)]">{item.style}</span>
+                    <span className="shrink-0 text-[12px] text-[var(--ink-muted)]">
+                      {item.style}
+                    </span>
                   </button>
                 ))}
               </div>

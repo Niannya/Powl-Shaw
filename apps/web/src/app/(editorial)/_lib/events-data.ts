@@ -612,7 +612,8 @@ export async function loadCurrentReadingNavigation(): Promise<readonly CurrentRe
   for (const row of res.rows) {
     const slug = typeof row["slug"] === "string" ? row["slug"].trim() : "";
     const title = typeof row["title"] === "string" ? row["title"].trim() : "";
-    const status = row["status"] === "active" ? "active" : row["status"] === "recruiting" ? "recruiting" : null;
+    const status =
+      row["status"] === "active" ? "active" : row["status"] === "recruiting" ? "recruiting" : null;
     if (!slug || !title || !status) continue;
     items.push({ slug, title, status });
   }
