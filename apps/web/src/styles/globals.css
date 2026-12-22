@@ -81,6 +81,12 @@ h1[tabindex="-1"]:focus-visible {
   outline: none;
 }
 
+/* SearchModal input relies on its parent form's 2px primary-ink focus-within underline */
+.ps-search-modal-input:focus,
+.ps-search-modal-input:focus-visible {
+  outline: none;
+}
+
 [id] {
   scroll-margin-top: calc(var(--shell-visible-h, var(--shell-total-h)) + 12px);
 }
@@ -1605,7 +1611,12 @@ dialog.ps-paper-drawer[open] {
   transition:
     color var(--dur-hover) var(--ease-editorial),
     border-color var(--dur-hover) var(--ease-editorial),
-    background-color var(--dur-hover) var(--ease-editorial);
+    background-color var(--dur-hover) var(--ease-editorial),
+    transform var(--dur-hover) var(--ease-editorial);
+}
+
+.ps-back-to-top[data-clear-footer="true"] {
+  transform: translateY(calc(-1 * var(--ps-footer-lift, 4rem)));
 }
 
 .ps-back-to-top:hover,

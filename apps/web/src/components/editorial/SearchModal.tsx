@@ -232,7 +232,7 @@ export function SearchModal({ open, onClose, shortcutLabel }: Readonly<SearchMod
             onKeyDown={handleKeyDown}
             placeholder={modalCopy.inputPlaceholder}
             aria-label={modalCopy.dialogTitle}
-            className="min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[16px] text-[var(--ink-primary)] focus:outline-none sm:text-[0.95rem]"
+            className="ps-search-modal-input min-h-[44px] w-full border-0 bg-transparent px-0 py-1.5 font-[family-name:var(--font-body-serif)] text-[16px] text-[var(--ink-primary)] focus:outline-none sm:text-[0.95rem]"
           />
           <kbd
             lang="en"

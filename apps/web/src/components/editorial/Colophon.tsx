@@ -87,7 +87,10 @@ export function Colophon({
       </div>
 
       {/* Lower Bar: Copyright + Frameless Monochrome Icon Strip */}
-      <div className="border-t border-[var(--border-hair)] bg-[var(--bg-whisper)]">
+      <div
+        data-ps-colophon-bar="true"
+        className="border-t border-[var(--border-hair)] bg-[var(--bg-whisper)]"
+      >
         <div className="mx-auto flex max-w-[1200px] flex-col items-center justify-between gap-2 px-4 py-3.5 sm:flex-row sm:px-6">
           <p className="m-0 font-[family-name:var(--font-body-serif)] text-[0.8125rem] tracking-[0.03em] text-[var(--ink-muted)] tabular-nums">
             {p3.copyrightLine}

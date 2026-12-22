@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useClientPathname } from "@/lib/ui/client-pathname";
 
 function subscribeScroll(onStoreChange: () => void): () => void {
@@ -21,6 +21,7 @@ function getServerScrollSnapshot(): boolean {
 /**
  * Scroll-aware floating Back-to-Top control (modern-web-guidance `scroll-position-aware-elements`):
  * - Uses `useSyncExternalStore` over passive `scroll` listener for zero effect-cascading renders
+ * - Smoothly lifts via compositor `transform` above the lower colophon icon strip when scrolled to bottom
  * - Circular minimal button matching PowlShaw paper-ink palette; hides cleanly on `/` & `/desk/editor*`
  * - Respects `prefers-reduced-motion: reduce`
  */
@@ -35,6 +36,59 @@ export function BackToTopButton() {
 
   const isHiddenRoute =
     pathname === "/" || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/");
+
+  useEffect(() => {
+    if (isHiddenRoute || !scrolled) return;
+    let rafId: number | null = null;
+    let barHeight = 0;
+    const bar = document.querySelector<HTMLElement>('[data-ps-colophon-bar="true"]');
+    const measureBar = () => {
+      barHeight = bar ? bar.offsetHeight : 0;
+    };
+
+    const updateFooterClearance = () => {
+      rafId = null;
+      const btn = buttonRef.current;
+      if (!btn || barHeight <= 0) {
+        btn?.removeAttribute("data-clear-footer");
+        btn?.style.removeProperty("--ps-footer-lift");
+        return;
+      }
+      const distFromBottom =
+        document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      const overlap = Math.max(0, barHeight - distFromBottom);
+      if (overlap > 0) {
+        btn.style.setProperty("--ps-footer-lift", `${Math.ceil(overlap)}px`);
+        btn.setAttribute("data-clear-footer", "true");
+      } else {
+        btn.removeAttribute("data-clear-footer");
+        btn.style.removeProperty("--ps-footer-lift");
+      }
+    };
+
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(updateFooterClearance);
+    };
+
+    const onResize = () => {
+      measureBar();
+      schedule();
+    };
+
+    measureBar();
+    updateFooterClearance();
+    const ro = bar ? new ResizeObserver(onResize) : null;
+    if (bar && ro) ro.observe(bar);
+    window.addEventListener("scroll", schedule, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("scroll", schedule);
+      window.removeEventListener("resize", onResize);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+    };
+  }, [isHiddenRoute, scrolled, pathname]);
 
   if (isHiddenRoute || !scrolled) {
     return null;
