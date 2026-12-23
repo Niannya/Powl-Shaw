@@ -32,5 +32,7 @@ export * from "./algorithms/review-metrics.ts";
 export * from "./algorithms/empty-room-codec.ts";
 export * from "./algorithms/empty-room-canvas.ts";
 export * from "./algorithms/vertical-cjk-layout.ts";
+export * from "./algorithms/wander-text.ts";
+export * from "./mobile/index.ts";
 export { z } from "zod";
 export * from "./dto/askbox.ts";

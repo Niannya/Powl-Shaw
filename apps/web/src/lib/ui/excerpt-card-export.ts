@@ -236,6 +236,7 @@ export function wrapKinsokuLines(
       continue;
     }
 
+    const paragraphStart = result.length;
     const tokens = tokenizeLineForWrap(trimmed);
     let curTokens: string[] = [];
     let isFirstLineOfParagraph = true;
@@ -361,6 +362,30 @@ export function wrapKinsokuLines(
     if (curTokens.length > 0) {
       pushLine(curTokens.join(""));
     }
+
+    // A closing book title mark still leaves just one visible Han character.
+    const last = result.at(-1);
+    const previous = result.at(-2);
+    if (result.length - paragraphStart < 2 || !previous || !last) continue;
+    if (!/^\p{Script=Han}》?$/u.test(last.text)) continue;
+    const chars = Array.from(
+      new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(previous.text),
+      (part) => part.segment,
+    );
+    if (chars.length < 4) continue;
+    const pulled = chars.pop()!;
+    const remaining = chars.join("");
+    // Preserve atomic Latin tokens, paired punctuation and the previous line's kinsoku.
+    if (
+      isClosingPunctToken(pulled) ||
+      isOpeningPunctToken(chars.at(-1)!) ||
+      tokenizeLineForWrap(previous.text).at(-1) !== pulled ||
+      remaining.endsWith(" ") ||
+      measureWidth(pulled + last.text) > currentLimit()
+    )
+      continue;
+    result[result.length - 2] = { ...previous, text: remaining };
+    result[result.length - 1] = { ...last, text: pulled + last.text };
   }
 
   while (result.length > 0 && result[result.length - 1]!.isSpacer) {

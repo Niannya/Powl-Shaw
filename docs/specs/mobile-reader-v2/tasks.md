@@ -46,19 +46,19 @@
 
 ## Track 1 · `DP-1` 契约核、标准原生 SQLite、补丁版 `foliate-js`、黄金阅读原型与 `P0-B` 真机竞速
 
-- [ ] **T-5**：落地 `DP-1` 共享契约与纯算法核（`TextLocator`、`wander-text-v1`、`fnv1a32 paperIndex`、角色感知 OKLab 极暗求解器 + 纯函数主题派生、单调漫画半页槽与 `ComicLocator`、`ReaderEnvelope`、20 步 `JumpHistory`、`excerpt-card-export.ts` 末行单字平衡回拉、直白+同源词典 + 全量 Vitest 单元测试）
+- [x] **T-5**：落地 `DP-1` 共享契约与纯算法核（`TextLocator`、`wander-text-v1`、`fnv1a32 paperIndex`、角色感知 OKLab 极暗求解器 + 纯函数主题派生、单调漫画半页槽与 `ComicLocator`、`ReaderEnvelope`、20 步 `JumpHistory`、`excerpt-card-export.ts` 末行单字平衡回拉、直白+同源词典 + 全量 Vitest 单元测试）
   - **FR/DP**：FR-1 / DP-1
   - **前置**：T-4
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`packages/contracts/src/mobile/**`、`packages/contracts/src/algorithms/wander-text.ts`、`packages/contracts/src/index.ts`、`apps/web/src/lib/ui/excerpt-card-export.ts`、`tests/mobile-contracts.test.ts`
   - **验证**：`pnpm test tests/mobile-contracts.test.ts && pnpm typecheck`
-- [ ] **T-6**：vendored 并打安全/流式补丁于 `johnfactotum/foliate-js`（MIT，锁 Commit + `LICENSE`、去 PDF/旧 `fflate`/`BlobReader`、禁 `allow-scripts`、接 `@zip.js/zip.js` 偏移流式读取、提取纯数据 `footnoteTap.runs`）+ `100+` 恶意 EPUB 生成与沙箱压测套件
+- [x] **T-6**：vendored 并打安全/流式补丁于 `johnfactotum/foliate-js`（MIT，锁 Commit + `LICENSE`、去 PDF/旧 `fflate`/`BlobReader`、禁 `allow-scripts`、接 `@zip.js/zip.js` 偏移流式读取、提取纯数据 `footnoteTap.runs`）+ `100+` 恶意 EPUB 生成与沙箱压测套件
   - **FR/DP**：FR-4 / DP-4
   - **前置**：T-5
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/vendor/foliate-js/**`、`apps/mobile/src/formats/**`、`apps/mobile/src/reader/protocol.ts`、`apps/mobile/src/reader/sandbox-runtime.ts`、`tests/mobile-foliate-security.test.ts`
   - **验证**：`pnpm test tests/mobile-foliate-security.test.ts` + `epubcheck` 样本校验
-- [ ] **T-7**：落地 Android 原生层（`androidx.sqlite:sqlite-bundled` 标准 SQLite `>=3.46` 无 SQLCipher 16 KiB 页对齐 + FTS5 `secure-delete=1` + 短会话流式资源服务 + 禁 `CapacitorCookies`/`CapacitorHttp` 全局 JS 桥 + `ReaderHostPort` 方案 C 跨源 AssetLoader / 方案 A′ 保底桥）及 iOS Swift 对应原生桥代码
+- [x] **T-7**：落地 Android 原生层（`androidx.sqlite:sqlite-bundled` 标准 SQLite `>=3.46` 无 SQLCipher 16 KiB 页对齐 + FTS5 `secure-delete=1` + 短会话流式资源服务 + 禁 `CapacitorCookies`/`CapacitorHttp` 全局 JS 桥 + `ReaderHostPort` 方案 C 跨源 AssetLoader / 方案 A′ 保底桥）及 iOS Swift 对应原生桥代码
   - **FR/DP**：FR-2 / DP-2
   - **前置**：T-5
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）

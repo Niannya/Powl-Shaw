@@ -21,6 +21,8 @@ import androidx.activity.OnBackPressedCallback;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.BridgeWebViewClient;
+import com.powlshaw.app.nativeio.PowlShawReaderHostPlugin;
+import com.powlshaw.app.nativeio.PowlShawSqlitePlugin;
 import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.util.Collections;
@@ -137,6 +139,7 @@ public class MainActivity extends BridgeActivity {
     }
 
     private String getActiveOrigin() {
+        if (bridge != null && bridge.getServerUrl() == null) return "https://localhost";
         String savedHost = getValidatedCustomHost();
         if (savedHost != null) {
             return PowlShawAndroidUtils.httpsOrigin(savedHost, prefs.getInt(KEY_CUSTOM_PORT, -1));
@@ -289,6 +292,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(PowlShawClipboardPlugin.class);
+        registerPlugin(PowlShawSqlitePlugin.class);
+        registerPlugin(PowlShawReaderHostPlugin.class);
         super.onCreate(savedInstanceState);
 
         if (savedInstanceState != null) {
@@ -301,6 +306,10 @@ public class MainActivity extends BridgeActivity {
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
         WebView webView = this.bridge.getWebView();
+        PowlShawReaderHostPlugin reader = (PowlShawReaderHostPlugin)
+            bridge.getPlugin("PowlShawReaderHost").getInstance();
+        webView.removeJavascriptInterface("CapacitorCookiesAndroidInterface");
+        webView.removeJavascriptInterface("CapacitorHttpAndroidInterface");
         WebSettings settings = webView.getSettings();
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setDomStorageEnabled(true);
@@ -332,6 +341,7 @@ public class MainActivity extends BridgeActivity {
             new OnBackPressedCallback(true) {
                 @Override
                 public void handleOnBackPressed() {
+                    if (reader.dismissIsolated()) return;
                     WebView wv = bridge != null ? bridge.getWebView() : null;
                     String currentUrl = wv != null ? wv.getUrl() : null;
                     if (wv != null && PowlShawAndroidUtils.isLocalOfflineShellUrl(currentUrl)) {
@@ -363,10 +373,19 @@ public class MainActivity extends BridgeActivity {
         this.bridge.setWebViewClient(
             new BridgeWebViewClient(this.bridge) {
                 @Override
+                public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                    reader.invalidate();
+                    super.onPageStarted(view, url, favicon);
+                }
+
+                @Override
                 public WebResourceResponse shouldInterceptRequest(
                     WebView view,
                     WebResourceRequest request
                 ) {
+                    if (request != null && reader.isReaderHost(request.getUrl())) {
+                        return reader.intercept(request, false);
+                    }
                     if (request != null && "POST".equalsIgnoreCase(request.getMethod())) {
                         Uri url = request.getUrl();
                         if (
@@ -398,6 +417,8 @@ public class MainActivity extends BridgeActivity {
 
                     String scheme = target.getScheme();
                     String host = target.getHost();
+                    if (reader.isReaderHost(target)) return request.isForMainFrame();
+                    if (!request.isForMainFrame()) return true;
                     String currentUrl = view.getUrl();
                     boolean isHttp =
                         "https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme);
@@ -427,7 +448,7 @@ public class MainActivity extends BridgeActivity {
                     // Only save/clear custom mirror host when offline.html explicitly signals it,
                     // preventing external links (e.g. GitHub Releases) from hijacking KEY_CUSTOM_HOST.
                     if (
-                        fromLocalShell &&
+                        defaultHost != null && fromLocalShell &&
                         request.isForMainFrame() &&
                         host != null &&
                         isHttp
@@ -462,7 +483,7 @@ public class MainActivity extends BridgeActivity {
                         ("http".equalsIgnoreCase(scheme) &&
                             ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host)));
                     if (
-                        savedHost != null &&
+                        defaultHost != null && savedHost != null &&
                         host != null &&
                         savedHost.equalsIgnoreCase(host) &&
                         isHttpsOrLocal
@@ -562,7 +583,7 @@ public class MainActivity extends BridgeActivity {
 
         // After a restore getIntent() is still the launch intent; replaying its shortcut would discard the saved page.
         boolean handledShortcut = savedInstanceState == null && handleShortcutIntent(getIntent());
-        if (!handledShortcut) {
+        if (!handledShortcut && defaultHost != null) {
             if (savedInstanceState != null && lastKnownUrl != null && !lastKnownUrl.isEmpty()) {
                 webView.loadUrl(lastKnownUrl);
             } else {
