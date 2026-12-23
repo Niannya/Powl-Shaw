@@ -6,6 +6,16 @@ Status: approved (2026-12-23)
 > 现行工程红线与目录索引见仓库根 [AGENTS.md](../../AGENTS.md)。
 
 ---
+## 2026-12-23 `v0.2.12` 后续 UI 精修与 `D92–D96` 全站规格基线统一（`550b061` + `mobile-reader-v2` V2.1）
+
+- **现网后续 UI 精修（`8572af4`、`550b061`）**：`BackToTopButton` 自动避让底部奥付栏并移除 `SearchModal` 重复焦点环；精修扉页 `GateFrameButton` 排印字重/间距并精确居中对齐菱标 `❖`；生产站点 `https://powlshaw.com` 运行于 Cloudflare `Full (strict)` → Vercel `sin1`（Node 24）+ Turso 53 表（迁移 `0014`）+ `sw.js v5` + `verify-tokens-contrast.mjs` **1,118 项** 0 违规。
+- **全站规格基线同步（`D92–D96`）**：结合四轮移动阅读器 V2 规划会话（`M01–M12` × `Q1–Q11`）与四轮 Codex 终审成果（收口于 [`docs/specs/mobile-reader-v2/`](../specs/mobile-reader-v2/README.md)），同步统一全仓与本地规格口径：
+  - **`D92`（已上线 `v0.2.10`）**：全仓彻底取消盲审规则（保留 `draft`/`pending_review`/`members_only`、历史 `submitted_sealed` 非公开防覆盖、永久 `slug`、未认领笔名保护、`has_heimu_spoiler` 与 `D85` `reviewer_user_id` 零暴露）。
+  - **`D93`（已拍板待 Track 4 施工）**：Web 与 App 全站取消自动章节剧透锁与强制折遮框（清除三处长评折遮并保留 `has_spoiler_warning` 为不抹正文的一行直白提示；共读新章首读默认清洁纸面、章末一键查看批注；保留 `taken_down` 0 秒下架与正文手动 `[黑幕]`）。
+  - **`D94`（已拍板待 Track 4 施工）**：解耦共读书目三态（`taken_down` 版权下架联网清本地正文缓存、`deleted_at` 普通软删隐藏公开入口但老报名成员照常读写、`concluded` 已结营继续开放补报名写批注）。
+  - **`D95`（已拍板待 Tracks 0–5 施工）**：App V2 转向本地优先阅读器架构（Capacitor 8.7.1 + `ReaderHostPort` 方案 C/A′ + 补丁版 `foliate-js` 禁用 `allow-scripts` + `PowlShawCommunity/2` 单层顶栏融合），**取消本地加密与离线租约**（整书无限期离线、弃用带 SQLCipher 的 `@capacitor-community/sqlite`，改用标准原生 SQLite 物理双分区 20 表 + FTS5 `secure-delete`），放弃 PDF、主保 `EPUB/TXT/MD/CBZ/ZIP/固定版式EPUB`（`MOBI/AZW3` 独立内存门禁），并采用 Google Drive / OneDrive BYOS `.ndjson` 批次日志段（服务端 `0015` 扩展至 63 表并同步修 `bundle.ts`，严守免费额度 \$0 超额）。
+  - **`D96`（已拍板，视觉 7 项待续议）**：App V2 保留 V6 素纸底蕴与 10 套阅读背景，全应用交互文案 100% 直白化（`书架 / 共读 / 社区 / 我的`，零文艺修饰），4 色×3 样式划线 120 组对比度门禁；7 项视觉细则待后续会话拍板并沉淀 `visual-system.md`。
+
 ## 2026-12-23 扉页 K1-C、纯黑 DK2 / 日间 L1、生产 P0 SQL 修复、RC1 最近评论与 BL1 公告台重构基线（`v0.2.12`）
 
 - **扉页 `K1-C` 与错误文案**：主门更名为 `Fly Me To The Dawn`（`Newsreader` 480 / `16px` / `224px`），次门改指向 `/reading`「共读室」（思源宋体 600 / `16px` / 次墨 / `180px`），菱标居中对齐且悬停/聚焦文字与菱标同步转朱砂/夜窑红；错误页文案更新为「此门不能从这一侧打开」/「当前入口未加载，请重试或返回首页。」。

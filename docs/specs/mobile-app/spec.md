@@ -1,8 +1,10 @@
-Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
+Status: approved (2026-12-18 · 2026-12-23 同步至现网 app-v0.2.12，下一代本地优先阅读器架构见 mobile-reader-v2)
 
-# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（v0.1–v0.2.5）
+# 破晓（PowlShaw）跨平台移动端 APP 封装与适配技术规格（V1 现网基线：`v0.1.0–v0.2.12`）
 
-> 本规格基于与主创逐项确认的 8 项产品与工程决策（`/grill-me`）以及 V6.0+ 现网基线（`AGENTS.md`、`docs/superpowers/specs/v6/02-design-system.md`、`D76–D91`）制定，并严格遵循 `modern-web-guidance`（`form-factor-adaptation`、`navbar`）、Android 15/16 Edge-to-Edge & Predictive Back 规范、Apple HIG / iOS 隐私清单（`PrivacyInfo.xcprivacy`）规范。
+> **演进提示（2026-12-23）**：本文档记录**当前线上正在运行的 V1 跨端客户端（`v0.1.0–v0.2.12`，远程主站封装 + 双轨离线书架）**的实现规格与发版基线。面向下一代**本地优先原生分页阅读器 + 个人书架 + 无加密整书离线 + 个人云盘 BYOS + 全应用直白文案 + 全站去剧透锁**的 V2 方案已拍板收口于 [**`docs/specs/mobile-reader-v2/`**](../mobile-reader-v2/README.md)（`design.md` 已批准、`spec.md` 与 `optimization-backlog-and-next-steps.md` 已完成四轮 Codex 终审）。
+
+> 本规格基于与主创逐项确认的决策以及 V6.0+ 现网基线（`AGENTS.md`、`docs/superpowers/specs/v6/02-design-system.md`、`D76–D96`）制定，并严格遵循 `modern-web-guidance`（`form-factor-adaptation`、`navbar`）、Android 15/16 Edge-to-Edge & Predictive Back 规范、Apple HIG / iOS 隐私清单（`PrivacyInfo.xcprivacy`）规范。
 
 ---
 
@@ -122,7 +124,7 @@ Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
   - Android `MainActivity.java` 定制 `BridgeWebViewClient`，仅在真实网络层故障（忽略 `ERROR_UNKNOWN`）与上游 `502–504` 网关异常时跳往 `offline.html?reason=...&code=...`，保留站点自身 `403`/`404`/`500` 页面；同时记住用户从 `offline.html` 显式保存的单个自定义 HTTPS 镜像域名，不放开通配符 `*`。
 - **双轨离线阅读缓存与离线书架**：
   - `apps/web/src/lib/ui/offline-cache.ts` 实现 IndexedDB（`powlshaw-offline-reading-v1`）+ Capacitor `Filesystem`（`Directory.Data/offline-library/`）双向镜像；
-  - 自动留存近期 30 篇已展卷公开作品/已解锁共读章（可开关与清空），阅读眉栏与移动工具抽屉提供一键「离线保存」钉选；严守盲审与共读防剧透红线；
+  - 自动留存近期 30 篇已展卷公开作品/共读章（可开关与清空），阅读眉栏与移动工具抽屉提供一键「离线保存」钉选；严守 `draft`/`members_only`、`taken_down` 与 `opaqueAccountScope` 隔离红线（`D92` 已于 `v0.2.10` 全仓移除盲审规则；`D93/D95` 已拍板在 V2 全站取消自动剧透锁并支持整书无限期无加密离线）；
   - 站内 `/offline` 与原生 `offline.html` 内置离线书架与素纸阅读器，彻底断网冷启动亦可直接阅读。
 - **弱网优化**：
   - `apps/web/public/sw.js` 严格仅缓存公开静态资源（`/fonts/*`、`/_next/static/*`、`/brand/*`、`/plates/*`、`/textures/*` 及 manifest），零缓存任何动态 HTML、私密 API 与 `Set-Cookie` 响应；
@@ -164,17 +166,24 @@ Status: approved (2026-12-18 · 2026-12-20 同步至 app-v0.2.5)
 
 ---
 
-## 8. Android 客户端与离线阅读器打磨（2026-12-22，未发版）
+## 8. `v0.2.6–v0.2.12` 现网持续演进记录（2026-12-20 – 2026-12-23）
 
-- **离线阅读器**（`apps/mobile/scripts/build-shell.mjs`）：
-  - 阅读态整页即纸面，状态栏、`theme-color` 与正文底色同取当前纸色，退出后恢复页面底色。Android 15+ 忽略 `StatusBar.setBackgroundColor`，由页面自绘的安全区色带承担同一效果。
-  - 顶栏为浮层，可经 `^` 收起、经右上角耳签恢复，切换时正文零位移，偏好记忆在本机。
-  - 行距三档 `1.68 / 1.92 / 2.16`，与 `READING_LEADING_OPTIONS` 同键同值。阅读位置按「段落序号 + 段内比例」保存，改字号、行距或旋屏后仍停在原处。
-  - 同书上一章 / 下一章只指向已缓存且当前账号可见的章节，点击时再次核对账号；中间有未缓存章节时明示为「下一篇已缓存章节」。作品章节顺序取自目录（`chapterOrder`），此前缓存的作品章节需重新打开一次才有导航。
-  - 页内唯一脚本以 SHA-256 写入 CSP，缓存正文中的内联脚本即使绕过净化也无法执行。
-- **外观同步**：`offline-library/appearance.json` 含 `theme`（`system | light | dark`）、昼夜纸色与 `readingLeading`。主站与离线中心都会写入，以最后一次改动为准；主站设置未变时不重复写盘。
-- **离线缓存**：自动缓存遇到内容完全相同的条目时，5 分钟内且已是最新则不写盘，否则只更新时间索引，不再跨桥重传正文。淘汰顺序不变。
-- **原生体验**：软键盘弹出时隐藏 `AppBottomNav`；轻触当前页签平滑回顶；`<Link>` 导航经 `onRouterTransitionStart` 触发进度线与慢网提示。
-- **Android 外壳**：错误页携带 Chromium 错误名（仅限 `ERR_*`）；渲染进程 30 秒内再次崩溃时停在离线中心；自定义镜像保留端口；站内路由切换后被系统回收也能回到最后一页。
-- **R8 暂不启用**：现有规则下编译无 R8 警告、无缺失类，反射入口全部保留，但压缩包尚未在真机运行。启用方式与真机检查项见 `apps/mobile/android/app/proguard-rules.pro`。
-- **`v0.2.9` 离线阅读字体与外观双向同步**：原生离线中心补齐 8 组阅读字体键与光学缩放比例，支持通过设备本地文件导入 `.ttf / .otf / .woff2`（≤ 30 MB、魔数校验、IndexedDB 离线持久化、`FontFace(ArrayBuffer)` 零 CSP 弱化载入）；`offline-library/appearance.json` 增补 `readingFont` 与 `updatedAt`，`NativeAppBridge` 在初始化及回前台时拉取较新离线改动，实现线上与原生离线中心双向同步。
+- **`v0.2.6`（R2 指纹镜像直连与 Android 系统浏览器交接）**：
+  - `/api/app/download/[tag]/[platform]` 接入 R2 `media` 桶指纹镜像预签名 `307`（经 MIME/字节数/`PK\x03\x04` 校验，保留真实 `Content-Length` 与原生 `Range` 断点续传，307 响应 `private, no-store`，中转回退仅限响应头超时并支持 `?resolve=1`/`?relay=1`）；
+  - Android 原生端先同源解析 R2 地址再触发 `Intent.ACTION_VIEW` 交由系统完整浏览器下载，根治 Chrome Custom Tab `DownloadInterstitial` 100% 卡死；`MainActivity.java` 拦截 `/api/app/download/` 与 `setDownloadListener`，`*.vercel.app` 自动收敛至 `https://powlshaw.com`。
+- **`v0.2.7`（双轨共读续读同步）**：配合迁移 `0013` 落地共读室双轨进度记忆与同页签账号隔离本地兜底。
+- **`v0.2.8`（跨端原生图片剪贴板与三档阅读顶栏）**：Android 新增 `PowlShawClipboardPlugin.java`、iOS 在 `SceneDelegate.swift` 内置 `PowlShawClipboardPlugin`（`UIPasteboard` PNG），打通 QQ/微信书摘图片复制；配合三档响应式阅读顶栏（外置 `^`/`v` 隐藏钮）与跨段选区书摘分享。
+- **`v0.2.9`（PR #1 安全加固、原生离线阅读器与 8 字体/本地字体双向同步）**：
+  - **离线阅读器与外观双向同步**：离线正文经 `<template>` DOM 净化 + SHA-256 哈希锁入 CSP；支持三档行距（`1.68 / 1.92 / 2.16`）、8 组阅读字体键（含光学缩放）与纯本地 IndexedDB 导入（`.ttf/.otf/.woff2` ≤ 30 MB、零上传、零 CSP 弱化）、可收起浮层顶栏、按段落+比例续读与同书上下章导航；`offline-library/appearance.json` 增补 `readingFont` 与 `updatedAt` 实现主站与离线中心双向同步。
+  - **Android 原生加固**：`onReceivedError` 携带 `ERR_*` 错误名、`onRenderProcessGone` 渲染进程 30 秒连续崩溃停在离线中心、进程回收恢复最后阅读页、关闭国产 ROM 强行反色、`FileProvider` 收紧至 `clipboard/` 与 `shares/`、`PowlShawClipboardPlugin` 移入后台 I/O 线程、新增 4 项桌面长按快捷方式、软键盘弹出自动隐藏 `AppBottomNav`、轻触当前页签平滑回顶与 `onRouterTransitionStart` 导航进度线。R8 暂不启用（启用指南见 `apps/mobile/android/app/proguard-rules.pro`）。
+- **`v0.2.10`（Android 10+ 单槽 `MediaStore` 图片剪贴板、时光机安全区与去盲审）**：
+  - `PowlShawClipboardPlugin.java` 在 Android 10+ 改用单槽 `Pictures/PowlShaw` 公共 `MediaStore` URI（严格校验 `update == 1`、串行提交与 5s 超时防误删、仅清自有旧槽位）+ `AndroidManifest.xml` `<queries>` 显式授权 QQ/微信/输入法及 `FileProvider` 降级；
+  - `/past` 时光机补齐 `var(--safe-area-top)` 解决 Android 状态栏压字；全仓彻底移除盲审规则（`D92`）。
+- **`v0.2.11`（S3-A/N1 纸阶同步与 5 分钟合批阅读时长）**：原生启动底色与离线中心同步日间 S3-A / 夜间 N1 色板；共读网络写库合批为 5 分钟活跃批/切章/离页 `sendBeacon`。
+- **`v0.2.12`（纯黑 `DK2` 深色大修、离线壳同步与 SW `v5`）**：全面同步纯黑 `DK2` 纸阶（`#0B0B0C / #1D1D21 / #28282E`）、独立面板与纯黑遮罩至离线中心与双端原生底色，`/sw.js` 升级至 **`powlshaw-static-v5`**，全仓对比度门禁升至 **1,118 项** 0 违规。
+
+---
+
+## 9. 下一代演进：向 `mobile-reader-v2` 过渡
+
+后续针对移动端 APP 的本地书架、沉浸式分页阅读核（`foliate-js` MIT 补丁版）、漫画专精模式、取消本地加密与离线租约、全站取消剧透折遮与个人云盘 BYOS 同步的架构与施工规格，统一由 [**`docs/specs/mobile-reader-v2/`**](../mobile-reader-v2/README.md) 管辖（保留 Capacitor `8.7.1` 与 `v0.2.12 → V2` 三源无损覆盖迁移路径，无需发布过渡包）。

@@ -1,11 +1,11 @@
-# 03 成员身份、13 暴露面隔离马甲、个人主页与站内信箱（V6.0+）
+# 03 成员身份、隔离马甲、个人主页与站内信箱（V6.0+ · 2026-12-23 基线）
 
-> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
-> - **统一主页与跨账号本地隔离**：贯彻 `D80` 单账号 `/authors/<主页名>` + 月窗双环圆头像特许；`POST /api/auth/{login,register}` 返回不可逆 `accountScope`（`opaqueAccountScope(userId)`），客户端登录/注册与登出实时同步并清理本地草稿、进度队列与受限离线书架条目。
-> - **笔名治理、隐形字符与精确认领回滚**：`text-validation.ts` 阻断 `U+3164`/`U+2800`/`U+200B`/控制符/Bidi 覆写（兼容合法 Emoji 昵称）；`mergePens()` 精准降级 `[PS_CLAIM_V1:legacy:...]` 为 `work_first`；`approvePenNameClaim` 逐篇记录 transfer ledger 映射支持多篇跨笔名认领精确回滚。
-> - **通知、RSS 与检索隐私**：收件箱与个人/单笔名 RSS 仅保留经目标表 `author_id`/`judge_display_name` 确证的署名，其余命中 `users.username` 的历史记录统一脱敏为 `'成员'`（防跨账号误关联与登录名泄露）；共读下架同步隐藏收件箱与未读数中的气泡摘要；全站活跃用户主页零公开作品亦可按昵称/主页名/笔名检出且绝不检索 `username`。
+> **2026-12-23 现网实态与 `v0.2.12+` / `D92` 基线同步**：
+> - **统一主页、查询缓存与去盲审（`D80`、`D92`、`v0.2.10`–`v0.2.12`）**：贯彻 `D80` 单账号 `/authors/<主页名>` + 月窗双环圆头像特许；`v0.2.10` 全仓彻底移除盲审规则（不再存在未揭面拦截与 `answered_held` 新盲审暂存，但严格保留 `claimed_by_user_id IS NOT NULL` 未认领笔名保护、`D85` 临时署名评议隔离与 `strictly_isolated` 隔离笔名保护）；`v0.2.11` 将 `author-profile.ts` 跨表 `OR` 拆为命中索引的 `UNION ALL` 并接入公开主页标签缓存；`v0.2.12` 修复管理台筛选账号沿用旧笔名及禁止自动分配 `strictly_isolated` 独立笔名。
+> - **跨账号本地隔离与隐形字符防线**：`POST /api/auth/{login,register}` 返回不可逆 `accountScope`（`opaqueAccountScope(userId)`），客户端登录/注册与登出实时同步并清理本地草稿、进度队列与受限离线书架条目；`text-validation.ts` 阻断 `U+3164`/`U+2800`/`U+200B`/控制符/Bidi 覆写；`approvePenNameClaim` 逐篇记录 transfer ledger 映射支持多篇跨笔名认领精确回滚。
+> - **通知、RSS 与检索隐私**：收件箱与个人/单笔名 RSS 仅保留经目标表 `author_id`/`judge_display_name` 确证的署名，其余命中 `users.username` 的历史记录统一脱敏为 `'成员'`；顶栏未读消息采用 60s 新鲜度合并；共读下架同步隐藏收件箱与未读数中的气泡摘要；全站活跃用户主页零公开作品亦可按昵称/主页名/笔名检出且绝不检索 `username`。
 
-> 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/03-identity-authors.md`（V5.10.1）
 > 阶段：账号/笔名/个人主页骨架 P2；私密抽屉与信箱 P5 ｜ 依赖：`01`、`02` ｜ 关联决策：D04、D05、D10、D15、D17、D26、D48、D55、D68–D75
@@ -51,8 +51,8 @@
   - 右上角私密抽屉入口：客户端挂载后检测轻量非 `HttpOnly` 存在标志 Cookie `ps_logged_in=1`（匿名访客零网络请求），仅已登录用户才按需请求 `GET /api/private/author-ownership/[slug]`（强制 `withPrivateNoStore()`）核验归属后渲染极简无框底线按钮——**`12×12` 单色 `1.3px` 矢量线描 SVG 锁符 + `私密抽屉`**（严禁彩色锁 Emoji 或厚重胶囊框）。
 - **无状态 `IndexTab` 五签分栏**：
   - 刊头下沿提供纯客户端无状态切换的五签栏（中文标签 `>= 12px` `--font-ui 500`，移动端透明触控热区 `>= 44px`）：**`总览 ｜ 作品年表 (N) ｜ 评议专栏 (N) ｜ 点格子阅读墙 ｜ 提问箱 (N)`**；默认「总览」态每非空区精选前 `6` 条并附 `展开全部 →`。
-- **四个公开分区**（全部查询强制 `work_authors.is_revealed = 1` 且 `works.visibility = 'published'`；提问箱仅 `status = 'answered_public'`，未揭面 `answered_held` 绝不提前出现，D48）：
-  1. **创作与活动履历年表**：倒序陈列已揭面公开作品、所属正赛/活动与行尾作者自拟风物轻签（`works.motif_tag`，霞鹜文楷淡墨），并附 `[加入合订本建书篮]` 入口；绝不展示胜率、排名或个人积分（Layer 0）。
+- **四个公开分区**（全部查询强制 `works.visibility = 'published'`，提问箱仅 `status = 'answered_public'`；`D92` 已取消新投稿盲审与未揭面拦截）：
+  1. **创作与活动履历年表**：倒序陈列公开作品、所属正赛/活动与行尾作者自拟风物轻签（`works.motif_tag`，朱雀仿宋淡墨），并附 `[加入合订本建书篮]` 入口；绝不展示胜率、排名或个人积分（Layer 0）。
   2. **公开评议专栏**：仅聚合该笔名显式关联 `author_id` 公开落款的评议条目（排除 `deleted_at IS NOT NULL` 与 `06` 自由匿名署名且未绑定 `author_id` 的评议）。
   3. **点格子阅读墙（Bangumi 风格 · V6 柔和精修）**：
      - 聚合 `04` `work_marks` 与 `07` `reading_essays`，提供**「方格墙」与「纯文字表」**双视图一键切换；

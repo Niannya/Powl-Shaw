@@ -1,13 +1,30 @@
-# 破晓 PowlShaw 网站设计总纲 V6.0+（现网基线）
+# 破晓 PowlShaw 网站设计总纲 V6.0+（现网基线 · 2026-12-23）
 
-> **2026-12-20 现网基线同步（`powlshaw.com` + 53 表 + `D76–D91` + `v0.2.5` 国内直连与全站加固）**：本总纲已对齐线上站点 `https://powlshaw.com`（Cloudflare `Full (strict)` 国内免代理直连与官方回源 CIDR 校验）及 `v0.2.5` 现态；以下修订与 `D76–D86` 及 `AGENTS.md` 顶部 2026-12-20 基线共同构成当前唯一有效基线，旧 V6.0 草案中的冲突条款失效。
+> **2026-12-23 现网基线与新需求总同步（`powlshaw.com` `v0.2.12+` · 53 表迁移 `0014` · `D76–D96`）**：本总纲已对齐线上站点 `https://powlshaw.com`（Cloudflare `Full (strict)` 国内免代理直连 → Vercel `sin1` Node 24 + Turso Free 53 表 + R2 三私有桶）及 `main@550b061` / `app-v0.2.12` 现网实态，并吸纳四轮移动阅读器 V2 架构对齐会拍板的 **`D92–D96`** 修订（全仓去盲审、全站取消自动章节剧透锁与折遮框、共读书目三态分离与结营补报名、App V2 本地优先无加密无租约离线与直白文案）。以下修订与根目录 `AGENTS.md` 共同构成当前唯一有效基线，旧 V6.0 初版草案中的冲突条款失效。
 >
-> - **现网架构与界面实态对齐**：① 顶栏为 6 主频道（`正赛 / 活动 / 共读 / 实验室〔6 项静态锚点下拉〕/ 评议 / 展厅`）+ 独立「空房间」「提问箱」，右侧为独立无框图标组（`返扉页 / 检索 / 素纸 / 昼夜`）与月窗圆头像菜单（`D80` 特许）；② 网页四案底色（浅色 `暖白 / 浅米 / 冷白 / 纯白` × 深色 `暖灰 / 深灰 / 冷灰 / 纯黑`）与阅读页 10 套独立纸色解耦（776 项对比度门禁），23 组扩展文案全量打通 `/desk/admin/copy`；③ 展厅以 `FOLIOS`（含个人合集与筛选流）为首栏，`NOTES` / `THREADS` 纵向堆叠；④ 评论、共读气泡、展厅与评议附言均已支持多级回复（`a801388`）；⑤ 动态 HTML 页面统一走 `connection()` + 每请求 CSP nonce + 内层 `'use cache'`；⑥ 数据表共 **53 张**（45 活跃 + 8 休眠，含 `user_grants`、`reading_bookmarks`、`admin_audit_logs`，迁移至 `0011`）；⑦ 新增 `/past` 时光机只读复古档案、`apps/mobile` Capacitor 8.7.1 Android/iOS 客户端（`v0.2.5`）与 `/offline` 双轨离线书架（`sw.js v4` 字体保活 + 零内联脚本 `/offline-shell.html`）；⑧ 面向中国大陆直连环境新增 `/api/app/download/[tag]/[platform]` 同源流式安装包下载通道（支持 `Range` 续传与边缘缓存）、零库 CORS 白名单 `/api/ping` 连通探测、慢网加载提示、后台请求低优先级调度及原生离线中心原页 `?from=` 恢复；⑨ 新增 `text-validation.ts` 隐形字符防线、`opaqueAccountScope` 跨账号本地隔离、主权公开归档深度脱敏与灾备恢复非空库护栏；⑩ P1–P7 双 worktree 阶段已完结，统一在 `main` 单主线维护。
+> - **现网架构、视觉与界面实态（`v0.2.6`–`v0.2.12+`）**：
+>   1. **扉页（`K1-C`）与顶栏导航**：扉页 `/` 双门为 `Fly Me To The Dawn`（`Newsreader` 480 / `16px` / `224px` → `/home`）与 `共读室`（思源宋体 600 / `16px` / `180px` → `/reading`），菱标居中并随悬停/聚焦转红；外刊顶栏为 `58px` 单层轻透顶栏（`破晓 POWLSHAW EST. 2017` + `正赛 / 活动 / 共读〔当期共读书目动态下拉〕 / 实验室〔桌面 6 项锚点下拉、移动折叠〕 / 评议 / 展厅` + 独立「空房间」「提问箱」；右区为独立无框图标组与月窗圆头像菜单 `D80` 特许）。
+>   2. **视觉纸阶、字体与对比度门禁（`L1 / S3-A / N1 / DK2`）**：网页四案日间宣纸微光（`暖白 #F7F6F3/#FEFDFB`、`浅米 #F4F4F2/#FDFDFB`、`冷白 #F2F4F4/#FBFDFD`、`纯白 #F6F6F5/#FFFFFF`）与夜间温润墨砚/纯黑 `DK2`（`暖灰 #161412/#221F1C`、`深灰 #141517/#202125`、`冷灰 #10151A/#1B2229`、`纯黑 #0B0B0C/#1D1D21/#28282E` + `--bg-panel: #242429` + 纯黑遮罩）和阅读页 10 套独立护眼纸色解耦，`verify-tokens-contrast.mjs` 升至 **1,118 项** 0 违规；边注字体 `--font-marginalia` 锁定 **`Zhuque Fangsong`（朱雀仿宋）**，全站阅读正文配备 6 款 SIL OFL 自托管按需分片字体 + 2 款系统字体 + 纯本地 IndexedDB 导入（零上传、零 CSP 弱化），首屏预加载仍严格 `<= 3` 枚；23 组扩展文案全量打通 `/desk/admin/copy`。
+>   3. **首页、公告与展厅实态**：首页含 `RC1` 右栏同亮纸面「最近评论」（`min-h-[44px]` 齐边 + 展厅扫线悬浮）与 `B2+B2-H2` 置顶独立首卡公告（含持久置顶 `bulletin-site-changelog` 更新日志）；新增独立居中单栏双区 `/bulletins` 全部公告页与极简双栏 `/desk/admin/bulletins`；展厅 `FOLIOS` 专管个人合集与三阶摘要，`THREADS` 合并统一「清单」，全板块支持原位一键置顶（迁移 `0013`）；提问箱拆分账号昵称与公开笔名双选及两级联动问作品/整场活动；评论、共读气泡、展厅与评议附言均支持多级树形回复（`a801388`）。
+>   4. **共读、书摘与阅读时长**：共读双轨进度记忆（迁移 `0013`）与前台阅读时长统计（迁移 `0014` 独立「阅读时长」列 + 5 分钟合批同步读写降 98.67%）；阅读顶栏三档响应式去重与外置隐藏钮（`^`/`v`）、底部双层纤窄刊笺条 `SelectionFloatBar`（`popover="manual"` + `role="toolbar"`）、跨段选区提取与 4 套横排书摘图（素纸刊页/朱砂批笺/墨砚夜读/青瓷清笺，共读 900 字/原创 1500 字，同步实时重绘与 Android 单槽 `MediaStore` 图片剪贴板）。
+>   5. **部署、数据库与移动端**：Turso Free 53 表（45 活跃 + 8 张 `D73` 休眠表，迁移 `0000`–`0014`），完成 `0012`/`0014` 热路径索引、Turso 读/写行深度治理与 `tests/turso-sql-compatibility.test.ts` SQL 兼容守卫；新增 `/past` 时光机复古档案、`/offline` 双轨离线书架、`sw.js v5`、`/api/app/download` R2 指纹镜像 307 直连与 Android 系统浏览器交接、`apps/mobile` Capacitor 8.7.1 客户端（现网 `v0.2.12`；下一代本地优先阅读器蓝图见 [`docs/specs/mobile-reader-v2/`](../../../specs/mobile-reader-v2/README.md)）；P1–P7 双 worktree 阶段已退役，统一在 `main` 单主线维护。
 > - **D87（共读多本并行、书目自动拆章与章节校对）**：`/reading` 主栏并行展示全部 `active` + `recruiting` 书目，仅 `concluded` 归入「往期共读」；后台支持 `.epub / .txt / .md` 拆章（嵌套目录、HTML5 闭合、TXT/MD 自动分章，拒收 PDF/SVG）并内置章节改名/调序/并入上一章/删章校对面板。
-> - **D88（书摘图片分享与书目页最新批注）**：共读室与原创作品阅读页支持划词浮条与便笺卡双入口导出 4 套破晓版式书摘 PNG 与复制图片（共读单卡 `<= 400` 字）；`/reading/[slug]` 向已报名及结营只读成员展示最新 6–8 条同读共享批注/划线，超进度章节服务端折遮并支持单条按需点击展开。
+> - **D88（书摘图片分享与书目页最新批注）**：共读室与原创作品/离线/展厅/随笔/时光机全阅读面支持 4 套横排书摘 PNG 导出与复制图片（共读单卡 `<= 900` 字，原创作品与文章 `<= 1500` 字）；`/reading/[slug]` 展示最新同读共享批注/划线。
 > - **D89（活动收稿与评议开关全局生效 + 当期投稿按钮）**：`intake_open` 与 `review_open` 在普通前台入口对所有人（含管理员/策划者）统一生效（保留后台代收稿与改删既有评议编务权限）；当期正赛/活动页在 `intakeOpen === true` 时展示「前往投稿」主钮并预选本场活动，同时呈现收稿/评议状态。
 > - **D90（FOLIOS 长篇分章一体化创作与发布）**：`/desk/editor` 支持 `multi_chapter` 桌面侧栏与移动折叠栏完整管理章节、保存草稿零死锁、发布原子写入 `works` + `work_chapters` + `toc_json` 与总字数。
 > - **D91（多轮常规活动合并归档、轮次×组别×晋级标示与转轮校准）**：常规活动支持新建/追加多轮次及经 `parent_event_id` 归并已有活动（如两轮 `PawlkMon Go`），全部结束后合并进同一往期页面按「轮次 → 组别/赛道」两级标题呈现并以克制印章标明晋级状态/结果签；当期 `CycleWheel` 紧凑顶对齐消除下沉。
+
+<a id="renewal-v2"></a>
+
+## 2026-12-22 – 2026-12-23 全站规则与移动阅读器 V2 拍板修订（`D92–D96`）
+
+> 本节决策覆盖后文及 `01`–`10` 中所有冲突条款（旧盲审、旧自动剧透章节锁/折遮框、旧「不提供整书离线」表述均已废止）。
+
+- **D92 · 全仓彻底取消盲审规则（已上线 `v0.2.10`）**：经现网核实存量盲审数据为 0，保持 `0000`–`0014` 只追加兼容与物理列不变，彻底移除 `is_revealed` 盲审查询拦截、`conflicts.ts` 利益冲突锁、`SHA-256` 邻篇乱序、双步揭面 UI 与匿名评论入口；严守保留 `draft` / `pending_review` / `members_only`、历史 `submitted_sealed` 非公开不可由非作者管理员覆盖、永久不可变 `works.slug`、`claimed_by_user_id IS NOT NULL` 未认领笔名保护、正文手动 `[黑幕]`（`has_heimu_spoiler`）与 `D85` `reviews.reviewer_user_id` 零暴露。
+- **D93 · 全站（Web + App）取消自动章节剧透锁与强制折遮框（已拍板 `M10/Q5`，待 `mobile-reader-v2` Track 4 施工）**：统一取消自动章节防剧透锁、目录未读章气泡密度隐藏与长评/批注强制折遮框（同步移除 `dto/reading.ts` 抹正文、`ReadingBookClient` `needsFold` 与长评详情 `<details>` 折遮）；共读新章采用**首读默认清洁纸面**（首帧不预塞他人批注，章末一键「查看本章批注」，支持按书开启「始终显示批注」）；长评保留 `has_spoiler_warning` 为不抹正文的一行直白提示（「作者提示：本文包含关键剧情剧透」）。严守保留边界：`reading_books.status = 'taken_down'` 0 秒版权下架、正文手动 `[黑幕]`、`private_self` 本人可见、`paragraph_index = -1` 整章批注、`public` 书评引文 `<= 1000` 字。
+- **D94 · 共读书目三态解耦与已结营补报名（已拍板 `Q4`，待 Track 4 施工）**：分离五类准入谓词（`L/P/E/A`），禁止普通软删混写 `status = 'taken_down'`：① **版权下架（`taken_down`）** 全站 0 秒阻断且 App 联网 `<= 1s` 停读并三阶段清除本地正文/插图/FTS5（仅留本人纯笔记）；② **普通软删（`deleted_at`）** 隐藏公开入口与新报名，但**已报名老成员照常读写互动**；③ **已结营（`concluded`）** 开放新成员补报名并写批注/回复。
+- **D95 · 移动阅读器 V2 本地优先、整书无限期无加密离线与 BYOS 云同步（已拍板 `M01–M12` / `Q1–Q3, Q9–Q11`，详规见 `docs/specs/mobile-reader-v2/`）**：Capacitor 8.7.1 锁定；升级为本地主壳 + 同核 `ReaderHostPort`（方案 C 跨源 iframe 优先竞速 / 方案 A′ 保底）+ 补丁版 `foliate-js`（MIT，禁 `allow-scripts`）+ `PowlShawCommunity/2` 单层网页顶栏融合；**全部共读书支持下载整本书 + 无限期离线 + 取消本地内容加密与离线租约**（禁用带 SQLCipher 的 `@capacitor-community/sqlite`，改用标准原生 SQLite 双物理分区 20 表 + FTS5 `secure-delete`）；必保 `EPUB/TXT/MD/CBZ/ZIP/固定版式EPUB`（`<= 512 MiB`），`MOBI/AZW3` 独立门禁，**彻底放弃 PDF**；个人跨设备同步走 Google Drive（`drive.file`）/ OneDrive（`AppFolder`）不可变 `.ndjson` 批次日志段（破晓侧 `$0`，严守 Vercel/Turso/R2 免费额度）。服务端规划迁移 `0015`（`53 → 63` 表 + 修复 `backup/bundle.ts` `WITHOUT ROWID` + `reading_time_days` 多端时长并集）。
+- **D96 · App V2 交互文案 100% 直白化（已拍板 `Q6–Q8`，视觉 7 项待续议）**：保留破晓 V6 素纸底色、10 套阅读背景与 `<Icon />`（`1.35px square/miter`）视觉基因，App V2 全部导航与交互文案采用成熟阅读器直白通用命名（`书架 / 共读 / 社区 / 我的`、阅读底栏 `目录 / 搜索 / 排版 / 笔记·批注`，零文艺修饰），4 色×3 样式划线 120 组对比度接入自动化门禁。
 
 > 2026-12-14 D86 独立提问箱生效。[06 的 D86](./06-reviews-askbox.md#askbox) 优先于旧的 D55 次数限制、D70 导航及 03、06 模块的收信、合著和回答规则。
 
@@ -71,7 +88,7 @@
 
 - 不做开放注册平台、推荐算法信息流或全站个人积分/胜率天梯。
 - 不做直播、语音聊天室或在线录音时间轴；创作谈在线下/群语音进行，线上提供提问箱。
-- 不提供共读书籍整本打包下载。
+- 不提供面向非成员的共读电子书公开分包下载，也不把用户本地导入的原书/原封面上传至破晓服务器或 R2（App V2 对已报名成员开放共读书「下载整本书 + 无限期无加密离线阅读」，并严格服从 `taken_down` 联网即清红线，见 `D95`）。
 - 不接入邮件、短信、微信/QQ 业务推送（运维故障告警 Webhook 归 `01` 运维通道）。
 
 ### 1.4 三层白名单策展治理体系（取代 V5 §1.4 全部审美反目标黑名单，D68）
@@ -80,9 +97,9 @@ V6 彻底废除 V5（`00` §1.4、`02` §1.1 及各篇）将审美偏好写死�
 
 | 层级 | 性质 | 核心内容与边界 |
 | --- | --- | --- |
-| **Layer 0 · 刚性底线** | **强制（零豁免，CI/红队阻断）** | 1. **盲审与 13 暴露面隔离马甲**：首次发布或 `submitted_sealed` 封存后 `works.slug` 不可变；媒体文件名强制纯随机 `<randomUuid>.<ext>`（严禁 ULID 时间戳）；截稿前 `submitted_sealed` 对参赛的 `admin` 同等返 `403`；`(作者)` 徽标严禁按 `user_id` 自动推断。<br>2. **缓存零串号与首字节真 `403`**：Next.js 16.4 `'use cache'` 零登录态污染；凡有效 `ps_session` 响应强制 `private, no-store` + `Vary: Cookie`；所有 Server Actions 与写 Route Handlers 必须直调 `getSession()` 验库；无权页面由 `src/proxy.ts` 首字节重写返真 `403`。<br>3. **共读防剧透与版权下架**：`reading_books.status = 'taken_down'` 0 秒全通道阻断；章节/插图/检索统一执行双分支防剧透 SQL（绝不因 `concluded_members_readonly` 短路已报名慢读成员）；公开书评引文 `<= 1000` 字。<br>4. **社区伦理与数据完整性**：D22 单档下架（转 `members_only`）全链路原子收拢；D09 通过票不自动判定入围；无个人积分/均分/胜率天梯；评议附言、文末评论、共读气泡与展厅回复支持多级树形回应（`a801388`）；禁止纯隐形/控制/Bidi 覆写字符绕过署名校验，客户端草稿与受限离线条目按 `opaqueAccountScope` 强隔离。<br>5. **可读性与色彩无障碍**：WCAG 2.1 正文 `>= 4.5:1`、大字与交互非文本控件边界/状态图形 `>= 3.0:1`（夜间第三阶窑红 `#9E3E37` 仅限静态纯装饰细框与未激活背景丝线，禁止用于交互输入边框或承载选中/激活语义，状态图形统一取 `#CC6258`）；`<= 13px` 的含中文辅助控制标签（开关、状态栏、密集表头、微徽签、索引签）一律强制 `>= 12px` + `--font-ui 500`（仪式主/次按钮允许衬线 `>= 14px` `500`）；全站 `color-mix()` 锁死 `in oklab` 防低彩度偏色。<br>6. **触控、降级与布局稳定**：移动端/`pointer: coarse` 交互热区 `>= 44×44px`（桌面弹层内紧凑项 `>= 24×24px`）；`prefers-reduced-motion: reduce` 动效清零；跨路由与异步岛 `CLS <= 0.01`；严禁 SaaS 大红实心 CTA、彩色圆头像、Emoji 图标与杂乱多色贴纸破坏整体克制感。 |
-| **Layer 1 · 默认素纸骨相** | **默认值（未覆盖即自动生效）** | 全站共享四套用户可自由切换的网页素纸底色（浅色 `暖白 #F9F8F5 / 浅米 #F6F6F4 / 冷白 #F4F6F6 / 纯白 #FAFAFA` × 深色 `暖灰 / 深灰 / 冷灰 / 纯黑`，首次访问昼夜默认跟随 `prefers-color-scheme`），并与阅读页 10 套独立护眼纸色解耦（776 项对比度审计）+ 纯白书页 `#FFFFFF`（夜 `#1A1918`/`#1C1A18`）白阶浮沉引导；主站 4% 朱砂 / 夜间草案三阶窑红（`#F09F95 / #CC6258 / #9E3E37`）；正宗 `Noto Serif SC / 源流明体 / 霞鹜文楷 / Newsreader / JetBrains Mono`（禁 `font-weight: 800`）；`arictia` 十字外延 `6px` 收拢线框主按钮（`14px/500` + 显式焦点环；门廊 `/` 双门专用 `GateFrameButton` 错位双框收拢 + `❖` 旋转 `45°`）与 12 芒双环星日/弦月切换；单层 `58px` 轻透顶栏与纯净排印列表。 |
-| **Layer 2 · 分区白名单实验舱** | **登记即合法解锁（`zone-tokens.ts`）** | 仅限登记于 `apps/web/src/config/zone-tokens.ts` 的 **5 个印色分区**在不突破 Layer 0 且保持全站同底零色温跳变的前提下，合法解锁专属 4% 分区印色与受控组件表现力：`core`（默认主站，覆盖 `/home`、`/powlshaw*`、`/events*`、`/reviews*`、`/reading*`、`/lab`、`/authors*`、`/search`、`/about`、`/desk*`、`/inbox`，并在对应路由显式许可**循环转轮 `CycleWheel`**、**2D 悬链红丝 `SilkLayer`** 与 **`20px` 微红圆滴气泡**三项 Layer 2 组件）、`prologue`（`/` 全屏纯净态与隐藏音轨）、`salon`（`/salon*` 清新青瓷纯白 `NOTES/THREADS`）、`wander`（`/wander` 素铅银灰白立方画布）、`works`（`/works/[slug]*` 单篇装帧与 `ws-` 沙盒）。 |
+| **Layer 0 · 刚性底线** | **强制（零豁免，CI/红队阻断）** | 1. **永久地址与隐私边界（`D92` 去盲审更新）**：全仓已取消盲审规则；严守首次发布后 `works.slug` 不可变、媒体文件名纯随机 `<randomUuid>.<ext>`、`draft`/`pending_review`/`members_only` 与历史 `submitted_sealed` 非公开不可被非作者管理员覆盖、未认领笔名保护、`D85` `reviews.reviewer_user_id` 零暴露及 `D80` 隔离隐私。<br>2. **缓存零串号与首字节真 `403`**：Next.js 16.4 `'use cache'` 零登录态污染；凡有效 `ps_session` 响应强制 `private, no-store` + `Vary: Cookie`；所有 Server Actions 与写 Route Handlers 必须直调 `getSession()` 验库；无权页面由 `src/proxy.ts` 首字节重写返真 `403`。<br>3. **共读版权下架与三态边界（`D93–D95` 更新）**：`reading_books.status = 'taken_down'` 0 秒全通道阻断（App 联网 `<= 1s` 停读并三阶段清本机正文缓存）；全站取消自动章节剧透锁与强制折遮框（保留正文手动 `[黑幕]`、`private_self` 本人可见与 `public` 书评引文 `<= 1000` 字）；普通软删与下架解耦，已结营开放补报名。<br>4. **社区伦理与数据完整性**：D22 单档下架（转 `members_only`）全链路原子收拢；D09 通过票不自动判定入围；无个人积分/均分/胜率天梯；评议附言、文末评论、共读气泡与展厅回复支持多级树形回应（`a801388`）；禁止纯隐形/控制/Bidi 覆写字符绕过署名校验，客户端草稿与受限离线条目按 `opaqueAccountScope` 强隔离。<br>5. **可读性与色彩无障碍**：WCAG 2.1 正文 `>= 4.5:1`、大字与交互非文本控件边界/状态图形 `>= 3.0:1`（夜间第三阶窑红 `#9E3E37` 仅限静态纯装饰细框与未激活背景丝线，状态图形统一取 `#CC6258`；全站 **1,118 项** 对比度审计 0 违规）；`<= 13px` 的含中文辅助控制标签一律强制 `>= 12px` + `--font-ui 500`；全站 `color-mix()` 锁死 `in oklab` 防低彩度偏色。<br>6. **触控、降级与布局稳定**：移动端/`pointer: coarse` 交互热区 `>= 44×44px`（桌面弹层内紧凑项 `>= 24×24px`）；`prefers-reduced-motion: reduce` 动效清零；跨路由与异步岛 `CLS <= 0.01`；严禁 SaaS 大红实心 CTA、彩色圆头像（`D80` 月窗双环头像特许除外）、Emoji 图标与杂乱多色贴纸破坏整体克制感。 |
+| **Layer 1 · 默认素纸骨相** | **默认值（未覆盖即自动生效）** | 全站共享四套用户可自由切换的网页素纸底色（日间 `L1/S3-A`：`暖白 #F7F6F3/#FEFDFB`、`浅米 #F4F4F2/#FDFDFB`、`冷白 #F2F4F4/#FBFDFD`、`纯白 #F6F6F5/#FFFFFF`；夜间 `N1/DK2`：`暖灰 #161412/#221F1C`、`深灰 #141517/#202125`、`冷灰 #10151A/#1B2229`、`纯黑 #0B0B0C/#1D1D21/#28282E`，首次访问昼夜默认跟随 `prefers-color-scheme`），并与阅读页 10 套独立护眼纸色解耦；主站 4% 朱砂 / 夜间草案三阶窑红（`#F09F95 / #CC6258 / #9E3E37`）；正宗 `Noto Serif SC / 源流明体 / 朱雀仿宋（边注）/ Newsreader / JetBrains Mono`（+ 全站 6 开源/2 系统/本地导入阅读字体，禁 `font-weight: 800`）；`arictia` 十字外延 `6px` 收拢线框主按钮（门廊 `/` 双门保留 `GateFrameButton` `K1-C`）与 12 芒双环星日/弦月切换；单层 `58px` 轻透顶栏与纯净排印列表。 |
+| **Layer 2 · 分区白名单实验舱** | **登记即合法解锁（`zone-tokens.ts`）** | 仅限登记于 `apps/web/src/config/zone-tokens.ts` 的 **5 个印色分区**在不突破 Layer 0 且保持全站同底零色温跳变的前提下，合法解锁专属 4% 分区印色与受控组件表现力：`core`（默认主站，覆盖 `/home`、`/powlshaw*`、`/events*`、`/reviews*`、`/reading*`、`/lab`、`/bulletins`、`/authors*`、`/search`、`/about`、`/desk*`、`/inbox`、`/askbox*`，并在对应路由显式许可**循环转轮 `CycleWheel`**、**2D 悬链红丝 `SilkLayer`** 与 **`20px` 微红圆滴气泡**三项 Layer 2 组件）、`prologue`（`/` 全屏纯净态与隐藏音轨）、`salon`（`/salon*` 清新青瓷纯白 `FOLIOS/NOTES/THREADS`）、`wander`（`/wander` 素铅银灰白立方画布）、`works`（`/works/[slug]*` 单篇装帧与 `ws-` 沙盒）。 |
 
 ---
 
@@ -113,22 +130,22 @@ V5.10.1 中全部工程、架构、安全、权限、检索、上传、盲审、
 
 ---
 
-## 3. 设计系统摘要（详规见 `02-design-system.md`）
+## 3. 设计系统摘要（详规见 `02-design-system.md`，现网 `v0.2.12+` 实态）
 
-- **一纸贯通四案网页素纸 × 阅读页 10 套独立护眼纸色（776 项对比度审计）**：
-  - **暖白（默认 `washi`）**：昼页底 `#F9F8F5` → 纯白书页 `#FFFFFF` ｜ 暖灰夜页底 `#141311` → 书页 `#1C1A18`
-  - **浅米（`porcelain`）**：昼页底 `#F6F6F4` → `#FFFFFF` ｜ 深灰夜页底 `#131312` → `#1A1918`
-  - **冷白（`dawn`）**：昼页底 `#F4F6F6` → `#FFFFFF` ｜ 冷灰夜页底 `#121415` → `#191C1D`
-  - **纯白（`gallery`）**：昼页底 `#FAFAFA` → `#FFFFFF` ｜ 纯黑夜页底 `#111111` → `#181818`
-  - **阅读页独立纸色（`[data-reading-surface="true"]`）**：浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄` × 深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`，昼夜独立持久化。
+- **一纸贯通四案网页素纸 × 阅读页 10 套独立护眼纸色（`L1/S3-A` 日间 + `N1/DK2` 夜间，1,118 项对比度审计 0 违规）**：
+  - **暖白（默认 `washi`）**：昼页底 `#F7F6F3` → 书页 `#FEFDFB` ｜ 暖灰夜页底 `#161412` → 书页 `#221F1C`
+  - **浅米（`porcelain`）**：昼页底 `#F4F4F2` → 书页 `#FDFDFB` ｜ 深灰夜页底 `#141517` → 书页 `#202125`
+  - **冷白（`dawn`）**：昼页底 `#F2F4F4` → 书页 `#FBFDFD` ｜ 冷灰夜页底 `#10151A` → 书页 `#1B2229`
+  - **纯白（`gallery`）**：昼页底 `#F6F6F5` → 书页 `#FFFFFF` ｜ 纯黑 `DK2` 夜页底 `#0B0B0C` → 书页 `#1D1D21` → 微阶 `#28282E`（独立面板 `#242429`、侧栏 `#16161A`、纯黑弹窗遮罩 `68%`）
+  - **阅读页独立纸色（`[data-reading-surface="true"]`）**：浅色 5 案（`#FFFFFF / #FAF5EA / #EFF6F1 / #F1F2F3 / #F5EEE0`）× 深色 5 案（`#1C1A18 / #221E19 / #1A211E / #1D2024 / #151514 obsidian`），昼夜独立持久化。
 - **4% 分区印色约束（`zone-tokens.ts` 5 色区）**：
-  - 主站 / 正赛 / 活动 / 评议 / 共读 / 实验室（`core` & `prologue`）：**朱砂（昼 `#B2342C / #9E2A22`）** / **草案三阶窑红（夜 `#F09F95` 文本 / `#CC6258` 展示与状态图形 / `#9E3E37` 静态纯装饰丝框）**
-  - 讨论室（`salon` · `/salon*`）：**清新青瓷绿（昼 `#2B665B` / 夜 `#82C2B5`）**，凡引用破晓站内作品一律亮起朱砂细竖线
+  - 主站 / 正赛 / 活动 / 评议 / 共读 / 实验室 / 公告（`core` & `prologue`）：**朱砂（昼 `#B2342C / #9E2A22`）** / **草案三阶窑红（夜 `#F09F95` 文本 / `#CC6258` 展示与状态图形 / `#9E3E37` 静态纯装饰丝框）**
+  - 展厅（`salon` · `/salon*`）：**清新青瓷绿（昼 `#2B665B` / 夜 `#82C2B5`）**，凡引用破晓站内作品一律亮起朱砂细竖线
   - 空房间（`wander` · `/wander`）：**素铅银灰（昼 `#4F545C` / 夜 `#AEB6C2`）**，钉住与牵丝保留一缕朱砂红丝
 - **字体栈与字号纪律**：
-  - 正文/展示衬线栈首位显式包含 `"Noto Serif SC"`，自托管 `源流明体`、`思源宋体 (Noto Serif SC)`、`霞鹜文楷 Screen`、`Newsreader`、`JetBrains Mono` 与 `PS-CJK-Punct`；字重限定 `300`（仅 `>= 24px` 装饰数字）/`400`/`500`/`600`，**严禁 `font-weight: 800`**。
-  - `--font-mono` **仅用于纯数字、拉丁代码与日期编号**；`<= 13px` 的含中文辅助控制标签统一采用 **`>= 12px` `--font-ui` (`font-weight: 500`)**，根治细针状中文退化。
-- **控件与动效语言**：站内高仪式感主操作采用 `arictia.github.io` `.button1` 十字外延 `6px` 线框（`14px` 衬线 `500`，`0.55–0.6s cubic-bezier(0.22, 1, 0.36, 1)` 收拢为单框 + 4%/8% 同色纸晕 + 显式 `:focus-visible` 焦点环），**门廊 `/` 双门保留 V5 `GateFrameButton` 方案 B（`1px` 错位 `6px × 5px` 双框 `220ms` 收拢对齐 + 前导 `❖` 旋转 `45°` 并转分区印色）**，昼夜/素纸按钮复刻 `arictia` 12 芒双环星日/弦月 SVG；保留三仪式动效（盖印 / 揭面 / 飞鸟归位；「翻牌」随 D73 延后）与 `prefers-reduced-motion: reduce` 清零。
+  - 正文/展示衬线栈首位显式包含 `"Noto Serif SC"`，边注 `--font-marginalia` 锁定 **`Zhuque Fangsong`（朱雀仿宋）**；全站正文配备 6 款 SIL OFL 自托管按需分片阅读字体（思源宋体/源流明体/朱雀仿宋/霞鹜文楷 Lite/思源黑体/资源圆体 CN）+ 2 款系统字体 + 纯本地 IndexedDB 导入（≤ 30 MB、最多 5 款），首屏 `<link rel="preload">` 仍锁定 `<= 3` 枚，**严禁 `font-weight: 800`**。
+  - `--font-mono` **仅用于纯数字、拉丁代码与日期编号**；`<= 13px` 的含中文辅助控制标签统一采用 **`>= 12px` `--font-ui` (`font-weight: 500`)**。
+- **控件与动效语言**：站内高仪式感主操作采用 `arictia` 十字外延 `6px` 线框，门廊 `/` 双门采用 `GateFrameButton`（`K1-C`：`Fly Me To The Dawn` + `共读室`，菱标居中对齐且悬停/聚焦联动变红），昼夜/素纸按钮复刻 12 芒双环星日/弦月 SVG；保留仪式动效与 `prefers-reduced-motion: reduce` 清零。
 
 ---
 
@@ -155,8 +172,9 @@ V5.10.1 中全部工程、架构、安全、权限、检索、上传、盲审、
 | 14 | `/inbox` | `(editorial)` 外刊 | 站内信箱与个人/单笔名隔离通知 RSS | 03 |
 | 15 | `/about` | `(editorial)` 外刊 | 关于破晓（页脚入口，不占顶栏）：站点导览与《破晓旧制》 | 09 |
 | 16 | `/bindery/print` | 纯打印层 | 合订本纯净打印画布（原 `/archive/print` 迁入，剥离壳层供 `Paged.js` A5 另存 PDF + `pdf-lib` A4 骑马钉） | 09 |
-| 17 | `/past`、`/past/**` | `(legacy-past)` 时光机 | 2017–2021 只读复古 WordPress 档案与 B1 编年跃迁视图（无参索引缓存防高基数放大） | 09 |
-| 18 | `/offline`、`/offline-shell.html` | `(editorial)` / 静态离线壳 | 双轨离线阅读书架（按 `opaqueAccountScope` 强隔离受限条目）与 PWA 断网静态回退壳（零内联脚本，SW `v4` 原子预缓存） | `mobile-app` |
+| 17 | `/past`、`/past/**` | `(legacy-past)` 时光机 | 2017–2021 只读复古 WordPress 档案与 B1 编年跃迁视图（无参索引缓存防高基数放大、原位向左浮展零抖动与安全区适配） | 09 |
+| 18 | `/bulletins` | `(editorial)` 外刊 | 居中纯单栏独立全部公告页（`BL1`：常驻「站务公告」与「更新日志」双区，含版本号时间轴差分与置顶同阶高亮） | 09 |
+| 19 | `/offline`、`/offline-shell.html` | `(editorial)` / 静态离线壳 | 双轨离线阅读书架（按 `opaqueAccountScope` 强隔离受限条目）与 PWA 断网静态回退壳（零内联脚本，SW `v5` 原子预缓存） | `mobile-app` / `mobile-reader-v2` |
 
 ### 4.2 全局单层顶栏与移动纸面抽屉（D70、D74）
 
@@ -177,12 +195,13 @@ SEO 默认值（D05）：全站默认 `noindex, nofollow`；下表「可收录�
 | --- | --- | --- | --- | --- |
 | `/`、`/home`、`/about`、`/powlshaw`、`/events` 索引页 | 全部 | curator/admin | **是** | 未登录走 `'use cache'` + `cacheTag`（`'prologue'` / `'home'` / `'events-index'` / `'about'` / `'site-copy'`）；`/` 静态壳 SSR 直出 `pool[0]` 并由首帧前极小同步内联脚本按随机索引替换（`suppressHydrationWarning`，零首帧空白与零 CLS） |
 | `/works/[slug]`（公开稿） | 全部；气泡/状态仅 member | 作者；member 互动 | 否（作者可按篇开启） | `proxy.ts` 首字节权威预检；有效 `ps_session` 强制 `private, no-store` + `Vary: Cookie`；公开正文复用 `'use cache'` |
-| `/works/[slug]`（`members_only` / `submitted_sealed` / `draft`） | `members_only`：member；`submitted_sealed`：作者与**非参赛 `admin`** | 作者 | 否（强制） | 无权访问由 `proxy.ts` 首字节重写返**真 HTTP `403`**；有权附 `private, no-store` |
-| `/reviews`、`/reviews/[eventSlug]` | 全部（关联 `members_only` 稿件对 guest 脱敏） | 登录 member 自由署名写评（入口对 guest 隐藏）；curator 编务 `.xlsx` | 否 | 静态壳 + 等高 `<Suspense>` 隔离；guest 走公开 `'use cache'`；登录态直出含 `members_only` 完整 SSR + `private, no-store` |
-| `/reading`、`/reading/[slug]` | 全部（书目、简介、公开书评；进度矩阵仅报名成员私有可见） | admin 发书；member 报名与书评 | 否 | 公共壳走 `'use cache'`；进度矩阵隔离于私有 `<Suspense>` + `withPrivateNoStore()` |
-| `/reading/[slug]/[chapter]` | 报名成员（或结营只读态未报名成员；不短路慢读防剧透锁） | 报名成员气泡 | 否（强制含 `noarchive`） | `taken_down` 或无权访问由 `proxy.ts` 首字节返真 `403`；放行附 `private, no-store` |
-| `/salon`、`/salon/notes`、`/salon/threads*` | 全部（`members_only` 帖对 guest 隐藏） | member | 否 | guest 走 `'use cache'`；登录态 `private, no-store` 直出合并 SSR |
-| `/lab` | 全部可读（7 项企划不可点击静态占位，无子页） | admin（文案覆写） | 否 | 走 `'use cache'` + `cacheTag('lab')`；旧 `/lore*` 由 `proxy.ts` 统一 `308` 跳转 `/lab` |
+| `/works/[slug]`（`members_only` / `draft` / 历史 `submitted_sealed`） | `members_only`：member；`draft` / 历史 `submitted_sealed`：作者与受限管理员（`D92` 已取消新投稿盲审） | 作者 | 否（强制） | 无权访问由 `proxy.ts` 首字节重写返**真 HTTP `403`**；有权附 `private, no-store` |
+| `/reviews`、`/reviews/[eventSlug]` | 全部（关联 `members_only` 稿件对 guest 脱敏） | 登录 member 自由署名写评（`reviewOpen=true` 且入口对 guest 隐藏）；curator 编务 `.xlsx` | 否 | 静态壳 + 等高 `<Suspense>` 隔离；guest 走公开 `'use cache'`；登录态直出含 `members_only` 完整 SSR + `private, no-store` |
+| `/reading`、`/reading/[slug]` | 全部（书目、简介、公开书评；进度矩阵与阅读时长仅报名成员私有可见） | admin 发书；member 报名（`D94` 含结营补报名）与书评 | 否 | 公共壳走 `'use cache'`（`D94` 软删书拆分动态私有查询不入共享缓存）；进度矩阵隔离于私有 `<Suspense>` + `withPrivateNoStore()` |
+| `/reading/[slug]/[chapter]` | 报名成员（或结营只读态未报名成员；`D93` 取消自动章节防剧透锁，首读默认隐藏他人批注） | 报名成员气泡（`D94` 普通软删老成员照常读写） | 否（强制含 `noarchive`） | `taken_down` 或无权访问由 `proxy.ts` 首字节返真 `403`；放行附 `private, no-store` |
+| `/salon`、`/salon/folios*`、`/salon/notes`、`/salon/threads*` | 全部（`members_only` 帖对 guest 隐藏） | member | 否 | guest 走 `'use cache'`；登录态 `private, no-store` 直出合并 SSR |
+| `/lab` | 全部可读（现网 **6 项**企划不可点击静态占位，无子页） | admin（文案覆写） | 否 | 走 `'use cache'` + `cacheTag('lab')`；旧 `/lore*` 由 `proxy.ts` 统一 `308` 跳转 `/lab` |
+| `/bulletins` | 全部可读（`BL1` 站务公告 + 更新日志双区单栏） | admin（`/desk/admin/bulletins`） | 否 | `'use cache'` (`hours`) + `cacheTag('home')` |
 | `/wander`、`/search` | 全部（`/search` 按当前身份过滤 `visibility_scope`） | 前端画布交互（无库 Hash 分享） | 否 | `/wander` 候选池走 `'use cache'` + `cacheTag('wander')`；`/search` 登录态附 `private, no-store` |
 | `/authors/[slug]` 公开面 | 全部（私密抽屉经 `ps_logged_in=1` 按需私有请求） | 本人编辑 | 否（作者可按笔名开启） | 公开主体纯无状态 `'use cache'` + `cacheTag('author:' + slug)` |
 | `/desk/*`、`/inbox` | 本人 / 对应角色 | 同左 | 否（强制） | 未登录 `307` 跳 `/login?next=...`（防开放重定向）；越权 `proxy.ts` 返真 `403`；全量 `private, no-store` |
@@ -201,26 +220,26 @@ SEO 默认值（D05）：全站默认 `noindex, nofollow`；下表「可收录�
 
 ---
 
-## 6. 数据模型总览（50 张核心表对象 + V6 增量列）
+## 6. 数据模型总览（现网 53 张表对象〔迁移 `0014`〕→ V2 规划 63 表〔迁移 `0015`〕）
 
-保持 V5.10.1 经充分验证的 **44 张业务表 + 5 张平台底座表 + 1 张 FTS5 虚拟表 = 50 张表对象** 总体骨架，在 `04`/`05`/`06`/`08`/`09` 上追加 V6 必要增量列（零破坏既有外键完整性）：
+> 现网生产库已完成 `0000`–`0014` 迁移，在早期 50 表骨架上依次新增 `user_grants`（`D78`）、`reading_bookmarks`（`0010`）、`admin_audit_logs`（`0011`），合计 **53 张表（45 活跃 + 8 张 `D73` 休眠表）**，并经 `0012`（20 项索引）、`0013`（`works.folio_pinned`、`salon_posts.collection_notes_json`、`reading_enrollments` 双轨续读四列）与 `0014`（`reading_enrollments` 阅读时长双列与部分索引）演进。后续 `mobile-reader-v2` Track 4 规划迁移 `0015` 扩展至 **63 表**（含 `mobile_streams/changes/circle_feed/mutation_receipts/session_codes`、`local_reading_*` 与 `reading_time_days`，并同步修复 `backup/bundle.ts` 的 `WITHOUT ROWID` 读取）。
 
-| 领域 | 表对象（共 50 张） | V6 增量与说明 | 规格 |
+| 领域 | 现网表对象（共 53 张） | 演进增量与说明 | 规格 |
 | --- | --- | --- | --- |
-| 平台与检索（8） | `site_settings`、`legacy_redirects`、`auth_rate_limits`、`action_rate_limits`、`upload_jobs`、`media_assets`、`search_documents`、`search_documents_fts` | `site_settings` 新增 `prologue.audio_asset_key`（扉页隐藏音轨）；全站去 16 枚公版铜版并退役 `wander.etching_pool` | 01 |
-| 身份（6） | `users`、`sessions`、`invite_codes`、`authors`、`pen_name_claims`、`notifications` | 保持 13 暴露面隔离马甲与退社软注销契约不变 | 03 |
-| 作品与互动（8） | `works`、`work_authors`、`work_chapters`、`work_drafts`、`work_revisions`、`work_relations`、`work_marks`、`comments` | `works` 新增可选 **`motif_tag TEXT`**（作者自拟风物轻签，H-06）；保留 `needs_search_reindex` 与 `version` 乐观锁 | 04 |
-| 活动（8） | `events`、`event_tracks`、`event_judges`、`event_submissions`、`event_participations`、`rule_snapshots`、`event_match_groups`、`event_match_votes` | `event_tracks.track_variant` 新增 **`'literary'`** 承接第 10 届起无科幻/奇幻硬分类主赛道；后 4 张特活表依 `D73` **休眠保留（V6.0 零读写入口）** | 05 |
-| 评议与提问（6） | `reviews`、`review_seconds`、`review_citations`、`review_postscripts`、`askbox_items`、`askbox_mutes` | `reviews` 新增 **`judge_display_name TEXT NOT NULL`** 与 **`reviewer_user_id TEXT NULLABLE FK`**（`judge_id` 转为 `NULLABLE`），彻底解耦前台任意署名与后台改删/防自投校验 | 06 |
-| 共读（7） | `margin_bubbles`、`margin_bubble_replies`、`margin_bubble_reactions`、`reading_books`、`reading_chapters`、`reading_enrollments`、`reading_essays` | 保持双分支防剧透 SQL、`taken_down` 0 秒阻断与 `target_type` 三态不变 | 07 |
-| 讨论室与实验室（6） | `salon_posts`、`salon_replies`、`lore_universes`、`lore_entries`、`lore_revisions`、`work_lore_links` | `salon_posts` 新增 **`channel TEXT NOT NULL DEFAULT 'threads'`**（`'notes' \| 'threads'`）与 **`referenced_work_ids_json TEXT NOT NULL DEFAULT '[]'`**（驱动单篇微匣与 `>= 3` 篇合订本）；`lore_*` 4 表依 `D73` **休眠保留（V6.0 零读写入口）** | 08 |
-| 发现（1） | `bulletins` | 新增可选 **`detail_markdown TEXT`** 与 **`detail_html TEXT`** 支撑首页公告手风琴就地展开 | 09 |
+| 平台与检索（9） | `site_settings`、`legacy_redirects`、`auth_rate_limits`、`action_rate_limits`、`upload_jobs`、`media_assets`、`search_documents`、`search_documents_fts`、`admin_audit_logs`（`0011`） | `site_settings` 含 `prologue.audio_asset_key`；`admin_audit_logs` 记录后台与展厅置顶审计 | 01 |
+| 身份与授权（7） | `users`、`sessions`、`invite_codes`、`authors`、`pen_name_claims`、`notifications`、`user_grants`（`D78`） | `user_grants` 细粒度五权限授权；`D80` 单账号 `/authors/<主页名>`；`D92` 去盲审但保留未认领笔名保护 | 03 |
+| 作品与互动（8） | `works`、`work_authors`、`work_chapters`、`work_drafts`、`work_revisions`、`work_relations`、`work_marks`、`comments` | `works` 含 `motif_tag` 与 `folio_pinned`（`0013`）；`comments` 支持多级回复（`0009`） | 04 |
+| 活动（8） | `events`、`event_tracks`、`event_judges`、`event_submissions`、`event_participations`、`rule_snapshots`、`event_match_groups`、`event_match_votes` | `event_tracks.track_variant` 支持 `'literary'` 与 `custom:<name>`；后 4 张特活表依 `D73` **休眠保留（零读写入口）** | 05 |
+| 评议与提问（6） | `reviews`、`review_seconds`、`review_citations`、`review_postscripts`、`askbox_items`、`askbox_mutes` | `reviews` 含 `judge_display_name` 与零暴露 `reviewer_user_id`（`D85`）；`askbox_*` 随 `0008` 升级独立提问箱（`D86`） | 06 |
+| 共读（8） | `margin_bubbles`、`margin_bubble_replies`、`margin_bubble_reactions`、`reading_books`、`reading_chapters`、`reading_enrollments`、`reading_essays`、`reading_bookmarks`（`0010`） | `reading_enrollments` 含双轨续读四列（`0013`）与阅读时长双列（`0014`）；`D93–D95` 取消自动剧透锁/折遮与本地加密、解耦三态 | 07 |
+| 展厅与实验室（6） | `salon_posts`、`salon_replies`、`lore_universes`、`lore_entries`、`lore_revisions`、`work_lore_links` | `salon_posts` 含 `channel`、`referenced_work_ids_json` 与 `collection_notes_json`（`0013`）；`lore_*` 4 表依 `D73` **休眠保留** | 08 |
+| 发现（1） | `bulletins` | 含 `detail_markdown` / `detail_html` 及 `bulletin-site-changelog` 置顶日志，驱动首页与 `/bulletins` 双区页 | 09 |
 
 ---
 
-## 7. 实施路线（P1–P7 · 四大创新全入首期）
+## 7. 实施路线（P1–P7 已完结退役 · 现进入 V6.0+ 现网演进与 App V2 轨道）
 
-延续 V5.10.1 的串行门禁节律，契约修订窗口后推进 P1–P7，并将 V6 四大创新能力（全站建书器、空房间明信片导出与 URL 分享、文末四向回链、上传页 4 套直觉皮肤分组）**全数纳入 V6.0 首期必建**（实验室与实验特活实现依 `D73` 全栈延后）：
+> **状态更新（2026-12-23）**：下表 P1–P7 初建里程碑及双 worktree 阶段已全面完成并上线至 `https://powlshaw.com`（现网 `v0.2.12+`）。下一阶段重点施工路线为移动阅读器 V2 与全站去剧透改造（`Track 0 → Track 5`，详规见 [`docs/specs/mobile-reader-v2/optimization-backlog-and-next-steps.md`](../../../specs/mobile-reader-v2/optimization-backlog-and-next-steps.md)）。以下 P1–P7 表格保留作历史建站里程碑对照。
 
 | 阶段 | 核心交付 | 验收门禁 |
 | --- | --- | --- |

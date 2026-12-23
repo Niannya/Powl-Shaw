@@ -1,12 +1,18 @@
-# 07 双轨共读系统：单篇圆滴气泡与浮层单栏共读室（V6.0+）
+# 07 双轨共读系统：单篇圆滴气泡与浮层单栏共读室（V6.0+ · 2026-12-23 基线）
 
-> **2026-12-20 现网与 `v0.2.5` 加固同步（`D87`、`D88`、`0010`、`a801388`）**：
-> - **共读总厅多本并行与书签/检索（`D87`、`0010`）**：`/reading` 主栏目并列展示全部 `active` 与 `recruiting` 书目，仅 `concluded` 归入「往期共读」；新增 `reading_bookmarks` 跨设备书签（事务化 200 条/书上限）与书内防剧透检索（`TocOverlayDrawer` 三标签：目录 / 书签 / 检索，气泡支持 `?p=<idx>#bubble-<ref>` 直达）。
-> - **书目拆章、合章栈式计数与 O(1) 调序（`D87`）**：后台 `/desk/admin/reading` 支持 `.epub` / `.txt` / `.md` 拆章（`sanitize-html` HTML5 净化、拒收 PDF/SVG 与 ZIP64 防护）；合章改用 HTML 标签栈统计最外层段落并剥离气泡控件，同步映射续读、书签、批注、通知 URL 与展厅摘句章号（不吞库异常）；相邻调序采用 O(1) 原地交换并排除历史空章对 `total_chapters` 的干扰。
-> - **进度矩阵、离线队列与防剧透闭环（`D88`）**：`POST /api/reading/[slug]/progress` 强制校验 `opaqueAccountScope`（缺省或错账号返 409）与 `recorded_at >= updated_at` 防旧矩阵回退；矩阵采用 `profile_nickname`、服务端直出 `isSelf`、保留同章段号/跨章清零与矩阵调低重折遮批注；批注聚合范围限定当前书目，气泡回复与反应统一使用 `profile_nickname`（零暴露 `username`），书评草稿按账号 × 笔名隔离并按时间戳恢复；单条剧透揭示补齐限流，书评检索分离永久剧透预警与动态章节锁。
-> - **微信读书风格书摘图与多级气泡回应（`D88`、`a801388`）**：共读室与原创作品阅读页支持 4 套破晓版式 2× DPR 书摘 PNG 导出/复制与原生分享（共读单卡 `<= 400` 字）；气泡回应支持多级树形回复。
+> **2026-12-23 现网实态（`v0.2.7`–`v0.2.12+`）与已拍板演进方向（`D93–D95`）总同步**：
+> - **【已上线 · `v0.2.7`–`v0.2.12`】双轨续读、阅读时长、当期动态导航与 4 套横排书摘图**：
+>   - **双轨阅读进度记忆（迁移 `0013`）与前台阅读时长统计（迁移 `0014`）**：`reading_enrollments` 解耦历史最远进度与实际续读位置（`current_chapter_index` / `current_scroll_paragraph` / `current_scroll_ratio` / `last_read_at`）并新增无索引前台时长双列（`reading_seconds` / `reading_time_through`）；网络同步合并为 5 分钟活跃批/切章/离页去重 `sendBeacon`（读写降 98.67%），`ProgressMatrixSection` 新增等宽「阅读时长」列与顶栏「我的阅读」胶囊，并修复时钟偏移阻断翻章；
+>   - **当期共读动态导航与全站阅读字体（`v0.2.9`）**：新增 `reading-index` 缓存标签，顶栏「共读」下拉与移动目录抽屉实时直达当期 `active`/`recruiting` 书目；全面支持 6 开源 + 2 系统 + 纯本地 IndexedDB 导入阅读字体；
+>   - **三档阅读顶栏、纤窄选文浮条与 4 套横排书摘图（`v0.2.8`–`v0.2.10`）**：`BookShellFrame` 三档响应式去重并外置独立隐藏钮（`^`/`v`）；`SelectionFloatBar` 升级底部双层纤窄刊笺条（`popover="manual"` + `role="toolbar"`）；跨段选区支持 4 套横排书摘图（素纸刊页/朱砂批笺/墨砚夜读/青瓷清笺，共读上限 `900` 字、实时同步 `<canvas>` 预览、Android 10+ 单槽 `MediaStore` 图片剪贴板）；`v0.2.12` 对齐纯黑 `DK2` 完成态边框（80%）、批注虚线与 `obsidian` 纸阶；
+>   - **后台流式拆章与书签**：`/desk/admin/reading` 支持 `.epub/.txt/.md` 拆章（拒收 PDF/SVG、HTML5 净化、标签栈计数合章与 O(1) 调序）；跨设备书签 `reading_bookmarks`（200 条/书）与多级气泡回复树（`a801388`）。
+> - **【已拍板待施工 · `D93–D95`（`docs/specs/mobile-reader-v2/` Tracks 0–5）】全站取消自动剧透锁与折遮框、书目三态分离、结营补报名与无加密整书离线**：
+>   - **`D93` 取消自动章节剧透锁与长评强制折遮框**：App 与 Web 全站取消自动章节防剧透锁、目录未读章气泡密度隐藏与长评/批注强制折遮框（同步清理 `packages/contracts/src/dto/reading.ts` 置空长评正文、`ReadingBookClient` `needsFold` 与长评详情 `<details>` 折遮）；共读新章改为**首读默认清洁纸面**（首帧不预塞他人批注圆滴，章末一键「查看本章批注」，支持按单本书开启「始终显示批注」）；长评保留作者主动勾选的 `has_spoiler_warning` 为**不抹正文的一行直白提示**（`作者提示：本文包含关键剧情剧透`）。
+>   - **`D94` 共读书目三态与五类准入谓词（`L/P/E/A`）**：禁止普通软删混写 `status = 'taken_down'`：① **版权下架（`taken_down`）** 0 秒阻断全通道，App 联网 `<= 1s` 停读并三阶段清空本地正文/插图/FTS5（仅留本人纯笔记文字）；② **普通软删（`deleted_at`）** 隐藏公开大厅/搜索入口与新报名，但**已报名老成员照常读写**；③ **已结营（`concluded`）** 保留并补齐前端「报名共读」入口，允许新成员随时补报名写批注/回复。
+>   - **`D95` 整书无限期无加密离线与多端时长并集**：App V2 全部共读书统一支持「下载整本书 + 无限期离线 + 取消本地内容加密与租约」（弃用 SQLCipher，改用标准原生 SQLite 物理双分区 + FTS5 `secure-delete`）；迁移 `0015` 新增 `reading_time_days` UTC 日分桶区间并集去重算法（`timeOnly` 解耦 `updated_at`）与游标分页进度矩阵。
+>   - **严禁误删的留守红线**：`reading_books.status = 'taken_down'` 版权下架 0 秒阻断、作品正文手动 `[黑幕]`（`has_heimu_spoiler`）、`private_self` 本人可见、`CHAPTER_NOTE_PARAGRAPH_INDEX = -1` 整章批注、`public` 书评引文 `<= 1000` 字。
 
-> 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/07-reading.md`（V5.10.1）
 > 阶段：P5 ｜ 依赖：`01`、`02`、`03`、`04` ｜ 关联决策：D05、D07、D10、D12、D13、D17、D26、D28、D46、D49、D51、D53、D61、D68–D75
@@ -78,15 +84,14 @@
 - 仅 `admin` 上传书籍，必选登记 `copyright_basis`（`'public_domain' | 'licensed' | 'club_internal_study'`），经 `upload_jobs` 异步状态机（默认 `<= 25 MB`，Pro + `maxDuration = 300` 可至 `50 MB`）+ `fflate` 流式解压：拦截 `META-INF/encryption.xml` DRM 加密、支持单 XHTML 多章 TOC `#fragment` 切分、插图路径归一与 `sharp` 写入固有 `width`/`height` + `is_bright`、自动探测 `GB18030 / UTF-16 / UTF-8` `.txt`、重拆章原位保留 `reading_chapters.id`、原书插图入库 `private-media/books/<bookId>/<randomUuid>.<ext>` 并强制写入 `media_assets.chapter_index`，完成后立即删 `staging` 原包；不引入离线正文缓存或整本导出接口。
 - **紧急版权撤书 `reading_books.status = 'taken_down'`**：0 秒联动阻断四大通道——章节页/接口返 `403/410`、`/api/private/media/books/[bookId]/[file]` 拒签、FTS 索引清除/屏蔽、关联书评下线折叠并刷新 `reading:<slug>`。
 
-### R3 双分支防剧透 SQL（绝不短路慢读成员）、进度单调合并与移动端防抖划线（D53）
+### R3 三态准入谓词、去自动章节剧透锁与进度/时长同步（`D53`、`D93`、`D94`、`D95`）
 
-- **双分支防剧透 SQL 门禁（统一覆盖章节页、气泡、插图路由与 `01` 全站检索）**：
-  - 必检 `reading_books.status <> 'taken_down'`；
-  - 合并准入与进度锁 SQL 严格锁定为：
-    `((enrollment IS NULL AND book.access_mode = 'concluded_members_readonly') OR (enrollment IS NOT NULL AND (enrollment.spoiler_lock_enabled = 0 OR chapter_index <= enrollment.last_chapter_index)))`
-    确保结营只读仅放宽未报名登录成员只读，**绝不短路已报名且开启防剧透锁的慢读成员**。
-- **进度上报与单调防倒退**：滚动续读 `3–5s` 节流，切后台/关闭用 `navigator.sendBeacon` 补发，失败暂存 `localStorage` 联网补传；服务端对 `completed_chapters_json` 取并集且 `last_chapter_index` 单调取 `MAX`，严防旧心跳倒退重锁章节。
-- **移动端划线**：监听标准 `selectionchange` + `180–250ms` 防抖浮条，置于视口底安全区避让系统原生选区菜单；所有气泡写接口接入 `01` `action_rate_limits`。
+- **书目三态与五类准入谓词（取代旧双分支防剧透章节锁，待 Track 4 全量切换）**：
+  - 全通道必检未版权下架 `L`（`b.status IN ('recruiting','active','concluded') AND b.taken_down_at IS NULL AND COALESCE(b.deleted_from_status,'') <> 'taken_down'`）；公开可见 `P = L AND b.deleted_at IS NULL`；
+  - 公开大厅/搜索/RSS 使用 `P`；书目页详情使用 `P OR (A AND E AND L)`（拆分公共缓存与私有动态查询防泄露）；正文/插图/书内检索使用 `A AND L AND (E OR (P AND b.status = 'concluded' AND b.access_mode = 'concluded_members_readonly'))`；**新增报名使用 `A AND P`（明确开放已结营 `concluded` 补报名）**；共读批注/回复/进度互动使用 `A AND E AND L`（普通软删后已报名老成员照常读写）；
+  - **不再按 `enrollment.last_chapter_index` 拦截未读章节、目录气泡密度或抹空长评正文**；共读新章以「首读默认清洁纸面 + 章末一键查看本章批注 + 按书开启始终显示批注」保护首读沉浸，长评保留 `has_spoiler_warning` 为一行直白提示。
+- **双轨续读与前台阅读时长同步（`0013` / `0014` 已上线，`0015` 升级多端并集）**：本地保留 `650ms` 即时续读位，Web 网络同步合并为 5 分钟活跃批/切章/离页去重 `sendBeacon`（仅统计可见获焦且 120s 内有交互的前台时长并跨页签去重）；Track 4 迁移 `0015` 引入 `reading_time_days` 按 UTC 日分桶做多设备区间并集去重，且 `timeOnly` 请求解耦 `updated_at / last_read_at / current_chapter_index`。
+- **移动端划线**：监听标准 `selectionchange` + 防抖浮条（底部双层纤窄刊笺条，避让系统原生选区菜单）；所有气泡写接口接入 `01` `action_rate_limits`。
 
 ### R4 独立关系表并发安全、撤回治理与公开书评引文上限（D10、D49）
 

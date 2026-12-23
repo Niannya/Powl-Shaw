@@ -1,11 +1,12 @@
-# 02 视觉设计系统、字体工程与共享组件（V6.0+）
+# 02 视觉设计系统、字体工程与共享组件（V6.0+ · 2026-12-23 基线）
 
-> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
-> - **网页底色 × 阅读纸色独立解耦与 776 项对比度门禁**：网页四案底色统一命名对齐现网（浅色 `暖白 / 浅米 / 冷白 / 纯白` × 深色 `暖灰 / 深灰 / 冷灰 / 纯黑`），并与阅读页 10 套独立低眩光护眼纸色（`[data-reading-surface="true"]`，浅色 `纯白 / 米白 / 浅绿 / 浅灰 / 暖黄` × 深色 `深灰 / 暖黑 / 墨绿 / 深蓝 / 纯黑`，昼夜独立持久化并同步至原生离线阅读器）完全解耦；`verify-tokens-contrast.mjs` 升至 **776 项** WCAG 对比度与 Layer 0 静态审计。
-> - **阅读交互与文案全覆盖**：`BookShellFrame` 顶栏精简可锁隐、`[ ⋯ ]` 抽屉重构为桌面紧凑浮层与手机双列底抽屉、`SelectionFloatBar` 升级顶层 `popover="manual"`、`BubbleNotesDrawer` 单模切换（划线/整章）、`TocOverlayDrawer` 升级三标签（目录/书签/防剧透检索）；全站 23 组扩展文案接入 `/desk/admin/copy` 实时覆盖；`D80` 特许月窗双环圆头像用于账号主页与顶栏菜单。
-> - **Modern Web Guidance 与国内弱网排印优化**：次要拉丁预加载字体 `Newsreader` 设置 `fetchPriority="low"` 优先保障中文字体核心分片；后台轮询与预取请求标记 `priority: "low"`；`NativeAppBridge` 在路由加载超 4.5s 时呈现克制纸面慢网提示与 `/offline` 入口；图集与主标题补齐 `decoding="async"` 与 `text-balance`。
+> **2026-12-23 现网实态与 `v0.2.12+` / `D96` 基线同步**：
+> - **日间 `L1 / S3-A`、夜间 `N1 / DK2` 纯黑大修与 1,118 项对比度门禁**：网页四案底色对齐现网 `tokens.css`（浅色 `暖白 #F7F6F3/#FEFDFB`、`浅米 #F4F4F2/#FDFDFB`、`冷白 #F2F4F4/#FBFDFD`、`纯白 #F6F6F5/#FFFFFF` + 宣纸微光两段轻纸影；深色 `暖灰 #161412/#221F1C`、`深灰 #141517/#202125`、`冷灰 #10151A/#1B2229`、`纯黑 DK2 #0B0B0C/#1D1D21/#28282E` + `--bg-panel: #242429` + `--surface-admin-sidebar: #16161A` + 纯黑遮罩 `56%/68%` + 随纸边框），并与阅读页 10 套独立低眩光护眼纸色（`[data-reading-surface="true"]`，含 `obsidian #151514`）完全解耦；`verify-tokens-contrast.mjs` 升至 **1,118 项** WCAG 对比度与 Layer 0 静态审计（0 违规，App V2 Track 1 将追加 120 组划线对比度断言）。
+> - **字体体系实态（`v0.2.9`）**：边注字体 `--font-marginalia` 已切换为 **`Zhuque Fangsong`（朱雀仿宋）**；全站正文配备 6 款 SIL OFL 自托管按需分片阅读字体（思源宋体、源流明体、朱雀仿宋、霞鹜文楷 Lite v1.530、思源黑体、资源圆体 CN v0.990）+ 2 款系统字体 + 纯本地 IndexedDB 导入（≤ 30 MB、最多 5 款、零上传）与桌面 Chromium 本机读取，首屏 `<link rel="preload">` 仍严格锁定 `<= 3` 枚。
+> - **扉页 `K1-C`、阅读顶栏三档重构与交互精修**：扉页 `GateFrameButton` 升级为 `Fly Me To The Dawn`（`Newsreader` 480 / `16px` / `224px` → `/home`）与 `共读室`（思源宋体 600 / `16px` / `180px` → `/reading`），菱标居中对齐并随悬停/聚焦联动变红；`BookShellFrame` 三档响应式去重并外置独立隐藏钮（`^`/`v`）；`SelectionFloatBar` 重构为底部双层纤窄刊笺条（`popover="manual"` + `role="toolbar"` + `focusgroup` 渐进增强，手机 `<= 96px`）；首页 `RC1` 最近评论复用展厅 `.ps-work-row` 扫线悬浮，`BL1` `/bulletins` 采用双区居中单栏；全站 23 组扩展文案接入 `/desk/admin/copy`，`D80` 特许月窗双环圆头像用于账号主页与顶栏菜单。
+> - **App V2 视觉与文案方向（`D96`）**：移动阅读器 V2 延续破晓 V6 素纸底色、10 套阅读背景、`<Icon />`（`1.35px square/miter`）与无障碍底线，交互文案 100% 直白化（`docs/specs/mobile-reader-v2/design.md §2`），具体 7 项移动端视觉细则待后续会话拍板沉淀 `visual-system.md`。
 
-> 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/02-design-system.md`（V5.10.1）
 > 阶段：P1 ｜ 依赖：`00` §1.4、`01` ｜ 关联决策：D08、D11、D19、D20、D26、D29、D33–D38、D41、D56、D61、D66–D75
@@ -96,12 +97,12 @@ Tailwind v4 **必须**通过 **`@theme inline`** 映射 `--spacing-*` 与语义�
 
 读者可随时通过顶栏（或扉页右上角）`arictia` 星日/弦月按钮展开的浮层面板及移动抽屉，在以下 4 套素纸间切换（持久化至 `localStorage['ps-paper']` 与 `localStorage['ps-theme']`；`<head>` 防闪烁内联脚本同步写入 `<html data-paper="washi | porcelain | dawn | gallery" data-theme="light | dark">`，其中未存 `ps-theme` 的首次访问自动读取 `prefers-color-scheme: dark` 跟随系统昼夜，默认素纸为 `washi`）：
 
-| 方案键 (`data-paper`) | 名称 | 昼 · 页底 (`--bg-page`) | 昼 · 书页 (`--bg-sheet`) | 昼 · 微阶 (`--bg-whisper`) | 昼 · 主墨 / 次墨 / 弱墨 | 夜 · 页底 / 书页 / 微阶 | 夜 · 主墨 / 次墨 / 弱墨 | 气质定位 |
+| 方案键 (`data-paper`) | 名称（浅 / 深） | 昼 · 页底 (`--bg-page`) | 昼 · 书页 (`--bg-sheet`) | 昼 · 微阶 (`--bg-whisper`) | 昼 · 主墨 / 次墨 / 弱墨 | 夜 · 页底 / 书页 / 微阶 | 夜 · 主墨 / 次墨 / 弱墨 | 气质定位 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| **`washi`（默认）** | **宣白月晕** | `#F9F8F5` | `#FFFFFF` | `#F4F2EC` | `#1B1A18` / `#53504A` / `#716D65` | `#141311` / `#1C1A18` / `#22201D` | `#EBE6DD` / `#BCB5A9` / `#989084` | 较旧和纸提亮 3 倍去尽黄浊，留一丝无酸宣纸温润文气 |
-| `porcelain` | 冷素瓷白 | `#F6F6F4` | `#FFFFFF` | `#F1F1EE` | `#1B1B19` / `#52514D` / `#6E6C66` | `#131312` / `#1A1918` / `#201F1D` | `#E8E4DC` / `#B8B2A8` / `#969086` | 近中性极净白瓷，零暖黄干扰，最显朱砂与青瓷纯度 |
-| `dawn` | 破晓玉白 | `#F4F6F6` | `#FFFFFF` | `#EDF1F1` | `#191C1D` / `#4D5456` / `#687073` | `#121415` / `#191C1D` / `#1F2325` | `#E4E8E9` / `#B2BABD` / `#8E979B` | 含 1% 拂晓微凉天光的玉瓷白，与朱砂形成冷暖张力 |
-| `gallery` | 极白画廊 | `#FAFAFA` | `#FFFFFF` | `#F4F4F3` | `#1A1A1A` / `#525252` / `#707070` | `#111111` / `#181818` / `#1E1E1E` | `#E6E6E6` / `#B4B4B4` / `#919191` | 最轻盈的当代画廊白，纯凭细线与微妙白阶建层次 |
+| **`washi`（默认）** | **暖白 / 暖灰** | `#F7F6F3` | `#FEFDFB` | `#F2EFE8` | `#1B1A18` / `#504D47` / `#6A665E` | `#161412` / `#221F1C` / `#292521` | `#EBE6DE` / `#C2BBB0` / `#9E968A` | `L1/S3-A` 宣纸微光 + `N1` 温润墨砚，去黄浊留温润文气 |
+| `porcelain` | 浅米 / 深灰 | `#F4F4F2` | `#FDFDFB` | `#F0F0ED` | `#1B1B19` / `#4F4E4A` / `#686660` | `#141517` / `#202125` / `#25272B` | `#E9E8E4` / `#BFBDB8` / `#9C9A95` | 近中性极净白瓷与沉静深灰，最显朱砂与青瓷纯度 |
+| `dawn` | 冷白 / 冷灰 | `#F2F4F4` | `#FBFDFD` | `#EDF1F1` | `#191C1D` / `#4B5255` / `#61696C` | `#10151A` / `#1B2229` / `#202932` | `#E6EBEF` / `#BCC6CD` / `#98A4AD` | 拂晓微凉天光玉瓷白与冷夜青灰，与朱砂形成冷暖张力 |
+| `gallery` | 纯白 / 纯黑（`DK2`） | `#F6F6F5` | `#FFFFFF` | `#EFF0EE` | `#1A1A1A` / `#505050` / `#686868` | `#0B0B0C` / `#1D1D21` / `#28282E` | `#E9E9EB` / `#C0C0C4` / `#9D9DA2` | 极白画廊与 `DK2` 高辨识度纯黑分层（配 `--bg-panel: #242429`、`--bg-panel-hover: #303038`、纯黑遮罩） |
 
 - **废止旧发黄和纸色值**：严禁再使用 V5 旧版泛黄低明度色值 `#ECE8DF`、`#E9E4D8`、`#F2EDE3`、`#EEE9DD` 作为大面积页面底色。
 - **分隔线与交互边框分离（`refactoring-ui §5.6` / WCAG 1.4.11）**：
@@ -141,12 +142,12 @@ Tailwind v4 **必须**通过 **`@theme inline`** 映射 `--spacing-*` 与语义�
 | --- | --- | --- | --- |
 | `--font-display-serif` | `'PS-CJK-Punct-Display', 'Newsreader', 'GenRyuMin', 'Noto Serif SC', 'Source Han Serif SC', Georgia, serif` | `400` / `500` / `600` | 刊头、作品标题、活动节令巨字 `冬²⁶`；**严禁使用 `font-weight: 800`**（防 VF 退化为锯齿伪粗体） |
 | `--font-body-serif` | `'PS-CJK-Punct-Body', 'Newsreader', 'Noto Serif SC', 'Source Han Serif SC', Georgia, serif` | `400` / `600` | 全站默认 `body` 字体、小说正文、评议展卷与读本、共读书页、书评；桌面 `17px` / 移动 `16px` |
-| `--font-marginalia` | `'PS-CJK-Punct-Kai', 'Newsreader Italic', 'LXGW WenKai Screen', 'Kaiti SC', 'KaiTi', serif` | `400` | 扉页 12 句短句、作者导语、`blockquote`、共读便笺、讨论室 `NOTES`、首页风物轻签；下限 `max(12.5px, 0.8em)` |
+| `--font-marginalia` | `'PS-CJK-Punct-Fangsong', 'Newsreader Italic', 'Zhuque Fangsong', 'Zhuque Fangsong Fallback', 'STFangsong', 'FangSong', 'Noto Serif SC', serif` | `400` | 扉页 12 句短句、作者导语、`blockquote`、共读便笺、展厅 `NOTES`、首页风物轻签（现网已由旧文楷切换为朱雀仿宋；霞鹜文楷 Lite 另作为 6 款可选阅读正文字体之一提供）；下限 `max(12.5px, 0.8em)` |
 | `--font-en` | `'Newsreader', Georgia, 'Times New Roman', serif` | `300`（仅 `>= 24px`）/ `400` / `600` | 正赛阿拉伯巨数 `10/09`、评议半透作品序号 `01`、共读圆滴气泡数字、点格子编号；开启 `tabular-nums` |
 | `--font-mono` | `'JetBrains Mono', 'Source Code Pro', ui-monospace, monospace` | `400` / `500` | **严格仅限纯数字、英文代码、日期与坐标读数（如 `EST. 2017`、`#01`、`X 08 · Y 18`）；严禁用于含中文的小号控件标签** |
-| `--font-ui` | `system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif` | `400` / `500` | **凡 `<= 13px` 的含中文辅助控制标签与状态栏（如「状态」「防剧透锁」「共读气泡」「只看楼主」、索引签、密集矩阵表头、微徽签）一律强制 `>= 12px` + `--font-ui` `font-weight: 500`**，彻底消除 `11px` 细针状宋体退化（仪式按钮 `ArictiaButton` / `GateFrameButton` 允许保持衬线 `>= 14px` `500`） |
+| `--font-ui` | `system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Hiragino Sans GB', 'HarmonyOS Sans SC', 'Microsoft YaHei UI', 'Noto Sans CJK SC', sans-serif` | `400` / `500` | **凡 `<= 13px` 的含中文辅助控制标签与状态栏（如「状态」「共读气泡」「只看楼主」、索引签、密集矩阵表头、微徽签）一律强制 `>= 12px` + `--font-ui` `font-weight: 500`**，彻底消除 `11px` 细针状宋体退化（仪式按钮 `ArictiaButton` / `GateFrameButton` 允许保持衬线 `>= 14px` `500`） |
 
-- **自托管与子集校验**：`apps/web/scripts/build-fonts.mjs` 将 5 款 OFL 字体切分为带指纹 WOFF2 分片（统一 `font-display: swap`），同步产出保留 `GSUB`/`chws`/`halt`/`vhal`/`kern` 表的三套 `PS-CJK-Punct-*` 微子集（单文件 `< 15 KB`）与 `og-display-subset.ttf`；首屏 `<link rel="preload">` 严格限定 3 枚（思源宋体高频片、`Newsreader` 拉丁片、`PS-CJK-Punct-Body-400`）。
+- **自托管与阅读字体矩阵（`v0.2.9` 更新）**：`apps/web/scripts/build-fonts.mjs` 统一产出 6 款 SIL OFL 自托管分片字体（思源宋体、源流明体、朱雀仿宋、霞鹜文楷 Lite v1.530、思源黑体、资源圆体 CN v0.990）+ `Newsreader` + `JetBrains Mono` 与保留 `GSUB`/`chws`/`halt`/`vhal`/`kern` 表的标点微子集；支持全站阅读字体切换（6 开源 + 2 系统 + 分表 IndexedDB 纯本地导入 `.ttf/.otf/.woff2` ≤ 30 MB 最多 5 款，带 `opticalScale` 光学补偿）；首屏 `<link rel="preload">` 仍严格限定 3 枚（思源宋体高频片、`Newsreader` 拉丁片〔`fetchPriority="low"`〕、`PS-CJK-Punct-Body-400`）。
 
 ---
 

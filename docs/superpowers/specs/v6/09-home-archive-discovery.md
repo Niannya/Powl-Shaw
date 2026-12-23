@@ -1,11 +1,14 @@
-# 09 门廊扉页、季刊首页、空房间、全站检索、时光机与合订本工坊（V6.0+）
+# 09 门廊扉页、季刊首页、公告页、空房间、全站检索、时光机与合订本工坊（V6.0+ · 2026-12-23 基线）
 
-> **2026-12-20 现网实态与 `v0.2.5` 基线同步**：
-> - **全站检索深度重构与目录联动**：`search.ts` 全分组补齐标题精准/前缀/包含分级权重、作品按 `w.id` SQL 去重、`/search` 每组上限升至 24、全角标点原值+NFKC 双匹配与 `_s_` 哨兵过滤；活跃用户主页零公开作品亦可搜（绝不查 `username`）；`search-directory.ts` 正式消费 `?q=` 并校验 `multi_chapter`（并行化后耗时 `-43.0%`）；文学时钟重挖至 381 篇 / 905 条全时段语料。
-> - **时光机 `/past` 只读复古档案**：新增 `(legacy-past)` 路由组呈现 2017–2021 复古 WordPress 档案与编年跃迁视图；采用无参 `getPastHomeIndexCached()` 防止高基数 `?s=`/`?page=` 缓存放大，并补齐图集 `decoding="async"` 与首页主标题 `text-balance`。
-> - **离线书架、页脚直连下载与空房间修复**：新增 `/offline` 双轨离线书架与零内联脚本 `/offline-shell.html`+`/offline-shell.js` 断网兜底；页脚 `Colophon` 下载图标改由 `<AppDownloadIconTrigger>` 唤起支持国内直连 APK/IPA 下载的 `AppUpdateDialog`；修复空房间 `#room=` 分享链接预览响应解包问题。
+> **2026-12-23 现网与 `v0.2.8`–`v0.2.12+` / `D92` 基线同步**：
+> - **扉页 `K1-C` 重构与错误页文案（`v0.2.12` + `550b061`）**：门廊 `/` 双门重构为主门 **`Fly Me To The Dawn`**（`Newsreader` 480 / `16px` / `224px` → `/home`）与次门 **`共读室`**（思源宋体 600 / `16px` / `--ink-secondary` / `180px` → `/reading`，原「空房间」由外刊顶栏独立承载），精确居中对齐菱标 `❖` 且悬停/聚焦时文字与菱标同步变红；全局页面加载错误文案更新为「此门不能从这一侧打开」/「当前入口未加载，请重试或返回首页。」。
+> - **首页「最近评论」`RC1` 与独立双区 `/bulletins` 公告页 `BL1`（`v0.2.10`–`v0.2.12`）**：
+>   - 首页右侧新增同亮 S3-A/N1 纸面「最近评论」（`loadRecentComments()` 分批补足 8 条公开作品评论 / 展厅公开回复 / 评议附言，严格过滤黑幕剧透、D85 临时别名与未认领笔名），下区左右题头锁 `min-h-[44px]` 齐平，摘录采用正文宋体并复用展厅 `.ps-work-row` 扫线悬浮（移动端去粗左竖边齐边、默认 3 条可展开）；
+>   - 首页公告升级为 `B2+B2-H2` 置顶独立单行首卡（持久置顶 `bulletin-site-changelog` 更新日志与置顶站务公告同阶层级 + `BulletinDetailRenderer` 版本时间轴差分）；新增居中纯单栏独立 **`/bulletins` 全部公告页**（常驻「站务公告」与「更新日志」双区，首页与页脚双入口，`BULLETINS_PAGE_COPY` 接入 `/desk/admin/copy`），`/desk/admin/bulletins` 重构为极简双栏 + `setBulletinPinnedAction` 防覆盖一键置顶。
+> - **检索去盲审、文学时钟小时缓存与 Turso 治理（`v0.2.10`–`v0.2.12` + `8572af4`）**：`v0.2.10` 移除 `/search` 中盲审过滤依赖；`v0.2.11` 文学时钟（381 篇 / 905 条）接入小时级缓存目录并暂停隐藏页签轮询，`SearchModal` 联想改为 `380ms / >= 2` 字防抖（按回车完整支持单字与纯符号检索），`search-directory.ts` 公开分面独立缓存；`v0.2.12` 修复 `/search` libSQL 聚合内 `ORDER BY` 语法错误；`8572af4` 移除 `SearchModal` 重复焦点环并让 `BackToTopButton` 自动避让底部奥付栏。
+> - **时光机 `/past` 与离线书架（`v0.2.8`–`v0.2.12`）**：`/past` 新增书摘分享与阅读字体切换，修复右上「时间机器」原位向左浮展零抖动（`CLS = 0`）、`width: max-content` 塌陷与 `var(--safe-area-top)` 安全区；离线书架 `/offline` 与 `/offline-shell.html` 同步对齐 `DK2` 纯黑与 `sw.js v5`；页脚下载图标通过 `<AppDownloadIconTrigger>` 走 R2 镜像直连下载 APK/IPA。
 
-> 2026-12-13 已批准修订。以 [总纲 D76–D85](./00-master.md#renewal) 优先，以下旧条款与修订冲突的部分失效。
+> 2026-12-13 已批准修订。以 [总纲 D76–D96](./00-master.md#renewal-v2) 优先，以下旧条款与修订冲突的部分失效。
 
 > 状态：终审定稿待实施 ｜ 取代：`../v5/09-home-archive-discovery.md`（V5.10.1）
 > 阶段：合订本工坊全站挂载 P3/P6；其余 P3 ｜ 依赖：`01`、`02`、`03`、`04`、`05`、`08`、`10` ｜ 关联决策：D04、D05、D12、D13、D17、D20–D22、D26、D28、D38、D43、D48、D50、D55、D56、D66–D75
@@ -33,8 +36,8 @@
 - 全屏 `100dvh` 共享当前全站素纸底色（零纸纹、隐藏全局顶栏与页脚奥付、不设跳过开关），右上角仅留 `arictia` 星日/弦月昼夜与素纸切换钮（点击展开昼/夜切换 + 4 套素纸选项浮层，每项 `>= 24×24px`）；
 - 居中纵排：
   1. `56px`（移动 `48px`）阴刻飞鸟圆印 +「破晓 PowlShaw」横排字标（点击双门触发 D41 仪式「飞鸟归位」平滑缩放归位至目标页顶栏）；
-  2. **12 句霞鹜文楷正体抽取库**（`site_settings['prologue.epigraph_pool']`）：每句呈**浅墨引出「哦，对了，」+ 主墨承接后半句**双墨阶对照，支持轻点切句彩蛋；容器预留 `min-height: 2 --lh` 防 CLS，服务端经 `'use cache'` 缓存短句池并在静态壳直接 SSR 输出 `pool[0]`（保证爬虫收录与无 JS 首帧完整可见），紧随一段极小同步内联脚本在首帧绘制前随机抽取索引 `i` 原位替换句段并写入 `data-epigraph-index`（元素标 `suppressHydrationWarning`），客户端水合后读取 `data-epigraph-index` 无缝接管轻点切句（D74，废除未核实的 `use(browser())`）；
-  3. 两枚 `GateFrameButton` 错位双线框双门按钮（`02 §5.1.1`，`1px` 双框错位 `6px × 5px`、`220ms` 收拢对齐且前导 **`❖` 顺时针旋转 `45°` 转朱砂/窑红**，`prefers-reduced-motion` 下禁旋转与位移）：主门 `进入质明集`（主墨/朱砂 → `/home`）、次门 `空房间`（`--border-control`/次墨 → `/wander`）；
+  2. **12 句朱雀仿宋抽取库**（`site_settings['prologue.epigraph_pool']`）：每句呈**浅墨引出「哦，对了，」+ 主墨承接后半句**双墨阶对照，支持轻点切句彩蛋；容器预留 `min-height: 2 --lh` 防 CLS，服务端经 `'use cache'` 缓存短句池并在静态壳直接 SSR 输出 `pool[0]`，紧随 `PROLOGUE_EPIGRAPH_INIT_SCRIPT` 同步随机替换句段并写入 `data-epigraph-index`；
+  3. 两枚 `GateFrameButton` 错位双线框双门按钮（`K1-C` 现网实态：`1px` 错位双框收拢 + 居中菱标 **`❖` 与文字同步变红**）：主门 **`Fly Me To The Dawn`**（`Newsreader` 480 / `16px` / `224px` → `/home`）、次门 **`共读室`**（思源宋体 600 / `16px` / `--ink-secondary` / `180px` → `/reading`）；
   4. 底部等宽微标：**`POWLSHAW · EST. 2017`**（不显示全站总篇数/总字数）；
 - **角落隐藏音轨《白鸟过河滩（洛天依版）》**：置于视口左下/右下极浅位置，采用纯图样无文字按钮（`aria-label="播放/暂停背景音轨"`，零歌名文字、默认静音、`preload="none"`、**默认播放音量锁定 `0.25–0.3` 并配置 `800ms` 线性渐入/淡出**，切句附 `240ms` 轻淡入，`D75`）：**未播放时为静止极细单色矢量羽毛，播放中柔化为轻缓双声波细线**（`prefers-reduced-motion` 下静帧切换）；离开 `/` 切入站内任何页面时自动淡出即停。
 
@@ -85,16 +88,7 @@
   - **PNG 导出与 `.canvas` 开放导出**：导出 PNG 前强制等待 `await document.fonts.ready` 确保画布字符所用 WebFont 分片加载就绪；因原生 Canvas 2D 不支持 `writing-mode: vertical-rl`，竖排字块必须调用 `@powlshaw/contracts` 预验证的确定性**逐字纵列排版纯函数**（`layoutVerticalCjkText`，含完整 CJK 竖排全角标点映射表与破折号/省略号 90° 旋转位移及独立单测，`D75`），与横排字块、旋转角度、红丝牵连一并绘制至 `2x` DPR 离屏 Canvas，导出带细微 `POWLSHAW · EMPTY ROOM` 水印的明信片 PNG（不依赖服务端截图浏览器）；同步提供 `exportEmptyRoomToJsonCanvas` 纯前端导出标准 JSON Canvas v1.0 `.canvas` 文件供本地笔记软件归档；
   - **无库 URL Hash 分享**：将画布字块序列压缩编码至 `#room=<base64url>`——对站内公开摘句仅编码**紧凑公开引用（`workSlug` + 段落/字符偏移定位）**、对用户手写落字编码纯文本（严禁携带任何私有/未公开 ID，解析渲染一律按纯文本转义防 XSS）；编码后 Hash 总长硬限 **`<= 2000` 字符**（超出时温和提示改用「导出明信片 PNG」），他人打开链接即可 1:1 复原整间空房间布置并继续二次拼贴；
   - 抽取候选池仅纳入 `works.visibility = 'published'` 且 `work_authors.is_revealed = 1` 的公开内容，走 `'use cache'` + `cacheTag('wander')`，客户端 Fisher-Yates 洗牌袋 + `sessionStorage` 去重。
-- **`/search` 盲审反推隔离 SQL（D48）**：
-  - `include_author` 强制 `EXISTS (SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.author_id = ? AND wa.is_revealed = 1)`；
-  - `exclude_author` **严禁使用 `INNER JOIN ... AND is_revealed = 1`**，强制使用：
-    ```sql
-    NOT EXISTS (
-      SELECT 1 FROM work_authors wa
-      WHERE wa.work_id = w.id AND wa.author_id = ? AND wa.is_revealed = 1
-    )
-    ```
-    杜绝通过总篇数差值反推未揭面作品真实归属。
+- **`/search` 筛选可见性口径（`D92` 去盲审更新）**：`v0.2.10` 已移除盲审未揭面子查询，`include_author` / `exclude_author` 直接按公开作品（`works.visibility = 'published'` 或登录后可见 `members_only`）与 `work_authors.author_id` 过滤，同时继续严守 `draft` / `pending_review` / 历史 `submitted_sealed` 非公开与未认领笔名保护。
 
 ### R2 全站挂载合订本建书器与双模拼版（V6.0 首期必建创新 ①，D21、D50）
 
