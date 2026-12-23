@@ -1,57 +1,42 @@
-Status: active (2026-12-23)
+Status: active (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论与 A1–A8 拍板统合定稿)
 
-# 跨会话交接单：PowlShaw App V2 深化定稿（`handoff.md` · V2.1）
+# 跨会话交接单：PowlShaw App V2 视觉、美术与工程统合终审版（`handoff.md` · V2.3）
 
-> 按 `ff66ccff` 规约编写：只存精准现场指针、已锁定决策、关键排雷与下一步启动命令，不重复抄写 `spec.md` 全文。
+> 按 `ff66ccff` 规约编写：只存精准现场指针、已锁定决策、八轮多模型对撞排雷要点与正式开工启动提示词。
 
 ---
 
 ## 1. 仓库与现场快照
 
-- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`
-- **基线版本**：基于现网 `https://powlshaw.com` `v0.2.12+`（迁移 `0014` · 53 表 · `sw.js v5` · 1,118 项对比度审计 · `D76–D96`）；全仓规格文档（`AGENTS.md`、`README.md`、`docs/superpowers/specs/v6/*`、`docs/specs/mobile-app/spec.md`）与本机 `powlshaw-frontend` / `powlshaw-mobile-reader` 技能已全面对齐本方案方向（取消盲审、取消自动剧透锁与折遮框、取消本地加密与离线租约、放弃 PDF、全应用文案直白化）。
-- **代码边界**：**当前仍保持零业务代码修改、零 `package.json` 修改、零数据库迁移新增**。
-- **视觉审计衔接（第四会话进展）**：已针对本规格包完成一轮对照现网 `tokens.css` 的视觉审计，发现 `360px` 顶栏余量、划词条两层折叠、墨绿夜纸叠加共享点线对比度（`2.64∶1` 需实色错位）、段末圆滴防重排等 P0/P1 视觉议题，并提炼出 7 项待主创拍板的移动端视觉决策（及拟补写 `visual-system.md`）；可先完成视觉 7 题拍板与 `visual-system.md` 定稿，再按下方提示词正式进入 `Track 0 → Track 5` 施工。
+- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（分支 `main`，现网基线 `v0.2.12+` · 迁移 `0014` · 53 表 · `sw.js v5` · 1,118 项对比度审计 · `D76–D96`）
+- **代码边界**：**当前保持零业务代码修改、零 `package.json` 修改、零数据库迁移新增**（仅更新 `docs/specs/mobile-reader-v2/*` 全套 7 份规格包 + `README.md`，且 `spec.md` 为 **100% 自包含工程主稿**）。
+- **四阶段演进完结记录（累计 41 轮主创拍板：`M01–M12` + `Q1–Q11` + `U1–U10` + `A1–A8`，及 8 轮多模型深度交叉碰撞）**：
+  - V2.1–V2.2 阶段完成架构减重、无加密双物理分区 20 表、角色感知极暗色板、二维 `(W, H)` 多形态、两阶段合订、本地展厅随笔抽屉与空房间 `wander-text-v1`；
+  - V2.3 阶段（2026-12-24）召集 **Codex（`gpt-6.3-astra · max`）、Gemini Neon（XHigh）、Gemini Helium（XHigh）与主脑（Gemini Carbon High）** 对照现网 `https://powlshaw.com` 12 张多视口真实渲染像素完成两轮交叉辩论与 `A1–A8` 拍板，确立**「一册随身增订的破晓文库 —— 朔望时间弧 × 刊/书/笺三层纯净素纸建筑学」**唯一主轴，并将移动端新增色彩门禁扩至 **`404` 组（`>= 2,670` 次总断言，`0` 违规）**。
 
 ---
 
-## 2. 两阶段会话累计完成事项
+## 2. 施工阶段绝对不可违背的十四条统合铁律
 
-1. **首阶段（基线建立 + 前两轮 Codex 审阅）**：完成 `M01–M12` 初始产品框架、14 款标杆软件协议与 UX 调研、依赖 CVE 实查（发现 `apps/web` `fflate@0.8.3` 需升 `>= 0.8.4` 修 `CVE-2026-142183`）及 Round 1–2 Codex（`codex_3af6cb8879842b05`、`codex_764a25d7561f561c`）初审。
-2. **本阶段（零教条深化对撞 + 11 轮 `/grill-me` 拍板 + Round 3–4 Codex 终审验算）**：
-   - 主脑交叉核查现网 `AppBottomNav.tsx`、`native-bridge.ts`、`offline-cache.ts`、`tokens.css`、`admin.ts`、`enroll.ts`、`ReadingRoomClient.tsx` 与 `modern-web-guidance`；
-   - 与 **Codex（`gpt-6.3-astra` · `max` 最高思考档 + `Fast [priority]` 加速，只读）** 完成第三轮架构减重对撞（`codex_b9ef63a228991de4` / `run_0e1a318f72f3275f`，输出 `38,014` tok）与第四轮全仓契约终审（同会话 `run_9d284e813a1dfab8`，输出 `86,035` tok）；
-   - 与主创逐题完成 **`Q1–Q11` 全部 11 项关键决策拍板**，彻底推翻前两轮过度工程并全量升级本目录 6 份核心文档（[design.md](./design.md)、[spec.md](./spec.md)、[codex-cross-review.md](./codex-cross-review.md)、[benchmark-and-ux-inspirations.md](./benchmark-and-ux-inspirations.md)、[optimization-backlog-and-next-steps.md](./optimization-backlog-and-next-steps.md)、[README.md](./README.md)）。
-
----
-
-## 3. 施工阶段绝对不可遗忘的八条关键定案与防坑指针
-
-1. **文案全面直白化（`Q6/Q8`）**：四栏定为 **`书架 / 共读 / 社区 / 我的`**，阅读器底栏定为 **`目录 / 搜索 / 排版 / 笔记（批注）`**（漫画为 **`目录 / 缩略图 / 显示 / 设置`**），回退为 **`返回原位置`**，严禁再把旧文艺词汇写进 `site-copy`（对照全表见 [design.md §2](./design.md)）。
-2. **容器同核竞速与黄金原型先行（`Q1`）**：优先在 `Track 1` 实测 **方案 C（单主壳跨源 Reader iframe，须禁用 Android `CapacitorCookies` 与 `CapacitorHttp` 桥并封死旧桥回退）** vs **方案 A′（按需单活独立 Reader WebView，与社区互斥）**，共享 `ReaderHostPort`，先跑通黄金阅读闭环。
-3. **社区单层顶栏融合（`Q2`）**：副 WebView 使用 `PowlShawCommunity/2` 身份，停用旧 5 栏 `AppBottomNav` 与旧 Web `offline-cache` 写盘，取消常驻原生薄顶栏，仅在加载首帧或断网/502 时显示原生返回兜底。
-4. **整书无限期无加密离线 & 弃用 SQLCipher 插件（`Q3`）**：全部共读书统一支持下载整本书无限期离线、不做本地加密；**严禁安装默认捆绑 SQLCipher 的 `@capacitor-community/sqlite@8.1.1`**，改用极薄标准原生 SQLite + `personal/` 与 `accounts/<scope>/` 双物理分区（20 张业务表 + FTS5 `secure-delete=1`）。
-5. **书目三态五谓词与五步上线顺序（`Q4`）**：修复 `permissions.ts:90` 与 `queries.ts:43` 漏映射 `deleted_at`；普通软删老报名成员照常读写（拆开 `loadPublicReadingOverview` 与 `loadViewerReadingOverview` 防 `'use cache'` 泄露）；**已结营（`concluded`）书目保留并补齐前端「报名共读」按钮**；历史软删数据修复必须严格遵守 [spec.md §5.1](./spec.md) 五步上线顺序。
-6. **迁移 `0015` 必须同步修 `server/backup/bundle.ts`（第四轮 P0）**：4 张 `WITHOUT ROWID` 新表会直接打断 `bundle.ts:227` 的 `SELECT rowid AS __rowid, *`，施工 `0015` 时必须同步修复 `bundle.ts` 的 `rowid` 读取与恢复期触发器暂停/游标失效。
-7. **全站去章节锁三处长评折遮同清 & 首读清洁纸面（`Q5`）**：必须同时修改 `packages/contracts/src/dto/reading.ts:70-86`、`ReadingBookClient.tsx:553` 与长评详情页，保留 `has_spoiler_warning` 为不抹正文的一行直白提示；`workbench.ts` 首帧拆出他人共享批注，章末按需查看；`reading_time_days` 多端时长并集须让 `timeOnly` 解耦 `updated_at`。
-8. **BYOS `.ndjson` 批次日志段（`Q9`）**：禁止单操作单云端 JSON 小文件，按同步批次写不可变 `.ndjson` 段 + `writerEpoch`，Phase 1C 首发关闭自动墓碑 GC。
+1. **朔望时间弧、双层 `Fleuron` 尾花与三层净纸建筑学（`A1`）**：全端禁用图片颗粒纹理（不挂载 `--washi-grain-image`）；确立**刊页 / 书页 / 笺页**去框建筑学与实色不透底导航；静置与归档守 `moon` 弦月，**仅在当期季刊扉页与全书读完藏书票点亮 `sun` 破晓日轮**；章末启用现网 `Fleuron` `cjk-rings` 三连环、终卷启用 `eclipse-phases` 日蚀尾花；阅读腹地 100% 退隐。
+2. **直白操作 × `site-copy.ts` 同源词（`D96 / U1`）**：四栏 `书架 / 共读 / 社区 / 我的`，阅读底栏 `目录 / 搜索 / 排版 / 笔记（批注）`；界面四案显示 **`暖白 / 浅米 / 冷白 / 纯白`**（收归 `我的 → 设置 → 外观与阅读默认`，从阅读排版抽屉移除），阅读面板称 **`阅读纸色`**，日常书摘四式维持 **`素纸刊页 / 朱砂批笺 / 墨砚夜读 / 青瓷清笺`** 横排不变。
+3. **单版素纸案头大笺、`@container` 三档 LOD 与单信物微腰封（`A2 / A3`）**：书架搜索折叠进 `48px` 页头，最近阅读 `1 主 + 2 次` 合装于无重黑顶梁的 `--bg-sheet` 单版案头浮笺（次行去缩略图改置 `3×18px` `paperIndex` 竖脊条），下方唯一 `2px` `SectionRule` 接单行无框 `IndexTab` 与默认 3 列网格；无图书封按 `@container` 分 `LOD 0 (<84px 独立缩封) / LOD 1 (84–127px 短题锁 0.94rem) / LOD 2 (>=128px)`，底部设 `22%` 同色微洗腰封（昼 `2.5%`/夜 `4.0%` 主墨 OKLab 微混，40 组最低 `4.617∶1`）+ 四类单信物（本地素笺 / 共读顶右 `2×11px` 红丝 / 合订叠册顶梁 / 单篇无腰封天头双细线抽印本）；有图封加左缘咬口折光与 38:62 贴画精装；网格封下 `20–22px` 等高槽消除无图封书名口吃。
+4. **微观排印与五道跨端防线（`V-26`）**：鉴于仓内 `Newsreader` 不含 `smcp/c2sc/onum` 表，拉丁刊眉统一用显式校准真大写（`uppercase + 0.78em + 500 + 0.12em`）；全部展示标题启用 `text-wrap: balance; line-break: strict` 且 Canvas `wrapKinsokuLines` 增加末行单字回拉消灭孤字；抽屉严守单一纵向滚动容器 + `scrollbar-width: thin`；`PowlShawCommunity/2` 采用 **100% 实色不透底 `58px` 融合顶栏**并取消遮挡尾行的移动端悬浮圆 `↑`。
+5. **开卷三变体季刊扉页 ⇄ 合卷 `3:4` 竖幅纯净活版奥付藏书票（`A4`）**：合订卷首开呈现左倾非对称竖脊扉页（正赛巨数 / 常规活动题名 / 展厅合集青瓷双线，矮横屏切双栏，不入 `spine_items`）；读完纪念卡采用 **`3:4` 竖幅（`540×720 @2×`）**（`24px paperIndex` 裱边 + 单线内框零角标 + `FINIS` 与日轮飞鸟 + `0.42` 光学重心默认高留白零划线，吸底栏可选附 1 句）。
+6. **左齐错落章首、平面直角折角书签与单层纸幕开卷（`A5`）**：承袭 `BookTitleBlock` 左齐错落沉降章首（保 `>=3L` 正文、保留诗歌/剧本/注疏文体差异）；书签采用 `.ps-btn-bookmark` 平面直角窑红折角（仅按钮触发，禁下拉 64px 拉丝防冲突）；开卷采用单层阅读纸幕 `clip-path: inset()` 无变形展开（低端机降级 `transform+opacity`）。
+7. **无内竖线夹页划词坞留坞 `撤销` 与 `<=56dvh` 零滚动两级排版盘（`A6`）**：划词坞单击 4 色笺 `120ms` 落墨后留坞将 `已选 N 字` 原位切为 **`✓ 已划线 · 撤销`**（零 Toast）；排版盘主面 `<=56dvh` 免滚动（`12%` 轻遮罩直透锚定正文、`<=6` 框线，`字体 ›` 单列无框同句真字样与 `更多排版 ›` 原位水平滑入）。
+8. **角色感知极暗夜读与 `404` 组色彩门禁（`U5 / V-07`）**：5 夜纸 OKLab 角色降亮色板（180 组 0 违规）+ 纯函数派生 $T_{\mathrm{effective}}$；`verify-tokens-contrast.mjs` 覆盖现网 `1,118` 次 + 新增 **`404` 组移动端色彩场景** = `>= 2,670` 次断言 `0` 违规。
+9. **二维 `(W, H)` 实色书脊左轨、`vertical-rl` 竖排与切比雪夫圆滴聚类（`U4–U6 / A1`）**：`>=640` 切纯 `--bg-whisper` `72px` 书脊左轨（按 `R >= 18E+2M` 分流并排/浮叠抽屉）；矮横屏 `92px` 两行底坞；切比雪夫真实矩形相交圆滴聚类二次复验。
+10. **非对称三卷报刊目次、`我的` 首屏当月点格月历汇总卡与六大非理想态（`A7 / A8`）**：社区卷 I 双栏头版 + 虚点引导丝配极轻 `›`；`我的` 首屏原位呈现 `200–232px` 当月七列双编码点格月历整卡入口（点击进 `全年日历` 逐日 `>=44px` 详情，整页 `~1.15` 屏）；原地 `2:3` 虚线幽灵导书封、首帧真文字零 shimmer 排页、青瓷虚线 `联网后发布` 条、`mist` 东京塔抚慰留笔记停读页、**`两版都保留` 唯一强调安全主框**的垂直双卡 `<del>/<ins>` 冲突合并。
+11. **漫画单调半页槽与 `0px` 无白裂中缝（`U10`）**：单调半页槽游标 `s`（`20w > 23h` 宽图与封面独占，349,520 组 0 冲突）+ 共享整数绘制高度贴紧中缝。
+12. **矢量启动资产、单 FD 安全导书与隐私遮罩联动（`U3 / U9`）**：写盘 `generate-assets.mjs` 与只读 `verify-mobile-assets.mjs` 分离；单 `ParcelFileDescriptor` `Os.fstat` 防糊涂代理人导书；iOS `sceneWillResignActive` 同步盖遮罩并联动隐去动态快捷方式书名；不做桌面小组件。
+13. **两阶段合订、本地展厅随笔抽屉（修 `8,000` 截断）与空房间 `wander-text-v1`（`U7`）**：`anthology/{pack,validate}` 两阶段有界分块 + 跨卷单实体共享笔记；`salon/notes` 抽离清洗器修截断并持续验权；`wander-text-v1` + `quote-resolve` 逐字恢复第 17 章原句。
+14. **同核容器竞速、标准 SQLite `>= 3.42` FTS5 分库三阶段清理、五步上线与迁移 `0015` `bundle.ts` 修复（`Q1/Q3/Q4/Q9`）**：Android 随包无 SQLCipher 标准 SQLite `>= 3.45`（16 KiB 页对齐）；分库清理确认非忙 `wal_checkpoint(TRUNCATE)`；修复 `bundle.ts:227` `WITHOUT ROWID`；`timeOnly` 解耦 `updated_at`；BYOS `.ndjson` 批次同步。
 
 ---
 
-## 4. 只读状态核对命令（PowerShell）
-
-```powershell
-git -C e:\Tzimtzum\powl-shaw\powlshaw status --short --branch
-Get-ChildItem e:\Tzimtzum\powl-shaw\powlshaw\docs\specs\mobile-reader-v2 | Select-Object Name, Length
-```
-
----
-
-## 5. 下一阶段（正式进入施工）推荐技能与开场提示词
-
-- **推荐技能**：先读 `ff66ccff` + `ff-develop` + `powlshaw-mobile-reader` + `powlshaw-frontend`（涉及 HTML/CSS/DOM 前必跑 `modern-web-guidance`）。
-- **可直接粘贴给施工会话的开场提示词**：
+## 3. 正式进入施工阶段的推荐开场提示词
 
 ```text
-请先读取 docs/specs/mobile-reader-v2/handoff.md、design.md、spec.md 与 optimization-backlog-and-next-steps.md。我已确认批准 spec.md（请先将其首行改为 Status: approved），现在按 ff-develop 启动正式施工：先完成 Track 0（独立升级 fflate >= 0.8.4 并通过双门禁），紧接着推进 Track 1（DP-1 共享契约 + verify-tokens-contrast 120 组划线对比度门禁 + P0-B 方案 C vs A′ 同核黄金阅读原型闭环）。
+请先读 docs/specs/mobile-reader-v2/{handoff,visual-system,design,spec,optimization-backlog-and-next-steps}.md。按已统合定稿的 V2.3 规格（朔望时间弧 × 刊/书/笺三层纯净素纸建筑学），先完成 Track 0 独立 fflate >= 0.8.4 安全微提交；再执行 Track 1 前置任务（6 款随包开源字体与字表核验、Newsreader 转曲启动与图标资产生成 + 纯只读 verify-mobile-assets.mjs、扩展 verify-tokens-contrast.mjs 覆盖新增 404 组色彩矩阵、产出工程样稿 A–G 与审美盲测样张 A+–F+）。门禁与样稿通过后推进 Track 1 黄金阅读原型与 P0-B 容器竞速。
 ```
