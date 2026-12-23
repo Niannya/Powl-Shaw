@@ -357,6 +357,212 @@ const COLOR_EMOJI_RE = /\p{Emoji_Presentation}/u;
 const INTERACTIVE_KILN_CONTEXT_RE =
   /(?:input|select|textarea|button|:focus|:hover|aria-current|aria-selected|aria-pressed|data-active|data-layer\s*=\s*["']active["']|ps-gate-btn|ps-arictia-btn|border-control)/i;
 
+// V2.3 §8.2. Count rendered roles only, never the solver's trial colours.
+function mobileCategory(name, expectedGroups, issues) {
+  const minima = {};
+  let groups = 0;
+  let assertions = 0;
+  return {
+    group(label, roles) {
+      groups++;
+      for (const [role, [fg, bg, threshold]] of Object.entries(roles)) {
+        const ratio = wcagContrast(fg, bg);
+        assertions++;
+        minima[role] = Math.min(minima[role] ?? Infinity, ratio);
+        if (!(ratio >= threshold)) {
+          issues.push(
+            `[mobile:${name}] ${label} ${role} ${fg} on ${bg}: ${ratio.toFixed(5)}:1 < ${threshold}:1`,
+          );
+        }
+      }
+    },
+    summary() {
+      if (groups !== expectedGroups)
+        issues.push(`[mobile:${name}] expected ${expectedGroups} groups, got ${groups}`);
+      return { name, groups, assertions, minima };
+    },
+  };
+}
+
+function checkMobileInterface(audit, tokens, label, dark) {
+  const sheet = tokens["--bg-sheet"];
+  const primary = tokens["--ink-primary"];
+  const secondary = tokens["--ink-secondary"];
+  const muted = tokens["--ink-muted"];
+  const red = tokens["--accent-vermilion"];
+  const redInk = tokens["--accent-vermilion-ink"];
+  const covers = [
+    sheet,
+    tokens["--bg-whisper"],
+    mixOklabOnBackdrop(tokens["--zone-salon-accent"], dark ? 7 : 4.5, sheet),
+    mixOklabOnBackdrop(tokens["--palette-shiqing"], dark ? 7 : 4.5, sheet),
+    mixOklabOnBackdrop(tokens["--palette-tuorong"], dark ? 7 : 5, sheet),
+  ];
+  for (const [index, bg] of covers.entries()) {
+    const id = `${label} paperIndex=${index}`;
+    audit.cover.group(id, {
+      title: [primary, bg, 7],
+      author: [secondary, bg, 4.5],
+      badge: [muted, bg, 4.5],
+    });
+    // 22% is the height of the obi, independent of its wash strength.
+    const obi = mixOklabOnBackdrop(primary, dark ? 4 : 2.5, bg);
+    audit.obi.group(id, {
+      secondary: [secondary, obi, 4.5],
+      muted: [muted, obi, 4.5],
+      progress: [red, obi, 3],
+      diamond: [redInk, obi, 4.5],
+    });
+  }
+  const tiers = [
+    [dark ? 12 : 8, tokens["--border-control"]],
+    [dark ? 20 : 15, red],
+    [dark ? 28 : 22, redInk],
+  ];
+  for (const [index, [percent, border]] of tiers.entries()) {
+    const wash = mixOklabOnBackdrop(red, percent, sheet);
+    audit.calendar.group(`${label} tier=${index + 1}`, {
+      date: [primary, wash, 7],
+      outer: [border, sheet, 3],
+      [`innerTier${index + 1}`]: [border, wash, 3],
+    });
+  }
+}
+
+const markStates = (stroke, sheet) => [
+  sheet,
+  mixOklabOnBackdrop(stroke, 10, sheet),
+  mixOklabOnBackdrop(stroke, 14, sheet),
+];
+const dottedLine = (ink, bg) => formatHex(alphaOver(ink, 0.8, bg));
+
+function checkMobileReading(audit, paper, label, dark, issues) {
+  const marks = {
+    red: paper.redDisplay,
+    green: paper.salonText,
+    yellow: dark ? "#ddb052" : "#8c6200",
+    gray: paper.ink2,
+  };
+  const { sheet } = paper;
+  audit.running.group(label, {
+    muted: [mixOklabOnBackdrop(paper.ink3, 96, sheet), sheet, 4.5],
+    secondary: [mixOklabOnBackdrop(paper.ink2, 96, sheet), sheet, 4.5],
+  });
+  for (const [color, stroke] of Object.entries(marks)) {
+    for (const bg of markStates(stroke, sheet)) {
+      audit.reading.group(`${label} ${color}`, {
+        body: [paper.ink1, bg, 9],
+        secondary: [paper.ink2, bg, 5.6],
+        stroke: [stroke, bg, 3.5],
+        dotted: [dottedLine(paper.redText, bg), bg, 3.5],
+      });
+    }
+  }
+  if (!dark) return;
+  for (const [level, beta] of [
+    [15, 25],
+    [30, 50],
+    [45, 72],
+  ]) {
+    const bg = mixOklabOnBackdrop("#0d0d0c", beta, sheet);
+    const id = `${label} dim=${level}%`;
+    const { r, g, b } = toRgb(bg);
+    const floor = Math.round(255 * Math.min(r, g, b));
+    audit.minChannel = Math.min(audit.minChannel, floor);
+    if (floor < 14) issues.push(`[mobile:dim] ${id} ${bg} channel below 14`);
+    audit.paletteChecks++;
+    checkDimPalette(audit, id, paper, marks, bg, level, issues);
+  }
+}
+
+function checkDimPalette(audit, label, paper, marks, sheet, level, issues) {
+  // Descend from the nominal percentage so the first feasible 8-bit colour
+  // maximizes q even when rounding produces adjacent identical colours.
+  function solve(original, feasible) {
+    for (let q = level; q >= 0; q--) {
+      const candidate = mixOklabOnBackdrop(sheet, q, original);
+      if (feasible(candidate)) return candidate;
+    }
+    issues.push(`[mobile:dim] ${label} no feasible dimming for ${original}`);
+    return original;
+  }
+
+  // Each stroke determines its own fills. All other roles share a single
+  // foreground across every fill, including the independently dimmed gray.
+  const states = Object.entries(marks).flatMap(([color, original]) => {
+    const stroke = solve(original, (candidate) =>
+      markStates(candidate, sheet).every((bg) => wcagContrast(candidate, bg) >= 3.15),
+    );
+    return markStates(stroke, sheet).map((bg) => ({ color, stroke, bg }));
+  });
+  const text = (original, threshold, minLightness = 0) =>
+    solve(
+      original,
+      (candidate) =>
+        toOklab(candidate).l >= minLightness &&
+        states.every(({ bg }) => wcagContrast(candidate, bg) >= threshold),
+    );
+  const body = text(paper.ink1, 5.2);
+  const muted = text(paper.ink3, 4.55);
+  const secondary = text(paper.ink2, 4.55, toOklab(muted).l);
+  if (toOklab(secondary).l < toOklab(muted).l)
+    issues.push(`[mobile:dim] ${label} secondary darker than muted`);
+  audit.paletteChecks++;
+  const shared = solve(paper.redText, (candidate) =>
+    states.every(({ bg }) => wcagContrast(dottedLine(candidate, bg), bg) >= 4.24),
+  );
+  for (const { color, stroke, bg } of states) {
+    audit.dim.group(`${label} ${color}`, {
+      body: [body, bg, 5.2],
+      secondary: [secondary, bg, 4.55],
+      muted: [muted, bg, 4.55],
+      stroke: [stroke, bg, 3.15],
+      dotted: [dottedLine(shared, bg), bg, 4.24],
+    });
+  }
+}
+
+async function auditMobileSources(root, issues) {
+  let entries;
+  try {
+    entries = await readdir(root, { recursive: true, withFileTypes: true });
+  } catch (error) {
+    if (error.code === "ENOENT" && error.path === root) return 0;
+    throw error;
+  }
+  const rules = [
+    ["small-caps", /\bfont-?variant-?caps["']?\s*:\s*["']?(?:all-)?small-caps\b/i],
+    ["grain", /--washi-grain-image\b(?!\s*:)/],
+    ["weight-800", /\bfont-?weight["']?\s*:\s*["']?800\b|\bfont-(?:extrabold|\[800\])/i],
+    ["768px", /\b768px\b/i],
+    ["md-prefix", /(?<![-\w])(?:max-)?md:(?!\s)/],
+    ["important", /!\s*important\b/i],
+    ["lucide", /\b(?:from|import|require)\s*(?:\(\s*)?["']lucide-react(?:["']|\/)/],
+  ];
+  let scanned = 0;
+  for (const entry of entries) {
+    if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|s?css|less|html?|vue|svelte)$/i.test(entry.name))
+      continue;
+    const path = join(entry.parentPath, entry.name);
+    const rel = relative(root, path).replaceAll("\\", "/");
+    const source = stripCommentsPreserveLines(await readFile(path, "utf8"), rel.endsWith(".css"));
+    const iconPrimitive =
+      rel === "components/primitives/Icon.tsx" ||
+      (rel === "components/primitives/index.tsx" &&
+        /\bexport\s+(?:function|const)\s+Icon\b/.test(source));
+    scanned++;
+    for (const [name, pattern] of rules) {
+      if (name === "lucide" && iconPrimitive) continue;
+      const match = pattern.exec(source);
+      if (match) {
+        const line = source.slice(0, match.index).split("\n").length;
+        issues.push("[mobile:" + name + "] apps/mobile/src/" + rel + ":" + line);
+      }
+    }
+  }
+  return scanned;
+}
+
 export async function verifyTokensContrast() {
   const webRoot = fileURLToPath(new URL("..", import.meta.url));
   const srcRoot = join(webRoot, "src");
@@ -431,6 +637,16 @@ export async function verifyTokensContrast() {
   };
 
   const rules = readRules(tokensCss, issues);
+  const mobile = {
+    reading: mobileCategory("reading", 120, issues),
+    cover: mobileCategory("cover", 40, issues),
+    obi: mobileCategory("obi", 40, issues),
+    calendar: mobileCategory("calendar", 24, issues),
+    dim: mobileCategory("extra-dim", 180, issues),
+    running: mobileCategory("header/footer", 10, issues),
+    minChannel: Infinity,
+    paletteChecks: 0,
+  };
   const darkRoot = ':root[data-theme="dark"]';
   const checkMarks = (tokens, label) => {
     if (!tokens["--border-mark-done"]?.includes(" 80%,"))
@@ -557,6 +773,7 @@ export async function verifyTokensContrast() {
         red = dark ? "#cc6258" : "#b2342c";
       const tokens = dark ? night : day;
       const label = p.key + " " + theme;
+      checkMobileInterface(mobile, tokens, label, dark);
       checkPalette(
         tokens,
         {
@@ -830,6 +1047,7 @@ export async function verifyTokensContrast() {
       const tokens = { ...rules.get(root + target), ...rules.get(specific) };
       const label = "reading " + mode + " " + rp.key;
       checkPalette(tokens, rp, label, issues);
+      checkMobileReading(mobile, rp, label, isNight, issues);
       checkMarks(tokens, label);
       if (isNight) checkPanel(tokens, label);
       runContrast(label + " chapter-end hover", wcagContrast(rp.sheet, rp.redText), 4.5);
@@ -989,6 +1207,24 @@ export async function verifyTokensContrast() {
     }
   }
 
+  const mobileFiles = await auditMobileSources(join(webRoot, "../mobile/src"), issues);
+  const categories = [mobile.reading, mobile.cover, mobile.obi, mobile.calendar, mobile.dim].map(
+    (c) => c.summary(),
+  );
+  const mobileGroups = categories.reduce((sum, c) => sum + c.groups, 0);
+  const matrixAssertions = categories.reduce((sum, c) => sum + c.assertions, 0);
+  const running = mobile.running.summary();
+  const totalContrast = contrastChecks + matrixAssertions + running.assertions;
+  if (
+    contrastChecks < 1118 ||
+    mobileGroups !== 404 ||
+    matrixAssertions !== 1732 ||
+    running.assertions !== 20 ||
+    mobile.paletteChecks !== 30 ||
+    totalContrast < 2670
+  ) {
+    issues.push("[contrast] incomplete web or mobile coverage");
+  }
   if (issues.length > 0) {
     throw new Error(
       `V6 Layer 0 Contrast & Static Audit Failed (${issues.length} violations):\n  - ${issues.join("\n  - ")}`,
@@ -999,13 +1235,27 @@ export async function verifyTokensContrast() {
     papersVerified: V6_PAPERS.length,
     modesPerPaper: 2,
     surfacesPerMode: 3,
-    contrastChecks,
+    webContrastChecks: contrastChecks,
+    contrastChecks: totalContrast,
+    mobileGroups,
+    matrixAssertions,
+    categories: [...categories, running],
+    minChannel: mobile.minChannel,
+    paletteChecks: mobile.paletteChecks,
+    totalAssertions: totalContrast + mobile.paletteChecks,
+    mobileFiles,
     sourceFilesScanned: sourceFiles.length,
     registeredZones: REGISTERED_ZONES.size,
   };
 }
 
 if (import.meta.main) {
-  const summary = await verifyTokensContrast();
-  console.log("[verify-tokens-contrast] V6 0 violations:", JSON.stringify(summary));
+  const { categories, ...summary } = await verifyTokensContrast();
+  for (const { name, groups, assertions, minima } of categories) {
+    const ratios = Object.entries(minima).map(([role, ratio]) => `${role}=${ratio.toFixed(3)}:1`);
+    console.log(
+      `[mobile] ${name} (${groups} groups, ${assertions} assertions) min ${ratios.join(" ")}`,
+    );
+  }
+  console.log("[verify-tokens-contrast] V6 + V2.3 0 violations:", JSON.stringify(summary));
 }

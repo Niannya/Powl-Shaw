@@ -1,0 +1,770 @@
+/*
+ * PowlShaw App V2 (V2.3 Unified Final) Design & Editorial Typography Stylesheet
+ * Principle: "A living pocket anthology — Syzygy Dawn Arc x Editorial / Book / Slip Pure Paper Architecture"
+ *
+ * Strict V2.3 Invariants:
+ * - Zero image paper-grain textures (`--washi-grain-image` is NEVER imported or consumed).
+ * - Zero faux `font-variant-caps: small-caps` / `all-small-caps` (explicit calibrated true-caps `.ps-latin-eyebrow`).
+ * - Zero `768px` or `md:` breakpoints (inherits `@theme inline` 640 / 1024 / 1280 from `tokens.css`).
+ * - Zero `font-weight: 800`, zero `!important`, zero bare `lucide-react` outside `<Icon />`.
+ * - Modern Web Guidance compliant `<dialog:modal>` / `::backdrop` scroll containment, `@container` LOD,
+ *   `pointer: coarse` 44px touch floor, `@media (hover: hover) and (pointer: fine)` guarded hover,
+ *   and `@media (prefers-reduced-motion: no-preference)` opt-in motion.
+ */
+@import "tailwindcss";
+@import "@web-styles/tokens.css";
+@import "@web-styles/generated-fonts.css";
+
+:root {
+  --ps-rail-w: 72px;
+  --ps-bottom-nav-h: 56px;
+  --ps-header-h: 48px;
+  --ps-mobile-bg-nav: color-mix(in oklab, var(--bg-page) 98%, var(--bg-sheet));
+  --ps-touch-target: 24px;
+  --ps-cover-obi-pct: 2.5%;
+  --ps-cover-wash-pct: 4.5%;
+  --ps-cover-tuorong-pct: 5%;
+  --ps-cal-tier1-pct: 8%;
+  --ps-cal-tier2-pct: 15%;
+  --ps-cal-tier3-pct: 22%;
+  --ps-reader-bg-scrim: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+  /* Safe root fallbacks so SelectionDock swatches remain painted even outside reading-surface portals */
+  --mark-red: var(--accent-vermilion);
+  --mark-green: var(--zone-salon-ink);
+  --mark-yellow: #8c6200;
+  --mark-gray: var(--ink-secondary);
+}
+
+:root[data-theme="dark"] {
+  --ps-cover-obi-pct: 4%;
+  --ps-cover-wash-pct: 7%;
+  --ps-cover-tuorong-pct: 7%;
+  --ps-cal-tier1-pct: 12%;
+  --ps-cal-tier2-pct: 20%;
+  --ps-cal-tier3-pct: 28%;
+  --ps-reader-bg-scrim: color-mix(in oklab, #000000 26%, transparent);
+  --mark-yellow: #ddb052;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ps-cover-obi-pct: 4%;
+    --ps-cover-wash-pct: 7%;
+    --ps-cover-tuorong-pct: 7%;
+    --ps-cal-tier1-pct: 12%;
+    --ps-cal-tier2-pct: 20%;
+    --ps-cal-tier3-pct: 28%;
+    --ps-reader-bg-scrim: color-mix(in oklab, #000000 26%, transparent);
+    --mark-yellow: #ddb052;
+  }
+}
+
+@media (pointer: coarse) {
+  :root {
+    --ps-touch-target: 44px;
+  }
+}
+
+html {
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-body-serif);
+  font-size: 16px;
+  line-height: 1.75;
+  font-feature-settings:
+    "kern" 1,
+    "liga" 1,
+    "chws" 1;
+  text-spacing-trim: trim-start;
+  hanging-punctuation: allow-end;
+  text-autospace: normal;
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-bottom: calc(var(--ps-bottom-nav-h) + var(--safe-area-bottom) + 20px);
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  overflow-wrap: break-word;
+}
+
+/* Focus & selection invariants */
+::selection {
+  background-color: var(--sel-bg);
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* Modern Web Guidance: modal dialog scroll containment without mutating html/body overflow */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  max-width: none;
+  max-height: none;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: var(--bg-backdrop);
+}
+
+/* Single vertical scroll container defense (`visual-system.md §3.2`) */
+.ps-drawer-scroll {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-control) transparent;
+}
+
+/* V-26 Typography Defenses */
+.ps-display-title {
+  font-family: var(--font-display-serif);
+  text-wrap: balance;
+  line-break: strict;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.ps-prose-body {
+  text-wrap: pretty;
+  line-break: strict;
+  overflow-wrap: break-word;
+}
+
+/* Explicit calibrated true-caps replacing faux small-caps (`V-26`) */
+.ps-latin-eyebrow {
+  font-family: var(--font-en);
+  font-size: 0.78em;
+  line-height: 1.15;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ps-ui-micro {
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  line-height: 1.4;
+  font-weight: 500;
+}
+
+.ps-tabular {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* Functional Square-Miter Icon Stroke (`1.35px square/miter`) */
+.ps-engraved-icon {
+  stroke-width: 1.35px;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+}
+
+/* --------------------------------------------------------------------------
+ * Container-Aware Bookshelf Grid (`< 340px` -> 2 cols, `340..559px` -> 3 cols, `560..839px` -> 4 cols, `>= 840px` -> 5 cols)
+ * -------------------------------------------------------------------------- */
+.ps-shelf-container {
+  container-type: inline-size;
+  container-name: bookshelf;
+}
+
+.ps-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 14px;
+  row-gap: 20px;
+}
+
+.ps-shelf-grid[data-large-text="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container bookshelf (max-width: 303.99px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container bookshelf (min-width: 560px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ps-shelf-grid[data-large-text="true"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container bookshelf (min-width: 840px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .ps-shelf-grid[data-large-text="true"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Five-Tier Deterministic Paper Wash (`paperIndex = fnv1a32(stableIdentity) % 5`)
+ * -------------------------------------------------------------------------- */
+[data-paper-index="0"] {
+  --cover-bg: var(--bg-sheet);
+}
+[data-paper-index="1"] {
+  --cover-bg: var(--bg-whisper);
+}
+[data-paper-index="2"] {
+  --cover-bg: color-mix(
+    in oklab,
+    var(--zone-salon-accent) var(--ps-cover-wash-pct),
+    var(--bg-sheet)
+  );
+}
+[data-paper-index="3"] {
+  --cover-bg: color-mix(in oklab, var(--palette-shiqing) var(--ps-cover-wash-pct), var(--bg-sheet));
+}
+[data-paper-index="4"] {
+  --cover-bg: color-mix(
+    in oklab,
+    var(--palette-tuorong) var(--ps-cover-tuorong-pct),
+    var(--bg-sheet)
+  );
+}
+
+/* 22% Same-Hue Obi Strip (`2.5%` day / `4.0%` night OKLab mix — 40 groups verified >= 4.617:1) */
+.ps-cover-obi {
+  flex: 0 0 22%;
+  min-height: 30px;
+  background-color: color-mix(
+    in oklab,
+    var(--ink-primary) var(--ps-cover-obi-pct),
+    var(--cover-bg, var(--bg-sheet))
+  );
+  border-top: 1px solid var(--border-hair);
+}
+
+/* --------------------------------------------------------------------------
+ * @container 3-Tier Progressive Bunko Cover LOD (`V-06 / A3`)
+ * -------------------------------------------------------------------------- */
+.ps-cover-frame {
+  container-type: inline-size;
+  container-name: book-cover;
+  position: relative;
+  aspect-ratio: 2 / 3;
+  background-color: var(--cover-bg, var(--bg-sheet));
+  border: 1px solid var(--border-subtle-strong);
+  box-shadow: var(--shadow-sheet-subtle);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+}
+
+/* 3px spine groove + 1px inner groove hairline */
+.ps-cover-spine-groove {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 3px;
+  background-color: color-mix(in oklab, var(--ink-primary) 3%, transparent);
+  border-inline-end: 1px solid var(--border-hair);
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Photo cover left-edge binding crease highlight */
+.ps-cover-photo-crease {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.14) 0px,
+    rgba(0, 0, 0, 0.04) 2px,
+    rgba(255, 255, 255, 0.24) 3px,
+    rgba(0, 0, 0, 0.05) 4.5px,
+    transparent 6px
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+.ps-cover-inner {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+  padding: 8px 8px 0 11px;
+}
+
+.ps-cover-title {
+  font-family: var(--font-display-serif);
+  font-weight: 500;
+  color: var(--ink-primary);
+  text-wrap: balance;
+  line-break: strict;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.ps-cover-author {
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ps-cover-pause-rule,
+.ps-cover-co-inner-frame {
+  display: none;
+}
+
+/* LOD 0 (< 80px): Standalone miniature composition (68x102 desk thumbnail) */
+@container book-cover (max-width: 79.99px) {
+  .ps-cover-inner {
+    padding: 7px 6px 6px 9px;
+  }
+  .ps-cover-title {
+    font-size: 12.5px;
+    line-height: 1.32;
+    -webkit-line-clamp: 3;
+  }
+  .ps-cover-author,
+  .ps-cover-obi,
+  .ps-cover-pause-rule,
+  .ps-cover-co-inner-frame {
+    display: none;
+  }
+}
+
+/* LOD 1 (80px .. 127.99px): Standard 3-col phone cover with 22% obi strip */
+@container book-cover (min-width: 80px) and (max-width: 127.99px) {
+  .ps-cover-inner {
+    padding: 9px 7px 4px 11px;
+  }
+  .ps-cover-title[data-len="short"] {
+    font-size: 0.94rem;
+    line-height: 1.3;
+    -webkit-line-clamp: 3;
+  }
+  .ps-cover-title[data-len="tiny"] {
+    font-size: 0.94rem;
+    line-height: 1.3;
+    letter-spacing: 0.06em;
+    -webkit-line-clamp: 2;
+  }
+  .ps-cover-title[data-len="medium"] {
+    font-size: 0.86rem;
+    line-height: 1.32;
+    -webkit-line-clamp: 4;
+  }
+  .ps-cover-title[data-len="long"] {
+    font-size: 0.8rem;
+    line-height: 1.34;
+    -webkit-line-clamp: 4;
+  }
+}
+
+/* LOD 2 (>= 128px): 2-col large text / foldable / tablet full cover */
+@container book-cover (min-width: 128px) {
+  .ps-cover-inner {
+    padding: 14px 12px 8px 16px;
+  }
+  .ps-cover-title[data-len="short"],
+  .ps-cover-title[data-len="tiny"] {
+    font-size: 1.06rem;
+    line-height: 1.3;
+    -webkit-line-clamp: 3;
+  }
+  .ps-cover-title[data-len="tiny"] {
+    letter-spacing: 0.06em;
+  }
+  .ps-cover-title[data-len="medium"] {
+    font-size: 0.96rem;
+    line-height: 1.34;
+    -webkit-line-clamp: 4;
+  }
+  .ps-cover-title[data-len="long"] {
+    font-size: 0.88rem;
+    line-height: 1.36;
+    -webkit-line-clamp: 4;
+  }
+  .ps-cover-author {
+    font-family: var(--font-marginalia);
+    font-size: 0.875rem;
+    font-weight: 400;
+  }
+  .ps-cover-pause-rule {
+    display: block;
+    width: 14px;
+    height: 1px;
+    background-color: var(--border-control);
+    margin-block: 6px;
+  }
+  .ps-cover-co-inner-frame {
+    display: block;
+    position: absolute;
+    inset: 5px 5px 5px 8px;
+    border: 1px solid var(--border-hair);
+    pointer-events: none;
+  }
+}
+
+/* --------------------------------------------------------------------------
+ * Reading Surface 4-Color Highlight Tokens & Outer-Envelope Shared Dotted Line (`V-07`)
+ * -------------------------------------------------------------------------- */
+[data-reading-surface="true"] {
+  --mark-red: var(--accent-vermilion);
+  --mark-green: var(--zone-salon-ink);
+  --mark-yellow: #8c6200;
+  --mark-gray: var(--ink-secondary);
+  --ps-running-ink: color-mix(in oklab, var(--ink-muted) 96%, var(--ink-secondary));
+  --ps-shared-dot: color-mix(in oklab, var(--accent-vermilion-ink) 80%, transparent);
+}
+
+:root[data-theme="dark"] [data-reading-surface="true"] {
+  --mark-yellow: #ddb052;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) [data-reading-surface="true"] {
+    --mark-yellow: #ddb052;
+  }
+}
+
+.ps-mark-span[data-color="red"] {
+  --mark-ink: var(--mark-red);
+}
+.ps-mark-span[data-color="green"] {
+  --mark-ink: var(--mark-green);
+}
+.ps-mark-span[data-color="yellow"] {
+  --mark-ink: var(--mark-yellow);
+}
+.ps-mark-span[data-color="gray"] {
+  --mark-ink: var(--mark-gray);
+}
+
+.ps-mark-span[data-style="fill"] {
+  background-color: color-mix(in oklab, var(--mark-ink) 10%, var(--bg-sheet));
+  border-bottom: 1px solid var(--mark-ink);
+  padding-bottom: 1px;
+}
+
+.ps-mark-span[data-style="fill"][data-selected="true"] {
+  background-color: color-mix(in oklab, var(--mark-ink) 14%, var(--bg-sheet));
+}
+
+.ps-mark-span[data-style="line"] {
+  text-decoration-line: underline;
+  text-decoration-style: solid;
+  text-decoration-color: var(--mark-ink);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 4px;
+}
+
+.ps-mark-span[data-style="wave"] {
+  text-decoration-line: underline;
+  text-decoration-style: wavy;
+  text-decoration-color: var(--mark-ink);
+  text-decoration-thickness: 1.25px;
+  text-underline-offset: 4px;
+}
+
+/* Shared annotation outer envelope (+1px outside personal mark in both horizontal-tb and vertical-rl) */
+.ps-shared-envelope {
+  border-bottom: 1px dotted var(--ps-shared-dot);
+  padding-bottom: 3px;
+  box-decoration-break: clone;
+}
+
+[data-writing-mode="vertical-rl"] .ps-shared-envelope {
+  border-bottom: 0;
+  padding-bottom: 0;
+  border-left: 1px dotted var(--ps-shared-dot);
+  padding-left: 3px;
+}
+
+[data-writing-mode="vertical-rl"] .ps-mark-span[data-style="fill"] {
+  border-bottom: 0;
+  padding-bottom: 0;
+  border-left: 1.5px solid var(--mark-ink);
+  padding-left: 1px;
+}
+
+/* 3:4 Ex-Libris size-container stage (`visual-system.md §6.5`) */
+.ps-exlibris-stage {
+  container-type: size;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 0;
+  width: 100%;
+}
+
+.ps-exlibris-card {
+  inline-size: min(100cqw, calc(100cqh * 0.75));
+  aspect-ratio: 3 / 4;
+}
+
+/* --------------------------------------------------------------------------
+ * PowlShaw V6 Signature Primitives (BrandMark Syzygy, ArictiaButton, Spine, Fold)
+ * -------------------------------------------------------------------------- */
+.ps-syzygy-svg {
+  --syzygy-sun-disc: translate(573.4px, 561.4px) scale(0.773);
+  --syzygy-sun-shadow: translate(165px, 153px) scale(0.45);
+  --syzygy-moon-disc: translate(514px, 502px) scale(1);
+  --syzygy-moon-shadow: translate(447.53px, 435.53px) scale(1);
+
+  --syzygy-disc: var(--syzygy-moon-disc);
+  --syzygy-shadow: var(--syzygy-moon-shadow);
+}
+
+.ps-syzygy-svg[data-phase="sun"] {
+  --syzygy-disc: var(--syzygy-sun-disc);
+  --syzygy-shadow: var(--syzygy-sun-shadow);
+}
+
+.ps-syzygy-svg[data-phase="moon"] {
+  --syzygy-disc: var(--syzygy-moon-disc);
+  --syzygy-shadow: var(--syzygy-moon-shadow);
+}
+
+.ps-syzygy-disc,
+.ps-syzygy-shadow {
+  transform-box: view-box;
+  transform-origin: 0 0;
+}
+
+.ps-syzygy-disc {
+  transform: var(--syzygy-disc);
+}
+
+.ps-syzygy-shadow {
+  transform: var(--syzygy-shadow);
+}
+
+/* ArictiaButton (<= 1 per screen ritual primary CTA) */
+.ps-arictia-btn {
+  --offset: 6px;
+  --bsize: 1px;
+  --arictia-hover-bg: var(--halo-accent);
+  position: relative;
+  display: inline-flex;
+  min-height: 44px;
+  min-width: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 20px;
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  font-family: var(--font-body-serif);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  white-space: nowrap;
+  color: var(--zone-accent-ink, var(--accent-vermilion-ink));
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 var(--bsize) currentColor;
+}
+
+.ps-arictia-btn[data-tone="ink"] {
+  --arictia-hover-bg: var(--halo-ink);
+  color: var(--ink-primary);
+}
+
+.ps-arictia-btn__h,
+.ps-arictia-btn__v {
+  position: absolute;
+  pointer-events: none;
+}
+
+.ps-arictia-btn__h {
+  inset: 0 calc(var(--offset) * -1);
+  border-top: var(--bsize) solid currentColor;
+  border-bottom: var(--bsize) solid currentColor;
+}
+
+.ps-arictia-btn__v {
+  inset: calc(var(--offset) * -1) 0;
+  border-left: var(--bsize) solid currentColor;
+  border-right: var(--bsize) solid currentColor;
+}
+
+/* Spine-Underline Editorial Secondary Action */
+.ps-spine-action {
+  position: relative;
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.35rem;
+  padding-inline: 2px;
+  font-family: var(--font-body-serif);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  color: var(--ink-secondary);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.ps-spine-action::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 9px;
+  height: 1px;
+  background-color: var(--border-control);
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+/* Planar Right-Angle Kiln-Red Bookmark Corner (`V-14 / A5`) */
+.ps-bookmark-corner {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 11px;
+  height: 11px;
+  border-top: 2px solid var(--accent-vermilion);
+  border-right: 2px solid var(--accent-vermilion);
+  pointer-events: none;
+}
+
+/* Reading Calendar 4-Tier Dual-Encoded Cells (`V-15 / §7.3`) */
+.ps-cal-cell {
+  border: 1px solid var(--border-hair);
+  background-color: var(--bg-sheet);
+  color: var(--ink-primary);
+}
+
+.ps-cal-cell[data-tier="1"] {
+  background-color: color-mix(
+    in oklab,
+    var(--accent-vermilion) var(--ps-cal-tier1-pct),
+    var(--bg-sheet)
+  );
+  border: 1px dashed var(--border-control);
+}
+
+.ps-cal-cell[data-tier="2"] {
+  background-color: color-mix(
+    in oklab,
+    var(--accent-vermilion) var(--ps-cal-tier2-pct),
+    var(--bg-sheet)
+  );
+  border: 1px solid var(--accent-vermilion);
+}
+
+.ps-cal-cell[data-tier="3"] {
+  background-color: color-mix(
+    in oklab,
+    var(--accent-vermilion) var(--ps-cal-tier3-pct),
+    var(--bg-sheet)
+  );
+  border: 1.5px solid var(--accent-vermilion-ink);
+  position: relative;
+}
+
+.ps-cal-cell[data-tier="3"]::after {
+  content: "";
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 3px;
+  height: 3px;
+  background-color: var(--accent-vermilion-ink);
+}
+
+/* Shape + Color Dual-Encoded Conflict Diff (`V-27`) */
+.ps-diff-del {
+  background-color: var(--surface-diff-del);
+  color: var(--accent-vermilion-ink);
+  text-decoration: line-through 1.5px var(--accent-vermilion-ink);
+  padding-inline: 0.15em;
+}
+
+.ps-diff-ins {
+  background-color: var(--surface-diff-ins);
+  color: var(--zone-salon-ink);
+  text-decoration: underline 1.5px var(--zone-salon-ink);
+  text-underline-offset: 0.18em;
+  padding-inline: 0.15em;
+}
+
+/* Opt-in compositor motion (`modern-web-guidance` motion guide) */
+@media (prefers-reduced-motion: no-preference) {
+  .ps-syzygy-disc,
+  .ps-syzygy-shadow {
+    transition: transform var(--dur-syzygy) var(--ease-editorial);
+  }
+
+  .ps-arictia-btn__h,
+  .ps-arictia-btn__v {
+    transition: transform 0.42s var(--ease-editorial);
+  }
+
+  .ps-paper-shifting {
+    transition:
+      background-color 180ms var(--ease-editorial),
+      color 180ms var(--ease-editorial),
+      border-color 180ms var(--ease-editorial);
+  }
+
+  .ps-paper-curtain-open {
+    animation: ps-curtain-reveal 280ms var(--ease-editorial) both;
+  }
+
+  @keyframes ps-curtain-reveal {
+    from {
+      clip-path: inset(
+        var(--curtain-top, 12%) var(--curtain-right, 56%) var(--curtain-bottom, 56%)
+          var(--curtain-left, 8%)
+      );
+      opacity: 0.92;
+    }
+    to {
+      clip-path: inset(0% 0% 0% 0%);
+      opacity: 1;
+    }
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ps-arictia-btn:hover .ps-arictia-btn__h {
+    transform: scaleX(0);
+  }
+  .ps-arictia-btn:hover .ps-arictia-btn__v {
+    transform: scaleY(0);
+  }
+  .ps-spine-action:hover {
+    color: var(--accent-vermilion-ink);
+  }
+  .ps-hover-surface:hover {
+    background-color: var(--bg-whisper);
+  }
+}

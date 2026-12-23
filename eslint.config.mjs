@@ -7,6 +7,7 @@ export default tseslint.config(
       "apps/mobile/android/**",
       "apps/mobile/ios/**",
       "apps/mobile/dist/**",
+      "apps/mobile/vendor/**",
       "**/.next/**",
       "**/coverage/**",
       "**/.local-data/**",

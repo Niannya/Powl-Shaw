@@ -1,505 +1,273 @@
+﻿import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { mkdir, readFile, readdir, rmdir, unlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
+import { dirname, relative, resolve } from "node:path";
 import sharp from "sharp";
 
-const mobileRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const repoRoot = resolve(mobileRoot, "..", "..");
-const webPublicDir = resolve(repoRoot, "apps", "web", "public");
-const brandSvgPath = resolve(webPublicDir, "brand-mark.svg");
+const mobileRoot = resolve(import.meta.dirname, "..");
+const webPublicDir = resolve(mobileRoot, "../web/public");
+const assetRequire = createRequire(
+  new URL("../../../tools/asset-pipeline/package.json", import.meta.url),
+);
+const opentype = assetRequire("opentype.js");
+const subset = assetRequire("subset-font");
 
-const DAY_BG = "#F7F6F3";
-const DAY_INK = "#1B1A18";
-const DAY_ACCENT = "#B2342C";
+const day = { bg: "#F7F6F3", ink: "#1B1A18", accent: "#B2342C" };
+const night = { bg: "#161412", ink: "#EBE6DE", accent: "#CC6258" };
+const tinted = { bg: "#000000", ink: "#FFFFFF", accent: "#9E9E9E" };
+const mono = { ink: "#000000", accent: "#000000", ringOpacity: 0.72 };
+const wordmark = "POWLSHAW · EST. 2017";
 
-const NIGHT_BG = "#161412";
-const NIGHT_INK = "#EBE6DE";
-const NIGHT_ACCENT = "#CC6258";
+const source = await readFile(resolve(webPublicDir, "brand-mark.svg"), "utf8");
+// The public mark is the moon phase. Native appearances supply explicit colors.
+const inner = source
+  .match(/<svg[^>]*>([\s\S]+)<\/svg>/)?.[1]
+  .replace(/<style>[\s\S]*?<\/style>/, "")
+  .trim();
+if (!inner?.includes("var(--brand-accent, #b2342c)") || !inner.includes("currentColor")) {
+  throw new Error("Unexpected brand-mark.svg palette");
+}
 
-function extractSvgInner(svgSource) {
-  const match = /<svg[^>]*>([\s\S]*?)<\/svg>/i.exec(svgSource);
-  if (!match?.[1]) {
-    throw new Error("Could not extract inner content from brand-mark.svg");
+function mark({ ink, accent, ringOpacity = 1 }) {
+  return inner
+    .replaceAll("currentColor", ink)
+    .replace(
+      'fill="var(--brand-accent, #b2342c)"',
+      `fill="${accent}" fill-opacity="${ringOpacity}"`,
+    );
+}
+
+async function renderPng(path, size, { markRatio, palette, opaque = true }) {
+  const scale = (size * markRatio) / 1000;
+  const offset = (size - size * markRatio) / 2;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" fill="none">
+    <g transform="translate(${offset} ${offset}) scale(${scale})">${mark(palette)}</g>
+  </svg>`;
+  // Rasterize directly at the target density. A resampling kernel adds alpha outside the path.
+  const image = sharp(Buffer.from(svg));
+  if (opaque) image.flatten({ background: palette.bg });
+  await mkdir(dirname(path), { recursive: true });
+  await image.png({ compressionLevel: 9 }).toFile(path);
+}
+
+async function generateWebAndPwaAssets() {
+  for (const [file, size, markRatio] of [
+    ["brand/icon-192.png", 192, 0.72],
+    ["brand/icon-512.png", 512, 0.72],
+    ["brand/icon-maskable-512.png", 512, 0.56],
+    ["apple-touch-icon.png", 180, 0.72],
+  ]) {
+    await renderPng(resolve(webPublicDir, file), size, { markRatio, palette: day });
   }
-  return match[1].trim();
 }
 
-function buildCenteredMarkSvg({
-  inner,
-  width,
-  height,
-  markRatio,
-  background,
-  inkColor,
-  accentColor,
-  wordmark = false,
-}) {
-  const minDim = Math.min(width, height);
-  const markSize = Math.round(minDim * markRatio);
-  const offsetX = Math.round((width - markSize) / 2);
-  const offsetY = wordmark
-    ? Math.round(height * 0.44 - markSize / 2)
-    : Math.round((height - markSize) / 2);
-  const scale = markSize / 1000;
-
-  const coloredInner = inner
-    .replaceAll("var(--brand-accent, #b2342c)", accentColor)
-    .replaceAll("currentColor", inkColor);
-
-  const bgRect = background
-    ? `<rect width="${width}" height="${height}" fill="${background}" />`
-    : "";
-
-  const wordmarkBlock = wordmark
-    ? `<g transform="translate(${Math.round(width / 2)} ${Math.round(offsetY + markSize + minDim * 0.065)})" text-anchor="middle">
-        <text x="0" y="0" fill="${inkColor}" font-family="Georgia, serif" font-size="${Math.round(minDim * 0.024)}" letter-spacing="${Math.round(minDim * 0.008)}" opacity="0.72">POWLSHAW · EST. 2017</text>
-      </g>`
-    : "";
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" fill="none">
-  ${bgRect}
-  <g transform="translate(${offsetX} ${offsetY}) scale(${scale.toFixed(6)})">
-    ${coloredInner}
-  </g>
-  ${wordmarkBlock}
-</svg>`;
+async function removeLegacy(path) {
+  if (!existsSync(path)) return;
+  await unlink(path);
+  console.log("Removed", relative(mobileRoot, path));
 }
 
-async function renderPng(svg, targetPath, { width, height, opaque = true, bgHex = DAY_BG }) {
-  await mkdir(dirname(targetPath), { recursive: true });
-  let pipeline = sharp(Buffer.from(svg, "utf8"), { density: 144 }).resize(width, height, {
-    fit: "fill",
-    kernel: sharp.kernel.lanczos3,
-  });
-  if (opaque) {
-    pipeline = pipeline.flatten({ background: bgHex });
-  }
-  await pipeline.png({ compressionLevel: 9 }).toFile(targetPath);
-}
-
-async function generateWebAndPwaAssets(inner) {
-  const brandDir = resolve(webPublicDir, "brand");
-  await mkdir(brandDir, { recursive: true });
-
-  await Promise.all([
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 192,
-        height: 192,
-        markRatio: 0.72,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-      }),
-      resolve(brandDir, "icon-192.png"),
-      { width: 192, height: 192, opaque: true, bgHex: DAY_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 512,
-        height: 512,
-        markRatio: 0.72,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-      }),
-      resolve(brandDir, "icon-512.png"),
-      { width: 512, height: 512, opaque: true, bgHex: DAY_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 512,
-        height: 512,
-        markRatio: 0.56,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-      }),
-      resolve(brandDir, "icon-maskable-512.png"),
-      { width: 512, height: 512, opaque: true, bgHex: DAY_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 180,
-        height: 180,
-        markRatio: 0.72,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-      }),
-      resolve(webPublicDir, "apple-touch-icon.png"),
-      { width: 180, height: 180, opaque: true, bgHex: DAY_BG },
-    ),
-  ]);
-  console.log("[mobile:assets] Generated Web & PWA icons");
-}
-
-async function generateAndroidAssets(inner) {
-  const resDir = resolve(mobileRoot, "android", "app", "src", "main", "res");
-  if (!existsSync(resDir)) {
-    console.log("[mobile:assets] Skipping Android assets (android/ not generated yet)");
-    return;
-  }
-
-  const legacyDensities = [
-    { dir: "mipmap-mdpi", size: 48, fgSize: 108 },
-    { dir: "mipmap-hdpi", size: 72, fgSize: 162 },
-    { dir: "mipmap-xhdpi", size: 96, fgSize: 216 },
-    { dir: "mipmap-xxhdpi", size: 144, fgSize: 324 },
-    { dir: "mipmap-xxxhdpi", size: 192, fgSize: 432 },
-  ];
-
-  for (const { dir, size, fgSize } of legacyDensities) {
-    const outDir = resolve(resDir, dir);
-    const squareSvg = buildCenteredMarkSvg({
-      inner,
-      width: size,
-      height: size,
-      markRatio: 0.68,
-      background: DAY_BG,
-      inkColor: DAY_INK,
-      accentColor: DAY_ACCENT,
-    });
-    const fgSvg = buildCenteredMarkSvg({
-      inner,
-      width: fgSize,
-      height: fgSize,
-      markRatio: 0.54,
-      background: null,
-      inkColor: DAY_INK,
-      accentColor: DAY_ACCENT,
-    });
-    const monoSvg = buildCenteredMarkSvg({
-      inner,
-      width: fgSize,
-      height: fgSize,
-      markRatio: 0.54,
-      background: null,
-      inkColor: "#000000",
-      accentColor: "#000000",
-    });
-
-    await Promise.all([
-      renderPng(squareSvg, resolve(outDir, "ic_launcher.png"), {
-        width: size,
-        height: size,
-        opaque: true,
-        bgHex: DAY_BG,
-      }),
-      renderPng(squareSvg, resolve(outDir, "ic_launcher_round.png"), {
-        width: size,
-        height: size,
-        opaque: true,
-        bgHex: DAY_BG,
-      }),
-      renderPng(fgSvg, resolve(outDir, "ic_launcher_foreground.png"), {
-        width: fgSize,
-        height: fgSize,
+async function generateAndroidAssets() {
+  const res = resolve(mobileRoot, "android/app/src/main/res");
+  if (!existsSync(res)) return;
+  const densities = { mdpi: 1, hdpi: 1.5, xhdpi: 2, xxhdpi: 3, xxxhdpi: 4 };
+  for (const [suffix, palette] of [
+    ["", day],
+    ["-night", night],
+  ]) {
+    const values = resolve(res, "values" + suffix);
+    await mkdir(values, { recursive: true });
+    const primary = suffix ? palette.bg : palette.ink;
+    await writeFile(
+      resolve(values, "colors.xml"),
+      `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="colorPrimary">${primary}</color>
+    <color name="colorPrimaryDark">${primary}</color>
+    <color name="colorAccent">${palette.accent}</color>
+    <color name="ps_splash_bg">${palette.bg}</color>
+</resources>
+`,
+    );
+    await writeFile(
+      resolve(values, "ic_launcher_background.xml"),
+      `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ic_launcher_background">${palette.bg}</color>
+</resources>
+`,
+    );
+    for (const [bucket, d] of Object.entries(densities)) {
+      const dir = resolve(res, `mipmap${suffix}-${bucket}`);
+      await renderPng(resolve(res, `drawable${suffix}-${bucket}/ic_splash_logo.png`), 288 * d, {
+        markRatio: 0.5,
+        palette,
         opaque: false,
-      }),
-      renderPng(monoSvg, resolve(outDir, "ic_launcher_monochrome.png"), {
-        width: fgSize,
-        height: fgSize,
+      });
+      for (const name of ["ic_launcher", "ic_launcher_round"]) {
+        await renderPng(resolve(dir, name + ".png"), 48 * d, { markRatio: 0.68, palette });
+      }
+      await renderPng(resolve(dir, "ic_launcher_foreground.png"), 108 * d, {
+        markRatio: 0.54,
+        palette,
         opaque: false,
-      }),
-    ]);
-  }
-
-  // Adaptive icon XML (Android 8+ & Android 13+ monochrome themed icon)
-  const adaptiveXml = `<?xml version="1.0" encoding="utf-8"?>
+      });
+      if (!suffix)
+        await renderPng(resolve(dir, "ic_launcher_monochrome.png"), 108 * d, {
+          markRatio: 0.54,
+          palette: mono,
+          opaque: false,
+        });
+    }
+    await removeLegacy(resolve(res, "drawable" + suffix, "ic_splash_logo.png"));
+    // Match the night qualifier on the legacy launcher PNGs before selecting anydpi.
+    const adaptive = resolve(res, `mipmap${suffix}-anydpi-v26`);
+    await mkdir(adaptive, { recursive: true });
+    for (const name of ["ic_launcher", "ic_launcher_round"]) {
+      await writeFile(
+        resolve(adaptive, name + ".xml"),
+        `<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/ic_launcher_background" />
     <foreground android:drawable="@mipmap/ic_launcher_foreground" />
     <monochrome android:drawable="@mipmap/ic_launcher_monochrome" />
 </adaptive-icon>
-`;
-  await mkdir(resolve(resDir, "mipmap-anydpi-v26"), { recursive: true });
-  await Promise.all([
-    writeFile(resolve(resDir, "mipmap-anydpi-v26", "ic_launcher.xml"), adaptiveXml, "utf8"),
-    writeFile(resolve(resDir, "mipmap-anydpi-v26", "ic_launcher_round.xml"), adaptiveXml, "utf8"),
-    mkdir(resolve(resDir, "values"), { recursive: true }).then(() =>
-      writeFile(
-        resolve(resDir, "values", "ic_launcher_background.xml"),
-        `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="ic_launcher_background">${DAY_BG}</color>\n</resources>\n`,
-        "utf8",
-      ),
-    ),
-  ]);
-
-  // Day & Night Splash Screens for Capacitor SplashScreen & Android 12+
-  const splashTargets = [
-    { dir: "drawable", width: 1080, height: 1920, night: false },
-    { dir: "drawable-port-mdpi", width: 320, height: 480, night: false },
-    { dir: "drawable-port-hdpi", width: 480, height: 800, night: false },
-    { dir: "drawable-port-xhdpi", width: 720, height: 1280, night: false },
-    { dir: "drawable-port-xxhdpi", width: 960, height: 1600, night: false },
-    { dir: "drawable-port-xxxhdpi", width: 1280, height: 1920, night: false },
-    { dir: "drawable-land-mdpi", width: 480, height: 320, night: false },
-    { dir: "drawable-land-hdpi", width: 800, height: 480, night: false },
-    { dir: "drawable-land-xhdpi", width: 1280, height: 720, night: false },
-    { dir: "drawable-land-xxhdpi", width: 1600, height: 960, night: false },
-    { dir: "drawable-land-xxxhdpi", width: 1920, height: 1280, night: false },
-    { dir: "drawable-night", width: 1080, height: 1920, night: true },
-    { dir: "drawable-port-night-xhdpi", width: 720, height: 1280, night: true },
-    { dir: "drawable-port-night-xxhdpi", width: 960, height: 1600, night: true },
-    { dir: "drawable-port-night-xxxhdpi", width: 1280, height: 1920, night: true },
-    { dir: "drawable-land-night-xxhdpi", width: 1600, height: 960, night: true },
-  ];
-
-  await Promise.all(
-    splashTargets.map(({ dir, width, height, night }) => {
-      const bg = night ? NIGHT_BG : DAY_BG;
-      const svg = buildCenteredMarkSvg({
-        inner,
-        width,
-        height,
-        markRatio: 0.24,
-        background: bg,
-        inkColor: night ? NIGHT_INK : DAY_INK,
-        accentColor: night ? NIGHT_ACCENT : DAY_ACCENT,
-        wordmark: true,
-      });
-      return renderPng(svg, resolve(resDir, dir, "splash.png"), {
-        width,
-        height,
-        opaque: true,
-        bgHex: bg,
-      });
-    }),
-  );
-
-  // Android 12+ splash center icon (288dp safe circular artwork)
-  const splashIconDay = buildCenteredMarkSvg({
-    inner,
-    width: 576,
-    height: 576,
-    markRatio: 0.5,
-    background: null,
-    inkColor: DAY_INK,
-    accentColor: DAY_ACCENT,
-  });
-  const splashIconNight = buildCenteredMarkSvg({
-    inner,
-    width: 576,
-    height: 576,
-    markRatio: 0.5,
-    background: null,
-    inkColor: NIGHT_INK,
-    accentColor: NIGHT_ACCENT,
-  });
-  await Promise.all([
-    renderPng(splashIconDay, resolve(resDir, "drawable", "ic_splash_logo.png"), {
-      width: 576,
-      height: 576,
-      opaque: false,
-    }),
-    renderPng(splashIconNight, resolve(resDir, "drawable-night", "ic_splash_logo.png"), {
-      width: 576,
-      height: 576,
-      opaque: false,
-    }),
-  ]);
-
-  // Day & Night Android colors for native window background + splash
-  await mkdir(resolve(resDir, "values-night"), { recursive: true });
-  await Promise.all([
-    writeFile(
-      resolve(resDir, "values", "colors.xml"),
-      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="colorPrimary">${DAY_INK}</color>\n    <color name="colorPrimaryDark">${DAY_INK}</color>\n    <color name="colorAccent">${DAY_ACCENT}</color>\n    <color name="ps_splash_bg">${DAY_BG}</color>\n</resources>\n`,
-      "utf8",
-    ),
-    writeFile(
-      resolve(resDir, "values-night", "colors.xml"),
-      `<?xml version="1.0" encoding="utf-8"?>\n<resources>\n    <color name="colorPrimary">${NIGHT_BG}</color>\n    <color name="colorPrimaryDark">${NIGHT_BG}</color>\n    <color name="colorAccent">${NIGHT_ACCENT}</color>\n    <color name="ps_splash_bg">${NIGHT_BG}</color>\n</resources>\n`,
-      "utf8",
-    ),
-  ]);
-
-  console.log("[mobile:assets] Generated Android icons & day/night splash screens");
-}
-
-async function generateIosAssets(inner) {
-  const assetsDir = resolve(mobileRoot, "ios", "App", "App", "Assets.xcassets");
-  if (!existsSync(assetsDir)) {
-    console.log("[mobile:assets] Skipping iOS assets (ios/ not generated yet)");
-    return;
+`,
+      );
+    }
   }
-
-  const appIconDir = resolve(assetsDir, "AppIcon.appiconset");
-  const splashDir = resolve(assetsDir, "Splash.imageset");
-  await Promise.all([
-    mkdir(appIconDir, { recursive: true }),
-    mkdir(splashDir, { recursive: true }),
-  ]);
-
-  // iOS 1024x1024 opaque App Icons: Day (any), Dark (iOS 18), Tinted (iOS 18)
-  await Promise.all([
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 1024,
-        height: 1024,
-        markRatio: 0.68,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-      }),
-      resolve(appIconDir, "AppIcon-512@2x.png"),
-      { width: 1024, height: 1024, opaque: true, bgHex: DAY_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 1024,
-        height: 1024,
-        markRatio: 0.68,
-        background: NIGHT_BG,
-        inkColor: NIGHT_INK,
-        accentColor: NIGHT_ACCENT,
-      }),
-      resolve(appIconDir, "AppIcon-512@2x-dark.png"),
-      { width: 1024, height: 1024, opaque: true, bgHex: NIGHT_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 1024,
-        height: 1024,
-        markRatio: 0.68,
-        background: "#181818",
-        inkColor: "#F2F2F2",
-        accentColor: "#B8B8B8",
-      }),
-      resolve(appIconDir, "AppIcon-512@2x-tinted.png"),
-      { width: 1024, height: 1024, opaque: true, bgHex: "#181818" },
-    ),
-  ]);
-
-  const appIconContents = {
-    images: [
-      {
-        filename: "AppIcon-512@2x.png",
-        idiom: "universal",
-        platform: "ios",
-        size: "1024x1024",
-      },
-      {
-        appearances: [{ appearance: "luminosity", value: "dark" }],
-        filename: "AppIcon-512@2x-dark.png",
-        idiom: "universal",
-        platform: "ios",
-        size: "1024x1024",
-      },
-      {
-        appearances: [{ appearance: "luminosity", value: "tinted" }],
-        filename: "AppIcon-512@2x-tinted.png",
-        idiom: "universal",
-        platform: "ios",
-        size: "1024x1024",
-      },
-    ],
-    info: { author: "xcode", version: 1 },
-  };
+  // The old Android Studio templates are not referenced by either adaptive icon.
+  await removeLegacy(resolve(res, "drawable/ic_launcher_background.xml"));
+  await removeLegacy(resolve(res, "drawable-v24/ic_launcher_foreground.xml"));
+  // Capacitor also resolves "splash" by name for manual show(). Share the launch theme resources.
+  await mkdir(resolve(res, "drawable"), { recursive: true });
   await writeFile(
-    resolve(appIconDir, "Contents.json"),
-    JSON.stringify(appIconContents, null, 2) + "\n",
-    "utf8",
+    resolve(res, "drawable/splash.xml"),
+    `<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/ps_splash_bg" />
+    <item android:gravity="center" android:drawable="@drawable/ic_splash_logo" />
+</layer-list>
+`,
   );
-
-  // iOS Day & Night Launch / Splash 2732x2732 universal images
-  await Promise.all([
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 2732,
-        height: 2732,
-        markRatio: 0.16,
-        background: DAY_BG,
-        inkColor: DAY_INK,
-        accentColor: DAY_ACCENT,
-        wordmark: true,
-      }),
-      resolve(splashDir, "splash-2732x2732.png"),
-      { width: 2732, height: 2732, opaque: true, bgHex: DAY_BG },
-    ),
-    renderPng(
-      buildCenteredMarkSvg({
-        inner,
-        width: 2732,
-        height: 2732,
-        markRatio: 0.16,
-        background: NIGHT_BG,
-        inkColor: NIGHT_INK,
-        accentColor: NIGHT_ACCENT,
-        wordmark: true,
-      }),
-      resolve(splashDir, "splash-2732x2732-dark.png"),
-      { width: 2732, height: 2732, opaque: true, bgHex: NIGHT_BG },
-    ),
-  ]);
-
-  const splashContents = {
-    images: [
-      {
-        filename: "splash-2732x2732.png",
-        idiom: "universal",
-        scale: "1x",
-      },
-      {
-        filename: "splash-2732x2732.png",
-        idiom: "universal",
-        scale: "2x",
-      },
-      {
-        filename: "splash-2732x2732.png",
-        idiom: "universal",
-        scale: "3x",
-      },
-      {
-        appearances: [{ appearance: "luminosity", value: "dark" }],
-        filename: "splash-2732x2732-dark.png",
-        idiom: "universal",
-        scale: "1x",
-      },
-      {
-        appearances: [{ appearance: "luminosity", value: "dark" }],
-        filename: "splash-2732x2732-dark.png",
-        idiom: "universal",
-        scale: "2x",
-      },
-      {
-        appearances: [{ appearance: "luminosity", value: "dark" }],
-        filename: "splash-2732x2732-dark.png",
-        idiom: "universal",
-        scale: "3x",
-      },
-    ],
-    info: { author: "xcode", version: 1 },
-  };
-  await writeFile(
-    resolve(splashDir, "Contents.json"),
-    JSON.stringify(splashContents, null, 2) + "\n",
-    "utf8",
-  );
-
-  console.log("[mobile:assets] Generated iOS AppIcon (light/dark/tinted) & Splash assets");
+  for (const dir of await readdir(res)) {
+    if (/^drawable(?:-land|-port)?(?:-night)?(?:-[mhx]+dpi)?$/.test(dir)) {
+      await removeLegacy(resolve(res, dir, "splash.png"));
+    }
+  }
 }
 
-async function main() {
-  const brandSvg = await readFile(brandSvgPath, "utf8");
-  const inner = extractSvgInner(brandSvg);
-
-  await generateWebAndPwaAssets(inner);
-  await generateAndroidAssets(inner);
-  await generateIosAssets(inner);
+async function outlineWordmark() {
+  const bytes = await readFile(
+    resolve(webPublicDir, "fonts/Newsreader-Roman-latin.b7c204380aac6338.woff2"),
+  );
+  const sha = createHash("sha256").update(bytes).digest("hex");
+  const sfnt = await subset(bytes, wordmark, {
+    targetFormat: "sfnt",
+    variationAxes: { wght: 500, opsz: 18 },
+  });
+  const font = opentype.parse(
+    sfnt.buffer.slice(sfnt.byteOffset, sfnt.byteOffset + sfnt.byteLength),
+  );
+  if (
+    font.tables.os2.usWeightClass !== 500 ||
+    [...wordmark].some((c) => !font.charToGlyphIndex(c))
+  ) {
+    throw new Error("Incomplete Newsreader 500 instance");
+  }
+  const em = 32;
+  const options = { letterSpacing: 0.22, kerning: true };
+  const { x1, x2 } = font.getPath(wordmark, 0, 0, em, options).getBoundingBox();
+  const paths = font
+    .getPaths(wordmark, 300 - (x1 + x2) / 2, 422, em, options)
+    .filter((path) => path.commands.length)
+    .map((path) => `<path d="${path.toPathData(3)}"/>`);
+  return `<!-- Newsreader 500 | SHA-256: ${sha} | +0.22em | ${wordmark} -->
+    ${paths.join("\n    ")}`;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+// Paint the two knockout strokes in the matching named background color.
+// This keeps the Xcode artwork to paths and groups without CSS or SVG masks.
+function launchSvg(palette, outlines) {
+  const parts = mark(palette).match(
+    /<mask[^>]*>\s*<rect[^>]*\/>\s*(<g [\s\S]*?<\/g>)\s*<\/mask>\s*<\/defs>\s*<g mask="[^"]+">([\s\S]+?)<\/g>([\s\S]+)$/,
+  );
+  if (!parts) throw new Error("Unexpected moon mask in brand-mark.svg");
+  const [, knockout, crescent, bird] = parts;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="600" height="440" viewBox="0 0 600 440">
+  <g id="moon" transform="translate(120 0) scale(0.36)">
+    ${crescent}
+    ${knockout.replaceAll('"black"', `"${palette.bg}"`)}
+    ${bird}
+  </g>
+  <g id="wordmark" fill="${palette.ink}">
+    ${outlines}
+  </g>
+</svg>
+`;
+}
+
+async function generateIosAssets() {
+  const assets = resolve(mobileRoot, "ios/App/App/Assets.xcassets");
+  if (!existsSync(assets)) return;
+  const icons = resolve(assets, "AppIcon.appiconset");
+  const splash = resolve(assets, "SplashMark.imageset");
+  const background = resolve(assets, "SplashBackground.colorset");
+  for (const dir of [icons, splash, background]) await mkdir(dir, { recursive: true });
+  const outlines = await outlineWordmark();
+  const images = [],
+    colors = [],
+    appIcons = [];
+  for (const [name, palette] of [
+    ["", day],
+    ["dark", night],
+    ["tinted", tinted],
+  ]) {
+    const appearance = { idiom: "universal" };
+    if (name) appearance.appearances = [{ appearance: "luminosity", value: name }];
+    const suffix = name ? "-" + name : "";
+    const filename = `AppIcon-512@2x${suffix}.png`;
+    appIcons.push({ ...appearance, filename, platform: "ios", size: "1024x1024" });
+    await renderPng(resolve(icons, filename), 1024, {
+      markRatio: 0.68,
+      palette,
+      opaque: name !== "dark",
+    });
+    if (name === "tinted") continue;
+    const vector = `SplashMark${suffix}.svg`;
+    images.push({ ...appearance, filename: vector });
+    await writeFile(resolve(splash, vector), launchSvg(palette, outlines));
+    const [red, green, blue] = palette.bg
+      .slice(1)
+      .match(/../g)
+      .map((byte) => "0x" + byte);
+    colors.push({
+      ...appearance,
+      color: { "color-space": "srgb", components: { red, green, blue, alpha: "1.000" } },
+    });
+  }
+  for (const [dir, contents] of [
+    [icons, { images: appIcons }],
+    [background, { colors }],
+    [splash, { images, properties: { "preserves-vector-representation": true } }],
+  ]) {
+    await writeFile(
+      resolve(dir, "Contents.json"),
+      JSON.stringify({ ...contents, info: { author: "xcode", version: 1 } }, null, 2) + "\n",
+    );
+  }
+  const legacy = resolve(assets, "Splash.imageset");
+  if (existsSync(legacy)) {
+    for (const name of await readdir(legacy)) {
+      if (/^(?:Contents\.json|splash-2732x2732(?:-dark|-\d+)?\.png)$/.test(name))
+        await removeLegacy(resolve(legacy, name));
+    }
+    await rmdir(legacy);
+  }
+}
+
+await generateWebAndPwaAssets();
+await generateAndroidAssets();
+await generateIosAssets();
+console.log("[mobile:assets] Generated Web, Android and iOS assets");

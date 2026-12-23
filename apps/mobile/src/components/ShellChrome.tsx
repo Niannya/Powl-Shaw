@@ -1,0 +1,1061 @@
+/*
+ * Refactoring UI Step 1-3 Constraint Brief (4 Primary Editorial Folios & 2D Solid Chrome):
+ * - Content Ranking: Strictly ONE asymmetric visual hero per primary tab (Bookshelf: single-sheet desk card; Co-reading: current poster card; Community: Vol I 2-col lead; Profile: in-place current-month 7-col reading calendar)
+ * - Chrome: Zero backdrop-filter glass; <640px 98% solid bottom bar, >=640px pure --bg-whisper 72px left spine rail
+ * - Copy: 100% plain-language operation + site-copy.ts aligned terms (`书架 / 共读 / 社区 / 我的`, `暖白 / 浅米 / 冷白 / 纯白`)
+ */
+import { useEffect, useState, type ReactNode } from "react";
+import {
+  ArictiaButton,
+  BrandMark,
+  DayNightToggle,
+  DotLeader,
+  Icon,
+  Stamp,
+  type MobileIconName,
+} from "@/components/primitives";
+import { BunkoCover, GhostImportCover, type BunkoBookItem } from "@/components/BunkoCover";
+import {
+  computePaperIndex,
+  INTERFACE_PAPER_LABELS,
+  type InterfacePaper,
+} from "@/lib/mobile-tokens";
+
+export type PrimaryTab = "shelf" | "co-reading" | "community" | "profile";
+
+const PRIMARY_TABS: readonly {
+  readonly key: PrimaryTab;
+  readonly label: string;
+  readonly icon: MobileIconName;
+}[] = [
+  { key: "shelf", label: "书架", icon: "library" },
+  { key: "co-reading", label: "共读", icon: "book-open" },
+  { key: "community", label: "社区", icon: "compass" },
+  { key: "profile", label: "我的", icon: "user" },
+];
+
+/**
+ * 2D `(W, H)` Solid-Paper Navigation Chrome (`V-05`):
+ * - `< 640px`: 98% solid bottom 4-tab bar (56px / 48px compact) with top-centered 2px 44% bar + 36x24px wash pad.
+ * - `>= 640px`: pure `--bg-whisper` 72px spine left rail with 24px Micro `moon` BrandMark + DayNightToggle + left-edge 2x28px vertical bar + 48x48px `--bg-sheet` pad.
+ */
+export function MobileShellFrame({
+  activeTab,
+  onSelectTab,
+  isDark,
+  onToggleDark,
+  forceRail = false,
+  compactHeight: compactHeightProp,
+  children,
+}: Readonly<{
+  activeTab: PrimaryTab;
+  onSelectTab: (tab: PrimaryTab) => void;
+  isDark: boolean;
+  onToggleDark: () => void;
+  forceRail?: boolean;
+  compactHeight?: boolean;
+  children: ReactNode;
+}>) {
+  const [autoViewportH, setAutoViewportH] = useState<number>(() =>
+    typeof window !== "undefined" ? (window.visualViewport?.height ?? window.innerHeight) : 800,
+  );
+
+  useEffect(() => {
+    const update = () => {
+      setAutoViewportH(window.visualViewport?.height ?? window.innerHeight);
+    };
+    window.addEventListener("resize", update);
+    window.visualViewport?.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.visualViewport?.removeEventListener("resize", update);
+    };
+  }, []);
+
+  const compactHeight = compactHeightProp ?? autoViewportH < 500;
+  const ultraCompactRail = autoViewportH < 340;
+  return (
+    <div
+      className={`relative flex min-h-full w-full bg-[var(--bg-page)] text-[var(--ink-primary)] ${
+        forceRail ? "flex-row" : "flex-col sm:flex-row"
+      }`}
+    >
+      {/* Left 72px Spine Rail (`>= 640px` or `forceRail`) */}
+      <aside
+        aria-label="主导航"
+        className={`${forceRail ? "flex" : "hidden sm:flex"} w-[72px] shrink-0 flex-col items-center justify-between border-r border-[var(--border-hair)] bg-[var(--bg-whisper)] py-4`}
+      >
+        <div className="flex flex-col items-center gap-5">
+          {!ultraCompactRail ? <BrandMark phase="moon" size={24} /> : null}
+          <nav className="flex flex-col items-center gap-2">
+            {PRIMARY_TABS.map((tab) => {
+              const active = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onSelectTab(tab.key)}
+                  className="relative flex h-[54px] w-[72px] flex-col items-center justify-center border-0 bg-transparent cursor-pointer"
+                >
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute left-0 h-[28px] w-[2px]"
+                      style={{ backgroundColor: "var(--accent-vermilion)" }}
+                    />
+                  ) : null}
+                  <span
+                    className={`flex h-[48px] w-[48px] flex-col items-center justify-center gap-1 ${
+                      active
+                        ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                        : "bg-transparent text-[var(--ink-muted)]"
+                    }`}
+                  >
+                    <Icon name={tab.icon} size={17} />
+                    <span className="ps-ui-micro text-[11px] leading-none">{tab.label}</span>
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+        {!ultraCompactRail && !compactHeight ? (
+          <DayNightToggle isDark={isDark} onToggle={onToggleDark} />
+        ) : null}
+      </aside>
+
+      {/* Main Content Area */}
+      <main
+        className={`min-w-0 flex-1 ${
+          forceRail ? "pb-6" : "pb-[calc(var(--ps-bottom-nav-h)+24px)] sm:pb-6"
+        }`}
+      >
+        {children}
+      </main>
+
+      {/* Bottom 4-Tab Bar (`< 640px`, 98% solid opaque paper, zero glass blur) */}
+      {!forceRail ? (
+        <nav
+          aria-label="主导航"
+          className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--border-hair)] sm:hidden"
+          style={{
+            height: compactHeight
+              ? "calc(48px + var(--safe-area-bottom))"
+              : "calc(56px + var(--safe-area-bottom))",
+            paddingBottom: "var(--safe-area-bottom)",
+            backgroundColor: "var(--ps-mobile-bg-nav)",
+          }}
+        >
+          {PRIMARY_TABS.map((tab) => {
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                aria-current={active ? "page" : undefined}
+                onClick={() => onSelectTab(tab.key)}
+                className="relative flex min-h-[44px] flex-col items-center justify-center gap-0.5 border-0 bg-transparent cursor-pointer"
+              >
+                {active ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-0 h-[2px] w-[44%]"
+                    style={{ backgroundColor: "var(--accent-vermilion)" }}
+                  />
+                ) : null}
+                <span
+                  className="flex h-[24px] w-[36px] items-center justify-center"
+                  style={{
+                    backgroundColor: active
+                      ? "color-mix(in oklab, var(--accent-vermilion) 8%, transparent)"
+                      : "transparent",
+                    color: active ? "var(--ink-primary)" : "var(--ink-muted)",
+                  }}
+                >
+                  <Icon name={tab.icon} size={17} />
+                </span>
+                <span
+                  className="ps-ui-micro text-[11px] leading-none"
+                  style={{ color: active ? "var(--ink-primary)" : "var(--ink-muted)" }}
+                >
+                  {tab.label}
+                </span>
+              </button>
+            );
+          })}
+        </nav>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * Tab 1 · `书架` (`V-24 / A2 / A3`):
+ * - 48px borderless light header (collapsible search + frameless `＋ 导入`)
+ * - Single-sheet `--bg-sheet` Desk Card (`1 primary + 2 secondary`, zero 2px heavy black top beam, 3x18px paperIndex spine strips)
+ * - 28px breathing gap -> sole 2px `SectionRule` -> single-row 44px frameless `IndexTab` + grid/list toggle
+ * - Default 3-col grid (`2-col` under `largeText` / `<340px`) with anti-stutter 20px info slots
+ */
+export function BookshelfView({
+  books,
+  largeText = false,
+  showGhostImport = false,
+  onOpenBook,
+  onTriggerImport,
+}: Readonly<{
+  books: readonly BunkoBookItem[];
+  largeText?: boolean;
+  showGhostImport?: boolean;
+  onOpenBook?: (book: BunkoBookItem) => void;
+  onTriggerImport?: () => void;
+}>) {
+  const [filter, setFilter] = useState<"all" | "site" | "anthology" | "local" | "comic">("all");
+  const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [query, setQuery] = useState("");
+
+  const recentPrimary = books[0];
+  const recentSecondary = books.slice(1, 3);
+
+  const filteredBooks = books.filter((b) => {
+    if (query.trim()) {
+      const q = query.trim().toLowerCase();
+      if (!b.title.toLowerCase().includes(q) && !b.author.toLowerCase().includes(q)) return false;
+    }
+    if (filter === "site") return b.sourceKind === "reading_book" || b.sourceKind === "site_work";
+    if (filter === "anthology") return b.sourceKind === "site_anthology";
+    if (filter === "local") return b.sourceKind === "local" || b.sourceKind === "personal_cloud";
+    if (filter === "comic") return b.format === "CBZ";
+    return true;
+  });
+
+  return (
+    <div className="ps-shelf-container mx-auto w-full max-w-[960px] px-[18px] pt-2 pb-6 sm:px-7">
+      {/* 48px Frameless Light Header */}
+      <header className="flex h-[48px] items-center justify-between gap-2">
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="ps-display-title m-0 text-[24px] leading-[1.28] font-normal text-[var(--ink-primary)]">
+            书架
+          </h1>
+          <span className="ps-tabular font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
+            {books.length}
+          </span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            aria-label="搜索书架"
+            aria-expanded={searchOpen}
+            onClick={() => setSearchOpen((v) => !v)}
+            className="inline-flex h-[44px] w-[44px] items-center justify-center border-0 bg-transparent text-[var(--ink-primary)] cursor-pointer"
+          >
+            <Icon name="search" size={17} />
+          </button>
+          <button
+            type="button"
+            onClick={onTriggerImport}
+            className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent px-2 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+          >
+            <Icon name="plus" size={15} />
+            <span>导入</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Collapsible On-Demand Single-Hairline Search */}
+      {searchOpen ? (
+        <div className="mb-3 flex items-center gap-2 border-b border-[var(--ink-primary)] pb-1.5">
+          <Icon name="search" size={14} className="text-[var(--ink-muted)]" />
+          <input
+            type="search"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索书名或作者"
+            className="min-h-[36px] flex-1 border-0 bg-transparent text-[14px] text-[var(--ink-primary)] focus:outline-none"
+          />
+          {query ? (
+            <button
+              type="button"
+              onClick={() => setQuery("")}
+              className="ps-ui-micro border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer"
+            >
+              清除
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* Hero: Single-Sheet Desk Card (`1 primary + 2 secondary`, ZERO heavy 2px black top beam) */}
+      {recentPrimary ? (
+        <section
+          aria-label="最近阅读"
+          className="mt-2 border border-[var(--border-hair)] bg-[var(--bg-sheet)]"
+          style={{ boxShadow: "var(--shadow-sheet-subtle)" }}
+        >
+          {/* Primary Book Row */}
+          <div className="flex gap-3.5 p-3.5">
+            <div className="w-[68px] shrink-0">
+              <BunkoCover book={recentPrimary} onClick={() => onOpenBook?.(recentPrimary)} />
+            </div>
+            <div className="flex min-w-0 flex-1 flex-col justify-between">
+              <div>
+                <div className="ps-ui-micro ps-tabular text-[var(--ink-muted)]">
+                  {recentPrimary.sourceKind === "reading_book" ? "共读" : recentPrimary.format} ·{" "}
+                  {recentPrimary.progressPct}%
+                </div>
+                <h2 className="ps-display-title mt-1 mb-0.5 line-clamp-2 text-[20px] leading-[1.3] font-medium text-[var(--ink-primary)]">
+                  {recentPrimary.title}
+                </h2>
+                <p className="m-0 truncate ps-ui-micro text-[var(--ink-secondary)]">
+                  {recentPrimary.chapterTitle}
+                </p>
+              </div>
+              <div className="mt-2.5 flex items-center justify-between gap-3">
+                <div className="flex flex-1 items-center gap-2">
+                  <div className="h-[2px] flex-1 bg-[var(--border-hair)]">
+                    <div
+                      className="h-full"
+                      style={{
+                        width: `${recentPrimary.progressPct}%`,
+                        backgroundColor: "var(--accent-vermilion)",
+                      }}
+                    />
+                  </div>
+                  <span className="ps-tabular font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                    {recentPrimary.progressPct}%
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenBook?.(recentPrimary)}
+                  className="ps-spine-action shrink-0 text-[13px]"
+                >
+                  <span>继续阅读</span>
+                  <span aria-hidden="true">→</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Secondary 2-3 Compact Rows (NO mini thumbnails — 3x18px deterministic `paperIndex` spine strips!) */}
+          {recentSecondary.length > 0 ? (
+            <div className="border-t border-[var(--row-rule-l3)]">
+              {recentSecondary.map((item) => {
+                const pIdx = computePaperIndex(item.stableIdentity);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onOpenBook?.(item)}
+                    className="flex min-h-[48px] w-full items-center justify-between gap-3 border-0 border-b border-[var(--row-rule-l3)] bg-transparent px-3.5 text-left last:border-b-0 cursor-pointer"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span
+                        data-paper-index={pIdx}
+                        aria-hidden="true"
+                        className="h-[18px] w-[3px] shrink-0 border border-[var(--border-control)]"
+                        style={{ backgroundColor: "var(--cover-bg)" }}
+                      />
+                      <span className="truncate font-[family-name:var(--font-body-serif)] text-[14.5px] text-[var(--ink-primary)]">
+                        {item.title}
+                      </span>
+                      <span className="hidden truncate ps-ui-micro text-[var(--ink-muted)] sm:inline">
+                        · {item.chapterTitle}
+                      </span>
+                    </div>
+                    <span className="ps-tabular shrink-0 font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
+                      {item.progressPct}%
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* 28px Breathing Whitespace + Sole 2px Primary Ink SectionRule */}
+      <div className="mt-7">
+        <div className="h-[2px] w-full bg-[var(--ink-primary)]" />
+
+        {/* Single-Row 44px Frameless IndexTab + Grid/List Toggle (saves 64px vs 2-row toolbar) */}
+        <div className="flex min-h-[44px] items-center justify-between gap-2 border-b border-[var(--border-hair)]">
+          <div className="flex items-center gap-4 overflow-x-auto">
+            {(
+              [
+                ["all", "全部"],
+                ["site", "站内"],
+                ["anthology", "合订卷"],
+                ["local", "本地"],
+                ["comic", "漫画"],
+              ] as const
+            ).map(([k, label]) => {
+              const active = filter === k;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilter(k)}
+                  className="relative inline-flex min-h-[44px] shrink-0 items-center border-0 bg-transparent px-0.5 ps-ui-micro cursor-pointer"
+                  style={{
+                    color: active ? "var(--ink-primary)" : "var(--ink-muted)",
+                  }}
+                >
+                  <span>{label}</span>
+                  {active ? (
+                    <span
+                      aria-hidden="true"
+                      className="absolute inset-x-0 bottom-0 h-[2px] bg-[var(--ink-primary)]"
+                    />
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            aria-label={viewMode === "grid" ? "切换为列表视图" : "切换为网格视图"}
+            onClick={() => setViewMode((m) => (m === "grid" ? "list" : "grid"))}
+            className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer"
+          >
+            <Icon name={viewMode === "grid" ? "list" : "grid"} size={16} />
+          </button>
+        </div>
+      </div>
+
+      {/* Collection Grid / List (`@container bookshelf` adaptive: <340 -> 2 cols) */}
+      {viewMode === "grid" ? (
+        <div className="ps-shelf-grid mt-4" data-large-text={largeText ? "true" : "false"}>
+          {showGhostImport ? (
+            <GhostImportCover fileName="远山淡影-石黑一雄.epub" percent={58} />
+          ) : null}
+          {filteredBooks.map((book) => (
+            <BunkoCover
+              key={book.id}
+              book={book}
+              showSlotBelow
+              onClick={() => onOpenBook?.(book)}
+            />
+          ))}
+        </div>
+      ) : (
+        <div className="mt-2 flex flex-col divide-y divide-[var(--row-rule-l3)]">
+          {filteredBooks.map((book) => {
+            const pIdx = computePaperIndex(book.stableIdentity);
+            return (
+              <div
+                key={book.id}
+                className="flex min-h-[56px] items-center justify-between gap-3 py-2"
+              >
+                <button
+                  type="button"
+                  onClick={() => onOpenBook?.(book)}
+                  className="flex min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left cursor-pointer"
+                >
+                  <span
+                    data-paper-index={pIdx}
+                    aria-hidden="true"
+                    className="h-[32px] w-[4px] shrink-0 border border-[var(--border-control)]"
+                    style={{ backgroundColor: "var(--cover-bg)" }}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
+                      {book.title}
+                    </div>
+                    <div className="truncate ps-ui-micro text-[var(--ink-muted)]">
+                      {book.author} · {book.progressLabel}
+                    </div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  aria-label={`${book.title} 更多操作`}
+                  className="inline-flex h-[44px] w-[44px] shrink-0 items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer"
+                >
+                  <Icon name="more" size={16} />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Tab 2 · `共读` (`§7.1`): Current sheet poster card + frameless archive rows + frameless left-silk feed.
+ */
+export function CoReadingView() {
+  const [subTab, setSubTab] = useState<"books" | "feed">("books");
+  const [onlyReadChapters, setOnlyReadChapters] = useState(true);
+
+  return (
+    <div className="mx-auto w-full max-w-[820px] px-[18px] pt-2 pb-6 sm:px-7">
+      <header className="flex h-[48px] items-center justify-between">
+        <h1 className="ps-display-title m-0 text-[24px] font-normal text-[var(--ink-primary)]">
+          共读
+        </h1>
+        <div className="flex gap-4">
+          {(
+            [
+              ["books", "共读书目"],
+              ["feed", "动态"],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              aria-pressed={subTab === k}
+              onClick={() => setSubTab(k)}
+              className="relative min-h-[44px] border-0 bg-transparent ps-ui-micro cursor-pointer"
+              style={{
+                color: subTab === k ? "var(--ink-primary)" : "var(--ink-muted)",
+              }}
+            >
+              {label}
+              {subTab === k ? (
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-x-0 bottom-1 h-[2px] bg-[var(--accent-vermilion)]"
+                />
+              ) : null}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      {subTab === "books" ? (
+        <div className="mt-2 flex flex-col gap-7">
+          {/* Hero: Current Active Co-Reading Sheet Poster Card (never exceeds 1 viewport) */}
+          <article
+            className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4"
+            style={{
+              borderTop: "2px solid var(--accent-vermilion)",
+              boxShadow: "var(--shadow-sheet-subtle)",
+            }}
+          >
+            <div className="flex items-center justify-between">
+              <span className="ps-latin-eyebrow ps-tabular text-[var(--ink-muted)]">NO.02</span>
+              <Stamp variant="dashed" tone="vermilion">
+                共读中
+              </Stamp>
+            </div>
+            <h2 className="ps-display-title mt-2 mb-1 text-[21px] leading-[1.3] font-medium text-[var(--ink-primary)]">
+              关于三花猫娘发疯病例之真相
+            </h2>
+            <p className="m-0 font-[family-name:var(--font-marginalia)] text-[14px] text-[var(--ink-secondary)]">
+              破晓共读室 · 12 月 10 日 – 1 月 15 日 · 28 人在读
+            </p>
+
+            {/* Compact 28px Type-Block Progress Strip */}
+            <div className="mt-4 flex items-center gap-1" aria-label="章节进度点格">
+              {Array.from({ length: 12 }).map((_, i) => (
+                <span
+                  key={i}
+                  className="h-[10px] flex-1"
+                  style={{
+                    backgroundColor:
+                      i < 5
+                        ? "var(--accent-vermilion)"
+                        : i === 5
+                          ? "color-mix(in oklab, var(--accent-vermilion) 28%, var(--bg-sheet))"
+                          : "var(--bg-whisper)",
+                    border: "1px solid var(--border-hair)",
+                  }}
+                />
+              ))}
+            </div>
+            <div className="mt-1.5 flex items-center justify-between ps-ui-micro ps-tabular text-[var(--ink-muted)]">
+              <span>阅读进度 · 第 5 / 12 章</span>
+              <span>42%</span>
+            </div>
+
+            <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+              <ArictiaButton tone="zone">继续阅读</ArictiaButton>
+              <button
+                type="button"
+                className="inline-flex min-h-[44px] items-center gap-1.5 border-0 bg-transparent px-2 ps-ui-micro text-[var(--ink-secondary)] cursor-pointer"
+              >
+                <Icon name="download" size={15} />
+                <span>下载整本书</span>
+              </button>
+            </div>
+          </article>
+
+          {/* Past Concluded Archive Rows (frameless hairline rows, preserves `报名共读` per D94!) */}
+          <section>
+            <div className="h-[2px] w-full bg-[var(--ink-primary)]" />
+            <div className="mt-3 mb-2 flex items-center justify-between">
+              <h3 className="m-0 ps-ui-micro text-[var(--ink-muted)]">往期已结营 · 开放补报名</h3>
+            </div>
+            <div className="flex flex-col divide-y divide-[var(--border-hair)]">
+              {[
+                { no: "NO.01", title: "诉讼笔录", meta: "已结营 · 41 人共读 · 312 条批注" },
+                { no: "NO.00", title: "玻璃塔手记", meta: "已结营 · 34 人共读 · 208 条批注" },
+              ].map((row) => (
+                <div
+                  key={row.no}
+                  className="flex min-h-[64px] items-center justify-between gap-3 py-3"
+                >
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                        {row.no}
+                      </span>
+                      <span className="truncate font-[family-name:var(--font-display-serif)] text-[16px] text-[var(--ink-primary)]">
+                        {row.title}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 ps-ui-micro text-[var(--ink-muted)]">{row.meta}</div>
+                  </div>
+                  <button
+                    type="button"
+                    className="min-h-[44px] shrink-0 border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                  >
+                    报名共读
+                  </button>
+                </div>
+              ))}
+            </div>
+          </section>
+        </div>
+      ) : (
+        /* Frameless Left-Silk Magazine Feed (`D93` zero auto spoiler fold) */
+        <div className="mt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2">
+            <button
+              type="button"
+              className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent px-0 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+            >
+              <span>按书筛选：全部共读书</span>
+              <Icon name="chevron-down" size={14} />
+            </button>
+            <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 ps-ui-micro text-[var(--ink-secondary)]">
+              <input
+                type="checkbox"
+                checked={onlyReadChapters}
+                onChange={(e) => setOnlyReadChapters(e.target.checked)}
+                className="accent-[var(--accent-vermilion)]"
+              />
+              <span>仅看已读章节动态</span>
+            </label>
+          </div>
+
+          <div className="divide-y divide-[var(--border-hair)]">
+            {[
+              {
+                who: "林晚",
+                book: "关于三花猫娘发疯病例之真相 · 第三章",
+                quote: "街角报摊上的油墨味混着清晨的冷雾飘了进来，钟楼刚好敲过六下。",
+                comment: "这一段的嗅觉与听觉切得极脆，把主角失眠后的漂浮感定住了。",
+                tone: "vermilion" as const,
+              },
+              {
+                who: "白昼",
+                book: "本地摘句 · 诉讼笔录",
+                quote: "人往往在最平静的午后决定离开一座居住了十年的城。",
+                comment: "读到这里突然想起去年冬天搬家前收纸箱的下午。",
+                tone: "salon" as const,
+              },
+            ].map((item, idx) => (
+              <article key={idx} className="py-5">
+                <div className="flex items-center justify-between ps-ui-micro text-[var(--ink-muted)]">
+                  <span>{item.who}</span>
+                  <span>{item.book}</span>
+                </div>
+                <blockquote
+                  className="mt-2.5 mb-2.5 pl-3 font-[family-name:var(--font-marginalia)] text-[14px] leading-[1.7] text-[var(--ink-secondary)]"
+                  style={{
+                    borderLeft: `2px solid ${
+                      item.tone === "vermilion"
+                        ? "var(--accent-vermilion)"
+                        : "var(--zone-salon-accent)"
+                    }`,
+                  }}
+                >
+                  {item.quote}
+                </blockquote>
+                <p className="m-0 font-[family-name:var(--font-body-serif)] text-[15px] leading-[1.72] text-[var(--ink-primary)]">
+                  {item.comment}
+                </p>
+              </article>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Tab 3 · `社区` (`V-16 / A7`): Asymmetric double-rule newspaper 3-volume TOC + 100% solid 58px fusion topbar preview.
+ */
+export function CommunityIndexView({
+  showFusionPreview = false,
+}: Readonly<{ showFusionPreview?: boolean }>) {
+  return (
+    <div className="mx-auto w-full max-w-[820px] px-[18px] pt-2 pb-6 sm:px-7">
+      {showFusionPreview ? (
+        <div className="mb-5 flex h-[58px] items-center justify-between border border-[var(--border-hair)] bg-[var(--bg-page)] px-3">
+          <button
+            type="button"
+            className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+          >
+            <Icon name="arrow-left" size={16} />
+            <span>返回</span>
+          </button>
+          <span className="truncate font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
+            第十届破晓杯 · 全部入围
+          </span>
+          <button
+            type="button"
+            className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+          >
+            <Icon name="plus" size={14} />
+            <span>整卷加入书架</span>
+          </button>
+        </div>
+      ) : null}
+
+      {/* Double-Rule Newspaper Masthead */}
+      <header className="pt-2">
+        <div className="flex items-baseline justify-between">
+          <div className="flex items-baseline gap-2">
+            <h1 className="ps-display-title m-0 text-[24px] font-normal text-[var(--ink-primary)]">
+              破晓
+            </h1>
+            <span className="ps-latin-eyebrow text-[var(--ink-secondary)]">POWLSHAW</span>
+          </div>
+          <span className="ps-latin-eyebrow text-[var(--ink-muted)]">EST. 2017</span>
+        </div>
+        <div className="mt-2.5 flex flex-col gap-[3px]">
+          <div className="h-[2px] w-full bg-[var(--ink-primary)]" />
+          <div className="h-[1px] w-full bg-[var(--border-hair)]" />
+        </div>
+      </header>
+
+      {/* Single-Line Pinned Bulletin Strip */}
+      <div
+        className="mt-3 flex min-h-[44px] items-center justify-between gap-2 bg-[var(--bg-whisper)] px-3 py-2"
+        style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
+      >
+        <span className="truncate ps-ui-micro text-[var(--ink-primary)]">
+          公告：v0.2.12 上线纯黑模式与共读双轨续读
+        </span>
+        <Icon name="chevron-right" size={13} className="text-[var(--ink-muted)]" />
+      </div>
+
+      {/* Volume I: Contests & Anthologies (Asymmetric 2-Col Lead Block + Numbered Dot-Leader Rows) */}
+      <section className="mt-8">
+        <div className="flex items-baseline gap-2.5">
+          <span
+            className="font-[family-name:var(--font-en)] text-[24px] leading-none font-normal"
+            style={{ color: "var(--accent-vermilion)" }}
+          >
+            I.
+          </span>
+          <h2 className="m-0 ps-ui-micro text-[var(--ink-secondary)]">赛事与文集</h2>
+        </div>
+
+        {/* 2-Col Front-Page Lead Block */}
+        <div className="mt-3 grid grid-cols-2 divide-x divide-[var(--border-hair)] border-y border-[var(--border-hair)] py-3.5">
+          <button
+            type="button"
+            className="flex flex-col items-start border-0 bg-transparent pr-3 text-left cursor-pointer"
+          >
+            <span className="font-[family-name:var(--font-display-serif)] text-[17px] text-[var(--ink-primary)]">
+              当期正赛
+            </span>
+            <span className="mt-1 ps-ui-micro text-[var(--ink-muted)]">第十届 · 评议进行中</span>
+          </button>
+          <button
+            type="button"
+            className="flex flex-col items-start border-0 bg-transparent pl-4 text-left cursor-pointer"
+          >
+            <span className="font-[family-name:var(--font-display-serif)] text-[17px] text-[var(--ink-primary)]">
+              历年活动
+            </span>
+            <span className="mt-1 ps-ui-micro text-[var(--ink-muted)]">2017 – 2026 归档</span>
+          </button>
+        </div>
+
+        <div className="mt-2 flex flex-col">
+          {[
+            { no: "01", label: "季刊首页", note: "最新导读与评注" },
+            { no: "02", label: "评议", note: "赛道短评与丝线脉络" },
+            { no: "03", label: "全站检索", note: "篇名、作者与全文" },
+          ].map((item) => (
+            <button
+              key={item.no}
+              type="button"
+              className="flex min-h-[44px] items-center gap-2.5 border-0 bg-transparent px-0 text-left cursor-pointer"
+            >
+              <span className="ps-tabular font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                {item.no}
+              </span>
+              <span className="font-[family-name:var(--font-display-serif)] text-[15.5px] text-[var(--ink-primary)]">
+                {item.label}
+              </span>
+              <DotLeader />
+              <span className="ps-ui-micro text-[var(--ink-muted)]">{item.note}</span>
+              <Icon name="chevron-right" size={12} className="text-[var(--ink-muted)]" />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Volume II: Salon & Archive (with Zone-Silk Anchors) */}
+      <section className="mt-9">
+        <div className="flex items-baseline gap-2.5">
+          <span
+            className="font-[family-name:var(--font-en)] text-[24px] leading-none font-normal"
+            style={{ color: "var(--zone-salon-accent)" }}
+          >
+            II.
+          </span>
+          <h2 className="m-0 ps-ui-micro text-[var(--ink-secondary)]">客厅与档案</h2>
+        </div>
+
+        <div className="mt-2.5 flex flex-col">
+          {[
+            { label: "展厅", note: "合集 · 随笔 · 讨论", silk: "var(--zone-salon-accent)" },
+            { label: "空房间", note: "摘句拼贴与回声", silk: "var(--zone-wander-accent)" },
+            { label: "提问箱", note: "向作者匿名或署名提问" },
+            { label: "全部公告", note: "站务与版本更新记录" },
+            { label: "时光机", note: "往昔界面与旧站档案" },
+            { label: "实验室", note: "6 项静态编目展厅" },
+          ].map((item) => (
+            <button
+              key={item.label}
+              type="button"
+              className="flex min-h-[44px] items-center gap-2.5 border-0 bg-transparent px-0 text-left cursor-pointer"
+            >
+              <span
+                aria-hidden="true"
+                className="h-[14px] w-[2px] shrink-0"
+                style={{ backgroundColor: item.silk ?? "transparent" }}
+              />
+              <span className="font-[family-name:var(--font-display-serif)] text-[15.5px] text-[var(--ink-primary)]">
+                {item.label}
+              </span>
+              <DotLeader />
+              <span className="ps-ui-micro text-[var(--ink-muted)]">{item.note}</span>
+              <Icon name="chevron-right" size={12} className="text-[var(--ink-muted)]" />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      {/* Volume III: Creation & Personal */}
+      <section className="mt-9">
+        <div className="flex items-baseline gap-2.5">
+          <span className="font-[family-name:var(--font-en)] text-[24px] leading-none font-normal text-[var(--ink-primary)]">
+            III.
+          </span>
+          <h2 className="m-0 ps-ui-micro text-[var(--ink-secondary)]">创作与个人</h2>
+        </div>
+        <div className="mt-2.5 flex flex-col">
+          {["创作台", "站内信箱", "个人主页"].map((label) => (
+            <button
+              key={label}
+              type="button"
+              className="flex min-h-[44px] items-center justify-between border-0 border-b border-[var(--row-rule-l3)] bg-transparent px-0 text-left cursor-pointer"
+            >
+              <span className="font-[family-name:var(--font-display-serif)] text-[15.5px] text-[var(--ink-primary)]">
+                {label}
+              </span>
+              <Icon name="chevron-right" size={12} className="text-[var(--ink-muted)]" />
+            </button>
+          ))}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+/**
+ * Tab 4 · `我的` (`V-15 / A7`, ~1.15 screens):
+ * - Nameplate + IN-PLACE current-month 7-column dual-encoded reading calendar summary card (whole card >= 44px entry to Full-Year detail)
+ * - `全部笔记` with 1-line latest note preview
+ * - Frameless settings directory (`数据与同步`, `偏好与关于` hosting the 4 interface papers `暖白 / 浅米 / 冷白 / 纯白`)
+ */
+export function ProfileView({
+  interfacePaper,
+  isDark,
+  onChangeInterfacePaper,
+}: Readonly<{
+  interfacePaper: InterfacePaper;
+  isDark: boolean;
+  onChangeInterfacePaper?: (p: InterfacePaper) => void;
+}>) {
+  const [showFullYear, setShowFullYear] = useState(false);
+
+  // Sample December 2026 (31 days, starts Tuesday = col index 1 in Mon..Sun)
+  const sampleTiers: Record<number, 0 | 1 | 2 | 3> = {
+    1: 1,
+    2: 2,
+    4: 3,
+    5: 2,
+    7: 1,
+    9: 3,
+    10: 3,
+    12: 2,
+    14: 1,
+    15: 2,
+    18: 3,
+    19: 1,
+    21: 2,
+    22: 3,
+    23: 2,
+    24: 3,
+  };
+
+  return (
+    <div className="mx-auto w-full max-w-[760px] px-[18px] pt-3 pb-6 sm:px-7">
+      {/* Nameplate Header */}
+      <header className="flex items-start justify-between gap-3">
+        <div>
+          <h1 className="ps-display-title m-0 text-[23px] font-normal text-[var(--ink-primary)]">
+            林晚
+          </h1>
+          <p className="ps-ui-micro ps-tabular mt-1 mb-0 text-[var(--ink-muted)]">
+            藏书 18 · 划线 142 · 阅读 38h
+          </p>
+        </div>
+        <button
+          type="button"
+          className="min-h-[44px] border-0 bg-transparent px-1 ps-ui-micro text-[var(--ink-secondary)] cursor-pointer"
+        >
+          登录 / 切换
+        </button>
+      </header>
+
+      {/* Primary Hero: In-Place Current-Month 7-Column Dual-Encoded Reading Calendar Summary Card */}
+      <section className="mt-4">
+        <button
+          type="button"
+          onClick={() => setShowFullYear((v) => !v)}
+          aria-expanded={showFullYear}
+          className="block w-full border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-3.5 text-left cursor-pointer"
+          style={{ boxShadow: "var(--shadow-sheet-subtle)" }}
+        >
+          <div className="mb-2.5 flex items-center justify-between">
+            <div className="flex items-baseline gap-2">
+              <span className="font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
+                2026 年 12 月
+              </span>
+              <span className="ps-ui-micro ps-tabular text-[var(--ink-muted)]">本月 12h 40m</span>
+            </div>
+            <span className="inline-flex items-center gap-0.5 ps-ui-micro text-[var(--ink-secondary)]">
+              <span>{showFullYear ? "收起详情" : "全年日历"}</span>
+              <Icon name="chevron-right" size={13} />
+            </span>
+          </div>
+
+          <div className="grid grid-cols-7 gap-1 text-center">
+            {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
+              <span key={d} className="ps-ui-micro pb-1 text-[11px] text-[var(--ink-muted)]">
+                {d}
+              </span>
+            ))}
+            {/* Leading blank for Tuesday start */}
+            <span />
+            {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => {
+              const tier = sampleTiers[day] ?? 0;
+              return (
+                <span
+                  key={day}
+                  data-tier={tier}
+                  className={`ps-cal-cell ps-tabular flex items-center justify-center font-[family-name:var(--font-mono)] text-[11px] ${
+                    showFullYear ? "min-h-[44px]" : "h-[26px]"
+                  }`}
+                >
+                  {day}
+                </span>
+              );
+            })}
+          </div>
+        </button>
+      </section>
+
+      {/* All Notes Entry with 1-Line Latest Summary */}
+      <section className="mt-6 border-t border-[var(--ink-primary)] pt-3">
+        <button
+          type="button"
+          className="flex min-h-[56px] w-full items-center justify-between gap-3 border-0 bg-transparent px-0 text-left cursor-pointer"
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-[family-name:var(--font-display-serif)] text-[16px] text-[var(--ink-primary)]">
+                全部笔记
+              </span>
+              <span className="ps-tabular font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
+                142
+              </span>
+            </div>
+            <p className="mt-0.5 mb-0 truncate font-[family-name:var(--font-marginalia)] text-[13px] text-[var(--ink-secondary)]">
+              最新：这里用近乎静止的独白把时间拉长了，和第一章开头呼应。
+            </p>
+          </div>
+          <Icon name="chevron-right" size={14} className="text-[var(--ink-muted)]" />
+        </button>
+      </section>
+
+      {/* Frameless Settings Directory (including 4 Interface Papers `暖白 / 浅米 / 冷白 / 纯白`) */}
+      <section className="mt-4 divide-y divide-[var(--row-rule-l3)] border-t border-[var(--border-hair)]">
+        <div className="py-3">
+          <div className="flex items-center justify-between gap-2">
+            <span className="ps-ui-micro text-[var(--ink-primary)]">界面底色</span>
+            <div className="flex gap-1.5">
+              {(["washi", "porcelain", "dawn", "gallery"] as const).map((p) => {
+                const selected = interfacePaper === p;
+                const label = isDark
+                  ? INTERFACE_PAPER_LABELS[p].night
+                  : INTERFACE_PAPER_LABELS[p].day;
+                return (
+                  <button
+                    key={p}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChangeInterfacePaper?.(p)}
+                    className="min-h-[44px] min-w-[44px] px-2.5 ps-ui-micro cursor-pointer"
+                    style={{
+                      backgroundColor: selected ? "var(--bg-sheet)" : "var(--bg-whisper)",
+                      border: selected
+                        ? "1.5px solid var(--ink-primary)"
+                        : "1px solid var(--border-hair)",
+                      color: selected ? "var(--ink-primary)" : "var(--ink-muted)",
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+        {[
+          { label: "云同步与备份", note: "Google Drive / OneDrive · 本地导出" },
+          { label: "本机存储与缓存", note: "184 MB · 个人与共读双分区隔离" },
+          { label: "外观与阅读默认", note: "默认字体 · 触感 · 后台隐藏画面" },
+          { label: "版本与说明", note: "v0.2.12 · 字体许可与开源声明" },
+        ].map((row) => (
+          <button
+            key={row.label}
+            type="button"
+            className="flex min-h-[48px] w-full items-center justify-between gap-3 border-0 bg-transparent px-0 text-left cursor-pointer"
+          >
+            <span className="ps-ui-micro text-[var(--ink-primary)]">{row.label}</span>
+            <span className="flex items-center gap-1 ps-ui-micro text-[var(--ink-muted)]">
+              <span className="truncate">{row.note}</span>
+              <Icon name="chevron-right" size={13} />
+            </span>
+          </button>
+        ))}
+      </section>
+    </div>
+  );
+}
