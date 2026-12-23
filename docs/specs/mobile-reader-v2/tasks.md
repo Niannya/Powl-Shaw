@@ -64,7 +64,7 @@
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/capacitor.config.ts`、`apps/mobile/android/app/build.gradle`、`apps/mobile/android/app/src/main/java/**`、`apps/mobile/ios/App/App/NativeIO/**`、`apps/mobile/src/native/**`
   - **验证**：`pnpm --filter @powlshaw/mobile sync:android && gradlew.bat assembleDebug` + APK 全 `.so` 16 KiB ELF 对齐校验
-- [ ] **T-8**：在 `apps/mobile` 集成黄金阅读原型闭环（原地幽灵导书封 → 单版案头笺 → 单层纸幕开卷 → 左齐错落章首与纯数据脚注笺 → 夹页划词坞 `120ms` 落墨与原位撤销 → 置顶本书备忘 → `<=56dvh` 两级排版盘与角色感知极暗 → 同词出场回溯与长按 3 步返回 → 章末 `Fleuron` 三连环 → 持久续读），并在 **Android API 36（16 KiB 页）模拟器**真机跑通 `P0-B` 竞速（方案 C vs A′ + `100+` 恶意 EPUB + SQLite FTS5 `secure-delete=1` 零残留 + 实机截屏）
+- [x] **T-8**：在 `apps/mobile` 集成黄金阅读原型闭环（原地幽灵导书封 → 单版案头笺 → 单层纸幕开卷 → 左齐错落章首与纯数据脚注笺 → 夹页划词坞 `120ms` 落墨与非破坏撤销 → 置顶本书备忘 → `<=56dvh` 两级排版盘与角色感知极暗 → 同词出场回溯与 3 步返回 → 章末 `Fleuron` 三连环 → 持久续读），并在 **Android API 36（16 KiB 页）模拟器**真机跑通 `P0-B` 竞速（方案 C 胜出 `35ms/25.1ms/17.2ms/16.7ms rAF`，方案 A′ 保底就绪，SQLite 3.50.1 FTS5 `secure-delete=1` `1→0` + 强杀飞行模式持久化 + 实机截屏）与 Codex `xhigh` 双向复审
   - **FR/DP**：FR-5 / FR-6 / `P0-B`
   - **前置**：T-5、T-6、T-7
   - **负责方**：主脑（Gemini）集成与真机/浏览器全链路验证，Codex（`xhigh`）做最终跨轨道深度反向审阅

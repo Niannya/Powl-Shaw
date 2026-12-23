@@ -90,6 +90,103 @@ public final class PowlShawReaderHostPlugin extends Plugin {
         }));
     }
 
+    @PluginMethod public void stageChapter(PluginCall call) {
+        ui.post(() -> {
+            bridge.getWebView().evaluateJavascript("location.origin==='https://localhost'", originOk -> {
+                if (!"true".equals(originOk)) {
+                    call.reject("Untrusted origin");
+                    return;
+                }
+                try {
+                    File baseNoBackup = getContext().getNoBackupFilesDir().getCanonicalFile();
+                    File rawPartition = PowlShawSqlitePlugin.partition(getContext(), call);
+                    if (java.nio.file.Files.isSymbolicLink(rawPartition.toPath())) {
+                        call.reject("Partition symlink rejected");
+                        return;
+                    }
+                    File partitionRoot = rawPartition.getCanonicalFile();
+                    if (!partitionRoot.toPath().startsWith(baseNoBackup.toPath())) {
+                        call.reject("Partition escape rejected");
+                        return;
+                    }
+                    String bookId = PowlShawSqlitePlugin.identifier(call.getString("bookId"));
+                    String path = call.getString("path");
+                    String html = call.getString("html");
+                    if (path == null || html == null ||
+                        !path.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,120}\\.(?:x?html|htm)") ||
+                        path.contains("..")) {
+                        call.reject("Invalid chapter payload");
+                        return;
+                    }
+                    byte[] utf8 = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    if (utf8.length > 2 * 1024 * 1024) {
+                        call.reject("Chapter exceeds 2 MiB UTF-8 budget");
+                        return;
+                    }
+                    File booksDir = new File(partitionRoot, "books");
+                    if (java.nio.file.Files.isSymbolicLink(booksDir.toPath())) {
+                        call.reject("Symlink rejected");
+                        return;
+                    }
+                    if (!booksDir.exists() && !booksDir.mkdirs()) {
+                        call.reject("Unable to create books directory");
+                        return;
+                    }
+                    if (!booksDir.getCanonicalFile().toPath().startsWith(partitionRoot.toPath())) {
+                        call.reject("Path escape rejected");
+                        return;
+                    }
+                    File bookDir = new File(booksDir, bookId);
+                    if (java.nio.file.Files.isSymbolicLink(bookDir.toPath())) {
+                        call.reject("Symlink rejected");
+                        return;
+                    }
+                    if (!bookDir.exists() && !bookDir.mkdirs()) {
+                        call.reject("Unable to create book directory");
+                        return;
+                    }
+                    File canonicalBookDir = bookDir.getCanonicalFile();
+                    if (!canonicalBookDir.toPath().startsWith(booksDir.getCanonicalFile().toPath())) {
+                        call.reject("Path escape rejected");
+                        return;
+                    }
+                    File target = new File(canonicalBookDir, path);
+                    if (java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                        call.reject("Symlink rejected");
+                        return;
+                    }
+                    File canonicalTarget = target.getCanonicalFile();
+                    if (!canonicalTarget.toPath().startsWith(canonicalBookDir.toPath())) {
+                        call.reject("Path escape rejected");
+                        return;
+                    }
+                    File tmp = File.createTempFile(".stage_", ".tmp", canonicalBookDir);
+                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp, false)) {
+                        out.write(utf8);
+                        out.getFD().sync();
+                    }
+                    try {
+                        java.nio.file.Files.move(
+                            tmp.toPath(),
+                            canonicalTarget.toPath(),
+                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        );
+                    } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
+                        java.nio.file.Files.move(
+                            tmp.toPath(),
+                            canonicalTarget.toPath(),
+                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
+                        );
+                    }
+                    call.resolve(new JSObject().put("bytes", utf8.length));
+                } catch (Exception error) {
+                    call.reject("Unable to stage chapter", error.getClass().getSimpleName());
+                }
+            });
+        });
+    }
+
     @PluginMethod public void openSession(PluginCall call) {
         ui.post(() -> inspect(report -> {
             String plan = call.getString("plan");

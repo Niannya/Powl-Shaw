@@ -8,8 +8,12 @@ Status: active (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论与
 
 ## 1. 仓库与现场快照
 
-- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（分支 `main`，现网基线 `v0.2.12+` · 迁移 `0014` · 53 表 · `sw.js v5` · 1,118 项对比度审计 · `D76–D96`）
-- **代码边界**：**当前保持零业务代码修改、零 `package.json` 修改、零数据库迁移新增**（仅更新 `docs/specs/mobile-reader-v2/*` 全套 7 份规格包 + `README.md`，且 `spec.md` 为 **100% 自包含工程主稿**）。
+- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（工作分支 `feat/mobile-reader-v2`，切自 `main@b4c84d8`；生产基线 `v0.2.12+` · 迁移 `0014` · 53 表 · `sw.js v5` · `D76–D96`）
+- **当前落地进度（截至 2026-12-24，Track 0 + Track 1 前置 + Track 1 黄金原型与真机 `P0-B` 竞速已完成，待主创看图签收后启动 Track 2）**：
+  - **Track 0（`b596d2f`）**：`apps/web` `fflate` 独立升至 `0.8.4`（修 `CVE-2026-142183`）；
+  - **Track 1 前置（`ab33937`）**：`apps/mobile` Vite + React 19 + Tailwind v4 壳体、`verify-tokens-contrast.mjs` 扩至 **2,900 次断言（含 404 组移动端色彩矩阵 0 违规）**、`verify-mobile-fonts.mjs`（6 族 46 WOFF2 0 违规）、`generate-assets.mjs` + 纯只读 `verify-mobile-assets.mjs`（Android `<=72.73dp` 安全圆、iOS 动态启动屏 17 枚转曲 `Newsreader 500` 字形、iOS 18 Dark 透明底图标）、以及 `A–G` / `A+–F+` 样稿四视口两轮浏览器实拍与 Codex `xhigh` 复审闭环；
+  - **Track 1（`c611bbe` + T-8 终稿提交）**：`DP-1` 共享契约核（29/29 通过）、vendored 补丁版 MIT `foliate-js@78914ae`（0 `allow-scripts` / 0 `pdf.js` / 0 `fflate.js` / 0 `BlobReader`，105/105 恶意载荷全拦截，本机 `EPUBCheck 3.4` 0 错 0 警，118/118 通过）、Android `androidx.sqlite:sqlite-bundled:2.6.2`（SQLite `3.50.1`、0 SQLCipher、12 段 ELF 16 KiB + `zipalign -P 16` 全过）与 iOS Swift 接线，并在 **Android 16（API 36 · `PAGESIZE=16384`）模拟器**实测通过 **Plan C 胜出（握手 `35.0ms` / 首开 `25.1ms` / 重排中位 `17.2ms` / 并发 `rAF` 峰值 `16.7ms`）+ Plan A′ 保底（`84.6ms / 26.1ms / 16.1ms / 16.8ms`）+ FTS5 `secure-delete=1` `1→0` + 强杀飞行模式持久化 + 5 张真机截屏**；全仓 `pnpm verify`（2,743/2,743）+ `pnpm build` 全绿；
+  - **Track 2 衔接遗留项（已由 Codex `xhigh` 终审登记）**：将主阅读视图默认正文渲染全面切入原生 `ReaderHostPort`（替代 React 原型段落）、落盘完整 20 张双分区表（增量章节存储替代整库 KV 快照）、补全全文件流式 SHA-256 与真实滚动视口 `TextLocator` 追踪，以及在 macOS/CI Runner 上执行 iOS Xcode 编译与实机验证。
 - **四阶段演进完结记录（累计 41 轮主创拍板：`M01–M12` + `Q1–Q11` + `U1–U10` + `A1–A8`，及 8 轮多模型深度交叉碰撞）**：
   - V2.1–V2.2 阶段完成架构减重、无加密双物理分区 20 表、角色感知极暗色板、二维 `(W, H)` 多形态、两阶段合订、本地展厅随笔抽屉与空房间 `wander-text-v1`；
   - V2.3 阶段（2026-12-24）召集 **Codex（`gpt-6.3-astra · max`）、Gemini Neon（XHigh）、Gemini Helium（XHigh）与主脑（Gemini Carbon High）** 对照现网 `https://powlshaw.com` 12 张多视口真实渲染像素完成两轮交叉辩论与 `A1–A8` 拍板，确立**「一册随身增订的破晓文库 —— 朔望时间弧 × 刊/书/笺三层纯净素纸建筑学」**唯一主轴，并将移动端新增色彩门禁扩至 **`404` 组（`>= 2,670` 次总断言，`0` 违规）**。

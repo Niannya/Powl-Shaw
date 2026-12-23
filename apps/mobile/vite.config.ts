@@ -77,5 +77,11 @@ export default defineConfig({
     emptyOutDir: true,
     target: "es2022",
     sourcemap: false,
+    rollupOptions: {
+      input: {
+        main: resolve(mobileRoot, "index.html"),
+        sandbox: resolve(mobileRoot, "reader-sandbox.html"),
+      },
+    },
   },
 });

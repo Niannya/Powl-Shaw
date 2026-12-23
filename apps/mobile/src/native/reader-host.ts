@@ -32,6 +32,9 @@ export interface SecurityProbe {
   modernBridge?: boolean;
 }
 export interface ReaderHostPlugin {
+  stageChapter(
+    options: Partition & { bookId: string; path: string; html: string },
+  ): Promise<{ bytes: number }>;
   openSession(options: OpenReaderOptions): Promise<NativeReaderSession>;
   closeSession(key: ReaderKey): Promise<void>;
   sendCommand(message: ReaderEnvelope<ReaderCommand>): Promise<void>;
@@ -46,6 +49,9 @@ export interface ReaderHostPlugin {
   ): Promise<PluginListenerHandle>;
 }
 class BrowserReader extends WebPlugin implements ReaderHostPlugin {
+  async stageChapter(): Promise<{ bytes: number }> {
+    return { bytes: 0 };
+  }
   async openSession(): Promise<never> {
     throw this.unavailable("Reader sessions require the native app");
   }

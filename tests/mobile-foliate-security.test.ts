@@ -289,7 +289,7 @@ it("audits the complete pinned MIT tree including filenames and comments", () =>
     expect(readFileSync(join(dir, file), "utf8")).toContain(
       "setAttribute('sandbox', 'allow-same-origin')",
     );
-  expect(readFileSync("apps/mobile/public/reader-sandbox.html", "utf8")).not.toMatch(forbidden);
+  expect(readFileSync("apps/mobile/reader-sandbox.html", "utf8")).not.toMatch(forbidden);
 });
 
 const checker = join(
@@ -523,7 +523,7 @@ describe("real Chromium, network denied", () => {
       if (url.href === "https://psreader.androidplatform.net/reader-sandbox.html")
         return route.fulfill({
           contentType: "text/html",
-          body: readFileSync(join(root, "public/reader-sandbox.html"), "utf8"),
+          body: readFileSync(join(root, "reader-sandbox.html"), "utf8"),
         });
       if (
         ["https://localhost", "https://psreader.androidplatform.net"].includes(url.origin) &&

@@ -95,7 +95,7 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
     public let identifier = "PowlShawReaderHostPlugin"
     public let jsName = "PowlShawReaderHost"
     public let pluginMethods: [CAPPluginMethod] = [
-        "openSession", "closeSession", "sendCommand", "runSecurityProbe"
+        "stageChapter", "openSession", "closeSession", "sendCommand", "runSecurityProbe"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     @MainActor private var resources: ReaderResources?
@@ -128,6 +128,53 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
         expected = nil
         self.resources = nil
         notifyListeners("sessionClosed", data: ["sessionKey": resources.key, "generation": resources.generation])
+    }
+
+    @objc func stageChapter(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard self.webView?.url?.scheme == "capacitor",
+                  self.webView?.url?.host == "localhost",
+                  let root = try? NativeStore.partition(call),
+                  let book = try? NativeStore.identifier(call.getString("bookId")),
+                  let path = call.getString("path"),
+                  let html = call.getString("html"),
+                  path.range(of: #"\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,120}\.(?:x?html|htm)\z"#, options: .regularExpression) != nil,
+                  !path.contains(".."), html.utf8.count <= 2 * 1024 * 1024 else {
+                call.reject("Invalid chapter payload")
+                return
+            }
+            let fm = FileManager.default
+            let isLink: (URL) -> Bool = { url in
+                (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            }
+            if isLink(root) { call.reject("Partition symlink rejected"); return }
+            let canonicalRoot = root.resolvingSymlinksInPath()
+            let booksDir = canonicalRoot.appendingPathComponent("books")
+            do {
+                if isLink(booksDir) { call.reject("Symlink rejected"); return }
+                try fm.createDirectory(at: booksDir, withIntermediateDirectories: true)
+                guard booksDir.resolvingSymlinksInPath().path.hasPrefix(canonicalRoot.path + "/") else {
+                    call.reject("Path escape rejected"); return
+                }
+                let dir = booksDir.appendingPathComponent(book)
+                if isLink(dir) { call.reject("Symlink rejected"); return }
+                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+                let canonicalDir = dir.resolvingSymlinksInPath()
+                guard canonicalDir.path.hasPrefix(booksDir.resolvingSymlinksInPath().path + "/") else {
+                    call.reject("Path escape rejected"); return
+                }
+                let target = canonicalDir.appendingPathComponent(path)
+                if isLink(target) { call.reject("Symlink rejected"); return }
+                guard target.resolvingSymlinksInPath().path.hasPrefix(canonicalDir.path + "/") else {
+                    call.reject("Path escape rejected"); return
+                }
+                let data = Data(html.utf8)
+                try data.write(to: target, options: .atomic)
+                call.resolve(["bytes": data.count])
+            } catch {
+                call.reject("Unable to stage chapter")
+            }
+        }
     }
 
     @objc func openSession(_ call: CAPPluginCall) {

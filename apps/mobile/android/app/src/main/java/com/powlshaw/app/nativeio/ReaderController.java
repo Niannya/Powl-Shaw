@@ -12,10 +12,10 @@ final class ReaderController {
             const [, , sessionId, gen] = location.pathname.split('/');
             const generation=Number(gen), frame=document.querySelector('iframe');
             let port, seq=0, ackSeq=0, appearanceRevision=0;
-            function emit(type, extra={}) {
-              const message={protocol:1,sessionId,generation,seq:++seq,appearanceRevision,
+            function emit(type, extra={}, overrideAck=ackSeq, overrideRev=appearanceRevision) {
+              const message={protocol:1,sessionId,generation,seq:++seq,appearanceRevision:overrideRev,
                 payload:{type,...extra}};
-              if (ackSeq>=0) message.ackSeq=ackSeq;
+              if (overrideAck>=0) message.ackSeq=overrideAck;
               port.postMessage(JSON.stringify(message));
             }
             function receive(event) {
@@ -33,8 +33,14 @@ final class ReaderController {
                   if (!/^[a-zA-Z0-9_/-][a-zA-Z0-9_./-]*[.](x?html|htm)$/.test(path) ||
                       path.startsWith('/') || path.includes('..')) return emit('error',{code:'path'});
                   frame.onload=()=>{
+                    const win=frame.contentWindow;
                     const body=frame.contentDocument?.body;
                     if(!body || body.hasAttribute('data-reader-error')) return emit('error',{code:'resource'});
+                    if (win && (typeof win.Capacitor!=='undefined' || typeof win.androidBridge!=='undefined' ||
+                        typeof win.CapacitorCookiesAndroidInterface!=='undefined' ||
+                        typeof win.CapacitorHttpAndroidInterface!=='undefined' || win.__psHostileScriptRan===true)) {
+                      return emit('error',{code:'sandbox_breach'});
+                    }
                     body.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault()});
                     emit('opened');
                   };
@@ -44,14 +50,17 @@ final class ReaderController {
                 case 'turn':
                   frame.contentWindow.scrollBy(0,frame.clientHeight*(p.direction==='next'?1:-1));
                   break;
-                case 'layout':
+                case 'layout': {
                   appearanceRevision=m.appearanceRevision;
+                  const layoutAck=m.seq;
+                  const layoutRev=m.appearanceRevision;
                   const style=frame.contentDocument.body.style;
                   style.fontSize=p.fontSize+'px';
                   style.lineHeight=String(p.lineHeight);
                   style.columnCount=String(p.columns);
-                  requestAnimationFrame(()=>emit('layoutApplied'));
+                  requestAnimationFrame(()=>emit('layoutApplied',{},layoutAck,layoutRev));
                   break;
+                }
                 case 'suspend': frame.style.display='none'; break;
                 case 'resume': frame.style.display='block'; break;
                 case 'destroy': frame.remove(); port.close(); break;

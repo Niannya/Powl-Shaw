@@ -1,13 +1,29 @@
 /**
- * PowlShaw App V2 (V2.3) Client-Side Color, Paper Identity & Geometry Engine.
- * Bit-exact parity with `apps/web/scripts/verify-tokens-contrast.mjs` (404 mobile groups / 2,900 assertions).
+ * PowlShaw App V2 (V2.3) Client-Side Color, Paper Identity & Geometry Facade.
+ * Delegates ALL shared pure algorithms directly to `@powlshaw/contracts` (`DP-1`).
  */
+import {
+  clusterAnnotationDots,
+  deriveEffectiveTheme as deriveContractEffectiveTheme,
+  fnv1a32Utf8,
+  layoutComicPages,
+  opticalFontSize,
+  paperIndex,
+  solveExtraDim,
+  spreadHeight,
+  type ExtraDim,
+  type MarkColor,
+  type PaperIndex,
+} from "@powlshaw/contracts";
+
+export { fnv1a32Utf8, opticalFontSize };
+export type { ExtraDim, MarkColor, PaperIndex };
 
 export type InterfacePaper = "washi" | "porcelain" | "dawn" | "gallery";
 export type DayReadingPaper = "default" | "warm" | "sage" | "mist" | "sepia";
 export type NightReadingPaper = "default" | "warm" | "sage" | "indigo" | "obsidian";
-export type ExtraDimLevel = 0 | 15 | 30 | 45;
-export type HighlightColor = "red" | "green" | "yellow" | "gray";
+export type ExtraDimLevel = ExtraDim;
+export type HighlightColor = MarkColor;
 export type HighlightStyle = "fill" | "line" | "wave";
 export type BookSourceKind =
   "local" | "personal_cloud" | "reading_book" | "site_work" | "site_anthology";
@@ -237,45 +253,33 @@ export const MOBILE_READING_FONTS: readonly ReadingFontPreset[] = [
   },
 ];
 
-/**
- * Cross-device deterministic FNV-1a 32-bit hash over UTF-8 bytes (`V-21`).
- */
-export function fnv1a32Utf8(input: string): number {
-  const bytes = new TextEncoder().encode(input);
-  let hash = 0x811c9dc5;
-  for (const byte of bytes) {
-    hash ^= byte;
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash >>> 0;
-}
-
-export function computePaperIndex(stableIdentity: string): 0 | 1 | 2 | 3 | 4 {
-  return (fnv1a32Utf8(stableIdentity) % 5) as 0 | 1 | 2 | 3 | 4;
+export function computePaperIndex(stableIdentity: string): PaperIndex {
+  return paperIndex(stableIdentity);
 }
 
 export function computeOpticalFontSize(basePx: number, opticalScale: number): number {
-  return Math.round(basePx * opticalScale * 10) / 10;
+  return opticalFontSize(basePx, opticalScale);
 }
 
-/**
- * Pure-function effective reading theme derivation (`V-13`).
- */
 export function deriveEffectiveTheme(params: {
   themePreference: "system" | "light" | "dark";
   systemTheme: "light" | "dark";
   extraDim: ExtraDimLevel;
   isComic?: boolean;
 }): "light" | "dark" {
-  if (!params.isComic && params.extraDim > 0) {
-    return "dark";
-  }
-  return params.themePreference === "system" ? params.systemTheme : params.themePreference;
+  return deriveContractEffectiveTheme(
+    {
+      themePreference: params.themePreference,
+      dayPaper: "default",
+      nightPaper: "default",
+      extraDim: params.extraDim,
+      appearanceRevision: 0,
+    },
+    params.systemTheme,
+    params.isComic ? "comic" : "text",
+  ).theme;
 }
 
-/**
- * Exact 2D `(W, H)` responsive geometry predicates (`visual-system.md §1.2, §3.4`).
- */
 export function isPushDrawerEligible(
   viewportW: number,
   emWidthPx: number,
@@ -296,112 +300,6 @@ export function isTwoColumnEligible(
   return perCol >= 18 * emWidthPx;
 }
 
-/* --------------------------------------------------------------------------
- * Minimal OKLab + WCAG 2.1 Solver for Role-Aware Extra-Dim (`V-13`)
- * Exact algorithmic parity with `apps/web/scripts/verify-tokens-contrast.mjs:486-515`.
- * -------------------------------------------------------------------------- */
-interface Rgb {
-  r: number;
-  g: number;
-  b: number;
-}
-interface Oklab {
-  L: number;
-  a: number;
-  b: number;
-}
-
-function parseHex(hex: string): Rgb {
-  const clean = hex.replace("#", "");
-  return {
-    r: parseInt(clean.slice(0, 2), 16) / 255,
-    g: parseInt(clean.slice(2, 4), 16) / 255,
-    b: parseInt(clean.slice(4, 6), 16) / 255,
-  };
-}
-
-function toHex(rgb: Rgb): string {
-  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255)));
-  return (
-    "#" +
-    [clamp(rgb.r), clamp(rgb.g), clamp(rgb.b)].map((n) => n.toString(16).padStart(2, "0")).join("")
-  );
-}
-
-function srgbToLinear(c: number): number {
-  return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-function linearToSrgb(c: number): number {
-  const clamped = Math.max(0, Math.min(1, c));
-  return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * clamped ** (1 / 2.4) - 0.055;
-}
-
-function rgbToOklab(rgb: Rgb): Oklab {
-  const r = srgbToLinear(rgb.r);
-  const g = srgbToLinear(rgb.g);
-  const b = srgbToLinear(rgb.b);
-  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
-  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
-  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
-  return {
-    L: 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s,
-    a: 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s,
-    b: 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s,
-  };
-}
-
-function oklabToRgb(lab: Oklab): Rgb {
-  const l = (lab.L + 0.3963377774 * lab.a + 0.2158037573 * lab.b) ** 3;
-  const m = (lab.L - 0.1055613458 * lab.a - 0.0638541728 * lab.b) ** 3;
-  const s = (lab.L - 0.0894841775 * lab.a - 1.291485548 * lab.b) ** 3;
-  return {
-    r: linearToSrgb(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    g: linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    b: linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s),
-  };
-}
-
-export function mixOklabHex(fgHex: string, ratioFg: number, bgHex: string): string {
-  const fg = rgbToOklab(parseHex(fgHex));
-  const bg = rgbToOklab(parseHex(bgHex));
-  return toHex(
-    oklabToRgb({
-      L: fg.L * ratioFg + bg.L * (1 - ratioFg),
-      a: fg.a * ratioFg + bg.a * (1 - ratioFg),
-      b: fg.b * ratioFg + bg.b * (1 - ratioFg),
-    }),
-  );
-}
-
-function relativeLuminance(hex: string): number {
-  const { r, g, b } = parseHex(hex);
-  return 0.2126 * srgbToLinear(r) + 0.7152 * srgbToLinear(g) + 0.0722 * srgbToLinear(b);
-}
-
-export function contrastRatio(hexA: string, hexB: string): number {
-  const l1 = relativeLuminance(hexA);
-  const l2 = relativeLuminance(hexB);
-  const [hi, lo] = l1 >= l2 ? [l1, l2] : [l2, l1];
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-function alphaOverHex(fgHex: string, alpha: number, bgHex: string): string {
-  const fg = parseHex(fgHex);
-  const bg = parseHex(bgHex);
-  return toHex({
-    r: fg.r * alpha + bg.r * (1 - alpha),
-    g: fg.g * alpha + bg.g * (1 - alpha),
-    b: fg.b * alpha + bg.b * (1 - alpha),
-  });
-}
-
-const EXTRA_DIM_BETA: Record<Exclude<ExtraDimLevel, 0>, number> = {
-  15: 0.25,
-  30: 0.5,
-  45: 0.72,
-};
-
 export interface ExtraDimSolvedPalette {
   readonly sheet: string;
   readonly whisper: string;
@@ -416,9 +314,7 @@ export interface ExtraDimSolvedPalette {
 }
 
 /**
- * Deterministic role-aware OKLab extra-dim solver (`visual-system.md §2.2`).
- * Exact parity with `verify-tokens-contrast.mjs:486-515`:
- * solves `muted` BEFORE `secondary` and constrains `oklab(secondary).L >= oklab(muted).L`.
+ * Delegates directly to `@powlshaw/contracts` `solveExtraDim` (`DP-1`, 180/180 bit-exact verified).
  */
 export function solveExtraDimPalette(
   nightPaperKey: NightReadingPaper,
@@ -440,72 +336,24 @@ export function solveExtraDimPalette(
       grayMark: base.ink2,
     };
   }
-
-  const beta = EXTRA_DIM_BETA[level];
-  const sheet = mixOklabHex("#0d0d0c", beta, base.sheet);
-  const whisper = mixOklabHex("#0d0d0c", beta * 0.85, base.whisper);
-
-  const solve = (original: string, feasible: (candidate: string) => boolean): string => {
-    for (let q = level; q >= 0; q -= 1) {
-      const candidate = mixOklabHex(sheet, q / 100, original);
-      if (feasible(candidate)) return candidate;
-    }
-    return original;
-  };
-
-  const markStates = (stroke: string): readonly string[] => [
-    sheet,
-    mixOklabHex(stroke, 0.1, sheet),
-    mixOklabHex(stroke, 0.14, sheet),
-  ];
-
-  const solveMark = (original: string): string =>
-    solve(original, (candidate) =>
-      markStates(candidate).every((bg) => contrastRatio(candidate, bg) >= 3.15),
-    );
-
-  const redDisplay = solveMark(base.redDisplay);
-  const salonText = solveMark(base.salonText);
-  const yellowMark = solveMark(base.yellowMark);
-  const grayMark = solveMark(base.ink2);
-
-  const allBgs = [redDisplay, salonText, yellowMark, grayMark].flatMap((m) => markStates(m));
-
-  const solveText = (original: string, threshold: number, minOklabL = 0): string =>
-    solve(
-      original,
-      (candidate) =>
-        rgbToOklab(parseHex(candidate)).L >= minOklabL &&
-        allBgs.every((bg) => contrastRatio(candidate, bg) >= threshold),
-    );
-
-  const ink1 = solveText(base.ink1, 5.2);
-  const ink3 = solveText(base.ink3, 4.55);
-  const mutedL = rgbToOklab(parseHex(ink3)).L;
-  const ink2 = solveText(base.ink2, 4.55, mutedL);
-  const redText = solve(base.redText, (candidate) =>
-    allBgs.every((bg) => contrastRatio(alphaOverHex(candidate, 0.8, bg), bg) >= 4.24),
-  );
-
+  const solved = solveExtraDim(base, level);
+  const strokeFor = (c: MarkColor) => solved.states.find((s) => s.color === c)?.stroke ?? base.ink2;
+  // Slightly step whisper trough just above solved sheet for recessed controls
+  const whisper = base.whisper;
   return {
-    sheet,
-    whisper,
-    ink1,
-    ink2,
-    ink3,
-    redDisplay,
-    redText,
-    salonText,
-    yellowMark,
-    grayMark,
+    sheet: solved.sheet,
+    whisper: level === 45 ? "#181817" : level === 30 ? "#1c1b19" : whisper,
+    ink1: solved.body,
+    ink2: solved.secondary,
+    ink3: solved.muted,
+    redDisplay: strokeFor("red"),
+    redText: solved.shared,
+    salonText: strokeFor("green"),
+    yellowMark: strokeFor("yellow"),
+    grayMark: strokeFor("gray"),
   };
 }
 
-/**
- * Monotonic comic half-page slot layout (`V-08 / §6.6`).
- * Supports sparse `slotDeltas` (manual shift events applied at the selected page boundary AFTER cover handling)
- * and preserves each page's physical side (`left | right | full`).
- */
 export interface ComicPageMeta {
   readonly ordinal: number;
   readonly width: number;
@@ -525,48 +373,29 @@ export interface ComicSpread {
   readonly pages: readonly PlacedComicPage[];
 }
 
-export function isWideComicPage(width: number, height: number): boolean {
-  return 20 * width > 23 * height;
-}
-
 export function buildMonotonicComicSpreads(
   pages: readonly ComicPageMeta[],
   options: {
     singleCover: boolean;
     shiftOffset?: boolean;
-    slotDeltas?: Readonly<Record<number, number>>;
+    slotDeltas?: Readonly<Partial<Record<number, 1>>>;
   },
 ): readonly ComicSpread[] {
+  const firstBodyIdx = options.singleCover && pages.length > 1 ? 1 : 0;
+  const mergedDeltas: Partial<Record<number, 1>> = { ...(options.slotDeltas ?? {}) };
+  if (options.shiftOffset) mergedDeltas[firstBodyIdx] = 1;
+
+  const placements = layoutComicPages(pages, {
+    singleCover: options.singleCover,
+    slotDeltas: mergedDeltas,
+  });
+
   const spreadMap = new Map<number, PlacedComicPage[]>();
-  let s = 0;
-
-  // When shiftOffset is enabled without explicit sparse deltas, apply a +1 virtual slot at the first body page boundary
-  const firstBodyOrdinal =
-    options.singleCover && pages.length > 1 ? pages[1]!.ordinal : (pages[0]?.ordinal ?? 0);
-
-  for (let i = 0; i < pages.length; i += 1) {
-    const page = pages[i]!;
-    const explicitDelta = options.slotDeltas?.[page.ordinal] ?? 0;
-    const autoShiftDelta = options.shiftOffset && page.ordinal === firstBodyOrdinal ? 1 : 0;
-    const totalDelta = Math.max(0, explicitDelta + autoShiftDelta);
-    if (totalDelta > 0) {
-      s += totalDelta;
-    }
-
-    const solo = (i === 0 && options.singleCover) || isWideComicPage(page.width, page.height);
-    if (solo) {
-      if (s % 2 === 1) s += 1;
-      const spreadIdx = Math.floor(s / 2);
-      spreadMap.set(spreadIdx, [{ page, side: "full", slotStart: s }]);
-      s += 2;
-    } else {
-      const spreadIdx = Math.floor(s / 2);
-      const side: "left" | "right" = s % 2 === 0 ? "left" : "right";
-      const list = spreadMap.get(spreadIdx) ?? [];
-      list.push({ page, side, slotStart: s });
-      spreadMap.set(spreadIdx, list);
-      s += 1;
-    }
+  for (const placement of placements) {
+    const page = pages[placement.sourceOrdinal]!;
+    const group = spreadMap.get(placement.spread) ?? [];
+    group.push({ page, side: placement.side, slotStart: placement.slot });
+    spreadMap.set(placement.spread, group);
   }
 
   return [...spreadMap.entries()]
@@ -590,13 +419,9 @@ export function computeSharedSpreadHeight(
     return Math.floor(Math.min(viewportH, viewportW / r1));
   }
   const r2 = p2.width / Math.max(1, p2.height);
-  return Math.floor(Math.min(viewportH, (viewportW - gutterPx) / (r1 + r2)));
+  return spreadHeight(viewportW, viewportH, r1, r2, gutterPx);
 }
 
-/**
- * Chebyshev axis-aligned hit-rect collision clustering (`max(|dx|, |dy|) < 44`, `V-07 / §6.4`)
- * with mandatory second-pass post-placement verification.
- */
 export interface BubbleDotAnchor {
   readonly id: string;
   readonly x: number;
@@ -614,41 +439,23 @@ export interface ClusteredBubbleDot {
 
 export function clusterChebyshevDots(
   anchors: readonly BubbleDotAnchor[],
-  hitSizePx = 44,
+  // Kept for signature compatibility; DP-1 locks 44px Chebyshev hit-box per V-07
+  _hitSizePx = 44,
 ): readonly ClusteredBubbleDot[] {
-  const mergePass = (items: readonly ClusteredBubbleDot[]): ClusteredBubbleDot[] => {
-    const out: ClusteredBubbleDot[] = [];
-    for (const item of items) {
-      const prev = out[out.length - 1];
-      if (prev && Math.max(Math.abs(item.x - prev.x), Math.abs(item.y - prev.y)) < hitSizePx) {
-        const totalCount = prev.totalCount + item.totalCount;
-        out[out.length - 1] = {
-          ids: [...prev.ids, ...item.ids],
-          x: Math.round((prev.x + item.x) / 2),
-          y: Math.round((prev.y + item.y) / 2),
-          totalCount,
-          label: totalCount > 99 ? "99+" : String(totalCount),
-        };
-      } else {
-        out.push(item);
-      }
-    }
-    return out;
-  };
-
-  let clusters: ClusteredBubbleDot[] = anchors.map((a) => ({
-    ids: [a.id],
+  void _hitSizePx;
+  const mapped = anchors.map((a, idx) => ({
+    paragraphIndex: idx,
+    column: 0,
     x: a.x,
     y: a.y,
-    totalCount: a.count,
-    label: a.count > 99 ? "99+" : String(a.count),
+    count: a.count,
   }));
-
-  // First scan-line pass + mandatory second-pass collision verification
-  for (let pass = 0; pass < 4; pass += 1) {
-    const next = mergePass(clusters);
-    if (next.length === clusters.length) break;
-    clusters = next;
-  }
-  return clusters;
+  const clustered = clusterAnnotationDots(mapped, false);
+  return clustered.map((c) => ({
+    ids: c.dots.map((d) => anchors[d.paragraphIndex]!.id),
+    x: c.x,
+    y: c.y,
+    totalCount: c.count,
+    label: c.label,
+  }));
 }

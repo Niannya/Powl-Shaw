@@ -289,6 +289,8 @@ private final class PowlShawViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
         super.capacitorDidLoad()
         bridge?.registerPluginInstance(PowlShawClipboardPlugin())
+        bridge?.registerPluginInstance(PowlShawSqlitePlugin())
+        bridge?.registerPluginInstance(PowlShawReaderHostPlugin())
         guard let webView = webView else { return }
         let proxy = PowlShawNavigationProxy(underlying: webView.navigationDelegate, bridge: bridge)
         navProxy = proxy

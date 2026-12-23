@@ -735,6 +735,13 @@ dialog::backdrop {
       border-color 180ms var(--ease-editorial);
   }
 
+  .ps-mark-span {
+    transition:
+      background-color 120ms var(--ease-editorial),
+      border-color 120ms var(--ease-editorial),
+      text-decoration-color 120ms var(--ease-editorial);
+  }
+
   .ps-paper-curtain-open {
     animation: ps-curtain-reveal 280ms var(--ease-editorial) both;
   }

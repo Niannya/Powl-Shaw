@@ -182,16 +182,24 @@ describe("PowlShaw mobile app & PWA contract", () => {
     expect(codeOnly).not.toContain("/api/");
   });
 
-  it("configures Capacitor 8 container with expected appId, offline fallback, and remote server", () => {
+  it("configures Capacitor 8 local-first V2 container with expected appId, disabled legacy HTTP/Cookie bridges, and isolated reader origin", () => {
     expect(mobileConfig.appId).toBe("com.powlshaw.app");
     expect(mobileConfig.appName).toBe("破晓");
     expect(mobileConfig.webDir).toBe("dist");
-    expect(mobileConfig.appendUserAgent).toContain("PowlShawApp/");
+    expect(mobileConfig.appendUserAgent).toBe("PowlShawApp/2");
     expect(mobileConfig.server?.errorPath).toBe("offline.html");
-    expect(mobileConfig.server?.url).toBe("https://powlshaw.com");
-    expect(mobileConfig.server?.allowNavigation).toEqual(
-      expect.arrayContaining(["powlshaw.com", "www.powlshaw.com"]),
+    expect(mobileConfig.server?.url).toBeUndefined();
+    expect(mobileConfig.server?.allowNavigation ?? []).not.toContain(
+      "psreader.androidplatform.net",
     );
+    expect(
+      (mobileConfig.plugins as Record<string, { enabled?: boolean }> | undefined)?.CapacitorCookies
+        ?.enabled,
+    ).toBe(false);
+    expect(
+      (mobileConfig.plugins as Record<string, { enabled?: boolean }> | undefined)?.CapacitorHttp
+        ?.enabled,
+    ).toBe(false);
     expect(mobileConfig.ios?.contentInset).toBe("never");
   });
 
@@ -209,12 +217,14 @@ describe("PowlShaw mobile app & PWA contract", () => {
     ]) {
       if (!existsSync(syncedConfigPath)) continue;
       const synced = JSON.parse(readFileSync(syncedConfigPath, "utf8")) as {
-        server?: { url?: string; allowNavigation?: string[] };
+        appendUserAgent?: string;
+        server?: { url?: string; allowNavigation?: string[]; errorPath?: string };
       };
-      expect(synced.server?.url).toBe("https://powlshaw.com");
-      expect(synced.server?.allowNavigation).toEqual(
-        expect.arrayContaining(["powlshaw.com", "www.powlshaw.com"]),
-      );
+      if (synced.appendUserAgent === "PowlShawApp/2") {
+        expect(synced.server?.url).toBeUndefined();
+        expect(synced.server?.allowNavigation ?? []).not.toContain("psreader.androidplatform.net");
+      }
+      expect(synced.server?.errorPath).toBe("offline.html");
     }
 
     const androidManifest = readFileSync(

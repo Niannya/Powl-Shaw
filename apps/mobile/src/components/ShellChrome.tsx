@@ -201,12 +201,18 @@ export function BookshelfView({
   books,
   largeText = false,
   showGhostImport = false,
+  importingFile = null,
+  importError = null,
+  onClearImportError,
   onOpenBook,
   onTriggerImport,
 }: Readonly<{
   books: readonly BunkoBookItem[];
   largeText?: boolean;
   showGhostImport?: boolean;
+  importingFile?: { readonly name: string; readonly percent: number } | null;
+  importError?: string | null;
+  onClearImportError?: () => void;
   onOpenBook?: (book: BunkoBookItem) => void;
   onTriggerImport?: () => void;
 }>) {
@@ -425,11 +431,33 @@ export function BookshelfView({
         </div>
       </div>
 
+      {importError ? (
+        <div
+          role="alert"
+          className="mt-2 flex min-h-[44px] items-center justify-between gap-2 bg-[var(--bg-whisper)] px-3 py-2"
+          style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
+        >
+          <span className="ps-ui-micro text-[var(--ink-primary)]">{importError}</span>
+          {onClearImportError ? (
+            <button
+              type="button"
+              onClick={onClearImportError}
+              className="min-h-[44px] border-0 bg-transparent px-1 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+            >
+              关闭
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+
       {/* Collection Grid / List (`@container bookshelf` adaptive: <340 -> 2 cols) */}
       {viewMode === "grid" ? (
         <div className="ps-shelf-grid mt-4" data-large-text={largeText ? "true" : "false"}>
-          {showGhostImport ? (
-            <GhostImportCover fileName="远山淡影-石黑一雄.epub" percent={58} />
+          {importingFile || showGhostImport ? (
+            <GhostImportCover
+              fileName={importingFile?.name ?? "远山淡影-石黑一雄.epub"}
+              percent={importingFile?.percent ?? 58}
+            />
           ) : null}
           {filteredBooks.map((book) => (
             <BunkoCover
@@ -886,10 +914,14 @@ export function ProfileView({
   interfacePaper,
   isDark,
   onChangeInterfacePaper,
+  onOpenDiagnostics,
+  storageBackendLabel,
 }: Readonly<{
   interfacePaper: InterfacePaper;
   isDark: boolean;
   onChangeInterfacePaper?: (p: InterfacePaper) => void;
+  onOpenDiagnostics?: () => void;
+  storageBackendLabel?: string;
 }>) {
   const [showFullYear, setShowFullYear] = useState(false);
 
@@ -1038,14 +1070,25 @@ export function ProfileView({
           </div>
         </div>
         {[
-          { label: "云同步与备份", note: "Google Drive / OneDrive · 本地导出" },
-          { label: "本机存储与缓存", note: "184 MB · 个人与共读双分区隔离" },
-          { label: "外观与阅读默认", note: "默认字体 · 触感 · 后台隐藏画面" },
-          { label: "版本与说明", note: "v0.2.12 · 字体许可与开源声明" },
+          { label: "云同步与备份", note: "Google Drive / OneDrive · 本地导出", action: undefined },
+          {
+            label: "本机存储与缓存",
+            note: storageBackendLabel ?? "184 MB · 个人与共读双分区隔离",
+            action: onOpenDiagnostics,
+          },
+          { label: "外观与阅读默认", note: "默认字体 · 触感 · 后台隐藏画面", action: undefined },
+          {
+            label: "版本与说明",
+            note: onOpenDiagnostics
+              ? "v0.2.12 · 容器与 SQLite 自检"
+              : "v0.2.12 · 字体许可与开源声明",
+            action: onOpenDiagnostics,
+          },
         ].map((row) => (
           <button
             key={row.label}
             type="button"
+            onClick={row.action}
             className="flex min-h-[48px] w-full items-center justify-between gap-3 border-0 bg-transparent px-0 text-left cursor-pointer"
           >
             <span className="ps-ui-micro text-[var(--ink-primary)]">{row.label}</span>
