@@ -210,16 +210,16 @@ h1[tabindex="-1"]:focus-visible {
   min-height: 46px;
   align-items: center;
   justify-content: center;
-  gap: 0.52rem;
+  gap: 0.48rem;
   padding-inline: 1.25rem;
   padding-block: 0.6rem;
   border: 0;
   border-radius: 0;
-  font-family: var(--font-body-serif);
-  font-size: 16px;
+  font-family: var(--font-display-serif);
+  font-size: 0.9375rem;
   line-height: 1;
-  font-weight: 600;
-  letter-spacing: 0.28em;
+  font-weight: 500;
+  letter-spacing: 0.26em;
   color: var(--ink-primary);
   text-decoration: none;
   transition:
@@ -255,26 +255,30 @@ h1[tabindex="-1"]:focus-visible {
   justify-content: center;
   flex-shrink: 0;
   height: 1em;
-  font-size: 11.5px;
+  font-size: 0.65625rem;
   line-height: 1;
   letter-spacing: 0;
-  transform: translateY(-0.02em);
+  transform: translateY(0.12em);
 }
 
 .ps-gate-label {
   display: inline-flex;
   align-items: center;
-  line-height: 1.15;
-  margin-inline-end: -0.28em;
+  line-height: 1;
+  margin-inline-end: -0.26em;
+  transform: translateY(0.08em);
 }
 
 .ps-gate-label[lang="en"] {
   font-family: var(--font-en);
-  font-size: 16px;
-  font-weight: 480;
-  letter-spacing: 0.025em;
-  margin-inline-end: -0.025em;
-  transform: translateY(0.03em);
+  font-size: 0.9375rem;
+  font-weight: 450;
+  font-style: normal;
+  font-variant-caps: small-caps;
+  letter-spacing: 0.055em;
+  margin-inline-end: -0.055em;
+  text-box: trim-both cap alphabetic;
+  transform: translateY(0.05em);
 }
 
 @media (prefers-reduced-motion: no-preference) {
