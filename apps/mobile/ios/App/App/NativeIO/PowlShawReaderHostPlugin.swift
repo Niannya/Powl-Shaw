@@ -3,19 +3,76 @@ import Foundation
 import UIKit
 import WebKit
 
+private enum ReaderFiles {
+    static let limit = 10 * 1024 * 1024
+    static let types = ["html": "text/html", "htm": "text/html", "xhtml": "text/html",
+                        "jpeg": "image/jpeg", "jpg": "image/jpeg", "png": "image/png",
+                        "gif": "image/gif", "avif": "image/avif", "webp": "image/webp",
+                        "svg": "image/svg+xml", "css": "text/css",
+                        "woff2": "font/woff2", "otf": "font/otf", "ttf": "font/ttf"]
+
+    static func assetMime(_ path: String) -> String? {
+        guard !path.contains(".."), !path.contains("//"), !path.contains("/./"),
+              path.range(of: #"\A[a-zA-Z0-9_-][a-zA-Z0-9_/.-]{0,160}\.(?:png|jpe?g|webp|gif|svg|css)\z"#,
+                         options: .regularExpression) != nil else { return nil }
+        return types[(path as NSString).pathExtension]
+    }
+
+    static func child(_ root: URL, _ name: String) throws -> URL {
+        let url = root.appendingPathComponent(name)
+        guard (try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)) == nil,
+              url.resolvingSymlinksInPath().path == url.path else { throw NativeStore.Failure.invalidInput }
+        return url
+    }
+
+    static func book(_ call: CAPPluginCall) throws -> URL {
+        let id = try NativeStore.identifier(call.getString("bookId"))
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                               appropriateFor: nil, create: true).resolvingSymlinksInPath()
+        // Validate before NativeStore creates and resolves the partition.
+        let partition: URL
+        switch call.getString("partition") {
+        case "personal": partition = try child(root, "personal")
+        case "account": partition = try child(child(root, "accounts"), NativeStore.identifier(call.getString("scope")))
+        default: throw NativeStore.Failure.invalidInput
+        }
+        guard try NativeStore.partition(call).path == partition.path else { throw NativeStore.Failure.invalidInput }
+        return try child(child(partition, "books"), id)
+    }
+
+    static func asset(_ call: CAPPluginCall, write: Bool) throws {
+        guard let path = call.getString("path"), let mime = assetMime(path),
+              mime == call.getString("mimeType") else { throw NativeStore.Failure.invalidInput }
+        var file = try book(call)
+        for name in path.split(separator: "/") { file = try child(file, String(name)) }
+        if write {
+            guard let encoded = call.getString("base64"), encoded.utf8.count <= (limit + 2) / 3 * 4,
+                  let data = Data(base64Encoded: encoded), data.count <= limit
+            else { throw NativeStore.Failure.invalidInput }
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: file, options: .atomic)
+            call.resolve(["bytes": data.count, "urlPath": path])
+        } else {
+            let info = try file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+            guard info.isRegularFile == true, let size = info.fileSize, size <= limit
+            else { throw NativeStore.Failure.invalidInput }
+            let data = try Data(contentsOf: file, options: .mappedIfSafe)
+            guard data.count <= limit else { throw NativeStore.Failure.invalidInput }
+            call.resolve(["dataUrl": "data:\(mime);base64," + data.base64EncodedString()])
+        }
+    }
+}
+
 /// Owned only by the isolated WebView. No handler is installed on the Capacitor origin.
 @MainActor
 private final class ReaderResources: NSObject, WKURLSchemeHandler {
     let key = UUID().uuidString
     let generation: Int
     let book: URL
-    let expires = ProcessInfo.processInfo.systemUptime + 300
+    static let ttlMs = 300_000
+    private var expires = ProcessInfo.processInfo.systemUptime + Double(ReaderResources.ttlMs) / 1000
     private var revoked = false
     private var transfers: [ObjectIdentifier: Task<Void, Never>] = [:]
-    private let types = ["html": "text/html", "htm": "text/html", "xhtml": "text/html",
-                         "jpeg": "image/jpeg", "jpg": "image/jpeg", "png": "image/png",
-                         "gif": "image/gif", "avif": "image/avif", "webp": "image/webp",
-                         "woff2": "font/woff2", "otf": "font/otf", "ttf": "font/ttf"]
 
     init(book: URL, generation: Int) {
         self.book = book
@@ -27,6 +84,13 @@ private final class ReaderResources: NSObject, WKURLSchemeHandler {
     var live: Bool { !revoked && ProcessInfo.processInfo.systemUptime < expires }
     func matches(_ id: String?, _ gen: Int?) -> Bool { live && key == id && generation == gen }
 
+    func renew(_ id: String?, _ gen: Int?) -> Bool {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !revoked, now < expires, key == id, generation == gen else { return false }
+        expires = now + Double(Self.ttlMs) / 1000
+        return true
+    }
+
     func invalidate() {
         revoked = true
         for task in transfers.values { task.cancel() }
@@ -37,8 +101,11 @@ private final class ReaderResources: NSObject, WKURLSchemeHandler {
         guard live, url.absoluteString.hasPrefix(base) else { return nil }
         let path = String(url.absoluteString.dropFirst(base.count))
         guard path.range(of: #"\A[A-Za-z0-9_-][A-Za-z0-9_./-]{0,1023}\z"#, options: .regularExpression) != nil,
-              !path.contains(".."), !path.contains("//"), let mime = types[url.pathExtension.lowercased()]
+              !path.contains(".."), !path.contains("//"), let mime = ReaderFiles.types[url.pathExtension.lowercased()]
         else { return nil }
+        if (mime.hasPrefix("image/") && mime != "image/avif") || mime == "text/css" {
+            guard ReaderFiles.assetMime(path) == mime else { return nil }
+        }
         var root = book
         if path.hasPrefix("fonts/"), mime.hasPrefix("font/") {
             guard let bundle = Bundle.main.resourceURL else { return nil }
@@ -59,7 +126,7 @@ private final class ReaderResources: NSObject, WKURLSchemeHandler {
             "Content-Type": mime == "text/html" ? "text/html; charset=utf-8" : mime,
             "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
             "Access-Control-Allow-Origin": "capacitor://localhost",
-            "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
+            "Content-Security-Policy": "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'"
         ]
         guard let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: headers)
         else { task.didFailWithError(URLError(.badServerResponse)); return }
@@ -95,9 +162,13 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
     public let identifier = "PowlShawReaderHostPlugin"
     public let jsName = "PowlShawReaderHost"
     public let pluginMethods: [CAPPluginMethod] = [
-        "stageChapter", "openSession", "closeSession", "sendCommand", "runSecurityProbe"
+        "stageChapter", "stageAsset", "readAssetDataUrl", "setViewportInsets", "renewSession",
+        "openSession", "closeSession", "sendCommand", "runSecurityProbe"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
+    private let files = DispatchQueue(label: "com.powlshaw.reader.files")
+    @MainActor private var expiry: Task<Void, Never>?
+    @MainActor private var viewport: [NSLayoutConstraint] = []
     @MainActor private var resources: ReaderResources?
     @MainActor private var reader: WKWebView?
     @MainActor private var veil: PrivacyVeilManager?
@@ -118,8 +189,12 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
         ])
     }
 
-    @MainActor private func invalidate() {
+    @MainActor private func invalidate(expired: Bool = false) {
         guard let resources else { return }
+        expiry?.cancel()
+        expiry = nil
+        NSLayoutConstraint.deactivate(viewport)
+        viewport.removeAll()
         resources.invalidate()
         reader?.navigationDelegate = nil
         reader?.stopLoading()
@@ -127,15 +202,86 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
         reader = nil
         expected = nil
         self.resources = nil
-        notifyListeners("sessionClosed", data: ["sessionKey": resources.key, "generation": resources.generation])
+        notifyListeners("sessionClosed", data: ["sessionKey": resources.key, "generation": resources.generation, "expired": expired])
+    }
+
+    @MainActor private func scheduleExpiry(_ handler: ReaderResources) {
+        expiry?.cancel()
+        expiry = Task { @MainActor [weak self, weak handler] in
+            do { try await Task.sleep(nanoseconds: UInt64(ReaderResources.ttlMs) * 1_000_000) }
+            catch { return }
+            guard let self, let handler, self.resources === handler, !handler.live else { return }
+            self.invalidate(expired: true)
+        }
+    }
+
+    @objc func renewSession(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let handler = self.resources, handler.renew(call.getString("sessionKey"), call.getInt("generation"))
+            else { call.reject("Inactive reader", "SESSION_EXPIRED"); return }
+            self.scheduleExpiry(handler)
+            call.resolve(["sessionKey": handler.key, "generation": handler.generation, "ttlMs": ReaderResources.ttlMs])
+        }
+    }
+
+    @objc func stageAsset(_ call: CAPPluginCall) { asset(call, write: true) }
+    @objc func readAssetDataUrl(_ call: CAPPluginCall) { asset(call, write: false) }
+
+    private func asset(_ call: CAPPluginCall, write: Bool) {
+        DispatchQueue.main.async {
+            guard self.webView?.url?.scheme == "capacitor", self.webView?.url?.host == "localhost"
+            else { call.reject("Untrusted origin"); return }
+            self.files.async {
+                do { try ReaderFiles.asset(call, write: write) }
+                catch { call.reject("Invalid or unavailable reader file") }
+            }
+        }
+    }
+
+    @MainActor private func layoutReader(_ view: WKWebView, shell: WKWebView, values: JSObject?) throws {
+        let constraints: [NSLayoutConstraint]
+        if let values {
+            func edge(_ key: String) throws -> CGFloat {
+                guard let number = values[key] as? NSNumber, (0...100000).contains(number.doubleValue)
+                else { throw NativeStore.Failure.invalidInput }
+                return CGFloat(number.doubleValue)
+            }
+            constraints = try [
+                view.topAnchor.constraint(equalTo: shell.topAnchor, constant: edge("top")),
+                view.bottomAnchor.constraint(equalTo: shell.bottomAnchor, constant: -edge("bottom")),
+                view.leftAnchor.constraint(equalTo: shell.leftAnchor, constant: edge("left")),
+                view.rightAnchor.constraint(equalTo: shell.rightAnchor, constant: -edge("right"))
+            ]
+        } else {
+            let safe = shell.safeAreaLayoutGuide
+            constraints = [
+                view.topAnchor.constraint(equalTo: safe.topAnchor, constant: 52),
+                view.bottomAnchor.constraint(equalTo: safe.bottomAnchor, constant: -56),
+                view.leftAnchor.constraint(equalTo: safe.leftAnchor),
+                view.rightAnchor.constraint(equalTo: safe.rightAnchor)
+            ]
+        }
+        NSLayoutConstraint.deactivate(viewport)
+        viewport = constraints
+        NSLayoutConstraint.activate(viewport)
+    }
+
+    @objc func setViewportInsets(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let view = self.reader, let shell = self.webView, self.resources?.live == true
+            else { call.reject("No standalone reader"); return }
+            do {
+                try self.layoutReader(view, shell: shell, values: call.jsObjectRepresentation)
+                call.resolve()
+            } catch { call.reject("Invalid viewport insets") }
+        }
     }
 
     @objc func stageChapter(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard self.webView?.url?.scheme == "capacitor",
                   self.webView?.url?.host == "localhost",
-                  let root = try? NativeStore.partition(call),
-                  let book = try? NativeStore.identifier(call.getString("bookId")),
+                  let book = try? ReaderFiles.book(call),
                   let path = call.getString("path"),
                   let html = call.getString("html"),
                   path.range(of: #"\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,120}\.(?:x?html|htm)\z"#, options: .regularExpression) != nil,
@@ -143,31 +289,9 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
                 call.reject("Invalid chapter payload")
                 return
             }
-            let fm = FileManager.default
-            let isLink: (URL) -> Bool = { url in
-                (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-            }
-            if isLink(root) { call.reject("Partition symlink rejected"); return }
-            let canonicalRoot = root.resolvingSymlinksInPath()
-            let booksDir = canonicalRoot.appendingPathComponent("books")
             do {
-                if isLink(booksDir) { call.reject("Symlink rejected"); return }
-                try fm.createDirectory(at: booksDir, withIntermediateDirectories: true)
-                guard booksDir.resolvingSymlinksInPath().path.hasPrefix(canonicalRoot.path + "/") else {
-                    call.reject("Path escape rejected"); return
-                }
-                let dir = booksDir.appendingPathComponent(book)
-                if isLink(dir) { call.reject("Symlink rejected"); return }
-                try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-                let canonicalDir = dir.resolvingSymlinksInPath()
-                guard canonicalDir.path.hasPrefix(booksDir.resolvingSymlinksInPath().path + "/") else {
-                    call.reject("Path escape rejected"); return
-                }
-                let target = canonicalDir.appendingPathComponent(path)
-                if isLink(target) { call.reject("Symlink rejected"); return }
-                guard target.resolvingSymlinksInPath().path.hasPrefix(canonicalDir.path + "/") else {
-                    call.reject("Path escape rejected"); return
-                }
+                let target = try ReaderFiles.child(book, path)
+                try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
                 let data = Data(html.utf8)
                 try data.write(to: target, options: .atomic)
                 call.resolve(["bytes": data.count])
@@ -180,8 +304,7 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
     @objc func openSession(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
             guard let shell = self.webView, let parent = shell.superview,
-                  let root = try? NativeStore.partition(call),
-                  let book = try? NativeStore.identifier(call.getString("bookId")) else {
+                  let book = try? ReaderFiles.book(call) else {
                 call.reject("Invalid reader session")
                 return
             }
@@ -190,34 +313,44 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
             self.seq = 0
             self.ack = 0
             self.revision = 0
-            let handler = ReaderResources(book: root.appendingPathComponent("books").appendingPathComponent(book),
-                                          generation: self.generation)
+            let handler = ReaderResources(book: book, generation: self.generation)
             self.resources = handler
             let config = WKWebViewConfiguration()
             config.websiteDataStore = .nonPersistent()
             config.defaultWebpagePreferences.allowsContentJavaScript = false
             config.setURLSchemeHandler(handler, forURLScheme: "psreader")
-            let view = WKWebView(frame: shell.frame, configuration: config)
-            view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            let view = WKWebView(frame: .zero, configuration: config)
+            view.translatesAutoresizingMaskIntoConstraints = false
+            view.scrollView.contentInsetAdjustmentBehavior = .never
             view.navigationDelegate = self
             view.allowsLinkPreview = false
             self.reader = view
             parent.addSubview(view)
+            do {
+                try self.layoutReader(view, shell: shell, values: call.getObject("insets"))
+            } catch {
+                self.invalidate()
+                call.reject("Invalid viewport insets")
+                return
+            }
+            self.scheduleExpiry(handler)
             if let scene = shell.window?.windowScene {
                 if self.veil == nil { self.veil = PrivacyVeilManager() }
                 self.veil?.attach(to: scene)
             }
             call.resolve(["sessionKey": handler.key, "generation": handler.generation, "plan": "A-prime",
-                          "baseUrl": handler.base, "controllerUrl": "", "nonce": UUID().uuidString, "ttlMs": 300000])
+                          "baseUrl": handler.base, "controllerUrl": "", "nonce": UUID().uuidString, "ttlMs": ReaderResources.ttlMs])
             self.emit("ready")
-            DispatchQueue.main.asyncAfter(deadline: .now() + 300) { [weak self, weak handler] in
-                if let handler, self?.resources === handler { self?.invalidate() }
-            }
         }
     }
 
     @objc func sendCommand(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
+            if self.resources?.live == false {
+                self.invalidate(expired: true)
+                call.reject("Inactive reader", "SESSION_EXPIRED")
+                return
+            }
             guard let handler = self.resources, let view = self.reader, call.getInt("protocol") == 1,
                   handler.matches(call.getString("sessionId"), call.getInt("generation")),
                   let seq = call.getInt("seq"), seq > self.ack,
@@ -255,7 +388,8 @@ public final class PowlShawReaderHostPlugin: CAPPlugin, CAPBridgedPlugin, WKNavi
 
     @objc func closeSession(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            if self.resources?.matches(call.getString("sessionKey"), call.getInt("generation")) == true {
+            if let handler = self.resources, handler.key == call.getString("sessionKey"),
+               handler.generation == call.getInt("generation") {
                 self.invalidate()
             }
             call.resolve()

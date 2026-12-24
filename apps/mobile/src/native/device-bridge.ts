@@ -48,8 +48,18 @@ interface DeviceEvents {
   backCancel: { progress: number };
   backCommit: BackState;
   openBook: { bookId: string };
+  communityClosed: Record<string, never>;
+  communityDeepLink: { url: string };
 }
 export interface DeviceBridgePlugin {
+  openCommunityView(options: { url: string; userAgent?: string }): Promise<void>;
+  closeCommunityView(): Promise<void>;
+  exportFile(options: {
+    filename: string;
+    mimeType: string;
+    base64: string;
+    title?: string;
+  }): Promise<{ status: "saved" | "cancelled"; path?: string }>;
   mobileApiRequest(options: {
     url: string;
     method: "GET" | "POST";

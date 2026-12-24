@@ -3,7 +3,14 @@ package com.powlshaw.app.nativeio;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.Base64;
 import android.view.ViewGroup;
+import android.widget.FrameLayout;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
 import android.webkit.WebMessage;
 import android.webkit.WebMessagePort;
 import android.webkit.WebResourceRequest;
@@ -18,6 +25,10 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.DataInputStream;
+import java.io.FileInputStream;
 
 @CapacitorPlugin(name = "PowlShawReaderHost")
 public final class PowlShawReaderHostPlugin extends Plugin {
@@ -27,7 +38,8 @@ public final class PowlShawReaderHostPlugin extends Plugin {
     private int generation;
     private WebView isolated;
     private WebMessagePort port;
-    private final Runnable expire = this::invalidate;
+    private final Runnable expire = () -> invalidate(true);
+    private static final int ASSET_LIMIT = 10 * 1024 * 1024;
 
     @Override public void load() {
         // Capacitor registers these unconditionally, before initial navigation.
@@ -90,114 +102,107 @@ public final class PowlShawReaderHostPlugin extends Plugin {
         }));
     }
 
-    private static boolean isInsideCanonical(File child, File canonicalParent) throws java.io.IOException {
-        String parentPath = canonicalParent.getPath();
-        if (!parentPath.endsWith(File.separator)) parentPath = parentPath + File.separator;
-        String childPath = child.getCanonicalPath();
-        return childPath.startsWith(parentPath);
+    // Check every component, including dangling symlinks that File.exists() misses.
+    private static File child(File parent, String name) throws IOException {
+        File file = new File(parent, name);
+        try {
+            if (OsConstants.S_ISLNK(Os.lstat(file.getPath()).st_mode)) throw new IOException();
+        } catch (ErrnoException error) {
+            if (error.errno != OsConstants.ENOENT) throw new IOException(error);
+        }
+        if (!file.equals(file.getCanonicalFile())) throw new IOException();
+        return file;
     }
 
-    private static boolean isSymlink(File file) throws java.io.IOException {
-        if (!file.exists()) return false;
-        File parent = file.getParentFile();
-        File canonicalParent = parent != null ? parent.getCanonicalFile() : null;
-        File expected = canonicalParent != null ? new File(canonicalParent, file.getName()) : file;
-        return !expected.getCanonicalFile().equals(expected.getAbsoluteFile());
+    private File bookDirectory(PluginCall call) throws IOException {
+        File base = getContext().getNoBackupFilesDir().getCanonicalFile();
+        File partition = PowlShawSqlitePlugin.partition(getContext(), call);
+        if (!partition.getParentFile().equals(base)) child(base, "accounts");
+        child(partition.getParentFile(), partition.getName());
+        return child(child(partition, "books"), PowlShawSqlitePlugin.identifier(call.getString("bookId")));
     }
 
-    @PluginMethod public void stageChapter(PluginCall call) {
-        ui.post(() -> {
-            bridge.getWebView().evaluateJavascript("location.origin==='https://localhost'", originOk -> {
-                if (!"true".equals(originOk)) {
-                    call.reject("Untrusted origin");
-                    return;
-                }
+    private static void writeAtomic(File target, byte[] bytes) throws IOException {
+        File dir = target.getParentFile();
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException();
+        File tmp = File.createTempFile(".stage_", ".tmp", dir);
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(bytes);
+                out.getFD().sync();
+            }
+            if (!tmp.renameTo(target)) throw new IOException();
+        } finally {
+            tmp.delete();
+        }
+    }
+
+    @PluginMethod public void stageChapter(PluginCall call) { bookFile(call, true, true); }
+    @PluginMethod public void stageAsset(PluginCall call) { bookFile(call, false, true); }
+    @PluginMethod public void readAssetDataUrl(PluginCall call) { bookFile(call, false, false); }
+
+    private void bookFile(PluginCall call, boolean chapter, boolean write) {
+        ui.post(() -> bridge.getWebView().evaluateJavascript("location.origin==='https://localhost'", ok -> {
+            if (!"true".equals(ok)) {
+                call.reject("Untrusted origin");
+                return;
+            }
+            execute(() -> {
                 try {
-                    File baseNoBackup = getContext().getNoBackupFilesDir().getCanonicalFile();
-                    File rawPartition = PowlShawSqlitePlugin.partition(getContext(), call);
-                    if (isSymlink(rawPartition)) {
-                        call.reject("Partition symlink rejected");
-                        return;
-                    }
-                    File partitionRoot = rawPartition.getCanonicalFile();
-                    if (!isInsideCanonical(partitionRoot, baseNoBackup)) {
-                        call.reject("Partition escape rejected");
-                        return;
-                    }
-                    String bookId = PowlShawSqlitePlugin.identifier(call.getString("bookId"));
                     String path = call.getString("path");
-                    String html = call.getString("html");
-                    if (path == null || html == null ||
-                        !path.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,120}\\.(?:x?html|htm)") ||
-                        path.contains("..")) {
-                        call.reject("Invalid chapter payload");
-                        return;
+                    String mime = ReaderSession.assetMime(path);
+                    if (chapter) {
+                        if (path == null || path.contains("..") ||
+                            !path.matches("[a-zA-Z0-9_-][a-zA-Z0-9_.-]{0,120}\\.(?:x?html|htm)"))
+                            throw new IOException();
+                    } else if (mime == null || !mime.equals(call.getString("mimeType"))) {
+                        throw new IOException();
                     }
-                    byte[] utf8 = html.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                    if (utf8.length > 2 * 1024 * 1024) {
-                        call.reject("Chapter exceeds 2 MiB UTF-8 budget");
-                        return;
-                    }
-                    File booksDir = new File(partitionRoot, "books");
-                    if (isSymlink(booksDir)) {
-                        call.reject("Symlink rejected");
-                        return;
-                    }
-                    if (!booksDir.exists() && !booksDir.mkdirs()) {
-                        call.reject("Unable to create books directory");
-                        return;
-                    }
-                    File canonicalBooksDir = booksDir.getCanonicalFile();
-                    if (!isInsideCanonical(canonicalBooksDir, partitionRoot)) {
-                        call.reject("Path escape rejected");
-                        return;
-                    }
-                    File bookDir = new File(canonicalBooksDir, bookId);
-                    if (isSymlink(bookDir)) {
-                        call.reject("Symlink rejected");
-                        return;
-                    }
-                    if (!bookDir.exists() && !bookDir.mkdirs()) {
-                        call.reject("Unable to create book directory");
-                        return;
-                    }
-                    File canonicalBookDir = bookDir.getCanonicalFile();
-                    if (!isInsideCanonical(canonicalBookDir, canonicalBooksDir)) {
-                        call.reject("Path escape rejected");
-                        return;
-                    }
-                    File target = new File(canonicalBookDir, path);
-                    if (isSymlink(target)) {
-                        call.reject("Symlink rejected");
-                        return;
-                    }
-                    File canonicalTarget = target.getCanonicalFile();
-                    if (!isInsideCanonical(canonicalTarget, canonicalBookDir)) {
-                        call.reject("Path escape rejected");
-                        return;
-                    }
-                    File tmp = File.createTempFile(".stage_", ".tmp", canonicalBookDir);
-                    try (java.io.FileOutputStream out = new java.io.FileOutputStream(tmp, false)) {
-                        out.write(utf8);
-                        out.getFD().sync();
-                    }
-                    if (!tmp.renameTo(canonicalTarget)) {
-                        if (canonicalTarget.exists() && !canonicalTarget.delete()) {
-                            tmp.delete();
-                            call.reject("Unable to replace staged chapter");
-                            return;
+                    File target = bookDirectory(call);
+                    for (String part : path.split("/")) target = child(target, part);
+                    byte[] bytes;
+                    if (!write) {
+                        try (DataInputStream input = new DataInputStream(new FileInputStream(target))) {
+                            long size = target.length();
+                            if (!target.isFile() || size > ASSET_LIMIT) throw new IOException();
+                            bytes = new byte[(int) size];
+                            input.readFully(bytes);
+                            if (input.read() != -1) throw new IOException();
                         }
-                        if (!tmp.renameTo(canonicalTarget)) {
-                            tmp.delete();
-                            call.reject("Unable to commit staged chapter");
-                            return;
-                        }
+                        call.resolve(new JSObject().put("dataUrl", "data:" + mime + ";base64," +
+                            Base64.encodeToString(bytes, Base64.NO_WRAP)));
+                        return;
                     }
-                    call.resolve(new JSObject().put("bytes", utf8.length));
+                    if (chapter) {
+                        bytes = call.getString("html").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                        if (bytes.length > 2 * 1024 * 1024) throw new IOException();
+                    } else {
+                        String encoded = call.getString("base64");
+                        if (encoded == null || encoded.length() > (ASSET_LIMIT + 2) / 3 * 4) throw new IOException();
+                        bytes = Base64.decode(encoded, Base64.NO_WRAP);
+                        if (bytes.length > ASSET_LIMIT ||
+                            !Base64.encodeToString(bytes, Base64.NO_WRAP).equals(encoded)) throw new IOException();
+                    }
+                    writeAtomic(target, bytes);
+                    call.resolve(new JSObject().put("bytes", bytes.length).put("urlPath", path));
                 } catch (Exception error) {
-                    call.reject("Unable to stage chapter", error.getClass().getSimpleName());
+                    call.reject("Invalid or unavailable reader file");
                 }
             });
+        }));
+    }
+
+    @PluginMethod public void renewSession(PluginCall call) {
+        ui.post(() -> {
+            ReaderSession session = active;
+            if (session == null || !session.renew(call.getString("sessionKey"), call.getInt("generation", -1))) {
+                call.reject("Inactive reader", "SESSION_EXPIRED");
+                return;
+            }
+            ui.removeCallbacks(expire);
+            ui.postDelayed(expire, ReaderSession.TTL_MS);
+            call.resolve(new JSObject().put("sessionKey", session.key).put("generation", session.generation)
+                .put("ttlMs", ReaderSession.TTL_MS));
         });
     }
 
@@ -210,13 +215,12 @@ public final class PowlShawReaderHostPlugin extends Plugin {
             }
             boolean standalone = !"C".equals(plan) || !report.optBoolean("planC");
             try {
-                File root = PowlShawSqlitePlugin.partition(getContext(), call);
-                File book = new File(root, "books/" + PowlShawSqlitePlugin.identifier(call.getString("bookId")));
+                File book = bookDirectory(call);
                 invalidate();
                 ReaderSession session = new ReaderSession(book, ++generation, standalone);
                 active = session;
                 ui.postDelayed(expire, ReaderSession.TTL_MS);
-                if (standalone) launch(session);
+                if (standalone) launch(session, call.getObject("insets"));
                 call.resolve(new JSObject().put("sessionKey", session.key).put("generation", generation)
                     .put("controllerUrl", session.controller).put("baseUrl", ReaderSession.ORIGIN + session.prefix)
                     .put("nonce", session.nonce).put("plan", standalone ? "A-prime" : "C")
@@ -228,7 +232,45 @@ public final class PowlShawReaderHostPlugin extends Plugin {
         }));
     }
 
-    private void launch(ReaderSession session) {
+    private void applyInsets(WebView view, JSObject values, WindowInsetsCompat window) {
+        float density = view.getResources().getDisplayMetrics().density;
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        if (values == null) {
+            androidx.core.graphics.Insets safe = window == null ? androidx.core.graphics.Insets.NONE :
+                window.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
+            params.setMargins(safe.left, safe.top + Math.round(52 * density),
+                safe.right, safe.bottom + Math.round(56 * density));
+        } else {
+            int[] edges = new int[4];
+            int index = 0;
+            for (String name : new String[]{"left", "top", "right", "bottom"}) {
+                double dp = values.optDouble(name, Double.NaN);
+                if (!(dp >= 0 && dp <= 100000)) throw new IllegalArgumentException();
+                edges[index++] = (int) Math.round(dp * density);
+            }
+            params.setMargins(edges[0], edges[1], edges[2], edges[3]);
+        }
+        view.setLayoutParams(params);
+    }
+
+    @PluginMethod public void setViewportInsets(PluginCall call) {
+        ui.post(() -> {
+            if (isolated == null || active == null || !active.live()) {
+                call.reject("No standalone reader");
+                return;
+            }
+            try {
+                applyInsets(isolated, call.getData(), null);
+                ViewCompat.setOnApplyWindowInsetsListener(isolated, null);
+                call.resolve();
+            } catch (IllegalArgumentException invalid) {
+                call.reject("Invalid viewport insets");
+            }
+        });
+    }
+
+    private void launch(ReaderSession session, JSObject insets) {
         WebView view = isolated = new WebView(getActivity());
         WebSettings settings = view.getSettings();
         settings.setAllowFileAccess(false);
@@ -266,14 +308,25 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                     Uri.parse(ReaderSession.ORIGIN));
             }
         });
-        getActivity().addContentView(view, new ViewGroup.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        applyInsets(view, insets, ViewCompat.getRootWindowInsets(bridge.getWebView()));
+        if (insets == null) {
+            ViewCompat.setOnApplyWindowInsetsListener(view, (v, window) -> {
+                applyInsets(view, null, window);
+                return window;
+            });
+        }
+        getActivity().addContentView(view, view.getLayoutParams());
         view.loadUrl(session.controller);
     }
 
     @PluginMethod public void sendCommand(PluginCall call) {
         ui.post(() -> {
             JSObject data = call.getData();
+            if (active != null && !active.live()) {
+                invalidate(true);
+                call.reject("Inactive reader", "SESSION_EXPIRED");
+                return;
+            }
             if (active == null || port == null || data.optInt("protocol") != 1 ||
                 !active.matches(data.optString("sessionId"), data.optInt("generation"))) {
                 call.reject("Inactive reader");
@@ -286,7 +339,7 @@ public final class PowlShawReaderHostPlugin extends Plugin {
 
     @PluginMethod public void closeSession(PluginCall call) {
         ui.post(() -> {
-            if (active != null && active.matches(call.getString("sessionKey"), call.getInt("generation", -1))) {
+            if (active != null && active.owns(call.getString("sessionKey"), call.getInt("generation", -1))) {
                 invalidate();
             }
             call.resolve();
@@ -299,7 +352,9 @@ public final class PowlShawReaderHostPlugin extends Plugin {
         return true;
     }
 
-    public void invalidate() {
+    public void invalidate() { invalidate(false); }
+
+    private void invalidate(boolean expired) {
         ui.removeCallbacks(expire);
         ReaderSession session = active;
         active = null;
@@ -315,7 +370,12 @@ public final class PowlShawReaderHostPlugin extends Plugin {
             isolated = null;
         }
         if (session != null) notifyListeners("sessionClosed", new JSObject()
-            .put("sessionKey", session.key).put("generation", session.generation));
+            .put("sessionKey", session.key).put("generation", session.generation).put("expired", expired));
+    }
+
+    @Override protected void handleOnResume() {
+        // Handler delays use uptime, while the session clock includes deep sleep.
+        if (active != null && !active.live()) invalidate(true);
     }
 
     @Override protected void handleOnDestroy() { invalidate(); }

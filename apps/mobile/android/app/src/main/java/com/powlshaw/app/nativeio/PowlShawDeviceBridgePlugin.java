@@ -1,6 +1,19 @@
 package com.powlshaw.app.nativeio;
 
+import android.app.Activity;
+import android.app.Dialog;
 import android.content.Intent;
+import android.net.Uri;
+import android.util.Base64;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import androidx.activity.result.ActivityResult;
+import com.getcapacitor.annotation.ActivityCallback;
 import android.content.SharedPreferences;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -41,6 +54,146 @@ public final class PowlShawDeviceBridgePlugin extends Plugin {
     @Override public void load() {
         settings = getContext().getSharedPreferences("device", 0);
         getActivity().runOnUiThread(this::applyPrivacy);
+    }
+
+    private Dialog community;
+    private boolean exporting;
+
+    static boolean communityUrl(String url) {
+        if (url == null || url.contains("\\")) return false;
+        try {
+            URI uri = URI.create(url);
+            return "https".equals(uri.getScheme()) && "powlshaw.com".equals(uri.getRawAuthority());
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+    }
+
+    @PluginMethod public void openCommunityView(PluginCall call) {
+        String url = call.getString("url");
+        if (!communityUrl(url)) {
+            call.reject("Invalid community URL");
+            return;
+        }
+        getActivity().runOnUiThread(() -> {
+            if (community != null || getActivity().isFinishing()) {
+                call.reject("Community unavailable");
+                return;
+            }
+            Dialog dialog = new Dialog(getActivity(), android.R.style.Theme_DeviceDefault_NoActionBar);
+            LinearLayout content = new LinearLayout(dialog.getContext());
+            content.setOrientation(LinearLayout.VERTICAL);
+            Button close = new Button(dialog.getContext());
+            close.setText("关闭");
+            close.setOnClickListener(v -> dialog.dismiss());
+            content.addView(close);
+            WebView view = new WebView(dialog.getContext());
+            content.addView(view, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+            WebSettings web = view.getSettings();
+            web.setAllowFileAccess(false);
+            web.setAllowContentAccess(false);
+            web.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+            web.setJavaScriptEnabled(true);
+            web.setDomStorageEnabled(true);
+            String agent = call.getString("userAgent", "");
+            web.setUserAgentString((agent.matches("[ -~]{1,512}") ? agent : web.getUserAgentString())
+                + " PowlShawCommunity/2");
+            view.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest request) {
+                    String next = request.getUrl().toString();
+                    if (community == dialog && request.isForMainFrame() && next.startsWith("powlshaw://")) {
+                        notifyListeners("communityDeepLink", new JSObject().put("url", next));
+                        dialog.dismiss();
+                    }
+                    return !communityUrl(next);
+                }
+
+                @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest request) {
+                    return communityUrl(request.getUrl().toString()) ? null :
+                        new WebResourceResponse("text/plain", "UTF-8", null);
+                }
+            });
+            dialog.setContentView(content);
+            dialog.setCancelable(true); // System Back dismisses the dialog, including predictive Back.
+            dialog.setOnDismissListener(ignored -> {
+                view.stopLoading();
+                content.removeView(view);
+                view.destroy();
+                if (community == dialog) {
+                    community = null;
+                    notifyListeners("communityClosed", new JSObject());
+                }
+            });
+            dialog.show();
+            community = dialog;
+            view.loadUrl(url);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod public void closeCommunityView(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            if (community != null) community.dismiss();
+            call.resolve();
+        });
+    }
+
+    @Override protected void handleOnDestroy() {
+        if (community != null) community.dismiss();
+    }
+
+    @PluginMethod public void exportFile(PluginCall call) {
+        String filename = call.getString("filename", "").replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
+            .trim().replaceFirst("^\\.+", "");
+        String mime = call.getString("mimeType", "");
+        if (filename.isEmpty() || filename.getBytes(StandardCharsets.UTF_8).length > 255 ||
+            !mime.matches("[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+") || call.getString("base64") == null) {
+            call.reject("Invalid export");
+            return;
+        }
+        Intent picker = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime).putExtra(Intent.EXTRA_TITLE, filename);
+        getActivity().runOnUiThread(() -> {
+            if (exporting) {
+                call.reject("Export already pending");
+                return;
+            }
+            exporting = true;
+            try {
+                startActivityForResult(call, picker, "exportSelected");
+            } catch (RuntimeException error) {
+                exporting = false;
+                call.reject("Save dialog unavailable");
+            }
+        });
+    }
+
+    @ActivityCallback private void exportSelected(PluginCall call, ActivityResult result) {
+        exporting = false;
+        if (call == null) return;
+        if (result.getResultCode() == Activity.RESULT_CANCELED) {
+            call.resolve(new JSObject().put("status", "cancelled"));
+            return;
+        }
+        Uri uri = result.getData() == null ? null : result.getData().getData();
+        if (result.getResultCode() != Activity.RESULT_OK || uri == null || !"content".equals(uri.getScheme())) {
+            call.reject("Invalid export destination");
+            return;
+        }
+        execute(() -> {
+            try {
+                String encoded = call.getString("base64");
+                byte[] bytes = Base64.decode(encoded, Base64.NO_WRAP);
+                if (!Base64.encodeToString(bytes, Base64.NO_WRAP).equals(encoded)) throw new IOException();
+                try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                    if (out == null) throw new IOException();
+                    out.write(bytes);
+                }
+                call.resolve(new JSObject().put("status", "saved").put("path", uri.toString()));
+            } catch (IOException | RuntimeException error) {
+                call.reject("Export failed");
+            }
+        });
     }
 
     public void bindBack(OnBackPressedCallback callback) {

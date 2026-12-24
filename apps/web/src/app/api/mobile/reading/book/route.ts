@@ -43,7 +43,7 @@ export async function POST(request: Request) {
     if (chapterIndex === undefined) {
       const res = await client.execute({
         sql: `SELECT b.title AS book_title, b.content_revision,
-                     c.chapter_index, c.title AS chapter_title
+                     c.id AS chapter_id, c.chapter_index, c.title AS chapter_title
                 FROM reading_books b
                 JOIN users viewer ON viewer.id = ?
                 JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
@@ -71,6 +71,9 @@ export async function POST(request: Request) {
           .filter((row) => row["chapter_index"] !== null)
           .map((row) => ({
             ref: String(row["chapter_index"]),
+            chapterId: String(row["chapter_id"]),
+            chapterIndex: Number(row["chapter_index"]),
+            contentRevision: revision,
             title: String(row["chapter_title"]),
             version: revision,
           })),
@@ -80,7 +83,7 @@ export async function POST(request: Request) {
     // Mode 2: single atomic query joining authorization (`readingInteractionSql`) + chapter HTML
     // Guarantees zero TOCTOU race if a book is taken down concurrently!
     const chRes = await client.execute({
-      sql: `SELECT b.content_revision, c.chapter_index, c.title, c.sanitized_html
+      sql: `SELECT b.content_revision, c.id AS chapter_id, c.chapter_index, c.title, c.sanitized_html
               FROM reading_books b
               JOIN users viewer ON viewer.id = ?
               JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
@@ -101,6 +104,9 @@ export async function POST(request: Request) {
     }
     return privateJson({
       ref: String(ch["chapter_index"]),
+      chapterId: String(ch["chapter_id"]),
+      chapterIndex: Number(ch["chapter_index"]),
+      contentRevision: Number(ch["content_revision"]),
       title: String(ch["title"]),
       html: String(ch["sanitized_html"]),
       version: Number(ch["content_revision"] ?? 1),

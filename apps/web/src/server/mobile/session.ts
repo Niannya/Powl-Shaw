@@ -5,12 +5,24 @@ import { persistSession, prepareSession } from "../auth/session-store";
 import { randomUrlSafeToken } from "../auth/tokens";
 import { privateJson } from "../http/private-response";
 
+export async function pruneExpiredCodes(client: LibsqlClient, now: Date, limit: 8 | 500 = 500) {
+  const result = await client.execute({
+    sql: `DELETE FROM mobile_session_codes WHERE code_hash IN (
+      SELECT code_hash FROM mobile_session_codes INDEXED BY idx_mobile_codes_expires
+      WHERE expires_at <= ? ORDER BY expires_at LIMIT ?
+    )`,
+    args: [now.toISOString(), limit],
+  });
+  return result.rowsAffected;
+}
+
 export async function issueCode(
   client: LibsqlClient,
   userId: string,
   deviceLabel: string,
   now = new Date(),
 ) {
+  await pruneExpiredCodes(client, now, 8);
   const code = randomUrlSafeToken();
   const expiresAt = new Date(now.getTime() + 30_000).toISOString();
   await client.execute({

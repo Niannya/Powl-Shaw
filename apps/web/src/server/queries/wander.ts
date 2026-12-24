@@ -9,6 +9,7 @@ import { cacheLife, cacheTag } from "next/cache";
 import { connection } from "next/server";
 
 import {
+  WANDER_TEXT_VERSION,
   type PublicWorkBylinesDto,
   type WanderFragmentDto,
   type WanderPageViewDto,
@@ -93,7 +94,7 @@ function fragmentsForWork(
   seen: Set<string>,
 ): WanderFragmentDto[] {
   const authorLabel = bylineLabel(bylines);
-  const fragments: WanderFragmentDto[] = [];
+  const fragments: (WanderFragmentDto & { contentRevision: number; textVersion: number })[] = [];
   const boundedHtml =
     work.content_html.length >= WANDER_BODY_PREVIEW_CHARS
       ? work.content_html.replace(/<[^>]*$/u, "")
@@ -109,6 +110,8 @@ function fragmentsForWork(
         fragmentId: `w:${work.id}:${paragraphIndex}:${quote.offsetStart}-${quote.offsetEnd}`,
         kind: "work_quote",
         workSlug: work.slug,
+        contentRevision: work.version,
+        textVersion: WANDER_TEXT_VERSION,
         paragraphIndex,
         offsetStart: quote.offsetStart,
         offsetEnd: quote.offsetEnd,
@@ -129,7 +132,7 @@ export async function loadWanderFragments(client: LibsqlClient): Promise<WanderP
   let offset = 0;
   while (fragments.length < POOL_CAP) {
     const result = await client.execute({
-      sql: `SELECT w.id, w.slug, w.title,
+      sql: `SELECT w.id, w.slug, w.title, w.version,
                    substr(w.content_html, 1, ?) AS content_html,
                    w.visibility, w.initial_published_at
               FROM works w

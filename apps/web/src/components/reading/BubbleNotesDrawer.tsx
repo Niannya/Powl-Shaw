@@ -36,10 +36,14 @@ export interface BubbleNotesDrawerProps {
   readonly targetType: "book_chapter" | "work" | "work_chapter";
   readonly targetRef: string;
   readonly chapterIndex?: number | undefined;
-  readonly bubbles: readonly MarginBubbleViewDto[];
+  readonly bubbles: readonly (MarginBubbleViewDto & { readonly readerKey?: string })[];
   /** Live DOM paragraph index per rebound bubbleRef so drifted bubbles still match their droplet click. */
   readonly reboundParagraphByBubbleRef?: ReadonlyMap<string, number> | undefined;
-  readonly coReaderOptions: readonly { readonly displayName: string; readonly count: number }[];
+  readonly coReaderOptions: readonly {
+    readonly readerKey?: string;
+    readonly displayName: string;
+    readonly count: number;
+  }[];
   readonly ownAuthors: readonly PublicAuthorLinkDto[];
   /** Explicit default pen name (e.g., the book's enrolled alias, or `null` for account default). */
   readonly defaultAuthorSlug?: string | null;
@@ -161,13 +165,33 @@ export function BubbleNotesDrawer({
   );
   const totalQuoteBubblesCount = bubbles.length - totalChapterNotesCount;
 
+  const partners = useMemo(() => {
+    // Work pages still supply their existing display-name options.
+    const sorted = coReaderOptions
+      .map(({ displayName, readerKey }) => ({
+        name: displayName,
+        key: readerKey ?? displayName,
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.key.localeCompare(b.key));
+    let ordinal = 0;
+    const options = [];
+    for (const [i, { name, key }] of sorted.entries()) {
+      ordinal = sorted[i - 1]?.name === name ? ordinal + 1 : 1;
+      const duplicate = ordinal > 1 || sorted[i + 1]?.name === name;
+      options.push({ key, label: duplicate ? `${name} (${ordinal})` : name });
+    }
+    return options;
+  }, [coReaderOptions]);
+  const activePartner =
+    partners.length > 1 && partners.some(({ key }) => key === partnerFilter) ? partnerFilter : "";
+
   const filteredBubbles = useMemo(() => {
     return bubbles.filter((bubble) => {
       if (scopeFilter === "mine" && !bubble.isMine) return false;
-      if (partnerFilter && bubble.displayName !== partnerFilter) return false;
+      if (activePartner && (bubble.readerKey ?? bubble.displayName) !== activePartner) return false;
       return true;
     });
-  }, [bubbles, partnerFilter, scopeFilter]);
+  }, [bubbles, activePartner, scopeFilter]);
 
   const chapterNotes = useMemo(
     () => filteredBubbles.filter((bubble) => bubble.isChapterNote),
@@ -752,22 +776,19 @@ export function BubbleNotesDrawer({
                 ))}
               </div>
 
-              {coReaderOptions.length > 1 ? (
+              {partners.length > 1 ? (
                 <select
                   aria-label={p5.notesFilterPartnerLabel}
-                  value={partnerFilter}
+                  value={activePartner}
                   onChange={(e) => setPartnerFilter(e.target.value)}
                   className="min-h-[34px] border-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] max-sm:min-h-[44px] max-sm:text-[16px]"
                 >
                   <option value="">{p5.notesFilterAllPartners}</option>
-                  {coReaderOptions
-                    .slice()
-                    .sort((a, b) => a.displayName.localeCompare(b.displayName, "zh-CN"))
-                    .map((opt) => (
-                      <option key={opt.displayName} value={opt.displayName}>
-                        {opt.displayName}
-                      </option>
-                    ))}
+                  {partners.map(({ key, label }) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               ) : null}
             </div>

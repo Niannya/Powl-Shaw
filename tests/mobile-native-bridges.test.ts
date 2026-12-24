@@ -43,7 +43,11 @@ const read = (path: string) =>
 const android = "android/app/src/main/";
 const java = android + "java/com/powlshaw/app/";
 const ios = "ios/App/App/";
-const plugins = ["PowlShawInboundImportPlugin", "PowlShawDeviceBridgePlugin"];
+const plugins = [
+  "PowlShawInboundImportPlugin",
+  "PowlShawDeviceBridgePlugin",
+  "PowlShawReaderHostPlugin",
+];
 
 describe("native reader contracts", () => {
   it("preserves the exact stack on preview/cancel and removes one layer per acknowledged commit", async () => {
@@ -198,6 +202,90 @@ function fixture() {
   };
   return { ports, checkpoints, writes };
 }
+
+it.each(["failure", "close", "revoke", "timeout"] as const)(
+  "renews the current reader at 60%% TTL and handles %s",
+  async (ending) => {
+    vi.resetModules();
+    vi.useFakeTimers();
+    vi.stubGlobal("window", { removeEventListener: vi.fn() });
+    const key = { sessionKey: "abc", generation: 3 };
+    const listeners = new Map<string, (event: unknown) => void>();
+    const renewed = { ...key, ttlMs: 300000 };
+    const plugin = {
+      addListener: async (name: string, listener: (event: unknown) => void) => {
+        listeners.set(name, listener);
+        return {
+          remove: async () => {
+            listeners.delete(name);
+          },
+        };
+      },
+      openSession: async () => {
+        listeners.get("readerEvent")?.({
+          protocol: 1,
+          sessionId: key.sessionKey,
+          generation: key.generation,
+          seq: 1,
+          ackSeq: 0,
+          appearanceRevision: 0,
+          payload: { type: "ready" },
+        });
+        return { ...renewed, plan: "A-prime" };
+      },
+      closeSession: vi.fn(async () => undefined),
+      renewSession: vi.fn(async () => renewed),
+    };
+    vi.doMock("../apps/mobile/node_modules/@capacitor/core", async (original) => ({
+      ...(await original<Record<string, unknown>>()),
+      registerPlugin: () => plugin,
+    }));
+    try {
+      const { openNativeReader } = await import("../apps/mobile/src/native/reader-host");
+      const event = vi.fn();
+      const reader = await openNativeReader(
+        { partition: "personal", bookId: "book", plan: "A-prime" },
+        null,
+        event,
+      );
+      expect(event).toHaveBeenCalledWith({ type: "ready" });
+      event.mockClear();
+      listeners.get("sessionClosed")?.({ ...key, generation: 2, expired: true });
+      await vi.advanceTimersByTimeAsync(179999);
+      expect(plugin.renewSession).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(plugin.renewSession).toHaveBeenCalledWith(key);
+      expect(plugin.renewSession).toHaveBeenCalledOnce();
+      if (ending === "failure" || ending === "close") {
+        let rejectRenewal!: (reason: Error) => void;
+        const pending = new Promise<typeof renewed>((_, reject) => {
+          rejectRenewal = reject;
+        });
+        plugin.renewSession.mockReturnValueOnce(pending);
+        await vi.advanceTimersByTimeAsync(180000);
+        expect(plugin.renewSession).toHaveBeenCalledTimes(2);
+        if (ending === "close") reader.close();
+        rejectRenewal(new Error("Inactive reader"));
+      } else {
+        listeners.get("sessionClosed")?.({ ...key, expired: ending === "timeout" });
+      }
+      await vi.advanceTimersByTimeAsync(600000);
+      if (ending === "timeout" || ending === "failure") {
+        expect(event).toHaveBeenCalledExactlyOnceWith({ type: "error", code: "SESSION_EXPIRED" });
+      } else expect(event).not.toHaveBeenCalled();
+      expect(plugin.renewSession).toHaveBeenCalledTimes(
+        ending === "revoke" || ending === "timeout" ? 1 : 2,
+      );
+      expect(plugin.closeSession).toHaveBeenCalledExactlyOnceWith(key);
+      expect(listeners.size).toBe(0);
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      vi.doUnmock("../apps/mobile/node_modules/@capacitor/core");
+      vi.resetModules();
+    }
+  },
+);
 
 describe("v0.2.12 migration", () => {
   it("commits SQLite rows with the cursor, rolls back interruption and detects stale writers", async () => {
@@ -496,6 +584,73 @@ describe("native source audit", () => {
   const scene = read(ios + "SceneDelegate.swift");
   const swift = read(ios + "NativeIO/PowlShawInboundImportPlugin.swift");
   const iosDevice = read(ios + "NativeIO/PowlShawDeviceBridgePlugin.swift");
+
+  it("routes cold and warm callbacks before file dispatch and plugin initialization guards", () => {
+    expect(activity).toMatch(
+      /boolean callback = isCallback\(launch\);\s+if \(!callback\) setIntent/,
+    );
+    expect(activity).toContain(
+      "if (!callback && savedInstanceState == null) dispatch(launch, true)",
+    );
+    expect(activity).toMatch(
+      /if \(isCallback\(intent\)\) \{\s+super.onNewIntent\(intent\);\s+return;\s+}\s+if \(inbound == null\)/,
+    );
+    expect(activity).toMatch(
+      /super.onNewIntent\(new Intent\(Intent.ACTION_MAIN\)\);\s+dispatch\(intent, false\)/,
+    );
+  });
+
+  it("exposes reader and device methods on both platforms and the TypeScript bridges", () => {
+    const reader = read(java + "nativeio/PowlShawReaderHostPlugin.java");
+    const iosReader = read(ios + "NativeIO/PowlShawReaderHostPlugin.swift");
+    for (const [androidSrc, iosSrc, ts, methods] of [
+      [
+        reader,
+        iosReader,
+        read("src/native/reader-host.ts"),
+        ["stageAsset", "readAssetDataUrl", "setViewportInsets", "renewSession"],
+      ],
+      [
+        device,
+        iosDevice,
+        read("src/native/device-bridge.ts"),
+        ["openCommunityView", "closeCommunityView", "exportFile"],
+      ],
+    ] as const) {
+      for (const method of methods) {
+        expect(androidSrc).toContain("@PluginMethod public void " + method + "(");
+        expect(iosSrc).toContain("@objc func " + method + "(");
+        expect(iosSrc).toContain('"' + method + '"');
+        expect(ts).toContain(method + "(");
+      }
+    }
+    for (const src of [iosReader, read(java + "nativeio/ReaderSession.java")]) {
+      for (const token of [
+        "image/svg+xml",
+        "text/css",
+        "nosniff",
+        "script-src 'none'",
+        "assetMime",
+      ])
+        expect(src).toContain(token);
+    }
+    for (const src of [device, iosDevice]) {
+      for (const token of [
+        "PowlShawCommunity/2",
+        "communityDeepLink",
+        "communityClosed",
+        '"saved"',
+        '"cancelled"',
+      ])
+        expect(src).toContain(token);
+    }
+    expect(device).toContain("Intent.ACTION_CREATE_DOCUMENT");
+    expect(device).toContain("@ActivityCallback private void exportSelected");
+    expect(device).toContain("setAllowFileAccess(false)");
+    expect(iosDevice).toContain("completionWithItemsHandler");
+    expect(iosReader).toContain("safeAreaLayoutGuide");
+    expect(iosReader).not.toContain("frame: shell.frame");
+  });
 
   it("registers only scoped mobile requests without cookies or redirect following", () => {
     for (const src of [device, iosDevice]) {

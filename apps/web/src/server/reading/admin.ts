@@ -7,7 +7,8 @@ import { epubWordCount, sanitizeEpubHtml } from "../../lib/server/epub-splitter.
 import { canManageReading } from "../auth/management.ts";
 import { recordAdminAuditLog } from "../admin/audit.ts";
 import { getStorageProvider } from "../storage/index.ts";
-import { parseCompletedIndices } from "./permissions.ts";
+import { beginBookReset, finishBookReset } from "./book-reset.ts";
+import { parseCompletedIndices, readingLiveSql } from "./permissions.ts";
 import {
   rebuildBookChapterSearchDocument,
   rebuildEssaySearchDocument,
@@ -232,28 +233,6 @@ export function setReadingDeleted(
   return changeVisibility(client, actorId, slug, deleted ? "delete" : "restore", new Date());
 }
 
-async function beginBookReset(tx: Reader, bookId: string) {
-  await tx.execute({
-    sql: "UPDATE mobile_streams SET bulk=1 WHERE kind='book' AND scope_ref=?",
-    args: [bookId],
-  });
-}
-
-async function finishBookReset(tx: Reader, bookId: string, now: string) {
-  await tx.execute({
-    sql: "UPDATE reading_books SET content_revision=content_revision+1 WHERE id=?",
-    args: [bookId],
-  });
-  await tx.execute({
-    sql: `UPDATE mobile_streams SET epoch=epoch+1,floor_seq=head_seq+1,bulk=0 WHERE kind='book' AND scope_ref=?`,
-    args: [bookId],
-  });
-  await tx.execute({
-    sql: `INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
- SELECT id,head_seq+1,'book',scope_ref,scope_ref,'reset',? FROM mobile_streams WHERE kind='book' AND scope_ref=?`,
-    args: [now, bookId],
-  });
-}
 async function changeVisibility(
   client: LibsqlClient,
   actorId: string,
@@ -722,14 +701,14 @@ export async function mutateAdminReadingChapter(
       return { ok: false, code: "forbidden", status: 403 } as const;
     }
     const bookRes = await tx.execute({
-      sql: "SELECT id, slug, status, total_chapters, deleted_at FROM reading_books WHERE slug = ? LIMIT 1",
+      sql: `SELECT id, slug, ${readingLiveSql} AS live, total_chapters, deleted_at FROM reading_books b WHERE slug = ? LIMIT 1`,
       args: [bookSlug],
     });
     const book = bookRes.rows[0];
     if (!book || book["deleted_at"] !== null) {
       return { ok: false, code: "not_found", status: 404 } as const;
     }
-    if (String(book["status"]) === "taken_down") {
+    if (!book["live"]) {
       return { ok: false, code: "book_taken_down", status: 403 } as const;
     }
     const bookId = String(book["id"]);
@@ -772,6 +751,7 @@ export async function mutateAdminReadingChapter(
       if (nextTitle.length === 0 || nextTitle.length > 160) {
         return { ok: false, code: "invalid_input", status: 400 } as const;
       }
+      await beginBookReset(tx, bookId);
       await tx.execute({
         sql: "UPDATE reading_chapters SET title = ? WHERE id = ?",
         args: [nextTitle, target.id],
@@ -929,7 +909,7 @@ export async function mutateAdminReadingChapter(
       return { ok: false, code: "invalid_input", status: 400 } as const;
     }
 
-    if (op.action !== "rename") await finishBookReset(tx, bookId, nowIso);
+    await finishBookReset(tx, bookId, nowIso);
     await recordAdminAuditLog(tx, {
       actorUserId: actorId,
       action: `reading_chapter_${op.action}`,

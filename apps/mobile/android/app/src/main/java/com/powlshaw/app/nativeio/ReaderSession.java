@@ -14,13 +14,14 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.LongSupplier;
 
 /** Only the normalized output of the chapter sanitizer belongs under books/<id>/. */
 final class ReaderSession {
     static final String ORIGIN = "https://psreader.androidplatform.net";
     static final String SHELL = "https://localhost";
     static final long TTL_MS = 5 * 60_000;
-    static final String BOOK_CSP = "default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; " +
+    static final String BOOK_CSP = "default-src 'none'; script-src 'none'; style-src 'self' 'unsafe-inline'; " +
         "img-src 'self' data:; font-src 'self'; base-uri 'none'; form-action 'none'; sandbox allow-same-origin";
     final String key = UUID.randomUUID().toString();
     final String nonce = UUID.randomUUID().toString();
@@ -29,10 +30,17 @@ final class ReaderSession {
     final String prefix;
     final String controller;
     private final File book;
-    private final long expires = SystemClock.elapsedRealtime() + TTL_MS;
+    private final LongSupplier clock;
+    private volatile long expires;
     private volatile boolean revoked;
 
     ReaderSession(File book, int generation, boolean isolated) {
+        this(book, generation, isolated, SystemClock::elapsedRealtime);
+    }
+
+    ReaderSession(File book, int generation, boolean isolated, LongSupplier clock) {
+        this.clock = clock;
+        expires = clock.getAsLong() + TTL_MS;
         this.book = book;
         this.generation = generation;
         this.isolated = isolated;
@@ -40,9 +48,17 @@ final class ReaderSession {
         controller = ORIGIN + prefix + "_controller";
     }
 
-    boolean live() { return !revoked && SystemClock.elapsedRealtime() < expires; }
+    boolean live() { return !revoked && clock.getAsLong() < expires; }
+    // Called on the same UI thread as revoke(). Never renew a deadline already reached.
+    boolean renew(String id, int gen) {
+        long now = clock.getAsLong();
+        if (revoked || now >= expires || !key.equals(id) || generation != gen) return false;
+        expires = now + TTL_MS;
+        return true;
+    }
     void revoke() { revoked = true; }
-    boolean matches(String id, int gen) { return key.equals(id) && generation == gen && live(); }
+    boolean owns(String id, int gen) { return key.equals(id) && generation == gen; }
+    boolean matches(String id, int gen) { return owns(id, gen) && live(); }
 
     static WebResourceResponse denied() {
         Map<String, String> headers = new HashMap<>();
@@ -53,10 +69,18 @@ final class ReaderSession {
             new ByteArrayInputStream("<body data-reader-error>".getBytes(StandardCharsets.UTF_8)));
     }
 
+    static String assetMime(String path) {
+        if (path == null || path.contains("..") || path.contains("//") || path.contains("/./") ||
+            !path.matches("[a-zA-Z0-9_-][a-zA-Z0-9_/.-]{0,160}\\.(?:png|jpe?g|webp|gif|svg|css)")) return null;
+        return mime(path);
+    }
+
     private static String mime(String path) {
         return switch (path.substring(path.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT)) {
             case "html", "xhtml", "htm" -> "text/html";
             case "jpg", "jpeg" -> "image/jpeg";
+            case "svg" -> "image/svg+xml";
+            case "css" -> "text/css";
             case "png" -> "image/png";
             case "gif" -> "image/gif";
             case "webp" -> "image/webp";
@@ -75,7 +99,8 @@ final class ReaderSession {
             name.contains("..") || name.contains("//")) return denied();
         boolean trusted = name.equals("_controller");
         String type = trusted ? "text/html" : mime(name);
-        if (type == null) return denied();
+        if (type == null || ((type.startsWith("image/") && !type.equals("image/avif") ||
+            type.equals("text/css")) && assetMime(name) == null)) return denied();
         InputStream data;
         String policy = BOOK_CSP;
         try {

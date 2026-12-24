@@ -10,13 +10,13 @@ def readMobilePackageVersion() {
             return parsed.version.toString()
         }
     }
-    return "0.2.12"
+    return "0.3.0"
 }
 
 android {
     namespace = "com.powlshaw.app"
     compileSdk = rootProject.ext.compileSdkVersion
-    def resolvedVersionCode = (System.getenv("POWLSHAW_VERSION_CODE") ?: "100").toInteger()
+    def resolvedVersionCode = (System.getenv("POWLSHAW_VERSION_CODE") ?: "300").toInteger()
     def resolvedVersionName = System.getenv("POWLSHAW_VERSION_NAME") ?: readMobilePackageVersion()
     def keystoreFilePath = System.getenv("POWLSHAW_KEYSTORE_FILE")
     def hasReleaseKeystore = keystoreFilePath != null && !keystoreFilePath.isEmpty() && file(keystoreFilePath).exists()

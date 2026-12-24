@@ -1,6 +1,12 @@
 "use client";
 
 import { defaultRoomLayout, wrapRoomText, type RoomLayout } from "@/lib/ui/empty-room-layout";
+import {
+  fragmentMatchKey,
+  matchLegacyFragment,
+  quoteParameters,
+  type QuoteVersions,
+} from "./quote-identity";
 import { RoomTypesetting } from "./RoomTypesetting";
 import styles from "./RoomTypesetting.module.css";
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
@@ -69,7 +75,7 @@ interface RoomCanvasBlock {
   readonly pinned: boolean;
   readonly layout?: RoomLayout | undefined;
   /** Present for `quote_ref` blocks so `#room=` encodes compact public references only. */
-  readonly fragment?: WanderFragmentDto;
+  readonly fragment?: WanderFragmentDto & QuoteVersions;
   /** Original decoded `quote_ref` payload preserved verbatim so re-encoding never strips chapter/revision coordinates or downgrades unresolved references. */
   readonly quoteRef?: Extract<EmptyRoomBlock, { kind: "quote_ref" }>;
 }
@@ -127,15 +133,6 @@ function makeShortBlockId(existing: ReadonlySet<string>): string {
   return `b${Date.now().toString(36).slice(-6)}`;
 }
 
-function fragmentMatchKey(
-  workSlug: string,
-  paragraphIndex: number,
-  offsetStart: number,
-  offsetEnd: number,
-): string {
-  return `${workSlug}:${paragraphIndex}:${offsetStart}-${offsetEnd}`;
-}
-
 function toContractState(
   blocks: readonly RoomCanvasBlock[],
   links: readonly SilkLinkPair[],
@@ -167,6 +164,9 @@ function toContractState(
         kind: "quote_ref" as const,
         sourceKind: b.fragment.kind,
         workSlug: b.fragment.workSlug,
+        chapterSlug: b.fragment.chapterSlug,
+        contentRevision: b.fragment.contentRevision,
+        textVersion: b.fragment.textVersion,
         paragraphIndex: b.fragment.paragraphIndex,
         offsetStart: b.fragment.offsetStart,
         offsetEnd: b.fragment.offsetEnd,
@@ -332,10 +332,7 @@ export function EmptyRoomClient({
   const fragmentByMatchKey = useMemo(() => {
     const map = new Map<string, WanderFragmentDto>();
     for (const frag of fragments) {
-      map.set(
-        fragmentMatchKey(frag.workSlug, frag.paragraphIndex, frag.offsetStart, frag.offsetEnd),
-        frag,
-      );
+      map.set(fragmentMatchKey(frag), frag);
     }
     return map;
   }, [fragments]);
@@ -474,13 +471,7 @@ export function EmptyRoomClient({
             layout: block.layout,
           };
         }
-        const key = fragmentMatchKey(
-          block.workSlug,
-          block.paragraphIndex,
-          block.offsetStart,
-          block.offsetEnd,
-        );
-        const matched = fragmentByMatchKey.get(key);
+        const matched = matchLegacyFragment(block, fragmentByMatchKey);
         return {
           id: block.id,
           kind: "quote_ref",
@@ -507,11 +498,7 @@ export function EmptyRoomClient({
 
       const unresolved = decoded.state.blocks.filter(
         (b): b is Extract<EmptyRoomBlock, { kind: "quote_ref" }> =>
-          b.kind === "quote_ref" &&
-          (("chapterSlug" in b && typeof b.chapterSlug === "string" && b.chapterSlug.length > 0) ||
-            !fragmentByMatchKey.has(
-              fragmentMatchKey(b.workSlug, b.paragraphIndex, b.offsetStart, b.offsetEnd),
-            )),
+          b.kind === "quote_ref" && !matchLegacyFragment(b, fragmentByMatchKey),
       );
       if (unresolved.length === 0) return;
 
@@ -520,20 +507,7 @@ export function EmptyRoomClient({
           try {
             // P0-02: Resolve exact original sentence via pure-public `no-store` quote-resolve endpoint;
             // never fall back to `/preview` summary or degrade an unresolved quote_ref into user_note.
-            const params = new URLSearchParams({
-              tv: "1",
-              p: String(refBlock.paragraphIndex),
-              s: String(refBlock.offsetStart),
-              e: String(refBlock.offsetEnd),
-              rev: String(
-                "contentRevision" in refBlock && typeof refBlock.contentRevision === "number"
-                  ? refBlock.contentRevision
-                  : 1,
-              ),
-            });
-            if ("chapterSlug" in refBlock && typeof refBlock.chapterSlug === "string") {
-              params.set("ch", refBlock.chapterSlug);
-            }
+            const params = quoteParameters(refBlock);
             const res = await fetch(
               `/api/works/${encodeURIComponent(refBlock.workSlug)}/quote-resolve?${params.toString()}`,
               { signal: controller.signal, cache: "no-store" },
@@ -544,9 +518,10 @@ export function EmptyRoomClient({
             const exactQuote = payload.quoteText;
             return {
               id: refBlock.id,
+              key: fragmentMatchKey(refBlock),
               text: exactQuote,
               fragment: {
-                fragmentId: `quote:${refBlock.workSlug}:${refBlock.paragraphIndex}:${refBlock.offsetStart}-${refBlock.offsetEnd}`,
+                fragmentId: "quote:" + fragmentMatchKey(refBlock),
                 kind: refBlock.sourceKind ?? "work_quote",
                 workSlug: refBlock.workSlug,
                 paragraphIndex: refBlock.paragraphIndex,
@@ -573,7 +548,9 @@ export function EmptyRoomClient({
       setBlocks((prev) =>
         prev.map((block) => {
           const patch = patches.get(block.id);
-          return patch ? { ...block, text: patch.text, fragment: patch.fragment } : block;
+          return patch && block.quoteRef && fragmentMatchKey(block.quoteRef) === patch.key
+            ? { ...block, text: patch.text, fragment: patch.fragment }
+            : block;
         }),
       );
     };

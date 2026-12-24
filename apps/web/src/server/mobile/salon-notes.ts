@@ -3,6 +3,7 @@ import { cacheTag, extractQuoteParagraphs, isGraphemeRange, z } from "@powlshaw/
 import { enforceNamedAction } from "../auth/rate-limit";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import type { LibsqlClient } from "../db";
+import { readingInteractionSql } from "../reading/permissions";
 import { sanitizeNoteHtml } from "../salon/note-html";
 import { extractAndResolveSalonReferences, SALON_REFERENCE_MAX } from "../salon/references";
 import { rebuildSalonPostSearchDocument } from "../search/documents";
@@ -49,6 +50,7 @@ async function resolveSource(
 ) {
   let workId: string | null = null;
   let bookId: string | null = null;
+  let chapterId: string | null = null;
   let chapterIndex: number | null = null;
   let html: string;
   let revision: number;
@@ -56,15 +58,17 @@ async function resolveSource(
     if (publicPost || !quote.chapterIndex || quote.chapterSlug)
       return failure(403, "book_quote_forbidden");
     const { rows } = await tx.execute({
-      sql: `SELECT b.id,b.content_revision,c.sanitized_html FROM reading_books b
- JOIN reading_enrollments e ON e.book_id=b.id AND e.user_id=?
+      sql: `SELECT b.id,b.content_revision,c.id AS chapter_id,c.sanitized_html FROM reading_books b
+ JOIN users viewer ON viewer.id=?
+ JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
  JOIN reading_chapters c ON c.book_id=b.id AND c.chapter_index=?
- WHERE b.slug=? AND b.status<>'taken_down'`,
+ WHERE b.slug=? AND ${readingInteractionSql()}`,
       args: [userId, quote.chapterIndex, quote.slug],
     });
     const book = rows[0];
     if (!book) return failure(403, "book_unavailable");
     bookId = String(book["id"]);
+    chapterId = String(book["chapter_id"]);
     chapterIndex = quote.chapterIndex;
     html = String(book["sanitized_html"]);
     revision = Number(book["content_revision"]);
@@ -114,7 +118,7 @@ async function resolveSource(
       ...quote,
       chapterSlug: quote.chapterSlug ?? null,
       chapterIndex,
-      ...(bookId ? { bookId, bookSlug: quote.slug } : { workId }),
+      ...(bookId ? { bookId, chapterId, bookSlug: quote.slug } : { workId }),
     }),
   };
 }

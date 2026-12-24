@@ -130,7 +130,8 @@ public class MainActivity extends BridgeActivity {
     @Override protected void onCreate(Bundle savedInstanceState) {
         // Do not let Capacitor capture an unchecked URI or Cordova deserialize its extras.
         Intent launch = getIntent();
-        setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
+        boolean callback = isCallback(launch);
+        if (!callback) setIntent(new Intent(this, MainActivity.class).setAction(Intent.ACTION_MAIN));
         config = localConfig();
         registerPlugin(PowlShawInboundImportPlugin.class);
         registerPlugin(PowlShawDeviceBridgePlugin.class);
@@ -241,11 +242,19 @@ public class MainActivity extends BridgeActivity {
         };
         getOnBackPressedDispatcher().addCallback(this, back);
         device.bindBack(back);
-        if (savedInstanceState == null) dispatch(launch, true);
+        if (!callback && savedInstanceState == null) dispatch(launch, true);
+    }
+
+    private static boolean isCallback(Intent intent) {
+        return intent != null && PowlShawAndroidUtils.isCallback(intent.getAction(), intent.getDataString());
     }
 
     @Override protected void onNewIntent(Intent intent) {
         // BridgeActivity.load also calls this method during super.onCreate.
+        if (isCallback(intent)) {
+            super.onNewIntent(intent);
+            return;
+        }
         if (inbound == null) return;
         super.onNewIntent(new Intent(Intent.ACTION_MAIN));
         dispatch(intent, false);

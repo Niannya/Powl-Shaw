@@ -1,15 +1,163 @@
 import Capacitor
 import UIKit
+import WebKit
+
+@MainActor
+private final class CommunityController: UIViewController, WKNavigationDelegate {
+    private let browser: WKWebView
+    private let onClose: (URL?) -> Void
+    private var closing = false
+
+    static func allowed(_ url: URL) -> Bool {
+        guard url.scheme == "https", url.host == "powlshaw.com",
+              url.user == nil, url.password == nil, url.port == nil else { return false }
+        return url.absoluteString.range(of: #"\Ahttps://powlshaw\.com(?:[/?#]|\z)"#,
+                                        options: .regularExpression) != nil
+    }
+
+    init(url: URL, agent: String?, rules: WKContentRuleList, onClose: @escaping (URL?) -> Void) {
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(rules)
+        config.applicationNameForUserAgent = "PowlShawCommunity/2"
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        browser = WKWebView(frame: .zero, configuration: config)
+        self.onClose = onClose
+        super.init(nibName: nil, bundle: nil)
+        if let agent, agent.range(of: #"\A[ -~]{1,512}\z"#, options: .regularExpression) != nil {
+            browser.customUserAgent = agent + " PowlShawCommunity/2"
+        }
+        browser.navigationDelegate = self
+        browser.allowsLinkPreview = false
+        navigationItem.leftBarButtonItem = UIBarButtonItem(barButtonSystemItem: .close, target: self,
+                                                           action: #selector(closeTapped))
+        browser.load(URLRequest(url: url))
+    }
+
+    required init?(coder: NSCoder) { fatalError("Use init(url:agent:rules:onClose:)") }
+    override func loadView() { view = browser }
+
+    @objc private func closeTapped() { close() }
+
+    func close(_ link: URL? = nil) {
+        guard !closing else { return }
+        closing = true
+        browser.navigationDelegate = nil
+        browser.stopLoading()
+        dismiss(animated: true) { [onClose] in onClose(link) }
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        if url.absoluteString.hasPrefix("powlshaw://"), action.targetFrame?.isMainFrame != false {
+            decisionHandler(.cancel)
+            close(url)
+            return
+        }
+        decisionHandler(Self.allowed(url) && action.targetFrame != nil ? .allow : .cancel)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        guard let url = response.response.url, Self.allowed(url) else { decisionHandler(.cancel); return }
+        decisionHandler(.allow)
+    }
+}
 
 @objc(PowlShawDeviceBridgePlugin)
 public final class PowlShawDeviceBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PowlShawDeviceBridgePlugin"
     public let jsName = "PowlShawDeviceBridge"
     public let pluginMethods = [
+        "openCommunityView", "closeCommunityView", "exportFile",
         "mobileApiRequest", "lookupTerm", "setPrivacyVeil", "updateDynamicShortcuts", "setBackState"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     @MainActor private var books: [(id: String, title: String)]?
+
+    @MainActor private var community: CommunityController?
+
+    @objc func openCommunityView(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let raw = call.getString("url"), !raw.contains("\\"),
+                  let url = URL(string: raw), CommunityController.allowed(url)
+            else { call.reject("Invalid community URL"); return }
+            // Apply the same origin boundary to subresources. Custom scheme navigation
+            // is cancelled by the delegate and delivered only to the app shell.
+            let rules = #"""
+            [
+              {"trigger":{"url-filter":"^https?://"},"action":{"type":"block"}},
+              {"trigger":{"url-filter":"^https://powlshaw\\.com/"},"action":{"type":"ignore-previous-rules"}}
+            ]
+            """#
+            WKContentRuleListStore.default().compileContentRuleList(forIdentifier: "CommunityOrigin",
+                encodedContentRuleList: rules) { list, _ in
+                DispatchQueue.main.async {
+                    guard let list, let host = self.bridge?.viewController,
+                          host.presentedViewController == nil, self.community == nil
+                    else { call.reject("Community unavailable"); return }
+                    let page = CommunityController(url: url, agent: call.getString("userAgent"), rules: list) {
+                        [weak self] link in
+                        self?.community = nil
+                        if let link { self?.notifyListeners("communityDeepLink", data: ["url": link.absoluteString]) }
+                        self?.notifyListeners("communityClosed", data: [:])
+                    }
+                    self.community = page
+                    let modal = UINavigationController(rootViewController: page)
+                    modal.modalPresentationStyle = .fullScreen
+                    host.present(modal, animated: true) { call.resolve() }
+                }
+            }
+        }
+    }
+
+    @objc func closeCommunityView(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            self.community?.close()
+            call.resolve()
+        }
+    }
+
+    @objc func exportFile(_ call: CAPPluginCall) {
+        guard let name = call.getString("filename"), let mime = call.getString("mimeType"),
+              mime.range(of: #"\A[A-Za-z0-9.+_-]+/[A-Za-z0-9.+_-]+\z"#, options: .regularExpression) != nil,
+              let encoded = call.getString("base64"), let data = Data(base64Encoded: encoded)
+        else { call.reject("Invalid export"); return }
+        let filename = name.replacingOccurrences(of: #"[\\/:*?"<>|\p{Cc}]"#, with: "_", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: #"^\.*"#, with: "", options: .regularExpression)
+        guard !filename.isEmpty, filename.utf8.count <= 255 else { call.reject("Invalid filename"); return }
+        let fm = FileManager.default
+        let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let file = directory.appendingPathComponent(filename)
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: false)
+            try data.write(to: file, options: .atomic)
+        } catch {
+            try? fm.removeItem(at: directory)
+            call.reject("Export failed")
+            return
+        }
+        DispatchQueue.main.async {
+            guard let host = self.bridge?.viewController, host.presentedViewController == nil,
+                  host.view.window != nil else {
+                try? fm.removeItem(at: directory)
+                call.reject("Share sheet unavailable")
+                return
+            }
+            let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            sheet.title = call.getString("title")
+            sheet.popoverPresentationController?.sourceView = host.view
+            sheet.popoverPresentationController?.sourceRect = CGRect(x: host.view.bounds.midX,
+                                                                      y: host.view.bounds.midY, width: 1, height: 1)
+            sheet.completionWithItemsHandler = { _, completed, _, error in
+                try? fm.removeItem(at: directory)
+                if error != nil { call.reject("Export failed"); return }
+                call.resolve(["status": completed ? "saved" : "cancelled"])
+            }
+            host.present(sheet, animated: true)
+        }
+    }
 
     // Predictive back is Android-only. Accept the same snapshots on both platforms.
     @objc func setBackState(_ call: CAPPluginCall) { call.resolve() }

@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
 import type { LibsqlClient } from "../db";
+import { withWriteTransaction } from "../auth/identity";
 import { readingInteractionSql } from "../reading/permissions";
 import { syncReadingProgress } from "../reading/enroll";
 import { z, syncReadingProgressInputSchema } from "@powlshaw/contracts";
 
 const operationId = z.string().trim().min(1).max(128);
-export const timeInput = z.object({
+const spansInput = z.object({
   bookSlug: z.string().min(1).max(256),
   operationId,
   spans: z
@@ -15,6 +16,23 @@ export const timeInput = z.object({
     .min(1)
     .max(24),
 });
+// A foreground time flush has no position. Accept both the device spans and
+// the reading-room wire format without requiring a fabricated resume point.
+const intervalInput = z.object({
+  bookSlug: spansInput.shape.bookSlug,
+  operationId,
+  timeOnly: z.literal(true),
+  readingIntervals: z
+    .array(
+      z.object({
+        startEpochSec: z.number().int().nonnegative(),
+        endEpochSec: z.number().int().positive(),
+      }),
+    )
+    .min(1)
+    .max(24),
+});
+export const timeInput = z.union([spansInput, intervalInput]);
 export const progressInput = syncReadingProgressInputSchema.extend({ operationId });
 export const streamInput = z
   .object({
@@ -32,10 +50,75 @@ export function syncTime(client: LibsqlClient, userId: string, input: z.infer<ty
     lastChapterIndex: 1,
     lastScrollParagraph: 0,
     completedChapterIndices: [],
-    readingIntervals: input.spans.map(({ startSec, endSec }) => ({
-      startEpochSec: startSec,
-      endEpochSec: endSec,
-    })),
+    readingIntervals:
+      "readingIntervals" in input
+        ? input.readingIntervals
+        : input.spans.map(({ startSec, endSec }) => ({
+            startEpochSec: startSec,
+            endEpochSec: endSec,
+          })),
+  });
+}
+
+// Only invoked after the daily backup gate. Match the existing 30-day
+// idempotency window used by syncReadingProgress.
+export async function pruneMobileHistory(client: LibsqlClient, now: Date) {
+  return withWriteTransaction(client, async (tx) => {
+    const receipts = await tx.execute({
+      sql: `DELETE FROM mobile_mutation_receipts WHERE (user_id,operation_id) IN (
+        SELECT user_id,operation_id FROM mobile_mutation_receipts INDEXED BY idx_mobile_receipts_created
+        WHERE created_at < ? ORDER BY created_at LIMIT 500
+      )`,
+      args: [new Date(now.getTime() - 30 * 86400000).toISOString()],
+    });
+    // Keyset pagination bounds the work even if all streams are idle. Seek
+    // by the composite primary key, including rows below an earlier reset.
+    const streams = await tx.execute(`SELECT id, head_seq FROM mobile_streams
+      WHERE id > COALESCE((SELECT json_extract(value_json,'$') FROM site_settings
+        WHERE key='cleanup.mobile_stream_cursor'), '')
+      ORDER BY id LIMIT 64`);
+    const candidates = streams.rows
+      .filter((row) => Number(row["head_seq"]) > 2000)
+      .map((row) => [row["id"], Number(row["head_seq"]) - 2000]);
+    let removed = 0;
+    let cursor = streams.rows.length === 64 ? String(streams.rows.at(-1)!["id"]) : "";
+    if (candidates.length) {
+      const expired = await tx.execute({
+        sql: `SELECT c.stream_id, c.seq FROM json_each(?) j CROSS JOIN mobile_changes c
+          WHERE c.stream_id=json_extract(j.value,'$[0]') AND c.seq<=json_extract(j.value,'$[1]')
+          LIMIT 500`,
+        args: [JSON.stringify(candidates)],
+      });
+      const floors = new Map<string, number>();
+      for (const row of expired.rows) {
+        const id = String(row["stream_id"]);
+        floors.set(id, Math.max(floors.get(id) ?? 0, Number(row["seq"])));
+      }
+      if (expired.rows.length === 500) {
+        const last = String(expired.rows.at(-1)!["stream_id"]);
+        if (last !== streams.rows.at(-1)?.["id"]) cursor = last;
+      }
+      if (floors.size) {
+        const keys = expired.rows.map((row) => [row["stream_id"], row["seq"]]);
+        const changes = await tx.execute({
+          sql: `DELETE FROM mobile_changes WHERE (stream_id,seq) IN
+            (SELECT json_extract(value,'$[0]'), json_extract(value,'$[1]') FROM json_each(?))`,
+          args: [JSON.stringify(keys)],
+        });
+        removed = changes.rowsAffected;
+        await tx.execute({
+          sql: `UPDATE mobile_streams SET floor_seq=MAX(floor_seq, json_extract(j.value,'$[1]'))
+            FROM json_each(?) j WHERE mobile_streams.id=json_extract(j.value,'$[0]')`,
+          args: [JSON.stringify([...floors])],
+        });
+      }
+    }
+    await tx.execute({
+      sql: `INSERT INTO site_settings(key,value_json,updated_at) VALUES('cleanup.mobile_stream_cursor',?,?)
+        ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`,
+      args: [JSON.stringify(cursor), now.toISOString()],
+    });
+    return { mobile_mutation_receipts: receipts.rowsAffected, mobile_changes: removed };
   });
 }
 
@@ -58,9 +141,10 @@ export async function readingChanges(
     client.execute({
       sql: `WITH scope AS (${scope})
  SELECT scope.content_revision,s.id,s.epoch,s.head_seq,s.floor_seq,
- c.seq,c.entity_kind,c.entity_ref,c.root_ref,c.op FROM scope
+ ch.chapter_index,c.seq,c.entity_kind,c.entity_ref,c.root_ref,c.op FROM scope
  LEFT JOIN mobile_streams s ON s.kind=? AND s.scope_ref=scope.ref
  LEFT JOIN mobile_changes c ON c.stream_id=s.id AND c.seq>? AND c.seq<=MIN(s.head_seq,?+100)
+ LEFT JOIN reading_chapters ch ON s.kind='book' AND c.entity_kind='chapter' AND ch.id=c.entity_ref AND ch.book_id=scope.ref
  ORDER BY c.seq LIMIT 100`,
       args: [...args, kind, input.cursor, input.cursor],
     });
@@ -94,9 +178,18 @@ export async function readingChanges(
         .map((row) => ({
           seq: Number(row["seq"]),
           entityKind: row["entity_kind"],
-          entityRef: row["entity_ref"],
+          // Existing clients compare this reference to manifest.ref.
+          entityRef:
+            row["chapter_index"] == null ? row["entity_ref"] : String(row["chapter_index"]),
           rootRef: row["root_ref"],
           op: row["op"],
+          ...(row["entity_kind"] === "chapter"
+            ? {
+                chapterId: String(row["entity_ref"]),
+                chapterIndex: row["chapter_index"] == null ? null : Number(row["chapter_index"]),
+                contentRevision: Number(row["content_revision"]),
+              }
+            : {}),
         }));
   const cursor = reset ? headSeq : (changes.at(-1)?.seq ?? input.cursor);
   return {

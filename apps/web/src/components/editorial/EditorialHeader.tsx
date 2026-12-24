@@ -452,7 +452,10 @@ export function EditorialHeader({
 
   return (
     <>
-      <header className="sticky top-0 z-[100] min-h-[calc(var(--header-main-h)+var(--safe-area-top))] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)] backdrop-blur-[10px]">
+      <header
+        data-ps-editorial-header=""
+        className="sticky top-0 z-[100] min-h-[calc(var(--header-main-h)+var(--safe-area-top))] border-b border-[var(--border-hair)] bg-[var(--bg-header-frost)] pt-[var(--safe-area-top)] backdrop-blur-[10px]"
+      >
         <div className="mx-auto flex h-[var(--header-main-h)] max-w-[1200px] items-center justify-between gap-3 px-4 pr-[max(1rem,var(--safe-area-right))] pl-[max(1rem,var(--safe-area-left))] max-[399px]:gap-1 max-[399px]:px-2 sm:px-6">
           {/* Left: Brand + EST. 2017 + primary channels + independent pages */}
           <div className="flex min-w-0 items-center gap-4 max-sm:@container max-sm:flex-1 xl:gap-6">

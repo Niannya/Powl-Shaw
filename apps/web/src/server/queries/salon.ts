@@ -43,7 +43,12 @@ import { READING_GATE_SQL } from "../reading/permissions.ts";
 import { getDatabase } from "../db/index.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
-import { salonChapterSlug, loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
+import {
+  salonChapterSlug,
+  loadSalonQuoteSourcesByWorkIds,
+  type ViewerSalonQuoteSource,
+} from "../salon/quotes.ts";
+import { SALON_D22_RESTRICTION_FIELD } from "../works/audience-restriction.ts";
 import {
   isCollection,
   isPlaceholderCollectionIntro,
@@ -140,17 +145,9 @@ interface PreparedProjection {
  */
 function mergeQuoteSnapshot(
   source: PublicSalonQuoteSource,
-  row: SalonPostRow,
+  snapshot: Record<string, unknown> | null,
 ): PublicSalonQuoteSource {
-  if (row.source_ref_json === null) return source;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.source_ref_json);
-  } catch {
-    return source;
-  }
-  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return source;
-  const snapshot = parsed as Record<string, unknown>;
+  if (!snapshot) return source;
   const merged: PublicSalonQuoteSource = { ...source };
   if (typeof snapshot["quoteText"] === "string") merged.quoteText = snapshot["quoteText"];
   const chapterIndex = snapshot["chapterIndex"];
@@ -234,9 +231,13 @@ async function loadBlockedQuotePostIds(
              FROM json_each(?) j
               JOIN works w ON w.id = json_extract(j.value,'$[1]')
               JOIN work_chapters c ON c.work_id = w.id AND c.slug = json_extract(j.value,'$[2]')
-             WHERE w.visibility = 'published'
+             WHERE (w.visibility = 'published' OR (? = 1 AND w.visibility = 'members_only'))
                AND (c.visibility = 'published' OR (? = 1 AND c.visibility = 'members_only'))`,
-      args: [JSON.stringify(chapters), viewer ? 1 : 0],
+      args: [
+        JSON.stringify(chapters),
+        viewer?.status === "active" ? 1 : 0,
+        viewer?.status === "active" ? 1 : 0,
+      ],
     });
     const visible = new Set(result.rows.map((r) => r["post_id"]));
     for (const [id] of chapters) if (!visible.has(id)) blocked.add(id);
@@ -304,10 +305,11 @@ async function loadBlockedQuotePostIds(
 function prepareProjection(
   row: SalonPostRow,
   viewer: SessionActor | null,
-  source: PublicSalonQuoteSource | undefined,
+  source: ViewerSalonQuoteSource | undefined,
   quoteBlocked = false,
 ): PreparedProjection | null {
-  if (quoteBlocked) return null;
+  if (quoteBlocked || (row.visibility === "members_only" && viewer?.status !== "active"))
+    return null;
   const audienceRow: SalonPostRow =
     row.visibility === "members_only" ? { ...row, visibility: "public" } : row;
   const needsSource =
@@ -315,14 +317,34 @@ function prepareProjection(
     audienceRow.source_ref_json !== null ||
     audienceRow.prefix_tag === "摘句";
   if (!needsSource) return { row: audienceRow, source: undefined, legacyQuoteHidden: false };
-  if (source !== undefined) {
+  // A D22 downgrade must not re-expose a formerly public quote. Check the
+  // individual snapshot even when another post in the batch cites the same work.
+  let snapshot: Record<string, unknown> | null = null;
+  if (row.source_ref_json && row.source_work_id) {
+    try {
+      snapshot = JSON.parse(row.source_ref_json);
+    } catch {
+      return null;
+    }
+  }
+  const memberQuote =
+    source?.visibility === "members_only" &&
+    row.visibility === "members_only" &&
+    viewer?.status === "active" &&
+    snapshot?.["slug"] === source.slug &&
+    snapshot["workId"] === source.workId &&
+    snapshot[SALON_D22_RESTRICTION_FIELD] !== true;
+  if (source && (source.visibility === "published" || memberQuote)) {
     return {
       row: audienceRow,
-      source: mergeQuoteSnapshot(source, audienceRow),
+      source: mergeQuoteSnapshot({ ...source, visibility: "published" }, snapshot),
       legacyQuoteHidden: false,
     };
   }
   if (viewer === null) return null;
+  // A versioned mobile note can contain the excerpt in its body.
+  // Hide the entire note if the parent is no longer readable.
+  if (snapshot?.["contentRevision"] != null) return null;
   return {
     row: {
       ...audienceRow,
@@ -603,7 +625,7 @@ async function loadCardsByPost(
 }
 
 interface BatchContext {
-  readonly sources: Map<string, PublicSalonQuoteSource>;
+  readonly sources: Map<string, ViewerSalonQuoteSource>;
   readonly cardsByPost: Map<string, SalonWorkMicroCardDto[]>;
   readonly notesByPost: Map<string, Record<string, string>>;
   readonly repliesByPost: Map<string, ReplyWithFloor[]>;
@@ -625,7 +647,7 @@ async function loadBatchContext(
   const [sources, cardBundle, repliesByPost, blockedQuotePostIds] = await Promise.all([
     sourceIds.length === 0
       ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
-      : loadSalonQuoteSourcesByWorkIds(client, sourceIds),
+      : loadSalonQuoteSourcesByWorkIds(client, sourceIds, viewer),
     loadCardsByPost(client, rows, viewer),
     loadRepliesForPosts(
       client,
@@ -1152,7 +1174,7 @@ export async function loadSalonThreadDetailView(
     await Promise.all([
       sourceIds.length === 0
         ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
-        : loadSalonQuoteSourcesByWorkIds(client, sourceIds),
+        : loadSalonQuoteSourcesByWorkIds(client, sourceIds, viewer),
       loadCardsByPost(client, [row], viewer),
       loadRepliesForPosts(
         client,

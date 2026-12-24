@@ -27,6 +27,8 @@ import { POST as notes } from "../apps/web/src/app/api/mobile/salon/notes/route"
 import { POST as readingBook } from "../apps/web/src/app/api/mobile/reading/book/route";
 import { GET as resolveQuote } from "../apps/web/src/app/api/works/[slug]/quote-resolve/route";
 import { issueCode, exchangeCode } from "../apps/web/src/server/mobile/session";
+import { updateSalonPost } from "../apps/web/src/server/salon/write";
+import { getSessionActor } from "../apps/web/src/server/auth/session";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../packages/db/src/client", async (importOriginal) => ({
@@ -363,6 +365,87 @@ it("checks the quote and chapter visibility in the write, retains the complete s
   });
   expect(await loadPendingTags(db)).toEqual(expect.arrayContaining(["salon", "salon:notes"]));
 });
+it("authorizes members-only sources by slug across reorder and preserves the mobile snapshot on edit", async () => {
+  const actor = (await getSessionActor(db, "web"))!;
+  await db.execute("UPDATE works SET visibility='members_only' WHERE id='w'");
+  await db.execute("UPDATE work_chapters SET visibility='members_only' WHERE slug='ch-17'");
+  const { postId } = await (
+    await post(notes, { ...note, visibility: "members_only", quoteSource })
+  ).json();
+  const detail = () => loadSalonThreadDetailView(db, actor, postId);
+  expect(await loadSalonThreadDetailView(db, null, postId)).toBeNull();
+  expect((await loadSalonNotesView(db, null, {})).items).toHaveLength(0);
+  expect((await loadSalonNotesView(db, actor, {})).items).toHaveLength(1);
+  expect(JSON.stringify(await detail())).toContain(quoteSource.quoteText);
+  const snapshot = async () =>
+    (await db.execute("SELECT source_ref_json FROM salon_posts")).rows[0]?.source_ref_json;
+  const before = await snapshot();
+  await db.execute("UPDATE work_chapters SET sort_order=3 WHERE slug='a'");
+  const edit = (explicit = false) =>
+    updateSalonPost(db, {
+      actor,
+      postId,
+      rawInput: {
+        channel: "notes",
+        title: null,
+        authorSlug: null,
+        visibility: "members_only",
+        bodyMarkdown: "revised",
+        ...(explicit ? { quoteSource: { ...quoteSource, chapterIndex: 2 } } : {}),
+      },
+    });
+  expect(await edit()).toMatchObject({ ok: true });
+  expect(await edit(true)).toMatchObject({ ok: true });
+  expect(await snapshot()).toBe(before);
+  expect(
+    (await db.execute("SELECT referenced_work_ids_json FROM salon_posts")).rows[0]
+      ?.referenced_work_ids_json,
+  ).toBe('["w"]');
+  await db.execute("UPDATE work_chapters SET visibility='draft' WHERE slug='ch-17'");
+  expect(await detail()).toBeNull();
+  expect((await loadSalonNotesView(db, actor, {})).items).toHaveLength(0);
+  expect(await edit()).toMatchObject({ ok: false, code: "chapter_not_found" });
+});
+it("retains a whole-work member quote on edit and hides the note if its parent is unpublished", async () => {
+  const actor = (await getSessionActor(db, "web"))!;
+  await db.execute("UPDATE works SET visibility='members_only' WHERE id='w'");
+  const ref = {
+    targetType: "work",
+    slug: "story",
+    contentRevision: 1,
+    textVersion: 1,
+    paragraphIndex: 0,
+    offsetStart: 0,
+    offsetEnd: 7,
+    quoteText: "preface",
+  };
+  const { postId } = await (
+    await post(notes, { ...note, visibility: "members_only", quoteSource: ref })
+  ).json();
+  expect((await loadSalonThreadDetailView(db, actor, postId))?.item.post.quote?.quoteText).toBe(
+    "preface",
+  );
+  expect(await loadSalonThreadDetailView(db, null, postId)).toBeNull();
+  const edit = () =>
+    updateSalonPost(db, {
+      actor,
+      postId,
+      rawInput: {
+        channel: "notes",
+        title: null,
+        authorSlug: null,
+        visibility: "members_only",
+        bodyMarkdown: "edited",
+      },
+    });
+  expect(await edit()).toMatchObject({ ok: true });
+  const stored = (await db.execute("SELECT source_ref_json FROM salon_posts")).rows[0]
+    ?.source_ref_json;
+  expect(JSON.parse(String(stored))).toMatchObject(ref);
+  await db.execute("UPDATE works SET visibility='draft' WHERE id='w'");
+  expect(await loadSalonThreadDetailView(db, actor, postId)).toBeNull();
+  expect(await edit()).toMatchObject({ ok: false });
+});
 it("replays at the ten-post limit and rejects only a new operation", async () => {
   const original = await (await post(notes, note)).json();
   for (let n = 1; n < 10; n++)
@@ -500,13 +583,25 @@ it("serves authorized co-reading manifest/chapters via /api/mobile/reading/book,
   expect(await manifestRes.json()).toEqual({
     title: "Cat Case",
     contentRevision: 2,
-    chapters: [{ ref: "1", title: "Chapter 1", version: 2 }],
+    chapters: [
+      {
+        ref: "1",
+        chapterId: "rc1",
+        chapterIndex: 1,
+        contentRevision: 2,
+        title: "Chapter 1",
+        version: 2,
+      },
+    ],
   });
 
   const chRes = await post(readingBook, { bookSlug: "cat-case", chapterIndex: 1 });
   expect(chRes.status).toBe(200);
   expect(await chRes.json()).toEqual({
     ref: "1",
+    chapterId: "rc1",
+    chapterIndex: 1,
+    contentRevision: 2,
     title: "Chapter 1",
     html: "<p>Hello co-reading</p>",
     version: 2,

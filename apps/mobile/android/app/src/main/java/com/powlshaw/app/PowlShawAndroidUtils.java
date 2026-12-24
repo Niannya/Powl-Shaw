@@ -14,6 +14,20 @@ import java.util.regex.Pattern;
  */
 final class PowlShawAndroidUtils {
 
+    // Shared by cold launch and warm delivery. Match raw components, including authority
+    // (no userinfo or port), so encoded lookalikes cannot enter the appUrlOpen channel.
+    static boolean isCallback(String action, String data) {
+        if (!"android.intent.action.VIEW".equals(action) || data == null) return false;
+        try {
+            java.net.URI uri = java.net.URI.create(data);
+            return "powlshaw".equals(uri.getScheme()) &&
+                ("session".equals(uri.getRawAuthority()) || "oauth".equals(uri.getRawAuthority())) &&
+                "/callback".equals(uri.getRawPath());
+        } catch (IllegalArgumentException malformed) {
+            return false;
+        }
+    }
+
     static final String DEFAULT_CLIPBOARD_FILENAME = "powlshaw-excerpt.png";
     static final String CLIPBOARD_MEDIA_PREFIX = "powlshaw-clip-";
     static final int MAX_CLIPBOARD_BASE_LENGTH = 80;

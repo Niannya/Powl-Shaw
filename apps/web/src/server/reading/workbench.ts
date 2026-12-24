@@ -18,18 +18,21 @@ export type WorkbenchResult =
   | { readonly ok: false; readonly reason: WorkbenchDenial };
 
 function coReaderOptions(
-  bubbles: readonly MarginBubbleViewDto[],
-): readonly { readonly displayName: string; readonly count: number }[] {
-  const counts = new Map<string, number>();
-  for (const bubble of bubbles) {
-    counts.set(bubble.displayName, (counts.get(bubble.displayName) ?? 0) + 1);
+  bubbles: readonly (MarginBubbleViewDto & { readonly readerKey?: string })[],
+) {
+  const readers = new Map<string, { readerKey: string; displayName: string; count: number }>();
+  for (const { readerKey, displayName } of bubbles) {
+    if (!readerKey) continue;
+    const reader = readers.get(readerKey);
+    if (reader) reader.count++;
+    else readers.set(readerKey, { readerKey, displayName, count: 1 });
   }
-  return [...counts.entries()]
-    .map(([displayName, count]) => ({ displayName, count }))
-    .sort(
-      (left, right) =>
-        right.count - left.count || left.displayName.localeCompare(right.displayName),
-    );
+  return [...readers.values()].sort(
+    (a, b) =>
+      b.count - a.count ||
+      a.displayName.localeCompare(b.displayName) ||
+      a.readerKey.localeCompare(b.readerKey),
+  );
 }
 
 export async function loadReadingWorkbench(

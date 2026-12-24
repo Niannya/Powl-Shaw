@@ -12,6 +12,7 @@
  * the whole chapter arrive in a fixed number of statements, never one per row —
  * and `user_id` never leaves this module: ownership is reduced to `isMine`.
  */
+import { createHmac } from "node:crypto";
 import { CHAPTER_NOTE_PARAGRAPH_INDEX, type MarginBubbleViewDto } from "@powlshaw/contracts";
 
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
@@ -40,7 +41,7 @@ export interface BubbleListFailure {
 
 export interface BubbleListSuccess {
   readonly ok: true;
-  readonly bubbles: readonly MarginBubbleViewDto[];
+  readonly bubbles: readonly (MarginBubbleViewDto & { readonly readerKey?: string })[];
 }
 
 function failure(code: BubbleListErrorCode, status: number): BubbleListFailure {
@@ -140,7 +141,7 @@ export async function listMarginBubbles(
   }
 
   if (!lookup.access.canWriteBubbles) return { ok: true, bubbles: [] };
-  return loadTargetBubbles(client, actorId, "book_chapter", lookup.chapter.id);
+  return loadTargetBubbles(client, actorId, "book_chapter", lookup.chapter.id, book.id);
 }
 
 export async function listWorkMarginBubbles(
@@ -158,6 +159,7 @@ async function loadTargetBubbles(
   actorId: string | null,
   targetType: "work" | "work_chapter" | "book_chapter",
   targetId: string,
+  bookId?: string,
 ): Promise<BubbleListSuccess> {
   const bookChapter = targetType === "book_chapter";
   const readableBubbles = bookChapter
@@ -300,7 +302,11 @@ async function loadTargetBubbles(
     return badge === undefined ? entry : { ...entry, publicProfile: badge };
   };
 
-  const views: MarginBubbleViewDto[] = bubbles.map((bubble) => {
+  const secret =
+    process.env.INTERNAL_REWRITE_SECRET ||
+    (process.env.NODE_ENV !== "production" ? "development-only" : null);
+  if (bookId && !secret) throw new Error("Missing INTERNAL_REWRITE_SECRET");
+  const views = bubbles.map((bubble) => {
     const own = reactionsByBubble.get(bubble.id) ?? [];
     const cleverNames = own
       .filter((reaction) => reaction.kind === "clever")
@@ -320,6 +326,14 @@ async function loadTargetBubbles(
     const bubbleBadge = shareableBubbleIds.has(bubble.id) ? badges.get(bubble.id) : undefined;
     return {
       bubbleRef: bubble.id,
+      ...(bookId && secret
+        ? {
+            readerKey: createHmac("sha256", secret)
+              .update(JSON.stringify(["reading-filter", bookId, bubble.user_id]))
+              .digest("base64url")
+              .slice(0, 22),
+          }
+        : {}),
       displayName:
         bubble.author_id === null && bubbleBadge ? bubbleBadge.nickname : bubble.display_name,
       authorSlug: bubble.author_slug,

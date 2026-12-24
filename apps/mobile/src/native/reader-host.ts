@@ -10,7 +10,13 @@ import {
 import type { Partition } from "./sqlite";
 
 export type ReaderPlan = "C" | "A-prime";
-export type OpenReaderOptions = Partition & { bookId: string; plan: ReaderPlan };
+export type ViewportInsets = { top: number; bottom: number; left: number; right: number };
+export type OpenReaderOptions = Partition & {
+  bookId: string;
+  plan: ReaderPlan;
+  insets?: ViewportInsets;
+};
+export type ReaderAsset = Partition & { bookId: string; path: string; mimeType: string };
 export interface ReaderKey {
   sessionKey: string;
   generation: number;
@@ -32,6 +38,12 @@ export interface SecurityProbe {
   modernBridge?: boolean;
 }
 export interface ReaderHostPlugin {
+  stageAsset(
+    options: ReaderAsset & { base64: string },
+  ): Promise<{ bytes: number; urlPath: string }>;
+  readAssetDataUrl(options: ReaderAsset): Promise<{ dataUrl: string }>;
+  setViewportInsets(insets: ViewportInsets): Promise<void>;
+  renewSession(key: ReaderKey): Promise<ReaderKey & { ttlMs: number }>;
   stageChapter(
     options: Partition & { bookId: string; path: string; html: string },
   ): Promise<{ bytes: number }>;
@@ -45,10 +57,22 @@ export interface ReaderHostPlugin {
   ): Promise<PluginListenerHandle>;
   addListener(
     name: "sessionClosed",
-    callback: (key: ReaderKey) => void,
+    callback: (key: ReaderKey & { expired?: boolean }) => void,
   ): Promise<PluginListenerHandle>;
 }
 class BrowserReader extends WebPlugin implements ReaderHostPlugin {
+  async stageAsset(): Promise<never> {
+    throw this.unavailable("Native storage unavailable");
+  }
+  async readAssetDataUrl(): Promise<never> {
+    throw this.unavailable("Native storage unavailable");
+  }
+  async setViewportInsets(): Promise<never> {
+    throw this.unavailable("No native reader session");
+  }
+  async renewSession(): Promise<never> {
+    throw this.unavailable("No native reader session");
+  }
   async stageChapter(): Promise<{ bytes: number }> {
     return { bytes: 0 };
   }
@@ -103,6 +127,36 @@ export async function openNativeReader(
       void plugin.closeSession({ sessionKey: session.sessionKey, generation: session.generation });
     port?.close();
   }
+  function expired() {
+    if (closed) return;
+    close();
+    onEvent({ type: "error", code: "SESSION_EXPIRED" });
+  }
+  function scheduleRenewal(session: NativeReaderSession) {
+    if (closed) return;
+    const { sessionKey, generation } = session;
+    timer = setTimeout(
+      async () => {
+        try {
+          const renewed = await plugin.renewSession({ sessionKey, generation });
+          if (closed) return;
+          if (
+            renewed.sessionKey !== sessionKey ||
+            renewed.generation !== generation ||
+            !(renewed.ttlMs > 0)
+          ) {
+            expired();
+            return;
+          }
+          session.ttlMs = renewed.ttlMs;
+          scheduleRenewal(session);
+        } catch {
+          expired();
+        }
+      },
+      Math.floor(session.ttlMs * 0.6),
+    );
+  }
   function reload() {
     if (loaded) close();
     loaded = true;
@@ -143,8 +197,10 @@ export async function openNativeReader(
     );
     subscriptions.push(
       await plugin.addListener("sessionClosed", (key) => {
-        if (session?.sessionKey === key.sessionKey && session.generation === key.generation)
-          close();
+        if (session?.sessionKey === key.sessionKey && session.generation === key.generation) {
+          if (key.expired) expired();
+          else close();
+        }
       }),
     );
     session = await plugin.openSession(options);
@@ -152,7 +208,19 @@ export async function openNativeReader(
     const wire: Transport = {
       postMessage(value) {
         if (current.plan === "C") channel?.postMessage(JSON.stringify(value));
-        else void plugin.sendCommand(value as ReaderEnvelope<ReaderCommand>).catch(close);
+        else
+          void plugin
+            .sendCommand(value as ReaderEnvelope<ReaderCommand>)
+            .catch((error: unknown) => {
+              if (
+                typeof error === "object" &&
+                error &&
+                "code" in error &&
+                error.code === "SESSION_EXPIRED"
+              )
+                expired();
+              else close();
+            });
       },
       listen(listener) {
         receive = listener;
@@ -173,7 +241,7 @@ export async function openNativeReader(
         onEvent(event);
       },
     );
-    timer = setTimeout(close, session.ttlMs);
+    scheduleRenewal(current);
     if (session.plan === "C") {
       if (
         !frame?.contentWindow ||

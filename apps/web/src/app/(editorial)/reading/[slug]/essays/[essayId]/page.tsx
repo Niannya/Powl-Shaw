@@ -145,7 +145,7 @@ export default async function ReadingEssayDetailPage(props: {
 
         {needsSpoilerFold ? (
           <p className="mt-5 mb-0 border-l-2 border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
-            作者提示：本文包含关键剧情剧透
+            {p5.essayGenericSpoilerPrompt}
           </p>
         ) : null}
 

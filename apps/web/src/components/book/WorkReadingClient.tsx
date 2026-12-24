@@ -284,9 +284,9 @@ export function WorkReadingClient({
     const backHref = chapterSlugParam
       ? `/works/${encodeURIComponent(view.work.slug)}`
       : (view.backlinks.volume?.href ?? "/home");
-    const bubbleToggleState = (
-      workBubblesEnabled ? p5Reading.workBubblesToggleOn : p5Reading.workBubblesToggleOff
-    ).split("：")[1];
+    const bubbleToggleLabel = workBubblesEnabled
+      ? p5Reading.workBubblesToggleOn
+      : p5Reading.workBubblesToggleOff;
     const centerTitle = view.currentChapter
       ? `${view.work.title} · ${view.currentChapter.title}`
       : view.work.title;
@@ -307,7 +307,7 @@ export function WorkReadingClient({
       ...(isLoggedIn
         ? {
             bubblesToggle: {
-              label: `${readerBar.bubblesToggle}：${bubbleToggleState ?? ""}`,
+              label: bubbleToggleLabel,
               pressed: workBubblesEnabled,
               onClick: () => setWorkBubblesEnabled((prev) => !prev),
             },
@@ -353,7 +353,6 @@ export function WorkReadingClient({
     p5Reading.shareCardActionShort,
     p5Reading.workBubblesToggleOff,
     p5Reading.workBubblesToggleOn,
-    readerBar.bubblesToggle,
     readerBar.toc,
     tocOpen,
     view.backlinks.volume?.href,

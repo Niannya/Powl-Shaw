@@ -29,6 +29,10 @@ import { POST as exchange } from "../apps/web/src/app/api/mobile/session/exchang
 import { POST as logout } from "../apps/web/src/app/api/mobile/session/logout/route";
 import { POST as sync } from "../apps/web/src/app/api/mobile/reading/sync/route";
 import { POST as time } from "../apps/web/src/app/api/mobile/reading/time/route";
+import { loadReadingWorkbench } from "../apps/web/src/server/reading/workbench";
+import { mutateAdminReadingChapter } from "../apps/web/src/server/reading/admin";
+import { pruneMobileHistory } from "../apps/web/src/server/mobile/sync";
+import { pruneExpiredCodes } from "../apps/web/src/server/mobile/session";
 import { GET as feed } from "../apps/web/src/app/api/mobile/circle/feed/route";
 import { POST as validate } from "../apps/web/src/app/api/mobile/circle/validate/route";
 
@@ -303,6 +307,12 @@ it("bounds stream pages, resets on soft deletion and keeps subscriptions private
   );
   const page = await (await read()).json();
   expect(page.changes).toHaveLength(100);
+  expect(page.changes[0]).toMatchObject({
+    entityRef: "9",
+    chapterId: "ch",
+    chapterIndex: 9,
+    contentRevision: 1,
+  });
   expect(page).toMatchObject({ cursor: 100, hasMore: true });
   await setReadingDeleted(client, user, "book", true);
   expect(await (await read()).json()).toMatchObject({
@@ -313,6 +323,126 @@ it("bounds stream pages, resets on soft deletion and keeps subscriptions private
   });
   expect((await sync(post({ userId: "someone-else" }, headers))).status).toBe(400);
 });
+it("separates readers with identical labels and never returns account IDs in the filter", async () => {
+  await enroll();
+  await bubble();
+  const other = await seedUser(client);
+  await client.execute({
+    sql: "INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,note_text,created_at,updated_at) VALUES ('m2','book_chapter','ch',?,'reader','q','shared','now','now')",
+    args: [other],
+  });
+  await client.execute("UPDATE users SET profile_nickname='reader'");
+  const read = async () => {
+    const result = await loadReadingWorkbench(client, user, "book", 9);
+    if (!result.ok) throw Error(result.reason);
+    return JSON.parse(JSON.stringify(result.workbench)) as {
+      bubbles: { readerKey: string }[];
+      coReaderOptions: { readerKey: string; displayName: string }[];
+    };
+  };
+  const { bubbles, coReaderOptions } = await read();
+  expect(coReaderOptions).toHaveLength(2);
+  expect(new Set(coReaderOptions.map((o) => o.displayName)).size).toBe(1);
+  expect(new Set(coReaderOptions.map((o) => o.readerKey)).size).toBe(2);
+  for (const option of coReaderOptions) {
+    expect(option.readerKey).toMatch(/^[\w-]{22}$/);
+    expect(bubbles.filter((b) => b.readerKey === option.readerKey)).toHaveLength(1);
+  }
+  expect(JSON.stringify(coReaderOptions)).not.toContain(other);
+  expect((await read()).coReaderOptions).toEqual(coReaderOptions);
+});
+
+it("resets an existing book subscription exactly once on a chapter rename", async () => {
+  await enroll();
+  const headers = { authorization: "Bearer " + (await device()) };
+  const read = async () =>
+    (await sync(post({ bookSlug: "book", epoch: 1, cursor: 0 }, headers))).json();
+  expect(await read()).toMatchObject({ contentRevision: 1, reset: false });
+  expect(
+    await mutateAdminReadingChapter(client, user, "book", {
+      action: "rename",
+      chapterId: "ch",
+      title: "new",
+    }),
+  ).toMatchObject({ ok: true });
+  expect(await read()).toMatchObject({ contentRevision: 2, reset: true, epoch: 2, cursor: 1 });
+});
+
+it("bounds cleanup and resets only readers behind the compacted floor", async () => {
+  await enroll();
+  const headers = { authorization: "Bearer " + (await device()) };
+  const read = async (cursor: number) =>
+    (await sync(post({ bookSlug: "book", epoch: 1, cursor }, headers))).json();
+  await read(0);
+  await client.execute(
+    "WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2501) INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,op,created_at) SELECT s.id,n.i,'chapter','ch','upsert','now' FROM mobile_streams s,n",
+  );
+  const now = new Date();
+  for (const sql of [
+    "INSERT INTO mobile_session_codes(code_hash,user_id,device_label,expires_at,created_at) SELECT 'code'||i,?,'device',stamp,stamp FROM rows_to_add",
+    "INSERT INTO mobile_mutation_receipts(user_id,operation_id,digest,response_json,created_at) SELECT ?,'op'||i,'hash','{}',stamp FROM rows_to_add",
+  ])
+    await client.execute({
+      sql: `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<502), rows_to_add AS (SELECT i,CASE WHEN i=502 THEN '2099-01-01' ELSE '2001-01-01' END stamp FROM n) ${sql}`,
+      args: [user],
+    });
+  expect(await pruneExpiredCodes(client, now)).toBe(500);
+  expect(await pruneMobileHistory(client, now)).toEqual({
+    mobile_mutation_receipts: 500,
+    mobile_changes: 500,
+  });
+  expect(await read(499)).toMatchObject({ reset: true, cursor: 2501 });
+  expect(await read(500)).toMatchObject({ reset: false, cursor: 600 });
+  expect(await pruneExpiredCodes(client, now)).toBe(1);
+  expect(await pruneMobileHistory(client, now)).toEqual({
+    mobile_mutation_receipts: 1,
+    mobile_changes: 1,
+  });
+  expect(await read(500)).toMatchObject({ reset: true });
+  expect(await read(501)).toMatchObject({ reset: false });
+  expect((await client.execute("SELECT COUNT(*) AS n FROM mobile_changes")).rows[0]?.n).toBe(2000);
+});
+
+it("credits overlapping Bearer intervals exactly once across time and sync without moving resume", async () => {
+  await enroll();
+  const headers = { authorization: "Bearer " + (await device()) };
+  await client.execute(
+    "UPDATE reading_enrollments SET enrolled_at='2020-01-01T00:00:00Z',last_chapter_index=9,last_scroll_paragraph=12",
+  );
+  const endSec = Math.floor(Date.now() / 1000);
+  const payload = {
+    bookSlug: "book",
+    operationId: "spans",
+    spans: [{ startSec: endSec - 60, endSec }],
+  };
+  for (let i = 0; i < 2; i++)
+    expect(await (await time(post(payload, headers))).json()).toMatchObject({
+      ok: true,
+      readingSeconds: 60,
+    });
+  const flush = {
+    bookSlug: "book",
+    operationId: "sync",
+    timeOnly: true,
+    readingIntervals: [{ startEpochSec: endSec - 90, endEpochSec: endSec - 30 }],
+  };
+  const res = await sync(post(flush, headers));
+  expect(await res.json()).toMatchObject({ ok: true, readingSeconds: 90 });
+  expect(await (await time(post(flush, headers))).json()).toMatchObject({
+    ok: true,
+    readingSeconds: 90,
+  });
+  expect((await sync(post({ ...flush, readingIntervals: [] }, headers))).status).toBe(400);
+  expect((await time(post(flush))).status).toBe(401);
+  expect(
+    (
+      await client.execute(
+        "SELECT last_chapter_index,last_scroll_paragraph,reading_seconds FROM reading_enrollments",
+      )
+    ).rows[0],
+  ).toEqual({ last_chapter_index: 9, last_scroll_paragraph: 12, reading_seconds: 90 });
+});
+
 it("registers scoped deltas and refuses sync or time after takedown", async () => {
   await enroll();
   const headers = { authorization: "Bearer " + (await device()) };
