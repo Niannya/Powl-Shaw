@@ -68,7 +68,7 @@ private final class CommunityController: UIViewController, WKNavigationDelegate 
 public final class PowlShawDeviceBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let identifier = "PowlShawDeviceBridgePlugin"
     public let jsName = "PowlShawDeviceBridge"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         "openCommunityView", "closeCommunityView", "exportFile",
         "mobileApiRequest", "lookupTerm", "setPrivacyVeil", "setSystemChrome", "updateDynamicShortcuts", "setBackState"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }

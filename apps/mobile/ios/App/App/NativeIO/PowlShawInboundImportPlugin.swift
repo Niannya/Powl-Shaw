@@ -7,7 +7,7 @@ import UniformTypeIdentifiers
 public final class PowlShawInboundImportPlugin: CAPPlugin, CAPBridgedPlugin, UIDocumentPickerDelegate {
     public let identifier = "PowlShawInboundImportPlugin"
     public let jsName = "PowlShawInboundImport"
-    public let pluginMethods = [
+    public let pluginMethods: [CAPPluginMethod] = [
         "pickDocument", "readStagingRange", "commitStagingToPersonal", "discardStaging"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 

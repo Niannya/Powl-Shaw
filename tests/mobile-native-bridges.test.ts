@@ -765,6 +765,10 @@ describe("native source audit", () => {
     for (const plugin of plugins) {
       expect(activity).toContain("registerPlugin(" + plugin + ".class)");
       expect(scene).toContain(plugin + "()");
+      // Without the result type, Swift infers [CAPPluginMethod?] from the ObjC initializer.
+      expect(read(ios + "NativeIO/" + plugin + ".swift")).toMatch(
+        /pluginMethods:\s*\[CAPPluginMethod\]/,
+      );
       const lines = pbx.split("\n").filter((l) => l.includes(plugin + ".swift"));
       expect(lines).toHaveLength(4);
       const ref = lines
