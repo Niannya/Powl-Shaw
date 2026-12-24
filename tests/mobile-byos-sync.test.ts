@@ -583,3 +583,53 @@ it("drops previously queued orphan mark and memo puts after pulling a remote boo
   await a.engine.push();
   expect(a.cloud.writes.length).toBe(writesBeforePull);
 });
+
+it.each(["keep_cloud", "keep_both", "keep_local"] as const)(
+  "persists the complete chosen mark and replays %s once",
+  async (choice) => {
+    const a = await device(),
+      b = await device("b", a.cloud);
+    const local = {
+      id: "mark",
+      kind: "highlight" as const,
+      locator_json: '{"chapterIndex":1}',
+      quote: "local",
+      note: "first",
+      color: "red",
+      style: "fill",
+      updated_at: 4,
+    };
+    const remote = {
+      ...local,
+      locator_json: '{"chapterIndex":3,"paragraphIndex":4}',
+      quote: "cloud",
+      note: "second",
+      color: "green",
+      style: "wavy",
+      updated_at: 9,
+    };
+    await a.engine.save("marks", local);
+    await b.engine.save("marks", remote);
+    await b.engine.push();
+    await a.engine.pull();
+    const [conflict] = await a.db.list("sync_conflicts", { state: "open" });
+    await a.engine.resolve(conflict!.id, choice);
+    await a.engine.resolve(conflict!.id, choice);
+    await a.engine.push();
+    await b.engine.pull();
+    await b.engine.pull();
+    for (const side of [a, b]) {
+      const rows = await side.db.list("marks");
+      expect(rows).toHaveLength(choice === "keep_both" ? 2 : 1);
+      expect(rows.find((row) => row.id === "mark")).toMatchObject(
+        choice === "keep_cloud" ? remote : local,
+      );
+      if (choice === "keep_both")
+        expect(rows.find((row) => row.id !== "mark")).toMatchObject({
+          ...remote,
+          id: expect.any(String),
+        });
+      expect(await side.db.list("sync_conflicts", { state: "open" })).toEqual([]);
+    }
+  },
+);

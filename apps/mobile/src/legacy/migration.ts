@@ -349,13 +349,14 @@ export function exportLegacyPage(
 export interface MigrationPorts {
   sink: MigrationSink;
   native?: RecordSource;
+  sources?: readonly Source[];
   /** Run exportLegacyPage inside this exact origin and transfer each chunk with backpressure. */
-  exportPage(
+  exportPage?(
     page: typeof LEGACY_LOCAL | typeof LEGACY_REMOTE,
     cursor?: Cursor,
-  ): AsyncIterable<MigrationChunk>;
+  ): AsyncIterable<MigrationChunk> | undefined;
   /** Requests must run with the remote WebView's cookie jar, never in the reader. */
-  remotePost: typeof fetch;
+  remotePost?: typeof fetch;
   exchangePost?: typeof fetch;
   /** Keychain or Keystore. Return only after durable replacement. */
   saveBearer(token: string): Promise<void>;
@@ -380,12 +381,13 @@ export async function exchangeSession(
       signal: controller.signal,
       headers: { "Content-Type": "application/json" },
     } as const;
+    if (!ports.remotePost) throw Error("Legacy session unavailable");
     const challenge = await ports.remotePost(SESSION + "code", {
       ...options,
       credentials: "include",
       body: "{}",
     });
-    if (!challenge.ok) throw new Error("Session challenge failed");
+    if (!challenge.ok) throw new Error("Session challenge failed (" + challenge.status + ")");
     const { code } = await challenge.json();
     checkTime();
     if (typeof code !== "string" || !code) throw new Error("Invalid challenge");
@@ -411,15 +413,45 @@ export async function exchangeSession(
   }
 }
 
+function unavailable(error: unknown) {
+  return (
+    (error instanceof Response && [404, 410, 502, 503, 504].includes(error.status)) ||
+    (error instanceof Error &&
+      (error.name === "NetworkError" ||
+        error.name === "AbortError" ||
+        /offline|unavailable|failed to fetch|fetch failed|network|load failed|not found|\b(404|410|502|503|504)\b/i.test(
+          error.message,
+        )))
+  );
+}
+
 export async function migrateLegacy(ports: MigrationPorts) {
+  const sources = ports.sources ?? ["native", "local", "remote"];
   for (const source of ["native", "local", "remote"] as const) {
+    if (!sources.includes(source)) continue;
     let last = await ports.sink.checkpoint(source);
     if (last === "done") continue;
-    const stream =
-      source === "native"
-        ? (ports.native ?? exportNativeLibrary)(last)
-        : ports.exportPage(source === "local" ? LEGACY_LOCAL : LEGACY_REMOTE, last);
-    for await (const chunk of stream) {
+    const cursor = last;
+    let skipped = false;
+    // Catch transport failures only at the source, never around validation or SQLite writes.
+    async function* readSource() {
+      if (source === "native") {
+        yield* (ports.native ?? exportNativeLibrary)(cursor);
+        return;
+      }
+      try {
+        const stream = ports.exportPage?.(
+          source === "local" ? LEGACY_LOCAL : LEGACY_REMOTE,
+          cursor,
+        );
+        if (stream) yield* stream;
+        else skipped = true;
+      } catch (error) {
+        if (source !== "remote" || !unavailable(error)) throw error;
+        skipped = true;
+      }
+    }
+    for await (const chunk of readSource()) {
       const { key, kind, offset, total, bytes } = chunk;
       const continuing = last && last.offset < last.total;
       if (
@@ -457,22 +489,41 @@ export async function migrateLegacy(ports: MigrationPorts) {
       };
       await ports.sink.commit(source, last, chunk);
     }
+    if (skipped) {
+      if (source === "remote") return;
+      continue;
+    }
     if (last && last.offset !== last.total) throw new Error("Incomplete migration record");
     await ports.sink.commit(source, "done");
   }
-  if (!(await ports.hasBearer())) await exchangeSession(ports);
+  if (sources.includes("remote") && ports.remotePost && !(await ports.hasBearer())) {
+    let saving = false;
+    try {
+      await exchangeSession({
+        ...ports,
+        saveBearer(token) {
+          saving = true;
+          return ports.saveBearer(token);
+        },
+      });
+    } catch (error) {
+      if (saving || !unavailable(error)) throw error;
+    }
+  }
 }
+export const deviceTokenKey = (scope: string) => "device_token_" + scope;
+
 /** Device entry point. The authenticated legacy page and record mapping are
  * supplied by the shell. Neither the page nor the migration job sees the token. */
 export async function migrateOnDevice(
   scope: string,
   write: WriteLegacyChunk,
-  pages: Pick<MigrationPorts, "exportPage" | "remotePost" | "exchangePost">,
+  pages: Pick<MigrationPorts, "sources" | "exportPage" | "remotePost" | "exchangePost"> = {},
 ) {
   if (!Capacitor.isNativePlatform() || !Capacitor.isPluginAvailable("SecureStorage"))
     throw new Error("Native credential storage required");
   const { SecureStorage, KeychainAccess } = await import("@aparajita/capacitor-secure-storage");
-  const key = "powlshaw.device.bearer." + scope;
+  const key = deviceTokenKey(scope);
   const connection = await PowlShawSqlite.openPartition({ partition: "account", scope });
   try {
     await migrateLegacy({

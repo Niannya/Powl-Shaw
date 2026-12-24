@@ -1,3 +1,4 @@
+import type { SyncReadingProgressInput } from "@powlshaw/contracts";
 import { defaultMobileTransport } from "../native/device-bridge";
 import { context, type StoragePartition } from "../storage/repository";
 
@@ -5,6 +6,7 @@ export const SITE_ORIGIN = "https://powlshaw.com";
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 type Endpoint =
   | "reading/sync"
+  | "reading/time"
   | "reading/book"
   | "anthology/pack"
   | "anthology/validate"
@@ -44,4 +46,20 @@ export function account(store: StoragePartition) {
 export async function checked<T>(response: Response): Promise<T> {
   if (!response.ok) throw Error("Mobile request failed (" + response.status + ")");
   return response.json();
+}
+
+export type ReadingTimePayload = { bookSlug: string; operationId: string } & (
+  | { spans: { startSec: number; endSec: number }[] }
+  | { timeOnly: true; readingIntervals: NonNullable<SyncReadingProgressInput["readingIntervals"]> }
+);
+
+export function syncReadingTime(client: MobileClient, payload: ReadingTimePayload) {
+  return client.post("reading/time", payload);
+}
+
+export function syncReadingProgress(
+  client: MobileClient,
+  payload: SyncReadingProgressInput & { operationId: string },
+) {
+  return client.post("reading/sync", payload);
 }

@@ -3,14 +3,18 @@ import { extractFootnotes } from "./footnote-extractor";
 import { checkXml, parseChapter, sanitizeChapter } from "./html-sanitizer";
 import { openZip, safePath, type ByteSource } from "./streaming-zip";
 
+export type EpubAsset = { path: string; mimeType: string; bytes: Uint8Array };
 export type Chapter = {
+  sanitizedHtml: string;
+  assets: EpubAsset[];
+  isFixedLayout: boolean;
   doc: Document;
   notes: ReturnType<typeof extractFootnotes>;
   dispose: () => void;
   fixed: boolean;
 };
 
-function relativeImage(base: string, ref: string) {
+function relativeAsset(base: string, ref: string) {
   if (!ref || /^(?:\/|\s)|[:\\?#]/.test(ref)) return;
   try {
     const url = new URL(ref, "https://book.invalid/" + base);
@@ -25,13 +29,30 @@ export async function openEpub(source: ByteSource) {
   const zip = await openZip(source);
   const urls = new Map<string, () => void>();
   const active = new Set<() => void>();
-  const images = new Map<string, string>();
+  const resources = new Map<string, string>();
   let closed = false;
   async function chapter(item: Item): Promise<Chapter> {
-    if (closed || !["application/xhtml+xml", "text/html"].includes(item.mediaType))
+    const raster = resources.get(item.href)?.startsWith("image/");
+    if (closed || (!raster && !["application/xhtml+xml", "text/html"].includes(item.mediaType)))
       throw new Error("Unsupported spine item");
-    const raw = parseChapter(await zip.text(item.href));
+    const raw = parseChapter(raster ? '<body><img src="page"/></body>' : await zip.text(item.href));
+    // Common fixed-layout pages wrap raster illustrations in SVG. Only lift the image
+    // reference into XHTML, never the SVG itself or any of its active content.
+    for (const svg of raw.querySelectorAll("svg")) {
+      if (!svg.isConnected) continue;
+      const replacements = raw.createDocumentFragment();
+      for (const image of svg.querySelectorAll("image")) {
+        const ref = image.getAttribute("href") ?? image.getAttribute("xlink:href");
+        if (!ref) continue;
+        const img = raw.createElementNS("http://www.w3.org/1999/xhtml", "img");
+        img.setAttribute("src", ref);
+        replacements.append(img);
+      }
+      svg.replaceWith(replacements);
+    }
     const notes = extractFootnotes(raw);
+    const assets = new Map<string, EpubAsset>();
+    const paths = new Map<string, string>();
     const blobs = new Map<string, string>();
     const dispose = () => {
       for (const url of blobs.values()) URL.revokeObjectURL(url);
@@ -40,19 +61,45 @@ export async function openEpub(source: ByteSource) {
     };
     let total = 0;
     try {
-      for (const img of raw.querySelectorAll("img[src]")) {
-        const ref = img.getAttribute("src")!;
-        const path = relativeImage(item.href, ref);
-        if (!path || !images.has(path) || blobs.has(ref)) continue;
+      for (const element of raw.querySelectorAll('img[src],link[rel~="stylesheet"][href]')) {
+        const image = element.localName === "img";
+        const ref = element.getAttribute(image ? "src" : "href")!;
+        const path = raster ? item.href : relativeAsset(item.href, ref);
+        if (!path) continue;
+        const mimeType = resources.get(path);
+        if (!mimeType || (image ? !mimeType.startsWith("image/") : mimeType !== "text/css"))
+          continue;
+        paths.set(ref, path);
+        if (assets.has(path)) continue;
         total += zip.getSize(path);
-        if (total > 32 * 1024 * 1024 || blobs.size >= 256) throw new Error("Image budget");
-        const data = await zip.bytes(path);
-        blobs.set(ref, URL.createObjectURL(new Blob([data], { type: images.get(path)! })));
+        if (total > 32 * 1024 * 1024 || assets.size >= 256) throw new Error("Image budget");
+        const bytes = await zip.bytes(path);
+        assets.set(path, { path, mimeType, bytes });
+        // CSS is archival data only. Never inject an imported stylesheet into the reader.
+        if (image) blobs.set(path, URL.createObjectURL(new Blob([bytes], { type: mimeType })));
       }
       if (closed) throw new Error("Closed");
-      const doc = sanitizeChapter(raw, (ref) => blobs.get(ref));
+      const doc = sanitizeChapter(raw, (ref) => blobs.get(paths.get(ref) ?? ""));
+      const persisted = doc.body.cloneNode(true) as HTMLElement;
+      const byUrl = new Map(Array.from(blobs, ([path, url]) => [url, path]));
+      for (const img of persisted.querySelectorAll("img")) {
+        img.setAttribute("data-ps-asset", byUrl.get(img.getAttribute("src")!)!);
+        img.removeAttribute("src");
+      }
+      for (const link of persisted.querySelectorAll("a[href]")) {
+        link.setAttribute("href", "#ps-" + link.getAttribute("href")!.slice(1));
+      }
+      const fixed = book.rendition.layout === "pre-paginated";
       active.add(dispose);
-      return { doc, notes, dispose, fixed: book.rendition.layout === "pre-paginated" };
+      return {
+        doc,
+        notes,
+        dispose,
+        fixed,
+        isFixedLayout: fixed,
+        sanitizedHtml: persisted.innerHTML,
+        assets: [...assets.values()],
+      };
     } catch (error) {
       dispose();
       throw error;
@@ -98,11 +145,12 @@ export async function openEpub(source: ByteSource) {
       safePath(item.href);
       if (manifest.has(item.href)) throw new Error("Duplicate manifest item");
       manifest.set(item.href, item);
-      if (/^image\/(png|jpeg|gif|webp|avif)$/.test(item.mediaType))
-        images.set(item.href, item.mediaType);
+      if (/^image\/(png|jpeg|gif|webp|avif)$/.test(item.mediaType) || item.mediaType === "text/css")
+        resources.set(item.href, item.mediaType);
     }
     if (!book.sections.length) throw new Error("Empty spine");
     return Object.assign(book, {
+      isFixedLayout: book.rendition.layout === "pre-paginated",
       async chapter(index: number) {
         const section = book.sections[index];
         const item = section && manifest.get(section.id);

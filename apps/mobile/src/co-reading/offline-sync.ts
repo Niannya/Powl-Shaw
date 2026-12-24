@@ -17,6 +17,7 @@ export interface BookFiles {
 }
 interface Chapter {
   ref: string;
+  chapterId?: string;
   title: string;
   version: number;
 }
@@ -130,7 +131,8 @@ export async function installBook(
       asset &&
       asset.state === "ready" &&
       asset.revision === entry.version &&
-      !dirty.has(entry.ref)
+      !dirty.has(entry.ref) &&
+      (!entry.chapterId || !dirty.has(entry.chapterId))
     ) {
       const html = await files.read(asset.relative_path).catch(() => undefined);
       if (typeof html === "string" && (await sha256(encode(html))) === asset.digest)
@@ -295,6 +297,7 @@ type Change = {
   op: string;
   entityKind: string;
   entityRef: string;
+  chapterId?: string;
   rootRef?: string | null;
   reason?: string;
   bookId?: string;
@@ -372,7 +375,10 @@ export async function syncReadingBook(
       }
       if (change.op === "reset") pageReset = true;
       if (change.entityKind === "book") metadataChanged = true;
-      if (change.entityKind === "chapter") dirty.add(change.entityRef);
+      if (change.entityKind === "chapter") {
+        dirty.add(change.entityRef);
+        if (change.chapterId) dirty.add(change.chapterId);
+      }
     }
     if (
       !Number.isSafeInteger(page.cursor) ||
@@ -384,7 +390,8 @@ export async function syncReadingBook(
       (!pageReset && (page.hasMore ? page.cursor <= cursor : page.cursor < cursor))
     )
       throw Error("Invalid reading cursor");
-    reset ||= pageReset;
+    // A replacement EPUB may reuse every chapter version and change only illustrations.
+    reset ||= pageReset || page.contentRevision !== old.book?.content_revision;
     epoch = page.epoch;
     cursor = page.cursor;
   } while (page.hasMore);

@@ -191,24 +191,64 @@ export async function* txtParagraphs(source: ByteSource, encoding: Encoding) {
 const heading =
   /^(?:第[零〇一二三四五六七八九十百千万两壹贰叁\d０-９]+[章回卷节部篇]|序章|序言|尾声|后记|番外|chapter\s+\w+)/iu;
 type ChapterIndex = { title: string; paragraphIndex: number; sourceByteStart: number };
-function indexRow(chapters: ChapterIndex[], row: TxtParagraph, index: number) {
+function chapterStart(row: TxtParagraph, index: number): ChapterIndex | undefined {
   const line = row.text.trim();
   const title = line.length <= 120 && heading.test(line) ? line : "";
   if (title || !index)
-    chapters.push({
+    return {
       title: title || "正文",
       paragraphIndex: index,
       sourceByteStart: row.sourceByteStart,
-    });
+    };
+}
+
+function byteSource(bytes: Uint8Array): ByteSource {
+  return {
+    size: bytes.length,
+    read: async (start, length) => bytes.subarray(start, start + length),
+  };
+}
+
+/** Keep the same paragraph boundaries as byte-based mark rebinding, including whitespace. */
+export async function decodeTxtChaptersFromBytes(rawBytes: Uint8Array, encoding: Encoding) {
+  const chapters: (ChapterIndex & { paragraphs: string[] })[] = [];
+  let count = 0;
+  for await (const row of txtParagraphs(byteSource(rawBytes), encoding)) {
+    const start = chapterStart(row, count++);
+    if (start) chapters.push({ ...start, paragraphs: [] });
+    chapters.at(-1)!.paragraphs.push(row.text);
+  }
+  if (!count) unsupported();
+  return chapters;
 }
 
 type Mark = Parameters<typeof rebindMark>[0];
+function rebindChapterMark<T extends Mark>(
+  mark: T,
+  paragraphs: TxtParagraph[],
+  chapters: ChapterIndex[],
+  encoding: Encoding,
+) {
+  const rebound = rebindMark(mark, paragraphs, encoding);
+  if (rebound.anchor_state !== "bound") return rebound;
+  const globalIndex = rebound.locator.paragraphIndex;
+  const chapterIndex = chapters.findLastIndex((chapter) => chapter.paragraphIndex <= globalIndex);
+  return {
+    ...rebound,
+    chapterIndex,
+    locator: {
+      ...rebound.locator,
+      paragraphIndex: globalIndex - chapters[chapterIndex]!.paragraphIndex,
+    },
+  };
+}
+
 type Generation<T extends Mark> = {
   generation: number;
   encoding: Encoding;
   paragraphs: TxtParagraph[];
   chapters: ChapterIndex[];
-  marks: ReturnType<typeof rebindMark<T>>[];
+  marks: ReturnType<typeof rebindChapterMark<T>>[];
 };
 export async function redecodeTxtBook<T extends Mark>(
   source: ByteSource,
@@ -232,7 +272,8 @@ export async function redecodeTxtBook<T extends Mark>(
     chapters: ChapterIndex[] = [];
   for await (const row of txtParagraphs(source, encoding)) {
     check();
-    indexRow(chapters, row, paragraphs.length);
+    const start = chapterStart(row, paragraphs.length);
+    if (start) chapters.push(start);
     paragraphs.push(row);
   }
   if (!paragraphs.length) unsupported();
@@ -241,7 +282,7 @@ export async function redecodeTxtBook<T extends Mark>(
     encoding,
     paragraphs,
     chapters,
-    marks: old.marks.map((mark) => rebindMark(mark, paragraphs, encoding)),
+    marks: old.marks.map((mark) => rebindChapterMark(mark, paragraphs, chapters, encoding)),
   };
   check();
   await hooks.stage?.(draft);
@@ -284,9 +325,21 @@ export async function importBook(
     }
   }
   progress("hash", 0, "正在读取文件");
+  // Capture the same bounded reads that are hashed, before any decoding.
+  const rawBytes = ext === "txt" ? new Uint8Array(source.size) : undefined;
+  const hashSource: ByteSource = rawBytes
+    ? {
+        size: source.size,
+        async read(offset, length) {
+          const chunk = await readExact(source, offset, length);
+          rawBytes.set(chunk, offset);
+          return chunk;
+        },
+      }
+    : source;
   const stableIdentity =
     "sha256:" +
-    (await streamingSha256(source, (n) =>
+    (await streamingSha256(hashSource, (n) =>
       progress("hash", (60 * n) / source.size, "正在读取文件"),
     ));
   progress("index", 61, "正在解析内容");
@@ -294,7 +347,10 @@ export async function importBook(
     progress("done", 100, "导入完成");
     return { ...result, stableIdentity };
   }
-  if (ext === "epub") return done({ format: "epub" as const, book: await openEpub(source) });
+  if (ext === "epub") {
+    const book = await openEpub(source);
+    return done({ format: "epub" as const, book, isFixedLayout: book.isFixedLayout });
+  }
   if (mobi) {
     const pages = () => mobiPages(source);
     if (options.onPage) {
@@ -318,27 +374,44 @@ export async function importBook(
     }
     return done({ format: "md" as const, pages });
   }
-  if (ext === "txt") {
-    const encoding =
-      options.encoding ?? detectEncoding(await readExact(source, 0, Math.min(block, source.size)));
-    const paragraphs = () => txtParagraphs(source, encoding);
+  if (rawBytes) {
+    const encoding = options.encoding ?? detectEncoding(rawBytes.subarray(0, block));
+    const paragraphs = () => txtParagraphs(byteSource(rawBytes), encoding);
     const chapters: ChapterIndex[] = [];
     let count = 0;
     for await (const row of paragraphs()) {
-      indexRow(chapters, row, count);
+      const start = chapterStart(row, count);
+      if (start) chapters.push(start);
       if (options.onParagraph) await options.onParagraph(row, count);
       count++;
       progress("index", 61 + (38 * row.sourceByteEnd) / source.size, "正在划分章节");
     }
     if (!count) unsupported();
-    return done({ format: "txt" as const, encoding, chapters, paragraphs, paragraphCount: count });
+    return done({
+      format: "txt" as const,
+      rawBytes,
+      encoding,
+      chapters,
+      paragraphs,
+      paragraphCount: count,
+    });
   }
   const comic = await openCbz(source);
   try {
     const pages = [];
     for (let i = 0; i < comic.pages.length; i++) {
-      const { width, height, wide, sourceOrdinal } = await comic.page(i);
-      pages.push({ name: comic.pages[i]!, width, height, wide, sourceOrdinal });
+      const { width, height, wide, sourceOrdinal, bytes, mimeType, assetPath } =
+        await comic.page(i);
+      pages.push({
+        name: comic.pages[i]!,
+        width,
+        height,
+        wide,
+        sourceOrdinal,
+        bytes,
+        mimeType,
+        assetPath,
+      });
       progress("index", 61 + (38 * (i + 1)) / comic.pages.length, "正在读取图片尺寸");
     }
     const ratios = pages

@@ -14,3 +14,6 @@ export {
   type PurgePlan,
 } from "./purge";
 export { importFromGoldenSnapshot, stableIdentity } from "./migrations";
+
+export * from "./asset-store";
+export * from "./golden-store";

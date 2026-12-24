@@ -6,6 +6,7 @@ import { expect, it, vi } from "vitest";
 import { createTextLocator, dotsOverlap } from "@powlshaw/contracts";
 import {
   importBook,
+  decodeTxtChaptersFromBytes,
   streamingSha256,
   redecodeTxtBook,
   txtParagraphs,
@@ -336,7 +337,7 @@ it("admits only bounded layout fields", () => {
 const web = createRequire(resolve("apps/web/package.json"));
 const mobile = createRequire(resolve("apps/mobile/package.json"));
 const { zipSync } = web("fflate") as typeof import("../apps/web/node_modules/fflate");
-function epub(fixed: boolean) {
+function epub(fixed: boolean, illustration?: Uint8Array, spine = "a") {
   return Array.from(
     zipSync({
       mimetype: utf("application/epub+zip"),
@@ -346,13 +347,26 @@ function epub(fixed: boolean) {
       "content.opf": utf(
         '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/"><dc:title>Test</dc:title><meta property="rendition:layout">' +
           (fixed ? "pre-paginated" : "reflowable") +
-          '</meta></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/></manifest><spine><itemref idref="a"/></spine></package>',
+          '</meta></metadata><manifest><item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>' +
+          (illustration
+            ? '<item id="pic" href="art.png" media-type="image/png"/><item id="style" href="style.css" media-type="text/css"/>'
+            : "") +
+          `</manifest><spine><itemref idref="${spine}"/></spine></package>`,
       ),
+      ...(illustration
+        ? { "art.png": illustration, "style.css": utf("pre { white-space: pre-wrap }") }
+        : {}),
       "a.xhtml": [
         utf(
-          '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>' +
-            (fixed ? "第一行到这里结束之后还有第二行。" : "甲乙𠮷丙丁".repeat(1000)) +
-            "</p></body></html>",
+          illustration
+            ? '<html xmlns="http://www.w3.org/1999/xhtml"><head><link rel="stylesheet" href="style.css"/></head><body>' +
+                (fixed
+                  ? '<svg xmlns="http://www.w3.org/2000/svg"><image href="art.png"/></svg>'
+                  : '<h1>Title</h1><blockquote><em>verse</em></blockquote><pre>a\nb</pre><a href="#fn">1</a><aside id="fn">Note</aside><img src="art.png" onerror="bad()"/><img src="https://invalid.example/"/><script>bad()</script>') +
+                "</body></html>"
+            : '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>' +
+                (fixed ? "第一行到这里结束之后还有第二行。" : "甲乙𠮷丙丁".repeat(1000)) +
+                "</p></body></html>",
         ),
         { level: 0 },
       ],
@@ -423,16 +437,17 @@ it("imports EPUB, MD, PalmDOC and comics and measures paginated and scrolling gl
       sharp({ create: { width, height, channels: 3, background: "white" } })
         .png()
         .toBuffer();
+    const illustration = await png(116, 100);
     const comic = Array.from(
       zipSync({
-        "1.png": await png(116, 100),
+        "1.png": illustration,
         "2.png": await png(115, 100),
         "3.png": await png(100, 220),
         "4.png": await png(100, 260),
       }),
     );
     const data = await page.evaluate(
-      async ({ normal, fixed, mobi, comic }) => {
+      async ({ normal, fixed, mobi, comic, illustrated }) => {
         const api = (
           window as unknown as {
             Api: typeof import("../apps/mobile/src/reader/native-controller") &
@@ -444,6 +459,23 @@ it("imports EPUB, MD, PalmDOC and comics and measures paginated and scrolling gl
           size: arr.length,
           read: async (i: number, n: number) => Uint8Array.from(arr.slice(i, i + n)),
         });
+        const preserved = [];
+        for (const arr of illustrated) {
+          const result = await api.importBook(src(arr), "illustrated.epub");
+          if (result.format !== "epub") throw Error();
+          const chapter = await result.book.chapter(0);
+          chapter.dispose();
+          result.book.destroy();
+          preserved.push({
+            fixed: result.isFixedLayout,
+            html: chapter.sanitizedHtml,
+            assets: chapter.assets.map((asset) => [
+              asset.path,
+              asset.mimeType,
+              Array.from(asset.bytes),
+            ]),
+          });
+        }
         const layouts = [];
         for (const arr of [normal, fixed]) {
           const b = await api.importBook(src(arr), "x.epub");
@@ -613,11 +645,22 @@ it("imports EPUB, MD, PalmDOC and comics and measures paginated and scrolling gl
           offsets,
           applied,
           writingMode,
+          preserved,
+          firstPage: [
+            cb.pages[0]!.assetPath,
+            cb.pages[0]!.mimeType,
+            Array.from(cb.pages[0]!.bytes),
+          ],
           wide: cb.pages.map((p) => p.wide),
           strip: cb.autoScroll,
         };
       },
       {
+        illustrated: [
+          epub(false, illustration),
+          epub(true, illustration),
+          epub(true, illustration, "pic"),
+        ],
         normal: epub(false),
         fixed: epub(true),
         comic,
@@ -635,8 +678,58 @@ it("imports EPUB, MD, PalmDOC and comics and measures paginated and scrolling gl
       writingMode: "vertical-rl",
       applied: 5,
     });
+    expect(data.firstPage).toEqual(["1.png", "image/png", Array.from(illustration)]);
+    for (const [i, chapter] of data.preserved.entries()) {
+      expect(chapter.fixed).toBe(i > 0);
+      expect(chapter.assets).toContainEqual(["art.png", "image/png", Array.from(illustration)]);
+      if (i < 2)
+        expect(chapter.assets).toContainEqual([
+          "style.css",
+          "text/css",
+          Array.from(utf("pre { white-space: pre-wrap }")),
+        ]);
+      expect(chapter.html).toContain('data-ps-asset="art.png"');
+      expect(chapter.html).not.toMatch(/blob:|script|onerror|https:|bad\(/);
+    }
+    expect(data.preserved[0]!.html).toContain(
+      '<h1>Title</h1><blockquote><em>verse</em></blockquote><pre>a\nb</pre><a href="#ps-fn">1</a><aside id="ps-fn">Note</aside>',
+    );
     expect(data.offsets.every((n) => n && n > 0)).toBe(true);
   } finally {
     await browser.close();
   }
 }, 30000);
+
+it("retains original TXT bytes and rebinds byte offsets to chapter-local paragraphs", async () => {
+  const prefix = utf("Chapter 1\r\nabc\r\nChapter 2\r\n");
+  const bytes = Uint8Array.from([...prefix, 164, 164, 164, 229]);
+  const result = await importBook(source(bytes), "book.txt", { encoding: "gb18030" });
+  if (result.format !== "txt") throw Error();
+  expect(result.rawBytes).toEqual(bytes);
+  const chapters = await decodeTxtChaptersFromBytes(result.rawBytes, "big5");
+  expect(chapters.map((c) => c.paragraphs)).toEqual([
+    ["Chapter 1", "abc"],
+    ["Chapter 2", "中文"],
+  ]);
+  const next = await redecodeTxtBook(
+    source(result.rawBytes),
+    "big5",
+    {
+      generation: 1,
+      marks: [
+        {
+          quote: "いゅ",
+          locator: createTextLocator("いゅ", 0, 2, 3, {
+            sourceByteStart: prefix.length,
+            sourceByteEnd: bytes.length,
+          }),
+        },
+      ],
+    },
+    { swap: () => {} },
+  );
+  expect(next.marks[0]).toMatchObject({
+    chapterIndex: 1,
+    locator: { paragraphIndex: 1, startUtf16: 0, endUtf16: 2 },
+  });
+});

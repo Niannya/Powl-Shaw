@@ -13,15 +13,9 @@ import {
 } from "@powlshaw/contracts";
 import { Icon } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
+import type { ComicPageItem } from "@/storage/ui-types";
 
-export interface ComicPageItem {
-  readonly assetId: string;
-  readonly sourceOrdinal: number;
-  readonly label: string;
-  readonly src: string;
-  readonly width: number;
-  readonly height: number;
-}
+export type { ComicPageItem };
 
 export type ComicCanvasMode = "dark-gray" | "pure-black" | "paper";
 export type ComicReadDirection = "rtl" | "ltr" | "scroll";

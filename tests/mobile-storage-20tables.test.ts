@@ -17,6 +17,21 @@ import {
   type DualPartitionStore,
 } from "../apps/mobile/src/storage";
 
+import type {
+  GoldenStateSnapshot,
+  StoredBook,
+  StoredMark,
+} from "../apps/mobile/src/storage/golden-store";
+import * as storageRepository from "../apps/mobile/src/storage/repository";
+import * as nativeModule from "../apps/mobile/src/native";
+import {
+  DEFAULT_READER_PREFS,
+  mirrorAccountPartition,
+  importLocalBookFile,
+  loadAsset,
+  redecodeTxtBookFromStoredBytes,
+} from "../apps/mobile/src/storage";
+
 let dir: string, store: DualPartitionStore, db: StoragePartition;
 let crash: string, busy: string;
 const revoke = vi.fn(),
@@ -584,4 +599,603 @@ it("keeps reads blocked when a second queued purge fails after the first succeed
   } finally {
     hooks.quarantineDelete = originalQuarantine;
   }
+});
+
+function goldenBook(id: string): StoredBook {
+  return {
+    id,
+    stableIdentity: "reading:" + id,
+    sourceKind: "reading_book",
+    format: "共读",
+    title: id,
+    author: "author",
+    progressPct: 0,
+    progressLabel: "",
+    chapterTitle: "",
+    lastOpenedAt: 1,
+    chapters: [],
+  };
+}
+function goldenMark(id: string, bookId: string): StoredMark {
+  return {
+    id,
+    bookId,
+    chapterIndex: 0,
+    paragraphIndex: 0,
+    startUtf16: 0,
+    endUtf16: 4,
+    quote: "text",
+    note: "mine",
+    color: "red",
+    style: "fill",
+    createdAt: 10,
+  };
+}
+function golden(...books: StoredBook[]): GoldenStateSnapshot {
+  return {
+    accountScope: "guest",
+    storageBackend: "sqlite-native",
+    revision: 1,
+    books,
+    marks: [],
+    memos: {},
+    progress: {},
+    readingDays: {},
+    prefs: DEFAULT_READER_PREFS,
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.doUnmock("../apps/mobile/src/native");
+  vi.doUnmock("../apps/mobile/src/storage/repository");
+  vi.doUnmock("../apps/mobile/src/formats/importer");
+  vi.doUnmock("../apps/mobile/src/byos");
+  vi.doUnmock("../apps/mobile/src/legacy/migration");
+  vi.doUnmock("../apps/mobile/node_modules/@aparajita/capacitor-secure-storage/dist/esm/index.js");
+  vi.resetModules();
+});
+
+// Keep the production schema, transactions, purge and reconciliation. Substitute only
+// the native transport and the device-local KV connection.
+const secure = {
+  get: vi.fn(async (key: string) => (key.startsWith("device_token_") ? "token" : null)),
+  set: vi.fn(),
+  remove: vi.fn(),
+};
+async function nativeGolden() {
+  vi.resetModules();
+  vi.doMock(
+    "../apps/mobile/node_modules/@aparajita/capacitor-secure-storage/dist/esm/index.js",
+    () => ({ SecureStorage: secure }),
+  );
+  const files = new Map<string, string>();
+  const kv = new Map<string, string>();
+  vi.doMock("../apps/mobile/src/native", () => ({
+    ...nativeModule,
+    hasNativeSqlite: () => true,
+    PowlShawSqlite: {
+      openPartition: async () => ({ handle: "device" }),
+      execute: async ({ params }: { params?: string[] }) => {
+        if (params) kv.set(params[0]!, params[1]!);
+      },
+      query: async ({ params }: { params?: string[] }) => ({
+        rows: params
+          ? kv.has(params[0]!)
+            ? [{ value_json: kv.get(params[0]!) }]
+            : []
+          : [{ name: "revision" }],
+      }),
+      writePartitionFile: async ({ path, text }: { path: string; text: string }) => {
+        files.set(path, text);
+      },
+      readPartitionFile: async ({ path }: { path: string }) => ({ text: files.get(path) }),
+      deletePartitionFile: async ({ path }: { path: string }) => {
+        files.delete(path);
+      },
+    },
+  }));
+  vi.doMock("../apps/mobile/src/storage/repository", () => ({
+    ...storageRepository,
+    openDualPartitionStore: async () => store,
+  }));
+  const api = await import("../apps/mobile/src/storage/golden-store");
+  api.beginAccountSession("guest");
+  return api;
+}
+
+it("commits account deletions with bookmarks and memos, keeping detached notes until explicit deletion", async () => {
+  const initial = golden(goldenBook("a"));
+  await mirrorAccountPartition(db, {
+    ...initial,
+    marks: [goldenMark("m", "a")],
+    memos: { a: "memo" },
+    progress: {
+      a: { bookId: "a", chapterIndex: 0, progressPct: 0, bookmarkedChapters: [1], updatedAt: 1 },
+    },
+  });
+  expect((await db.list("marks")).map((m) => m.id).sort()).toEqual(["bookmark:a:1", "m", "memo:a"]);
+  await db.put("marks", {
+    id: "detached",
+    kind: "note",
+    anchor_state: "detached",
+    note: "keep",
+    updated_at: 3,
+  });
+  const api = await nativeGolden();
+  expect(await api.saveGoldenState(initial)).toEqual({ ok: true });
+  const loaded = await api.loadAccountPartitionState("guest");
+  expect(loaded.marks.map((m) => m.id)).toEqual(["detached"]);
+  expect(loaded.memos).toEqual({});
+  expect(loaded.progress.a?.bookmarkedChapters).toEqual([]);
+  expect((await db.list("marks")).map((m) => m.id)).toEqual(["detached"]);
+  await mirrorAccountPartition(db, { ...initial, deletedAccountMarkIds: ["detached"] });
+  expect(await db.list("marks")).toEqual([]);
+  vi.spyOn(store, "account").mockRejectedValueOnce(Error("disk full"));
+  expect(await api.saveGoldenState(initial)).toEqual({ ok: false, error: "disk full" });
+  expect(api.lastAccountPersistenceError).toBe("disk full");
+});
+
+it("checks active first and purges only confirmed withdrawals, with detached authored data surviving reload", async () => {
+  const api = await nativeGolden();
+  const state = {
+    ...golden(goldenBook("a"), goldenBook("b")),
+    marks: [goldenMark("m", "b"), { ...goldenMark("h", "b"), note: "" }],
+    memos: { b: "memo" },
+  };
+  await api.mirrorAccountPartition(db, state);
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+    const { bookSlug } = JSON.parse(String(init.body));
+    calls.push(bookSlug);
+    if (bookSlug === "a") throw Error("offline");
+    return Response.json({ error: "taken_down" }, { status: 410 });
+  });
+  const result = await api.revalidateAccountBooksOnStartup({
+    accountScope: "guest",
+    bearer: "token",
+    activeBookId: "b",
+    state,
+  });
+  expect(calls).toEqual(["b", "a"]);
+  expect(result).toMatchObject({ activeBookRevoked: true, revokedBookIds: ["b"] });
+  expect(result.nextState.marks).toMatchObject([{ id: "m", anchorState: "detached", quote: "" }]);
+  expect(quarantine).toHaveBeenCalled();
+  await api.mirrorAccountPartition(db, state);
+  expect((await db.list("local_books")).map((b) => b.id)).toEqual(["a"]);
+  const rows = await db.list("marks");
+  expect(rows.map((m) => m.id).sort()).toEqual(["m", "memo:b"]);
+  for (const m of rows)
+    expect(m).toMatchObject({ book_id: null, quote: null, anchor_state: "detached" });
+});
+
+it("reconciles new enrollments while validating every downloaded book", async () => {
+  const api = await nativeGolden();
+  const state = golden(goldenBook("a"));
+  await api.mirrorAccountPartition(db, state);
+  await db.put("local_books", { ...book("cached", "reading_book"), remote_ref: "reading:cached" });
+  const checks: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const { bookSlug, chapterIndex } = JSON.parse(String(init.body));
+    if (!bookSlug) return Response.json({ books: [{ id: "b", slug: "b" }] });
+    if (url.endsWith("/sync")) {
+      checks.push(bookSlug);
+      if (bookSlug === "cached") return Response.json({ error: "not_found" }, { status: 404 });
+      return Response.json({
+        epoch: 1,
+        cursor: 1,
+        reset: true,
+        changes: [],
+        hasMore: false,
+        contentRevision: 1,
+      });
+    }
+    if (bookSlug === "cached") return Response.json({ error: "not_found" }, { status: 404 });
+    return Response.json(
+      chapterIndex
+        ? { version: 1, html: "<p>text</p>" }
+        : { title: bookSlug, chapters: [{ ref: "1", title: "chapter", version: 1 }] },
+    );
+  });
+  const outcome = await api.syncAccountCoReadingBooks(state, "guest", "token");
+  expect(checks).toEqual(["a", "cached", "b"]);
+  expect(outcome.hydratedBooks?.map((b) => b.id).sort()).toEqual(["a", "b", "cached"]);
+});
+
+function deferred<T>() {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+it("invalidates a late account revalidation even after switching back to the original account", async () => {
+  const api = await nativeGolden();
+  const late = deferred<Response>();
+  vi.stubGlobal("fetch", () => late.promise);
+  const pending = api.revalidateAccountBooksOnStartup({
+    accountScope: "guest",
+    bearer: "token",
+    state: golden(goldenBook("a")),
+  });
+  api.beginAccountSession("other");
+  api.beginAccountSession("guest");
+  late.resolve(Response.json({ error: "taken_down" }, { status: 410 }));
+  await expect(pending).rejects.toThrow("Account session changed");
+  expect(quarantine).not.toHaveBeenCalled();
+});
+
+it("round trips raw TXT bytes and maps a rebound mark to a trimmed chapter-local offset", async () => {
+  const text = Array.from({ length: 81 }, (_, i) => "line " + i).join("\n") + "\n\n   the target";
+  const book = await importLocalBookFile(new File([text], "test.txt"));
+  const raw = await loadAsset({
+    partition: "personal",
+    bookId: book.id,
+    path: "source-raw.bin",
+    mimeType: "application/octet-stream",
+  });
+  expect(new TextDecoder().decode(raw)).toBe(text);
+  const result = await redecodeTxtBookFromStoredBytes(
+    JSON.parse(JSON.stringify(book)),
+    "utf-8",
+    { partition: "personal" },
+    [
+      {
+        ...goldenMark("m", book.id),
+        chapterIndex: 1,
+        paragraphIndex: 1,
+        quote: "target",
+        startUtf16: 4,
+        endUtf16: 10,
+      },
+    ],
+  );
+  expect(result.book.chapters[1]?.paragraphs[1]).toBe("the target");
+  expect(result.marks[0]).toMatchObject({
+    chapterIndex: 1,
+    paragraphIndex: 1,
+    startUtf16: 4,
+    endUtf16: 10,
+    anchorState: "anchored",
+  });
+});
+
+it("persists comic page bytes and keeps object URLs live until disposal", async () => {
+  const close = vi.fn();
+  vi.doMock("../apps/mobile/src/formats/importer", () => ({
+    importBook: async () => ({
+      format: "cbz",
+      stableIdentity: "sha256:comic",
+      pages: [{}, {}],
+      close,
+      autoScroll: false,
+      page: async (i: number) => ({
+        blob: new Blob(["page" + i], { type: "image/png" }),
+        width: 10,
+        height: 20,
+        sourceOrdinal: i,
+      }),
+    }),
+  }));
+  const api = await import("../apps/mobile/src/storage/golden-store");
+  const book = JSON.parse(
+    JSON.stringify(await api.importLocalBookFile(new File(["comic"], "comic.zip"))),
+  );
+  expect(close).toHaveBeenCalledOnce();
+  expect(book.comicPages[1]).toMatchObject({
+    src: "comic-p1.png",
+    assetPath: "comic-p1.png",
+    mimeType: "image/png",
+  });
+  const view = await api.resolveComicPageUrls(book);
+  expect(await (await fetch(view.pages[1]!.src)).text()).toBe("page1");
+  view.dispose();
+  await expect(fetch(view.pages[0]!.src)).rejects.toThrow();
+  const again = await api.resolveComicPageUrls(book);
+  expect(await (await fetch(again.pages[0]!.src)).text()).toBe("page0");
+  again.dispose();
+});
+
+it("retains sanitized fixed-layout markup, footnotes and images after closing the EPUB", async () => {
+  const url = URL.createObjectURL(new Blob(["image"], { type: "image/png" }));
+  let src = url;
+  const img = {
+    getAttribute: () => src,
+    setAttribute: (_: string, value: string) => {
+      src = value;
+    },
+  };
+  const doc = {
+    querySelector: () => ({ textContent: "title" }),
+    querySelectorAll: (q: string) => (q === "img[src]" ? [img] : []),
+    body: {
+      get innerHTML() {
+        return '<h1>title</h1><pre>verse</pre><img src="' + src + '">';
+      },
+    },
+  };
+  vi.doMock("../apps/mobile/src/formats/importer", () => ({
+    importBook: async () => ({
+      format: "epub",
+      stableIdentity: "sha256:epub",
+      book: {
+        sections: [{}],
+        destroy: vi.fn(),
+        chapter: async () => ({
+          doc,
+          fixed: true,
+          notes: new Map([["n", []]]),
+          dispose: () => URL.revokeObjectURL(url),
+        }),
+      },
+    }),
+  }));
+  const api = await import("../apps/mobile/src/storage/golden-store");
+  const assets = await import("../apps/mobile/src/storage/asset-store");
+  const book = await api.importLocalBookFile(new File(["epub"], "book.epub"));
+  const chapter = book.chapters[0]!;
+  const preview = await api.resolveEpubChapterHtml(book, chapter);
+  expect(preview.sanitizedHtml).toContain('src="blob:');
+  preview.dispose();
+  expect(chapter).toMatchObject({
+    isFixedLayout: true,
+    footnotes: [{ id: "n" }],
+    sanitizedHtml: '<h1>title</h1><pre>verse</pre><img src="epub-0-0.png">',
+  });
+  expect(
+    new TextDecoder().decode(
+      await assets.loadAsset({
+        partition: "personal",
+        bookId: book.id,
+        path: "epub-0-0.png",
+        mimeType: "image/png",
+      }),
+    ),
+  ).toBe("image");
+});
+
+it.each(["keep_both", "keep_cloud", "keep_local"] as const)(
+  "reloads complete authoritative BYOS mark rows after %s",
+  async (resolution) => {
+    const api = await nativeGolden();
+    const personal = store.personal;
+    await personal.put("local_books", book("private", "local"));
+    await personal.put("marks", {
+      id: "mark",
+      kind: "note",
+      book_id: "private",
+      note: "mine",
+      updated_at: 2,
+    });
+    const [local] = await personal.list("marks");
+    const remote = {
+      ...local,
+      note: "cloud",
+      quote: "remote",
+      style: "line",
+      locator_json: JSON.stringify({
+        chapterIndex: 3,
+        paragraphIndex: 5,
+        startUtf16: 2,
+        endUtf16: 8,
+      }),
+    };
+    const conflictId = "byos:powlshaw-personal:branch";
+    await personal.put("sync_conflicts", {
+      id: conflictId,
+      entity_ref: '["marks",{"id":"mark"}]',
+      local_version_json: JSON.stringify(local),
+      remote_version_json: JSON.stringify(remote),
+      state: "open",
+      created_at: 10,
+    });
+    const { mergedState } = await api.resolveByosConflict({
+      conflictId,
+      entityKind: "mark",
+      entityRef: "mark",
+      remoteText: "cloud",
+      resolution,
+      currentState: golden(),
+    });
+    expect(mergedState?.marks).toHaveLength(resolution === "keep_both" ? 2 : 1);
+    if (resolution !== "keep_local")
+      expect(mergedState?.marks.find((m) => m.note === "cloud")).toMatchObject({
+        quote: "remote",
+        style: "line",
+        chapterIndex: 3,
+        paragraphIndex: 5,
+        startUtf16: 2,
+        endUtf16: 8,
+      });
+    if (resolution !== "keep_cloud")
+      expect(mergedState?.marks.some((m) => m.note === "mine")).toBe(true);
+  },
+);
+
+function mockByos(refresh: () => Promise<{ access_token: string; refresh_token?: string }>) {
+  const objects = new Map<string, Uint8Array>();
+  const begin = vi.fn(async (path: string, size: number) => {
+    const bytes = new Uint8Array(size);
+    return {
+      send: async (offset: number, part: Uint8Array) => {
+        bytes.set(part, offset);
+        objects.set(path, bytes);
+        return offset + part.length;
+      },
+      status: async () => 0,
+    };
+  });
+  vi.doMock("../apps/mobile/src/byos", async (importActual) => {
+    const actual = await importActual<typeof import("../apps/mobile/src/byos")>();
+    return {
+      ...actual,
+      oauth: () => ({ ok: true, refresh }),
+      OneDriveClient: class {
+        begin = begin;
+        async list() {
+          return [];
+        }
+        async read(path: string, start?: number, end?: number) {
+          const bytes = objects.get(path);
+          return bytes ? { bytes: bytes.slice(start, end), etag: "ok" } : null;
+        }
+        async write(path: string, bytes: Uint8Array) {
+          objects.set(path, bytes);
+        }
+      },
+    };
+  });
+  return { objects, begin };
+}
+it("uploads original bytes, downloads by hash, skips released content and publishes subsequent prefs", async () => {
+  const { begin, objects } = mockByos(async () => ({ access_token: "access" }));
+  const api = await nativeGolden();
+  const file = await api.importLocalBookFile(new File(["first line"], "book.txt"));
+  api.connectByos("onedrive");
+  const first = await api.runByosSync("onedrive", "refresh", golden(file));
+  expect(begin).toHaveBeenCalledOnce();
+  const downloaded = await api.downloadByosBookContent(file.id);
+  expect(downloaded?.chapters[0]?.paragraphs).toEqual(["first line"]);
+  await api.runByosSync("onedrive", "refresh", {
+    ...first.mergedState,
+    prefs: { ...DEFAULT_READER_PREFS, baseFontSize: 23 },
+  });
+  expect(begin).toHaveBeenCalledOnce();
+  const journals = [...objects.values()].map((bytes) => new TextDecoder().decode(bytes));
+  expect(journals.some((text) => text.includes('baseFontSize\\"' + ":23"))).toBe(true);
+  const [row] = await store.personal.list("local_books");
+  await store.personal.put("local_books", { ...row!, local_file_released: 1 });
+  expect(await api.downloadByosBookContent(file.id)).toBeNull();
+});
+
+it("rejects a late OAuth refresh across disconnect and reconnect", async () => {
+  const late = deferred<{ access_token: string; refresh_token: string }>();
+  const started = deferred<void>();
+  mockByos(() => {
+    started.resolve();
+    return late.promise;
+  });
+  const api = await nativeGolden();
+  api.connectByos("onedrive");
+  const pending = api.runByosSync("onedrive", "secret", golden());
+  await started.promise;
+  const disconnect = api.disconnectByos();
+  api.connectByos("onedrive");
+  late.resolve({ access_token: "old", refresh_token: "rotated" });
+  await expect(pending).rejects.toThrow("BYOS connection changed");
+  await disconnect;
+  expect(secure.remove).toHaveBeenCalledWith("byos_refresh_onedrive");
+  expect(secure.set).not.toHaveBeenCalled();
+  expect(await store.personal.list("sync_outbox")).toHaveLength(0);
+});
+
+it("keeps retries and rejected Salon drafts visible, and batches time independently of progress", async () => {
+  const api = await nativeGolden();
+  const requests: { url: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    requests.push({ url, body: JSON.parse(String(init.body)) });
+    if (url.endsWith("/notes"))
+      return Response.json({}, { status: requests.length === 1 ? 503 : 422 });
+    return Response.json({ ok: true });
+  });
+  for (const bodyMarkdown of ["retry", "review"])
+    await api.enqueueDurableSalonNote("guest", { bodyMarkdown, visibility: "public" }, "token");
+  expect((await api.loadAccountSalonOutbox("guest")).map((d) => d.state).sort()).toEqual([
+    "needs_user_action",
+    "retrying",
+  ]);
+  const session = { accountScope: "guest", bearer: "token", bookSlug: "abc" };
+  await api.syncCoReadingTime({
+    ...session,
+    intervals: Array.from({ length: 25 }, (_, i) => ({ startEpochSec: i, endEpochSec: i + 1 })),
+  });
+  await api.syncCoReadingProgress({
+    ...session,
+    lastChapterIndex: 1,
+    lastScrollParagraph: 2,
+    completedChapterIndices: [],
+  });
+  expect(
+    requests.filter((r) => r.url.endsWith("/reading/time")).map((r) => r.body.readingIntervals),
+  ).toMatchObject([expect.any(Array), [{ startEpochSec: 24, endEpochSec: 25 }]]);
+  expect(requests.at(-1)?.url).toContain("/reading/sync");
+});
+
+it("coalesces native upgrade runs and skips a completed legacy checkpoint", async () => {
+  const migrateOnDevice = vi.fn(async (scope: string) => {
+    for (const source of ["native", "local", "remote"])
+      await db.put("jobs", {
+        id: "v0.2.12:acct:" + scope + ":" + source,
+        kind: "migrate",
+        root_ref: source,
+        generation: 1,
+        phase: "done",
+        checkpoint_json: '"done"',
+      });
+  });
+  vi.doMock("../apps/mobile/src/legacy/migration", () => ({
+    migrateOnDevice,
+    exportLegacyPage: vi.fn(),
+    LEGACY_REMOTE: "https://powlshaw.com/mobile-migrate",
+  }));
+  const api = await nativeGolden();
+  const start = () => api.runPendingLegacyMigrationOnStartup("guest");
+  expect(await Promise.all([start(), start()])).toEqual([true, true]);
+  expect(await start()).toBe(true);
+  expect(migrateOnDevice).toHaveBeenCalledOnce();
+  expect(secure.get).toHaveBeenCalledWith("device_token_guest");
+});
+
+it("uses the native reader for images and private partition files for raw bytes", async () => {
+  const reader = {
+    stageAsset: vi.fn(async () => ({ bytes: 3, urlPath: "page.jpg" })),
+    readAssetDataUrl: vi.fn(async () => ({ dataUrl: "data:image/jpeg;base64,AID/" })),
+  };
+  vi.doMock("../apps/mobile/src/native", async () => {
+    const files = new Map<string, string>();
+    return {
+      ...nativeModule,
+      hasNativeSqlite: () => true,
+      PowlShawReaderHost: reader,
+      PowlShawSqlite: {
+        writePartitionFile: async ({ path, text }: { path: string; text: string }) => {
+          files.set(path, text);
+        },
+        readPartitionFile: async ({ path }: { path: string }) => ({ text: files.get(path) }),
+      },
+    };
+  });
+  vi.resetModules();
+  const assets = await import("../apps/mobile/src/storage/asset-store");
+  const image = {
+    partition: "personal" as const,
+    bookId: "id",
+    path: "page.jpg",
+    mimeType: "image/jpeg",
+  };
+  const bytes = new Uint8Array([0, 128, 255]);
+  await assets.storeAsset(image, bytes);
+  expect(reader.stageAsset).toHaveBeenCalledWith({ ...image, base64: "AID/" });
+  expect(await assets.loadAsset(image)).toEqual(bytes);
+  const source = { ...image, path: "source-raw.bin", mimeType: "application/octet-stream" };
+  await assets.storeAsset(source, bytes);
+  expect(await assets.loadAsset(source)).toEqual(bytes);
+  expect(reader.stageAsset).toHaveBeenCalledOnce();
+});
+
+it("re-decodes the original byte sequence instead of re-encoding displayed TXT", async () => {
+  const encoded = new Uint8Array([0xd6, 0xd0, 0xce, 0xc4]);
+  const book = await importLocalBookFile(new File([encoded], "gb.txt"));
+  const changed = {
+    ...book,
+    chapters: book.chapters.map((c) => ({ ...c, paragraphs: ["wrong"] })),
+  };
+  const result = await redecodeTxtBookFromStoredBytes(changed, "gb18030", {
+    partition: "personal",
+  });
+  expect(result.book.chapters[0]?.paragraphs).toEqual(["中文"]);
 });

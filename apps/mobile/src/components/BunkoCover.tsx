@@ -5,25 +5,10 @@
  * - Tokens: Deterministic 5-tier `paperIndex` (`--cover-bg`), 22% OKLab Obi Strip (`2.5%` day / `4.0%` night), `@container` LOD 0 / 1 / 2
  */
 import type { CSSProperties } from "react";
-import { computePaperIndex, type BookSourceKind } from "@/lib/mobile-tokens";
+import { computePaperIndex } from "@/lib/mobile-tokens";
+import type { BunkoBookItem } from "@/storage/ui-types";
 
-export interface BunkoBookItem {
-  readonly id: string;
-  readonly stableIdentity: string;
-  readonly title: string;
-  readonly author: string;
-  readonly sourceKind: BookSourceKind;
-  readonly format: "EPUB" | "TXT" | "MD" | "CBZ" | "固定版式" | "共读" | "合订卷" | "单篇";
-  readonly progressPct: number;
-  readonly progressLabel: string;
-  readonly chapterTitle: string;
-  readonly zoneAccent?: "core" | "salon";
-  readonly coverImage?: {
-    readonly src: string;
-    readonly width: number;
-    readonly height: number;
-  };
-}
+export type { BunkoBookItem };
 
 function classifyTitleLength(title: string): "tiny" | "short" | "medium" | "long" {
   const chars = Array.from(title.replace(/[《》「」『』\s]/g, "")).length;

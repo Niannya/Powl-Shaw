@@ -74,7 +74,16 @@ export async function openCbz(source: ByteSource) {
       const bitmap = await createImageBitmap(blob);
       const { width, height } = bitmap;
       bitmap.close();
-      return { blob, width, height, wide: 20 * width > 23 * height, sourceOrdinal: index };
+      return {
+        blob,
+        bytes,
+        mimeType: blob.type,
+        assetPath: name,
+        width,
+        height,
+        wide: 20 * width > 23 * height,
+        sourceOrdinal: index,
+      };
     },
   };
 }

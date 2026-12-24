@@ -14,6 +14,8 @@ import {
 import {
   createMobileClient,
   syncReadingBook,
+  syncReadingProgress,
+  syncReadingTime,
   packAnthology,
   validateAnthology,
   cacheCircleFeed,
@@ -23,7 +25,21 @@ import {
   type BookFiles,
   type AnthologyItem,
 } from "../apps/mobile/src/co-reading";
-import { queueSalonNote, flushSalonOutbox } from "../apps/mobile/src/salon-outbox";
+import {
+  migrateLegacy,
+  deviceTokenKey,
+  LEGACY_REMOTE,
+  type Checkpoint,
+} from "../apps/mobile/src/legacy/migration";
+import {
+  queueSalonNote,
+  flushSalonOutbox,
+  listRecoverableSalonDrafts,
+  queueAndFlushSalonNote,
+  retrySalonDraft,
+  updateSalonDraft,
+  deleteSalonDraft,
+} from "../apps/mobile/src/salon-outbox";
 import {
   COMMUNITY_USER_AGENT,
   exchangeSessionCode,
@@ -126,7 +142,7 @@ it("reconciles reset and incremental chapter changes, keeps stable FTS rows and 
   expect(await db.search("book", "paragrapha1")).toEqual([1]);
   version++;
   await syncReadingBook(db, api, files, reading, source);
-  expect(chapter).toHaveBeenCalledTimes(3);
+  expect(chapter).toHaveBeenCalledTimes(4);
   expect(await db.search("book", "paragrapha2")).toEqual([1]);
   version++;
   await syncReadingBook(db, api, files, reading, source);
@@ -955,4 +971,171 @@ it("keeps reads blocked when file deletion fails mid-recovery until cleanup succ
   // Once removal succeeds, recovery completes and reads are unblocked.
   await syncReadingBook(db, api, files, reading, source);
   expect(await db.search("book", "chapter2")).toEqual([1]);
+});
+
+it("matches database chapter IDs and refetches unchanged versions on replacement or epoch changes", async () => {
+  let cursor = 1;
+  const api = client(() =>
+    json({
+      epoch: cursor < 4 ? 1 : 2,
+      cursor,
+      reset: false,
+      contentRevision: cursor < 3 ? 1 : 2,
+      changes: cursor === 2 ? [{ entityKind: "chapter", entityRef: "db2", op: "upsert" }] : [],
+      hasMore: false,
+    }),
+  );
+  const source = {
+    async manifest() {
+      return {
+        title: "Test",
+        chapters: ["1", "2"].map((ref) => ({ ref, chapterId: "db" + ref, title: ref, version: 1 })),
+      };
+    },
+    chapter: vi.fn(async (ref: string) => ({
+      html: "<p>reading" + ref + cursor + "</p><img src='img" + cursor + "'>",
+    })),
+  };
+  const sync = () => syncReadingBook(db, api, files, reading, source);
+  await sync();
+  cursor++;
+  await sync();
+  expect(source.chapter.mock.calls.flat()).toEqual(["1", "2", "2"]);
+  cursor++;
+  source.chapter.mockRejectedValueOnce(Error("offline"));
+  await expect(sync()).rejects.toThrow("offline");
+  expect(await db.list("sync_cursors")).toMatchObject([{ seq: 2 }]);
+  await sync();
+  expect(await db.search("book", "reading11")).toEqual([]);
+  expect(await db.search("book", "reading13")).toEqual([1]);
+  expect([...disk.values()].every((html) => html.includes("img3"))).toBe(true);
+  cursor++;
+  await sync();
+  expect([...disk.values()].every((html) => html.includes("img4"))).toBe(true);
+});
+
+it("posts both foreground time formats and position updates verbatim", async () => {
+  const requests: unknown[] = [];
+  const api = createMobileClient("device", async (url, init) => {
+    requests.push([new URL(url).pathname, init.method, JSON.parse(String(init.body))]);
+    return json({ ok: true });
+  });
+  const base = { bookSlug: "dawn", operationId: "op" };
+  const spans = { ...base, spans: [{ startSec: 10, endSec: 20 }] };
+  const intervals = {
+    ...base,
+    timeOnly: true as const,
+    readingIntervals: [{ startEpochSec: 1, endEpochSec: 8 }],
+  };
+  const progress = {
+    ...base,
+    lastChapterIndex: 3,
+    lastScrollParagraph: 1,
+    completedChapterIndices: [1],
+    currentScrollRatio: 0.5,
+  };
+  await syncReadingTime(api, spans);
+  await syncReadingTime(api, intervals);
+  await syncReadingProgress(api, progress);
+  expect(requests).toEqual([
+    ["/api/mobile/reading/time", "POST", spans],
+    ["/api/mobile/reading/time", "POST", intervals],
+    ["/api/mobile/reading/sync", "POST", progress],
+  ]);
+});
+
+it("recovers rejected and pending salon drafts, retries, edits and deletes them", async () => {
+  const send = vi.fn(() => json({}, 422));
+  const api = client(send);
+  const id = await queueAndFlushSalonNote(db, api, draft, true);
+  const offline = await queueAndFlushSalonNote(db, api, draft, false);
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(await listRecoverableSalonDrafts(db)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        operationId: id,
+        state: "needs_user_action",
+        attempts: 1,
+        lastStatus: 422,
+        draft,
+      }),
+      expect.objectContaining({
+        operationId: offline,
+        state: "pending",
+        attempts: 0,
+        retryAt: null,
+      }),
+    ]),
+  );
+  await deleteSalonDraft(db, offline);
+  expect(await db.list("drafts", { id: offline })).toEqual([]);
+  await retrySalonDraft(db, id);
+  await flushSalonOutbox(
+    db,
+    client(() => json({}, 503)),
+    1,
+  );
+  expect(await listRecoverableSalonDrafts(db)).toMatchObject([
+    { attempts: 2, retryAt: 2001, lastStatus: 503 },
+  ]);
+  const edited = { ...draft, title: " revised ", bodyMarkdown: "corrected" };
+  await updateSalonDraft(db, id, edited);
+  expect(await listRecoverableSalonDrafts(db)).toMatchObject([
+    { operationId: id, draft: edited, retryAt: null, state: "pending", attempts: 0 },
+  ]);
+  expect(await db.list("drafts")).toMatchObject([{ title: "revised" }]);
+  const sent: unknown[] = [];
+  await flushSalonOutbox(
+    db,
+    client((_, body) => {
+      sent.push(body);
+      return json({ ok: true, postId: "p" });
+    }),
+  );
+  expect(sent).toMatchObject([{ operationId: id, title: "revised", bodyMarkdown: "corrected" }]);
+  expect(await listRecoverableSalonDrafts(db)).toEqual([]);
+});
+
+it("migrates native files without an available web export and resumes the remote source later", async () => {
+  expect(deviceTokenKey("abc")).toBe("device_token_abc");
+  const saved = new Map<string, Checkpoint>();
+  const writes: string[] = [];
+  const remotePost = vi.fn(async () => json({ code: "challenge" }));
+  const ports = {
+    sink: {
+      checkpoint: async (source: string) => saved.get(source),
+      commit: async (source: string, next: Checkpoint) => {
+        saved.set(source, next);
+        if (next !== "done") writes.push(source);
+      },
+    },
+    native: async function* () {
+      yield {
+        key: "offline-library/index.json",
+        kind: "json" as const,
+        total: 2,
+        offset: 0,
+        bytes: Uint8Array.of(123, 125),
+      };
+    },
+    remotePost,
+    hasBearer: async () => false,
+    saveBearer: vi.fn(async () => {}),
+    exchangePost: async () => json({ token: "abc" }),
+  };
+  await migrateLegacy({ ...ports, sources: ["native"] });
+  await migrateLegacy({
+    ...ports,
+    exportPage(page) {
+      if (page === LEGACY_REMOTE) throw Error("offline");
+      return undefined;
+    },
+  });
+  expect(writes).toEqual(["native"]);
+  expect(saved.get("native")).toBe("done");
+  expect(saved.has("remote")).toBe(false);
+  expect(remotePost).not.toHaveBeenCalled();
+  await migrateLegacy({ ...ports, exportPage: () => ports.native() });
+  expect(writes).toEqual(["native", "local", "remote"]);
+  expect(ports.saveBearer).toHaveBeenCalledWith("abc");
 });

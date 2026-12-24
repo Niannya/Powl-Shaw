@@ -54,13 +54,127 @@ function note(operationId: string, d: SalonDraft) {
 const digestOf = (body: ReturnType<typeof note>) =>
   sha256(encode("salon.notes:" + JSON.stringify(body)));
 
+const recoverable = `FROM sync_outbox o JOIN drafts d ON d.id=o.entity_ref AND d.scope_key=o.scope_key
+ WHERE o.channel='powlshaw' AND o.op='salon_note' AND d.kind='salon_note'
+ AND o.state IN ('pending','needs_user_action')`;
+
+type RecoverableRow = {
+  operation_id: string;
+  state: "pending" | "needs_user_action";
+  retry_at: number | null;
+  payload_json: string;
+  body_json: string;
+  updated_at: number;
+};
+
+export async function listRecoverableSalonDrafts(store: StoragePartition) {
+  const rows = await account(store).run(({ db }) =>
+    db.query<RecoverableRow>(
+      `SELECT o.operation_id,o.state,o.retry_at,o.payload_json,d.body_json,d.updated_at
+     ${recoverable} ORDER BY d.updated_at DESC,o.operation_id`,
+    ),
+  );
+  return rows.map((row) => {
+    const { attempts, lastStatus } = JSON.parse(row.payload_json) as {
+      attempts: number;
+      lastStatus?: number;
+    };
+    return {
+      operationId: row.operation_id,
+      state: row.state,
+      retryAt: row.retry_at,
+      attempts,
+      draft: JSON.parse(row.body_json) as SalonDraft,
+      updatedAt: row.updated_at,
+      ...(lastStatus === undefined ? {} : { lastStatus }),
+    };
+  });
+}
+
+type Context = ReturnType<typeof account>;
+function withDraft(
+  store: StoragePartition,
+  id: string,
+  edit: (c: Context, draftId: string) => Promise<void>,
+) {
+  return account(store).run((c) =>
+    c.db.transaction(async () => {
+      const [row] = await c.db.query<{ id: string }>(
+        `SELECT d.id ${recoverable} AND o.operation_id=?`,
+        id,
+      );
+      if (!row) throw Error("Salon draft no longer queued");
+      await edit(c, row.id);
+    }),
+  );
+}
+
+export function retrySalonDraft(store: StoragePartition, operationId: string) {
+  return withDraft(store, operationId, async (c) => {
+    await c.db.exec(
+      "UPDATE sync_outbox SET state='pending',retry_at=NULL WHERE operation_id=?",
+      operationId,
+    );
+  });
+}
+
+export function deleteSalonDraft(store: StoragePartition, operationId: string) {
+  return withDraft(store, operationId, async (c, draftId) => {
+    await c.db.exec("DELETE FROM sync_outbox WHERE operation_id=?", operationId);
+    await c.db.exec("DELETE FROM drafts WHERE id=?", draftId);
+  });
+}
+
+export async function updateSalonDraft(
+  store: StoragePartition,
+  operationId: string,
+  nextDraft: SalonDraft,
+) {
+  const body = note(operationId, nextDraft);
+  const original = JSON.stringify(nextDraft);
+  const digest = await digestOf(body);
+  const root = quoteRoot(body.quoteSource);
+  return withDraft(store, operationId, async (c, draftId) => {
+    await c.db.exec(
+      "UPDATE drafts SET title=?,body_json=?,canonical_work_slug=?,remote_ref=?,updated_at=? WHERE id=?",
+      body.title ?? null,
+      original,
+      body.quoteSource?.slug ?? null,
+      root,
+      Date.now(),
+      draftId,
+    );
+    await c.db.exec(
+      "UPDATE sync_outbox SET root_ref=?,payload_json=?,state='pending',retry_at=NULL WHERE operation_id=?",
+      root ?? "salon:" + operationId,
+      JSON.stringify({ digest, attempts: 0 }),
+      operationId,
+    );
+  });
+}
+
+function quoteRoot(q: ReturnType<typeof note>["quoteSource"]) {
+  return q ? "work:" + q.slug + (q.chapterSlug ? "#ch:" + q.chapterSlug : "") : null;
+}
+
+export async function queueAndFlushSalonNote(
+  store: StoragePartition,
+  client: MobileClient,
+  draft: SalonDraft,
+  online: boolean,
+) {
+  const id = await queueSalonNote(store, draft);
+  if (online) await flushSalonOutbox(store, client);
+  return id;
+}
+
 /** 联网后发布. The draft is the single durable copy of the author's unmodified input. */
 export async function queueSalonNote(store: StoragePartition, draft: SalonDraft) {
   const ctx = account(store);
   const id = crypto.randomUUID();
   const body = note(id, draft);
   const q = body.quoteSource;
-  const root = q ? "work:" + q.slug + (q.chapterSlug ? "#ch:" + q.chapterSlug : "") : null;
+  const root = quoteRoot(q);
   const original = JSON.stringify(draft);
   const digest = await digestOf(body);
   await ctx.run((c) =>
@@ -163,12 +277,13 @@ export async function flushSalonOutbox(
           await c.db.exec(
             "UPDATE sync_outbox SET retry_at=?,payload_json=? WHERE operation_id=?",
             now + delay,
-            JSON.stringify({ digest, attempts: attempts + 1 }),
+            JSON.stringify({ digest, attempts: attempts + 1, lastStatus: status }),
             id,
           );
         } else {
           await c.db.exec(
-            "UPDATE sync_outbox SET state='needs_user_action',retry_at=NULL WHERE operation_id=?",
+            "UPDATE sync_outbox SET state='needs_user_action',retry_at=NULL,payload_json=? WHERE operation_id=?",
+            JSON.stringify({ digest, attempts: attempts + 1, lastStatus: status }),
             id,
           );
         }

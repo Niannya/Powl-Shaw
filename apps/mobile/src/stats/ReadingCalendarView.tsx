@@ -6,16 +6,9 @@
  */
 import { useMemo, useState } from "react";
 import { Icon } from "@/components/primitives";
+import type { ReadingDayRecord } from "@/storage/ui-types";
 
-export interface ReadingDayRecord {
-  readonly dateKey: string; // YYYY-MM-DD (local date)
-  readonly seconds: number;
-  readonly books: readonly {
-    readonly bookId: string;
-    readonly title: string;
-    readonly seconds: number;
-  }[];
-}
+export type { ReadingDayRecord };
 
 export function tierForMinutes(minutes: number): 0 | 1 | 2 | 3 {
   if (minutes >= 60) return 3;

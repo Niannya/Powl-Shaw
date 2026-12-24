@@ -365,11 +365,9 @@ export class ByosEngine {
     return this.transaction(async (c) => {
       if (!id.startsWith("byos:" + this.vault + ":") || !Object.hasOwn(resolutions, choice))
         throw Error("Invalid resolution");
-      const [conflict] = await c.db.query<Conflict>(
-        "SELECT * FROM sync_conflicts WHERE id=? AND state='open'",
-        id,
-      );
-      if (!conflict) throw Error("Conflict already closed");
+      const [conflict] = await c.db.query<Conflict>("SELECT * FROM sync_conflicts WHERE id=?", id);
+      if (conflict?.state === choice) return;
+      if (!conflict || conflict.state !== "open") throw Error("Conflict already closed");
       const local: Mark = JSON.parse(conflict.local_version_json),
         remote: Mark = JSON.parse(conflict.remote_version_json);
       const current = await findRow(c, "marks", local);
@@ -379,11 +377,15 @@ export class ByosEngine {
       await this.put(
         c,
         "marks",
-        { ...(choice === "keep_cloud" ? remote : local), revision: next, updated_at: Date.now() },
+        { ...(choice === "keep_cloud" ? remote : local), revision: next },
         remote,
       );
       if (choice === "keep_both")
-        await this.put(c, "marks", { ...remote, id: uuid(), revision: 1 });
+        await this.put(c, "marks", {
+          ...remote,
+          id: "copy:" + (await sha256(encode(id))),
+          revision: 1,
+        });
       await c.db.exec("UPDATE sync_conflicts SET state=? WHERE id=?", choice, id);
     });
   }
