@@ -52,10 +52,14 @@ import {
   importLocalBookFile,
   importPersonalPartitionBackup,
   importStagedBookSource,
+  isPersonalBook,
+  loadAccountPartitionState,
   loadAccountSalonOutbox,
   loadGoldenState,
+  recordPersonalMarkDeletion,
   resolveNativePersonalConflict,
   runByosCloudSync,
+  stripAccountDataFromSnapshot,
   subscribeBookRevocation,
   syncAccountCoReadingBooks,
   triggerImmediateBookPurge,
@@ -351,8 +355,23 @@ export function App() {
             },
           },
         )
-          .then(async ({ accountScope }) => {
-            commitState((prev) => ({ ...prev, accountScope }));
+          .then(async ({ accountScope, ownedAuthorSlugs }) => {
+            // Strict P0-2 account switch isolation: immediately close non-personal reader & purge
+            // previous account's in-memory state BEFORE binding the new account partition!
+            setOpenBookId((cur) => {
+              if (!cur) return null;
+              const book = stateRef.current.books.find((b) => b.id === cur);
+              return book && isPersonalBook(book) ? cur : null;
+            });
+            setSalonOutbox([]);
+            setDownloadedCoReading(false);
+            const acctState = await loadAccountPartitionState(accountScope);
+            commitState((prev) =>
+              stripAccountDataFromSnapshot(prev, accountScope, {
+                ...acctState,
+                ownedAuthorSlugs,
+              }),
+            );
             const tok = await SecureStorage.get(`device_token_${accountScope}`).catch(() => null);
             const entries = await loadAccountSalonOutbox(accountScope).catch(() => []);
             if (!disposed) setSalonOutbox(entries);
@@ -492,17 +511,35 @@ export function App() {
   const handleResolveConflict = useCallback(
     (id: string, resolution: ConflictResolution) => {
       const target = conflicts.find((c) => c.id === id);
-      if (target) {
-        const entityKind: "mark" | "memo" =
-          target.entityKind ??
-          (stateRef.current.marks.some((m) => m.id === target.entityRef) ? "mark" : "memo");
-        void resolveNativePersonalConflict({
-          conflictId: target.id,
-          entityKind,
-          entityRef: target.entityRef,
-          remoteText: target.remoteText,
-          resolution,
-        }).catch(() => {});
+      if (!target) {
+        setActiveConflictId(null);
+        return;
+      }
+      const entityKind: "mark" | "memo" | "other" =
+        target.entityKind ??
+        (stateRef.current.marks.some((m) => m.id === target.entityRef)
+          ? "mark"
+          : target.entityRef in stateRef.current.memos
+            ? "memo"
+            : "other");
+      void (async () => {
+        try {
+          // Await native persistence BEFORE dismissing conflict or updating React state (`P1-4`)
+          await resolveNativePersonalConflict({
+            conflictId: target.id,
+            entityKind,
+            entityRef: target.entityRef,
+            remoteText: target.remoteText,
+            resolution,
+          });
+        } catch (err) {
+          setSyncNotice(
+            err instanceof Error
+              ? `冲突合并保存失败，已保留待处理：${err.message}`
+              : "冲突合并保存失败，请重试",
+          );
+          return;
+        }
         commitState((prev) => {
           if (entityKind === "mark") {
             const existing = prev.marks.find((m) => m.id === target.entityRef);
@@ -526,7 +563,7 @@ export function App() {
             }
             return prev;
           }
-          if (target.entityRef in prev.memos || entityKind === "memo") {
+          if (entityKind === "memo") {
             if (resolution === "keep_cloud") {
               return { ...prev, memos: { ...prev.memos, [target.entityRef]: target.remoteText } };
             }
@@ -545,9 +582,9 @@ export function App() {
           }
           return prev;
         });
-      }
-      setConflicts((prev) => prev.filter((c) => c.id !== id));
-      setActiveConflictId(null);
+        setConflicts((prev) => prev.filter((c) => c.id !== id));
+        setActiveConflictId(null);
+      })();
     },
     [commitState, conflicts],
   );
@@ -988,19 +1025,19 @@ export function App() {
               marks: [...prev.marks.filter((m) => m.id !== mark.id), mark],
             }))
           }
-          onRemoveMark={(markId: string) =>
-            commitState((prev) => {
-              const isPersonalBook =
-                activeBook.sourceKind === "local" || activeBook.sourceKind === "personal_cloud";
-              return {
-                ...prev,
-                tombstonedMarkIds: isPersonalBook
-                  ? [...new Set([...(prev.tombstonedMarkIds ?? []), markId])]
-                  : (prev.tombstonedMarkIds ?? []),
-                marks: prev.marks.filter((m) => m.id !== markId),
-              };
-            })
-          }
+          onRemoveMark={(markId: string) => {
+            const personalBook = isPersonalBook(activeBook);
+            if (personalBook) {
+              void recordPersonalMarkDeletion(markId).catch(() => {});
+            }
+            commitState((prev) => ({
+              ...prev,
+              tombstonedMarkIds: personalBook
+                ? [...new Set([...(prev.tombstonedMarkIds ?? []), markId])]
+                : (prev.tombstonedMarkIds ?? []),
+              marks: prev.marks.filter((m) => m.id !== markId),
+            }));
+          }}
           onUpdateMemo={(nextMemo: string) =>
             commitState((prev) => ({
               ...prev,
@@ -1208,23 +1245,23 @@ export function App() {
             }));
             setOpenBookId(note.bookId);
           }}
-          onDeleteNote={(noteId) =>
-            commitState((prev) => {
-              const targetMark = prev.marks.find((m) => m.id === noteId);
-              const targetBook = targetMark
-                ? prev.books.find((b) => b.id === targetMark.bookId)
-                : undefined;
-              const isPersonalBook =
-                targetBook?.sourceKind === "local" || targetBook?.sourceKind === "personal_cloud";
-              return {
-                ...prev,
-                tombstonedMarkIds: isPersonalBook
-                  ? [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])]
-                  : (prev.tombstonedMarkIds ?? []),
-                marks: prev.marks.filter((m) => m.id !== noteId),
-              };
-            })
-          }
+          onDeleteNote={(noteId) => {
+            const targetMark = stateRef.current.marks.find((m) => m.id === noteId);
+            const targetBook = targetMark
+              ? stateRef.current.books.find((b) => b.id === targetMark.bookId)
+              : undefined;
+            const personalBook = Boolean(targetBook && isPersonalBook(targetBook));
+            if (personalBook) {
+              void recordPersonalMarkDeletion(noteId).catch(() => {});
+            }
+            commitState((prev) => ({
+              ...prev,
+              tombstonedMarkIds: personalBook
+                ? [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])]
+                : (prev.tombstonedMarkIds ?? []),
+              marks: prev.marks.filter((m) => m.id !== noteId),
+            }));
+          }}
           onClose={() => setProfileSubView("none")}
         />
       ) : activeTab === "profile" && profileSubView === "appearance" ? (
@@ -1297,10 +1334,29 @@ export function App() {
               {syncNotice ? (
                 <div
                   role="status"
-                  className="mx-auto max-w-[820px] bg-[var(--bg-whisper)] px-4 py-2 ps-ui-micro text-[var(--ink-primary)]"
+                  className="mx-auto flex max-w-[820px] items-center justify-between gap-3 bg-[var(--bg-whisper)] px-4 py-2 ps-ui-micro text-[var(--ink-primary)]"
                   style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
                 >
-                  {syncNotice}
+                  <span>{syncNotice}</span>
+                  {!state.accountScope ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const loginUrl = `${SITE_ORIGIN}/login?next=${encodeURIComponent("/me?mobile_session_handoff=1")}`;
+                        if (isCommunityUrl(loginUrl)) {
+                          setActiveTab("community");
+                          setCommunitySheet({
+                            url: loginUrl,
+                            title: "登录破晓账号",
+                            canPackAnthology: false,
+                          });
+                        }
+                      }}
+                      className="min-h-[44px] shrink-0 border-0 bg-transparent px-2 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+                    >
+                      去登录 →
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
               <CoReadingView

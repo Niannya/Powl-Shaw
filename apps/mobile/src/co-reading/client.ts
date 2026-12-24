@@ -4,7 +4,12 @@ import { context, type StoragePartition } from "../storage/repository";
 export const SITE_ORIGIN = "https://powlshaw.com";
 export type Transport = (url: string, init: RequestInit) => Promise<Response>;
 type Endpoint =
-  "reading/sync" | "anthology/pack" | "anthology/validate" | "salon/notes" | "circle/validate";
+  | "reading/sync"
+  | "reading/book"
+  | "anthology/pack"
+  | "anthology/validate"
+  | "salon/notes"
+  | "circle/validate";
 export function createMobileClient(token: string, send: Transport = defaultMobileTransport()) {
   if (typeof token !== "string" || !/^[a-zA-Z0-9_-]+$/.test(token))
     throw Error("Invalid device token");

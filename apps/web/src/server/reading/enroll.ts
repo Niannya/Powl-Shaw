@@ -384,18 +384,16 @@ async function updatePosition(
                    ) WHERE chapter >= 1 AND (b.total_chapters <= 0 OR chapter <= b.total_chapters)
                  )`
                  },
-                 spoiler_lock_enabled = CASE WHEN incoming.recorded_at >= enr.updated_at OR enr.updated_at < incoming.stale_cutoff
-                   THEN COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled)
-                   ELSE enr.spoiler_lock_enabled END,
+                 spoiler_lock_enabled = 0,
                  updated_at = ${
                    input.replaceCompleted === true
                      ? "MAX(enr.updated_at, incoming.recorded_at)"
                      : isPositionUpdate
-                       ? `CASE WHEN ${acceptPositionExpr} OR incoming.chapter >= enr.last_chapter_index OR incoming.spoiler_lock IS NOT NULL
+                       ? `CASE WHEN ${acceptPositionExpr} OR incoming.chapter >= enr.last_chapter_index
                             THEN MAX(enr.updated_at, incoming.server_now)
                             ELSE enr.updated_at END`
                        : `CASE WHEN incoming.chapter >= enr.last_chapter_index
-                   OR incoming.spoiler_lock IS NOT NULL THEN MAX(enr.updated_at, incoming.recorded_at)
+                   THEN MAX(enr.updated_at, incoming.recorded_at)
                    ELSE enr.updated_at END`
                  }
             FROM reading_books b, incoming
@@ -409,7 +407,7 @@ async function updatePosition(
       targetCurrentParagraph,
       targetCurrentRatio,
       JSON.stringify(input.completedChapterIndices),
-      input.spoilerLockEnabled === undefined ? null : Number(input.spoilerLockEnabled),
+      0,
       timestamp,
       serverNowIso,
       staleSessionCutoffIso,

@@ -393,6 +393,7 @@ it("consumes a challenge once within 30s and exposes no device token to the call
   expect(await exchange(30)).toEqual({
     accountScope: "abc",
     expiresAt: new Date(90000).toISOString(),
+    ownedAuthorSlugs: [],
   });
   await expect(exchange(30)).rejects.toThrow();
   expect(send).toHaveBeenCalledTimes(1);
@@ -895,3 +896,63 @@ it.each(["rollback", "crash", "committed", "deferred"])(
     expect(disk.size).toBe(1);
   },
 );
+
+it("keeps reads blocked when file deletion fails mid-recovery until cleanup succeeds", async () => {
+  let revision = 1;
+  const api = client(() =>
+    json({
+      epoch: 1,
+      cursor: revision,
+      reset: true,
+      contentRevision: revision,
+      changes: [],
+      hasMore: false,
+    }),
+  );
+  const source = {
+    async manifest() {
+      return { title: "book", chapters: [{ ref: "a", title: "A", version: revision }] };
+    },
+    async chapter() {
+      return { html: "chapter" + revision };
+    },
+  };
+  await syncReadingBook(db, api, files, reading, source);
+  const adapter = context(db).db.adapter;
+  const execute = adapter.execute.bind(adapter);
+  let staged = false;
+  const fault = vi.spyOn(adapter, "execute").mockImplementation(async (input) => {
+    if (input.sql === "BEGIN IMMEDIATE" && input.handle.endsWith(".fts.sqlite") && staged) {
+      throw Error("crash before replay");
+    }
+    await execute(input);
+    if (input.sql === "COMMIT" && input.handle.endsWith(".fts.sqlite")) staged = true;
+  });
+  revision = 2;
+  await expect(syncReadingBook(db, api, files, reading, source)).rejects.toThrow(
+    "crash before replay",
+  );
+  fault.mockRestore();
+  await store.close();
+  store = await openDualPartitionStore(
+    createSyncExecutor(
+      ({ partition, scope, bookId }) =>
+        new DatabaseSync(join(dir, [partition, scope, bookId].join("_"))),
+    ),
+  );
+  db = await store.account("test");
+  const failingFiles: BookFiles = {
+    ...files,
+    async remove() {
+      throw Error("EACCES disk busy");
+    },
+  };
+  await expect(syncReadingBook(db, api, failingFiles, reading, source)).rejects.toThrow(
+    "EACCES disk busy",
+  );
+  // Reads MUST remain blocked after a failed live file removal!
+  await expect(db.search("book", "chapter2")).rejects.toThrow("Purge pending");
+  // Once removal succeeds, recovery completes and reads are unblocked.
+  await syncReadingBook(db, api, files, reading, source);
+  expect(await db.search("book", "chapter2")).toEqual([1]);
+});

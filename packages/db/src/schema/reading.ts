@@ -152,7 +152,7 @@ export const readingEnrollments = sqliteTable(
     readingSeconds: integer("reading_seconds").notNull().default(0),
     readingTimeThrough: integer("reading_time_through").notNull().default(0),
     completedChaptersJson: text("completed_chapters_json").notNull().default("[]"),
-    spoilerLockEnabled: integer("spoiler_lock_enabled").notNull().default(1),
+    spoilerLockEnabled: integer("spoiler_lock_enabled").notNull().default(0),
     enrolledAt: text("enrolled_at").notNull(),
     updatedAt: text("updated_at").notNull(),
   },

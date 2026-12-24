@@ -47,12 +47,16 @@ export async function recoverInstallations(ctx: PartitionContext, remove?: Remov
     });
     const paths = committed ? plan.obsolete : plan.staged;
     // File access may only become available when the next sync supplies BookFiles.
-    // Block normal reads until deferred file cleanup completes so stale/restricted HTML is never exposed.
+    // Block normal reads until deferred file cleanup completes (and keep blocked if removal throws!).
     if (!remove && paths.length) {
       deferred = true;
+      ctx.deferredInstallCleanup = true;
       continue;
     }
-    if (remove) for (const path of paths) await remove(path);
+    if (remove && paths.length) {
+      ctx.deferredInstallCleanup = true;
+      for (const path of paths) await remove(path);
+    }
     await ctx.db.exec("DELETE FROM jobs WHERE id=?", job.id);
   }
   ctx.deferredInstallCleanup = deferred;

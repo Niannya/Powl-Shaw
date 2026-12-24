@@ -24,7 +24,9 @@ import { proxy } from "../apps/web/src/proxy";
 import { POST as pack } from "../apps/web/src/app/api/mobile/anthology/pack/route";
 import { POST as validate } from "../apps/web/src/app/api/mobile/anthology/validate/route";
 import { POST as notes } from "../apps/web/src/app/api/mobile/salon/notes/route";
+import { POST as readingBook } from "../apps/web/src/app/api/mobile/reading/book/route";
 import { GET as resolveQuote } from "../apps/web/src/app/api/works/[slug]/quote-resolve/route";
+import { issueCode, exchangeCode } from "../apps/web/src/server/mobile/session";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../packages/db/src/client", async (importOriginal) => ({
@@ -453,4 +455,52 @@ it("revokes chapter notes in both guest projections even when the ordinal has a 
     "UPDATE work_chapters SET slug='another', visibility='published' WHERE slug='ch-17'",
   );
   await check(false);
+});
+
+it("serves authorized co-reading manifest/chapters via /api/mobile/reading/book, returns 410 on takedown, and returns ownedAuthorSlugs on session exchange", async () => {
+  const { code } = await issueCode(db, "reader", "Test Mobile");
+  const exchanged = await exchangeCode(db, code);
+  expect(exchanged).not.toBeNull();
+  expect(exchanged?.ownedAuthorSlugs).toEqual(["pen"]);
+
+  const now = new Date().toISOString();
+  await db.execute({
+    sql: `INSERT INTO reading_books(id,slug,title,book_author,status,access_mode,copyright_basis,total_chapters,content_revision,uploaded_by_id,created_at)
+          VALUES('rb1','cat-case','Cat Case','Author','active','enrolled_only','licensed',1,2,'reader',?)`,
+    args: [now],
+  });
+  await db.execute({
+    sql: `INSERT INTO reading_chapters(id,book_id,chapter_index,title,sanitized_html,word_count)
+          VALUES('rc1','rb1',1,'Chapter 1','<p>Hello co-reading</p>',2)`,
+  });
+  // Un-enrolled user gets neutral 404
+  expect((await post(readingBook, { bookSlug: "cat-case" })).status).toBe(404);
+
+  await db.execute({
+    sql: `INSERT INTO reading_enrollments(id,book_id,user_id,enrolled_at,updated_at)
+          VALUES('enr1','rb1','reader',?,?)`,
+    args: [now, now],
+  });
+  const manifestRes = await post(readingBook, { bookSlug: "cat-case" });
+  expect(manifestRes.status).toBe(200);
+  expect(await manifestRes.json()).toEqual({
+    title: "Cat Case",
+    contentRevision: 2,
+    chapters: [{ ref: "1", title: "Chapter 1", version: 2 }],
+  });
+
+  const chRes = await post(readingBook, { bookSlug: "cat-case", chapterIndex: 1 });
+  expect(chRes.status).toBe(200);
+  expect(await chRes.json()).toEqual({
+    ref: "1",
+    title: "Chapter 1",
+    html: "<p>Hello co-reading</p>",
+    version: 2,
+  });
+
+  // Takedown returns explicit 410 taken_down so mobile triggers immediate physical purge
+  await db.execute("UPDATE reading_books SET status='taken_down' WHERE id='rb1'");
+  const tdRes = await post(readingBook, { bookSlug: "cat-case" });
+  expect(tdRes.status).toBe(410);
+  expect(await tdRes.json()).toEqual({ error: "taken_down" });
 });

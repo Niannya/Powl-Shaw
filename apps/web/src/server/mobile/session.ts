@@ -35,11 +35,16 @@ export async function exchangeCode(client: LibsqlClient, code: string) {
     const userId = String(result.rows[0]["user_id"]);
     const session = prepareSession(now);
     await persistSession(tx, userId, session, now, { kind: "device" });
+    const ownedAuthors = await tx.execute({
+      sql: "SELECT slug FROM authors WHERE claimed_by_user_id=? ORDER BY slug ASC",
+      args: [userId],
+    });
     return {
       tokenType: "Bearer",
       token: session.token,
       expiresAt: session.expiresAt.toISOString(),
       accountScope: opaqueAccountScope(userId),
+      ownedAuthorSlugs: ownedAuthors.rows.map((row) => String(row["slug"])),
     };
   });
 }

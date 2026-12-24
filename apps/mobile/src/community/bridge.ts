@@ -30,6 +30,7 @@ export async function exchangeSessionCode(
     token: string;
     accountScope: string;
     expiresAt: string;
+    ownedAuthorSlugs?: unknown;
   }>(
     await send(SITE_ORIGIN + "/api/mobile/session/exchange", {
       method: "POST",
@@ -51,7 +52,10 @@ export async function exchangeSessionCode(
   )
     throw Error("Invalid device session");
   await credentials.save(accountScope, token);
-  return { accountScope, expiresAt };
+  const ownedAuthorSlugs = Array.isArray(result.ownedAuthorSlugs)
+    ? result.ownedAuthorSlugs.filter((slug): slug is string => typeof slug === "string")
+    : [];
+  return { accountScope, expiresAt, ownedAuthorSlugs };
 }
 
 export function isCommunityUrl(input: string) {
