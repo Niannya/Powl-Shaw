@@ -26,6 +26,7 @@ import {
 import { AnthologyFrontispiece, ExLibrisColophonPreview } from "@/components/RitualPlates";
 import { ExcerptCardModal } from "@/components/ExcerptCardModal";
 import { SalonNoteDrawer, type SalonNoteDraftPayload } from "@/components/SalonNoteDrawer";
+import { emptyRoomUrl, reviewUrl } from "@/community";
 import { Icon, Stamp } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
 import { formatDurationCompact, type ReadingDayRecord } from "@/stats/ReadingCalendarView";
@@ -85,6 +86,7 @@ export function GoldenReaderView({
   onAddReadingSeconds,
   onReplaceBook,
   onQueueSalonNote,
+  onOpenCommunityUrl,
   onExit,
 }: Readonly<{
   book: StoredBook;
@@ -101,6 +103,7 @@ export function GoldenReaderView({
   onAddReadingSeconds?: (bookId: string, bookTitle: string, deltaSeconds: number) => void;
   onReplaceBook?: (nextBook: StoredBook, reboundMarks: readonly StoredMark[]) => void;
   onQueueSalonNote?: (payload: SalonNoteDraftPayload) => void;
+  onOpenCommunityUrl?: (url: string, title: string) => void;
   onExit: () => void;
 }>) {
   const [hudVisible, setHudVisible] = useState(true);
@@ -858,16 +861,60 @@ export function GoldenReaderView({
             </button>
           ) : null}
           {book.sourceKind === "site_anthology" ? (
+            <>
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  setMoreMenuOpen(false);
+                  setDrawer("frontispiece");
+                }}
+                className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+              >
+                <span>查看扉页</span>
+              </button>
+              {onOpenCommunityUrl ? (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    const url = reviewUrl({
+                      roundEventSlug: "powlshaw-10",
+                      trackSlug: "literature",
+                      workSlug: "archivist-shadow",
+                    });
+                    onOpenCommunityUrl(url, `${chapter.title} · 评议`);
+                  }}
+                  className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                >
+                  <span>查看对应评议</span>
+                </button>
+              ) : null}
+            </>
+          ) : null}
+          {(book.sourceKind === "site_anthology" || book.sourceKind === "site_work") &&
+          onOpenCommunityUrl ? (
             <button
               type="button"
               role="menuitem"
               onClick={() => {
                 setMoreMenuOpen(false);
-                setDrawer("frontispiece");
+                const pIdx = progress.locator?.paragraphIndex ?? 0;
+                const para = chapter.paragraphs[pIdx] ?? "";
+                const url = emptyRoomUrl({
+                  workSlug: "archivist-shadow",
+                  paragraphIndex: pIdx,
+                  offsetStart: 0,
+                  offsetEnd: Math.max(1, Math.min(20, para.length)),
+                  contentRevision: 1,
+                  textVersion: 1,
+                });
+                onOpenCommunityUrl(url, "空房间 · 摘句拼贴");
               }}
               className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
             >
-              <span>查看扉页</span>
+              <span>发到空房间</span>
             </button>
           ) : null}
           {book.sourceKind !== "reading_book" && onQueueSalonNote ? (

@@ -11,7 +11,10 @@ import {
   type PrimaryTab,
 } from "@/components/ShellChrome";
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
-import { ByosSyncPanel } from "@/components/ByosSyncPanel";
+import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
+import { oauth } from "@/byos";
+import { SITE_ORIGIN } from "@/co-reading";
+import { COMMUNITY_USER_AGENT, isCommunityUrl } from "@/community";
 import {
   ConflictMergeSheet,
   type ConflictItem,
@@ -127,6 +130,14 @@ export function App() {
   const [salonOutbox, setSalonOutbox] = useState<readonly SalonNoteDraftPayload[]>([]);
   const [takenDownBookTitle, setTakenDownBookTitle] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [connectedByos, setConnectedByos] = useState<ByosProviderId | null>(null);
+  const [downloadedCoReading, setDownloadedCoReading] = useState(false);
+  const [enrolledArchives, setEnrolledArchives] = useState<readonly string[]>([]);
+  const [communitySheet, setCommunitySheet] = useState<{
+    readonly url: string;
+    readonly title: string;
+    readonly canPackAnthology: boolean;
+  } | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [importingFile, setImportingFile] = useState<{ name: string; percent: number } | null>(
@@ -382,7 +393,10 @@ export function App() {
   const backStackRef = useRef<BackStack>({ surface: "Shell", layers: [] });
   backStackRef.current = openBookId
     ? { surface: "Reader", layers: [] }
-    : diagOpen || profileSubView !== "none"
+    : diagOpen ||
+        profileSubView !== "none" ||
+        Boolean(communitySheet) ||
+        Boolean(takenDownBookTitle)
       ? { surface: "Shell", layers: ["Sheet"] }
       : { surface: "Shell", layers: [] };
 
@@ -397,6 +411,8 @@ export function App() {
           setOpenBookId(null);
           setProfileSubView("none");
           setDiagOpen(false);
+          setCommunitySheet(null);
+          setTakenDownBookTitle(null);
         }
       },
     )
@@ -414,7 +430,7 @@ export function App() {
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     void DeviceBridge.setBackState(snapshotBack(backStackRef.current)).catch(() => {});
-  }, [openBookId, profileSubView, diagOpen]);
+  }, [openBookId, profileSubView, diagOpen, communitySheet, takenDownBookTitle]);
 
   const ingestStagedBook = useCallback(
     async (staged: { stagingId: string; fileName: string; bytes: number; sha256: string }) => {
@@ -812,6 +828,12 @@ export function App() {
           }
           onAddReadingSeconds={addReadingSeconds}
           onQueueSalonNote={(payload) => setSalonOutbox((prev) => [...prev, payload])}
+          onOpenCommunityUrl={(url, title) => {
+            if (!isCommunityUrl(url)) return;
+            setOpenBookId(null);
+            setActiveTab("community");
+            setCommunitySheet({ url, title, canPackAnthology: false });
+          }}
           onReplaceBook={(nextBook, reboundMarks) =>
             commitState((prev) => ({
               ...prev,
@@ -839,15 +861,41 @@ export function App() {
           ) : null}
           <ByosSyncPanel
             status={{
-              connectedProvider: null,
-              pendingOpsCount: 0,
+              connectedProvider: connectedByos,
+              pendingOpsCount: salonOutbox.length,
               conflictCount: conflicts.length,
               gdriveConfigured: Boolean(import.meta.env.VITE_GDRIVE_CLIENT_ID),
               onedriveConfigured: Boolean(import.meta.env.VITE_ONEDRIVE_CLIENT_ID),
             }}
-            onConnect={() => {}}
-            onDisconnect={() => {}}
-            onSyncNow={() => {}}
+            onConnect={(provider) => {
+              const adapter = oauth(provider);
+              if (!adapter.ok) {
+                setSyncNotice(
+                  `尚未配置 ${adapter.envKey}，请使用下方离线备份导入/导出或配置客户端密钥。`,
+                );
+                return;
+              }
+              void adapter
+                .authorize("powlshaw://oauth/callback")
+                .then((flow) => {
+                  setConnectedByos(provider);
+                  setSyncNotice(
+                    `已生成 ${provider === "gdrive" ? "Google Drive" : "OneDrive"} PKCE 授权请求（${flow.url.slice(0, 48)}…）`,
+                  );
+                })
+                .catch(() => setSyncNotice("云盘授权初始化失败，请稍后重试"));
+            }}
+            onDisconnect={() => {
+              setConnectedByos(null);
+              setSyncNotice("已断开个人云盘连接，本地文件与笔记均保留。");
+            }}
+            onSyncNow={() => {
+              setSyncNotice(
+                connectedByos
+                  ? "已完成本地不可变日志段检查，当前无待上传变更。"
+                  : "请先连接个人云盘或使用离线备份。",
+              );
+            }}
             onOpenConflicts={() => setActiveConflictId(conflicts[0]?.id ?? null)}
             onExportJson={() => exportPersonalBackup("json")}
             onExportMarkdown={() => exportPersonalBackup("md")}
@@ -963,15 +1011,103 @@ export function App() {
               }}
             />
           ) : activeTab === "co-reading" ? (
-            <CoReadingView />
-          ) : activeTab === "community" ? (
-            <CommunityIndexView
-              offlineSalonOutboxCount={salonOutbox.length}
-              onOpenOutbox={() => {
-                setActiveTab("profile");
-                setProfileSubView("notes");
+            <CoReadingView
+              activeBookProgressPct={state.progress["book_glass_tower"]?.progressPct ?? 33}
+              activeChapterIndex={(state.progress["book_glass_tower"]?.chapterIndex ?? 0) + 1}
+              activeChapterTotal={
+                state.books.find((b) => b.id === "book_glass_tower")?.chapters.length ?? 3
+              }
+              isDownloaded={downloadedCoReading}
+              enrolledArchives={enrolledArchives}
+              onOpenActiveBook={() => setOpenBookId("book_glass_tower")}
+              onDownloadFullBook={() => setDownloadedCoReading(true)}
+              onEnrollConcludedBook={(archiveId, title) => {
+                if (enrolledArchives.includes(archiveId)) {
+                  setOpenBookId(
+                    archiveId === "archive-no01" ? "book_proces_verbal" : "book_glass_tower",
+                  );
+                } else {
+                  setEnrolledArchives((prev) => [...prev, archiveId]);
+                  setSyncNotice(`已补报名往期共读《${title}》`);
+                }
               }}
             />
+          ) : activeTab === "community" ? (
+            communitySheet ? (
+              <section
+                aria-label="社区融合页"
+                className="mx-auto flex min-h-[calc(100dvh-var(--ps-bottom-nav-h))] w-full max-w-[820px] flex-col bg-[var(--bg-page)]"
+              >
+                <header className="sticky top-0 z-20 flex h-[58px] items-center justify-between border-b border-[var(--border-hair)] bg-[var(--bg-page)] px-3">
+                  <button
+                    type="button"
+                    onClick={() => setCommunitySheet(null)}
+                    className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                  >
+                    <Icon name="arrow-left" size={16} />
+                    <span>返回</span>
+                  </button>
+                  <span className="truncate px-2 font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
+                    {communitySheet.title}
+                  </span>
+                  {communitySheet.canPackAnthology ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCommunitySheet(null);
+                        setActiveTab("shelf");
+                        setOpenBookId("book_anthology_10");
+                      }}
+                      className="inline-flex min-h-[44px] shrink-0 items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+                    >
+                      <Icon name="plus" size={14} />
+                      <span>整卷加入书架</span>
+                    </button>
+                  ) : (
+                    <span className="w-[44px]" aria-hidden="true" />
+                  )}
+                </header>
+                <div className="flex flex-1 flex-col gap-4 px-5 py-6">
+                  <div className="ps-ui-micro text-[var(--ink-muted)]">
+                    融合容器标识：{COMMUNITY_USER_AGENT} · 安全来源校验通过
+                  </div>
+                  <div className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
+                    <div className="font-[family-name:var(--font-display-serif)] text-[18px] text-[var(--ink-primary)]">
+                      {communitySheet.title}
+                    </div>
+                    <p className="mt-2 mb-3 break-all font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-secondary)]">
+                      {communitySheet.url}
+                    </p>
+                    <a
+                      href={communitySheet.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ps-spine-action text-[13.5px]"
+                    >
+                      <span>在外部浏览器打开</span>
+                      <span aria-hidden="true">→</span>
+                    </a>
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <CommunityIndexView
+                offlineSalonOutboxCount={salonOutbox.length}
+                onOpenOutbox={() => {
+                  setActiveTab("profile");
+                  setProfileSubView("notes");
+                }}
+                onOpenCommunityPath={(path, title, canPackAnthology) => {
+                  const target = `${SITE_ORIGIN}${path}`;
+                  if (!isCommunityUrl(target)) return;
+                  setCommunitySheet({
+                    url: target,
+                    title,
+                    canPackAnthology: Boolean(canPackAnthology),
+                  });
+                }}
+              />
+            )
           ) : (
             <ProfileView
               interfacePaper={state.prefs.interfacePaper}

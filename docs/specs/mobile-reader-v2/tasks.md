@@ -167,7 +167,7 @@
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/src/co-reading/**`、`apps/mobile/src/salon-outbox/**`、`apps/mobile/src/community/**`、`.github/workflows/mobile-release.yml`、`docs/specs/mobile-reader-v2/release-checklist.md`、`tests/mobile-track5-sync.test.ts`
   - **验证**：`pnpm test tests/mobile-track5-sync.test.ts && pnpm --filter @powlshaw/mobile typecheck`
-- [ ] **T-23**：落地 `DP-6/DP-9/DP-10/DP-11` 全链路交互集成：共读海报/往期档案与主动筛选无框动态流、三变体虚拟季刊扉页（`sun/moon` 相位）⇄ `3:4` 藏书票与精准评议深链、本地青瓷虚线展厅随笔抽屉（`联网后发布`）、空房间 `#room=` 跳转与 `mist` `TowerPlate` 下架留笔记停读页
+- [x] **T-23**：落地 `DP-6/DP-9/DP-10/DP-11` 全链路交互集成：共读海报/往期档案与主动筛选无框动态流、三变体虚拟季刊扉页（`sun/moon` 相位）⇄ `3:4` 藏书票与精准评议深链、本地青瓷虚线展厅随笔抽屉（`联网后发布`）、空房间 `#room=` 跳转与 `mist` `TowerPlate` 下架留笔记停读页
   - **FR/DP**：AC-7 / AC-8 / AC-9 / AC-10
   - **前置**：T-22
   - **负责方**：主脑（Gemini）

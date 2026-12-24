@@ -517,9 +517,75 @@ export function BookshelfView({
 /**
  * Tab 2 · `共读` (`§7.1`): Current sheet poster card + frameless archive rows + frameless left-silk feed.
  */
-export function CoReadingView() {
+export function CoReadingView({
+  activeBookProgressPct = 33,
+  activeChapterIndex = 1,
+  activeChapterTotal = 3,
+  isDownloaded = false,
+  enrolledArchives = [],
+  onOpenActiveBook,
+  onDownloadFullBook,
+  onEnrollConcludedBook,
+}: Readonly<{
+  activeBookProgressPct?: number;
+  activeChapterIndex?: number;
+  activeChapterTotal?: number;
+  isDownloaded?: boolean;
+  enrolledArchives?: readonly string[];
+  onOpenActiveBook?: () => void;
+  onDownloadFullBook?: () => void;
+  onEnrollConcludedBook?: (archiveId: string, title: string) => void;
+}>) {
   const [subTab, setSubTab] = useState<"books" | "feed">("books");
   const [onlyReadChapters, setOnlyReadChapters] = useState(true);
+  const [selectedBookFilter, setSelectedBookFilter] = useState<"all" | "cat" | "proces">("all");
+
+  const filterLabels = {
+    all: "全部共读书",
+    cat: "关于三花猫娘发疯病例之真相",
+    proces: "诉讼笔录",
+  } as const;
+
+  const feedItems = [
+    {
+      id: "f1",
+      bookKey: "cat" as const,
+      chapterNum: 1,
+      who: "林晚",
+      book: "关于三花猫娘发疯病例之真相 · 第一章",
+      quote: "街角报摊上的油墨味混着清晨的冷雾飘了进来，钟楼刚好敲过六下。",
+      comment: "这一段的嗅觉与听觉切得极脆，把主角失眠后的漂浮感定住了。",
+      tone: "vermilion" as const,
+    },
+    {
+      id: "f2",
+      bookKey: "cat" as const,
+      chapterNum: 3,
+      who: "苏砚",
+      book: "关于三花猫娘发疯病例之真相 · 第三章",
+      quote: "天光沿着书页折角铺满长桌，守夜人合上抄本，把一枚朱砂书签留在终页。",
+      comment: "终章把第一章的钟楼意象完全收回，留白很克制。",
+      tone: "vermilion" as const,
+    },
+    {
+      id: "f3",
+      bookKey: "proces" as const,
+      chapterNum: 1,
+      who: "白昼",
+      book: "本地摘句 · 诉讼笔录",
+      quote: "人往往在最平静的午后决定离开一座居住了十年的城。",
+      comment: "读到这里突然想起去年冬天搬家前收纸箱的下午。",
+      tone: "salon" as const,
+    },
+  ].filter((item) => {
+    if (selectedBookFilter !== "all" && item.bookKey !== selectedBookFilter) return false;
+    if (onlyReadChapters && item.bookKey === "cat" && item.chapterNum > activeChapterIndex) {
+      return false;
+    }
+    return true;
+  });
+
+  const completedDots = Math.max(1, Math.min(12, Math.round((activeBookProgressPct / 100) * 12)));
 
   return (
     <div className="mx-auto w-full max-w-[820px] px-[18px] pt-2 pb-6 sm:px-7">
@@ -587,9 +653,9 @@ export function CoReadingView() {
                   className="h-[10px] flex-1"
                   style={{
                     backgroundColor:
-                      i < 5
+                      i < completedDots - 1
                         ? "var(--accent-vermilion)"
-                        : i === 5
+                        : i === completedDots - 1
                           ? "color-mix(in oklab, var(--accent-vermilion) 28%, var(--bg-sheet))"
                           : "var(--bg-whisper)",
                     border: "1px solid var(--border-hair)",
@@ -598,18 +664,24 @@ export function CoReadingView() {
               ))}
             </div>
             <div className="mt-1.5 flex items-center justify-between ps-ui-micro ps-tabular text-[var(--ink-muted)]">
-              <span>阅读进度 · 第 5 / 12 章</span>
-              <span>42%</span>
+              <span>
+                阅读进度 · 第 {activeChapterIndex} / {activeChapterTotal} 章
+              </span>
+              <span>{activeBookProgressPct}%</span>
             </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
-              <ArictiaButton tone="zone">继续阅读</ArictiaButton>
+              <ArictiaButton tone="zone" onClick={onOpenActiveBook}>
+                继续阅读
+              </ArictiaButton>
               <button
                 type="button"
+                aria-pressed={isDownloaded}
+                onClick={onDownloadFullBook}
                 className="inline-flex min-h-[44px] items-center gap-1.5 border-0 bg-transparent px-2 ps-ui-micro text-[var(--ink-secondary)] cursor-pointer"
               >
                 <Icon name="download" size={15} />
-                <span>下载整本书</span>
+                <span>{isDownloaded ? "已离线保存整本" : "下载整本书"}</span>
               </button>
             </div>
           </article>
@@ -622,32 +694,47 @@ export function CoReadingView() {
             </div>
             <div className="flex flex-col divide-y divide-[var(--border-hair)]">
               {[
-                { no: "NO.01", title: "诉讼笔录", meta: "已结营 · 41 人共读 · 312 条批注" },
-                { no: "NO.00", title: "玻璃塔手记", meta: "已结营 · 34 人共读 · 208 条批注" },
-              ].map((row) => (
-                <div
-                  key={row.no}
-                  className="flex min-h-[64px] items-center justify-between gap-3 py-3"
-                >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
-                        {row.no}
-                      </span>
-                      <span className="truncate font-[family-name:var(--font-display-serif)] text-[16px] text-[var(--ink-primary)]">
-                        {row.title}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 ps-ui-micro text-[var(--ink-muted)]">{row.meta}</div>
-                  </div>
-                  <button
-                    type="button"
-                    className="min-h-[44px] shrink-0 border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                {
+                  id: "archive-no01",
+                  no: "NO.01",
+                  title: "诉讼笔录",
+                  meta: "已结营 · 41 人共读 · 312 条批注",
+                },
+                {
+                  id: "archive-no00",
+                  no: "NO.00",
+                  title: "玻璃塔手记",
+                  meta: "已结营 · 34 人共读 · 208 条批注",
+                },
+              ].map((row) => {
+                const enrolled = enrolledArchives.includes(row.id);
+                return (
+                  <div
+                    key={row.no}
+                    className="flex min-h-[64px] items-center justify-between gap-3 py-3"
                   >
-                    报名共读
-                  </button>
-                </div>
-              ))}
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
+                          {row.no}
+                        </span>
+                        <span className="truncate font-[family-name:var(--font-display-serif)] text-[16px] text-[var(--ink-primary)]">
+                          {row.title}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 ps-ui-micro text-[var(--ink-muted)]">{row.meta}</div>
+                    </div>
+                    <button
+                      type="button"
+                      aria-pressed={enrolled}
+                      onClick={() => onEnrollConcludedBook?.(row.id, row.title)}
+                      className="min-h-[44px] shrink-0 border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      {enrolled ? "已报名 · 去阅读" : "报名共读"}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>
@@ -657,9 +744,14 @@ export function CoReadingView() {
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-hair)] pb-2">
             <button
               type="button"
+              onClick={() =>
+                setSelectedBookFilter((cur) =>
+                  cur === "all" ? "cat" : cur === "cat" ? "proces" : "all",
+                )
+              }
               className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent px-0 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
             >
-              <span>按书筛选：全部共读书</span>
+              <span>按书筛选：{filterLabels[selectedBookFilter]}</span>
               <Icon name="chevron-down" size={14} />
             </button>
             <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 ps-ui-micro text-[var(--ink-secondary)]">
@@ -674,23 +766,8 @@ export function CoReadingView() {
           </div>
 
           <div className="divide-y divide-[var(--border-hair)]">
-            {[
-              {
-                who: "林晚",
-                book: "关于三花猫娘发疯病例之真相 · 第三章",
-                quote: "街角报摊上的油墨味混着清晨的冷雾飘了进来，钟楼刚好敲过六下。",
-                comment: "这一段的嗅觉与听觉切得极脆，把主角失眠后的漂浮感定住了。",
-                tone: "vermilion" as const,
-              },
-              {
-                who: "白昼",
-                book: "本地摘句 · 诉讼笔录",
-                quote: "人往往在最平静的午后决定离开一座居住了十年的城。",
-                comment: "读到这里突然想起去年冬天搬家前收纸箱的下午。",
-                tone: "salon" as const,
-              },
-            ].map((item, idx) => (
-              <article key={idx} className="py-5">
+            {feedItems.map((item) => (
+              <article key={item.id} className="py-5">
                 <div className="flex items-center justify-between ps-ui-micro text-[var(--ink-muted)]">
                   <span>{item.who}</span>
                   <span>{item.book}</span>
@@ -726,10 +803,12 @@ export function CommunityIndexView({
   showFusionPreview = false,
   offlineSalonOutboxCount = 0,
   onOpenOutbox,
+  onOpenCommunityPath,
 }: Readonly<{
   showFusionPreview?: boolean;
   offlineSalonOutboxCount?: number;
   onOpenOutbox?: () => void;
+  onOpenCommunityPath?: (path: string, title: string, canPackAnthology?: boolean) => void;
 }>) {
   return (
     <div className="mx-auto w-full max-w-[820px] px-[18px] pt-2 pb-6 sm:px-7">
@@ -773,15 +852,17 @@ export function CommunityIndexView({
       </header>
 
       {/* Single-Line Pinned Bulletin Strip */}
-      <div
-        className="mt-3 flex min-h-[44px] items-center justify-between gap-2 bg-[var(--bg-whisper)] px-3 py-2"
+      <button
+        type="button"
+        onClick={() => onOpenCommunityPath?.("/bulletins", "站务公告")}
+        className="mt-3 flex min-h-[44px] w-full items-center justify-between gap-2 border-0 bg-[var(--bg-whisper)] px-3 py-2 text-left cursor-pointer"
         style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
       >
         <span className="truncate ps-ui-micro text-[var(--ink-primary)]">
           公告：v0.2.12 上线纯黑模式与共读双轨续读
         </span>
         <Icon name="chevron-right" size={13} className="text-[var(--ink-muted)]" />
-      </div>
+      </button>
 
       {offlineSalonOutboxCount > 0 ? (
         <button
@@ -813,6 +894,9 @@ export function CommunityIndexView({
         <div className="mt-3 grid grid-cols-2 divide-x divide-[var(--border-hair)] border-y border-[var(--border-hair)] py-3.5">
           <button
             type="button"
+            onClick={() =>
+              onOpenCommunityPath?.("/powlshaw/current", "第十届破晓杯 · 全部入围", true)
+            }
             className="flex flex-col items-start border-0 bg-transparent pr-3 text-left cursor-pointer"
           >
             <span className="font-[family-name:var(--font-display-serif)] text-[17px] text-[var(--ink-primary)]">
@@ -822,6 +906,7 @@ export function CommunityIndexView({
           </button>
           <button
             type="button"
+            onClick={() => onOpenCommunityPath?.("/events", "历年活动归档", true)}
             className="flex flex-col items-start border-0 bg-transparent pl-4 text-left cursor-pointer"
           >
             <span className="font-[family-name:var(--font-display-serif)] text-[17px] text-[var(--ink-primary)]">
@@ -833,13 +918,14 @@ export function CommunityIndexView({
 
         <div className="mt-2 flex flex-col">
           {[
-            { no: "01", label: "季刊首页", note: "最新导读与评注" },
-            { no: "02", label: "评议", note: "赛道短评与丝线脉络" },
-            { no: "03", label: "全站检索", note: "篇名、作者与全文" },
+            { no: "01", label: "季刊首页", note: "最新导读与评注", path: "/home" },
+            { no: "02", label: "评议", note: "赛道短评与丝线脉络", path: "/reviews" },
+            { no: "03", label: "全站检索", note: "篇名、作者与全文", path: "/search" },
           ].map((item) => (
             <button
               key={item.no}
               type="button"
+              onClick={() => onOpenCommunityPath?.(item.path, item.label)}
               className="flex min-h-[44px] items-center gap-2.5 border-0 bg-transparent px-0 text-left cursor-pointer"
             >
               <span className="ps-tabular font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-muted)]">
@@ -870,16 +956,28 @@ export function CommunityIndexView({
 
         <div className="mt-2.5 flex flex-col">
           {[
-            { label: "展厅", note: "合集 · 随笔 · 讨论", silk: "var(--zone-salon-accent)" },
-            { label: "空房间", note: "摘句拼贴与回声", silk: "var(--zone-wander-accent)" },
-            { label: "提问箱", note: "向作者匿名或署名提问" },
-            { label: "全部公告", note: "站务与版本更新记录" },
-            { label: "时光机", note: "往昔界面与旧站档案" },
-            { label: "实验室", note: "6 项静态编目展厅" },
+            {
+              label: "展厅",
+              note: "合集 · 随笔 · 讨论",
+              silk: "var(--zone-salon-accent)",
+              path: "/salon",
+              pack: true,
+            },
+            {
+              label: "空房间",
+              note: "摘句拼贴与回声",
+              silk: "var(--zone-wander-accent)",
+              path: "/wander",
+            },
+            { label: "提问箱", note: "向作者匿名或署名提问", path: "/askbox" },
+            { label: "全部公告", note: "站务与版本更新记录", path: "/bulletins" },
+            { label: "时光机", note: "往昔界面与旧站档案", path: "/past" },
+            { label: "实验室", note: "6 项静态编目展厅", path: "/lab" },
           ].map((item) => (
             <button
               key={item.label}
               type="button"
+              onClick={() => onOpenCommunityPath?.(item.path, item.label, item.pack)}
               className="flex min-h-[44px] items-center gap-2.5 border-0 bg-transparent px-0 text-left cursor-pointer"
             >
               <span
@@ -907,14 +1005,19 @@ export function CommunityIndexView({
           <h2 className="m-0 ps-ui-micro text-[var(--ink-secondary)]">创作与个人</h2>
         </div>
         <div className="mt-2.5 flex flex-col">
-          {["创作台", "站内信箱", "个人主页"].map((label) => (
+          {[
+            { label: "创作台", path: "/desk" },
+            { label: "站内信箱", path: "/inbox" },
+            { label: "个人主页", path: "/profile" },
+          ].map((item) => (
             <button
-              key={label}
+              key={item.label}
               type="button"
+              onClick={() => onOpenCommunityPath?.(item.path, item.label)}
               className="flex min-h-[44px] items-center justify-between border-0 border-b border-[var(--row-rule-l3)] bg-transparent px-0 text-left cursor-pointer"
             >
               <span className="font-[family-name:var(--font-display-serif)] text-[15.5px] text-[var(--ink-primary)]">
-                {label}
+                {item.label}
               </span>
               <Icon name="chevron-right" size={12} className="text-[var(--ink-muted)]" />
             </button>
