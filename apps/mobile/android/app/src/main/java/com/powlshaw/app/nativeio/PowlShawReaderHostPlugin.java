@@ -332,6 +332,12 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                 call.reject("Inactive reader");
                 return;
             }
+            JSObject payload = data.optJSONObject("payload");
+            String type = payload != null ? payload.optString("type", "") : "";
+            if (isolated != null) {
+                if ("suspend".equals(type)) isolated.setVisibility(android.view.View.GONE);
+                else if ("resume".equals(type)) isolated.setVisibility(android.view.View.VISIBLE);
+            }
             port.postMessage(new WebMessage(data.toString()));
             call.resolve();
         });

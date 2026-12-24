@@ -18,7 +18,13 @@ import {
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
 import { oauth, type Authorization } from "@/byos";
-import { createMobileClient, packAnthology, SITE_ORIGIN, type BookFiles } from "@/co-reading";
+import {
+  createMobileClient,
+  packAnthology,
+  SITE_ORIGIN,
+  type BookFiles,
+  type CircleItem,
+} from "@/co-reading";
 import { COMMUNITY_USER_AGENT, exchangeSessionCode, isCommunityUrl } from "@/community";
 import {
   ConflictMergeSheet,
@@ -65,6 +71,7 @@ import {
   importPersonalPartitionBackup,
   importStagedBookSource,
   isPersonalBook,
+  loadAccountCircleFeed,
   loadAccountPartitionState,
   loadAccountSalonOutbox,
   loadGoldenState,
@@ -154,6 +161,72 @@ declare global {
   }
 }
 
+const PENDING_OAUTH_STORAGE_KEY = "byos_pending_oauth_v1";
+const PENDING_OAUTH_TTL_MS = 15 * 60 * 1000;
+
+interface PersistedPendingOAuth {
+  readonly provider: ByosProviderId;
+  readonly flow: Authorization;
+  readonly createdAt: number;
+}
+
+async function savePendingOAuth(entry: PersistedPendingOAuth): Promise<void> {
+  const payload = JSON.stringify(entry);
+  if (Capacitor.isNativePlatform()) {
+    await SecureStorage.set(PENDING_OAUTH_STORAGE_KEY, payload).catch(() => {});
+  } else if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.setItem(PENDING_OAUTH_STORAGE_KEY, payload);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+}
+
+async function clearPendingOAuth(): Promise<void> {
+  if (Capacitor.isNativePlatform()) {
+    await SecureStorage.remove(PENDING_OAUTH_STORAGE_KEY).catch(() => {});
+  } else if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage.removeItem(PENDING_OAUTH_STORAGE_KEY);
+    } catch {
+      // Ignore storage access errors
+    }
+  }
+}
+
+async function loadPendingOAuth(): Promise<PersistedPendingOAuth | null> {
+  let raw: unknown = null;
+  if (Capacitor.isNativePlatform()) {
+    raw = await SecureStorage.get(PENDING_OAUTH_STORAGE_KEY).catch(() => null);
+  } else if (typeof window !== "undefined") {
+    try {
+      raw = window.sessionStorage.getItem(PENDING_OAUTH_STORAGE_KEY);
+    } catch {
+      raw = null;
+    }
+  }
+  if (typeof raw !== "string" || !raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as PersistedPendingOAuth;
+    if (
+      (parsed.provider === "gdrive" || parsed.provider === "onedrive") &&
+      parsed.flow &&
+      typeof parsed.flow.state === "string" &&
+      typeof parsed.flow.verifier === "string" &&
+      typeof parsed.flow.redirectUri === "string" &&
+      typeof parsed.createdAt === "number" &&
+      Date.now() - parsed.createdAt <= PENDING_OAUTH_TTL_MS
+    ) {
+      return parsed;
+    }
+  } catch {
+    // Ignore malformed payload
+  }
+  await clearPendingOAuth();
+  return null;
+}
+
 export function App() {
   const initial = readInitialQuery();
   const [view, setView] = useState<"shell" | "specimens">(initial.view);
@@ -164,6 +237,7 @@ export function App() {
   const [conflicts, setConflicts] = useState<readonly ConflictItem[]>([]);
   const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
   const [salonOutbox, setSalonOutbox] = useState<readonly PersistedSalonOutboxEntry[]>([]);
+  const [circleFeed, setCircleFeed] = useState<readonly CircleItem[]>([]);
   const [takenDownBookTitle, setTakenDownBookTitle] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [connectedByos, setConnectedByos] = useState<ByosProviderId | null>(null);
@@ -171,6 +245,8 @@ export function App() {
   const [byosPendingOps, setByosPendingOps] = useState(0);
   const [byosLastSyncAt, setByosLastSyncAt] = useState<string | undefined>(undefined);
   const pendingOAuthRef = useRef<{ provider: ByosProviderId; flow: Authorization } | null>(null);
+  const pendingCallbackUrlsRef = useRef<string[]>([]);
+  const callbackDispatcherRef = useRef<((url: string) => void) | null>(null);
   const sessionSwitchGenRef = useRef(0);
   const byosGenRef = useRef(0);
   const [downloadedCoReading, setDownloadedCoReading] = useState(false);
@@ -273,14 +349,30 @@ export function App() {
 
     const activeScope = hydratedSnapshot.accountScope ?? null;
     beginAccountSession(activeScope);
-    const startupGen = ++sessionSwitchGenRef.current;
+    // Read current generation WITHOUT incrementing it so cold-launch session callbacks aren't invalidated (`P1-3`)
+    const startupGen = sessionSwitchGenRef.current;
 
-    // P0-02: Run resumable V1 -> V2 on-device legacy migration once on native upgrades
+    // Drain any cold-launch auth/OAuth callback URLs that arrived before hydration completed (`P1-3`)
+    if (pendingCallbackUrlsRef.current.length > 0 && callbackDispatcherRef.current) {
+      const queued = pendingCallbackUrlsRef.current.splice(0);
+      for (const queuedUrl of queued) {
+        callbackDispatcherRef.current(queuedUrl);
+      }
+    }
+
+    // P0-02 / P1-7: Run resumable V1 -> V2 native legacy migration on startup (both personal pre-auth & account-scoped)
     if (Capacitor.isNativePlatform()) {
       void runPendingLegacyMigrationOnStartup(activeScope).catch(() => {});
     }
 
-    // P0-03: Cold online launch copyright revocation check right after hydration & token recovery
+    // P0-03: Cold online launch copyright revocation check & circle feed load right after hydration
+    if (activeScope) {
+      void loadAccountCircleFeed(activeScope)
+        .then((items) => {
+          if (sessionSwitchGenRef.current === startupGen) setCircleFeed(items);
+        })
+        .catch(() => {});
+    }
     if (activeScope && (typeof navigator === "undefined" || navigator.onLine)) {
       void SecureStorage.get(deviceBearerKey(activeScope))
         .then(async (tok) => {
@@ -304,6 +396,11 @@ export function App() {
             stateRef.current = checkRes.nextState;
             setState(checkRes.nextState);
           }
+          void loadAccountCircleFeed(activeScope, tok)
+            .then((items) => {
+              if (sessionSwitchGenRef.current === startupGen) setCircleFeed(items);
+            })
+            .catch(() => {});
         })
         .catch(() => {});
     }
@@ -428,6 +525,11 @@ export function App() {
       if (!disposed) setConnectedByos(null);
     })();
     const handleCallbackUrl = (incomingUrl: string) => {
+      // Queue cold-launch deep-link callbacks until local storage hydration finishes (`P1-3`)
+      if (!hydratedRef.current) {
+        pendingCallbackUrlsRef.current.push(incomingUrl);
+        return;
+      }
       if (incomingUrl.startsWith("powlshaw://session/callback")) {
         // Assign monotonic switch generation BEFORE async `exchangeSessionCode` so out-of-order
         // callbacks can NEVER overwrite a newer login (`P0-B`).
@@ -455,7 +557,13 @@ export function App() {
               return book && isPersonalBook(book) ? cur : null;
             });
             setSalonOutbox([]);
+            setCircleFeed([]);
             setDownloadedCoReading(false);
+            // P1-7: Run account-scoped V1 -> V2 migration right after login establishes `accountScope`
+            if (Capacitor.isNativePlatform()) {
+              await runPendingLegacyMigrationOnStartup(accountScope).catch(() => false);
+              if (disposed || sessionSwitchGenRef.current !== switchGen) return;
+            }
             const acctState = await loadAccountPartitionState(accountScope);
             if (disposed || sessionSwitchGenRef.current !== switchGen) return;
             commitState((prev) =>
@@ -469,11 +577,11 @@ export function App() {
             if (disposed || sessionSwitchGenRef.current !== switchGen) return;
             setSalonOutbox(entries);
             if (typeof tok === "string" && tok) {
-              const syncRes = await syncAccountCoReadingBooks(
-                stateRef.current,
-                accountScope,
-                tok,
-              ).catch(() => null);
+              const [syncRes, remaining, feed] = await Promise.all([
+                syncAccountCoReadingBooks(stateRef.current, accountScope, tok).catch(() => null),
+                flushDurableSalonOutbox(accountScope, tok).catch(() => entries),
+                loadAccountCircleFeed(accountScope, tok).catch(() => []),
+              ]);
               if (
                 syncRes?.hydratedBooks &&
                 !disposed &&
@@ -492,10 +600,10 @@ export function App() {
                     : prev,
                 );
               }
-              const remaining = await flushDurableSalonOutbox(accountScope, tok).catch(
-                () => entries,
-              );
-              if (!disposed && sessionSwitchGenRef.current === switchGen) setSalonOutbox(remaining);
+              if (!disposed && sessionSwitchGenRef.current === switchGen) {
+                setSalonOutbox(remaining);
+                setCircleFeed(feed);
+              }
             }
             if (!disposed && sessionSwitchGenRef.current === switchGen) {
               setSyncNotice("破晓账号会话已完成交换，站内共读分区已激活。");
@@ -508,17 +616,19 @@ export function App() {
           });
         return;
       }
-      const pending = pendingOAuthRef.current;
-      if (!pending || !incomingUrl.startsWith("powlshaw://oauth/callback")) return;
-      const params = new URL(incomingUrl).searchParams;
-      const code = params.get("code") ?? "";
-      const cbState = params.get("state") ?? "";
-      const adapter = oauth(pending.provider);
-      if (!adapter.ok) return;
-      void adapter
-        .exchange(pending.flow, code, cbState)
-        .then(async (tokens) => {
+      if (!incomingUrl.startsWith("powlshaw://oauth/callback")) return;
+      void (async () => {
+        const pending = pendingOAuthRef.current ?? (await loadPendingOAuth());
+        if (!pending) return;
+        const params = new URL(incomingUrl).searchParams;
+        const code = params.get("code") ?? "";
+        const cbState = params.get("state") ?? "";
+        const adapter = oauth(pending.provider);
+        if (!adapter.ok) return;
+        try {
+          const tokens = await adapter.exchange(pending.flow, code, cbState);
           pendingOAuthRef.current = null;
+          await clearPendingOAuth();
           const gen = connectByos(pending.provider);
           byosGenRef.current = gen;
           if (tokens.refresh_token) {
@@ -526,12 +636,14 @@ export function App() {
           }
           setConnectedByos(pending.provider);
           setSyncNotice("个人云盘 OAuth 授权验证成功，刷新凭据已加密保存至系统钥匙串。");
-        })
-        .catch(() => {
+        } catch {
           pendingOAuthRef.current = null;
+          await clearPendingOAuth();
           setSyncNotice("个人云盘 OAuth 回调校验失败，未连接云盘。");
-        });
+        }
+      })();
     };
+    callbackDispatcherRef.current = handleCallbackUrl;
 
     let urlHandle: { remove: () => Promise<void> } | undefined;
     let deepLinkHandle: { remove: () => Promise<void> } | undefined;
@@ -580,6 +692,7 @@ export function App() {
       .catch(() => {});
     return () => {
       disposed = true;
+      callbackDispatcherRef.current = null;
       void urlHandle?.remove();
       void deepLinkHandle?.remove();
       void communityClosedHandle?.remove();
@@ -587,7 +700,7 @@ export function App() {
     };
   }, [commitState]);
 
-  // Re-flush durable Salon outbox & verify co-reading revocation on connectivity / foreground resume (`P0-3`, `P1-17`)
+  // Immediately revalidate active co-reading book on reconnect/resume WITHOUT blocking behind Salon uploads (`P0-2`, `P1-17`)
   useEffect(() => {
     const syncAuthenticatedAccount = () => {
       const switchGen = sessionSwitchGenRef.current;
@@ -595,37 +708,81 @@ export function App() {
       const scope = snap.accountScope ?? null;
       if (!scope) return;
       void SecureStorage.get(deviceBearerKey(scope))
-        .then(async (tok) => {
+        .then((tok) => {
           if (typeof tok !== "string" || !tok) return;
           if (sessionSwitchGenRef.current !== switchGen || stateRef.current.accountScope !== scope)
             return;
-          const rem = await flushDurableSalonOutbox(scope, tok).catch(() => null);
-          if (
-            rem &&
-            sessionSwitchGenRef.current === switchGen &&
-            stateRef.current.accountScope === scope
-          ) {
-            setSalonOutbox(rem);
-          }
-          const syncRes = await syncAccountCoReadingBooks(snap, scope, tok).catch(() => null);
-          if (
-            syncRes?.hydratedBooks &&
-            sessionSwitchGenRef.current === switchGen &&
-            stateRef.current.accountScope === scope
-          ) {
-            const refreshedBooks = syncRes.hydratedBooks;
-            commitState((prev) =>
-              prev.accountScope === scope
-                ? {
-                    ...prev,
-                    books: [
-                      ...prev.books.filter(isPersonalBook),
-                      ...refreshedBooks.filter((b) => !isPersonalBook(b)),
-                    ],
-                  }
-                : prev,
-            );
-          }
+
+          // 1. Priority lane: immediately revalidate the open/active book for copyright revocation (`<=1s` D94 SLA)
+          void revalidateAccountBooksOnStartup({
+            accountScope: scope,
+            bearer: tok,
+            activeBookId: openBookIdRef.current,
+            state: stateRef.current,
+          })
+            .then((checkRes) => {
+              if (
+                sessionSwitchGenRef.current !== switchGen ||
+                stateRef.current.accountScope !== scope
+              )
+                return;
+              if (checkRes.revokedBookIds.length > 0) {
+                if (checkRes.activeBookRevoked) setOpenBookId(null);
+                const revokedTitle =
+                  stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))
+                    ?.title ?? "共读书目";
+                setTakenDownBookTitle(revokedTitle);
+                stateRef.current = checkRes.nextState;
+                setState(checkRes.nextState);
+              }
+            })
+            .catch(() => {});
+
+          // 2. Independent background lane: flush Salon outbox, sync co-reading library & refresh circle feed
+          void flushDurableSalonOutbox(scope, tok)
+            .then((rem) => {
+              if (
+                sessionSwitchGenRef.current === switchGen &&
+                stateRef.current.accountScope === scope
+              ) {
+                setSalonOutbox(rem);
+              }
+            })
+            .catch(() => {});
+
+          void syncAccountCoReadingBooks(snap, scope, tok)
+            .then((syncRes) => {
+              if (
+                syncRes?.hydratedBooks &&
+                sessionSwitchGenRef.current === switchGen &&
+                stateRef.current.accountScope === scope
+              ) {
+                const refreshedBooks = syncRes.hydratedBooks;
+                commitState((prev) =>
+                  prev.accountScope === scope
+                    ? {
+                        ...prev,
+                        books: [
+                          ...prev.books.filter(isPersonalBook),
+                          ...refreshedBooks.filter((b) => !isPersonalBook(b)),
+                        ],
+                      }
+                    : prev,
+                );
+              }
+            })
+            .catch(() => {});
+
+          void loadAccountCircleFeed(scope, tok)
+            .then((items) => {
+              if (
+                sessionSwitchGenRef.current === switchGen &&
+                stateRef.current.accountScope === scope
+              ) {
+                setCircleFeed(items);
+              }
+            })
+            .catch(() => {});
         })
         .catch(() => {});
     };
@@ -1431,15 +1588,21 @@ export function App() {
             }
           }
           marks={state.marks}
-          sharedAnnotations={state.marks
-            .filter((m) => m.bookId === activeBook.id && m.note.trim().length > 0)
-            .map((m) => ({
-              id: m.id,
-              chapterIndex: m.chapterIndex,
-              author: state.accountScope ? "共读成员" : "本机笔记",
-              timeLabel: new Date(m.createdAt).toLocaleDateString("zh-CN"),
-              body: m.note,
-            }))}
+          sharedAnnotations={
+            activeBook.sourceKind === "reading_book"
+              ? activeBook.chapters.flatMap((ch, idx) =>
+                  (ch.sharedAnnotations ?? []).map((note) => ({
+                    id: note.id,
+                    chapterIndex: idx,
+                    author: note.author,
+                    timeLabel: note.createdAt
+                      ? new Date(note.createdAt).toLocaleDateString("zh-CN")
+                      : "共读室",
+                    body: note.body,
+                  })),
+                )
+              : []
+          }
           memo={state.memos[activeBook.id] ?? ""}
           prefs={state.prefs}
           accountScope={state.accountScope ?? null}
@@ -1502,6 +1665,9 @@ export function App() {
               tombstonedMarkIds: personalBook
                 ? [...new Set([...(prev.tombstonedMarkIds ?? []), markId])]
                 : (prev.tombstonedMarkIds ?? []),
+              deletedAccountMarkIds: !personalBook
+                ? [...new Set([...(prev.deletedAccountMarkIds ?? []), markId])]
+                : (prev.deletedAccountMarkIds ?? []),
               marks: prev.marks.filter((m) => m.id !== markId),
             }));
           }}
@@ -1610,8 +1776,9 @@ export function App() {
               void adapter
                 .authorize("powlshaw://oauth/callback")
                 .then(async (flow) => {
-                  // P1-3: NEVER report connected before OAuth callback verification & token exchange!
+                  // P1-3: Persist PKCE flow securely so cold OAuth callbacks survive process death!
                   pendingOAuthRef.current = { provider, flow };
+                  await savePendingOAuth({ provider, flow, createdAt: Date.now() });
                   if (Capacitor.isNativePlatform()) {
                     await Browser.open({ url: flow.url });
                   } else {
@@ -1626,6 +1793,7 @@ export function App() {
             onDisconnect={() => {
               const cur = connectedByos;
               pendingOAuthRef.current = null;
+              void clearPendingOAuth();
               setConnectedByos(null);
               byosGenRef.current += 1;
               void disconnectByos(cur).catch(() => {});
@@ -1744,6 +1912,11 @@ export function App() {
               tombstonedMarkIds: personalBook
                 ? [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])]
                 : (prev.tombstonedMarkIds ?? []),
+              // P1-8: Explicit deletion of account OR detached account notes must record `deletedAccountMarkIds`
+              deletedAccountMarkIds:
+                !personalBook && prev.accountScope
+                  ? [...new Set([...(prev.deletedAccountMarkIds ?? []), noteId])]
+                  : (prev.deletedAccountMarkIds ?? []),
               marks: prev.marks.filter((m) => m.id !== noteId),
             }));
           }}
@@ -1879,21 +2052,48 @@ export function App() {
                   });
                 const primaryCoBook = coBooks[0] ?? null;
                 const secondaryCoBooks = coBooks.slice(1);
-                const realFeedItems: CoReadingFeedItem[] = state.marks
-                  .filter((m) => m.note.trim().length > 0)
-                  .map((m) => {
-                    const b = state.books.find((item) => item.id === m.bookId);
-                    return {
-                      id: m.id,
-                      ...(b ? { bookId: b.id } : {}),
-                      bookTitle: b ? `${b.title} · 第 ${m.chapterIndex + 1} 章` : "已脱锚笔记",
-                      chapterNum: m.chapterIndex + 1,
-                      who: state.accountScope ? "共读笔记" : "本机笔记",
-                      quote: m.quote,
-                      comment: m.note,
-                      tone: b?.sourceKind === "reading_book" ? "vermilion" : "salon",
-                    };
+                // P1-6: Populate co-reading feed EXCLUSIVELY from authentic circle feed & synced shared annotations (NEVER private local marks!)
+                const seenFeedIds = new Set<string>();
+                const realFeedItems: CoReadingFeedItem[] = [];
+                for (const item of circleFeed) {
+                  const id = `${item.kind}:${item.entityRef}`;
+                  if (seenFeedIds.has(id)) continue;
+                  seenFeedIds.add(id);
+                  realFeedItems.push({
+                    id,
+                    ...(item.bookId ? { bookId: item.bookId } : {}),
+                    bookTitle: item.bookTitle
+                      ? `${item.bookTitle} · 第 ${item.chapterIndex ?? 1} 章`
+                      : item.kind === "bubble"
+                        ? "共读批注"
+                        : "同读摘句",
+                    chapterNum: item.chapterIndex ?? 1,
+                    who: item.author || "共读成员",
+                    quote: item.quote ?? "",
+                    comment: item.note ?? "",
+                    tone: item.kind === "bubble" ? "vermilion" : "salon",
                   });
+                }
+                for (const b of state.books) {
+                  if (b.sourceKind !== "reading_book") continue;
+                  b.chapters.forEach((ch, idx) => {
+                    for (const note of ch.sharedAnnotations ?? []) {
+                      const id = `bubble:${note.id}`;
+                      if (seenFeedIds.has(id)) continue;
+                      seenFeedIds.add(id);
+                      realFeedItems.push({
+                        id,
+                        bookId: b.id,
+                        bookTitle: `${b.title} · 第 ${idx + 1} 章`,
+                        chapterNum: idx + 1,
+                        who: note.author,
+                        quote: note.quote,
+                        comment: note.body,
+                        tone: "vermilion",
+                      });
+                    }
+                  });
+                }
                 return (
                   <CoReadingView
                     accountSignedIn={Boolean(state.accountScope)}

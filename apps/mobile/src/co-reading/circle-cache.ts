@@ -2,7 +2,17 @@ import { account, checked, type MobileClient } from "./client";
 import type { StoragePartition, Rows } from "../storage";
 
 type Ref = { kind: "bubble" | "excerpt"; entityRef: string };
-export type CircleItem = Ref & { seq: number; rootRef: string | null; createdAt: string };
+export type CircleItem = Ref & {
+  seq: number;
+  rootRef: string | null;
+  createdAt: string;
+  author?: string;
+  quote?: string;
+  note?: string;
+  bookId?: string | null;
+  bookTitle?: string;
+  chapterIndex?: number;
+};
 const key = ({ kind, entityRef }: Ref) => kind + ":" + entityRef;
 const ttl = 86400000;
 const kind = "circle";

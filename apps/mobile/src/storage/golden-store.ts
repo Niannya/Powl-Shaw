@@ -27,8 +27,11 @@ import {
 } from "../byos";
 import {
   createMobileClient,
+  fetchCirclePage,
+  readCircleCache,
   syncReadingBook,
   type BookFiles,
+  type CircleItem,
   type ReadingSource,
 } from "../co-reading";
 import { flushSalonOutbox, queueSalonNote, type SalonDraft } from "../salon-outbox";
@@ -37,6 +40,7 @@ import { defaultMobileTransport } from "../native/device-bridge";
 import { SITE_ORIGIN } from "../co-reading/client";
 import { rebindTextAnchor, type SyncReadingProgressInput } from "@powlshaw/contracts";
 import {
+  decodeBytes,
   encodeBytes,
   storeAsset,
   loadAsset,
@@ -74,10 +78,20 @@ export interface BookFootnote {
   readonly runs: readonly PureFootnoteRun[];
 }
 
+export interface SharedChapterBubble {
+  readonly id: string;
+  readonly author: string;
+  readonly quote: string;
+  readonly body: string;
+  readonly paragraphIndex: number;
+  readonly createdAt: string;
+}
+
 export interface BookChapter {
   readonly sanitizedHtml?: string;
   readonly isFixedLayout?: boolean;
   readonly images?: readonly { assetPath: string; mimeType: string }[];
+  readonly sharedAnnotations?: readonly SharedChapterBubble[];
   readonly id: string;
   readonly ordinalLabel: string;
   readonly title: string;
@@ -1357,7 +1371,28 @@ export async function syncAccountCoReadingBooks(
         const res = await client.post("reading/book", { bookSlug, chapterIndex });
         if (res.status === 410) throw res;
         if (!res.ok) throw new Error(`Co-reading chapter fetch failed (${res.status})`);
-        return (await res.json()) as { html: string; version?: number };
+        const payload = (await res.json()) as {
+          html: string;
+          version?: number;
+          sharedBubbles?: readonly SharedChapterBubble[];
+        };
+        if (Array.isArray(payload.sharedBubbles)) {
+          const dual = await ensureDualStore();
+          if (dual) {
+            const acct = await dual.account(accountScope);
+            await acct
+              .put("remote_cache", {
+                kind: "shared_bubbles",
+                remote_ref: `${target.id}:${ref}`,
+                root_ref: target.id,
+                revision: payload.version ?? 1,
+                payload_json: JSON.stringify(payload.sharedBubbles),
+                validated_at: Date.now(),
+              })
+              .catch(() => {});
+          }
+        }
+        return payload;
       },
     };
     const outcome = await runCoReadingBookSync({
@@ -1421,12 +1456,24 @@ export async function hydrateAccountBooksFromPartition(
   if (!dual) return existingBooks;
   const accountStore = await dual.account(accountScope);
   check();
-  const [booksRows, spineRows, assetRows] = await Promise.all([
+  const [booksRows, spineRows, assetRows, sharedBubbleRows] = await Promise.all([
     accountStore.list("local_books"),
     accountStore.list("spine_items"),
     accountStore.list("assets", { kind: "chapter_html" }),
+    accountStore.list("remote_cache", { kind: "shared_bubbles" }),
   ]);
   check();
+  const sharedByRef = new Map<string, readonly SharedChapterBubble[]>();
+  for (const row of sharedBubbleRows) {
+    try {
+      const parsed = JSON.parse(row.payload_json);
+      if (Array.isArray(parsed)) {
+        sharedByRef.set(row.remote_ref, parsed as SharedChapterBubble[]);
+      }
+    } catch {
+      // Ignore malformed bubble cache row
+    }
+  }
   const spineByBook = new Map<string, typeof spineRows>();
   for (const s of spineRows) {
     const list = spineByBook.get(s.book_id) ?? [];
@@ -1437,6 +1484,7 @@ export async function hydrateAccountBooksFromPartition(
   const files = createNativeBookFiles(accountScope);
 
   const buildChapters = async (
+    bookId: string,
     items: typeof spineRows,
     priorChapters: readonly BookChapter[],
   ): Promise<BookChapter[]> => {
@@ -1469,6 +1517,10 @@ export async function hydrateAccountBooksFromPartition(
           paragraphs = htmlToParagraphs(rawHtml);
         }
       }
+      const cachedShared =
+        sharedByRef.get(`${bookId}:${s.href}`) ??
+        sharedByRef.get(`${bookId}:${idx + 1}`) ??
+        matchedPrior?.sharedAnnotations;
       chapters.push({
         id: s.href,
         ordinalLabel: matchedPrior?.ordinalLabel ?? `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
@@ -1476,6 +1528,7 @@ export async function hydrateAccountBooksFromPartition(
         ...(matchedPrior?.epigraph ? { epigraph: matchedPrior.epigraph } : {}),
         paragraphs,
         footnotes: matchedPrior?.footnotes ?? [],
+        ...(cachedShared && cachedShared.length > 0 ? { sharedAnnotations: cachedShared } : {}),
         ...(s.canonical_work_slug ? { canonicalWorkSlug: s.canonical_work_slug } : {}),
         ...(s.canonical_chapter_slug ? { canonicalChapterSlug: s.canonical_chapter_slug } : {}),
         ...(s.round_event_slug ? { roundEventSlug: s.round_event_slug } : {}),
@@ -1502,7 +1555,8 @@ export async function hydrateAccountBooksFromPartition(
     if (!row) continue;
     const items = (spineByBook.get(b.id) ?? []).slice().sort((a, x) => a.ordinal - x.ordinal);
     const first = items[0];
-    const chapters = items.length > 0 ? await buildChapters(items, b.chapters) : [...b.chapters];
+    const chapters =
+      items.length > 0 ? await buildChapters(b.id, items, b.chapters) : [...b.chapters];
     updated.push({
       ...b,
       ...(row.remote_ref ? { remoteRef: row.remote_ref } : {}),
@@ -1522,7 +1576,7 @@ export async function hydrateAccountBooksFromPartition(
       continue;
     const items = (spineByBook.get(row.id) ?? []).slice().sort((a, x) => a.ordinal - x.ordinal);
     const first = items[0];
-    const chapters = await buildChapters(items, []);
+    const chapters = await buildChapters(row.id, items, []);
     updated.push({
       id: row.id,
       stableIdentity: row.stable_identity,
@@ -1551,7 +1605,40 @@ export async function hydrateAccountBooksFromPartition(
   return updated;
 }
 
-const BYOS_VAULT_ID = "powlshaw-personal";
+export async function loadAccountCircleFeed(
+  accountScope: string | null,
+  bearer?: string | null,
+): Promise<readonly CircleItem[]> {
+  if (!accountScope) return [];
+  const check = guardAccount(accountScope);
+  const dual = await ensureDualStore();
+  check();
+  if (!dual) {
+    if (!bearer || globalThis.navigator?.onLine === false) return [];
+    const res = await guardedClient(accountScope, bearer)
+      .feed()
+      .catch(() => null);
+    check();
+    if (!res?.ok) return [];
+    const page = (await res.json().catch(() => null)) as { items?: CircleItem[] } | null;
+    check();
+    return Array.isArray(page?.items) ? page.items : [];
+  }
+  const acct = await dual.account(accountScope);
+  check();
+  if (bearer && globalThis.navigator?.onLine !== false) {
+    await fetchCirclePage(acct, guardedClient(accountScope, bearer)).catch(() => null);
+    check();
+  }
+  const items = await readCircleCache(acct).catch(() => []);
+  check();
+  return items;
+}
+
+const LEGACY_BYOS_VAULT_ID = "powlshaw-personal";
+function byosVaultId(provider: Provider): string {
+  return `${LEGACY_BYOS_VAULT_ID}-${provider}`;
+}
 export let byosConnectionGeneration = 0;
 let connectedProvider: Provider | null | undefined;
 let currentEngine: ByosEngine | undefined;
@@ -1713,8 +1800,16 @@ export async function recordPersonalMarkDeletion(markId: string): Promise<void> 
       throw new Error("Offline deletion queue");
     },
   };
-  const engine = new ByosEngine(dual.personal, offlineTransport, BYOS_VAULT_ID, deviceId);
-  await engine.remove("marks", { id: markId });
+  const vaults = new Set<string>([
+    byosVaultId("gdrive"),
+    byosVaultId("onedrive"),
+    LEGACY_BYOS_VAULT_ID,
+  ]);
+  if (connectedProvider) vaults.add(byosVaultId(connectedProvider));
+  for (const vaultId of vaults) {
+    const engine = new ByosEngine(dual.personal, offlineTransport, vaultId, deviceId);
+    await engine.remove("marks", { id: markId });
+  }
 }
 
 /**
@@ -1755,19 +1850,15 @@ export async function runByosCloudSync(
     check();
     return tokens.access_token;
   };
+  const vaultId = byosVaultId(provider);
   const cloud =
     provider === "gdrive"
-      ? new GoogleDriveClient(accessToken, dual.personal, BYOS_VAULT_ID)
+      ? new GoogleDriveClient(accessToken, dual.personal, vaultId)
       : new OneDriveClient(accessToken);
   const deviceId = await getOrCreateByosDeviceId();
   check();
-  const engine = new ByosEngine(
-    dual.personal,
-    guardedTransport(cloud, check),
-    BYOS_VAULT_ID,
-    deviceId,
-  );
-  const prefStream = "golden_prefs:" + provider + ":" + deviceId;
+  const engine = new ByosEngine(dual.personal, guardedTransport(cloud, check), vaultId, deviceId);
+  const prefStream = "golden_prefs:" + vaultId + ":" + deviceId;
   const [published] = await dual.personal.list("sync_cursors", {
     channel: "byos",
     stream_ref: prefStream,
@@ -1786,21 +1877,23 @@ export async function runByosCloudSync(
 
   // Propagate both new personal mark deletions AND any legacy tombstones whose operation_id was
   // never recorded in `applied_operations` (so remote clouds never retain deleted marks!).
-  const [tombstoneRows, appliedOpRows] = await Promise.all([
-    dual.personal.list("byos_tombstones", { vault_id: BYOS_VAULT_ID }),
+  const [tombstoneRows, legacyTombstones, appliedOpRows] = await Promise.all([
+    dual.personal.list("byos_tombstones", { vault_id: vaultId }),
+    dual.personal.list("byos_tombstones", { vault_id: LEGACY_BYOS_VAULT_ID }),
     dual.personal.list("applied_operations", { channel: "byos" }),
   ]);
   check();
+  const combinedTombstones = [...tombstoneRows, ...legacyTombstones];
   const appliedOpIds = new Set(appliedOpRows.map((op) => op.operation_id));
   const propagatedRefs = new Set<string>();
   const existingTombstones = new Set<string>();
-  for (const t of tombstoneRows) {
+  for (const t of combinedTombstones) {
     existingTombstones.add(t.entity_ref);
-    if (appliedOpIds.has(t.operation_id)) {
+    if (t.vault_id === vaultId && appliedOpIds.has(t.operation_id)) {
       propagatedRefs.add(t.entity_ref);
     }
   }
-  for (const t of tombstoneRows) {
+  for (const t of combinedTombstones) {
     if (propagatedRefs.has(t.entity_ref)) continue;
     let parsed: [PersonalTable, Key] | null = null;
     try {
@@ -1834,9 +1927,9 @@ export async function runByosCloudSync(
     }
   }
 
-  // Stage local personal rows modified since the last BYOS publish into immutable .ndjson outbox
+  // Stage local personal rows modified since the last BYOS publish for THIS destination vault
   const [writerRow] = await dual.personal.list("byos_devices", {
-    vault_id: BYOS_VAULT_ID,
+    vault_id: vaultId,
     device_id: deviceId,
   });
   const lastSeenAt = writerRow?.last_seen_at ?? 0;
@@ -1900,11 +1993,19 @@ export async function runByosCloudSync(
       await engine.save("preferences", row);
     }
   }
-  const sources = new Set(
-    prefsRows
-      .filter((p) => p.key === "byos_source" && p.target_kind === "book")
-      .map((p) => p.target_id),
-  );
+  // Scope uploaded-content availability strictly to THIS destination vault (`P1-9`)
+  const sources = new Set<string>();
+  for (const p of prefsRows) {
+    if (p.key !== "byos_source" || p.target_kind !== "book") continue;
+    try {
+      const parsed = JSON.parse(p.value_json) as { vaultId?: string };
+      if (parsed.vaultId === vaultId) {
+        sources.add(p.target_id);
+      }
+    } catch {
+      // Ignore malformed byos_source row
+    }
+  }
   const downloaded = new Map<string, StoredBook>();
   for (const row of booksRows) {
     check();
@@ -2005,7 +2106,9 @@ export async function resolveNativePersonalConflict(options: {
     if (hasNativeSqlite()) throw new Error("本地个人数据库未就绪，冲突合并未能保存");
     return {};
   }
-  if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+  const byosConflictMatch = /^byos:([a-zA-Z0-9_-]{1,128}):/.exec(options.conflictId);
+  if (byosConflictMatch?.[1]) {
+    const conflictVaultId = byosConflictMatch[1];
     const deviceId = await getOrCreateByosDeviceId();
     const offlineTransport = {
       list: async () => [],
@@ -2015,7 +2118,7 @@ export async function resolveNativePersonalConflict(options: {
         throw new Error("Offline resolution");
       },
     };
-    const engine = new ByosEngine(dual.personal, offlineTransport, BYOS_VAULT_ID, deviceId);
+    const engine = new ByosEngine(dual.personal, offlineTransport, conflictVaultId, deviceId);
     check();
     await engine.resolve(options.conflictId, options.resolution);
     check();
@@ -2031,7 +2134,7 @@ export async function resolveNativePersonalConflict(options: {
   if (options.entityKind === "other") {
     await context(dual.personal).run((ctx) =>
       ctx.db.transaction(async () => {
-        if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+        if (options.conflictId.startsWith("byos:")) {
           await ctx.db.exec(
             "UPDATE sync_conflicts SET state=? WHERE id=?",
             options.resolution,
@@ -2072,7 +2175,7 @@ export async function resolveNativePersonalConflict(options: {
   const markId = options.entityKind === "memo" ? `memo:${options.entityRef}` : options.entityRef;
   await context(dual.personal).run((ctx) =>
     ctx.db.transaction(async () => {
-      if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+      if (options.conflictId.startsWith("byos:")) {
         await ctx.db.exec(
           "UPDATE sync_conflicts SET state=? WHERE id=?",
           options.resolution,
@@ -3787,20 +3890,162 @@ async function readDeviceBearer(scope: string) {
 }
 type LegacyPages = Parameters<typeof import("../legacy/migration").migrateOnDevice>[2];
 const migrations = new Map<string, Promise<boolean>>();
-/** Only an authenticated community WebView may supply the remote export and cookie transport. */
+async function materializeLegacyRecord(
+  tx: {
+    execute(sql: string, params?: readonly (string | number | null)[]): Promise<void>;
+    query(
+      sql: string,
+      params?: readonly (string | number | null)[],
+    ): Promise<Record<string, unknown>[]>;
+  },
+  scopeKey: string,
+  source: string,
+  key: string,
+  total: number,
+  fallbackKind: string,
+): Promise<void> {
+  const rows = await tx.query(
+    "SELECT remote_ref, payload_json FROM remote_cache WHERE scope_key = ? AND kind = 'legacy_chunk' AND remote_ref LIKE ?",
+    [scopeKey, JSON.stringify([source, key]).slice(0, -1) + ",%"],
+  );
+  const parts: { offset: number; bytes: Uint8Array }[] = [];
+  for (const row of rows) {
+    try {
+      const ref = JSON.parse(String(row["remote_ref"])) as [string, string, number];
+      const payload = JSON.parse(String(row["payload_json"])) as { base64?: string };
+      if (ref[0] === source && ref[1] === key && typeof payload.base64 === "string") {
+        parts.push({ offset: ref[2], bytes: decodeBytes(payload.base64) });
+      }
+    } catch {
+      // Skip malformed chunk
+    }
+  }
+  parts.sort((a, b) => a.offset - b.offset);
+  const merged = new Uint8Array(total);
+  let cursor = 0;
+  for (const part of parts) {
+    if (part.offset !== cursor || cursor + part.bytes.length > total) return;
+    merged.set(part.bytes, cursor);
+    cursor += part.bytes.length;
+  }
+  if (cursor !== total) return;
+  if (fallbackKind === "font") return;
+  let parsed: Record<string, unknown> | null = null;
+  try {
+    const raw = JSON.parse(new TextDecoder().decode(merged));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      parsed = raw as Record<string, unknown>;
+    }
+  } catch {
+    return;
+  }
+  if (!parsed) return;
+  const now = Date.now();
+  if (key.endsWith("appearance.json") || key.includes("ps-paper") || key.includes("ps-reading-")) {
+    await tx.execute(
+      "INSERT INTO preferences(scope_key, target_kind, target_id, key, value_json, revision, updated_at) VALUES(?, 'global', 'legacy_v1', ?, ?, 1, ?) " +
+        "ON CONFLICT(scope_key, target_kind, target_id, key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+      [scopeKey, key.slice(0, 120), JSON.stringify(parsed), now],
+    );
+    return;
+  }
+  if (key.startsWith("offline-library/items/") && typeof parsed["title"] === "string") {
+    const itemId = `legacy_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
+    const title = String(parsed["title"]).slice(0, 200);
+    const author =
+      typeof parsed["author"] === "string" ? parsed["author"].slice(0, 120) : "破晓旧版离线";
+    await tx.execute(
+      "INSERT OR IGNORE INTO local_books(scope_key, id, source_kind, stable_identity, remote_ref, title, author, format, content_revision, created_at, last_opened_at) " +
+        "VALUES(?, ?, 'local', ?, ?, ?, ?, 'EPUB', 1, ?, ?)",
+      [scopeKey, itemId, `legacy:${itemId}`, key, title, author, now, now],
+    );
+    return;
+  }
+  if (key.includes("draft")) {
+    const draftId = `legacy_draft_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
+    await tx.execute(
+      "INSERT OR IGNORE INTO drafts(scope_key, id, kind, title, body_json, updated_at) VALUES(?, ?, 'legacy_v1', ?, ?, ?)",
+      [
+        scopeKey,
+        draftId,
+        typeof parsed["title"] === "string" ? parsed["title"].slice(0, 200) : null,
+        JSON.stringify(parsed),
+        now,
+      ],
+    );
+  }
+}
+
+/**
+ * Runs resumable V1 (`v0.2.12`) -> V2 migration:
+ * - Even before V2 login (`accountScope == null`), migrates local native `offline-library/*.json`
+ *   into the `personal` partition (materializing appearance & offline items before marking done).
+ * - Once authenticated (`accountScope` present), runs `migrateOnDevice` and materializes completed
+ *   legacy records into V2 tables in the same transaction before advancing the checkpoint.
+ */
 export function runPendingLegacyMigrationOnStartup(
   accountScope: string | null | undefined = activeScope,
   remote?: LegacyPages,
 ): Promise<boolean> {
-  if (!accountScope || !hasNativeSqlite() || globalThis.navigator?.onLine === false)
-    return Promise.resolve(false);
-  const running = migrations.get(accountScope);
+  if (!hasNativeSqlite()) return Promise.resolve(false);
+  const runKey = accountScope ? `acct:${accountScope}` : "personal";
+  const running = migrations.get(runKey);
   if (running) return running;
   const job = (async () => {
-    const check = guardAccount(accountScope);
     const dual = await ensureDualStore();
-    check();
     if (!dual) return false;
+
+    // Phase 1: Migrate unauthenticated native V1 `offline-library` into personal partition if pending
+    if (!accountScope) {
+      const existingPersonalJobs = await dual.personal.list("jobs", { kind: "migrate" });
+      if (
+        existingPersonalJobs.some((j) => j.id === "v0.2.12:personal:native" && j.phase === "done")
+      ) {
+        return true;
+      }
+      const { exportNativeLibrary } = await import("../legacy/migration");
+      await context(dual.personal).run(async (ctx) => {
+        for await (const chunk of exportNativeLibrary()) {
+          if (chunk.key === "offline-library/session.json") continue;
+          const ref = JSON.stringify(["native", chunk.key, chunk.offset]);
+          await ctx.db.transaction(async () => {
+            await ctx.db.exec(
+              "INSERT INTO remote_cache(scope_key,kind,remote_ref,payload_json) VALUES(?, 'legacy_chunk', ?, ?) ON CONFLICT(scope_key,kind,remote_ref) DO UPDATE SET payload_json=excluded.payload_json",
+              ctx.scope,
+              ref,
+              JSON.stringify({
+                kind: chunk.kind,
+                total: chunk.total,
+                base64: encodeBytes(chunk.bytes),
+              }),
+            );
+            if (chunk.offset + chunk.bytes.length >= chunk.total) {
+              await materializeLegacyRecord(
+                {
+                  execute: (sql, params = []) => ctx.db.exec(sql, ...params),
+                  query: (sql, params = []) => ctx.db.query(sql, ...params),
+                },
+                ctx.scope,
+                "native",
+                chunk.key,
+                chunk.total,
+                chunk.kind,
+              );
+            }
+          });
+        }
+        await ctx.db.exec(
+          "INSERT INTO jobs(id, scope_key, kind, root_ref, generation, phase, checkpoint_json) VALUES(?, ?, 'migrate', 'native', 1, 'done', '\"done\"') " +
+            "ON CONFLICT(id) DO UPDATE SET phase='done', checkpoint_json='\"done\"'",
+          "v0.2.12:personal:native",
+          ctx.scope,
+        );
+      });
+      return true;
+    }
+
+    if (globalThis.navigator?.onLine === false) return false;
+    const check = guardAccount(accountScope);
     const store = await dual.account(accountScope);
     check();
     const jobs = await store.list("jobs", { kind: "migrate" });
@@ -3829,8 +4074,6 @@ export function runPendingLegacyMigrationOnStartup(
       async (tx, source, chunk) => {
         check();
         if (chunk.key === "offline-library/session.json") return;
-        // Store each chunk and the import cursor in the same account transaction. A crash
-        // can replay exactly this offset without duplicating records or losing font bytes.
         const ref = JSON.stringify([source, chunk.key, chunk.offset]);
         await tx.execute(
           "INSERT INTO remote_cache(scope_key,kind,remote_ref,payload_json) VALUES(?, 'legacy_chunk', ?, ?) ON CONFLICT(scope_key,kind,remote_ref) DO UPDATE SET payload_json=excluded.payload_json",
@@ -3844,6 +4087,16 @@ export function runPendingLegacyMigrationOnStartup(
             }),
           ],
         );
+        if (chunk.offset + chunk.bytes.length >= chunk.total) {
+          await materializeLegacyRecord(
+            tx,
+            store.scope,
+            source,
+            chunk.key,
+            chunk.total,
+            chunk.kind,
+          );
+        }
       },
       {
         exportPage(page, cursor) {
@@ -3868,8 +4121,8 @@ export function runPendingLegacyMigrationOnStartup(
     return true;
   })()
     .catch(() => false)
-    .finally(() => migrations.delete(accountScope));
-  migrations.set(accountScope, job);
+    .finally(() => migrations.delete(runKey));
+  migrations.set(runKey, job);
   return job;
 }
 

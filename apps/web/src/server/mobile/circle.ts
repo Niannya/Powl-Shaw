@@ -15,7 +15,13 @@ const visible = `SELECT f.*,
  AND m.visibility='co_reading_shared' AND m.note_text<>?
  AND (f.root_ref IS NULL OR m.target_id=f.root_ref) AND ${readingInteractionSql()} THEN 1
  WHEN f.kind='excerpt' AND x.visibility IN ('public','members_only')
- AND (f.root_ref IS NULL OR x.share_id=f.root_ref) THEN 1 ELSE 0 END AS allowed
+ AND (f.root_ref IS NULL OR x.share_id=f.root_ref) THEN 1 ELSE 0 END AS allowed,
+ COALESCE(m.display_name, u_ex.profile_nickname, '共读成员') AS author_name,
+ COALESCE(m.quote_exact, x.quote_text, '') AS quote_text,
+ COALESCE(m.note_text, x.note_text, '') AS note_text,
+ b.id AS book_id,
+ COALESCE(b.title, s_ex.title, '') AS book_title,
+ COALESCE(ch.chapter_index, 1) AS chapter_index
  FROM candidates f
  LEFT JOIN margin_bubbles m ON f.kind='bubble' AND m.id=f.entity_ref
  LEFT JOIN reading_chapters ch ON ch.id=m.target_id
@@ -23,6 +29,8 @@ const visible = `SELECT f.*,
  LEFT JOIN users viewer ON viewer.id=?
  LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
  LEFT JOIN local_reading_excerpts x ON f.kind='excerpt' AND x.id=f.entity_ref
+ LEFT JOIN local_reading_shares s_ex ON s_ex.id=x.share_id
+ LEFT JOIN users u_ex ON u_ex.id=x.user_id
  ORDER BY f.seq DESC`;
 
 export async function circleFeed(client: LibsqlClient, userId: string, cursor: number) {
@@ -41,6 +49,12 @@ export async function circleFeed(client: LibsqlClient, userId: string, cursor: n
       entityRef: row["entity_ref"],
       rootRef: row["root_ref"],
       createdAt: row["created_at"],
+      author: String(row["author_name"] ?? "共读成员"),
+      quote: String(row["quote_text"] ?? ""),
+      note: String(row["note_text"] ?? ""),
+      bookId: row["book_id"] ? String(row["book_id"]) : null,
+      bookTitle: String(row["book_title"] ?? ""),
+      chapterIndex: Number(row["chapter_index"] ?? 1),
     }));
   const last = result.rows.at(-1);
   return { items, cursor: last ? Number(last["seq"]) : null, hasMore: result.rows.length === 30 };

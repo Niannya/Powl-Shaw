@@ -47,6 +47,7 @@ import {
   type HighlightStyle,
 } from "@/lib/mobile-tokens";
 import { hasNativeReader, openNativeReader, PowlShawReaderHost, type TopLayer } from "@/native";
+import type { ReaderHostPort } from "@/reader/protocol";
 import { loadAsset, rawPath } from "@/storage/asset-store";
 import {
   redecodeTxtBookFromStoredBytes,
@@ -406,28 +407,55 @@ export function GoldenReaderView({
     }
   }, [canUseIsolatedReader, isolatedViewActive]);
 
-  // Native isolated ReaderHostPort container session (Plan C preferred, Plan A′ auto-fallback; `P1-12` + `P1-05`)
+  // Native isolated ReaderHostPort container session (Plan C preferred, Plan A′ auto-fallback; `P1-12` + `P1-05` + `P1-4` + `P1-5`)
   const progressRef = useRef(progress);
   progressRef.current = progress;
+  const onUpdateProgressRef = useRef(onUpdateProgress);
+  onUpdateProgressRef.current = onUpdateProgress;
+  const onExitRef = useRef(onExit);
+  onExitRef.current = onExit;
+  const chapterRef = useRef(chapter);
+  chapterRef.current = chapter;
+  const activeTopLayerRef = useRef(activeTopLayer);
+  activeTopLayerRef.current = activeTopLayer;
+  const nativePortRef = useRef<ReaderHostPort | null>(null);
+  const partitionKind = bookPartition?.partition ?? null;
+  const partitionScope =
+    bookPartition && bookPartition.partition === "account" ? bookPartition.scope : null;
+
+  // Hide standalone native WebView whenever any React drawer/modal/menu overlays it (`P1-5`)
   useEffect(() => {
-    if (!isolatedViewActive || !canUseIsolatedReader || !bookPartition) return;
+    const port = nativePortRef.current;
+    if (!port) return;
+    port.send({ type: activeTopLayer !== "None" ? "suspend" : "resume" });
+  }, [activeTopLayer]);
+
+  useEffect(() => {
+    if (!isolatedViewActive || !canUseIsolatedReader || !partitionKind) return;
+    const partition:
+      | { readonly partition: "personal" }
+      | { readonly partition: "account"; readonly scope: string } =
+      partitionKind === "personal"
+        ? { partition: "personal" }
+        : { partition: "account", scope: partitionScope! };
     let cancelled = false;
     let closeHandle: (() => void) | undefined;
     setIsolatedStatus("正在启动隔离阅读容器……");
 
     void (async () => {
       try {
+        const ch = chapterRef.current;
         const chapterFile = `ch_${chapterIndex}.html`;
         await PowlShawReaderHost.stageChapter({
-          ...bookPartition,
+          ...partition,
           bookId: book.id,
           path: chapterFile,
-          html: buildSanitizedChapterHtml(chapter, chapter.sanitizedHtml),
+          html: buildSanitizedChapterHtml(ch, ch.sanitizedHtml),
         });
         if (cancelled) return;
         const port = await openNativeReader(
           {
-            ...bookPartition,
+            ...partition,
             bookId: book.id,
             plan: "C",
             insets: { top: 56, bottom: 60, left: 0, right: 0 },
@@ -448,19 +476,20 @@ export function GoldenReaderView({
               setNativeFootnoteRuns(ev.runs);
             } else if (ev.type === "position" && "locator" in ev.position) {
               const cur = progressRef.current;
+              const activeCh = chapterRef.current;
               const pIdx = ev.position.locator.paragraphIndex;
               const computedPct =
                 book.chapters.length <= 1
                   ? Math.min(
                       99,
-                      Math.round(((pIdx + 1) / Math.max(1, chapter.paragraphs.length)) * 100),
+                      Math.round(((pIdx + 1) / Math.max(1, activeCh.paragraphs.length)) * 100),
                     )
                   : Math.round(
-                      ((chapterIndex + (pIdx + 1) / Math.max(1, chapter.paragraphs.length)) /
+                      ((chapterIndex + (pIdx + 1) / Math.max(1, activeCh.paragraphs.length)) /
                         book.chapters.length) *
                         100,
                     );
-              onUpdateProgress({
+              onUpdateProgressRef.current({
                 ...cur,
                 chapterIndex,
                 locator: ev.position.locator,
@@ -471,7 +500,7 @@ export function GoldenReaderView({
               if (ev.intent === "showControls") setHudVisible((v) => !v);
               else if (ev.intent === "showAnnotations") setDrawer("notes");
               else if (ev.intent === "back") {
-                if (!dismissOneLayerRef.current()) onExit();
+                if (!dismissOneLayerRef.current()) onExitRef.current();
               }
             } else if (ev.type === "error") {
               if (ev.code === "SESSION_EXPIRED") {
@@ -488,9 +517,10 @@ export function GoldenReaderView({
           port.close();
           return;
         }
+        nativePortRef.current = port;
         const initialLocator =
-          progressRef.current.locator ?? createTextLocator(chapter.paragraphs[0] ?? "", 0, 0, 0);
-        const contentRevision = Math.max(1, chapter.contentRevision ?? book.contentRevision ?? 1);
+          progressRef.current.locator ?? createTextLocator(ch.paragraphs[0] ?? "", 0, 0, 0);
+        const contentRevision = Math.max(1, ch.contentRevision ?? book.contentRevision ?? 1);
         port.send({
           type: "open",
           bookId: book.id,
@@ -515,6 +545,9 @@ export function GoldenReaderView({
           },
           prefs.appearanceRevision,
         );
+        if (activeTopLayerRef.current !== "None") {
+          port.send({ type: "suspend" });
+        }
       } catch (err) {
         if (!cancelled) {
           setIsolatedStatus(err instanceof Error ? err.message : "无法启动原生隔离容器");
@@ -525,16 +558,21 @@ export function GoldenReaderView({
 
     return () => {
       cancelled = true;
+      nativePortRef.current = null;
       closeHandle?.();
     };
   }, [
     isolatedViewActive,
     isolatedSessionNonce,
     canUseIsolatedReader,
+    partitionKind,
+    partitionScope,
     book.id,
     book.contentRevision,
     book.chapters.length,
-    chapter,
+    chapter.id,
+    chapter.sanitizedHtml,
+    chapter.contentRevision,
     chapterIndex,
     effectiveDark,
     opticalSize,
@@ -542,9 +580,6 @@ export function GoldenReaderView({
     prefs.dayPaper,
     prefs.nightPaper,
     prefs.spacingPreset,
-    bookPartition,
-    onUpdateProgress,
-    onExit,
   ]);
 
   const chapterMarks = useMemo(

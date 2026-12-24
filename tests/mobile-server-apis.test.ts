@@ -605,6 +605,7 @@ it("serves authorized co-reading manifest/chapters via /api/mobile/reading/book,
     title: "Chapter 1",
     html: "<p>Hello co-reading</p>",
     version: 2,
+    sharedBubbles: [],
   });
 
   // Takedown returns explicit 410 taken_down so mobile triggers immediate physical purge

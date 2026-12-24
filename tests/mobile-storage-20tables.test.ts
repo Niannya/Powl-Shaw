@@ -1199,3 +1199,83 @@ it("re-decodes the original byte sequence instead of re-encoding displayed TXT",
   });
   expect(result.book.chapters[0]?.paragraphs).toEqual(["中文"]);
 });
+
+it("stores >256 KiB sources using bounded <=256 KiB staging reads (P0-1)", async () => {
+  const { storeBookSource, storedBookSource } =
+    await import("../apps/mobile/src/storage/asset-store");
+  const totalSize = 600 * 1024;
+  const payload = new Uint8Array(totalSize);
+  for (let i = 0; i < totalSize; i++) payload[i] = i % 251;
+  let maxRequestedLength = 0;
+  await storeBookSource(
+    {
+      size: totalSize,
+      async read(offset, length) {
+        maxRequestedLength = Math.max(maxRequestedLength, length);
+        if (length > 256 * 1024) throw new Error("Staging chunk limit exceeded");
+        return payload.slice(offset, offset + length);
+      },
+    },
+    "large_book_256k",
+  );
+  expect(maxRequestedLength).toBeLessThanOrEqual(256 * 1024);
+  const restored = await storedBookSource("large_book_256k", totalSize).read(0, totalSize);
+  expect(restored).toEqual(payload);
+});
+
+it("scopes BYOS uploaded book markers per destination provider vault (P1-9)", async () => {
+  const uploadsByVault: string[] = [];
+  const objects = new Map<string, Uint8Array>();
+  vi.doMock("../apps/mobile/src/byos", async (importActual) => {
+    const actual = await importActual<typeof import("../apps/mobile/src/byos")>();
+    const makeClient = (tag: string) => ({
+      begin: async (path: string, size: number) => {
+        uploadsByVault.push(`${tag}:${path}`);
+        const bytes = new Uint8Array(size);
+        return {
+          send: async (offset: number, part: Uint8Array) => {
+            bytes.set(part, offset);
+            objects.set(`${tag}:${path}`, bytes);
+            return offset + part.length;
+          },
+          status: async () => 0,
+        };
+      },
+      list: async () => [],
+      read: async (path: string, start?: number, end?: number) => {
+        const bytes = objects.get(`${tag}:${path}`);
+        return bytes ? { bytes: bytes.slice(start, end), etag: "ok" } : null;
+      },
+      write: async (path: string, bytes: Uint8Array) => {
+        objects.set(`${tag}:${path}`, bytes);
+      },
+    });
+    return {
+      ...actual,
+      oauth: () => ({ ok: true, refresh: async () => ({ access_token: "tok" }) }),
+      GoogleDriveClient: class {
+        private readonly inner = makeClient("gdrive");
+        begin = this.inner.begin;
+        list = this.inner.list;
+        read = this.inner.read;
+        write = this.inner.write;
+      },
+      OneDriveClient: class {
+        private readonly inner = makeClient("onedrive");
+        begin = this.inner.begin;
+        list = this.inner.list;
+        read = this.inner.read;
+        write = this.inner.write;
+      },
+    };
+  });
+  const api = await nativeGolden();
+  const file = await api.importLocalBookFile(new File(["cross-vault content"], "vault.txt"));
+  api.connectByos("gdrive");
+  const afterGdrive = await api.runByosSync("gdrive", "refresh-g", golden(file));
+  expect(uploadsByVault.filter((u) => u.startsWith("gdrive:"))).toHaveLength(1);
+  // Switching to an empty OneDrive vault must upload the book to OneDrive too!
+  api.connectByos("onedrive");
+  await api.runByosSync("onedrive", "refresh-o", afterGdrive.mergedState);
+  expect(uploadsByVault.filter((u) => u.startsWith("onedrive:"))).toHaveLength(1);
+});

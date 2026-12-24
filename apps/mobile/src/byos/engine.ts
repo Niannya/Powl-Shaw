@@ -626,7 +626,7 @@ export class ByosEngine {
         target_kind: "book",
         target_id: id,
         key: "byos_source",
-        value_json: JSON.stringify({ hash, size }),
+        value_json: JSON.stringify({ hash, size, vaultId: this.vault }),
       });
     });
     return hash;

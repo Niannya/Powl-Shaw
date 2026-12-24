@@ -17,7 +17,7 @@ export function encodeBytes(bytes: Uint8Array) {
     raw += String.fromCharCode(...bytes.subarray(i, i + 32768));
   return btoa(raw);
 }
-function decodeBytes(data: string) {
+export function decodeBytes(data: string) {
   return Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
 }
 function keyOf(asset: ReaderAsset) {
@@ -105,6 +105,7 @@ export async function loadAsset(
 }
 
 const chunkSize = 4 * 1024 * 1024;
+const stageReadStep = 256 * 1024;
 export const rawPath = "source-raw.bin";
 function sourcePart(partition: Partition, bookId: string, index: number): ReaderAsset {
   return {
@@ -122,7 +123,15 @@ export async function storeBookSource(
 ) {
   for (let i = 0; i < source.size; i += chunkSize) {
     check?.();
-    const bytes = await readExact(source, i, Math.min(chunkSize, source.size - i));
+    const partLen = Math.min(chunkSize, source.size - i);
+    // Assemble from <=256 KiB slices so native stagingByteSource (capped at 256 KiB/read) never rejects large imports.
+    const bytes = new Uint8Array(partLen);
+    for (let rel = 0; rel < partLen; rel += stageReadStep) {
+      check?.();
+      const sliceLen = Math.min(stageReadStep, partLen - rel);
+      const slice = await readExact(source, i + rel, sliceLen);
+      bytes.set(slice, rel);
+    }
     check?.();
     await storeAsset(sourcePart(partition, bookId, i / chunkSize), bytes);
   }

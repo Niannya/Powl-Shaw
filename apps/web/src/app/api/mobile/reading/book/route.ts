@@ -1,5 +1,6 @@
 import { z } from "@powlshaw/contracts";
 import { withDevice, invalidInput } from "../../../../../server/mobile/session";
+import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../../../../../server/reading/bubbles";
 import { readingInteractionSql } from "../../../../../server/reading/permissions";
 import { privateJson } from "../../../../../server/http/private-response";
 
@@ -102,14 +103,34 @@ export async function POST(request: Request) {
       }
       return privateJson({ error: "not_found" }, 404);
     }
+    const chapterId = String(ch["chapter_id"]);
+    const bubblesRes = await client.execute({
+      sql: `SELECT id, display_name, quote_exact, note_text, paragraph_index, created_at
+              FROM margin_bubbles
+             WHERE target_type = 'book_chapter'
+               AND target_id = ?
+               AND visibility = 'co_reading_shared'
+               AND note_text <> ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT 100`,
+      args: [chapterId, WITHDRAWN_BUBBLE_PLACEHOLDER],
+    });
     return privateJson({
       ref: String(ch["chapter_index"]),
-      chapterId: String(ch["chapter_id"]),
+      chapterId,
       chapterIndex: Number(ch["chapter_index"]),
       contentRevision: Number(ch["content_revision"]),
       title: String(ch["title"]),
       html: String(ch["sanitized_html"]),
       version: Number(ch["content_revision"] ?? 1),
+      sharedBubbles: bubblesRes.rows.map((row) => ({
+        id: String(row["id"]),
+        author: String(row["display_name"] ?? "共读成员"),
+        quote: String(row["quote_exact"] ?? ""),
+        body: String(row["note_text"] ?? ""),
+        paragraphIndex: Number(row["paragraph_index"] ?? 0),
+        createdAt: String(row["created_at"] ?? ""),
+      })),
     });
   });
 }
