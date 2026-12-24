@@ -124,17 +124,14 @@ describe("Android client optimizations & security hardening", () => {
     const mainActivity = readRepoFile(
       "apps/mobile/android/app/src/main/java/com/powlshaw/app/MainActivity.java",
     );
-    expect(mainActivity).toContain("CookieManager.getInstance().flush()");
+    // V2 local-first shell: single predictive-back callback, native plugins registered, zero remote V1 URL navigation
+    expect(mainActivity).toContain("OnBackPressedCallback");
+    expect(mainActivity).toContain("PowlShawDeviceBridgePlugin");
+    expect(mainActivity).toContain("PowlShawInboundImportPlugin");
     expect(mainActivity).toContain("onRenderProcessGone");
-    expect(mainActivity).toContain("setAlgorithmicDarkeningAllowed(false)");
-    expect(mainActivity).toContain("setForceDark(WebSettings.FORCE_DARK_OFF)");
-    expect(mainActivity).toContain("PowlShawAndroidUtils.shouldIgnoreWebViewError");
-    expect(mainActivity).toContain("PowlShawAndroidUtils.isValidCustomHost");
-    expect(mainActivity).toContain("__psHandleNativeBack");
-    expect(mainActivity).toContain("shouldInterceptRequest");
-    expect(mainActivity).toContain("/__ps_reset_host");
-    expect(mainActivity).toContain("handleShortcutIntent");
-    expect(mainActivity).toContain("onConfigurationChanged");
+    expect(mainActivity).toContain("CookieManager.getInstance().flush()");
+    expect(mainActivity).not.toContain("https://powlshaw.com");
+    expect(mainActivity).not.toContain("FLAG_SECURE");
 
     const clipboard = readRepoFile(
       "apps/mobile/android/app/src/main/java/com/powlshaw/app/PowlShawClipboardPlugin.java",
@@ -147,13 +144,14 @@ describe("Android client optimizations & security hardening", () => {
 
     const manifest = readRepoFile("apps/mobile/android/app/src/main/AndroidManifest.xml");
     expect(manifest).toContain('android:hardwareAccelerated="true"');
-    expect(manifest).toContain("android.app.shortcuts");
+    expect(manifest).toContain('android:allowBackup="false"');
+    expect(manifest).toContain('android:enableOnBackInvokedCallback="true"');
+    expect(manifest).not.toContain("application/pdf");
 
     const shortcuts = readRepoFile("apps/mobile/android/app/src/main/res/xml/shortcuts.xml");
-    expect(shortcuts).toContain("offline_library");
-    expect(shortcuts).toContain("reading");
-    expect(shortcuts).toContain("salon");
-    expect(shortcuts).toContain("offline_network");
+    // V2 cleans out conflicting V1 static shortcuts; dynamic shortcuts are managed by PowlShawDeviceBridgePlugin
+    expect(shortcuts).toContain("<shortcuts");
+    expect(shortcuts).not.toContain("offline_network");
 
     const filePaths = readRepoFile("apps/mobile/android/app/src/main/res/xml/file_paths.xml");
     expect(filePaths).not.toContain("<external-path");
@@ -332,7 +330,8 @@ describe("Android client optimizations & security hardening", () => {
     );
     expect(activity).toContain("PowlShawAndroidUtils.extractNetErrorToken(description)");
     expect(activity).toContain("PowlShawAndroidUtils.isRepeatedCrash(");
-    expect(activity).toContain("doUpdateVisitedHistory");
-    expect(activity).toContain("savedInstanceState == null && handleShortcutIntent(getIntent())");
+    expect(activity).toContain("savedInstanceState == null) dispatch(launch, true)");
+    expect(activity).toContain("device.openShortcut(intent)");
+    expect(activity).toContain("inbound.receive(intent");
   });
 });

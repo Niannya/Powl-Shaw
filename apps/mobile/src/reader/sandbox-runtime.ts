@@ -1,4 +1,10 @@
-import { createTextLocator, type ReaderPosition, type TextLocator } from "@powlshaw/contracts";
+import {
+  createTextLocator,
+  dotsOverlap,
+  type ReaderPosition,
+  type TextLocator,
+} from "@powlshaw/contracts";
+import { clusterDroplets } from "./chebyshev-clusters";
 import { Overlayer } from "../../vendor/foliate-js/overlayer.js";
 import { openEpub, type Chapter } from "../formats/epub-loader";
 import { BOOK_CSP } from "../formats/html-sanitizer";
@@ -16,6 +22,53 @@ const colors = { red: "#9e3e37", green: "#35634a", yellow: "#8c6200", gray: "#58
 type Layout = Extract<ReaderCommand, { type: "layout" }>;
 type Marks = Extract<ReaderCommand, { type: "marks" }>["marks"];
 type Annotations = Extract<ReaderCommand, { type: "annotations" }>["annotations"];
+
+// A paragraph can span multiple pages. Search its rendered text fragments,
+// not the paragraph's bounding box (which spans inter-column whitespace).
+export function viewportLocator(
+  paragraphs: readonly HTMLElement[],
+  width: number,
+  height: number,
+  insetX = 0,
+) {
+  const visible = (r: DOMRect) =>
+    r.width > 0 &&
+    r.height > 0 &&
+    r.right > insetX &&
+    r.left < width - insetX &&
+    r.top < height &&
+    r.bottom > 0;
+  for (const [index, el] of paragraphs.entries()) {
+    if (!Array.from(el.getClientRects()).some(visible)) continue;
+    const d = el.ownerDocument,
+      walker = d.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const range = d.createRange();
+    let offset = 0;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const length = node.textContent?.length ?? 0;
+      range.selectNodeContents(node);
+      if (length && Array.from(range.getClientRects()).some(visible)) {
+        let lo = 0,
+          hi = length;
+        while (lo + 1 < hi) {
+          const mid = (lo + hi) >>> 1;
+          range.setStart(node, lo);
+          range.setEnd(node, mid);
+          if (Array.from(range.getClientRects()).some(visible)) hi = mid;
+          else lo = mid;
+        }
+        const text = el.textContent ?? "";
+        const start =
+          new Intl.Segmenter(undefined, { granularity: "grapheme" })
+            .segment(text)
+            .containing(offset + lo)?.index ?? 0;
+        return createTextLocator(text, start, start, index);
+      }
+      offset += length;
+    }
+  }
+  return undefined;
+}
 
 function rangeFor(el: Element, l: TextLocator) {
   const doc = el.ownerDocument,
@@ -75,12 +128,17 @@ export function startReader(
     previous = now;
     tick = requestAnimationFrame(measure);
   }
+  // Commands can queue behind async chapter I/O. A position emitted while
+  // opening must not acknowledge the next (as yet unapplied) layout.
+  let handling = 0,
+    latestLayout = 0;
   const port = endpoint(session, wire, "reader", (payload, seq) => {
     const cmd = payload as ReaderCommand;
     if (cmd.type === "destroy") {
       close();
       return;
     }
+    if (cmd.type === "layout") latestLayout = seq;
     queue = queue
       .then(() => handle(cmd, seq))
       .catch(() => {
@@ -88,9 +146,127 @@ export function startReader(
       });
   });
   const doc = () => frame.contentDocument!;
+  let anchor: TextLocator | undefined;
+  const vertical = () => layout.writingMode === "vertical-rl";
+  const scrolling = () => layout.pageMode === "scroll";
+  const alongX = () => vertical() || !scrolling();
+  const width = () => Math.max(1, doc().documentElement.clientWidth);
+  const height = () => Math.max(1, doc().documentElement.clientHeight);
+  // In vertical writing the block axis runs right to left. Use a clipped
+  // scrollport an integral number of lines wide so turns never split a glyph.
+  const verticalPage = () => vertical() && !scrolling();
+  const stride = () =>
+    verticalPage() ? Math.max(1, doc().body.clientWidth) : alongX() ? width() : height();
+  const inset = () => (verticalPage() ? (width() - stride()) / 2 : 0);
+  const offset = () =>
+    verticalPage()
+      ? Math.abs(doc().body.scrollLeft)
+      : alongX()
+        ? Math.abs(doc().defaultView!.scrollX)
+        : doc().defaultView!.scrollY;
+  const limit = () =>
+    Math.max(
+      0,
+      (verticalPage()
+        ? doc().body.scrollWidth
+        : alongX()
+          ? doc().documentElement.scrollWidth
+          : doc().documentElement.scrollHeight) - stride(),
+    );
+  let badges: HTMLElement | undefined;
+  const noted = new Set<HTMLElement>();
+  function drawDroplets(counts: Map<number, number>) {
+    if (!counts.size) return;
+    const points = [];
+    for (const [paragraphIndex, count] of counts) {
+      const range = doc().createRange();
+      range.selectNodeContents(paragraphs[paragraphIndex]!);
+      const rect = Array.from(range.getClientRects()).at(-1);
+      if (!rect || !rect.width || !rect.height) continue;
+      const x = vertical() ? rect.left + rect.width / 2 : rect.right + 14;
+      const y = vertical() ? rect.bottom + 14 : rect.top + rect.height / 2;
+      const column = !vertical() && !scrolling() && layout.columns === 2 && x > width() / 2 ? 1 : 0;
+      points.push({ paragraphIndex, count, column, x, y });
+    }
+    const { clusters, fallbackFooterCount } = clusterDroplets(points, {
+      width: width(),
+      height: height(),
+      edgeGuard: inset(),
+    });
+    const layer = doc().createElement("div");
+    layer.style.cssText =
+      "position:fixed;inset:0;pointer-events:none;writing-mode:horizontal-tb;user-select:none";
+    function badge(x: number, y: number, label: string, count: number) {
+      const button = doc().createElement("button");
+      button.dataset.note = "";
+      button.setAttribute("aria-label", "查看批注（" + count + "）");
+      button.style.cssText =
+        "position:absolute;width:44px;height:44px;padding:0;display:grid;place-items:center;pointer-events:auto;border:0;background:transparent;color:inherit";
+      button.style.left = x - 22 + "px";
+      button.style.top = y - 22 + "px";
+      const dot = doc().createElement("span");
+      dot.style.cssText =
+        "display:grid;place-items:center;min-width:20px;height:20px;border-radius:50%;border:1px solid currentColor;font:500 12px var(--font-ui,sans-serif);background:var(--bg-sheet,Canvas)";
+      if (count > 1)
+        dot.style.boxShadow = "2px 2px 0 -1px var(--bg-sheet,Canvas),2px 2px 0 currentColor";
+      dot.textContent = label;
+      button.append(dot);
+      layer.append(button);
+    }
+    if (fallbackFooterCount) {
+      // Reserve the footer target before rendering; move any displaced dots into its total.
+      const x = width() / 2,
+        y = height() - 22;
+      let count = fallbackFooterCount;
+      for (const c of clusters) {
+        if (dotsOverlap(c, { x, y })) count += c.count;
+        else badge(c.x, c.y, c.label, c.count);
+      }
+      badge(x, y, count > 99 ? "99+" : String(count), count);
+    } else for (const c of clusters) badge(c.x, c.y, c.label, c.count);
+    doc().body.append(layer);
+    badges = layer;
+  }
   function paint() {
+    badges?.remove();
+    for (const el of noted) el.removeAttribute("data-note");
+    noted.clear();
     overlay?.element.remove();
     overlay = new Overlayer();
+    const isVertical = vertical();
+    function line(range: Range, color: string, style: "wavy" | "straight" | "shared", gap = 0) {
+      for (const rect of range.getClientRects()) {
+        const length = isVertical ? rect.height : rect.width;
+        if (
+          !length ||
+          rect.right < 0 ||
+          rect.bottom < 0 ||
+          rect.left > width() ||
+          rect.top > height()
+        )
+          continue;
+        const path = doc().createElementNS("http://www.w3.org/2000/svg", "path");
+        const start = isVertical ? rect.top : rect.left;
+        const cross = (isVertical ? rect.left : rect.bottom) + (isVertical ? -1 : 1) * (gap + 0.5);
+        const point = (t: number, d: number) =>
+          isVertical ? cross - d + " " + (start + t) : start + t + " " + (cross + d);
+        let data = "M" + point(0, 0);
+        if (style === "wavy") {
+          for (let n = 0; n < length; n += 4) {
+            const step = Math.min(length - n, 4);
+            data += " Q" + point(n + step / 2, 4) + " " + point(n + step, 0);
+          }
+        } else data += " L" + point(length, 0);
+        path.setAttribute("d", data);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", color);
+        if (style === "shared") {
+          path.setAttribute("stroke-dasharray", "1 2");
+          path.setAttribute("stroke-opacity", "0.8");
+        }
+        overlay!.element.append(path);
+      }
+    }
     for (const mark of marks) {
       const el = paragraphs[mark.locator.paragraphIndex];
       const range = el && rangeFor(el, mark.locator);
@@ -98,51 +274,115 @@ export function startReader(
       const options = { color: colors[mark.color], width: 1 };
       if (mark.style === "highlight")
         overlay.add("h" + mark.id, range, Overlayer.highlight, options);
-      overlay.add(
-        mark.id,
-        range,
-        mark.style === "wavy" ? Overlayer.squiggly : Overlayer.underline,
-        options,
-      );
+      line(range, options.color, mark.style === "wavy" ? "wavy" : "straight");
     }
-    for (const el of paragraphs) el.removeAttribute("data-note");
-    for (const note of annotations) paragraphs[note.paragraphIndex]?.setAttribute("data-note", "");
+    const counts = new Map<number, number>();
+    for (const note of annotations) {
+      const el = paragraphs[note.paragraphIndex];
+      if (!el) continue;
+      el.setAttribute("data-note", "");
+      noted.add(el);
+      counts.set(note.paragraphIndex, (counts.get(note.paragraphIndex) ?? 0) + 1);
+      const loc = note.locator;
+      if (!loc || loc.paragraphIndex !== note.paragraphIndex) continue;
+      const range = rangeFor(el, loc);
+      if (!range) continue;
+      let envelope = 0;
+      for (const m of marks)
+        if (
+          m.locator.paragraphIndex === loc.paragraphIndex &&
+          m.locator.startUtf16 < loc.endUtf16 &&
+          loc.startUtf16 < m.locator.endUtf16
+        )
+          envelope = Math.max(envelope, m.style === "wavy" ? 3 : 1);
+      line(range, "var(--accent-vermilion-ink, #9e3e37)", "shared", envelope + 1);
+    }
     Object.assign(overlay.element.style, {
       position: "fixed",
-      overflow: "visible",
+      overflow: "hidden",
       "--overlayer-highlight-opacity": "0.1",
     });
     overlay.element.style.setProperty("--overlayer-highlight-opacity", "0.1");
     doc().body.append(overlay.element);
+    drawDroplets(counts);
   }
   function position() {
-    const visible = paragraphs.findIndex((el) =>
-      Array.from(el.getClientRects()).some((r) => r.right > 0 && r.left < frame.clientWidth),
-    );
-    port.send({
-      type: "position",
-      position: {
-        spineItemId: String(index),
-        locator: createTextLocator("", 0, 0, Math.max(0, visible)),
-      },
-    });
+    const locator = viewportLocator(paragraphs, width(), height(), inset());
+    if (locator) anchor = locator;
+    if (handling >= latestLayout)
+      port.send(
+        {
+          type: "position",
+          position: { spineItemId: String(index), locator: anchor ?? createTextLocator("", 0, 0) },
+        },
+        undefined,
+        handling,
+      );
   }
-  const pages = () =>
-    Math.max(1, Math.round(doc().documentElement.scrollWidth / Math.max(1, frame.clientWidth)));
-  function go(to: number) {
-    page = Math.max(0, Math.min(to, pages() - 1));
-    doc().defaultView!.scrollTo(page * frame.clientWidth, 0);
+  function go(distance: number) {
+    const value = Math.max(0, Math.min(distance, limit()));
+    if (verticalPage()) doc().body.scrollLeft = -value;
+    else
+      doc().defaultView!.scrollTo(
+        alongX() ? (vertical() ? -value : value) : 0,
+        alongX() ? 0 : value,
+      );
+    page = offset();
     paint();
     position();
   }
+  let scrollTick = 0;
+  function onScroll() {
+    if (closed || paused || scrollTick || !chapter) return;
+    scrollTick = requestAnimationFrame(() => {
+      scrollTick = 0;
+      if (!closed && !paused && page !== offset()) {
+        page = offset();
+        paint();
+        position();
+      }
+    });
+  }
+  function seek(loc?: TextLocator) {
+    const el = loc && paragraphs[loc.paragraphIndex];
+    if (!el || !loc) {
+      go(0);
+      return;
+    }
+    const range = rangeFor(el, loc);
+    const rect = range?.getClientRects()[0] ?? el.getBoundingClientRect();
+    const distance =
+      offset() + (vertical() ? width() - inset() - rect.right : alongX() ? rect.left : rect.top);
+    go(
+      scrolling() ? distance - (layout.marginPx ?? 20) : Math.floor(distance / stride()) * stride(),
+    );
+  }
   function reflow() {
     if (!chapter || closed) return;
-    const body = doc().body;
-    body.style.fontSize = layout.fontSize + "px";
-    body.style.lineHeight = String(layout.lineHeight);
-    body.style.columnCount = String(chapter.fixed ? 1 : layout.columns);
+    const { body, documentElement: root } = doc();
+    const margin = layout.marginPx ?? 20;
+    root.style.writingMode = layout.writingMode ?? "horizontal-tb";
+    root.style.overflow = scrolling() ? "auto" : "hidden";
+    const line = layout.fontSize * layout.lineHeight;
+    const span = Math.max(line, Math.floor((width() - 2 * margin) / line) * line);
+    root.scrollLeft = root.scrollTop = 0;
+    body.scrollLeft = 0;
+    Object.assign(body.style, {
+      writingMode: root.style.writingMode,
+      fontSize: layout.fontSize + "px",
+      lineHeight: String(layout.lineHeight),
+      fontFamily: layout.fontFamily ?? "",
+      overflow: verticalPage() ? "hidden" : "visible",
+      padding: verticalPage() ? margin + "px 0" : margin + "px",
+      margin: verticalPage() ? "0 auto" : "0",
+      width: verticalPage() ? span + "px" : vertical() ? "auto" : "100%",
+      height: !vertical() && scrolling() ? "auto" : "100vh",
+      columnGap: 2 * margin + "px",
+      columnCount: scrolling() || vertical() ? "auto" : String(chapter.fixed ? 1 : layout.columns),
+    });
     body.dataset.paper = layout.paper;
-    go(page);
+    if (verticalPage()) body.style.marginRight = (width() - span) / 2 + "px";
+    seek(anchor);
   }
   function selection() {
     if (paused || closed) return;
@@ -211,19 +451,24 @@ export function startReader(
     paragraphs = Array.from(
       d.querySelectorAll<HTMLElement>("p,h1,h2,h3,h4,h5,h6,li,pre,blockquote,figcaption"),
     );
-    if (!paragraphs.length) paragraphs = [d.body];
+    if (!paragraphs.length) {
+      // Keep controls and overlay labels outside the book's text offsets.
+      const content = d.createElement("div");
+      content.append(...Array.from(d.body.childNodes));
+      d.body.append(content);
+      paragraphs = [content];
+    }
     d.addEventListener("selectionchange", selection);
     d.addEventListener("click", tap);
+    d.addEventListener("scroll", onScroll);
     page = 0;
+    anchor = locator;
     reflow();
-    const el = locator && paragraphs[locator.paragraphIndex];
-    if (el && locator) {
-      const rect = rangeFor(el, locator)?.getBoundingClientRect() ?? el.getBoundingClientRect();
-      go(Math.floor(rect.left / frame.clientWidth));
-    } else if (last) go(pages() - 1);
+    if (last) go(limit());
   }
   async function handle(cmd: ReaderCommand, seq: number) {
     if (closed) return;
+    handling = seq;
     switch (cmd.type) {
       case "open":
         book ??= await openEpub(source);
@@ -240,11 +485,19 @@ export function startReader(
       case "turn": {
         if (paused || !chapter) return;
         const delta = cmd.direction === "next" ? 1 : -1;
-        if (page + delta >= 0 && page + delta < pages()) go(page + delta);
-        else await show(index + delta, undefined, delta < 0);
+        const current = offset();
+        if (delta > 0 ? current < limit() - 0.5 : current > 0.5) {
+          const previous = !scrolling() && delta < 0;
+          go(
+            previous
+              ? Math.floor((current - 0.5) / stride()) * stride()
+              : current + delta * stride(),
+          );
+        } else await show(index + delta, undefined, delta < 0);
         break;
       }
       case "layout":
+        if (seq < latestLayout) return;
         layout = cmd;
         reflow();
         port.send({ type: "layoutApplied" }, undefined, seq);
@@ -283,11 +536,13 @@ export function startReader(
     if (closed) return;
     closed = true;
     cancelAnimationFrame(tick);
+    cancelAnimationFrame(scrollTick);
     window.removeEventListener("resize", reflow);
+    URL.revokeObjectURL(blank);
     port.close();
     chapter?.dispose();
     book?.destroy();
-    frame.remove();
+    frame.removeAttribute("src");
   }
   frame.setAttribute("sandbox", "allow-same-origin");
   frame.addEventListener(
@@ -301,10 +556,12 @@ export function startReader(
     { once: true },
   );
   // Static markup only. Book nodes are reconstructed from the closed allowlist.
-  frame.srcdoc =
+  const markup =
     '<!doctype html><meta http-equiv="Content-Security-Policy" content="' +
     BOOK_CSP +
-    '"><style id="book-style">html{overflow:hidden}body{margin:0;padding:20px;box-sizing:border-box;height:100vh;column-gap:40px;column-fill:auto;overflow-wrap:anywhere}img{max-width:100%;max-height:calc(100vh - 40px);object-fit:contain}p{margin:0 0 9px} [data-note]{border-inline-end:2px solid currentColor}</style><body></body>';
+    '"><style id="book-style">html{overflow:hidden}body{margin:0;padding:20px;box-sizing:border-box;height:100vh;column-gap:40px;column-fill:auto;overflow-wrap:anywhere}img{max-width:100%;max-height:calc(100vh - 40px);object-fit:contain}p{margin:0;margin-block-end:9px}</style><body></body>';
+  const blank = URL.createObjectURL(new Blob([markup], { type: "text/html" }));
+  frame.src = blank;
   return { close, telemetry };
 }
 

@@ -20,6 +20,7 @@ import {
   INTERFACE_PAPER_LABELS,
   type InterfacePaper,
 } from "@/lib/mobile-tokens";
+import { ReadingCalendarCard, type ReadingDayRecord } from "@/stats/ReadingCalendarView";
 
 export type PrimaryTab = "shelf" | "co-reading" | "community" | "profile";
 
@@ -76,7 +77,7 @@ export function MobileShellFrame({
   const ultraCompactRail = autoViewportH < 340;
   return (
     <div
-      className={`relative flex min-h-full w-full bg-[var(--bg-page)] text-[var(--ink-primary)] ${
+      className={`relative flex min-h-dvh w-full bg-[var(--bg-page)] text-[var(--ink-primary)] ${
         forceRail ? "flex-row" : "flex-col sm:flex-row"
       }`}
     >
@@ -913,37 +914,36 @@ export function CommunityIndexView({
 export function ProfileView({
   interfacePaper,
   isDark,
+  bookCount = 18,
+  noteCount = 0,
+  latestNotePreview,
+  readingDays = {},
   onChangeInterfacePaper,
+  onOpenFullYearCalendar,
+  onOpenAllNotes,
+  onOpenAppearanceSettings,
   onOpenDiagnostics,
   storageBackendLabel,
 }: Readonly<{
   interfacePaper: InterfacePaper;
   isDark: boolean;
+  bookCount?: number;
+  noteCount?: number;
+  latestNotePreview?: string;
+  readingDays?: Readonly<Record<string, ReadingDayRecord>>;
   onChangeInterfacePaper?: (p: InterfacePaper) => void;
+  onOpenFullYearCalendar?: () => void;
+  onOpenAllNotes?: () => void;
+  onOpenAppearanceSettings?: () => void;
   onOpenDiagnostics?: () => void;
   storageBackendLabel?: string;
 }>) {
   const [showFullYear, setShowFullYear] = useState(false);
-
-  // Sample December 2026 (31 days, starts Tuesday = col index 1 in Mon..Sun)
-  const sampleTiers: Record<number, 0 | 1 | 2 | 3> = {
-    1: 1,
-    2: 2,
-    4: 3,
-    5: 2,
-    7: 1,
-    9: 3,
-    10: 3,
-    12: 2,
-    14: 1,
-    15: 2,
-    18: 3,
-    19: 1,
-    21: 2,
-    22: 3,
-    23: 2,
-    24: 3,
-  };
+  const totalSeconds = Object.values(readingDays).reduce((sum, d) => sum + d.seconds, 0);
+  const totalHoursLabel =
+    totalSeconds >= 3600
+      ? `${Math.round(totalSeconds / 3600)}h`
+      : `${Math.max(0, Math.round(totalSeconds / 60))}m`;
 
   return (
     <div className="mx-auto w-full max-w-[760px] px-[18px] pt-3 pb-6 sm:px-7">
@@ -954,7 +954,7 @@ export function ProfileView({
             林晚
           </h1>
           <p className="ps-ui-micro ps-tabular mt-1 mb-0 text-[var(--ink-muted)]">
-            藏书 18 · 划线 142 · 阅读 38h
+            藏书 {bookCount} · 划线 {noteCount} · 阅读 {totalHoursLabel}
           </p>
         </div>
         <button
@@ -967,56 +967,23 @@ export function ProfileView({
 
       {/* Primary Hero: In-Place Current-Month 7-Column Dual-Encoded Reading Calendar Summary Card */}
       <section className="mt-4">
-        <button
-          type="button"
-          onClick={() => setShowFullYear((v) => !v)}
-          aria-expanded={showFullYear}
-          className="block w-full border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-3.5 text-left cursor-pointer"
-          style={{ boxShadow: "var(--shadow-sheet-subtle)" }}
-        >
-          <div className="mb-2.5 flex items-center justify-between">
-            <div className="flex items-baseline gap-2">
-              <span className="font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
-                2026 年 12 月
-              </span>
-              <span className="ps-ui-micro ps-tabular text-[var(--ink-muted)]">本月 12h 40m</span>
-            </div>
-            <span className="inline-flex items-center gap-0.5 ps-ui-micro text-[var(--ink-secondary)]">
-              <span>{showFullYear ? "收起详情" : "全年日历"}</span>
-              <Icon name="chevron-right" size={13} />
-            </span>
-          </div>
-
-          <div className="grid grid-cols-7 gap-1 text-center">
-            {["一", "二", "三", "四", "五", "六", "日"].map((d) => (
-              <span key={d} className="ps-ui-micro pb-1 text-[11px] text-[var(--ink-muted)]">
-                {d}
-              </span>
-            ))}
-            {/* Leading blank for Tuesday start */}
-            <span />
-            {Array.from({ length: 31 }, (_, i) => i + 1).map((day) => {
-              const tier = sampleTiers[day] ?? 0;
-              return (
-                <span
-                  key={day}
-                  data-tier={tier}
-                  className={`ps-cal-cell ps-tabular flex items-center justify-center font-[family-name:var(--font-mono)] text-[11px] ${
-                    showFullYear ? "min-h-[44px]" : "h-[26px]"
-                  }`}
-                >
-                  {day}
-                </span>
-              );
-            })}
-          </div>
-        </button>
+        <ReadingCalendarCard
+          records={readingDays}
+          onOpenFullYear={() => {
+            if (onOpenFullYearCalendar) onOpenFullYearCalendar();
+            else setShowFullYear((v) => !v);
+          }}
+        />
+        {showFullYear && !onOpenFullYearCalendar ? (
+          <p className="ps-ui-micro mt-2 text-[var(--ink-muted)]">已展开全年统计视图入口。</p>
+        ) : null}
       </section>
 
       {/* All Notes Entry with 1-Line Latest Summary */}
       <section className="mt-6 border-t border-[var(--ink-primary)] pt-3">
         <button
           type="button"
+          onClick={onOpenAllNotes}
           className="flex min-h-[56px] w-full items-center justify-between gap-3 border-0 bg-transparent px-0 text-left cursor-pointer"
         >
           <div className="min-w-0">
@@ -1025,11 +992,13 @@ export function ProfileView({
                 全部笔记
               </span>
               <span className="ps-tabular font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-muted)]">
-                142
+                {noteCount}
               </span>
             </div>
             <p className="mt-0.5 mb-0 truncate font-[family-name:var(--font-marginalia)] text-[13px] text-[var(--ink-secondary)]">
-              最新：这里用近乎静止的独白把时间拉长了，和第一章开头呼应。
+              {latestNotePreview
+                ? `最新：${latestNotePreview}`
+                : "在阅读器中选中正文即可划线或记录想法。"}
             </p>
           </div>
           <Icon name="chevron-right" size={14} className="text-[var(--ink-muted)]" />
@@ -1070,18 +1039,20 @@ export function ProfileView({
           </div>
         </div>
         {[
-          { label: "云同步与备份", note: "Google Drive / OneDrive · 本地导出", action: undefined },
+          { label: "云同步与备份", note: "云盘 · 本地导出", action: undefined },
           {
             label: "本机存储与缓存",
-            note: storageBackendLabel ?? "184 MB · 个人与共读双分区隔离",
+            note: storageBackendLabel?.includes("SQLite") ? "原生 SQLite · WAL" : "双分区本地存储",
             action: onOpenDiagnostics,
           },
-          { label: "外观与阅读默认", note: "默认字体 · 触感 · 后台隐藏画面", action: undefined },
+          {
+            label: "外观与阅读默认",
+            note: "字体 · 触感 · 隐藏画面",
+            action: onOpenAppearanceSettings,
+          },
           {
             label: "版本与说明",
-            note: onOpenDiagnostics
-              ? "v0.2.12 · 容器与 SQLite 自检"
-              : "v0.2.12 · 字体许可与开源声明",
+            note: onOpenDiagnostics ? "v0.2.12 · 自检" : "v0.2.12 · 许可声明",
             action: onOpenDiagnostics,
           },
         ].map((row) => (

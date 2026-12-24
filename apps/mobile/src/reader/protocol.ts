@@ -1,12 +1,19 @@
 import {
   pureFootnoteRunSchema,
-  type ReaderCommand,
+  type ReaderCommand as BaseCommand,
   type ReaderEnvelope,
   type ReaderEvent,
 } from "@powlshaw/contracts";
 import { CHUNK, readExact, type ByteSource } from "../formats/streaming-zip";
 
-export type { ReaderEnvelope, ReaderCommand, ReaderEvent };
+export type { ReaderEnvelope, ReaderEvent };
+export type ReaderLayout = Extract<BaseCommand, { type: "layout" }> & {
+  writingMode?: "horizontal-tb" | "vertical-rl";
+  fontFamily?: string;
+  marginPx?: number;
+  pageMode?: "cover" | "slide" | "scroll";
+};
+export type ReaderCommand = Exclude<BaseCommand, { type: "layout" }> | ReaderLayout;
 export interface Session {
   sessionId: string;
   generation: number;
@@ -116,7 +123,22 @@ function command(p: Data) {
       return only(p, "type direction") && (p.direction === "previous" || p.direction === "next");
     case "layout":
       return (
-        only(p, "type fontSize lineHeight paper columns") &&
+        only(
+          p,
+          "type fontSize lineHeight paper columns writingMode fontFamily marginPx pageMode",
+        ) &&
+        (p.writingMode === undefined ||
+          p.writingMode === "vertical-rl" ||
+          p.writingMode === "horizontal-tb") &&
+        (p.pageMode === undefined ||
+          p.pageMode === "cover" ||
+          p.pageMode === "slide" ||
+          p.pageMode === "scroll") &&
+        (p.marginPx === undefined ||
+          (typeof p.marginPx === "number" && p.marginPx >= 0 && p.marginPx <= 160)) &&
+        (p.fontFamily === undefined ||
+          (typeof p.fontFamily === "string" &&
+            /^[\p{L}\p{M}\p{N} _,'"-]{1,128}$/u.test(p.fontFamily))) &&
         typeof p.fontSize === "number" &&
         p.fontSize >= 8 &&
         p.fontSize <= 96 &&

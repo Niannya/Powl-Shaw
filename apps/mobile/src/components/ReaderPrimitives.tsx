@@ -579,6 +579,15 @@ export function TypographyDrawer({
   writingMode,
   twoColumnAllowed,
   twoColumnEnabled,
+  isCoReading = false,
+  hideSharedBubbles = false,
+  onToggleHideSharedBubbles,
+  oneHandMode = false,
+  onToggleOneHandMode,
+  marginPreset = "normal",
+  onChangeMarginPreset,
+  customFontCount = 0,
+  onImportFont,
   onToggleDark,
   onChangeDayPaper,
   onChangeNightPaper,
@@ -604,6 +613,15 @@ export function TypographyDrawer({
   writingMode: "horizontal" | "vertical";
   twoColumnAllowed: boolean;
   twoColumnEnabled: boolean;
+  isCoReading?: boolean;
+  hideSharedBubbles?: boolean;
+  onToggleHideSharedBubbles?: () => void;
+  oneHandMode?: boolean;
+  onToggleOneHandMode?: () => void;
+  marginPreset?: "narrow" | "normal" | "wide";
+  onChangeMarginPreset?: (m: "narrow" | "normal" | "wide") => void;
+  customFontCount?: number;
+  onImportFont?: () => void;
   onToggleDark: () => void;
   onChangeDayPaper: (p: DayReadingPaper) => void;
   onChangeNightPaper: (p: NightReadingPaper) => void;
@@ -835,7 +853,20 @@ export function TypographyDrawer({
               <Icon name="chevron-left" size={16} />
               <span>字体</span>
             </button>
-            <span className="ps-ui-micro text-[var(--ink-muted)]">本地导入字体 (0/5)</span>
+            <div className="flex items-center gap-2">
+              <span className="ps-ui-micro text-[var(--ink-muted)]">
+                本地导入字体 ({customFontCount}/5)
+              </span>
+              {onImportFont ? (
+                <button
+                  type="button"
+                  onClick={onImportFont}
+                  className="min-h-[44px] border-0 bg-transparent px-1 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+                >
+                  ＋ 导入字体
+                </button>
+              ) : null}
+            </div>
           </div>
           <div className="ps-drawer-scroll flex flex-1 flex-col divide-y divide-[var(--border-hair)] pr-1.5">
             {MOBILE_READING_FONTS.map((f) => {
@@ -939,6 +970,35 @@ export function TypographyDrawer({
               </div>
             </div>
 
+            {onChangeMarginPreset ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="ps-ui-micro text-[var(--ink-secondary)]">页边距</span>
+                <div className="grid grid-cols-3 bg-[var(--bg-whisper)] p-0.5">
+                  {(
+                    [
+                      ["narrow", "窄"],
+                      ["normal", "标准"],
+                      ["wide", "宽"],
+                    ] as const
+                  ).map(([k, label]) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={marginPreset === k}
+                      onClick={() => onChangeMarginPreset(k)}
+                      className={`min-h-[44px] border-0 px-3 ps-ui-micro cursor-pointer ${
+                        marginPreset === k
+                          ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)]"
+                          : "bg-transparent text-[var(--ink-muted)]"
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             <div className="flex items-center justify-between gap-3 border-t border-[var(--row-rule-l3)] pt-2">
               <div className="flex flex-col">
                 <span className="ps-ui-micro text-[var(--ink-primary)]">双栏对页</span>
@@ -958,6 +1018,41 @@ export function TypographyDrawer({
                 {twoColumnEnabled && twoColumnAllowed ? "开" : "关"}
               </button>
             </div>
+
+            {onToggleOneHandMode ? (
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--row-rule-l3)] pt-2">
+                <span className="ps-ui-micro text-[var(--ink-primary)]">单手模式</span>
+                <button
+                  type="button"
+                  aria-pressed={oneHandMode}
+                  onClick={onToggleOneHandMode}
+                  className="min-h-[44px] min-w-[44px] border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                >
+                  {oneHandMode ? "开" : "关"}
+                </button>
+              </div>
+            ) : null}
+
+            {isCoReading && onToggleHideSharedBubbles ? (
+              <div className="flex items-center justify-between gap-3 border-t border-[var(--row-rule-l3)] pt-2">
+                <div className="flex flex-col">
+                  <span className="ps-ui-micro text-[var(--ink-primary)]">
+                    {hideSharedBubbles ? "显示批注" : "隐藏批注"}
+                  </span>
+                  <span className="ps-ui-micro text-[var(--ink-muted)]">
+                    按书记忆，切换章节不重置
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  aria-pressed={!hideSharedBubbles}
+                  onClick={onToggleHideSharedBubbles}
+                  className="min-h-[44px] border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                >
+                  {hideSharedBubbles ? "已隐藏 · 点击显示" : "显示中 · 点击隐藏"}
+                </button>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -1035,10 +1130,43 @@ export function JumpMemorySlip({
 /**
  * Single-Slip 3-Window TXT Encoding Preview (`§6.3`).
  */
-export function TxtEncodingPreviewSlip() {
-  const [encoding, setEncoding] = useState<"UTF-8" | "GB18030" | "Big5">("Big5");
+export function TxtEncodingPreviewSlip({
+  initialEncoding = "Big5",
+  previewWindows,
+  onApplyEncoding,
+  onClose,
+}: Readonly<{
+  initialEncoding?: "UTF-8" | "GB18030" | "Big5" | "UTF-16";
+  previewWindows?: readonly {
+    readonly percent: number;
+    readonly utf8: string;
+    readonly gb18030: string;
+    readonly big5: string;
+    readonly utf16: string;
+  }[];
+  onApplyEncoding?: (encoding: "utf-8" | "gb18030" | "big5" | "utf-16le") => void;
+  onClose?: () => void;
+}> = {}) {
+  const [encoding, setEncoding] = useState<"UTF-8" | "GB18030" | "Big5" | "UTF-16">(
+    initialEncoding,
+  );
 
   const windows = useMemo(() => {
+    if (previewWindows && previewWindows.length >= 3) {
+      const pick = (w: (typeof previewWindows)[number]) =>
+        encoding === "UTF-8"
+          ? w.utf8.slice(0, 180)
+          : encoding === "GB18030"
+            ? w.gb18030.slice(0, 180)
+            : encoding === "Big5"
+              ? w.big5.slice(0, 180)
+              : w.utf16.slice(0, 180);
+      return {
+        head: pick(previewWindows[0]!),
+        mid: pick(previewWindows[1]!),
+        tail: pick(previewWindows[2]!),
+      };
+    }
     if (encoding === "Big5") {
       return {
         head: "第一章 遠行的鐘聲\n清晨六點，碼頭的霧還未散盡，他把那冊抄本夾進大衣內袋。",
@@ -1058,7 +1186,16 @@ export function TxtEncodingPreviewSlip() {
       mid: "Űļ",
       tail: "βһҳϣۿֻʣˮ",
     };
-  }, [encoding]);
+  }, [encoding, previewWindows]);
+
+  const toCodec = (label: typeof encoding) =>
+    label === "UTF-8"
+      ? "utf-8"
+      : label === "GB18030"
+        ? "gb18030"
+        : label === "Big5"
+          ? "big5"
+          : "utf-16le";
 
   return (
     <div className="border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-4">
@@ -1066,8 +1203,8 @@ export function TxtEncodingPreviewSlip() {
         <span className="font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
           文本编码
         </span>
-        <div className="flex gap-2">
-          {(["UTF-8", "GB18030", "Big5"] as const).map((enc) => (
+        <div className="flex items-center gap-1">
+          {(["UTF-8", "GB18030", "Big5", "UTF-16"] as const).map((enc) => (
             <button
               key={enc}
               type="button"
@@ -1083,6 +1220,16 @@ export function TxtEncodingPreviewSlip() {
               {enc}
             </button>
           ))}
+          {onClose ? (
+            <button
+              type="button"
+              aria-label="关闭编码预览"
+              onClick={onClose}
+              className="inline-flex h-[44px] w-[44px] items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer"
+            >
+              <Icon name="x" size={16} />
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -1108,9 +1255,19 @@ export function TxtEncodingPreviewSlip() {
         <span className="ps-ui-micro text-[var(--ink-muted)]">
           切换后按原字节区间无损重绑划线与笔记
         </span>
-        <Stamp variant="solid" tone="ink">
-          已选 {encoding}
-        </Stamp>
+        {onApplyEncoding ? (
+          <button
+            type="button"
+            onClick={() => onApplyEncoding(toCodec(encoding))}
+            className="min-h-[44px] border border-[var(--ink-primary)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+          >
+            应用 {encoding}
+          </button>
+        ) : (
+          <Stamp variant="solid" tone="ink">
+            已选 {encoding}
+          </Stamp>
+        )}
       </div>
     </div>
   );
@@ -1169,20 +1326,26 @@ export function PinnedBookMemo({
 }
 
 /**
- * Chapter-End & Book-End Fleuron Bar (`V-22`).
+ * Chapter-End & Book-End Fleuron Bar (`V-22`, updated for 2026-12-24 D93 per-book bubble toggle).
  */
 export function ChapterEndRitual({
   isFinalChapter = false,
   isCoReading = false,
   bubbleCount = 12,
+  hideSharedBubbles = false,
+  onToggleHideSharedBubbles,
   onOpenBubbles,
   onOpenExLibris,
+  onNextChapter,
 }: Readonly<{
   isFinalChapter?: boolean;
   isCoReading?: boolean;
   bubbleCount?: number;
+  hideSharedBubbles?: boolean;
+  onToggleHideSharedBubbles?: () => void;
   onOpenBubbles?: () => void;
   onOpenExLibris?: () => void;
+  onNextChapter?: () => void;
 }>) {
   return (
     <footer className="mt-8 flex flex-col items-center pb-6 text-center">
@@ -1190,30 +1353,44 @@ export function ChapterEndRitual({
       <p className="ps-ui-micro mt-4 mb-3 text-[var(--ink-muted)]">
         {isFinalChapter ? "全书读完" : "本章读完"}
       </p>
-      <div className="flex flex-wrap items-center justify-center gap-4">
-        {isCoReading ? (
+      <div className="flex flex-wrap items-center justify-center gap-3">
+        {isCoReading && onToggleHideSharedBubbles ? (
+          <button
+            type="button"
+            aria-pressed={!hideSharedBubbles}
+            onClick={onToggleHideSharedBubbles}
+            className="min-h-[44px] border border-[var(--border-control)] bg-transparent px-3.5 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+          >
+            {hideSharedBubbles ? "显示批注" : "隐藏批注"}
+          </button>
+        ) : null}
+        {isCoReading && onOpenBubbles ? (
           <button
             type="button"
             onClick={onOpenBubbles}
-            className="min-h-[44px] border border-[var(--border-control)] bg-transparent px-4 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+            className="min-h-[44px] whitespace-nowrap border border-[var(--border-control)] bg-transparent px-4 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
           >
-            查看本章批注（{bubbleCount}）
+            {hideSharedBubbles ? `查看本章批注（${bubbleCount}）` : `共 ${bubbleCount} 条批注`}
           </button>
         ) : null}
         {isFinalChapter ? (
           <button
             type="button"
             onClick={onOpenExLibris}
-            className="min-h-[44px] border border-[var(--accent-vermilion-ink)] bg-transparent px-4 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
+            className="min-h-[44px] whitespace-nowrap border border-[var(--accent-vermilion-ink)] bg-transparent px-4 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
           >
             保存读完纪念卡
           </button>
-        ) : (
-          <button type="button" className="ps-spine-action">
+        ) : onNextChapter ? (
+          <button
+            type="button"
+            onClick={onNextChapter}
+            className="ps-spine-action shrink-0 whitespace-nowrap"
+          >
             <span>下一章</span>
             <span aria-hidden="true">→</span>
           </button>
-        )}
+        ) : null}
       </div>
     </footer>
   );

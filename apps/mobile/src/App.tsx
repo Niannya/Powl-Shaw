@@ -1,4 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import { changeTheme } from "@powlshaw/contracts";
 import {
   BookshelfView,
@@ -8,15 +10,28 @@ import {
   ProfileView,
   type PrimaryTab,
 } from "@/components/ShellChrome";
+import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { Icon } from "@/components/primitives";
 import type { BunkoBookItem } from "@/components/BunkoCover";
+import { AllNotesView } from "@/notes/AllNotesView";
+import { ComicReaderView } from "@/reader/ComicReaderView";
 import { GoldenReaderView } from "@/reader/GoldenReaderView";
 import type { P0BRaceReport } from "@/reader/P0BRaceHarness";
+import { FullYearCalendarSheet } from "@/stats/ReadingCalendarView";
+import {
+  bindBackStack,
+  DeviceBridge,
+  InboundImport,
+  snapshotBack,
+  stagingByteSource,
+  type BackStack,
+} from "@/native";
 import {
   BUNDLED_GOLDEN_BOOKS,
   DEFAULT_READER_PREFS,
   enqueueSaveGoldenState,
   importLocalBookFile,
+  importStagedBookSource,
   loadGoldenState,
   type BookProgress,
   type GoldenStateSnapshot,
@@ -95,6 +110,9 @@ export function App() {
   const initial = readInitialQuery();
   const [view, setView] = useState<"shell" | "specimens">(initial.view);
   const [activeTab, setActiveTab] = useState<PrimaryTab>("shelf");
+  const [profileSubView, setProfileSubView] = useState<
+    "none" | "calendar" | "notes" | "appearance"
+  >("none");
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [importingFile, setImportingFile] = useState<{ name: string; percent: number } | null>(
     null,
@@ -129,6 +147,7 @@ export function App() {
     memos: {
       book_glass_tower: "人物线索：守夜人与第一章东石堤旧书摊有关。",
     },
+    readingDays: {},
     prefs: {
       ...DEFAULT_READER_PREFS,
       interfacePaper: initial.paper ?? DEFAULT_READER_PREFS.interfacePaper,
@@ -203,6 +222,11 @@ export function App() {
     const root = document.documentElement;
     root.dataset.paper = state.prefs.interfacePaper;
     root.dataset.theme = resolvedShellDark ? "dark" : "light";
+    if (Capacitor.isNativePlatform()) {
+      void StatusBar.setStyle({ style: resolvedShellDark ? Style.Dark : Style.Light }).catch(
+        () => {},
+      );
+    }
   }, [state.prefs.interfacePaper, resolvedShellDark]);
 
   const toggleShellDark = useCallback(() => {
@@ -228,6 +252,177 @@ export function App() {
       };
     });
   }, [commitState, resolvedShellDark]);
+
+  const addReadingSeconds = useCallback(
+    (bookId: string, bookTitle: string, deltaSeconds: number) => {
+      if (deltaSeconds <= 0) return;
+      const now = new Date();
+      const dateKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+      commitState((prev) => {
+        const existing = prev.readingDays[dateKey] ?? { dateKey, seconds: 0, books: [] };
+        const idx = existing.books.findIndex((b) => b.bookId === bookId);
+        const nextBooks =
+          idx >= 0
+            ? existing.books.map((b, i) =>
+                i === idx ? { ...b, seconds: b.seconds + deltaSeconds } : b,
+              )
+            : [...existing.books, { bookId, title: bookTitle, seconds: deltaSeconds }];
+        return {
+          ...prev,
+          readingDays: {
+            ...prev.readingDays,
+            [dateKey]: {
+              dateKey,
+              seconds: existing.seconds + deltaSeconds,
+              books: nextBooks,
+            },
+          },
+        };
+      });
+    },
+    [commitState],
+  );
+
+  // Sync Android 16 single predictive-back state machine on EVERY navigation/overlay change
+  const backStackRef = useRef<BackStack>({ surface: "Shell", layers: [] });
+  backStackRef.current = openBookId
+    ? { surface: "Reader", layers: [] }
+    : diagOpen || profileSubView !== "none"
+      ? { surface: "Shell", layers: ["Sheet"] }
+      : { surface: "Shell", layers: [] };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    let handle: { remove: () => Promise<void> } | undefined;
+    void bindBackStack(
+      () => backStackRef.current,
+      (next) => {
+        if (next.surface === "Shell" && next.layers.length === 0) {
+          setOpenBookId(null);
+          setProfileSubView("none");
+          setDiagOpen(false);
+        }
+      },
+    )
+      .then((h) => {
+        if (disposed) void h.remove();
+        else handle = h;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      void handle?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    void DeviceBridge.setBackState(snapshotBack(backStackRef.current)).catch(() => {});
+  }, [openBookId, profileSubView, diagOpen]);
+
+  const ingestStagedBook = useCallback(
+    async (staged: { stagingId: string; fileName: string; bytes: number; sha256: string }) => {
+      try {
+        setImportingFile({ name: staged.fileName, percent: 20 });
+        const ext = staged.fileName.split(".").pop()?.toLowerCase() ?? "epub";
+        const source = stagingByteSource(staged);
+        // Full streaming import with ZERO 64 MiB truncation!
+        const imported = await importStagedBookSource(source, staged.fileName, (pct) => {
+          setImportingFile({ name: staged.fileName, percent: pct });
+        });
+        if (["epub", "txt", "md", "cbz", "zip"].includes(ext)) {
+          await InboundImport.commitStagingToPersonal({
+            stagingId: staged.stagingId,
+            bookId: imported.id,
+            ext: ext as "epub" | "txt" | "md" | "cbz" | "zip",
+          });
+        }
+        commitState((prev) => ({
+          ...prev,
+          books: [
+            imported,
+            ...prev.books.filter((b) => b.stableIdentity !== imported.stableIdentity),
+          ],
+          progress: {
+            ...prev.progress,
+            [imported.id]: {
+              bookId: imported.id,
+              chapterIndex: 0,
+              progressPct: 0,
+              bookmarkedChapters: [],
+              updatedAt: Date.now(),
+            },
+          },
+        }));
+      } catch (err) {
+        void InboundImport.discardStaging({ stagingId: staged.stagingId }).catch(() => {});
+        setImportError(err instanceof Error ? `导入失败：${err.message}` : "此文件暂不支持导入");
+      } finally {
+        setImportingFile(null);
+      }
+    },
+    [commitState],
+  );
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    const handles: { remove: () => Promise<void> }[] = [];
+    const track = (p: Promise<{ remove: () => Promise<void> }>) => {
+      void p
+        .then((h) => {
+          if (disposed) void h.remove();
+          else handles.push(h);
+        })
+        .catch(() => {});
+    };
+    track(
+      InboundImport.addListener("importProgress", (ev) => {
+        setImportingFile({ name: ev.fileName, percent: ev.percent });
+      }),
+    );
+    track(
+      InboundImport.addListener("importRejected", (ev) => {
+        setImportingFile(null);
+        setImportError(
+          ev.code === "USE_OPEN_DOCUMENT"
+            ? "请点击「＋ 导入」通过系统文件选择器打开该文件"
+            : ev.code === "READ_TIMEOUT"
+              ? "读取文件超时，请重试"
+              : "此文件暂不支持导入",
+        );
+      }),
+    );
+    track(
+      InboundImport.addListener("importReady", (staged) => {
+        void ingestStagedBook(staged);
+      }),
+    );
+    return () => {
+      disposed = true;
+      for (const h of handles) void h.remove();
+    };
+  }, [ingestStagedBook]);
+
+  // Defer privacy veil & shortcut pushes until persisted preferences finish hydrating!
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform() || hydrationState !== "ready") return;
+    const paperHex = resolvedShellDark ? "#161412" : "#F7F6F3";
+    void DeviceBridge.setPrivacyVeil({
+      enabled: state.prefs.privacyVeilEnabled,
+      paperBgHex: paperHex,
+      isDark: resolvedShellDark,
+    }).catch(() => {});
+    const recentBooks = [...state.books]
+      .sort((a, b) => b.lastOpenedAt - a.lastOpenedAt)
+      .slice(0, 3)
+      .map((b) => ({ bookId: b.id, title: b.title }));
+    void DeviceBridge.updateDynamicShortcuts({
+      books: recentBooks,
+      privacyVeilEnabled: state.prefs.privacyVeilEnabled,
+    }).catch(() => {});
+  }, [hydrationState, state.books, state.prefs.privacyVeilEnabled, resolvedShellDark]);
 
   // Diagnostic harness strictly stripped from production release bundles (`P1-2`)
   const executeRace = useCallback(async (): Promise<P0BRaceReport> => {
@@ -351,7 +546,7 @@ export function App() {
       <input
         ref={fileInputRef}
         type="file"
-        accept=".epub,.txt,.md,.markdown"
+        accept=".epub,.txt,.md,.markdown,.cbz,.zip,.mobi,.azw3"
         className="hidden"
         onChange={(e) => {
           void handleImportFileChange(e.target.files?.[0]);
@@ -385,7 +580,36 @@ export function App() {
         </div>
       ) : null}
 
-      {activeBook ? (
+      {activeBook && activeBook.format === "CBZ" && activeBook.comicPages ? (
+        <ComicReaderView
+          bookId={activeBook.id}
+          title={activeBook.title}
+          pages={activeBook.comicPages}
+          initialOrdinal={state.progress[activeBook.id]?.chapterIndex ?? 0}
+          initialDirection={activeBook.autoScroll ? "scroll" : "rtl"}
+          onLocatorChange={(locator, progressPct) => {
+            if (
+              state.progress[activeBook.id]?.chapterIndex !== locator.sourceOrdinal ||
+              state.progress[activeBook.id]?.progressPct !== progressPct
+            ) {
+              commitState((prev) => ({
+                ...prev,
+                progress: {
+                  ...prev.progress,
+                  [activeBook.id]: {
+                    bookId: activeBook.id,
+                    chapterIndex: locator.sourceOrdinal,
+                    progressPct,
+                    bookmarkedChapters: prev.progress[activeBook.id]?.bookmarkedChapters ?? [],
+                    updatedAt: Date.now(),
+                  },
+                },
+              }));
+            }
+          }}
+          onExit={() => setOpenBookId(null)}
+        />
+      ) : activeBook ? (
         <GoldenReaderView
           book={activeBook}
           progress={
@@ -400,6 +624,7 @@ export function App() {
           marks={state.marks}
           memo={state.memos[activeBook.id] ?? ""}
           prefs={state.prefs}
+          readingDays={state.readingDays}
           onUpdatePrefs={(prefs: ReaderPrefs) => commitState((prev) => ({ ...prev, prefs }))}
           onUpdateProgress={(prog: BookProgress) =>
             commitState((prev) => ({
@@ -425,12 +650,100 @@ export function App() {
               memos: { ...prev.memos, [activeBook.id]: nextMemo },
             }))
           }
+          onAddReadingSeconds={addReadingSeconds}
+          onReplaceBook={(nextBook, reboundMarks) =>
+            commitState((prev) => ({
+              ...prev,
+              books: prev.books.map((b) => (b.id === nextBook.id ? nextBook : b)),
+              marks: [...prev.marks.filter((m) => m.bookId !== nextBook.id), ...reboundMarks],
+            }))
+          }
           onExit={() => setOpenBookId(null)}
+        />
+      ) : activeTab === "profile" && profileSubView === "calendar" ? (
+        <FullYearCalendarSheet
+          records={state.readingDays}
+          onClose={() => setProfileSubView("none")}
+        />
+      ) : activeTab === "profile" && profileSubView === "notes" ? (
+        <AllNotesView
+          notes={state.marks.map((m) => ({
+            id: m.id,
+            bookId: m.bookId,
+            bookTitle: state.books.find((b) => b.id === m.bookId)?.title ?? "未知书目",
+            chapterIndex: m.chapterIndex,
+            paragraphIndex: m.paragraphIndex,
+            quote: m.quote,
+            note: m.note,
+            color: m.color,
+            anchorState: m.anchorState ?? "anchored",
+            updatedAt: m.createdAt,
+          }))}
+          onJumpToNote={(note) => {
+            if (!note.bookId) return;
+            setProfileSubView("none");
+            commitState((prev) => ({
+              ...prev,
+              progress: {
+                ...prev.progress,
+                [note.bookId!]: {
+                  ...(prev.progress[note.bookId!] ?? {
+                    bookId: note.bookId!,
+                    chapterIndex: note.chapterIndex,
+                    progressPct: 0,
+                    bookmarkedChapters: [],
+                    updatedAt: Date.now(),
+                  }),
+                  chapterIndex: note.chapterIndex,
+                  updatedAt: Date.now(),
+                },
+              },
+            }));
+            setOpenBookId(note.bookId);
+          }}
+          onDeleteNote={(noteId) =>
+            commitState((prev) => ({
+              ...prev,
+              marks: prev.marks.filter((m) => m.id !== noteId),
+            }))
+          }
+          onClose={() => setProfileSubView("none")}
+        />
+      ) : activeTab === "profile" && profileSubView === "appearance" ? (
+        <AppearanceSettingsView
+          prefs={{
+            interfacePaper: state.prefs.interfacePaper,
+            themePreference: state.prefs.themePreference,
+            defaultFontKey: state.prefs.fontKey,
+            hapticsEnabled: state.prefs.hapticsEnabled,
+            volumeKeyTurn: state.prefs.volumeKeyTurn,
+            privacyVeilEnabled: state.prefs.privacyVeilEnabled,
+          }}
+          isDark={resolvedShellDark}
+          onChange={(next) =>
+            commitState((prev) => ({
+              ...prev,
+              prefs: {
+                ...prev.prefs,
+                interfacePaper: next.interfacePaper,
+                themePreference: next.themePreference,
+                fontKey: next.defaultFontKey,
+                hapticsEnabled: next.hapticsEnabled,
+                volumeKeyTurn: next.volumeKeyTurn,
+                privacyVeilEnabled: next.privacyVeilEnabled,
+                appearanceRevision: prev.prefs.appearanceRevision + 1,
+              },
+            }))
+          }
+          onClose={() => setProfileSubView("none")}
         />
       ) : (
         <MobileShellFrame
           activeTab={activeTab}
-          onSelectTab={setActiveTab}
+          onSelectTab={(tab) => {
+            setProfileSubView("none");
+            setActiveTab(tab);
+          }}
           isDark={resolvedShellDark}
           onToggleDark={toggleShellDark}
         >
@@ -441,7 +754,18 @@ export function App() {
               importError={importError}
               onClearImportError={() => setImportError(null)}
               onOpenBook={(book) => setOpenBookId(book.id)}
-              onTriggerImport={() => fileInputRef.current?.click()}
+              onTriggerImport={() => {
+                if (Capacitor.isNativePlatform()) {
+                  void InboundImport.pickDocument()
+                    .then((staged) => ingestStagedBook(staged))
+                    .catch((err) => {
+                      const msg = err instanceof Error ? err.message : "";
+                      if (!/cancel/i.test(msg)) setImportError("导入已取消或文件暂不支持");
+                    });
+                } else {
+                  fileInputRef.current?.click();
+                }
+              }}
             />
           ) : activeTab === "co-reading" ? (
             <CoReadingView />
@@ -451,6 +775,12 @@ export function App() {
             <ProfileView
               interfacePaper={state.prefs.interfacePaper}
               isDark={resolvedShellDark}
+              bookCount={state.books.length}
+              noteCount={state.marks.length}
+              {...(state.marks[0]
+                ? { latestNotePreview: state.marks[0].note || state.marks[0].quote }
+                : {})}
+              readingDays={state.readingDays}
               storageBackendLabel={
                 state.storageBackend === "sqlite-native"
                   ? "原生标准 SQLite (无 SQLCipher) · WAL"
@@ -459,6 +789,9 @@ export function App() {
               onChangeInterfacePaper={(interfacePaper) =>
                 commitState((prev) => ({ ...prev, prefs: { ...prev.prefs, interfacePaper } }))
               }
+              onOpenFullYearCalendar={() => setProfileSubView("calendar")}
+              onOpenAllNotes={() => setProfileSubView("notes")}
+              onOpenAppearanceSettings={() => setProfileSubView("appearance")}
               {...(ENABLE_P0B_HARNESS ? { onOpenDiagnostics: () => setDiagOpen(true) } : {})}
             />
           )}

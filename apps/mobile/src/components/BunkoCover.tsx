@@ -78,6 +78,7 @@ export function BunkoCover({
   const innerCard = (
     <div
       data-paper-index={paperIndex}
+      data-co-reading={isCoReading ? "true" : undefined}
       className="ps-cover-frame w-full"
       style={
         isAnthology

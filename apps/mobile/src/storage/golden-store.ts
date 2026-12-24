@@ -13,12 +13,17 @@
 import type { PureFootnoteRun, TextLocator } from "@powlshaw/contracts";
 import type { BunkoBookItem } from "@/components/BunkoCover";
 import { openEpub } from "@/formats/epub-loader";
-import { textPages } from "@/formats/md-cbz-loader";
+import { openCbz, textPages } from "@/formats/md-cbz-loader";
+import { inspectMobi, mobiPages } from "@/formats/mobi-gate";
+import { importBook, streamingSha256 } from "@/formats/importer";
 import type { ByteSource } from "@/formats/streaming-zip";
 import { decodeText } from "@/formats/txt-stream";
 import { hasNativeSqlite, PowlShawSqlite, type DatabaseHandle } from "@/native";
+import { openDualPartitionStore, type DualPartitionStore } from "./repository";
+import { importFromGoldenSnapshot } from "./migrations";
+import type { ComicPageItem } from "@/reader/ComicReaderView";
+import type { ReadingDayRecord } from "@/stats/ReadingCalendarView";
 import {
-  fnv1a32Utf8,
   type DayReadingPaper,
   type ExtraDimLevel,
   type HighlightColor,
@@ -48,6 +53,10 @@ export interface BookChapter {
 export interface StoredBook extends BunkoBookItem {
   readonly chapters: readonly BookChapter[];
   readonly lastOpenedAt: number;
+  readonly comicPages?: readonly ComicPageItem[];
+  readonly comicPageCount?: number;
+  readonly txtEncoding?: "utf-8" | "gb18030" | "big5" | "utf-16le";
+  readonly autoScroll?: boolean;
 }
 
 export interface StoredMark {
@@ -61,6 +70,7 @@ export interface StoredMark {
   readonly note: string;
   readonly color: HighlightColor;
   readonly style: HighlightStyle;
+  readonly anchorState?: "anchored" | "needs_relocation" | "detached";
   readonly createdAt: number;
 }
 
@@ -73,11 +83,18 @@ export interface ReaderPrefs {
   readonly appearanceRevision: number;
   readonly baseFontSize: number;
   readonly spacingPreset: "compact" | "normal" | "relaxed";
+  readonly marginPreset: "narrow" | "normal" | "wide";
   readonly fontKey: string;
   readonly originalStyle: boolean;
   readonly pageMode: "cover" | "slide" | "scroll";
   readonly writingMode: "horizontal" | "vertical";
   readonly twoColumnEnabled: boolean;
+  readonly oneHandMode: boolean;
+  readonly hapticsEnabled: boolean;
+  readonly volumeKeyTurn: boolean;
+  readonly privacyVeilEnabled: boolean;
+  /** D93 2026-12-24 revision: per-book manual hide toggle (defaults false -> show bubbles directly). */
+  readonly hideSharedBubblesByBook: Readonly<Record<string, boolean>>;
 }
 
 export interface BookProgress {
@@ -96,6 +113,7 @@ export interface GoldenStateSnapshot {
   readonly progress: Readonly<Record<string, BookProgress>>;
   readonly marks: readonly StoredMark[];
   readonly memos: Readonly<Record<string, string>>;
+  readonly readingDays: Readonly<Record<string, ReadingDayRecord>>;
   readonly prefs: ReaderPrefs;
 }
 
@@ -112,11 +130,17 @@ export const DEFAULT_READER_PREFS: ReaderPrefs = {
   appearanceRevision: 1,
   baseFontSize: 18,
   spacingPreset: "normal",
+  marginPreset: "normal",
   fontKey: "default",
   originalStyle: false,
   pageMode: "cover",
   writingMode: "horizontal",
   twoColumnEnabled: false,
+  oneHandMode: false,
+  hapticsEnabled: true,
+  volumeKeyTurn: true,
+  privacyVeilEnabled: false,
+  hideSharedBubblesByBook: {},
 };
 
 export const BUNDLED_GOLDEN_BOOKS: readonly StoredBook[] = [
@@ -288,6 +312,22 @@ function ensureNativeDb(): Promise<DatabaseHandle | null> {
   return initDbPromise;
 }
 
+// Dual-partition 20-table repository initialized alongside legacy KV for seamless V2 native upgrade
+let dualStorePromise: Promise<DualPartitionStore | null> | null = null;
+
+function ensureDualStore(): Promise<DualPartitionStore | null> {
+  if (!hasNativeSqlite()) return Promise.resolve(null);
+  if (dualStorePromise) return dualStorePromise;
+  dualStorePromise = openDualPartitionStore(PowlShawSqlite, {
+    revoke: () => {},
+    quarantineDelete: async () => {},
+  }).catch(() => {
+    dualStorePromise = null;
+    return null;
+  });
+  return dualStorePromise;
+}
+
 function buildSeedState(): GoldenStateSnapshot {
   const defaultProgress: Record<string, BookProgress> = {};
   for (const b of BUNDLED_GOLDEN_BOOKS) {
@@ -308,6 +348,8 @@ function buildSeedState(): GoldenStateSnapshot {
     memos: {
       book_glass_tower: "人物线索：守夜人与第一章东石堤旧书摊有关。",
     },
+    // Zero fabricated reading-time data: populated purely from foreground reading sessions
+    readingDays: {},
     prefs: DEFAULT_READER_PREFS,
   };
 }
@@ -343,9 +385,14 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
         state: {
           ...seed,
           ...parsed,
+          readingDays: parsed.readingDays ?? seed.readingDays,
           storageBackend: "sqlite-native",
           revision: typeof parsed.revision === "number" ? parsed.revision : 1,
-          prefs: { ...DEFAULT_READER_PREFS, ...(parsed.prefs ?? {}) },
+          prefs: {
+            ...DEFAULT_READER_PREFS,
+            ...(parsed.prefs ?? {}),
+            hideSharedBubblesByBook: parsed.prefs?.hideSharedBubblesByBook ?? {},
+          },
         },
       };
     }
@@ -363,9 +410,14 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
       state: {
         ...seed,
         ...parsed,
+        readingDays: parsed.readingDays ?? seed.readingDays,
         storageBackend: "browser-localstorage",
         revision: typeof parsed.revision === "number" ? parsed.revision : 1,
-        prefs: { ...DEFAULT_READER_PREFS, ...(parsed.prefs ?? {}) },
+        prefs: {
+          ...DEFAULT_READER_PREFS,
+          ...(parsed.prefs ?? {}),
+          hideSharedBubblesByBook: parsed.prefs?.hideSharedBubblesByBook ?? {},
+        },
       },
     };
   } catch (err) {
@@ -377,12 +429,24 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
 }
 
 async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
+  const stripEphemeralComicUrls = (books: readonly StoredBook[]): StoredBook[] =>
+    books.map((b) =>
+      b.comicPages
+        ? {
+            ...b,
+            comicPages: b.comicPages.map((p) =>
+              p.src.startsWith("blob:") ? { ...p, src: "" } : p,
+            ),
+          }
+        : b,
+    );
   const payload = JSON.stringify({
     revision: state.revision,
-    books: state.books,
+    books: stripEphemeralComicUrls(state.books),
     progress: state.progress,
     marks: state.marks,
     memos: state.memos,
+    readingDays: state.readingDays,
     prefs: state.prefs,
   });
   const db = await ensureNativeDb();
@@ -398,6 +462,20 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
             WHERE excluded.revision >= golden_kv.revision`,
       params: ["state_v1", payload, state.revision, Date.now()],
     });
+    // Mirror into the V2 dual-partition 20-table repository (personal vs account isolation + D93 preferences)
+    const dual = await ensureDualStore();
+    if (dual) {
+      const accountStore = await dual.account("guest");
+      await importFromGoldenSnapshot(dual, "guest", state, async () => {}).catch(() => {});
+      for (const [bookId, hidden] of Object.entries(state.prefs.hideSharedBubblesByBook)) {
+        const book = state.books.find((b) => b.id === bookId);
+        const partition =
+          !book || book.sourceKind === "local" || book.sourceKind === "personal_cloud"
+            ? dual.personal
+            : accountStore;
+        await partition.setHideSharedBubbles(bookId, hidden).catch(() => {});
+      }
+    }
     return;
   }
   window.localStorage.setItem(BROWSER_STORAGE_KEY, payload);
@@ -448,31 +526,144 @@ function fileToByteSource(file: File): ByteSource {
 }
 
 async function computeFileStableDigest(file: File): Promise<string> {
-  const sampleSize = Math.min(file.size, 8 * 1024 * 1024);
-  const bytes = new Uint8Array(await file.slice(0, sampleSize).arrayBuffer());
-  if (typeof crypto !== "undefined" && crypto.subtle) {
-    const hashBuf = await crypto.subtle.digest("SHA-256", bytes);
-    const hex = Array.from(new Uint8Array(hashBuf), (b) => b.toString(16).padStart(2, "0")).join(
-      "",
-    );
-    return `sha256:${hex}:${file.size}`;
-  }
-  return `fnv:${fnv1a32Utf8(`${file.name}:${file.size}:${bytes.byteLength}`).toString(16)}`;
+  const source = fileToByteSource(file);
+  const digest = await streamingSha256(source);
+  return `sha256:${digest}`;
 }
 
 /**
- * Full streaming local file import (`.epub` via patched foliate-js `openEpub` with ZERO chapter cap,
- * `.txt` via chunked `decodeText`, `.md` via `textPages`).
+ * Full streaming local file import (`.epub` via patched foliate-js `openEpub`, `.txt` via chunked
+ * `decodeText`, `.md` via `textPages`, `.cbz/.zip` via `openCbz`, `.mobi/.azw3` via `mobi-gate`).
+ * Explicitly rejects PDF and RAR/CBR with plain-language `"此文件暂不支持"`.
  */
 export async function importLocalBookFile(
   file: File,
   onProgress?: (percent: number) => void,
 ): Promise<StoredBook> {
-  onProgress?.(8);
+  onProgress?.(6);
   const ext = file.name.split(".").pop()?.toLowerCase() ?? "";
+  if (ext === "pdf" || ext === "rar" || ext === "cbr") {
+    throw new Error("此文件暂不支持");
+  }
+  const head = new Uint8Array(await file.slice(0, Math.min(8, file.size)).arrayBuffer());
+  const headMagic = String.fromCharCode(...head.subarray(0, 5));
+  if (headMagic.startsWith("%PDF-") || headMagic.startsWith("Rar!")) {
+    throw new Error("此文件暂不支持");
+  }
+  if (!["epub", "txt", "md", "markdown", "cbz", "zip", "mobi", "azw3"].includes(ext)) {
+    throw new Error("此文件暂不支持");
+  }
   const cleanTitle = file.name.replace(/\.[^.]+$/, "").trim() || "未命名书籍";
   const stableIdentity = await computeFileStableDigest(file);
   const bookId = `local_${Date.now().toString(36)}`;
+  onProgress?.(18);
+
+  if (ext === "cbz" || ext === "zip") {
+    const source = fileToByteSource(file);
+    const comic = await openCbz(source);
+    try {
+      const pageItems: ComicPageItem[] = [];
+      const ratios: number[] = [];
+      const total = comic.pages.length;
+      for (let i = 0; i < total; i += 1) {
+        onProgress?.(20 + Math.round(((i + 1) / Math.max(1, total)) * 78));
+        const p = await comic.page(i);
+        // Never persist ephemeral `blob:` URLs into SQLite; retain metadata and lazily bind URLs at view time.
+        const url = URL.createObjectURL(p.blob);
+        pageItems.push({
+          assetId: `page-${i}`,
+          sourceOrdinal: p.sourceOrdinal,
+          label: `第 ${i + 1} 页`,
+          src: url,
+          width: p.width,
+          height: p.height,
+        });
+        if (i > 0 || total === 1) ratios.push(p.height / Math.max(1, p.width));
+      }
+      ratios.sort((a, b) => a - b);
+      const mid = Math.floor(ratios.length / 2);
+      const median =
+        ratios.length > 0
+          ? ratios.length % 2 === 1
+            ? (ratios[mid] ?? 0)
+            : ((ratios[mid - 1] ?? 0) + (ratios[mid] ?? 0)) / 2
+          : 0;
+      onProgress?.(100);
+      return {
+        id: bookId,
+        stableIdentity,
+        title: cleanTitle,
+        author: "本地漫画",
+        sourceKind: "local",
+        format: "CBZ",
+        progressPct: 0,
+        progressLabel: `共 ${pageItems.length} 页`,
+        chapterTitle: "第 1 页",
+        lastOpenedAt: Date.now(),
+        autoScroll: median >= 2.2,
+        comicPageCount: total,
+        comicPages: pageItems,
+        chapters: [
+          {
+            id: "comic-root",
+            ordinalLabel: "COMIC",
+            title: cleanTitle,
+            paragraphs: [],
+            footnotes: [],
+          },
+        ],
+      };
+    } finally {
+      await comic.close();
+    }
+  }
+
+  if (ext === "mobi" || ext === "azw3") {
+    const source = fileToByteSource(file);
+    await inspectMobi(source);
+    const chapters: BookChapter[] = [];
+    for await (const doc of mobiPages(source)) {
+      const paras = Array.from(doc.body.querySelectorAll("p, div, h1, h2, h3"))
+        .map((n) => n.textContent?.trim() ?? "")
+        .filter(Boolean);
+      if (paras.length > 0) {
+        const idx = chapters.length;
+        chapters.push({
+          id: `mobi-ch-${idx}`,
+          ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+          title: idx === 0 ? cleanTitle : `第 ${idx + 1} 节`,
+          paragraphs: paras,
+          footnotes: [],
+        });
+      }
+      onProgress?.(Math.min(95, 25 + chapters.length * 10));
+    }
+    onProgress?.(100);
+    return {
+      id: bookId,
+      stableIdentity,
+      title: cleanTitle,
+      author: "本地导入",
+      sourceKind: "local",
+      format: "EPUB",
+      progressPct: 0,
+      progressLabel: "未读",
+      chapterTitle: chapters[0]?.title ?? "正文",
+      lastOpenedAt: Date.now(),
+      chapters:
+        chapters.length > 0
+          ? chapters
+          : [
+              {
+                id: "mobi-ch-0",
+                ordinalLabel: "CHAPTER 01",
+                title: cleanTitle,
+                paragraphs: ["（该书无可读文本内容）"],
+                footnotes: [],
+              },
+            ],
+    };
+  }
 
   if (ext === "epub") {
     const source = fileToByteSource(file);
@@ -658,6 +849,7 @@ export async function importLocalBookFile(
     author: "本地文本",
     sourceKind: "local",
     format: "TXT",
+    txtEncoding: "utf-8",
     progressPct: 0,
     progressLabel: "未读",
     chapterTitle: chapters[0]?.title ?? "正文",
@@ -668,6 +860,183 @@ export async function importLocalBookFile(
         : [
             {
               id: "txt-ch-0",
+              ordinalLabel: "CHAPTER 01",
+              title: cleanTitle,
+              paragraphs: ["（空文件）"],
+              footnotes: [],
+            },
+          ],
+  };
+}
+
+/**
+ * Full-stream importer directly consuming a `ByteSource` (e.g. `stagingByteSource(staged)`)
+ * with ZERO 64 MiB truncation or whole-file memory copy.
+ */
+export async function importStagedBookSource(
+  source: ByteSource,
+  fileName: string,
+  onProgress?: (percent: number) => void,
+): Promise<StoredBook> {
+  const result = await importBook(source, fileName, {
+    onProgress: (ev) => onProgress?.(ev.percent),
+  });
+  const bookId = `local_${result.stableIdentity.slice(7, 19)}`;
+  const cleanTitle = fileName.replace(/\.[^.]+$/, "").trim() || "未命名书籍";
+  if (result.format === "epub") {
+    try {
+      const chapters: BookChapter[] = [];
+      for (let i = 0; i < result.book.sections.length; i += 1) {
+        const ch = await result.book.chapter(i);
+        try {
+          const title = ch.doc.querySelector("h1, h2, h3")?.textContent?.trim() || `第 ${i + 1} 章`;
+          const paras = Array.from(ch.doc.querySelectorAll("p, blockquote, li"))
+            .map((el) => el.textContent?.trim() ?? "")
+            .filter(Boolean);
+          chapters.push({
+            id: `epub-ch-${i}`,
+            ordinalLabel: `CHAPTER ${String(i + 1).padStart(2, "0")}`,
+            title,
+            paragraphs: paras.length > 0 ? paras : ["（空章）"],
+            footnotes: [],
+          });
+        } finally {
+          ch.dispose();
+        }
+      }
+      return {
+        id: bookId,
+        stableIdentity: result.stableIdentity,
+        title:
+          (typeof result.book.metadata?.title === "string" && result.book.metadata.title) ||
+          cleanTitle,
+        author: "本地导入",
+        sourceKind: "local",
+        format: "EPUB",
+        progressPct: 0,
+        progressLabel: "未读",
+        chapterTitle: chapters[0]?.title ?? "第一章",
+        lastOpenedAt: Date.now(),
+        chapters,
+      };
+    } finally {
+      result.book.destroy();
+    }
+  }
+  if (result.format === "cbz") {
+    try {
+      return {
+        id: bookId,
+        stableIdentity: result.stableIdentity,
+        title: cleanTitle,
+        author: "本地漫画",
+        sourceKind: "local",
+        format: "CBZ",
+        progressPct: 0,
+        progressLabel: `共 ${result.pages.length} 页`,
+        chapterTitle: "第 1 页",
+        lastOpenedAt: Date.now(),
+        autoScroll: result.autoScroll,
+        comicPageCount: result.pages.length,
+        comicPages: result.pages.map((p) => ({
+          assetId: `page-${p.sourceOrdinal}`,
+          sourceOrdinal: p.sourceOrdinal,
+          label: `第 ${p.sourceOrdinal + 1} 页`,
+          src: "",
+          width: p.width,
+          height: p.height,
+        })),
+        chapters: [
+          {
+            id: "comic-root",
+            ordinalLabel: "COMIC",
+            title: cleanTitle,
+            paragraphs: [],
+            footnotes: [],
+          },
+        ],
+      };
+    } finally {
+      await result.close();
+    }
+  }
+  if (result.format === "txt") {
+    const chapters: BookChapter[] = [];
+    let bucket: string[] = [];
+    for await (const row of result.paragraphs()) {
+      const trimmed = row.text.trim();
+      if (!trimmed) continue;
+      bucket.push(trimmed);
+      if (bucket.length >= 80) {
+        const idx = chapters.length;
+        chapters.push({
+          id: `txt-ch-${idx}`,
+          ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+          title: idx === 0 ? cleanTitle : `第 ${idx + 1} 节`,
+          paragraphs: bucket,
+          footnotes: [],
+        });
+        bucket = [];
+      }
+    }
+    if (bucket.length > 0 || chapters.length === 0) {
+      const idx = chapters.length;
+      chapters.push({
+        id: `txt-ch-${idx}`,
+        ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+        title: idx === 0 ? cleanTitle : `第 ${idx + 1} 节`,
+        paragraphs: bucket.length > 0 ? bucket : ["（空文件）"],
+        footnotes: [],
+      });
+    }
+    return {
+      id: bookId,
+      stableIdentity: result.stableIdentity,
+      title: cleanTitle,
+      author: "本地文本",
+      sourceKind: "local",
+      format: "TXT",
+      txtEncoding: result.encoding === "utf-16be" ? "utf-16le" : result.encoding,
+      progressPct: 0,
+      progressLabel: "未读",
+      chapterTitle: chapters[0]?.title ?? "正文",
+      lastOpenedAt: Date.now(),
+      chapters,
+    };
+  }
+  const chapters: BookChapter[] = [];
+  for await (const doc of result.pages()) {
+    const paras = Array.from(doc.body.querySelectorAll("p, h1, h2, h3, blockquote, li"))
+      .map((el) => el.textContent?.trim() ?? "")
+      .filter(Boolean);
+    if (paras.length > 0) {
+      const idx = chapters.length;
+      chapters.push({
+        id: `${result.format}-ch-${idx}`,
+        ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+        title: idx === 0 ? cleanTitle : `第 ${idx + 1} 节`,
+        paragraphs: paras,
+        footnotes: [],
+      });
+    }
+  }
+  return {
+    id: bookId,
+    stableIdentity: result.stableIdentity,
+    title: cleanTitle,
+    author: "本地文档",
+    sourceKind: "local",
+    format: result.format === "md" ? "MD" : "EPUB",
+    progressPct: 0,
+    progressLabel: "未读",
+    chapterTitle: chapters[0]?.title ?? "正文",
+    lastOpenedAt: Date.now(),
+    chapters:
+      chapters.length > 0
+        ? chapters
+        : [
+            {
+              id: "ch-0",
               ordinalLabel: "CHAPTER 01",
               title: cleanTitle,
               paragraphs: ["（空文件）"],

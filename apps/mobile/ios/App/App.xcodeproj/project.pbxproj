@@ -19,6 +19,8 @@
 		A1B2C3D42FE994010072D4E8 /* PowlShawSqlitePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */; };
 		A1B2C3D42FE994030072D4E8 /* PowlShawReaderHostPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */; };
 		A1B2C3D42FE994050072D4E8 /* PrivacyVeilManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */; };
+		A1B2C3D42FE994070072D4E8 /* PowlShawInboundImportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */; };
+		A1B2C3D42FE994090072D4E8 /* PowlShawDeviceBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -36,6 +38,8 @@
 		A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawSqlitePlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawReaderHostPlugin.swift; sourceTree = "<group>"; };
 		A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyVeilManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawInboundImportPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawDeviceBridgePlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -90,6 +94,8 @@
 				A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */,
 				A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */,
 				A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */,
+				A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */,
+				A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */,
 			);
 			path = NativeIO;
 			sourceTree = "<group>";
@@ -180,6 +186,8 @@
 				A1B2C3D42FE994010072D4E8 /* PowlShawSqlitePlugin.swift in Sources */,
 				A1B2C3D42FE994030072D4E8 /* PowlShawReaderHostPlugin.swift in Sources */,
 				A1B2C3D42FE994050072D4E8 /* PrivacyVeilManager.swift in Sources */,
+				A1B2C3D42FE994070072D4E8 /* PowlShawInboundImportPlugin.swift in Sources */,
+				A1B2C3D42FE994090072D4E8 /* PowlShawDeviceBridgePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

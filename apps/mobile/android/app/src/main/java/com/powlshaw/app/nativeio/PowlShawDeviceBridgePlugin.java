@@ -1,0 +1,191 @@
+package com.powlshaw.app.nativeio;
+
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Color;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.view.ViewGroup;
+import android.widget.ImageView;
+import androidx.activity.OnBackPressedCallback;
+import com.getcapacitor.*;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.powlshaw.app.MainActivity;
+import com.powlshaw.app.R;
+import java.util.ArrayList;
+import java.util.List;
+import org.json.JSONObject;
+
+@CapacitorPlugin(name = "PowlShawDeviceBridge")
+public final class PowlShawDeviceBridgePlugin extends Plugin {
+    public static final String OPEN_BOOK = "com.powlshaw.app.OPEN_BOOK";
+    private OnBackPressedCallback back;
+    private String surface = "Shell", layer = "None";
+    private boolean awaitingSnapshot;
+    private ImageView veil;
+    private JSArray books;
+    private SharedPreferences settings;
+
+    @Override public void load() {
+        settings = getContext().getSharedPreferences("device", 0);
+        getActivity().runOnUiThread(this::applyPrivacy);
+    }
+
+    public void bindBack(OnBackPressedCallback callback) {
+        back = callback;
+        refreshBack();
+    }
+
+    private void refreshBack() {
+        // A disabled callback hands root gestures to Android, including its exit animation.
+        if (back != null) back.setEnabled(!("Shell".equals(surface) && "None".equals(layer)));
+    }
+
+    @PluginMethod public void setBackState(PluginCall call) {
+        String next = call.getString("ActiveSurface", "");
+        String top = call.getString("TopLayer", "");
+        if (!next.matches("Shell|Reader|Community") ||
+            !top.matches("Lightbox|FootnoteSlip|Sheet|SelectionDock|JumpMemorySlip|SearchPreview|HUD|Frontispiece|None")) {
+            call.reject("Invalid back state"); return;
+        }
+        getActivity().runOnUiThread(() -> {
+            surface = next;
+            layer = top;
+            awaitingSnapshot = false;
+            refreshBack();
+            call.resolve();
+        });
+    }
+
+    public void preview(String event, float progress) {
+        if (!awaitingSnapshot) notifyListeners(event, new JSObject().put("progress", progress));
+    }
+
+    public void commitBack() {
+        if (awaitingSnapshot || !back.isEnabled()) return;
+        awaitingSnapshot = true;
+        notifyListeners("backCommit", new JSObject().put("ActiveSurface", surface).put("TopLayer", layer), true);
+    }
+
+    @PluginMethod public void lookupTerm(PluginCall call) {
+        String term = call.getString("term", "").trim();
+        if (term.isEmpty() || term.length() > 256) { call.reject("Invalid term"); return; }
+        getActivity().runOnUiThread(() -> {
+            try {
+                getActivity().startActivity(new Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+                    .putExtra(Intent.EXTRA_PROCESS_TEXT, term).putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true));
+                call.resolve();
+            } catch (RuntimeException unavailable) { call.reject("Dictionary unavailable"); }
+        });
+    }
+
+    private boolean enabled() { return settings.getBoolean("privacy", false); }
+
+    private void applyPrivacy() {
+        boolean enabled = enabled();
+        if (Build.VERSION.SDK_INT >= 33) getActivity().setRecentsScreenshotEnabled(!enabled);
+        if (!enabled) uncover();
+    }
+
+    @PluginMethod public void setPrivacyVeil(PluginCall call) {
+        boolean enabled = call.getBoolean("enabled", false);
+        boolean dark = call.getBoolean("isDark", false);
+        String paper = call.getString("paperBgHex", "");
+        if (!paper.matches("#[0-9a-fA-F]{6}")) { call.reject("Invalid paper color"); return; }
+        getActivity().runOnUiThread(() -> {
+            boolean changed = enabled != enabled();
+            settings.edit().putBoolean("privacy", enabled).putBoolean("dark", dark)
+                .putInt("paper", Color.parseColor(paper)).apply();
+            applyPrivacy();
+            if (changed || enabled) publish(call, enabled);
+            else call.resolve();
+        });
+    }
+
+    public void cover() {
+        if (!enabled() || Build.VERSION.SDK_INT >= 33 || veil != null) return;
+        veil = new ImageView(getActivity());
+        veil.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+        veil.setImageResource(R.drawable.ic_splash_logo);
+        if (settings.getBoolean("dark", false)) veil.setColorFilter(0xffebe6de);
+        veil.setBackgroundColor(settings.getInt("paper", 0xfff7f6f3));
+        getActivity().addContentView(veil, new ViewGroup.LayoutParams(-1, -1));
+    }
+
+    public void uncover() {
+        if (veil == null) return;
+        ((ViewGroup) veil.getParent()).removeView(veil);
+        veil = null;
+    }
+
+    @PluginMethod public void updateDynamicShortcuts(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            books = call.getArray("books", new JSArray());
+            publish(call, enabled() || call.getBoolean("privacyVeilEnabled", false));
+        });
+    }
+
+    private void publish(PluginCall call, boolean redact) {
+        if (Build.VERSION.SDK_INT < 25) { call.resolve(); return; }
+        ShortcutManager manager = getContext().getSystemService(ShortcutManager.class);
+        try {
+            List<ShortcutInfo> items = new ArrayList<>();
+            int cap = manager.getMaxShortcutCountPerActivity();
+            if (books != null) {
+                for (int i = 0; i < books.length() && items.size() < cap; i++) {
+                    JSONObject book = books.getJSONObject(i);
+                    String id = PowlShawSqlitePlugin.identifier(book.getString("bookId"));
+                    String title = book.optString("title").trim();
+                    String label = redact || title.isEmpty() ? "继续阅读" : "继续阅读《" + title + "》";
+                    Intent intent = new Intent(getContext(), MainActivity.class).setAction(OPEN_BOOK)
+                        .putExtra("bookId", id);
+                    items.add(new ShortcutInfo.Builder(getContext(), "book:" + id)
+                        .setShortLabel(label).setLongLabel(label).setRank(items.size()).setIntent(intent)
+                        .setIcon(Icon.createWithResource(getContext(), R.mipmap.ic_launcher_round)).build());
+                }
+            } else if (redact) {
+                for (ShortcutInfo item : manager.getDynamicShortcuts()) {
+                    if (item.getId().startsWith("book:") && items.size() < cap)
+                        items.add(new ShortcutInfo.Builder(getContext(), item.getId()).setIntent(item.getIntent())
+                            .setShortLabel("继续阅读").setLongLabel("继续阅读").build());
+                }
+            } else { call.resolve(); return; }
+            if (redact) {
+                List<ShortcutInfo> pinned = new ArrayList<>();
+                for (ShortcutInfo pin : manager.getPinnedShortcuts()) {
+                    if (pin.getId().startsWith("book:") && !pin.isImmutable())
+                        pinned.add(new ShortcutInfo.Builder(getContext(), pin.getId())
+                            .setShortLabel("继续阅读").setLongLabel("继续阅读").build());
+                }
+                if (!pinned.isEmpty() && !manager.updateShortcuts(pinned)) throw new IllegalStateException();
+            }
+            if (!manager.setDynamicShortcuts(items)) throw new IllegalStateException();
+            call.resolve();
+        } catch (Exception unavailable) {
+            if (redact && manager != null) {
+                try { manager.removeAllDynamicShortcuts(); }
+                catch (RuntimeException locked) { /* Report failure to the shell below. */ }
+            }
+            call.reject("Shortcuts unavailable");
+        }
+    }
+
+    public void openShortcut(Intent intent) {
+        String id = intent.getStringExtra("bookId");
+        if (Build.VERSION.SDK_INT < 25 || id == null || !id.matches("[A-Za-z0-9_-]{1,128}") ||
+            intent.getData() != null || intent.getClipData() != null || intent.getSelector() != null) return;
+        // MainActivity is exported. An arbitrary explicit intent cannot select a private book.
+        ShortcutManager manager = getContext().getSystemService(ShortcutManager.class);
+        if (manager == null) return;
+        List<ShortcutInfo> known = new ArrayList<>(manager.getDynamicShortcuts());
+        known.addAll(manager.getPinnedShortcuts());
+        for (ShortcutInfo shortcut : known) {
+            if (shortcut.isEnabled() && ("book:" + id).equals(shortcut.getId())) {
+                notifyListeners("openBook", new JSObject().put("bookId", id), true);
+                return;
+            }
+        }
+    }
+}

@@ -15,6 +15,7 @@ import {
 } from "@/components/primitives";
 import { GhostImportCover } from "@/components/BunkoCover";
 import { computePaperIndex } from "@/lib/mobile-tokens";
+import { renderExLibrisPng, triggerBlobDownload } from "@/stats/exlibris-export";
 
 export type FrontispieceVariant = "contest-current" | "event-archive" | "salon-collection";
 
@@ -213,7 +214,7 @@ export function ExLibrisColophonPreview({
 
           {/* 0.42 Optical Center Pure Whitespace */}
           <div className="flex flex-1 flex-col items-center justify-center px-2 text-center">
-            <h2 className="ps-display-title m-0 text-[26px] leading-[1.3] font-normal text-[var(--ink-primary)]">
+            <h2 className="ps-display-title m-0 text-[22px] leading-[1.35] font-normal text-[var(--ink-primary)] sm:text-[24px]">
               {title}
             </h2>
             <p className="mt-2 mb-0 font-[family-name:var(--font-marginalia)] text-[14px] text-[var(--ink-secondary)]">
@@ -230,34 +231,40 @@ export function ExLibrisColophonPreview({
           <div>
             <div className="h-[1.5px] w-full bg-[var(--ink-primary)]" />
             <div
-              className={`grid ${totalDuration ? "grid-cols-3" : "grid-cols-2"} divide-x divide-[var(--border-hair)] border-b border-[var(--border-hair)] py-2 text-center`}
+              className={`grid ${totalDuration ? "grid-cols-[1.35fr_0.85fr_1fr]" : "grid-cols-2"} divide-x divide-[var(--border-hair)] border-b border-[var(--border-hair)] py-2 text-center`}
             >
-              <div className="px-1">
-                <div className="ps-ui-micro whitespace-nowrap text-[11px] text-[var(--ink-muted)]">
+              <div className="min-w-0 px-0.5">
+                <div className="ps-ui-micro whitespace-nowrap text-[10.5px] text-[var(--ink-muted)]">
                   读完日期
                 </div>
-                <div className="ps-tabular mt-0.5 whitespace-nowrap font-[family-name:var(--font-mono)] text-[10.5px] text-[var(--ink-primary)]">
+                <div className="ps-tabular mt-0.5 whitespace-nowrap font-[family-name:var(--font-mono)] text-[9.5px] tracking-[-0.02em] text-[var(--ink-primary)]">
                   {finishedDate}
                 </div>
               </div>
-              <div className="px-1">
-                <div className="ps-ui-micro text-[11px] text-[var(--ink-muted)]">阅读天数</div>
-                <div className="ps-tabular mt-0.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-primary)]">
+              <div className="min-w-0 px-0.5">
+                <div className="ps-ui-micro whitespace-nowrap text-[10.5px] text-[var(--ink-muted)]">
+                  阅读天数
+                </div>
+                <div className="ps-tabular mt-0.5 whitespace-nowrap font-[family-name:var(--font-mono)] text-[10.5px] text-[var(--ink-primary)]">
                   {readingDays} 天
                 </div>
               </div>
               {totalDuration ? (
-                <div className="px-1">
-                  <div className="ps-ui-micro text-[11px] text-[var(--ink-muted)]">累计时长</div>
-                  <div className="ps-tabular mt-0.5 font-[family-name:var(--font-mono)] text-[11px] text-[var(--ink-primary)]">
+                <div className="min-w-0 px-0.5">
+                  <div className="ps-ui-micro whitespace-nowrap text-[10.5px] text-[var(--ink-muted)]">
+                    累计时长
+                  </div>
+                  <div className="ps-tabular mt-0.5 whitespace-nowrap font-[family-name:var(--font-mono)] text-[10.5px] text-[var(--ink-primary)]">
                     {totalDuration}
                   </div>
                 </div>
               ) : null}
             </div>
-            <div className="mt-2 flex items-center justify-between text-[var(--ink-muted)]">
-              <span className="ps-ui-micro text-[11px]">读于 破晓 PowlShaw</span>
-              <span className="ps-latin-eyebrow text-[10px]">EST. 2017</span>
+            <div className="mt-2 flex items-center justify-between gap-2 text-[var(--ink-muted)]">
+              <span className="ps-ui-micro whitespace-nowrap text-[10.5px]">
+                读于 破晓 PowlShaw
+              </span>
+              <span className="ps-latin-eyebrow whitespace-nowrap text-[9.5px]">EST. 2017</span>
             </div>
           </div>
         </div>
@@ -280,13 +287,54 @@ export function ExLibrisColophonPreview({
         <ArictiaButton
           tone="zone"
           onClick={() => {
-            setSavedToast(true);
-            window.setTimeout(() => setSavedToast(false), 1800);
+            void renderExLibrisPng({
+              stableIdentity,
+              title,
+              author,
+              finishedDate,
+              readingDays,
+              ...(totalDuration ? { totalDuration } : {}),
+              ...(attachQuote ? { quote: sampleQuote } : {}),
+            })
+              .then((blob) => {
+                triggerBlobDownload(blob, `powlshaw-exlibris-${finishedDate}.png`);
+                setSavedToast(true);
+                window.setTimeout(() => setSavedToast(false), 1800);
+              })
+              .catch(() => {
+                setSavedToast(true);
+                window.setTimeout(() => setSavedToast(false), 1800);
+              });
           }}
         >
           {savedToast ? "已保存 3:4 藏书票" : "保存读完纪念卡"}
         </ArictiaButton>
-        <button type="button" className="ps-spine-action">
+        <button
+          type="button"
+          onClick={() => {
+            void renderExLibrisPng({
+              stableIdentity,
+              title,
+              author,
+              finishedDate,
+              readingDays,
+              ...(totalDuration ? { totalDuration } : {}),
+              ...(attachQuote ? { quote: sampleQuote } : {}),
+            })
+              .then(async (blob) => {
+                const file = new File([blob], `powlshaw-exlibris-${finishedDate}.png`, {
+                  type: "image/png",
+                });
+                if (typeof navigator !== "undefined" && navigator.canShare?.({ files: [file] })) {
+                  await navigator.share({ title, files: [file] });
+                } else {
+                  triggerBlobDownload(blob, `powlshaw-exlibris-${finishedDate}.png`);
+                }
+              })
+              .catch(() => {});
+          }}
+          className="ps-spine-action"
+        >
           <span>分享</span>
           <span aria-hidden="true">→</span>
         </button>

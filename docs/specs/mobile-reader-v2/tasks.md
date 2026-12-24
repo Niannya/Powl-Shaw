@@ -76,31 +76,31 @@
 
 > D93 2026-12-24 修订锁定：共读新章**默认直接显示他人批注**，改提供按书记忆（切章不重置）的手动 **「隐藏批注 / 显示批注」** 开关（App 置顶栏 `⋯` / `更多排版` / 章末并存本地 `preferences(target_kind='book')`；Web 保留首帧拉取并存按书 `localStorage`）。
 
-- [ ] **T-9**：落地 `DP-3` 双物理分区完整 20 表 SQLite 仓储（`personal/` vs `accounts/<scope>/`）、增量章节落盘、跨卷单实体笔记投影、按书偏好存储、自存内容 FTS5 `secure-delete=1` 与三阶段清理协议（`purge_book` / `purge_work_ref` + 非忙 `wal_checkpoint(TRUNCATE)` 核验）
+- [x] **T-9**：落地 `DP-3` 双物理分区完整 20 表 SQLite 仓储（`personal/` vs `accounts/<scope>/`）、增量章节落盘、跨卷单实体笔记投影、按书偏好存储、自存内容 FTS5 `secure-delete=1` 与三阶段清理协议（`purge_book` / `purge_work_ref` + 非忙 `wal_checkpoint(TRUNCATE)` 核验）
   - **FR/DP**：FR-3 / DP-3
   - **前置**：T-8
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/src/storage/schema.ts`、`apps/mobile/src/storage/repository.ts`、`apps/mobile/src/storage/purge.ts`、`apps/mobile/src/storage/migrations.ts`、`apps/mobile/src/storage/index.ts`、`tests/mobile-storage-20tables.test.ts`
   - **验证**：`pnpm test tests/mobile-storage-20tables.test.ts && pnpm --filter @powlshaw/mobile typecheck`
-- [ ] **T-10**：落地 `DP-2` 双端原生扩展与 `v0.2.12 → V2` 三源无损迁移：Android 单 `ParcelFileDescriptor` `Os.fstat` 防糊涂代理人导书、Android 16 单一 `OnBackPressedCallback` 状态机、`NativeLookup`、`NativeShortcuts`、`PrivacyVeil`（联动快捷方式脱敏）、iOS Swift 对等插件与 `project.pbxproj` 接线、三源迁移引擎
+- [x] **T-10**：落地 `DP-2` 双端原生扩展与 `v0.2.12 → V2` 三源无损迁移：Android 单 `ParcelFileDescriptor` `Os.fstat` 防糊涂代理人导书、Android 16 单一 `OnBackPressedCallback` 状态机、`NativeLookup`、`NativeShortcuts`、`PrivacyVeil`（联动快捷方式脱敏）、iOS Swift 对等插件与 `project.pbxproj` 接线、三源迁移引擎
   - **FR/DP**：FR-2 / FR-3 / DP-2 / `P0-A` / `P0-C`
   - **前置**：T-8
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/android/app/src/main/java/com/powlshaw/app/**`、`apps/mobile/android/app/src/main/AndroidManifest.xml`、`apps/mobile/ios/App/App/**`、`apps/mobile/ios/App/App.xcodeproj/project.pbxproj`、`apps/mobile/src/native/inbound-import.ts`、`apps/mobile/src/native/device-bridge.ts`、`apps/mobile/src/legacy/migration.ts`、`tests/mobile-native-bridges.test.ts`
   - **验证**：`pnpm test tests/mobile-native-bridges.test.ts && pnpm --filter @powlshaw/mobile typecheck`
-- [ ] **T-11**：落地 `DP-4/DP-5` 全格式流式导入器（EPUB/TXT/MD/CBZ/ZIP/固定版式 EPUB + 全文件流式 SHA-256 + `MOBI/AZW3` 独立内存门禁 + TXT 双代索引与源字节优先重绑）及 Plan C `ReaderHostPort` 真实分页/滚动 `TextLocator` 追踪、`vertical-rl` 逻辑坐标、切比雪夫 `44×44` 圆滴聚类（含二次复验）与蓝牙/外接键盘翻页
+- [x] **T-11**：落地 `DP-4/DP-5` 全格式流式导入器（EPUB/TXT/MD/CBZ/ZIP/固定版式 EPUB + 全文件流式 SHA-256 + `MOBI/AZW3` 独立内存门禁 + TXT 双代索引与源字节优先重绑）及 Plan C `ReaderHostPort` 真实分页/滚动 `TextLocator` 追踪、`vertical-rl` 逻辑坐标、切比雪夫 `44×44` 圆滴聚类（含二次复验）与蓝牙/外接键盘翻页
   - **FR/DP**：FR-4 / FR-5 / DP-4 / DP-5 / `P0-C`
   - **前置**：T-8
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/src/formats/mobi-gate.ts`、`apps/mobile/src/formats/importer.ts`、`apps/mobile/src/reader/chebyshev-clusters.ts`、`apps/mobile/src/reader/keyboard-turner.ts`、`apps/mobile/src/reader/native-controller.ts`、`apps/mobile/src/reader/sandbox-runtime.ts`、`apps/mobile/src/reader/protocol.ts`、`tests/mobile-formats-and-reader.test.ts`
   - **验证**：`pnpm test tests/mobile-formats-and-reader.test.ts && pnpm --filter @powlshaw/mobile typecheck`
-- [ ] **T-12**：落地 `DP-6/DP-11` 完整本地阅读器与三层素纸二维主壳 UI：接入 20 表真仓储与 Plan C 原生隔离阅读主路径、单层纸幕 `clip-path` 脱壳开卷、D93 按书记忆「隐藏批注 / 显示批注」三处同构入口、漫画单调半页槽 `0px` 无白裂双页视图、深读三件套（置顶本书备忘 / 查词与系统词典 / 纯数据脚注笺 / 灯箱原图亮度 / TXT 单笺三窗编码重解）、`我的` 首屏当月月历与 `全年日历` 逐日详情、`3:4` 活版藏书票真 Canvas PNG 导出与日常 4 套横排书摘、隐私遮罩与外观设置页、原地幽灵导书封与非对称三卷社区目次
+- [x] **T-12**：落地 `DP-6/DP-11` 完整本地阅读器与三层素纸二维主壳 UI：接入 20 表真仓储与 Plan C 原生隔离阅读主路径、单层纸幕 `clip-path` 脱壳开卷、D93 按书记忆「隐藏批注 / 显示批注」三处同构入口、漫画单调半页槽 `0px` 无白裂双页视图、深读三件套（置顶本书备忘 / 查词与系统词典 / 纯数据脚注笺 / 灯箱原图亮度 / TXT 单笺三窗编码重解）、`我的` 首屏当月月历与 `全年日历` 逐日详情、`3:4` 活版藏书票真 Canvas PNG 导出与日常 4 套横排书摘、隐私遮罩与外观设置页、原地幽灵导书封与非对称三卷社区目次
   - **FR/DP**：FR-6 / FR-11 / DP-6 / DP-11
   - **前置**：T-9、T-10、T-11
   - **负责方**：主脑（Gemini）
   - **Owned Files**：`apps/mobile/src/components/**`、`apps/mobile/src/reader/GoldenReaderView.tsx`、`apps/mobile/src/reader/ComicReaderView.tsx`、`apps/mobile/src/stats/**`、`apps/mobile/src/App.tsx`、`apps/mobile/src/styles/mobile.css`、`apps/mobile/src/native/index.ts`、`apps/mobile/src/storage/golden-store.ts`
   - **验证**：`pnpm --filter @powlshaw/mobile typecheck && pnpm --filter @powlshaw/mobile build && node apps/web/scripts/verify-tokens-contrast.mjs`
-- [ ] **T-13**：Track 2 双向交叉核验与真机实证：全仓门禁 + 浏览器多视口截屏 + Android API 36（16 KiB）模拟器实装 APK 跑通并核验 16 KiB ELF 对齐 + Codex（`xhigh`）独立反向审计清零 P0/P1 + 本地原子提交
+- [x] **T-13**：Track 2 双向交叉核验与真机实证：全仓门禁 + 浏览器多视口截屏 + Android API 36（16 KiB）模拟器实装 APK 跑通并核验 16 KiB ELF 对齐 + Codex（`xhigh`）独立反向审计清零 P0/P1 + 本地原子提交
   - **FR/DP**：AC-1..AC-6 / AC-10
   - **前置**：T-12
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
