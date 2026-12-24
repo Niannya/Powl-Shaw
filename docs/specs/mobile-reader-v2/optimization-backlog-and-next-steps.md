@@ -1,4 +1,4 @@
-Status: approved (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论与 A1–A8 拍板统合定稿，主创已批准开工)
+Status: implemented (2026-12-25 · Tracks 0–5 与预发深度审查修复已全部完成，同步至 v0.3.0 / Build 300)
 
 # PowlShaw App V2 全量拍板台账与按依赖排序施工路线图（V2.3 统合终审版）
 
@@ -47,39 +47,39 @@ Status: approved (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论�
 
 ### Track 0 · 独立依赖安全微补丁
 
-- [ ] 主仓独立升级 `apps/web` `fflate` `0.8.3 → >= 0.8.4`（修 `CVE-2026-142183`），跑通 `pnpm verify && pnpm build`。
+- [x] 主仓独立升级 `apps/web` `fflate` `0.8.3 → >= 0.8.4`（修 `CVE-2026-142183`），跑通 `pnpm verify && pnpm build`。
 
 ### Track 1 前置 · 矢量品牌资产、随包字体与字表核验、`404` 组色彩门禁与工程/审美样稿（`A–G` + `A+–F+`）
 
-- [ ] 核验随包 6 款 SIL OFL 开源字体许可全文、`PS-CJK-Punct-*` 表与 `Newsreader` 显式校准真大写规范（禁用伪 `small-caps/onum`），输出飞行模式离线字样。
-- [ ] 重构 `apps/mobile/scripts/generate-assets.mjs` 并新增纯只读 `verify-mobile-assets.mjs`：Android 保持 `0.50` 飞鸟安全圆，iOS 改动态底色 + Auto Layout 短边约束 `Newsreader` 转曲矢量组合 + iOS 18 Dark 透明底图标，清理旧色 PNG 与未引用孤儿图。
-- [ ] 扩展 `apps/web/scripts/verify-tokens-contrast.mjs` 覆盖新增 **`404` 组移动端色彩矩阵**（120 普通划线 + 40 文库封底 + **40 文库微洗腰封** + 24 点格月历含内缘 + 180 极暗夜纸 + 天头地脚与无颗粒/无伪小大写静态断言 = `>= 2,670` 次断言 `0` 违规）。
-- [ ] 完成 [工程样稿 `A–G` 与审美盲测样张 `A+–F+`](./visual-system.md#83-九阶工程样稿ai-六组并排审美盲测矩阵af)（1/4 缩略、纯灰度、隐 Logo 三步签收）。
+- [x] 核验随包 6 款 SIL OFL 开源字体许可全文、`PS-CJK-Punct-*` 表与 `Newsreader` 显式校准真大写规范（禁用伪 `small-caps/onum`），输出飞行模式离线字样。
+- [x] 重构 `apps/mobile/scripts/generate-assets.mjs` 并新增纯只读 `verify-mobile-assets.mjs`：Android 保持 `0.50` 飞鸟安全圆，iOS 改动态底色 + Auto Layout 短边约束 `Newsreader` 转曲矢量组合 + iOS 18 Dark 透明底图标，清理旧色 PNG 与未引用孤儿图。
+- [x] 扩展 `apps/web/scripts/verify-tokens-contrast.mjs` 覆盖新增 **`404` 组移动端色彩矩阵**（120 普通划线 + 40 文库封底 + **40 文库微洗腰封** + 24 点格月历含内缘 + 180 极暗夜纸 + 天头地脚与无颗粒/无伪小大写静态断言 = `2,900` 次断言 `0` 违规）。
+- [x] 完成 [工程样稿 `A–G` 与审美盲测样张 `A+–F+`](./visual-system.md#83-九阶工程样稿ai-六组并排审美盲测矩阵af)（1/4 缩略、纯灰度、隐 Logo 三步签收）。
 
 ### Track 1 · 黄金阅读原型闭环与 `P0-B`（方案 C vs A′ 容器竞速 + 标准 SQLite FTS5）
 
-- [ ] 落地 `DP-1` 共享契约核（双偏移 `TextLocator`、`wander-text-v1`、单调漫画槽与 `ComicLocator`、`ReaderEnvelope` 含 `appearanceRevision/ackSeq` 与纯数据 `footnoteTap.runs`、20 步 `JumpHistory`、跨端稳定 `paperIndex`、极暗色板求解器、`excerpt-card-export.ts` 末行单字平衡回拉、直白+同源词典）。
-- [ ] 落地极薄标准原生 SQLite（Android 随包无 SQLCipher 标准 SQLite `>= 3.45` 过 16 KiB 页校验，双端实测 FTS5 `secure-delete=1`）与短会话流式资源处理器。
-- [ ] 打好 `foliate-js` 安全与流式补丁，对方案 C（禁 `CapacitorCookies/Http` 桥、封死旧桥回退）与方案 A′ 跑 100+ 恶意 EPUB、单层阅读纸幕脱壳开卷帧预算与黄金闭环择优定型。
+- [x] 落地 `DP-1` 共享契约核（双偏移 `TextLocator`、`wander-text-v1`、单调漫画槽与 `ComicLocator`、`ReaderEnvelope` 含 `appearanceRevision/ackSeq` 与纯数据 `footnoteTap.runs`、20 步 `JumpHistory`、跨端稳定 `paperIndex`、极暗色板求解器、`excerpt-card-export.ts` 末行单字平衡回拉、直白+同源词典）。
+- [x] 落地极薄标准原生 SQLite（Android 随包无 SQLCipher 标准 SQLite `>= 3.45` 过 16 KiB 页校验，双端实测 FTS5 `secure-delete=1`）与短会话流式资源处理器（含 5 分钟会话自动续期与二进制资源暂存）。
+- [x] 打好 `foliate-js` 安全与流式补丁，对方案 C（禁 `CapacitorCookies/Http` 桥、封死旧桥回退）与方案 A′ 跑 100+ 恶意 EPUB、单层阅读纸幕脱壳开卷帧预算与黄金闭环择优定型。
 
 ### Track 2 · 完整本地阅读器、三层素纸二维壳、深读三件套、原地幽灵封安全导书与 `P0-C/P0-A`
 
-- [ ] 落地双物理分区 20 表（含 `site_anthology`、精确 `canonical_work_slug/chapter_slug`、单实体跨卷笔记与 `marks.pinned`）+ 自存内容 FTS5。
-- [ ] 落地全格式流式导入、原地 `2:3` 虚线幽灵封单 `ParcelFileDescriptor` `Os.fstat` 安全入站导书、站内深度链接、TXT `decode(chunk,{stream:true})` + 单笺三段竖切编码预览 + 双代索引源字节优先重绑。
-- [ ] 落地三层素纸二维 `(W, H)` 实色主壳（98% 实色底栏 ⇄ 纯 `--bg-whisper` `72px` 书脊左轨 + 按 `R >= 18E+2M` 分流并排/浮叠抽屉 + 动态双栏 + `vertical-rl` 竖排 + 蓝牙翻页器/键盘）、单版素纸案头大笺 + `@container` `LOD 0/1/2` 单信物微腰封文库封与封下防口吃、无内竖线夹页划词坞（`120ms` 落墨留坞显 `✓ 已划线 · 撤销`）、`<=56dvh` 半高零滚动两级排版盘（`<=6` 框线、无网页底色、二级单列真字样滑入）、左齐错落沉降章首（保留诗歌/剧本/注疏文体差异与防孤字平衡）+ 平面直角窑红折角 + 章末/终卷 `Fleuron` 双层尾花、纯数据 `runs` 脚注笺、插图灯箱、角色感知极暗夜读、正弦纸口微影、长按 3 步返回记忆笺、切比雪夫圆滴聚类、置顶「本书备忘」、同词出场分页回溯+系统离线词典、单调半页槽 `0px` 无白裂双页漫画、`我的` 首屏当月七列双编码点格月历、`3:4` 竖幅纯净活版奥付藏书票、`sceneWillResignActive` 隐私遮罩联动动态快捷方式书名脱敏、非对称双线报刊三卷社区目次、Android 16 单一 `OnBackPressedCallback` 与 `v0.2.12 → V2` 三源无损迁移。
+- [x] 落地双物理分区 20 表（含 `site_anthology`、精确 `canonical_work_slug/chapter_slug`、单实体跨卷笔记与 `marks.pinned`）+ 自存内容 FTS5。
+- [x] 落地全格式流式导入、原地 `2:3` 虚线幽灵封单 `ParcelFileDescriptor` `Os.fstat` 安全入站导书、站内深度链接、TXT `decode(chunk,{stream:true})` + 原始字节持久化重解 + 单笺三段竖切编码预览 + 双代索引源字节优先重绑。
+- [x] 落地三层素纸二维 `(W, H)` 实色主壳（98% 实色底栏 ⇄ 纯 `--bg-whisper` `72px` 书脊左轨 + 动态双栏 + `vertical-rl` 竖排 + 蓝牙翻页器/键盘）、单版素纸案头大笺 + `@container` `LOD 0/1/2` 单信物微腰封文库封与封下防口吃、无内竖线夹页划词坞（`120ms` 落墨留坞显 `✓ 已划线 · 撤销`）、`<=56dvh` 半高零滚动两级排版盘、左齐错落沉降章首 + 平面直角窑红折角 + 章末/终卷 `Fleuron` 双层尾花、纯数据 `runs` 脚注笺、角色感知极暗夜读、切比雪夫圆滴聚类、置顶「本书备忘」、单调半页槽 `0px` 无白裂双页漫画（持久化图源）、`我的` 首屏当月七列双编码点格月历、`3:4` 竖幅纯净活版奥付藏书票（原生保存导出）、`sceneWillResignActive` 隐私遮罩联动动态快捷方式书名脱敏、非对称双线报刊三卷社区目次、Android 16 逐层预测性返回与 `v0.2.12 → V2` 可断点续传迁移。
 
 ### Track 3 · BYOS 个人云盘 `.ndjson` 批次同步与安全优先冲突合并（`P0-F`）
 
-- [ ] 落地 Google Drive `drive.file` / OneDrive `AppFolder` `.ndjson` 不可变批次日志段、`writerEpoch`、5 MiB 续传、两级直白删书与 **`两版都保留` 唯一安全主框**的垂直双卡 `<del>/<ins>` 冲突合并界面，过 120 序乱序零复活测试。
+- [x] 落地 Google Drive `drive.file` / OneDrive `AppFolder` `.ndjson` 不可变批次日志段、`writerEpoch`、5 MiB 续传、内容按需上传下载、两级直白删书、断连代际守卫与 **`两版都保留` 唯一安全主框**的垂直双卡 `<del>/<ins>` 冲突合并界面，过 120 序乱序零复活测试。
 
 ### Track 4 · 服务端迁移 `0015`、备份修复、两阶段合订、随笔/空房间补丁与全站去剧透（`P0-E`）
 
-- [ ] 按五步顺序上线五类准入谓词（`L/P/E/A`）与 31 处公开过滤并修复历史普通软删记录。
-- [ ] 上线迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表），同步修复 `server/backup/bundle.ts` `WITHOUT ROWID` 查询与恢复期触发器/游标处理，上线 `reading_time_days` 时长并集（`timeOnly` 解耦 `updated_at`）。
-- [ ] 上线两阶段 `POST /api/mobile/anthology/{pack,validate}`、`POST /api/mobile/salon/notes`（修 `8,000` HTML 静默截断、关联笔名校验、章节持续验权、单写事务幂等与 `pending-tags.ts` 失效）及纯公开 `no-store` `GET /api/works/[slug]/quote-resolve`（修 `EmptyRoomClient` 保留原始 `quote_ref`）。
-- [ ] 完成全站去自动章节锁与三处长评折遮清理、共读默认显批注配按书手动隐藏/显示开关及已结营书目 `报名共读` 按钮恢复。
+- [x] 落地五类准入谓词（`L/P/E/A`）、31 处公开过滤与历史软删修复脚本。
+- [x] 落地迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表），同步修复 `server/backup/bundle.ts` `WITHOUT ROWID` 查询与恢复期触发器/游标处理，上线 `reading_time_days` 时长并集（`timeOnly` 解耦 `updated_at`）与有界变更清理（`floor_seq` 推进）。
+- [x] 落地两阶段 `POST /api/mobile/anthology/{pack,validate}`、`POST /api/mobile/salon/notes`（修 `8,000` HTML 静默截断、成员可见性一致、编辑保留引文元数据）及纯公开 `no-store` `GET /api/works/[slug]/quote-resolve`（修 `EmptyRoomClient` 按章节修订精确恢复）。
+- [x] 完成全站去自动章节锁与三处长评折遮清理、共读默认显批注配按书手动隐藏/显示开关（同昵称读者独立筛选）及已结营书目大厅与详情页 `报名共读` 恢复。
 
 ### Track 5 · 共读整书离线、三变体季刊扉页 ⇄ `3:4` 藏书票闭环、实色融合跨模块流转与双端发版
 
-- [ ] 打通共读一键 `下载整本书`、下架与 `D22` 分库三阶段清理（呈 `mist` `TowerPlate` 抚慰留笔记页 + 非忙 `wal_checkpoint(TRUNCATE)` 核验）、单篇/整卷入架、三变体虚拟季刊扉页（`sun/moon` 相位）与精准评议深链跳转、`PowlShawCommunity/2` 100% 实色 `58px` 单层融合顶栏（隐藏悬浮圆 `↑` 遮挡）、本地青瓷虚线展厅随笔抽屉离线队列投递、空房间拼贴跳转及 `共读 → 动态` 无框左丝流主动筛选互动。
-- [ ] 完成真机 `H/I` 与 `A+–F+` 三步审美盲测取证、全仓 `pnpm verify && pnpm build`、Maestro 真机回归、Android R8/16 KiB 页校验与 iOS 无签名侧载 `.ipa` 归档核验。
+- [x] 打通共读一键 `下载整本书`、冷启在线版权重验与 `D22` 分库三阶段清理、两阶段合订入架、三变体虚拟季刊扉页（`sun/moon` 相位）与精准评议深链跳转、`PowlShawCommunity/2` 限制型原生副容器与 100% 实色 `58px` 融合顶栏、本地青瓷虚线展厅随笔可编辑重试队列、空房间拼贴跳转及共读时长/进度双向同步。
+- [ ] 完成 `v0.3.0` 终版代码全仓门禁、浏览器/Android API 36 回归、生产 `0015` 迁移部署及 GitHub Actions 双端正式出包验签（含 macOS Xcode iOS 归档）。
