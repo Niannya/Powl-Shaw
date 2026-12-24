@@ -9,7 +9,11 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
-import { TABLE_NAMES, type TableName } from "@powlshaw/contracts";
+import {
+  MOBILE_TABLE_NAMES,
+  TABLE_NAMES,
+  type TableName,
+} from "../../../../../packages/db/src/table-names";
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { createDatabase, migrate } from "../../../../../packages/db/src/index";
 import { assertSafeKey, type StorageProvider } from "../storage/types";
@@ -217,14 +221,19 @@ export async function dumpDatabase(
   client: LibsqlClient,
   now: Date = new Date(),
 ): Promise<DatabaseDump> {
-  // One read snapshot for all 53 tables, so FK-linked rows cannot be torn
+  // One read snapshot for all tables, so FK-linked rows cannot be torn
   // between two table reads while uploads are landing.
   const tx = await client.transaction("read");
   const tables: TableDump[] = [];
   const publicAskboxIds: string[] = [];
   try {
     for (const name of TABLE_NAMES) {
-      const result = await tx.execute(`SELECT rowid AS __rowid, * FROM ${quoteIdentifier(name)}`);
+      // Only the FTS pair needs aligned rowids. Composite-key tables have none.
+      const projection =
+        name === "search_documents" || name === "search_documents_fts"
+          ? "rowid AS __rowid, *"
+          : "*";
+      const result = await tx.execute(`SELECT ${projection} FROM ${quoteIdentifier(name)}`);
       const rows = result.rows.map((row) => {
         const encoded: Record<string, unknown> = {};
         for (const [key, value] of Object.entries(row)) encoded[key] = encodeValue(value);
@@ -257,6 +266,7 @@ export const SOVEREIGN_FORMAT_VERSION = 1;
 
 /** Sessions, internal governance/rate-limit/draft tables, and personal records never enter the cultural archive. */
 export const SOVEREIGN_STRIPPED_TABLES: readonly TableName[] = Object.freeze([
+  ...MOBILE_TABLE_NAMES,
   "sessions",
   "user_grants",
   "admin_audit_logs",
@@ -1064,7 +1074,7 @@ export interface RestoreInput {
 
 /**
  * Empty-database / empty-bucket drill used by `restore-verify.ts` and P1/P7 tests.
- * Targets local SQLite (`file:` or `:memory:`) so the full 53-table snapshot replays
+ * Targets local SQLite (`file:` or `:memory:`) so the full snapshot replays
  * atomically via `client.migrate()` without hitting remote Turso HTTP payload limits;
  * for production recovery, restore to a local SQLite file first and upload with
  * `turso db create --from-file`.
@@ -1150,7 +1160,7 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
     const triggerRows = await client.execute(
       `SELECT name, sql FROM sqlite_master
         WHERE type = 'trigger'
-          AND name IN ('initial_curator_grants', 'initial_user_profile')
+          AND (name IN ('initial_curator_grants', 'initial_user_profile') OR name GLOB 'mobile_*')
           AND sql IS NOT NULL
         ORDER BY name`,
     );
@@ -1210,6 +1220,15 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
         errors,
       };
     }
+    // Rebase each stream once, while derived writes (including head advancement)
+    // are still disabled. Keep historical rows intact for disaster recovery.
+    restoreStatements.push(
+      "UPDATE mobile_streams SET bulk=0, epoch=epoch+1, head_seq=head_seq+1, floor_seq=head_seq+1",
+      `INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
+       SELECT id,head_seq,kind,scope_ref,NULL,'reset',strftime('%Y-%m-%dT%H:%M:%fZ','now')
+       FROM mobile_streams`,
+    );
+    counts["mobile_changes"] = (counts["mobile_changes"] ?? 0) + (counts["mobile_streams"] ?? 0);
     for (const trigger of savedTriggers) {
       restoreStatements.push(trigger.sql);
     }

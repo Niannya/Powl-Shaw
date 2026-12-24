@@ -61,7 +61,8 @@
                 port.postMessage({
                   type: "chunk",
                   key: key,
-                  kind: value instanceof Uint8Array || value instanceof ArrayBuffer ? "font" : "json",
+                  kind:
+                    value instanceof Uint8Array || value instanceof ArrayBuffer ? "font" : "json",
                   offset: offset,
                   total: total,
                   bytes: Array.from(slice),

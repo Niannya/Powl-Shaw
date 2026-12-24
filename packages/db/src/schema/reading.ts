@@ -107,6 +107,7 @@ export const readingBooks = sqliteTable("reading_books", {
   deletedFromStatus: text("deleted_from_status"),
   deletedAt: text("deleted_at"),
   totalChapters: integer("total_chapters").notNull().default(0),
+  contentRevision: integer("content_revision").notNull().default(1),
   uploadedById: text("uploaded_by_id")
     .notNull()
     .references(() => users.id, { onDelete: "restrict" }),
@@ -125,6 +126,7 @@ export const readingChapters = sqliteTable(
     title: text("title").notNull(),
     sanitizedHtml: text("sanitized_html").notNull(),
     wordCount: integer("word_count").notNull().default(0),
+    sharedBubbleCount: integer("shared_bubble_count").notNull().default(0),
   },
   (t) => [uniqueIndex("uniq_book_chapter").on(t.bookId, t.chapterIndex)],
 );

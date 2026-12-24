@@ -30,7 +30,7 @@ afterAll(async () => {
 /**
  * Regression (P2-12): the repo exposed no migration command outside the
  * build-time auto-migrate path. This CLI must apply every SQL file once and
- * leave the 53-table + FTS5 schema behind on an empty database.
+ * leave the 63-table schema (including FTS5) behind on an empty database.
  */
 describe("db-migrate CLI", () => {
   it("applies all migrations to an empty database and is idempotent", async () => {
@@ -54,6 +54,7 @@ describe("db-migrate CLI", () => {
       "0012_performance_indexes.sql",
       "0013_salon_pinning_collections_reading_resume.sql",
       "0014_turso_indexes_and_reading_time.sql",
+      "0015_mobile_reading_and_sync.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -70,11 +71,13 @@ describe("db-migrate CLI", () => {
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
       );
       const names = tables.rows.map((row) => String(row["name"]));
-      // 53 business/platform/FTS tables + the app ledger; FTS shadow tables excluded.
       const businessTables = names.filter(
-        (name) => name !== "__powlshaw_migrations" && !name.startsWith("search_documents_fts_"),
+        (name) =>
+          name !== "__powlshaw_migrations" &&
+          !name.startsWith("sqlite_") &&
+          !name.startsWith("search_documents_fts_"),
       );
-      expect(businessTables.length).toBe(53);
+      expect(businessTables.length).toBe(63);
       expect(
         (await client.execute("PRAGMA table_info(reviews)")).rows.map((row) => row.name),
       ).not.toContain("is_long_review");
@@ -119,6 +122,16 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
     await client.execute(
       "INSERT INTO askbox_items(id,scope_type,target_author_id,sender_user_id,question_text,created_at) VALUES('prior','author_room','a1','u1','你好','2025-01-03')",
     );
+    await client.executeMultiple(`
+      INSERT INTO sessions(id,user_id,token_hash,expires_at,created_at) VALUES ('web','u1','token','later','now');
+      INSERT INTO reading_books(id,slug,title,book_author,copyright_basis,uploaded_by_id,created_at)
+        VALUES ('b','book','Book','Author','licensed','u1','now');
+      INSERT INTO reading_chapters(id,book_id,chapter_index,title,sanitized_html)
+        VALUES ('c','b',1,'Chapter','text');
+      INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,visibility,created_at,updated_at)
+        VALUES ('one','book_chapter','c','u1','Reader','text','co_reading_shared','now','now'),
+               ('two','book_chapter','c','u1','Reader','text','private_self','now','now');
+    `);
     expect(await migrate(client)).toEqual([
       "0005_admin_rewrite.sql",
       "0006_track_history.sql",
@@ -130,7 +143,16 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0012_performance_indexes.sql",
       "0013_salon_pinning_collections_reading_resume.sql",
       "0014_turso_indexes_and_reading_time.sql",
+      "0015_mobile_reading_and_sync.sql",
     ]);
+    expect(
+      (await client.execute("SELECT session_kind,parent_session_id FROM sessions WHERE id='web'"))
+        .rows[0],
+    ).toEqual({ session_kind: "web", parent_session_id: null });
+    expect(
+      (await client.execute("SELECT shared_bubble_count FROM reading_chapters WHERE id='c'"))
+        .rows[0]?.shared_bubble_count,
+    ).toBe(1);
     expect(
       (await client.execute("PRAGMA table_info(works)")).rows.map((row) => row.name),
     ).toContain("folio_pinned");
