@@ -332,7 +332,7 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                 call.reject("Inactive reader");
                 return;
             }
-            JSObject payload = data.optJSONObject("payload");
+            JSObject payload = data.getJSObject("payload");
             String type = payload != null ? payload.optString("type", "") : "";
             if (isolated != null) {
                 if ("suspend".equals(type)) isolated.setVisibility(android.view.View.GONE);

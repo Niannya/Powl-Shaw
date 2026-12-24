@@ -379,6 +379,15 @@ export async function syncReadingBook(
         dirty.add(change.entityRef);
         if (change.chapterId) dirty.add(change.chapterId);
       }
+      // Invalidate chapter cache when shared annotations change so withdrawn bubbles never stay stale
+      if (
+        change.entityKind === "bubble" ||
+        change.entityKind === "bubble_reply" ||
+        change.entityKind === "bubble_reaction"
+      ) {
+        if (change.rootRef) dirty.add(change.rootRef);
+        if (change.chapterId) dirty.add(change.chapterId);
+      }
     }
     if (
       !Number.isSafeInteger(page.cursor) ||

@@ -30,6 +30,7 @@ import {
   fetchCirclePage,
   readCircleCache,
   syncReadingBook,
+  validateCircleCache,
   type BookFiles,
   type CircleItem,
   type ReadingSource,
@@ -1456,11 +1457,12 @@ export async function hydrateAccountBooksFromPartition(
   if (!dual) return existingBooks;
   const accountStore = await dual.account(accountScope);
   check();
-  const [booksRows, spineRows, assetRows, sharedBubbleRows] = await Promise.all([
+  const [booksRows, spineRows, assetRows, sharedBubbleRows, legacyHtmlRows] = await Promise.all([
     accountStore.list("local_books"),
     accountStore.list("spine_items"),
     accountStore.list("assets", { kind: "chapter_html" }),
     accountStore.list("remote_cache", { kind: "shared_bubbles" }),
+    accountStore.list("remote_cache", { kind: "legacy_html" }),
   ]);
   check();
   const sharedByRef = new Map<string, readonly SharedChapterBubble[]>();
@@ -1472,6 +1474,17 @@ export async function hydrateAccountBooksFromPartition(
       }
     } catch {
       // Ignore malformed bubble cache row
+    }
+  }
+  const legacyHtmlByRef = new Map<string, string>();
+  for (const row of legacyHtmlRows) {
+    try {
+      const parsed = JSON.parse(row.payload_json) as { html?: unknown };
+      if (typeof parsed?.html === "string" && parsed.html.trim()) {
+        legacyHtmlByRef.set(row.remote_ref, parsed.html);
+      }
+    } catch {
+      // Ignore malformed legacy html cache row
     }
   }
   const spineByBook = new Map<string, typeof spineRows>();
@@ -1509,23 +1522,33 @@ export async function hydrateAccountBooksFromPartition(
           ? priorByKey.get(`work:${s.canonical_work_slug}`)
           : undefined);
       let paragraphs: readonly string[] = matchedPrior?.paragraphs ?? [];
+      let sanitizedHtml: string | undefined = matchedPrior?.sanitizedHtml;
       const asset = s.asset_id ? assetById.get(s.asset_id) : undefined;
       if (asset?.relative_path) {
         const rawHtml = await files.read(asset.relative_path).catch(() => null);
         check();
         if (typeof rawHtml === "string" && rawHtml.trim()) {
           paragraphs = htmlToParagraphs(rawHtml);
+          sanitizedHtml = rawHtml;
+        }
+      } else {
+        const legacyHtml = legacyHtmlByRef.get(s.id);
+        if (legacyHtml) {
+          paragraphs = htmlToParagraphs(legacyHtml);
+          sanitizedHtml = legacyHtml;
         }
       }
-      const cachedShared =
-        sharedByRef.get(`${bookId}:${s.href}`) ??
-        sharedByRef.get(`${bookId}:${idx + 1}`) ??
-        matchedPrior?.sharedAnnotations;
+      const cachedShared = sharedByRef.has(`${bookId}:${s.href}`)
+        ? sharedByRef.get(`${bookId}:${s.href}`)
+        : sharedByRef.has(`${bookId}:${idx + 1}`)
+          ? sharedByRef.get(`${bookId}:${idx + 1}`)
+          : matchedPrior?.sharedAnnotations;
       chapters.push({
         id: s.href,
         ordinalLabel: matchedPrior?.ordinalLabel ?? `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
         title: s.title ?? matchedPrior?.title ?? `第 ${idx + 1} 章`,
         ...(matchedPrior?.epigraph ? { epigraph: matchedPrior.epigraph } : {}),
+        ...(sanitizedHtml ? { sanitizedHtml } : {}),
         paragraphs,
         footnotes: matchedPrior?.footnotes ?? [],
         ...(cachedShared && cachedShared.length > 0 ? { sharedAnnotations: cachedShared } : {}),
@@ -1627,8 +1650,13 @@ export async function loadAccountCircleFeed(
   const acct = await dual.account(accountScope);
   check();
   if (bearer && globalThis.navigator?.onLine !== false) {
-    await fetchCirclePage(acct, guardedClient(accountScope, bearer)).catch(() => null);
+    const client = guardedClient(accountScope, bearer);
+    await fetchCirclePage(acct, client).catch(() => null);
     check();
+    // Validate cached circle refs against server so revoked/withdrawn bubbles/excerpts are immediately purged
+    const validated = await validateCircleCache(acct, client).catch(() => null);
+    check();
+    if (validated) return validated;
   }
   const items = await readCircleCache(acct).catch(() => []);
   check();
@@ -3943,31 +3971,71 @@ async function materializeLegacyRecord(
   const now = Date.now();
   if (key.endsWith("appearance.json") || key.includes("ps-paper") || key.includes("ps-reading-")) {
     await tx.execute(
-      "INSERT INTO preferences(scope_key, target_kind, target_id, key, value_json, revision, updated_at) VALUES(?, 'global', 'legacy_v1', ?, ?, 1, ?) " +
-        "ON CONFLICT(scope_key, target_kind, target_id, key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
-      [scopeKey, key.slice(0, 120), JSON.stringify(parsed), now],
+      "INSERT INTO preferences(scope_key, target_kind, target_id, key, value_json, revision) VALUES(?, 'global', 'legacy_v1', ?, ?, 1) " +
+        "ON CONFLICT(scope_key, target_kind, target_id, key) DO UPDATE SET value_json=excluded.value_json, revision=preferences.revision+1",
+      [scopeKey, key.slice(0, 120), JSON.stringify(parsed)],
     );
     return;
   }
   if (key.startsWith("offline-library/items/") && typeof parsed["title"] === "string") {
+    const accessScope =
+      typeof parsed["accessScope"] === "string" ? parsed["accessScope"] : undefined;
+    const ownerScope =
+      typeof parsed["ownerScope"] === "string" && parsed["ownerScope"].trim().length > 0
+        ? parsed["ownerScope"].trim()
+        : null;
+    if (scopeKey === "device") {
+      // Unauthenticated personal partition must NEVER adopt member-restricted or account-owned V1 cached items!
+      if (accessScope !== "public" || ownerScope !== null) return;
+    } else {
+      const acctId = scopeKey.replace(/^acct:/, "");
+      if (ownerScope !== null && ownerScope !== acctId && ownerScope !== scopeKey) return;
+    }
     const itemId = `legacy_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
     const title = String(parsed["title"]).slice(0, 200);
     const author =
       typeof parsed["author"] === "string" ? parsed["author"].slice(0, 120) : "破晓旧版离线";
+    const sourceKind =
+      scopeKey === "device"
+        ? "local"
+        : parsed["kind"] === "reading_chapter" || parsed["sourceKind"] === "reading_book"
+          ? "reading_book"
+          : "site_work";
     await tx.execute(
       "INSERT OR IGNORE INTO local_books(scope_key, id, source_kind, stable_identity, remote_ref, title, author, format, content_revision, created_at, last_opened_at) " +
-        "VALUES(?, ?, 'local', ?, ?, ?, ?, 'EPUB', 1, ?, ?)",
-      [scopeKey, itemId, `legacy:${itemId}`, key, title, author, now, now],
+        "VALUES(?, ?, ?, ?, ?, ?, ?, 'EPUB', 1, ?, ?)",
+      [scopeKey, itemId, sourceKind, `legacy:${itemId}`, key, title, author, now, now],
     );
+    const html =
+      typeof parsed["contentHtml"] === "string"
+        ? parsed["contentHtml"]
+        : typeof parsed["html"] === "string"
+          ? parsed["html"]
+          : typeof parsed["body"] === "string"
+            ? parsed["body"]
+            : "";
+    if (html.trim().length > 0) {
+      await tx.execute(
+        "INSERT OR IGNORE INTO spine_items(id, book_id, ordinal, kind, title, href, content_revision, fts_rowid) VALUES(?, ?, 0, 'chapter', ?, 'legacy-ch-0', 1, 1)",
+        [`${itemId}:0`, itemId, title],
+      );
+      await tx.execute(
+        "INSERT INTO remote_cache(scope_key, kind, remote_ref, root_ref, revision, payload_json, validated_at) VALUES(?, 'legacy_html', ?, ?, 1, ?, ?) " +
+          "ON CONFLICT(scope_key, kind, remote_ref) DO UPDATE SET payload_json=excluded.payload_json, validated_at=excluded.validated_at",
+        [scopeKey, `${itemId}:0`, itemId, JSON.stringify({ html }), now],
+      );
+    }
     return;
   }
   if (key.includes("draft")) {
     const draftId = `legacy_draft_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
+    const draftKind = key.includes("review") ? "legacy_review" : "legacy_studio";
     await tx.execute(
-      "INSERT OR IGNORE INTO drafts(scope_key, id, kind, title, body_json, updated_at) VALUES(?, ?, 'legacy_v1', ?, ?, ?)",
+      "INSERT OR IGNORE INTO drafts(scope_key, id, kind, title, body_json, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
       [
         scopeKey,
         draftId,
+        draftKind,
         typeof parsed["title"] === "string" ? parsed["title"].slice(0, 200) : null,
         JSON.stringify(parsed),
         now,

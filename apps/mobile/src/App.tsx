@@ -389,6 +389,10 @@ export function App() {
             if (checkRes.activeBookRevoked) {
               setOpenBookId(null);
             }
+            const revokedSet = new Set(checkRes.revokedBookIds);
+            setCircleFeed((prev) =>
+              prev.filter((item) => !item.bookId || !revokedSet.has(item.bookId)),
+            );
             const revokedTitle =
               stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))?.title ??
               "共读书目";
@@ -457,6 +461,7 @@ export function App() {
       const bookId = matched?.id ?? ev.rootRef;
       const title = matched?.title ?? "共读书目";
       setOpenBookId((cur) => (cur === bookId ? null : cur));
+      setCircleFeed((prev) => prev.filter((item) => !item.bookId || item.bookId !== bookId));
       setTakenDownBookTitle(title);
       commitState((prev) => {
         if ((prev.accountScope ?? null) !== evScope) return prev;
@@ -728,6 +733,10 @@ export function App() {
                 return;
               if (checkRes.revokedBookIds.length > 0) {
                 if (checkRes.activeBookRevoked) setOpenBookId(null);
+                const revokedSet = new Set(checkRes.revokedBookIds);
+                setCircleFeed((prev) =>
+                  prev.filter((item) => !item.bookId || !revokedSet.has(item.bookId)),
+                );
                 const revokedTitle =
                   stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))
                     ?.title ?? "共读书目";
@@ -2052,10 +2061,12 @@ export function App() {
                   });
                 const primaryCoBook = coBooks[0] ?? null;
                 const secondaryCoBooks = coBooks.slice(1);
-                // P1-6: Populate co-reading feed EXCLUSIVELY from authentic circle feed & synced shared annotations (NEVER private local marks!)
+                // P1-6: Populate co-reading feed EXCLUSIVELY from authentic circle feed & synced shared annotations (NEVER private local marks or revoked books!)
+                const revokedIds = new Set(state.revokedBookIds ?? []);
                 const seenFeedIds = new Set<string>();
                 const realFeedItems: CoReadingFeedItem[] = [];
                 for (const item of circleFeed) {
+                  if (item.bookId && revokedIds.has(item.bookId)) continue;
                   const id = `${item.kind}:${item.entityRef}`;
                   if (seenFeedIds.has(id)) continue;
                   seenFeedIds.add(id);
@@ -2075,7 +2086,7 @@ export function App() {
                   });
                 }
                 for (const b of state.books) {
-                  if (b.sourceKind !== "reading_book") continue;
+                  if (b.sourceKind !== "reading_book" || revokedIds.has(b.id)) continue;
                   b.chapters.forEach((ch, idx) => {
                     for (const note of ch.sharedAnnotations ?? []) {
                       const id = `bubble:${note.id}`;
