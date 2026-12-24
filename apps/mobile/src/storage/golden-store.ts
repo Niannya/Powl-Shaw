@@ -596,11 +596,23 @@ export async function exportPersonalPartitionBackup(
 ): Promise<Uint8Array> {
   const dual = await ensureDualStore();
   if (dual) {
-    // Scrub any legacy per-device BYOS writer ID from `preferences` before exporting backup (`P1-2`)
+    // Scrub any legacy per-device BYOS writer ID from `preferences` and `sync_outbox` before export (`P1-B`)
+    const legacyDeviceRef = entity("preferences", {
+      scope_key: "device",
+      target_kind: "global",
+      target_id: "byos",
+      key: "device_id",
+    });
     await context(dual.personal).run((ctx) =>
-      ctx.db.exec(
-        "DELETE FROM preferences WHERE target_kind='global' AND target_id='byos' AND key='device_id'",
-      ),
+      ctx.db.transaction(async () => {
+        await ctx.db.exec(
+          "DELETE FROM preferences WHERE target_kind='global' AND target_id='byos' AND key='device_id'",
+        );
+        await ctx.db.exec(
+          "DELETE FROM sync_outbox WHERE channel='byos' AND entity_ref=?",
+          legacyDeviceRef,
+        );
+      }),
     );
     return exportBackup(dual.personal, format);
   }
@@ -703,8 +715,13 @@ async function mergePersonalPartitionIntoState(
     personalStore.list("preferences"),
   ]);
   const nextBooks = [...currentState.books];
+  const validTxtEncodings = new Set(["utf-8", "gb18030", "big5", "utf-16le"]);
   for (const row of booksRows) {
     if (row.source_kind !== "local" && row.source_kind !== "personal_cloud") continue;
+    const rowEncoding =
+      row.txt_encoding && validTxtEncodings.has(row.txt_encoding)
+        ? (row.txt_encoding as StoredBook["txtEncoding"])
+        : undefined;
     const existingIdx = nextBooks.findIndex((b) => b.id === row.id);
     if (existingIdx < 0) {
       nextBooks.push({
@@ -714,6 +731,7 @@ async function mergePersonalPartitionIntoState(
         author: row.author ?? "本地导入",
         sourceKind: row.source_kind,
         format: (row.format as StoredBook["format"]) || "EPUB",
+        ...(rowEncoding ? { txtEncoding: rowEncoding } : {}),
         progressPct: 0,
         progressLabel: "未读",
         chapterTitle: "正文",
@@ -730,13 +748,15 @@ async function mergePersonalPartitionIntoState(
       });
     } else if (preferPartition) {
       const prior = nextBooks[existingIdx]!;
-      nextBooks[existingIdx] = {
+      const nextBook: StoredBook = {
         ...prior,
         title: row.title,
         author: row.author ?? prior.author,
         contentRevision: row.content_revision,
         lastOpenedAt: row.last_opened_at ?? prior.lastOpenedAt,
+        ...(rowEncoding ? { txtEncoding: rowEncoding } : {}),
       };
+      nextBooks[existingIdx] = nextBook;
     }
   }
   const personalBookIds = new Set(nextBooks.filter(isPersonalBook).map((b) => b.id));
@@ -1672,9 +1692,19 @@ async function mirrorPersonalPartition(
   const personalBookIds = new Set(personalBooks.map((b) => b.id));
   await context(personalStore).run((ctx) =>
     ctx.db.transaction(async () => {
-      // Remove any legacy per-device BYOS writer ID from synced/exported `preferences` (`P1-B`)
+      // Remove any legacy per-device BYOS writer ID from synced/exported `preferences` and `sync_outbox` (`P1-B`)
+      const legacyDeviceRef = entity("preferences", {
+        scope_key: "device",
+        target_kind: "global",
+        target_id: "byos",
+        key: "device_id",
+      });
       await ctx.db.exec(
         "DELETE FROM preferences WHERE target_kind='global' AND target_id='byos' AND key='device_id'",
+      );
+      await ctx.db.exec(
+        "DELETE FROM sync_outbox WHERE channel='byos' AND entity_ref=?",
+        legacyDeviceRef,
       );
       for (const b of personalBooks) {
         await ctx.put("local_books", {
@@ -2061,6 +2091,59 @@ export async function loadAccountPartitionState(
     hideSharedBubblesByBook: {},
     revokedBookIds: [],
     ownedAuthorSlugs: [],
+  };
+}
+
+/**
+ * Merges ONLY the personal partition slice from an async BYOS / backup / conflict result onto the
+ * LIVE snapshot (`prev`), guaranteeing that overlapping personal operations can NEVER resurrect a
+ * purged account book or clobber an account switch (`P0-A`).
+ */
+export function applyPersonalSliceToSnapshot(
+  prev: GoldenStateSnapshot,
+  personalMerged: GoldenStateSnapshot,
+): GoldenStateSnapshot {
+  const nextPersonalBooks = personalMerged.books.filter(isPersonalBook);
+  const nextPersonalIds = new Set(nextPersonalBooks.map((b) => b.id));
+  const liveAccountBooks = prev.books.filter((b) => !isPersonalBook(b));
+  const liveAccountIds = new Set(liveAccountBooks.map((b) => b.id));
+
+  const nextPersonalProgress = Object.fromEntries(
+    Object.entries(personalMerged.progress).filter(([id]) => nextPersonalIds.has(id)),
+  );
+  const liveAccountProgress = Object.fromEntries(
+    Object.entries(prev.progress).filter(([id]) => liveAccountIds.has(id)),
+  );
+
+  const nextPersonalMarks = personalMerged.marks.filter((m) => nextPersonalIds.has(m.bookId));
+  const liveAccountMarks = prev.marks.filter((m) => liveAccountIds.has(m.bookId));
+
+  const nextPersonalMemos = Object.fromEntries(
+    Object.entries(personalMerged.memos).filter(([id]) => nextPersonalIds.has(id)),
+  );
+  const liveAccountMemos = Object.fromEntries(
+    Object.entries(prev.memos).filter(([id]) => liveAccountIds.has(id)),
+  );
+
+  const nextPersonalHidePrefs = Object.fromEntries(
+    Object.entries(personalMerged.prefs.hideSharedBubblesByBook).filter(([id]) =>
+      nextPersonalIds.has(id),
+    ),
+  );
+  const liveAccountHidePrefs = Object.fromEntries(
+    Object.entries(prev.prefs.hideSharedBubblesByBook).filter(([id]) => liveAccountIds.has(id)),
+  );
+
+  return {
+    ...prev,
+    books: [...nextPersonalBooks, ...liveAccountBooks],
+    progress: { ...nextPersonalProgress, ...liveAccountProgress },
+    marks: [...nextPersonalMarks, ...liveAccountMarks],
+    memos: { ...nextPersonalMemos, ...liveAccountMemos },
+    prefs: {
+      ...personalMerged.prefs,
+      hideSharedBubblesByBook: { ...nextPersonalHidePrefs, ...liveAccountHidePrefs },
+    },
   };
 }
 

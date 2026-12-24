@@ -90,6 +90,21 @@ public final class PowlShawReaderHostPlugin extends Plugin {
         }));
     }
 
+    private static boolean isInsideCanonical(File child, File canonicalParent) throws java.io.IOException {
+        String parentPath = canonicalParent.getPath();
+        if (!parentPath.endsWith(File.separator)) parentPath = parentPath + File.separator;
+        String childPath = child.getCanonicalPath();
+        return childPath.startsWith(parentPath);
+    }
+
+    private static boolean isSymlink(File file) throws java.io.IOException {
+        if (!file.exists()) return false;
+        File parent = file.getParentFile();
+        File canonicalParent = parent != null ? parent.getCanonicalFile() : null;
+        File expected = canonicalParent != null ? new File(canonicalParent, file.getName()) : file;
+        return !expected.getCanonicalFile().equals(expected.getAbsoluteFile());
+    }
+
     @PluginMethod public void stageChapter(PluginCall call) {
         ui.post(() -> {
             bridge.getWebView().evaluateJavascript("location.origin==='https://localhost'", originOk -> {
@@ -100,12 +115,12 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                 try {
                     File baseNoBackup = getContext().getNoBackupFilesDir().getCanonicalFile();
                     File rawPartition = PowlShawSqlitePlugin.partition(getContext(), call);
-                    if (java.nio.file.Files.isSymbolicLink(rawPartition.toPath())) {
+                    if (isSymlink(rawPartition)) {
                         call.reject("Partition symlink rejected");
                         return;
                     }
                     File partitionRoot = rawPartition.getCanonicalFile();
-                    if (!partitionRoot.toPath().startsWith(baseNoBackup.toPath())) {
+                    if (!isInsideCanonical(partitionRoot, baseNoBackup)) {
                         call.reject("Partition escape rejected");
                         return;
                     }
@@ -124,7 +139,7 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                         return;
                     }
                     File booksDir = new File(partitionRoot, "books");
-                    if (java.nio.file.Files.isSymbolicLink(booksDir.toPath())) {
+                    if (isSymlink(booksDir)) {
                         call.reject("Symlink rejected");
                         return;
                     }
@@ -132,12 +147,13 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                         call.reject("Unable to create books directory");
                         return;
                     }
-                    if (!booksDir.getCanonicalFile().toPath().startsWith(partitionRoot.toPath())) {
+                    File canonicalBooksDir = booksDir.getCanonicalFile();
+                    if (!isInsideCanonical(canonicalBooksDir, partitionRoot)) {
                         call.reject("Path escape rejected");
                         return;
                     }
-                    File bookDir = new File(booksDir, bookId);
-                    if (java.nio.file.Files.isSymbolicLink(bookDir.toPath())) {
+                    File bookDir = new File(canonicalBooksDir, bookId);
+                    if (isSymlink(bookDir)) {
                         call.reject("Symlink rejected");
                         return;
                     }
@@ -146,17 +162,17 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                         return;
                     }
                     File canonicalBookDir = bookDir.getCanonicalFile();
-                    if (!canonicalBookDir.toPath().startsWith(booksDir.getCanonicalFile().toPath())) {
+                    if (!isInsideCanonical(canonicalBookDir, canonicalBooksDir)) {
                         call.reject("Path escape rejected");
                         return;
                     }
                     File target = new File(canonicalBookDir, path);
-                    if (java.nio.file.Files.isSymbolicLink(target.toPath())) {
+                    if (isSymlink(target)) {
                         call.reject("Symlink rejected");
                         return;
                     }
                     File canonicalTarget = target.getCanonicalFile();
-                    if (!canonicalTarget.toPath().startsWith(canonicalBookDir.toPath())) {
+                    if (!isInsideCanonical(canonicalTarget, canonicalBookDir)) {
                         call.reject("Path escape rejected");
                         return;
                     }
@@ -165,19 +181,17 @@ public final class PowlShawReaderHostPlugin extends Plugin {
                         out.write(utf8);
                         out.getFD().sync();
                     }
-                    try {
-                        java.nio.file.Files.move(
-                            tmp.toPath(),
-                            canonicalTarget.toPath(),
-                            java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                        );
-                    } catch (java.nio.file.AtomicMoveNotSupportedException ignored) {
-                        java.nio.file.Files.move(
-                            tmp.toPath(),
-                            canonicalTarget.toPath(),
-                            java.nio.file.StandardCopyOption.REPLACE_EXISTING
-                        );
+                    if (!tmp.renameTo(canonicalTarget)) {
+                        if (canonicalTarget.exists() && !canonicalTarget.delete()) {
+                            tmp.delete();
+                            call.reject("Unable to replace staged chapter");
+                            return;
+                        }
+                        if (!tmp.renameTo(canonicalTarget)) {
+                            tmp.delete();
+                            call.reject("Unable to commit staged chapter");
+                            return;
+                        }
                     }
                     call.resolve(new JSObject().put("bytes", utf8.length));
                 } catch (Exception error) {

@@ -424,7 +424,29 @@ export class ByosEngine {
       root_ref: this.vault,
       state: "pending",
     });
-    const ops: Operation[] = pending.map((p) => JSON.parse(p.payload_json));
+    const legacyDeviceRef = entity("preferences", {
+      scope_key: "device",
+      target_kind: "global",
+      target_id: "byos",
+      key: "device_id",
+    });
+    const staleIds = pending
+      .filter((p) => p.entity_ref === legacyDeviceRef)
+      .map((p) => p.operation_id);
+    if (staleIds.length) {
+      await this.transaction(async (c) => {
+        for (const opId of staleIds) {
+          await c.db.exec(
+            "DELETE FROM sync_outbox WHERE channel='byos' AND root_ref=? AND operation_id=?",
+            this.vault,
+            opId,
+          );
+        }
+      });
+    }
+    const ops: Operation[] = pending
+      .filter((p) => p.entity_ref !== legacyDeviceRef)
+      .map((p) => JSON.parse(p.payload_json));
     if (!ops.length) return;
     for (const o of ops) validateOperation(o, this.vault);
     const batches = segments(ops);

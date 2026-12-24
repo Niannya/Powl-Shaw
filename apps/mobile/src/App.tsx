@@ -42,6 +42,7 @@ import {
   type BackStack,
 } from "@/native";
 import {
+  applyPersonalSliceToSnapshot,
   BUNDLED_GOLDEN_BOOKS,
   DEFAULT_READER_PREFS,
   enqueueDurableSalonNote,
@@ -278,11 +279,13 @@ export function App() {
     }
   }, [state.prefs.interfacePaper, resolvedShellDark, openBookId]);
 
-  // Real-time copyright revocation fence (`P0-3`): closes active reader immediately, scrubs copyrighted
-  // excerpts while preserving user-written notes, persists revoked ID so reopening is blocked.
+  // Real-time copyright revocation fence (`P0-3` + `P0-B`): strictly scoped to the active account
+  // so a stale background revocation for Account A never revokes or opens a plate on Account B!
   useEffect(() => {
     return subscribeBookRevocation((ev) => {
       if (ev.kind !== "purge_book") return;
+      const evScope = ev.scope === "unauthenticated" ? null : ev.scope.replace(/^acct:/, "");
+      if (evScope !== (stateRef.current.accountScope ?? null)) return;
       const matched = stateRef.current.books.find(
         (b) => b.id === ev.rootRef || b.remoteRef === ev.rootRef,
       );
@@ -290,14 +293,17 @@ export function App() {
       const title = matched?.title ?? "共读书目";
       setOpenBookId((cur) => (cur === bookId ? null : cur));
       setTakenDownBookTitle(title);
-      commitState((prev) => ({
-        ...prev,
-        revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), bookId])],
-        books: prev.books.filter((b) => b.id !== bookId),
-        marks: prev.marks.map((m) =>
-          m.bookId === bookId ? { ...m, quote: "", anchorState: "detached" as const } : m,
-        ),
-      }));
+      commitState((prev) => {
+        if ((prev.accountScope ?? null) !== evScope) return prev;
+        return {
+          ...prev,
+          revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), bookId])],
+          books: prev.books.filter((b) => b.id !== bookId),
+          marks: prev.marks.map((m) =>
+            m.bookId === bookId ? { ...m, quote: "", anchorState: "detached" as const } : m,
+          ),
+        };
+      });
     });
   }, [commitState]);
 
@@ -355,6 +361,9 @@ export function App() {
     let urlHandle: { remove: () => Promise<void> } | undefined;
     void CapApp.addListener("appUrlOpen", (event) => {
       if (event.url.startsWith("powlshaw://session/callback")) {
+        // Assign monotonic switch generation BEFORE async `exchangeSessionCode` so out-of-order
+        // callbacks can NEVER overwrite a newer login (`P0-B`).
+        const switchGen = ++sessionSwitchGenRef.current;
         const params = new URL(event.url).searchParams;
         const code = params.get("code") ?? "";
         const expiresAt = params.get("expiresAt") ?? "";
@@ -367,7 +376,7 @@ export function App() {
           },
         )
           .then(async ({ accountScope, ownedAuthorSlugs }) => {
-            const switchGen = ++sessionSwitchGenRef.current;
+            if (disposed || sessionSwitchGenRef.current !== switchGen) return;
             // Strict P0-2 account switch isolation: immediately close non-personal reader & purge
             // previous account's in-memory state BEFORE binding the new account partition!
             setOpenBookId((cur) => {
@@ -585,7 +594,7 @@ export function App() {
         }
         if (resolvedMerged) {
           const nextMerged = resolvedMerged;
-          commitState(() => nextMerged);
+          commitState((prev) => applyPersonalSliceToSnapshot(prev, nextMerged));
         } else {
           commitState((prev) => {
             if (entityKind === "mark") {
@@ -953,7 +962,7 @@ export function App() {
             .then((outcome) => {
               if (outcome.mergedState) {
                 const merged = outcome.mergedState;
-                commitState(() => merged);
+                commitState((prev) => applyPersonalSliceToSnapshot(prev, merged));
               }
               if (outcome.conflicts.length > 0) {
                 setConflicts(outcome.conflicts);
@@ -1225,7 +1234,7 @@ export function App() {
                   setByosPendingOps(result.pendingOpsCount);
                   setByosLastSyncAt(result.lastSyncAt);
                   setConflicts(result.conflicts);
-                  commitState(() => result.mergedState);
+                  commitState((prev) => applyPersonalSliceToSnapshot(prev, result.mergedState));
                   setSyncNotice(
                     result.conflicts.length > 0
                       ? `同步完成（${result.lastSyncAt}），发现 ${result.conflicts.length} 条多端冲突待合并。`
