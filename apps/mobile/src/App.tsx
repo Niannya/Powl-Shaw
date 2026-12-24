@@ -11,12 +11,14 @@ import {
   CoReadingView,
   MobileShellFrame,
   ProfileView,
+  type CoReadingBookSummary,
+  type CoReadingFeedItem,
   type PrimaryTab,
 } from "@/components/ShellChrome";
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
 import { oauth, type Authorization } from "@/byos";
-import { SITE_ORIGIN } from "@/co-reading";
+import { createMobileClient, packAnthology, SITE_ORIGIN, type BookFiles } from "@/co-reading";
 import { COMMUNITY_USER_AGENT, exchangeSessionCode, isCommunityUrl } from "@/community";
 import {
   ConflictMergeSheet,
@@ -26,7 +28,8 @@ import {
 import type { SalonNoteDraftPayload } from "@/components/SalonNoteDrawer";
 import { TakenDownPlate } from "@/components/TakenDownPlate";
 import { Icon } from "@/components/primitives";
-import { triggerBlobDownload } from "@/stats/exlibris-export";
+import { deleteSalonDraft, retrySalonDraft, updateSalonDraft } from "@/salon-outbox";
+import { saveOrDownloadBlob } from "@/stats/exlibris-export";
 import type { BunkoBookItem } from "@/components/BunkoCover";
 import { AllNotesView } from "@/notes/AllNotesView";
 import { ComicReaderView } from "@/reader/ComicReaderView";
@@ -37,16 +40,24 @@ import {
   bindBackStack,
   DeviceBridge,
   InboundImport,
+  PowlShawReaderHost,
   snapshotBack,
   stagingByteSource,
   type BackStack,
+  type TopLayer,
 } from "@/native";
 import {
   applyPersonalSliceToSnapshot,
+  beginAccountSession,
   BUNDLED_GOLDEN_BOOKS,
+  connectByos,
   DEFAULT_READER_PREFS,
+  deviceBearerKey,
+  disconnectByos,
+  downloadByosBookContent,
   enqueueDurableSalonNote,
   enqueueSaveGoldenState,
+  ensureDualStore,
   exportPersonalPartitionBackup,
   flushDurableSalonOutbox,
   hydrateAccountBooksFromPartition,
@@ -57,12 +68,17 @@ import {
   loadAccountPartitionState,
   loadAccountSalonOutbox,
   loadGoldenState,
+  persistByosRefreshToken,
   recordPersonalMarkDeletion,
   resolveNativePersonalConflict,
+  revalidateAccountBooksOnStartup,
   runByosCloudSync,
+  runPendingLegacyMigrationOnStartup,
   stripAccountDataFromSnapshot,
   subscribeBookRevocation,
   syncAccountCoReadingBooks,
+  syncCoReadingProgress,
+  syncCoReadingTime,
   triggerImmediateBookPurge,
   type BookProgress,
   type GoldenStateSnapshot,
@@ -156,14 +172,27 @@ export function App() {
   const [byosLastSyncAt, setByosLastSyncAt] = useState<string | undefined>(undefined);
   const pendingOAuthRef = useRef<{ provider: ByosProviderId; flow: Authorization } | null>(null);
   const sessionSwitchGenRef = useRef(0);
+  const byosGenRef = useRef(0);
   const [downloadedCoReading, setDownloadedCoReading] = useState(false);
+  const [packingAnthology, setPackingAnthology] = useState(false);
+  const [outboxOpen, setOutboxOpen] = useState(false);
+  const [editingOutboxId, setEditingOutboxId] = useState<string | null>(null);
+  const [editingOutboxBody, setEditingOutboxBody] = useState("");
+  const [infoModal, setInfoModal] = useState<"none" | "storage" | "about">("none");
+  const [readerTopLayer, setReaderTopLayer] = useState<TopLayer>("None");
+  const [dismissReaderLayerSignal, setDismissReaderLayerSignal] = useState(0);
   const [communitySheet, setCommunitySheet] = useState<{
     readonly url: string;
     readonly title: string;
     readonly canPackAnthology: boolean;
+    readonly anthologySource?:
+      | { readonly kind: "event"; readonly slug: string }
+      | { readonly kind: "collection"; readonly postId: string };
   } | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [openBookId, setOpenBookId] = useState<string | null>(null);
+  const openBookIdRef = useRef<string | null>(null);
+  openBookIdRef.current = openBookId;
   const [importingFile, setImportingFile] = useState<{ name: string; percent: number } | null>(
     null,
   );
@@ -226,7 +255,7 @@ export function App() {
     }
     hydratedRef.current = true;
     setHydrationState("ready");
-    setState({
+    const hydratedSnapshot: GoldenStateSnapshot = {
       ...result.state,
       prefs: {
         ...result.state.prefs,
@@ -238,7 +267,46 @@ export function App() {
               : "light"
             : result.state.prefs.themePreference,
       },
-    });
+    };
+    stateRef.current = hydratedSnapshot;
+    setState(hydratedSnapshot);
+
+    const activeScope = hydratedSnapshot.accountScope ?? null;
+    beginAccountSession(activeScope);
+    const startupGen = ++sessionSwitchGenRef.current;
+
+    // P0-02: Run resumable V1 -> V2 on-device legacy migration once on native upgrades
+    if (Capacitor.isNativePlatform()) {
+      void runPendingLegacyMigrationOnStartup(activeScope).catch(() => {});
+    }
+
+    // P0-03: Cold online launch copyright revocation check right after hydration & token recovery
+    if (activeScope && (typeof navigator === "undefined" || navigator.onLine)) {
+      void SecureStorage.get(deviceBearerKey(activeScope))
+        .then(async (tok) => {
+          if (typeof tok !== "string" || !tok) return;
+          if (sessionSwitchGenRef.current !== startupGen) return;
+          const checkRes = await revalidateAccountBooksOnStartup({
+            accountScope: activeScope,
+            bearer: tok,
+            activeBookId: openBookIdRef.current,
+            state: stateRef.current,
+          });
+          if (sessionSwitchGenRef.current !== startupGen) return;
+          if (checkRes.revokedBookIds.length > 0) {
+            if (checkRes.activeBookRevoked) {
+              setOpenBookId(null);
+            }
+            const revokedTitle =
+              stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))?.title ??
+              "共读书目";
+            setTakenDownBookTitle(revokedTitle);
+            stateRef.current = checkRes.nextState;
+            setState(checkRes.nextState);
+          }
+        })
+        .catch(() => {});
+    }
   }, [initial.isDark, initial.paper]);
 
   useEffect(() => {
@@ -352,19 +420,19 @@ export function App() {
       for (const provider of ["gdrive", "onedrive"] as const) {
         const stored = await SecureStorage.get(`byos_refresh_${provider}`).catch(() => null);
         if (!disposed && typeof stored === "string" && stored.length > 0) {
+          byosGenRef.current = connectByos(provider);
           setConnectedByos(provider);
           return;
         }
       }
       if (!disposed) setConnectedByos(null);
     })();
-    let urlHandle: { remove: () => Promise<void> } | undefined;
-    void CapApp.addListener("appUrlOpen", (event) => {
-      if (event.url.startsWith("powlshaw://session/callback")) {
+    const handleCallbackUrl = (incomingUrl: string) => {
+      if (incomingUrl.startsWith("powlshaw://session/callback")) {
         // Assign monotonic switch generation BEFORE async `exchangeSessionCode` so out-of-order
         // callbacks can NEVER overwrite a newer login (`P0-B`).
         const switchGen = ++sessionSwitchGenRef.current;
-        const params = new URL(event.url).searchParams;
+        const params = new URL(incomingUrl).searchParams;
         const code = params.get("code") ?? "";
         const expiresAt = params.get("expiresAt") ?? "";
         void exchangeSessionCode(
@@ -372,12 +440,13 @@ export function App() {
           {
             save: async (scope, bearer) => {
               if (disposed || sessionSwitchGenRef.current !== switchGen) return;
-              await SecureStorage.set(`device_token_${scope}`, bearer);
+              await SecureStorage.set(deviceBearerKey(scope), bearer);
             },
           },
         )
           .then(async ({ accountScope, ownedAuthorSlugs }) => {
             if (disposed || sessionSwitchGenRef.current !== switchGen) return;
+            beginAccountSession(accountScope);
             // Strict P0-2 account switch isolation: immediately close non-personal reader & purge
             // previous account's in-memory state BEFORE binding the new account partition!
             setOpenBookId((cur) => {
@@ -395,7 +464,7 @@ export function App() {
                 ownedAuthorSlugs,
               }),
             );
-            const tok = await SecureStorage.get(`device_token_${accountScope}`).catch(() => null);
+            const tok = await SecureStorage.get(deviceBearerKey(accountScope)).catch(() => null);
             const entries = await loadAccountSalonOutbox(accountScope).catch(() => []);
             if (disposed || sessionSwitchGenRef.current !== switchGen) return;
             setSalonOutbox(entries);
@@ -440,8 +509,8 @@ export function App() {
         return;
       }
       const pending = pendingOAuthRef.current;
-      if (!pending || !event.url.startsWith("powlshaw://oauth/callback")) return;
-      const params = new URL(event.url).searchParams;
+      if (!pending || !incomingUrl.startsWith("powlshaw://oauth/callback")) return;
+      const params = new URL(incomingUrl).searchParams;
       const code = params.get("code") ?? "";
       const cbState = params.get("state") ?? "";
       const adapter = oauth(pending.provider);
@@ -450,8 +519,10 @@ export function App() {
         .exchange(pending.flow, code, cbState)
         .then(async (tokens) => {
           pendingOAuthRef.current = null;
+          const gen = connectByos(pending.provider);
+          byosGenRef.current = gen;
           if (tokens.refresh_token) {
-            await SecureStorage.set(`byos_refresh_${pending.provider}`, tokens.refresh_token);
+            await persistByosRefreshToken(pending.provider, tokens.refresh_token, gen);
           }
           setConnectedByos(pending.provider);
           setSyncNotice("个人云盘 OAuth 授权验证成功，刷新凭据已加密保存至系统钥匙串。");
@@ -460,30 +531,101 @@ export function App() {
           pendingOAuthRef.current = null;
           setSyncNotice("个人云盘 OAuth 回调校验失败，未连接云盘。");
         });
-    })
+    };
+
+    let urlHandle: { remove: () => Promise<void> } | undefined;
+    let deepLinkHandle: { remove: () => Promise<void> } | undefined;
+    let communityClosedHandle: { remove: () => Promise<void> } | undefined;
+    let shortcutBookHandle: { remove: () => Promise<void> } | undefined;
+    void CapApp.addListener("appUrlOpen", (event) => handleCallbackUrl(event.url))
       .then((h) => {
         if (disposed) void h.remove();
         else urlHandle = h;
       })
       .catch(() => {});
+    void DeviceBridge.addListener("communityDeepLink", ({ url }) => handleCallbackUrl(url))
+      .then((h) => {
+        if (disposed) void h.remove();
+        else deepLinkHandle = h;
+      })
+      .catch(() => {});
+    void DeviceBridge.addListener("communityClosed", () => {
+      if (!disposed) setCommunitySheet(null);
+    })
+      .then((h) => {
+        if (disposed) void h.remove();
+        else communityClosedHandle = h;
+      })
+      .catch(() => {});
+    // P1-12-W1: Honor Android/iOS dynamic shortcut `openBook` event after hydration with ownership/revocation check
+    void DeviceBridge.addListener("openBook", ({ bookId }) => {
+      if (disposed || !hydratedRef.current || !bookId) return;
+      const snap = stateRef.current;
+      if ((snap.revokedBookIds ?? []).includes(bookId)) {
+        const revoked = snap.books.find((b) => b.id === bookId);
+        if (revoked) setTakenDownBookTitle(revoked.title);
+        return;
+      }
+      const target = snap.books.find((b) => b.id === bookId);
+      if (!target) return;
+      if (!isPersonalBook(target) && !snap.accountScope) return;
+      setProfileSubView("none");
+      setCommunitySheet(null);
+      setOpenBookId(target.id);
+    })
+      .then((h) => {
+        if (disposed) void h.remove();
+        else shortcutBookHandle = h;
+      })
+      .catch(() => {});
     return () => {
       disposed = true;
       void urlHandle?.remove();
+      void deepLinkHandle?.remove();
+      void communityClosedHandle?.remove();
+      void shortcutBookHandle?.remove();
     };
   }, [commitState]);
 
-  // Re-flush durable Salon outbox & verify co-reading revocation on connectivity / foreground resume (`P0-3`, `P1-7`)
+  // Re-flush durable Salon outbox & verify co-reading revocation on connectivity / foreground resume (`P0-3`, `P1-17`)
   useEffect(() => {
     const syncAuthenticatedAccount = () => {
-      const scope = stateRef.current.accountScope ?? null;
+      const switchGen = sessionSwitchGenRef.current;
+      const snap = stateRef.current;
+      const scope = snap.accountScope ?? null;
       if (!scope) return;
-      void SecureStorage.get(`device_token_${scope}`)
-        .then((tok) => {
+      void SecureStorage.get(deviceBearerKey(scope))
+        .then(async (tok) => {
           if (typeof tok !== "string" || !tok) return;
-          void flushDurableSalonOutbox(scope, tok)
-            .then((rem) => setSalonOutbox(rem))
-            .catch(() => {});
-          void syncAccountCoReadingBooks(stateRef.current, scope, tok).catch(() => {});
+          if (sessionSwitchGenRef.current !== switchGen || stateRef.current.accountScope !== scope)
+            return;
+          const rem = await flushDurableSalonOutbox(scope, tok).catch(() => null);
+          if (
+            rem &&
+            sessionSwitchGenRef.current === switchGen &&
+            stateRef.current.accountScope === scope
+          ) {
+            setSalonOutbox(rem);
+          }
+          const syncRes = await syncAccountCoReadingBooks(snap, scope, tok).catch(() => null);
+          if (
+            syncRes?.hydratedBooks &&
+            sessionSwitchGenRef.current === switchGen &&
+            stateRef.current.accountScope === scope
+          ) {
+            const refreshedBooks = syncRes.hydratedBooks;
+            commitState((prev) =>
+              prev.accountScope === scope
+                ? {
+                    ...prev,
+                    books: [
+                      ...prev.books.filter(isPersonalBook),
+                      ...refreshedBooks.filter((b) => !isPersonalBook(b)),
+                    ],
+                  }
+                : prev,
+            );
+          }
         })
         .catch(() => {});
     };
@@ -502,7 +644,7 @@ export function App() {
       window.removeEventListener("online", syncAuthenticatedAccount);
       void appStateHandle?.remove();
     };
-  }, []);
+  }, [commitState]);
 
   const toggleShellDark = useCallback(() => {
     commitState((prev) => {
@@ -554,6 +696,29 @@ export function App() {
           },
         };
       });
+      // P1-20: Batch foreground co-reading time intervals to server `/api/mobile/reading/time`
+      const book = stateRef.current.books.find((b) => b.id === bookId);
+      const scope = stateRef.current.accountScope ?? null;
+      if (
+        book?.sourceKind === "reading_book" &&
+        scope &&
+        (typeof navigator === "undefined" || navigator.onLine)
+      ) {
+        const bookSlug = (book.remoteRef ?? book.stableIdentity).replace(/^reading:/, "");
+        const endEpochSec = Math.floor(Date.now() / 1000);
+        const startEpochSec = Math.max(0, endEpochSec - Math.floor(deltaSeconds));
+        void SecureStorage.get(deviceBearerKey(scope))
+          .then((tok) => {
+            if (typeof tok !== "string" || !tok || endEpochSec <= startEpochSec) return;
+            return syncCoReadingTime({
+              accountScope: scope,
+              bearer: tok,
+              bookSlug,
+              intervals: [{ startEpochSec, endEpochSec }],
+            });
+          })
+          .catch(() => {});
+      }
     },
     [commitState],
   );
@@ -649,8 +814,7 @@ export function App() {
     [commitState, conflicts],
   );
 
-  // Strict personal-partition-only backup exporter (`P0-1`: delegates to `exportBackup(dual.personal, format)` on native,
-  // and filters strictly to personal book IDs in browser fallback — ZERO co-reading leakage!)
+  // Strict personal-partition-only backup exporter (`P0-1` + `P1-19`: acknowledged native SAF / share sheet export!)
   const exportPersonalBackup = useCallback((format: "json" | "md" | "zip") => {
     const stamp = new Date().toISOString().slice(0, 10);
     const mime =
@@ -660,28 +824,167 @@ export function App() {
           ? "text/markdown;charset=utf-8"
           : "application/zip";
     const ext = format === "md" ? "notes" : "backup";
+    const fileName = `powlshaw-${ext}-${stamp}.${format}`;
     void exportPersonalPartitionBackup(stateRef.current, format)
       .then((bytes) => {
         const copy = new Uint8Array(bytes.byteLength);
         copy.set(bytes);
-        triggerBlobDownload(new Blob([copy], { type: mime }), `powlshaw-${ext}-${stamp}.${format}`);
-        setSyncNotice(`已导出个人书架 ${format.toUpperCase()} 备份（不含站内共读版权正文与摘录）`);
+        return saveOrDownloadBlob(
+          new Blob([copy], { type: mime }),
+          fileName,
+          `破晓个人书架 ${format.toUpperCase()} 备份`,
+        );
+      })
+      .then((status) => {
+        setSyncNotice(
+          status === "saved"
+            ? `已导出个人书架 ${format.toUpperCase()} 备份（不含站内共读版权正文与摘录）`
+            : "已取消导出个人书架备份",
+        );
       })
       .catch((err) => {
         setSyncNotice(err instanceof Error ? `导出失败：${err.message}` : "导出个人备份失败");
       });
   }, []);
 
-  // Sync Android 16 single predictive-back state machine on EVERY navigation/overlay change
+  // P1-05 & P1-06: Native `PowlShawCommunity/2` restricted secondary WebView + real two-phase anthology packing
+  const openCommunityDestination = useCallback(
+    (
+      url: string,
+      title: string,
+      canPackAnthology = false,
+      anthologySource?:
+        | { readonly kind: "event"; readonly slug: string }
+        | { readonly kind: "collection"; readonly postId: string },
+    ) => {
+      if (!isCommunityUrl(url)) return;
+      if (Capacitor.isNativePlatform()) {
+        setCommunitySheet({
+          url,
+          title,
+          canPackAnthology,
+          ...(anthologySource ? { anthologySource } : {}),
+        });
+        void DeviceBridge.openCommunityView({ url, userAgent: COMMUNITY_USER_AGENT }).catch(() => {
+          // Keep in-app fallback sheet visible if native view cannot open
+        });
+      } else {
+        setActiveTab("community");
+        setCommunitySheet({
+          url,
+          title,
+          canPackAnthology,
+          ...(anthologySource ? { anthologySource } : {}),
+        });
+      }
+    },
+    [],
+  );
+
+  const openLoginFlow = useCallback(() => {
+    const loginUrl = `${SITE_ORIGIN}/login?next=${encodeURIComponent("/authors/me?mobile_session_handoff=1")}`;
+    openCommunityDestination(loginUrl, "登录破晓账号", false);
+  }, [openCommunityDestination]);
+
+  const handlePackAnthology = useCallback(
+    async (
+      source:
+        | { readonly kind: "event"; readonly slug: string }
+        | { readonly kind: "collection"; readonly postId: string },
+      title: string,
+    ) => {
+      const scope = stateRef.current.accountScope ?? null;
+      if (!scope) {
+        setSyncNotice("请先登录破晓账号后再将合订卷整卷加入书架。");
+        openLoginFlow();
+        return;
+      }
+      if (packingAnthology) return;
+      setPackingAnthology(true);
+      try {
+        const tok = await SecureStorage.get(deviceBearerKey(scope)).catch(() => null);
+        if (typeof tok !== "string" || !tok) {
+          setSyncNotice("登录会话已过期，请重新登录后再打包合订卷。");
+          openLoginFlow();
+          return;
+        }
+        const dual = await ensureDualStore();
+        if (!dual) throw new Error("本地账号数据库未就绪");
+        const acctStore = await dual.account(scope);
+        const bookId =
+          source.kind === "event"
+            ? `anthology_event_${source.slug.replace(/[^A-Za-z0-9_-]/g, "_")}`
+            : `anthology_col_${source.postId.replace(/[^A-Za-z0-9_-]/g, "_")}`;
+        const memHtml = new Map<string, string>();
+        const files: BookFiles = {
+          async write(path, html) {
+            memHtml.set(path, html);
+            if (Capacitor.isNativePlatform()) {
+              await PowlShawReaderHost.stageChapter({
+                partition: "account",
+                scope,
+                bookId,
+                path: path.split("/").pop() ?? "chapter.html",
+                html,
+              }).catch(() => {});
+            }
+          },
+          async read(path) {
+            const hit = memHtml.get(path);
+            if (hit !== undefined) return hit;
+            throw new Error("Chapter not staged");
+          },
+          async remove(path) {
+            memHtml.delete(path);
+          },
+        };
+        await packAnthology(acctStore, createMobileClient(tok), files, { bookId, source }, (p) => {
+          setSyncNotice(`${title} · ${p.message}`);
+        });
+        const hydrated = await hydrateAccountBooksFromPartition(scope, stateRef.current.books);
+        commitState((prev) =>
+          prev.accountScope === scope
+            ? {
+                ...prev,
+                books: [
+                  ...prev.books.filter(isPersonalBook),
+                  ...hydrated.filter((b) => !isPersonalBook(b)),
+                ],
+              }
+            : prev,
+        );
+        setCommunitySheet(null);
+        setActiveTab("shelf");
+        if (hydrated.some((b) => b.id === bookId)) {
+          setOpenBookId(bookId);
+        }
+        setSyncNotice(`《${title}》已完成两阶段离线打包并加入书架。`);
+      } catch (err) {
+        setSyncNotice(
+          err instanceof Error ? `整卷打包失败：${err.message}` : "整卷加入书架失败，请稍后重试",
+        );
+      } finally {
+        setPackingAnthology(false);
+      }
+    },
+    [commitState, openLoginFlow, packingAnthology],
+  );
+
+  // Sync Android 16 single predictive-back state machine on EVERY navigation/overlay change (`P1-21`)
   const backStackRef = useRef<BackStack>({ surface: "Shell", layers: [] });
+  const shellLayers: Exclude<TopLayer, "None">[] = [];
+  if (profileSubView !== "none" || Boolean(communitySheet) || Boolean(takenDownBookTitle)) {
+    shellLayers.push("Sheet");
+  }
+  if (outboxOpen || infoModal !== "none" || Boolean(activeConflictId) || diagOpen) {
+    shellLayers.push("Sheet");
+  }
   backStackRef.current = openBookId
-    ? { surface: "Reader", layers: [] }
-    : diagOpen ||
-        profileSubView !== "none" ||
-        Boolean(communitySheet) ||
-        Boolean(takenDownBookTitle)
-      ? { surface: "Shell", layers: ["Sheet"] }
-      : { surface: "Shell", layers: [] };
+    ? {
+        surface: "Reader",
+        layers: readerTopLayer === "None" ? [] : [readerTopLayer],
+      }
+    : { surface: "Shell", layers: shellLayers };
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
@@ -690,12 +993,42 @@ export function App() {
     void bindBackStack(
       () => backStackRef.current,
       (next) => {
-        if (next.surface === "Shell" && next.layers.length === 0) {
-          setOpenBookId(null);
-          setProfileSubView("none");
+        if (openBookIdRef.current) {
+          if (next.surface === "Reader") {
+            setDismissReaderLayerSignal((n) => n + 1);
+          } else {
+            setReaderTopLayer("None");
+            setOpenBookId(null);
+          }
+          return;
+        }
+        if (activeConflictId) {
+          setActiveConflictId(null);
+          return;
+        }
+        if (outboxOpen) {
+          setOutboxOpen(false);
+          return;
+        }
+        if (infoModal !== "none") {
+          setInfoModal("none");
+          return;
+        }
+        if (diagOpen) {
           setDiagOpen(false);
+          return;
+        }
+        if (communitySheet) {
           setCommunitySheet(null);
+          void DeviceBridge.closeCommunityView().catch(() => {});
+          return;
+        }
+        if (takenDownBookTitle) {
           setTakenDownBookTitle(null);
+          return;
+        }
+        if (profileSubView !== "none") {
+          setProfileSubView("none");
         }
       },
     )
@@ -708,12 +1041,30 @@ export function App() {
       disposed = true;
       void handle?.remove();
     };
-  }, []);
+  }, [
+    activeConflictId,
+    communitySheet,
+    diagOpen,
+    infoModal,
+    outboxOpen,
+    profileSubView,
+    takenDownBookTitle,
+  ]);
 
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     void DeviceBridge.setBackState(snapshotBack(backStackRef.current)).catch(() => {});
-  }, [openBookId, profileSubView, diagOpen, communitySheet, takenDownBookTitle]);
+  }, [
+    openBookId,
+    readerTopLayer,
+    profileSubView,
+    diagOpen,
+    communitySheet,
+    takenDownBookTitle,
+    outboxOpen,
+    infoModal,
+    activeConflictId,
+  ]);
 
   const ingestStagedBook = useCallback(
     async (staged: { stagingId: string; fileName: string; bytes: number; sha256: string }) => {
@@ -1029,9 +1380,19 @@ export function App() {
         <ComicReaderView
           bookId={activeBook.id}
           title={activeBook.title}
+          book={activeBook}
+          partition={
+            isPersonalBook(activeBook)
+              ? { partition: "personal" }
+              : state.accountScope
+                ? { partition: "account", scope: state.accountScope }
+                : { partition: "personal" }
+          }
           pages={activeBook.comicPages}
           initialOrdinal={state.progress[activeBook.id]?.chapterIndex ?? 0}
           initialDirection={activeBook.autoScroll ? "scroll" : "rtl"}
+          onTopLayerChange={setReaderTopLayer}
+          dismissTopLayerSignal={dismissReaderLayerSignal}
           onLocatorChange={(locator, progressPct) => {
             if (
               state.progress[activeBook.id]?.chapterIndex !== locator.sourceOrdinal ||
@@ -1052,7 +1413,10 @@ export function App() {
               }));
             }
           }}
-          onExit={() => setOpenBookId(null)}
+          onExit={() => {
+            setReaderTopLayer("None");
+            setOpenBookId(null);
+          }}
         />
       ) : activeBook ? (
         <GoldenReaderView
@@ -1067,18 +1431,61 @@ export function App() {
             }
           }
           marks={state.marks}
+          sharedAnnotations={state.marks
+            .filter((m) => m.bookId === activeBook.id && m.note.trim().length > 0)
+            .map((m) => ({
+              id: m.id,
+              chapterIndex: m.chapterIndex,
+              author: state.accountScope ? "共读成员" : "本机笔记",
+              timeLabel: new Date(m.createdAt).toLocaleDateString("zh-CN"),
+              body: m.note,
+            }))}
           memo={state.memos[activeBook.id] ?? ""}
           prefs={state.prefs}
           accountScope={state.accountScope ?? null}
           ownedAuthorSlugs={state.ownedAuthorSlugs ?? []}
           readingDays={state.readingDays}
+          onTopLayerChange={setReaderTopLayer}
+          dismissTopLayerSignal={dismissReaderLayerSignal}
           onUpdatePrefs={(prefs: ReaderPrefs) => commitState((prev) => ({ ...prev, prefs }))}
-          onUpdateProgress={(prog: BookProgress) =>
+          onUpdateProgress={(prog: BookProgress) => {
             commitState((prev) => ({
               ...prev,
               progress: { ...prev.progress, [activeBook.id]: prog },
-            }))
-          }
+            }));
+            // P1-20: Persist co-reading progress to `/api/mobile/reading/sync` when authenticated & online
+            const scope = stateRef.current.accountScope ?? null;
+            if (
+              activeBook.sourceKind === "reading_book" &&
+              scope &&
+              (typeof navigator === "undefined" || navigator.onLine)
+            ) {
+              const bookSlug = (activeBook.remoteRef ?? activeBook.stableIdentity).replace(
+                /^reading:/,
+                "",
+              );
+              void SecureStorage.get(deviceBearerKey(scope))
+                .then((tok) => {
+                  if (typeof tok !== "string" || !tok) return;
+                  return syncCoReadingProgress({
+                    accountScope: scope,
+                    bearer: tok,
+                    bookSlug,
+                    completedChapterIndices: Array.from(
+                      { length: Math.max(0, prog.chapterIndex) },
+                      (_, i) => i + 1,
+                    ),
+                    currentChapterIndex: prog.chapterIndex + 1,
+                    currentScrollParagraph: prog.locator?.paragraphIndex ?? 0,
+                    currentScrollRatio: Math.max(0, Math.min(1, prog.progressPct / 100)),
+                    lastChapterIndex: prog.chapterIndex + 1,
+                    lastScrollParagraph: prog.locator?.paragraphIndex ?? 0,
+                    clientRecordedAt: new Date(prog.updatedAt).toISOString(),
+                  });
+                })
+                .catch(() => {});
+            }
+          }}
           onAddOrUpdateMark={(mark: StoredMark) =>
             commitState((prev) => ({
               ...prev,
@@ -1107,6 +1514,7 @@ export function App() {
           onAddReadingSeconds={addReadingSeconds}
           onQueueSalonNote={async (payload: SalonNoteDraftPayload) => {
             if (activeBook.sourceKind === "reading_book") return;
+            const scope = state.accountScope ?? null;
             const draft = {
               sourceKind: activeBook.sourceKind,
               authorSlug: payload.authorSlug,
@@ -1132,14 +1540,26 @@ export function App() {
                     }
                   : null,
             };
-            const entry = await enqueueDurableSalonNote(state.accountScope ?? null, draft);
-            setSalonOutbox((prev) => [...prev, entry]);
+            // P1-18: Pass bearer when online so `enqueueDurableSalonNote` flushes immediately
+            const tok =
+              scope && (typeof navigator === "undefined" || navigator.onLine)
+                ? await SecureStorage.get(deviceBearerKey(scope)).catch(() => null)
+                : null;
+            const entry = await enqueueDurableSalonNote(
+              scope,
+              draft,
+              typeof tok === "string" && tok ? tok : null,
+            );
+            const refreshed = await loadAccountSalonOutbox(scope).catch(() =>
+              entry.sent ? salonOutbox : [...salonOutbox, entry],
+            );
+            setSalonOutbox(refreshed);
           }}
           onOpenCommunityUrl={(url, title) => {
             if (!isCommunityUrl(url)) return;
+            setReaderTopLayer("None");
             setOpenBookId(null);
-            setActiveTab("community");
-            setCommunitySheet({ url, title, canPackAnthology: false });
+            openCommunityDestination(url, title, false);
           }}
           onReplaceBook={(nextBook, reboundMarks) =>
             commitState((prev) => ({
@@ -1148,7 +1568,10 @@ export function App() {
               marks: [...prev.marks.filter((m) => m.bookId !== nextBook.id), ...reboundMarks],
             }))
           }
-          onExit={() => setOpenBookId(null)}
+          onExit={() => {
+            setReaderTopLayer("None");
+            setOpenBookId(null);
+          }}
         />
       ) : activeTab === "profile" && profileSubView === "calendar" ? (
         <FullYearCalendarSheet
@@ -1204,9 +1627,8 @@ export function App() {
               const cur = connectedByos;
               pendingOAuthRef.current = null;
               setConnectedByos(null);
-              if (cur && Capacitor.isNativePlatform()) {
-                void SecureStorage.remove(`byos_refresh_${cur}`).catch(() => {});
-              }
+              byosGenRef.current += 1;
+              void disconnectByos(cur).catch(() => {});
               setSyncNotice("已断开个人云盘连接并清除本地刷新凭据，本地文件与笔记均保留。");
             }}
             onSyncNow={() => {
@@ -1216,22 +1638,26 @@ export function App() {
               }
               if (byosSyncing) return;
               const provider = connectedByos;
+              const genAtStart = byosGenRef.current;
               setByosSyncing(true);
               void (async () => {
                 try {
                   const refreshToken = await SecureStorage.get(`byos_refresh_${provider}`).catch(
                     () => null,
                   );
+                  if (byosGenRef.current !== genAtStart) return;
                   if (typeof refreshToken !== "string" || !refreshToken) {
                     setConnectedByos(null);
                     setSyncNotice("个人云盘刷新凭据已失效，请重新连接授权。");
                     return;
                   }
                   const result = await runByosCloudSync(provider, refreshToken, stateRef.current);
+                  if (byosGenRef.current !== genAtStart) return;
                   if (result.rotatedRefreshToken) {
-                    await SecureStorage.set(
-                      `byos_refresh_${provider}`,
+                    await persistByosRefreshToken(
+                      provider,
                       result.rotatedRefreshToken,
+                      genAtStart,
                     ).catch(() => {});
                   }
                   setByosPendingOps(result.pendingOpsCount);
@@ -1244,9 +1670,13 @@ export function App() {
                       : `个人云盘 .ndjson 增量同步完成（${result.lastSyncAt}），剩余待上传 ${result.pendingOpsCount} 条。`,
                   );
                 } catch (err) {
-                  setSyncNotice(
-                    err instanceof Error ? `个人云盘同步失败：${err.message}` : "个人云盘同步失败",
-                  );
+                  if (byosGenRef.current === genAtStart) {
+                    setSyncNotice(
+                      err instanceof Error
+                        ? `个人云盘同步失败：${err.message}`
+                        : "个人云盘同步失败",
+                    );
+                  }
                 } finally {
                   setByosSyncing(false);
                 }
@@ -1265,7 +1695,7 @@ export function App() {
           conflictCount={conflicts.length}
           offlineSalonOutboxCount={salonOutbox.length}
           onOpenConflictMerge={() => setActiveConflictId(conflicts[0]?.id ?? null)}
-          onOpenOutbox={() => setActiveTab("community")}
+          onOpenOutbox={() => setOutboxOpen(true)}
           notes={state.marks.map((m) => ({
             id: m.id,
             bookId: m.bookId,
@@ -1369,6 +1799,34 @@ export function App() {
                   setTakenDownBookTitle(book.title);
                   return;
                 }
+                const full = state.books.find((b) => b.id === book.id);
+                const needsCloudDownload =
+                  full &&
+                  full.sourceKind === "personal_cloud" &&
+                  (full.chapters.length === 0 ||
+                    full.chapters.every((c) => c.paragraphs.length === 0 && !c.sanitizedHtml));
+                if (needsCloudDownload) {
+                  setSyncNotice(`正在从个人云盘按需下载《${book.title}》正文……`);
+                  void downloadByosBookContent(book.id)
+                    .then((downloaded) => {
+                      if (downloaded) {
+                        commitState((prev) => ({
+                          ...prev,
+                          books: prev.books.map((b) => (b.id === downloaded.id ? downloaded : b)),
+                        }));
+                        setSyncNotice(null);
+                        setOpenBookId(downloaded.id);
+                      } else {
+                        setSyncNotice(`《${book.title}》本地文件已释放或云端暂不可用`);
+                      }
+                    })
+                    .catch((err) =>
+                      setSyncNotice(
+                        err instanceof Error ? `云盘下载失败：${err.message}` : "云盘下载失败",
+                      ),
+                    );
+                  return;
+                }
                 setOpenBookId(book.id);
               }}
               onTriggerImport={() => {
@@ -1396,17 +1854,7 @@ export function App() {
                   {!state.accountScope ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        const loginUrl = `${SITE_ORIGIN}/login?next=${encodeURIComponent("/authors/me?mobile_session_handoff=1")}`;
-                        if (isCommunityUrl(loginUrl)) {
-                          setActiveTab("community");
-                          setCommunitySheet({
-                            url: loginUrl,
-                            title: "登录破晓账号",
-                            canPackAnthology: false,
-                          });
-                        }
-                      }}
+                      onClick={openLoginFlow}
                       className="min-h-[44px] shrink-0 border-0 bg-transparent px-2 ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
                     >
                       去登录 →
@@ -1414,86 +1862,133 @@ export function App() {
                   ) : null}
                 </div>
               ) : null}
-              <CoReadingView
-                activeBookProgressPct={state.progress["book_glass_tower"]?.progressPct ?? 33}
-                activeChapterIndex={(state.progress["book_glass_tower"]?.chapterIndex ?? 0) + 1}
-                activeChapterTotal={
-                  state.books.find((b) => b.id === "book_glass_tower")?.chapters.length ?? 3
-                }
-                isDownloaded={downloadedCoReading}
-                enrolledArchives={state.books
+              {(() => {
+                const coBooks: CoReadingBookSummary[] = state.books
                   .filter((b) => b.sourceKind === "reading_book")
-                  .map((b) => (b.remoteRef ?? b.stableIdentity).replace(/^reading:/, ""))}
-                onOpenActiveBook={() => setOpenBookId("book_glass_tower")}
-                onDownloadFullBook={() => {
-                  const scope = state.accountScope ?? null;
-                  if (!scope) {
-                    setSyncNotice("请先在「社区」页登录破晓账号后下载或同步站内共读整本。");
-                    return;
-                  }
-                  void SecureStorage.get(`device_token_${scope}`)
-                    .then(async (tok) => {
-                      if (typeof tok !== "string" || !tok) {
-                        setSyncNotice("登录会话已过期，请在「社区」页重新登录。");
+                  .map((b) => {
+                    const prog = state.progress[b.id];
+                    return {
+                      id: b.id,
+                      title: b.title,
+                      author: b.author,
+                      progressPct: prog?.progressPct ?? b.progressPct,
+                      chapterIndex: (prog?.chapterIndex ?? 0) + 1,
+                      chapterTotal: Math.max(1, b.chapters.length),
+                      ...(b.remoteRef ? { remoteRef: b.remoteRef } : {}),
+                    };
+                  });
+                const primaryCoBook = coBooks[0] ?? null;
+                const secondaryCoBooks = coBooks.slice(1);
+                const realFeedItems: CoReadingFeedItem[] = state.marks
+                  .filter((m) => m.note.trim().length > 0)
+                  .map((m) => {
+                    const b = state.books.find((item) => item.id === m.bookId);
+                    return {
+                      id: m.id,
+                      ...(b ? { bookId: b.id } : {}),
+                      bookTitle: b ? `${b.title} · 第 ${m.chapterIndex + 1} 章` : "已脱锚笔记",
+                      chapterNum: m.chapterIndex + 1,
+                      who: state.accountScope ? "共读笔记" : "本机笔记",
+                      quote: m.quote,
+                      comment: m.note,
+                      tone: b?.sourceKind === "reading_book" ? "vermilion" : "salon",
+                    };
+                  });
+                return (
+                  <CoReadingView
+                    accountSignedIn={Boolean(state.accountScope)}
+                    activeBook={primaryCoBook}
+                    otherBooks={secondaryCoBooks}
+                    feedItems={realFeedItems}
+                    isDownloaded={downloadedCoReading || coBooks.length > 0}
+                    enrolledArchives={coBooks.map((b) =>
+                      (b.remoteRef ?? b.id).replace(/^reading:/, ""),
+                    )}
+                    onSignIn={openLoginFlow}
+                    onOpenBookById={(id) => setOpenBookId(id)}
+                    onOpenActiveBook={() => {
+                      if (primaryCoBook) setOpenBookId(primaryCoBook.id);
+                    }}
+                    onOpenCommunityReading={() =>
+                      openCommunityDestination(`${SITE_ORIGIN}/reading`, "破晓共读室", false)
+                    }
+                    onDownloadFullBook={() => {
+                      const scope = state.accountScope ?? null;
+                      if (!scope) {
+                        setSyncNotice("请先登录破晓账号后下载或同步站内共读整本。");
+                        openLoginFlow();
                         return;
                       }
-                      const res = await syncAccountCoReadingBooks(stateRef.current, scope, tok);
-                      if (res.hydratedBooks) {
-                        const refreshedBooks = res.hydratedBooks;
-                        commitState((prev) =>
-                          prev.accountScope === scope
-                            ? {
-                                ...prev,
-                                books: [
-                                  ...prev.books.filter(isPersonalBook),
-                                  ...refreshedBooks.filter((b) => !isPersonalBook(b)),
-                                ],
-                              }
-                            : prev,
+                      const switchGen = sessionSwitchGenRef.current;
+                      void SecureStorage.get(deviceBearerKey(scope))
+                        .then(async (tok) => {
+                          if (typeof tok !== "string" || !tok) {
+                            setSyncNotice("登录会话已过期，请重新登录。");
+                            openLoginFlow();
+                            return;
+                          }
+                          const res = await syncAccountCoReadingBooks(stateRef.current, scope, tok);
+                          if (
+                            sessionSwitchGenRef.current !== switchGen ||
+                            stateRef.current.accountScope !== scope
+                          ) {
+                            return;
+                          }
+                          if (res.hydratedBooks) {
+                            const refreshedBooks = res.hydratedBooks;
+                            commitState((prev) =>
+                              prev.accountScope === scope
+                                ? {
+                                    ...prev,
+                                    books: [
+                                      ...prev.books.filter(isPersonalBook),
+                                      ...refreshedBooks.filter((b) => !isPersonalBook(b)),
+                                    ],
+                                  }
+                                : prev,
+                            );
+                          }
+                          if (res.synced > 0) {
+                            setDownloadedCoReading(true);
+                            setSyncNotice("共读书目已完成离线整本同步与版权校验。");
+                          } else if (res.purged > 0) {
+                            setDownloadedCoReading(false);
+                          } else {
+                            setSyncNotice("当前账号暂无已报名的在读共读书目，请先在共读页报名。");
+                          }
+                        })
+                        .catch((err) =>
+                          setSyncNotice(
+                            err instanceof Error ? `共读下载失败：${err.message}` : "共读下载失败",
+                          ),
                         );
+                    }}
+                    onEnrollConcludedBook={(archiveId, title) => {
+                      const matchedBook = state.books.find(
+                        (b) =>
+                          b.sourceKind === "reading_book" &&
+                          (b.remoteRef === `reading:${archiveId}` ||
+                            b.stableIdentity === `reading:${archiveId}` ||
+                            b.id === archiveId),
+                      );
+                      if (matchedBook) {
+                        setOpenBookId(matchedBook.id);
+                        return;
                       }
-                      if (stateRef.current.accountScope !== scope) return;
-                      if (res.synced > 0) {
-                        setDownloadedCoReading(true);
-                        setSyncNotice("共读书目已完成离线整本同步与版权校验。");
-                      } else if (res.purged > 0) {
-                        setDownloadedCoReading(false);
-                      } else {
-                        setSyncNotice("当前账号暂无已报名的在读共读书目，请先在共读页报名。");
+                      if (!state.accountScope) {
+                        setSyncNotice(`请先登录破晓账号后再补报名往期共读《${title}》。`);
+                        openLoginFlow();
+                        return;
                       }
-                    })
-                    .catch((err) =>
-                      setSyncNotice(
-                        err instanceof Error ? `共读下载失败：${err.message}` : "共读下载失败",
-                      ),
-                    );
-                }}
-                onEnrollConcludedBook={(archiveId, title) => {
-                  const matchedBook = state.books.find(
-                    (b) =>
-                      b.sourceKind === "reading_book" &&
-                      (b.remoteRef === `reading:${archiveId}` ||
-                        b.stableIdentity === `reading:${archiveId}`),
-                  );
-                  if (matchedBook) {
-                    setOpenBookId(matchedBook.id);
-                    return;
-                  }
-                  if (!state.accountScope) {
-                    setSyncNotice(`请先在「社区」页登录破晓账号后再补报名往期共读《${title}》。`);
-                    return;
-                  }
-                  const targetUrl = `${SITE_ORIGIN}/reading`;
-                  if (isCommunityUrl(targetUrl)) {
-                    setActiveTab("community");
-                    setCommunitySheet({
-                      url: targetUrl,
-                      title: `补报名 · ${title}`,
-                      canPackAnthology: false,
-                    });
-                  }
-                }}
-              />
+                      openCommunityDestination(
+                        `${SITE_ORIGIN}/reading`,
+                        `补报名 · ${title}`,
+                        false,
+                      );
+                    }}
+                  />
+                );
+              })()}
             </>
           ) : activeTab === "community" ? (
             communitySheet ? (
@@ -1504,7 +1999,12 @@ export function App() {
                 <header className="sticky top-0 z-20 flex h-[58px] items-center justify-between border-b border-[var(--border-hair)] bg-[var(--bg-page)] px-3">
                   <button
                     type="button"
-                    onClick={() => setCommunitySheet(null)}
+                    onClick={() => {
+                      setCommunitySheet(null);
+                      if (Capacitor.isNativePlatform()) {
+                        void DeviceBridge.closeCommunityView().catch(() => {});
+                      }
+                    }}
                     className="inline-flex min-h-[44px] items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
                   >
                     <Icon name="arrow-left" size={16} />
@@ -1513,18 +2013,20 @@ export function App() {
                   <span className="truncate px-2 font-[family-name:var(--font-display-serif)] text-[15px] text-[var(--ink-primary)]">
                     {communitySheet.title}
                   </span>
-                  {communitySheet.canPackAnthology ? (
+                  {communitySheet.canPackAnthology && communitySheet.anthologySource ? (
                     <button
                       type="button"
-                      onClick={() => {
-                        setCommunitySheet(null);
-                        setActiveTab("shelf");
-                        setOpenBookId("book_anthology_10");
-                      }}
+                      disabled={packingAnthology}
+                      onClick={() =>
+                        void handlePackAnthology(
+                          communitySheet.anthologySource!,
+                          communitySheet.title,
+                        )
+                      }
                       className="inline-flex min-h-[44px] shrink-0 items-center gap-1 border-0 bg-transparent ps-ui-micro text-[var(--accent-vermilion-ink)] cursor-pointer"
                     >
                       <Icon name="plus" size={14} />
-                      <span>整卷加入书架</span>
+                      <span>{packingAnthology ? "打包中…" : "整卷加入书架"}</span>
                     </button>
                   ) : (
                     <span className="w-[44px]" aria-hidden="true" />
@@ -1541,33 +2043,55 @@ export function App() {
                     <p className="mt-2 mb-3 break-all font-[family-name:var(--font-mono)] text-[12px] text-[var(--ink-secondary)]">
                       {communitySheet.url}
                     </p>
-                    <a
-                      href={communitySheet.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ps-spine-action text-[13.5px]"
-                    >
-                      <span>在外部浏览器打开</span>
-                      <span aria-hidden="true">→</span>
-                    </a>
+                    <div className="flex flex-wrap items-center gap-4">
+                      {Capacitor.isNativePlatform() ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void DeviceBridge.openCommunityView({
+                              url: communitySheet.url,
+                              userAgent: COMMUNITY_USER_AGENT,
+                            }).catch(() => {})
+                          }
+                          className="ps-spine-action border-0 bg-transparent text-[13.5px] cursor-pointer"
+                        >
+                          <span>在融合容器内打开</span>
+                          <span aria-hidden="true">→</span>
+                        </button>
+                      ) : null}
+                      <a
+                        href={communitySheet.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="ps-spine-action text-[13.5px]"
+                      >
+                        <span>在外部浏览器打开</span>
+                        <span aria-hidden="true">→</span>
+                      </a>
+                    </div>
                   </div>
                 </div>
               </section>
             ) : (
               <CommunityIndexView
                 offlineSalonOutboxCount={salonOutbox.length}
-                onOpenOutbox={() => {
-                  setActiveTab("profile");
-                  setProfileSubView("notes");
-                }}
+                onOpenOutbox={() => setOutboxOpen(true)}
                 onOpenCommunityPath={(path, title, canPackAnthology) => {
                   const target = `${SITE_ORIGIN}${path}`;
                   if (!isCommunityUrl(target)) return;
-                  setCommunitySheet({
-                    url: target,
+                  const eventMatch = /^\/(?:powlshaw|events)\/([A-Za-z0-9_-]+)/.exec(path);
+                  const colMatch = /^\/salon\/folios\/collections\/([A-Za-z0-9_-]+)/.exec(path);
+                  const anthologySource = eventMatch?.[1]
+                    ? ({ kind: "event", slug: eventMatch[1] } as const)
+                    : colMatch?.[1]
+                      ? ({ kind: "collection", postId: colMatch[1] } as const)
+                      : undefined;
+                  openCommunityDestination(
+                    target,
                     title,
-                    canPackAnthology: Boolean(canPackAnthology),
-                  });
+                    Boolean(canPackAnthology && anthologySource),
+                    anthologySource,
+                  );
                 }}
               />
             )
@@ -1575,6 +2099,8 @@ export function App() {
             <ProfileView
               interfacePaper={state.prefs.interfacePaper}
               isDark={resolvedShellDark}
+              accountScope={state.accountScope ?? null}
+              versionLabel="v0.3.0"
               bookCount={state.books.length}
               noteCount={state.marks.length}
               {...(state.marks[0]
@@ -1586,6 +2112,7 @@ export function App() {
                   ? "原生标准 SQLite (无 SQLCipher) · WAL"
                   : "本地持久化存储 · 个人与共读双分区"
               }
+              onLoginOrSwitch={openLoginFlow}
               onChangeInterfacePaper={(interfacePaper) =>
                 commitState((prev) => ({ ...prev, prefs: { ...prev.prefs, interfacePaper } }))
               }
@@ -1593,11 +2120,265 @@ export function App() {
               onOpenAllNotes={() => setProfileSubView("notes")}
               onOpenByosSync={() => setProfileSubView("sync")}
               onOpenAppearanceSettings={() => setProfileSubView("appearance")}
+              onOpenStorageInfo={() => setInfoModal("storage")}
+              onOpenAbout={() => setInfoModal("about")}
               {...(ENABLE_P0B_HARNESS ? { onOpenDiagnostics: () => setDiagOpen(true) } : {})}
             />
           )}
         </MobileShellFrame>
       )}
+
+      {/* P1-18: Recoverable Salon Outbox Queue (`pending`, `retrying`, and `needs_user_action`) */}
+      {outboxOpen ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="展厅随笔待发队列"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--bg-backdrop)] p-3 sm:items-center"
+        >
+          <section
+            className="flex max-h-[82dvh] w-full max-w-[540px] flex-col border border-[var(--border-control)] bg-[var(--bg-sheet)] p-4 text-[var(--ink-primary)]"
+            style={{ boxShadow: "var(--shadow-popover)" }}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-hair)] pb-2">
+              <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[16px] font-medium">
+                展厅随笔待发队列（{salonOutbox.length}）
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭随笔队列"
+                onClick={() => {
+                  setOutboxOpen(false);
+                  setEditingOutboxId(null);
+                }}
+                className="inline-flex h-[44px] w-[44px] items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <div className="ps-drawer-scroll mt-3 flex flex-col gap-3">
+              {salonOutbox.length === 0 ? (
+                <p className="ps-ui-micro py-6 text-center text-[var(--ink-muted)]">
+                  当前没有待发送或需处理的展厅随笔草稿。
+                </p>
+              ) : (
+                salonOutbox.map((item) => {
+                  const isEditing = editingOutboxId === item.id;
+                  const stateLabel =
+                    item.state === "needs_user_action"
+                      ? "需修改后重试"
+                      : item.state === "retrying"
+                        ? "等待重试"
+                        : "待联网发布";
+                  return (
+                    <article
+                      key={item.id}
+                      className="border border-[var(--border-hair)] bg-[var(--bg-page)] p-3"
+                      style={{
+                        borderLeft:
+                          item.state === "needs_user_action"
+                            ? "2px solid var(--accent-vermilion)"
+                            : "2px dashed var(--zone-salon-accent)",
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2 ps-ui-micro text-[var(--ink-muted)]">
+                        <span>{item.draft.title || "无标题随笔"}</span>
+                        <span>{stateLabel}</span>
+                      </div>
+                      {isEditing ? (
+                        <div className="mt-2 flex flex-col gap-2">
+                          <textarea
+                            rows={3}
+                            value={editingOutboxBody}
+                            onChange={(e) => setEditingOutboxBody(e.target.value)}
+                            className="w-full border border-[var(--border-control)] bg-[var(--bg-sheet)] p-2 font-[family-name:var(--font-body-serif)] text-[14px] text-[var(--ink-primary)]"
+                          />
+                          <div className="flex justify-end gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setEditingOutboxId(null)}
+                              className="min-h-[44px] border border-[var(--border-hair)] bg-transparent px-3 ps-ui-micro text-[var(--ink-secondary)] cursor-pointer"
+                            >
+                              取消
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const scope = stateRef.current.accountScope ?? null;
+                                if (!scope) return;
+                                void (async () => {
+                                  const dual = await ensureDualStore();
+                                  if (dual) {
+                                    const acct = await dual.account(scope);
+                                    await updateSalonDraft(acct, item.id, {
+                                      ...item.draft,
+                                      bodyMarkdown: editingOutboxBody,
+                                    });
+                                  }
+                                  const tok = await SecureStorage.get(deviceBearerKey(scope)).catch(
+                                    () => null,
+                                  );
+                                  const rem =
+                                    typeof tok === "string" && tok
+                                      ? await flushDurableSalonOutbox(scope, tok)
+                                      : await loadAccountSalonOutbox(scope);
+                                  setSalonOutbox(rem);
+                                  setEditingOutboxId(null);
+                                })().catch(() => {});
+                              }}
+                              className="min-h-[44px] border border-[var(--ink-primary)] bg-[var(--bg-sheet)] px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                            >
+                              保存并重试
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <p className="mt-1.5 mb-2 line-clamp-3 font-[family-name:var(--font-body-serif)] text-[14px] leading-[1.6] text-[var(--ink-primary)]">
+                            {item.draft.bodyMarkdown}
+                          </p>
+                          <div className="flex flex-wrap items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingOutboxId(item.id);
+                                setEditingOutboxBody(item.draft.bodyMarkdown);
+                              }}
+                              className="min-h-[44px] border-0 bg-transparent px-0 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                            >
+                              编辑草稿
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const scope = stateRef.current.accountScope ?? null;
+                                if (!scope) return;
+                                void (async () => {
+                                  const dual = await ensureDualStore();
+                                  if (dual) {
+                                    const acct = await dual.account(scope);
+                                    await retrySalonDraft(acct, item.id);
+                                  }
+                                  const tok = await SecureStorage.get(deviceBearerKey(scope)).catch(
+                                    () => null,
+                                  );
+                                  const rem =
+                                    typeof tok === "string" && tok
+                                      ? await flushDurableSalonOutbox(scope, tok)
+                                      : await loadAccountSalonOutbox(scope);
+                                  setSalonOutbox(rem);
+                                })().catch(() => {});
+                              }}
+                              className="min-h-[44px] border-0 bg-transparent px-0 ps-ui-micro text-[var(--zone-salon-ink)] cursor-pointer"
+                            >
+                              立即重试
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const scope = stateRef.current.accountScope ?? null;
+                                if (!scope) return;
+                                void (async () => {
+                                  const dual = await ensureDualStore();
+                                  if (dual) {
+                                    const acct = await dual.account(scope);
+                                    await deleteSalonDraft(acct, item.id);
+                                  }
+                                  const rem = await loadAccountSalonOutbox(scope).catch(() =>
+                                    salonOutbox.filter((x) => x.id !== item.id),
+                                  );
+                                  setSalonOutbox(rem);
+                                })().catch(() => {});
+                              }}
+                              className="min-h-[44px] border-0 bg-transparent px-0 ps-ui-micro text-[var(--ink-muted)] cursor-pointer"
+                            >
+                              删除
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </article>
+                  );
+                })
+              )}
+            </div>
+          </section>
+        </div>
+      ) : null}
+
+      {/* P2-32: Release-available Storage & About v0.3.0 Info Modal */}
+      {infoModal !== "none" ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={infoModal === "storage" ? "本机存储与缓存" : "版本与说明"}
+          className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--bg-backdrop)] p-3 sm:items-center"
+        >
+          <section
+            className="flex max-h-[82dvh] w-full max-w-[500px] flex-col border border-[var(--border-control)] bg-[var(--bg-sheet)] p-4 text-[var(--ink-primary)]"
+            style={{ boxShadow: "var(--shadow-popover)" }}
+          >
+            <div className="flex items-center justify-between border-b border-[var(--border-hair)] pb-2">
+              <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[16px] font-medium">
+                {infoModal === "storage" ? "本机存储与双分区隔离" : "破晓 PowlShaw App v0.3.0"}
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭弹窗"
+                onClick={() => setInfoModal("none")}
+                className="inline-flex h-[44px] w-[44px] items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <div className="ps-drawer-scroll mt-3 flex flex-col gap-2.5 text-[14px] leading-[1.7] text-[var(--ink-secondary)]">
+              {infoModal === "storage" ? (
+                <>
+                  <p className="m-0">
+                    存储引擎：
+                    {state.storageBackend === "sqlite-native"
+                      ? "原生标准 SQLite（WAL · FTS5 secure-delete=1 · 无 SQLCipher）"
+                      : "浏览器本地持久化双分区回退"}
+                  </p>
+                  <p className="m-0">
+                    个人书架（personal）：{state.books.filter(isPersonalBook).length} 本书 ·
+                    与站内账号数据物理隔离
+                  </p>
+                  <p className="m-0">
+                    站内账号分区（accounts）：
+                    {state.accountScope
+                      ? `${state.books.filter((b) => !isPersonalBook(b)).length} 本站内共读/合订书`
+                      : "未登录"}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="m-0">版本：v0.3.0（Build 300 · 本地优先移动阅读器 V2）</p>
+                  <p className="m-0">
+                    随包 6 族 46 枚 SIL OFL 1.1 开源字体离线可用；阅读内核采用无脚本隔离容器与 MIT
+                    协议 foliate-js 补丁引擎。
+                  </p>
+                  <p className="m-0">
+                    个人导入电子书与笔记不上传破晓服务器，支持本地备份或自备云盘（BYOS）同步。
+                  </p>
+                  {ENABLE_P0B_HARNESS ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setInfoModal("none");
+                        setDiagOpen(true);
+                      }}
+                      className="mt-2 min-h-[44px] border border-[var(--border-control)] bg-transparent px-3 ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+                    >
+                      打开开发自检面板
+                    </button>
+                  ) : null}
+                </>
+              )}
+            </div>
+          </section>
+        </div>
+      ) : null}
 
       {activeConflictId && conflicts.find((c) => c.id === activeConflictId) ? (
         <ConflictMergeSheet

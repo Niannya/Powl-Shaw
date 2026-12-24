@@ -10,7 +10,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
-import { changeTheme, createTextLocator, JumpHistory, type TextLocator } from "@powlshaw/contracts";
+import {
+  changeTheme,
+  createTextLocator,
+  JumpHistory,
+  type PureFootnoteRun,
+  type TextLocator,
+} from "@powlshaw/contracts";
 import {
   buildReadingSurfaceVars,
   ChapterEndRitual,
@@ -31,7 +37,6 @@ import { Icon, Stamp } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
 import { formatDurationCompact, type ReadingDayRecord } from "@/stats/ReadingCalendarView";
 import { encodingPreview } from "@/formats/txt-stream";
-import { redecodeTxtBook } from "@/formats/importer";
 import type { ByteSource } from "@/formats/streaming-zip";
 import {
   computeOpticalFontSize,
@@ -41,14 +46,35 @@ import {
   type HighlightColor,
   type HighlightStyle,
 } from "@/lib/mobile-tokens";
-import { hasNativeReader, openNativeReader, PowlShawReaderHost } from "@/native";
-import type {
-  BookChapter,
-  BookProgress,
-  ReaderPrefs,
-  StoredBook,
-  StoredMark,
+import { hasNativeReader, openNativeReader, PowlShawReaderHost, type TopLayer } from "@/native";
+import { loadAsset, rawPath } from "@/storage/asset-store";
+import {
+  redecodeTxtBookFromStoredBytes,
+  resolveEpubChapterHtml,
+  type BookChapter,
+  type BookProgress,
+  type ReaderPrefs,
+  type StoredBook,
+  type StoredMark,
 } from "@/storage/golden-store";
+
+export interface SharedChapterAnnotation {
+  readonly id: string;
+  readonly chapterIndex: number;
+  readonly author: string;
+  readonly timeLabel: string;
+  readonly body: string;
+}
+
+function preferredScrollBehavior(): ScrollBehavior {
+  if (
+    typeof window !== "undefined" &&
+    window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches
+  ) {
+    return "auto";
+  }
+  return "smooth";
+}
 
 interface ActiveSelection {
   readonly chapterIndex: number;
@@ -66,15 +92,19 @@ function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function buildSanitizedChapterHtml(chapter: BookChapter): string {
-  const paras = chapter.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n");
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(chapter.title)}</title><style>body{margin:0;padding:20px;font-family:serif;line-height:1.8}</style></head><body><h1>${escapeHtml(chapter.title)}</h1>${paras}</body></html>`;
+function buildSanitizedChapterHtml(chapter: BookChapter, resolvedBodyHtml?: string): string {
+  const body =
+    resolvedBodyHtml && resolvedBodyHtml.trim().length > 0
+      ? resolvedBodyHtml
+      : `<h1>${escapeHtml(chapter.title)}</h1>${chapter.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n")}`;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(chapter.title)}</title><style>body{margin:0;padding:20px;font-family:serif;line-height:1.8}img{max-width:100%;height:auto;display:block;margin:12px auto}</style></head><body>${body}</body></html>`;
 }
 
 export function GoldenReaderView({
   book,
   progress,
   marks,
+  sharedAnnotations = [],
   memo,
   prefs,
   accountScope = null,
@@ -89,11 +119,14 @@ export function GoldenReaderView({
   onReplaceBook,
   onQueueSalonNote,
   onOpenCommunityUrl,
+  onTopLayerChange,
+  dismissTopLayerSignal = 0,
   onExit,
 }: Readonly<{
   book: StoredBook;
   progress: BookProgress;
   marks: readonly StoredMark[];
+  sharedAnnotations?: readonly SharedChapterAnnotation[];
   memo: string;
   prefs: ReaderPrefs;
   accountScope?: string | null;
@@ -108,6 +141,8 @@ export function GoldenReaderView({
   onReplaceBook?: (nextBook: StoredBook, reboundMarks: readonly StoredMark[]) => void;
   onQueueSalonNote?: (payload: SalonNoteDraftPayload) => Promise<void> | void;
   onOpenCommunityUrl?: (url: string, title: string) => void;
+  onTopLayerChange?: (layer: TopLayer) => void;
+  dismissTopLayerSignal?: number;
   onExit: () => void;
 }>) {
   const [hudVisible, setHudVisible] = useState(true);
@@ -160,6 +195,21 @@ export function GoldenReaderView({
     });
   };
   const [isolatedStatus, setIsolatedStatus] = useState<string>("");
+  const [isolatedSessionNonce, setIsolatedSessionNonce] = useState(0);
+  const [resolvedChapterHtml, setResolvedChapterHtml] = useState<string | null>(null);
+  const [nativeFootnoteRuns, setNativeFootnoteRuns] = useState<readonly PureFootnoteRun[] | null>(
+    null,
+  );
+  const [viewportDims, setViewportDims] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 390,
+    h: typeof window !== "undefined" ? window.innerHeight : 844,
+  }));
+  useEffect(() => {
+    const onResize = () => setViewportDims({ w: window.innerWidth, h: window.innerHeight });
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  const compactLandscape = viewportDims.h < 500 && viewportDims.w > viewportDims.h;
   const [txtPreviewWindows, setTxtPreviewWindows] = useState<
     Awaited<ReturnType<typeof encodingPreview>> | undefined
   >(undefined);
@@ -194,18 +244,123 @@ export function GoldenReaderView({
   const paperIndex = computePaperIndex(book.stableIdentity);
   const chapterSharedAnnotations = useMemo(
     () =>
-      book.sourceKind === "reading_book" && chapterIndex === 0
-        ? [
-            {
-              id: "sample-ch1-1",
-              author: "林晚",
-              timeLabel: "共读室",
-              body: "六点钟声与东石堤薄雾的呼应把全书的节拍稳稳立住了。",
-            },
-          ]
+      book.sourceKind === "reading_book"
+        ? sharedAnnotations.filter((note) => note.chapterIndex === chapterIndex)
         : [],
-    [book.sourceKind, chapterIndex],
+    [book.sourceKind, chapterIndex, sharedAnnotations],
   );
+
+  // Resolve persisted EPUB/fixed-layout HTML & inline image URLs cleanly (`P1-11`)
+  useEffect(() => {
+    let active = true;
+    let dispose: (() => void) | undefined;
+    if (chapter.sanitizedHtml) {
+      void resolveEpubChapterHtml(book, chapter, bookPartition ?? undefined)
+        .then((res) => {
+          if (!active) {
+            res.dispose();
+            return;
+          }
+          dispose = res.dispose;
+          setResolvedChapterHtml(res.sanitizedHtml ?? null);
+        })
+        .catch(() => {
+          if (active) setResolvedChapterHtml(chapter.sanitizedHtml ?? null);
+        });
+    } else {
+      setResolvedChapterHtml(null);
+    }
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [book, chapter, bookPartition]);
+
+  // Report topmost active reader layer to Android 16 Predictive Back state machine (`P1-21`)
+  const activeTopLayer: TopLayer = useMemo(() => {
+    if (activeFootnoteId || nativeFootnoteRuns) return "FootnoteSlip";
+    if (excerptModalQuote || salonSeed || moreMenuOpen) return "Sheet";
+    if (drawer === "frontispiece") return "Frontispiece";
+    if (drawer === "search" || lookupTerm) return "SearchPreview";
+    if (drawer !== "none") return "Sheet";
+    if (selection) return "SelectionDock";
+    if (jumpMenuOpen) return "JumpMemorySlip";
+    return "None";
+  }, [
+    activeFootnoteId,
+    nativeFootnoteRuns,
+    excerptModalQuote,
+    salonSeed,
+    moreMenuOpen,
+    drawer,
+    lookupTerm,
+    selection,
+    jumpMenuOpen,
+  ]);
+
+  useEffect(() => {
+    onTopLayerChange?.(activeTopLayer);
+  }, [activeTopLayer, onTopLayerChange]);
+
+  const dismissOneLayerRef = useRef<() => boolean>(() => false);
+  dismissOneLayerRef.current = () => {
+    if (activeFootnoteId || nativeFootnoteRuns) {
+      setActiveFootnoteId(null);
+      setNativeFootnoteRuns(null);
+      return true;
+    }
+    if (moreMenuOpen) {
+      setMoreMenuOpen(false);
+      return true;
+    }
+    if (excerptModalQuote) {
+      setExcerptModalQuote(null);
+      return true;
+    }
+    if (salonSeed) {
+      setSalonSeed(null);
+      return true;
+    }
+    if (drawer !== "none") {
+      setDrawer("none");
+      return true;
+    }
+    if (lookupTerm) {
+      setLookupTerm(null);
+      return true;
+    }
+    if (selection) {
+      setSelection(null);
+      return true;
+    }
+    if (jumpMenuOpen) {
+      setJumpMenuOpen(false);
+      return true;
+    }
+    return false;
+  };
+
+  const lastDismissSignalRef = useRef(dismissTopLayerSignal);
+  useEffect(() => {
+    if (dismissTopLayerSignal === lastDismissSignalRef.current) return;
+    lastDismissSignalRef.current = dismissTopLayerSignal;
+    dismissOneLayerRef.current();
+  }, [dismissTopLayerSignal]);
+
+  // Restore focus to trigger when modal overlays close (`P2-31` / Modern Web Guidance)
+  const modalTriggerRef = useRef<HTMLElement | null>(null);
+  const hasModalOverlay = drawer === "frontispiece" || drawer === "exlibris";
+  useEffect(() => {
+    if (hasModalOverlay) {
+      modalTriggerRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      return () => {
+        modalTriggerRef.current?.focus();
+        modalTriggerRef.current = null;
+      };
+    }
+    return undefined;
+  }, [hasModalOverlay]);
 
   const systemDark =
     typeof window !== "undefined" &&
@@ -251,7 +406,9 @@ export function GoldenReaderView({
     }
   }, [canUseIsolatedReader, isolatedViewActive]);
 
-  // Native isolated ReaderHostPort container session (Plan C preferred, Plan A′ auto-fallback)
+  // Native isolated ReaderHostPort container session (Plan C preferred, Plan A′ auto-fallback; `P1-12` + `P1-05`)
+  const progressRef = useRef(progress);
+  progressRef.current = progress;
   useEffect(() => {
     if (!isolatedViewActive || !canUseIsolatedReader || !bookPartition) return;
     let cancelled = false;
@@ -265,15 +422,65 @@ export function GoldenReaderView({
           ...bookPartition,
           bookId: book.id,
           path: chapterFile,
-          html: buildSanitizedChapterHtml(chapter),
+          html: buildSanitizedChapterHtml(chapter, chapter.sanitizedHtml),
         });
         if (cancelled) return;
         const port = await openNativeReader(
-          { ...bookPartition, bookId: book.id, plan: "C" },
+          {
+            ...bookPartition,
+            bookId: book.id,
+            plan: "C",
+            insets: { top: 56, bottom: 60, left: 0, right: 0 },
+          },
           isolatedFrameRef.current,
           (ev) => {
-            if (ev.type === "opened") setIsolatedStatus(`隔离容器已就绪（${port.session.plan}）`);
-            if (ev.type === "error") setIsolatedStatus(`容器提示：${ev.code}`);
+            if (cancelled) return;
+            if (ev.type === "opened") {
+              setIsolatedStatus(`隔离容器已就绪（${port.session.plan}）`);
+            } else if (ev.type === "selection") {
+              setSelection({
+                chapterIndex,
+                locator: ev.locator,
+                quote: ev.text,
+              });
+              setDrawer("none");
+            } else if (ev.type === "footnoteTap") {
+              setNativeFootnoteRuns(ev.runs);
+            } else if (ev.type === "position" && "locator" in ev.position) {
+              const cur = progressRef.current;
+              const pIdx = ev.position.locator.paragraphIndex;
+              const computedPct =
+                book.chapters.length <= 1
+                  ? Math.min(
+                      99,
+                      Math.round(((pIdx + 1) / Math.max(1, chapter.paragraphs.length)) * 100),
+                    )
+                  : Math.round(
+                      ((chapterIndex + (pIdx + 1) / Math.max(1, chapter.paragraphs.length)) /
+                        book.chapters.length) *
+                        100,
+                    );
+              onUpdateProgress({
+                ...cur,
+                chapterIndex,
+                locator: ev.position.locator,
+                progressPct: Math.max(cur.progressPct, computedPct),
+                updatedAt: Date.now(),
+              });
+            } else if (ev.type === "intent") {
+              if (ev.intent === "showControls") setHudVisible((v) => !v);
+              else if (ev.intent === "showAnnotations") setDrawer("notes");
+              else if (ev.intent === "back") {
+                if (!dismissOneLayerRef.current()) onExit();
+              }
+            } else if (ev.type === "error") {
+              if (ev.code === "SESSION_EXPIRED") {
+                setIsolatedStatus("阅读会话已自动续期重连……");
+                setIsolatedSessionNonce((n) => n + 1);
+              } else {
+                setIsolatedStatus(`容器提示：${ev.code}`);
+              }
+            }
           },
         );
         closeHandle = port.close;
@@ -281,13 +488,16 @@ export function GoldenReaderView({
           port.close();
           return;
         }
+        const initialLocator =
+          progressRef.current.locator ?? createTextLocator(chapter.paragraphs[0] ?? "", 0, 0, 0);
+        const contentRevision = Math.max(1, chapter.contentRevision ?? book.contentRevision ?? 1);
         port.send({
           type: "open",
           bookId: book.id,
-          contentRevision: 1,
+          contentRevision,
           position: {
             spineItemId: chapterFile,
-            locator: createTextLocator(chapter.paragraphs[0] ?? "", 0, 0, 0),
+            locator: initialLocator,
           },
         });
         port.send(
@@ -308,6 +518,7 @@ export function GoldenReaderView({
       } catch (err) {
         if (!cancelled) {
           setIsolatedStatus(err instanceof Error ? err.message : "无法启动原生隔离容器");
+          setIsolatedViewActive(false);
         }
       }
     })();
@@ -318,7 +529,11 @@ export function GoldenReaderView({
     };
   }, [
     isolatedViewActive,
+    isolatedSessionNonce,
+    canUseIsolatedReader,
     book.id,
+    book.contentRevision,
+    book.chapters.length,
     chapter,
     chapterIndex,
     effectiveDark,
@@ -328,6 +543,8 @@ export function GoldenReaderView({
     prefs.nightPaper,
     prefs.spacingPreset,
     bookPartition,
+    onUpdateProgress,
+    onExit,
   ]);
 
   const chapterMarks = useMemo(
@@ -419,7 +636,9 @@ export function GoldenReaderView({
     setEditingMarkId(null);
     setUndoSnapshot(null);
     setHasUnsavedEdit(false);
-    paragraphRefs.current.get(clampedPara)?.scrollIntoView({ block: "center", behavior: "smooth" });
+    paragraphRefs.current
+      .get(clampedPara)
+      ?.scrollIntoView({ block: "center", behavior: preferredScrollBehavior() });
   };
 
   const handleReturnJump = (target?: JumpMemoryEntry) => {
@@ -592,6 +811,18 @@ export function GoldenReaderView({
     };
   }, [book.id, book.title, onAddReadingSeconds]);
 
+  // Independent Escape handler — never gated behind volume-key page-turn setting (`P2-31`)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (dismissOneLayerRef.current()) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   // Bluetooth page turner & external keyboard etiquette (`visual-system.md §3.5, §4.2`)
   useEffect(() => {
     if (!prefs.volumeKeyTurn) return;
@@ -609,13 +840,7 @@ export function GoldenReaderView({
         } else if (action === "bookmark") {
           toggleBookmark();
         } else if (action === "close") {
-          if (moreMenuOpen) setMoreMenuOpen(false);
-          else if (excerptModalQuote) setExcerptModalQuote(null);
-          else if (drawer !== "none") setDrawer("none");
-          else if (selection) setSelection(null);
-          else if (activeFootnoteId) setActiveFootnoteId(null);
-          else if (lookupTerm) setLookupTerm(null);
-          else onExit();
+          if (!dismissOneLayerRef.current()) onExit();
         }
       },
     );
@@ -863,18 +1088,35 @@ export function GoldenReaderView({
               role="menuitem"
               onClick={() => {
                 setMoreMenuOpen(false);
-                const rawBytes = new TextEncoder().encode(
-                  book.chapters.map((c) => `${c.title}\n${c.paragraphs.join("\n")}`).join("\n\n"),
-                );
-                const txtSource: ByteSource = {
-                  size: rawBytes.byteLength,
-                  async read(offset, length) {
-                    return rawBytes.slice(offset, offset + length);
-                  },
-                };
-                void encodingPreview(txtSource)
-                  .then((w) => setTxtPreviewWindows(w))
-                  .catch(() => setTxtPreviewWindows(undefined));
+                void (async () => {
+                  let rawBytes: Uint8Array | null = null;
+                  try {
+                    rawBytes = await loadAsset({
+                      ...(bookPartition ?? { partition: "personal" as const }),
+                      bookId: book.id,
+                      path: rawPath,
+                      mimeType: "application/octet-stream",
+                    });
+                  } catch {
+                    rawBytes = null;
+                  }
+                  const bytes =
+                    rawBytes && rawBytes.byteLength > 0
+                      ? rawBytes
+                      : new TextEncoder().encode(
+                          book.chapters
+                            .map((c) => `${c.title}\n${c.paragraphs.join("\n")}`)
+                            .join("\n\n"),
+                        );
+                  const txtSource: ByteSource = {
+                    size: bytes.byteLength,
+                    async read(offset, length) {
+                      return bytes.slice(offset, offset + length);
+                    },
+                  };
+                  const w = await encodingPreview(txtSource);
+                  setTxtPreviewWindows(w);
+                })().catch(() => setTxtPreviewWindows(undefined));
                 setDrawer("encoding");
               }}
               className="flex min-h-[44px] items-center justify-between border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
@@ -1024,13 +1266,38 @@ export function GoldenReaderView({
 
       {/* Main Book Content OR Live Native Isolated ReaderHostPort Frame */}
       {isolatedViewActive && canUseIsolatedReader ? (
-        <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col px-4 pb-20">
+        <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col px-4 pb-24">
           <div className="ps-ui-micro pb-2 text-[var(--ink-muted)]">{isolatedStatus}</div>
           <iframe
             ref={isolatedFrameRef}
             title={chapter.title}
             className="min-h-[65dvh] w-full flex-1 border border-[var(--border-hair)] bg-[var(--bg-sheet)]"
           />
+          {book.sourceKind === "reading_book" &&
+          !hideSharedBubbles &&
+          chapterSharedAnnotations.length > 0 ? (
+            <section className="mt-4 border-t border-[var(--border-hair)] pt-4">
+              <div className="ps-ui-micro mb-3 text-[var(--ink-muted)]">
+                本章共享批注（默认显示）
+              </div>
+              <div className="flex flex-col gap-3">
+                {chapterSharedAnnotations.map((note) => (
+                  <div
+                    key={note.id}
+                    className="pl-3"
+                    style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
+                  >
+                    <div className="ps-ui-micro text-[var(--ink-muted)]">
+                      {note.author} · {note.timeLabel}
+                    </div>
+                    <p className="mt-1 mb-0 text-[14px] leading-[1.68] text-[var(--ink-primary)]">
+                      {note.body}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            </section>
+          ) : null}
         </div>
       ) : (
         <main
@@ -1044,16 +1311,43 @@ export function GoldenReaderView({
             bookmarked={isBookmarked}
           />
 
-          <div
-            className={
-              prefs.writingMode === "vertical"
-                ? "ml-auto block h-[340px] w-full overflow-x-auto py-2"
-                : "flex flex-col"
-            }
-            style={prefs.writingMode === "vertical" ? { writingMode: "vertical-rl" } : undefined}
-          >
-            {chapter.paragraphs.map((para, idx) => renderParagraph(para, idx))}
-          </div>
+          {resolvedChapterHtml &&
+          (chapter.isFixedLayout ||
+            (chapter.paragraphs.length === 0 && resolvedChapterHtml.trim().length > 0)) ? (
+            <div
+              className="ps-epub-rich-body py-2 text-[var(--ink-primary)] [&_img]:mx-auto [&_img]:my-3 [&_img]:block [&_img]:h-auto [&_img]:max-w-full"
+              style={{
+                fontFamily: activeFont.cssFamily,
+                fontSize: `${opticalSize}px`,
+                lineHeight:
+                  prefs.spacingPreset === "compact"
+                    ? 1.7
+                    : prefs.spacingPreset === "relaxed"
+                      ? 1.9
+                      : 1.8,
+              }}
+              dangerouslySetInnerHTML={{ __html: resolvedChapterHtml }}
+            />
+          ) : (
+            <div
+              className={
+                prefs.writingMode === "vertical"
+                  ? "ml-auto block h-[340px] w-full overflow-x-auto py-2"
+                  : "flex flex-col"
+              }
+              style={prefs.writingMode === "vertical" ? { writingMode: "vertical-rl" } : undefined}
+            >
+              {chapter.paragraphs.map((para, idx) => renderParagraph(para, idx))}
+              {resolvedChapterHtml && /<img\b/i.test(resolvedChapterHtml) ? (
+                <div
+                  className="mt-4 [&_img]:mx-auto [&_img]:my-3 [&_img]:block [&_img]:h-auto [&_img]:max-w-full"
+                  dangerouslySetInnerHTML={{
+                    __html: resolvedChapterHtml.replace(/<(?!img\b)[^>]*>[\s\S]*?<\/[^>]+>/gi, ""),
+                  }}
+                />
+              ) : null}
+            </div>
+          )}
 
           {statusNote ? (
             <p role="status" className="ps-ui-micro mt-3 text-[var(--accent-vermilion-ink)]">
@@ -1109,7 +1403,7 @@ export function GoldenReaderView({
         </main>
       )}
 
-      {/* In-Place Footnote Slip */}
+      {/* In-Place Footnote Slip (both DOM footnotes & isolated ReaderHost `footnoteTap.runs`) */}
       {activeFootnote ? (
         <div className="fixed inset-x-0 bottom-[calc(56px+var(--safe-area-bottom))] z-30 mx-auto max-w-[720px]">
           <FootnoteSlip
@@ -1488,72 +1782,28 @@ export function GoldenReaderView({
             }
             {...(txtPreviewWindows ? { previewWindows: txtPreviewWindows } : {})}
             onApplyEncoding={(enc) => {
-              const rawBytes = new TextEncoder().encode(
-                book.chapters.map((c) => `${c.title}\n${c.paragraphs.join("\n")}`).join("\n\n"),
-              );
-              const txtSource: ByteSource = {
-                size: rawBytes.byteLength,
-                async read(offset, length) {
-                  return rawBytes.slice(offset, offset + length);
-                },
-              };
-              const markInputs = bookMarks.map((m) => ({
-                id: m.id,
-                locator: createTextLocator(
-                  book.chapters[m.chapterIndex]?.paragraphs[m.paragraphIndex] ?? "",
-                  m.startUtf16,
-                  m.endUtf16,
-                  m.paragraphIndex,
-                ),
-                quote: m.quote,
-                sourceMark: m,
-              }));
-              void redecodeTxtBook(
-                txtSource,
+              void redecodeTxtBookFromStoredBytes(
+                book,
                 enc,
-                { generation: 1, marks: markInputs },
-                {
-                  swap: (draft) => {
-                    const nextChapters: BookChapter[] = draft.chapters.map((ch, idx) => {
-                      const nextCh = draft.chapters[idx + 1];
-                      const end = nextCh ? nextCh.paragraphIndex : draft.paragraphs.length;
-                      return {
-                        id: `txt-redecoded-${idx}`,
-                        ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
-                        title: ch.title,
-                        paragraphs: draft.paragraphs
-                          .slice(ch.paragraphIndex, end)
-                          .map((p) => p.text),
-                        footnotes: [],
-                      };
-                    });
-                    const reboundMarks: StoredMark[] = draft.marks.map((rm) => ({
-                      ...rm.sourceMark,
-                      paragraphIndex: rm.locator.paragraphIndex,
-                      startUtf16: rm.locator.startUtf16,
-                      endUtf16: rm.locator.endUtf16,
-                      // Map engine `bound` -> schema `anchored`; keep `needs_relocation` intact.
-                      anchorState: rm.anchor_state === "bound" ? "anchored" : "needs_relocation",
-                    }));
-                    onReplaceBook?.(
-                      { ...book, txtEncoding: enc, chapters: nextChapters },
-                      reboundMarks,
-                    );
-                    const needsReloc = reboundMarks.filter(
-                      (m) => m.anchorState === "needs_relocation",
-                    ).length;
-                    setStatusNote(
-                      needsReloc > 0
-                        ? `已切换为 ${enc.toUpperCase()}（${needsReloc} 条待重新定位）`
-                        : `已切换为 ${enc.toUpperCase()}（划线已无损重绑）`,
-                    );
-                  },
-                },
-              ).catch((err) => {
-                setStatusNote(
-                  err instanceof Error ? `编码切换失败：${err.message}` : "编码切换失败",
-                );
-              });
+                bookPartition ?? { partition: "personal" },
+                bookMarks,
+              )
+                .then(({ book: nextBook, marks: reboundMarks }) => {
+                  onReplaceBook?.(nextBook, reboundMarks);
+                  const needsReloc = reboundMarks.filter(
+                    (m) => m.anchorState === "needs_relocation",
+                  ).length;
+                  setStatusNote(
+                    needsReloc > 0
+                      ? `已切换为 ${enc.toUpperCase()}（${needsReloc} 条待重新定位）`
+                      : `已切换为 ${enc.toUpperCase()}（划线已无损重绑）`,
+                  );
+                })
+                .catch((err) => {
+                  setStatusNote(
+                    err instanceof Error ? `编码切换失败：${err.message}` : "编码切换失败",
+                  );
+                });
               setDrawer("none");
             }}
             onClose={() => setDrawer("none")}
@@ -1606,11 +1856,21 @@ export function GoldenReaderView({
       ) : null}
 
       {drawer === "frontispiece" ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[var(--bg-backdrop)] p-4">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="合订卷扉页"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[var(--bg-backdrop)] p-4"
+          style={{
+            paddingTop: "calc(16px + var(--safe-area-top))",
+            paddingBottom: "calc(16px + var(--safe-area-bottom))",
+          }}
+        >
           <div className="w-full max-w-[780px]">
             <div className="mb-2 flex justify-end">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setDrawer("none")}
                 aria-label="关闭扉页"
                 className="inline-flex h-[44px] w-[44px] items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] cursor-pointer"
@@ -1619,7 +1879,7 @@ export function GoldenReaderView({
               </button>
             </div>
             <AnthologyFrontispiece
-              compactLandscape={typeof window !== "undefined" && window.innerHeight < 500}
+              compactLandscape={compactLandscape}
               data={{
                 variant:
                   book.zoneAccent === "salon"
@@ -1651,12 +1911,36 @@ export function GoldenReaderView({
         />
       ) : null}
 
+      {nativeFootnoteRuns && !activeFootnote ? (
+        <div className="fixed inset-x-0 bottom-[calc(56px+var(--safe-area-bottom))] z-30 mx-auto max-w-[720px]">
+          <FootnoteSlip
+            label="注释"
+            runs={nativeFootnoteRuns}
+            onClose={() => setNativeFootnoteRuns(null)}
+          />
+        </div>
+      ) : null}
+
       {drawer === "exlibris" ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-backdrop)] p-4">
-          <div className="w-full max-w-[420px]">
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="读完纪念卡"
+          className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[var(--bg-backdrop)] p-4 sm:items-center"
+          style={{
+            paddingTop: "calc(16px + var(--safe-area-top))",
+            paddingBottom: "calc(16px + var(--safe-area-bottom))",
+          }}
+        >
+          <div
+            className={
+              compactLandscape ? "my-auto w-full max-w-[680px]" : "my-auto w-full max-w-[420px]"
+            }
+          >
             <div className="mb-2 flex justify-end">
               <button
                 type="button"
+                autoFocus
                 onClick={() => setDrawer("none")}
                 aria-label="关闭纪念卡"
                 className="inline-flex h-[44px] w-[44px] items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] cursor-pointer"
@@ -1665,6 +1949,7 @@ export function GoldenReaderView({
               </button>
             </div>
             <ExLibrisColophonPreview
+              compactLandscape={compactLandscape}
               stableIdentity={book.stableIdentity}
               title={book.title}
               author={book.author}

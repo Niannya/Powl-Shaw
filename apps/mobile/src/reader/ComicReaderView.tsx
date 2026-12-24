@@ -13,6 +13,8 @@ import {
 } from "@powlshaw/contracts";
 import { Icon } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
+import type { Partition, TopLayer } from "@/native";
+import { resolveComicPageUrls, type StoredBook } from "@/storage/golden-store";
 import type { ComicPageItem } from "@/storage/ui-types";
 
 export type { ComicPageItem };
@@ -43,22 +45,56 @@ function computeDefaultScrollMode(pages: readonly ComicPageItem[], singleCover: 
 export function ComicReaderView({
   bookId,
   title,
+  book,
+  partition,
   contentRevision = 1,
-  pages,
+  pages: rawPages,
   initialOrdinal = 0,
   initialDirection,
   onLocatorChange,
+  onTopLayerChange,
+  dismissTopLayerSignal = 0,
   onExit,
 }: Readonly<{
   bookId: string;
   title: string;
+  book?: StoredBook;
+  partition?: Partition;
   contentRevision?: number;
   pages: readonly ComicPageItem[];
   initialOrdinal?: number;
   initialDirection?: ComicReadDirection;
   onLocatorChange?: (locator: ComicLocator, progressPct: number) => void;
+  onTopLayerChange?: (layer: TopLayer) => void;
+  dismissTopLayerSignal?: number;
   onExit: () => void;
 }>) {
+  const [resolvedPages, setResolvedPages] = useState<readonly ComicPageItem[]>(rawPages);
+  useEffect(() => {
+    let active = true;
+    let dispose: (() => void) | undefined;
+    if (book && book.comicPages && book.comicPages.length > 0) {
+      void resolveComicPageUrls(book, partition)
+        .then((res) => {
+          if (!active) {
+            res.dispose();
+            return;
+          }
+          dispose = res.dispose;
+          setResolvedPages(res.pages);
+        })
+        .catch(() => {
+          if (active) setResolvedPages(rawPages);
+        });
+    } else {
+      setResolvedPages(rawPages);
+    }
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [book, partition, rawPages]);
+  const pages = resolvedPages;
   const [singleCover, setSingleCover] = useState(true);
   const [direction, setDirection] = useState<ComicReadDirection>(
     () => initialDirection ?? (computeDefaultScrollMode(pages, true) ? "scroll" : "rtl"),
@@ -187,14 +223,30 @@ export function ComicReaderView({
     return () => observer.disconnect();
   }, [direction, initialOrdinal, pages]);
 
-  // Revoke any ephemeral object URLs on unmount to prevent comic memory leaks
+  // Notify Predictive Back state machine whenever comic drawer opens/closes (`P1-21`)
   useEffect(() => {
-    return () => {
-      for (const p of pages) {
-        if (p.src.startsWith("blob:")) URL.revokeObjectURL(p.src);
+    onTopLayerChange?.(drawer !== "none" ? "Sheet" : "None");
+  }, [drawer, onTopLayerChange]);
+
+  const lastDismissRef = useRef(dismissTopLayerSignal);
+  useEffect(() => {
+    if (dismissTopLayerSignal === lastDismissRef.current) return;
+    lastDismissRef.current = dismissTopLayerSignal;
+    if (drawer !== "none") setDrawer("none");
+  }, [dismissTopLayerSignal, drawer]);
+
+  // Independent Escape dismissal works in both paginated AND vertical scroll modes (`P2-31`)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (drawer !== "none") {
+        e.preventDefault();
+        setDrawer("none");
       }
     };
-  }, [pages]);
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [drawer]);
 
   const goDelta = (delta: 1 | -1) => {
     if (!pages.length) return;

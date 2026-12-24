@@ -9,7 +9,7 @@ import { ArictiaButton, Icon } from "@/components/primitives";
 import {
   EXCERPT_STYLE_LIST,
   renderExcerptCardPng,
-  triggerBlobDownload,
+  saveOrDownloadBlob,
   type ExcerptCardStyle,
 } from "@/stats/exlibris-export";
 
@@ -53,7 +53,7 @@ export function ExcerptCardModal({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const pressedOutsideRef = useRef(false);
   const [style, setStyle] = useState<ExcerptCardStyle>("washi");
-  const [saved, setSaved] = useState(false);
+  const [saveStatus, setSaveStatus] = useState<"idle" | "saved" | "cancelled" | "error">("idle");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -73,16 +73,22 @@ export function ExcerptCardModal({
   const theme = PREVIEW_THEME[style];
 
   const handleSave = async () => {
-    const blob = await renderExcerptCardPng({
-      style,
-      quote,
-      bookTitle,
-      author,
-      ...(note ? { note } : {}),
-    });
-    triggerBlobDownload(blob, `powlshaw-excerpt-${style}.png`);
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1800);
+    setSaveStatus("idle");
+    try {
+      const blob = await renderExcerptCardPng({
+        style,
+        quote,
+        bookTitle,
+        author,
+        ...(note ? { note } : {}),
+      });
+      const outcome = await saveOrDownloadBlob(blob, `powlshaw-excerpt-${style}.png`, bookTitle);
+      setSaveStatus(outcome === "saved" ? "saved" : "cancelled");
+      window.setTimeout(() => setSaveStatus("idle"), 2000);
+    } catch {
+      setSaveStatus("error");
+      window.setTimeout(() => setSaveStatus("idle"), 2400);
+    }
   };
 
   const isOutsideCard = (e: React.PointerEvent<HTMLDialogElement>) => {
@@ -185,7 +191,13 @@ export function ExcerptCardModal({
           style={{ paddingBottom: "calc(12px + var(--safe-area-bottom))" }}
         >
           <ArictiaButton tone="zone" onClick={() => void handleSave()}>
-            {saved ? "已保存书摘图" : "保存图片"}
+            {saveStatus === "saved"
+              ? "已保存书摘图"
+              : saveStatus === "cancelled"
+                ? "已取消保存"
+                : saveStatus === "error"
+                  ? "保存失败，请重试"
+                  : "保存图片"}
           </ArictiaButton>
           <span className="ps-ui-micro text-[var(--ink-muted)]">横排 560px @2× PNG</span>
         </footer>

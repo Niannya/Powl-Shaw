@@ -8,7 +8,9 @@
  * - Uses orphan-character pullback (`balanceTitleLines`) so display titles NEVER leave a lone widow glyph.
  * - Pixel budget strictly <= 1.56M px (`1080 * 1440 = 1,555,200`) to avoid mobile WebView blank-canvas limits.
  */
+import { Capacitor } from "@capacitor/core";
 import { computePaperIndex } from "@/lib/mobile-tokens";
+import { DeviceBridge } from "@/native/device-bridge";
 
 export interface ExLibrisExportOptions {
   readonly stableIdentity: string;
@@ -406,4 +408,39 @@ export function triggerBlobDownload(blob: Blob, fileName: string) {
   anchor.click();
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function blobToBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+/**
+ * Acknowledged cross-platform file export (`P1-19`):
+ * - Native Android/iOS: calls `DeviceBridge.exportFile` (SAF `ACTION_CREATE_DOCUMENT` / `UIActivityViewController`)
+ *   and distinguishes real `"saved"` vs `"cancelled"` vs thrown failure.
+ * - Web browser fallback: uses blob anchor download and returns `"saved"`.
+ */
+export async function saveOrDownloadBlob(
+  blob: Blob,
+  fileName: string,
+  title?: string,
+): Promise<"saved" | "cancelled"> {
+  if (Capacitor.isNativePlatform()) {
+    const base64 = await blobToBase64(blob);
+    const res = await DeviceBridge.exportFile({
+      filename: fileName,
+      mimeType: blob.type || "application/octet-stream",
+      base64,
+      ...(title ? { title } : {}),
+    });
+    return res.status;
+  }
+  triggerBlobDownload(blob, fileName);
+  return "saved";
 }

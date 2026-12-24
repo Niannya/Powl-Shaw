@@ -15,7 +15,7 @@ import {
 } from "@/components/primitives";
 import { GhostImportCover } from "@/components/BunkoCover";
 import { computePaperIndex } from "@/lib/mobile-tokens";
-import { renderExLibrisPng, triggerBlobDownload } from "@/stats/exlibris-export";
+import { renderExLibrisPng, saveOrDownloadBlob } from "@/stats/exlibris-export";
 
 export type FrontispieceVariant = "contest-current" | "event-archive" | "salon-collection";
 
@@ -186,7 +186,9 @@ export function ExLibrisColophonPreview({
   compactLandscape?: boolean;
 }>) {
   const [attachQuote, setAttachQuote] = useState(false);
-  const [savedToast, setSavedToast] = useState(false);
+  const [exportFeedback, setExportFeedback] = useState<"idle" | "saved" | "cancelled" | "error">(
+    "idle",
+  );
   const paperIndex = computePaperIndex(stableIdentity);
 
   const cardNode = (
@@ -287,6 +289,7 @@ export function ExLibrisColophonPreview({
         <ArictiaButton
           tone="zone"
           onClick={() => {
+            setExportFeedback("idle");
             void renderExLibrisPng({
               stableIdentity,
               title,
@@ -296,22 +299,31 @@ export function ExLibrisColophonPreview({
               ...(totalDuration ? { totalDuration } : {}),
               ...(attachQuote ? { quote: sampleQuote } : {}),
             })
-              .then((blob) => {
-                triggerBlobDownload(blob, `powlshaw-exlibris-${finishedDate}.png`);
-                setSavedToast(true);
-                window.setTimeout(() => setSavedToast(false), 1800);
+              .then((blob) =>
+                saveOrDownloadBlob(blob, `powlshaw-exlibris-${finishedDate}.png`, title),
+              )
+              .then((outcome) => {
+                setExportFeedback(outcome === "saved" ? "saved" : "cancelled");
+                window.setTimeout(() => setExportFeedback("idle"), 2000);
               })
               .catch(() => {
-                setSavedToast(true);
-                window.setTimeout(() => setSavedToast(false), 1800);
+                setExportFeedback("error");
+                window.setTimeout(() => setExportFeedback("idle"), 2400);
               });
           }}
         >
-          {savedToast ? "已保存 3:4 藏书票" : "保存读完纪念卡"}
+          {exportFeedback === "saved"
+            ? "已保存 3:4 藏书票"
+            : exportFeedback === "cancelled"
+              ? "已取消保存"
+              : exportFeedback === "error"
+                ? "保存失败，请重试"
+                : "保存读完纪念卡"}
         </ArictiaButton>
         <button
           type="button"
           onClick={() => {
+            setExportFeedback("idle");
             void renderExLibrisPng({
               stableIdentity,
               title,
@@ -327,11 +339,25 @@ export function ExLibrisColophonPreview({
                 });
                 if (typeof navigator !== "undefined" && navigator.canShare?.({ files: [file] })) {
                   await navigator.share({ title, files: [file] });
+                  setExportFeedback("saved");
                 } else {
-                  triggerBlobDownload(blob, `powlshaw-exlibris-${finishedDate}.png`);
+                  const outcome = await saveOrDownloadBlob(
+                    blob,
+                    `powlshaw-exlibris-${finishedDate}.png`,
+                    title,
+                  );
+                  setExportFeedback(outcome === "saved" ? "saved" : "cancelled");
                 }
+                window.setTimeout(() => setExportFeedback("idle"), 2000);
               })
-              .catch(() => {});
+              .catch((err) => {
+                if (err instanceof DOMException && err.name === "AbortError") {
+                  setExportFeedback("cancelled");
+                } else {
+                  setExportFeedback("error");
+                }
+                window.setTimeout(() => setExportFeedback("idle"), 2400);
+              });
           }}
           className="ps-spine-action"
         >
