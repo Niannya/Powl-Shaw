@@ -10,6 +10,7 @@ export type CircleItem = Ref & {
   quote?: string;
   note?: string;
   bookId?: string | null;
+  bookSlug?: string | null;
   bookTitle?: string;
   chapterIndex?: number;
 };

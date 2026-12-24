@@ -20,6 +20,7 @@ const visible = `SELECT f.*,
  COALESCE(m.quote_exact, x.quote_text, '') AS quote_text,
  COALESCE(m.note_text, x.note_text, '') AS note_text,
  b.id AS book_id,
+ b.slug AS book_slug,
  COALESCE(b.title, s_ex.title, '') AS book_title,
  COALESCE(ch.chapter_index, 1) AS chapter_index
  FROM candidates f
@@ -53,6 +54,7 @@ export async function circleFeed(client: LibsqlClient, userId: string, cursor: n
       quote: String(row["quote_text"] ?? ""),
       note: String(row["note_text"] ?? ""),
       bookId: row["book_id"] ? String(row["book_id"]) : null,
+      bookSlug: row["book_slug"] ? String(row["book_slug"]) : null,
       bookTitle: String(row["book_title"] ?? ""),
       chapterIndex: Number(row["chapter_index"] ?? 1),
     }));

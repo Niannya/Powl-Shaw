@@ -3782,7 +3782,13 @@ export async function revalidateAccountBooksOnStartup({
   state: GoldenStateSnapshot;
 }) {
   const revokedBookIds: string[] = [];
-  const unchanged = { revokedBookIds, activeBookRevoked: false, nextState: state };
+  const revokedBookSlugs: string[] = [];
+  const unchanged = {
+    revokedBookIds,
+    revokedBookSlugs,
+    activeBookRevoked: false,
+    nextState: state,
+  };
   if (!accountScope || !bearer || globalThis.navigator?.onLine === false) return unchanged;
   if (state.accountScope && state.accountScope !== accountScope)
     throw Error("Account partition mismatch");
@@ -3804,9 +3810,11 @@ export async function revalidateAccountBooksOnStartup({
     await triggerImmediateBookPurge(accountScope, book.id);
     check();
     revokedBookIds.push(book.id);
+    if (bookSlug) revokedBookSlugs.push(bookSlug);
   }
   if (!revokedBookIds.length) return unchanged;
   const revoked = new Set(revokedBookIds);
+  const revokedAliases = revokedBookSlugs.flatMap((s) => [`reading:${s}`, `reading_${s}`]);
   const live = state.books.filter((b) => !revoked.has(b.id));
   const marks: StoredMark[] = state.marks.flatMap((m): StoredMark[] =>
     !revoked.has(m.bookId)
@@ -3839,7 +3847,9 @@ export async function revalidateAccountBooksOnStartup({
       ),
     },
     readingDays: filterReadingDays(state.readingDays, new Set(live.map((b) => b.id))),
-    revokedBookIds: [...new Set([...(state.revokedBookIds ?? []), ...revokedBookIds])],
+    revokedBookIds: [
+      ...new Set([...(state.revokedBookIds ?? []), ...revokedBookIds, ...revokedAliases]),
+    ],
   };
   if (!hasNativeSqlite() && typeof window !== "undefined") {
     const saved = await saveGoldenState(nextState);
@@ -3848,6 +3858,7 @@ export async function revalidateAccountBooksOnStartup({
   check();
   return {
     revokedBookIds,
+    revokedBookSlugs,
     activeBookRevoked: !!activeBookId && revoked.has(activeBookId),
     nextState,
   };
@@ -4188,6 +4199,36 @@ export function runPendingLegacyMigrationOnStartup(
       return done("remote");
     const { migrateOnDevice, exportLegacyPage, LEGACY_REMOTE } =
       await import("../legacy/migration");
+    check();
+    // Rewind any interrupted mid-record cursor back to offset=0 so memory-buffered records are never silently skipped after a crash
+    await context(store).run(async (ctx) => {
+      for (const j of jobs) {
+        if (j.phase !== "copying" || typeof j.checkpoint_json !== "string") continue;
+        try {
+          const parsed = JSON.parse(j.checkpoint_json) as {
+            offset?: number;
+            total?: number;
+            key?: string;
+          };
+          if (
+            parsed &&
+            typeof parsed.offset === "number" &&
+            typeof parsed.total === "number" &&
+            parsed.offset > 0 &&
+            parsed.offset < parsed.total
+          ) {
+            await ctx.db.exec(
+              "UPDATE jobs SET checkpoint_json = ? WHERE id = ? AND scope_key = ?",
+              JSON.stringify({ ...parsed, offset: 0 }),
+              j.id,
+              ctx.scope,
+            );
+          }
+        } catch {
+          // Leave malformed job for migrateOnDevice validation
+        }
+      }
+    });
     check();
     await migrateOnDevice(
       accountScope,

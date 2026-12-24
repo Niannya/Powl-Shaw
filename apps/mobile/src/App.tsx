@@ -227,6 +227,17 @@ async function loadPendingOAuth(): Promise<PersistedPendingOAuth | null> {
   return null;
 }
 
+function isCircleItemRevoked(item: CircleItem, revokedIds: ReadonlySet<string>): boolean {
+  if (item.bookId && revokedIds.has(item.bookId)) return true;
+  if (
+    item.bookSlug &&
+    (revokedIds.has(`reading:${item.bookSlug}`) || revokedIds.has(`reading_${item.bookSlug}`))
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function App() {
   const initial = readInitialQuery();
   const [view, setView] = useState<"shell" | "specimens">(initial.view);
@@ -389,10 +400,10 @@ export function App() {
             if (checkRes.activeBookRevoked) {
               setOpenBookId(null);
             }
-            const revokedSet = new Set(checkRes.revokedBookIds);
-            setCircleFeed((prev) =>
-              prev.filter((item) => !item.bookId || !revokedSet.has(item.bookId)),
+            const revokedSet = new Set(
+              checkRes.nextState.revokedBookIds ?? checkRes.revokedBookIds,
             );
+            setCircleFeed((prev) => prev.filter((item) => !isCircleItemRevoked(item, revokedSet)));
             const revokedTitle =
               stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))?.title ??
               "共读书目";
@@ -460,14 +471,23 @@ export function App() {
       );
       const bookId = matched?.id ?? ev.rootRef;
       const title = matched?.title ?? "共读书目";
+      const revokedSet = new Set<string>([bookId]);
+      const matchedSlug = (matched?.remoteRef ?? matched?.stableIdentity ?? "").replace(
+        /^reading:/,
+        "",
+      );
+      if (matchedSlug) {
+        revokedSet.add(`reading:${matchedSlug}`);
+        revokedSet.add(`reading_${matchedSlug}`);
+      }
       setOpenBookId((cur) => (cur === bookId ? null : cur));
-      setCircleFeed((prev) => prev.filter((item) => !item.bookId || item.bookId !== bookId));
+      setCircleFeed((prev) => prev.filter((item) => !isCircleItemRevoked(item, revokedSet)));
       setTakenDownBookTitle(title);
       commitState((prev) => {
         if ((prev.accountScope ?? null) !== evScope) return prev;
         return {
           ...prev,
-          revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), bookId])],
+          revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), ...revokedSet])],
           books: prev.books.filter((b) => b.id !== bookId),
           marks: prev.marks.map((m) =>
             m.bookId === bookId ? { ...m, quote: "", anchorState: "detached" as const } : m,
@@ -733,9 +753,11 @@ export function App() {
                 return;
               if (checkRes.revokedBookIds.length > 0) {
                 if (checkRes.activeBookRevoked) setOpenBookId(null);
-                const revokedSet = new Set(checkRes.revokedBookIds);
+                const revokedSet = new Set(
+                  checkRes.nextState.revokedBookIds ?? checkRes.revokedBookIds,
+                );
                 setCircleFeed((prev) =>
-                  prev.filter((item) => !item.bookId || !revokedSet.has(item.bookId)),
+                  prev.filter((item) => !isCircleItemRevoked(item, revokedSet)),
                 );
                 const revokedTitle =
                   stateRef.current.books.find((b) => checkRes.revokedBookIds.includes(b.id))
@@ -2066,7 +2088,7 @@ export function App() {
                 const seenFeedIds = new Set<string>();
                 const realFeedItems: CoReadingFeedItem[] = [];
                 for (const item of circleFeed) {
-                  if (item.bookId && revokedIds.has(item.bookId)) continue;
+                  if (isCircleItemRevoked(item, revokedIds)) continue;
                   const id = `${item.kind}:${item.entityRef}`;
                   if (seenFeedIds.has(id)) continue;
                   seenFeedIds.add(id);
