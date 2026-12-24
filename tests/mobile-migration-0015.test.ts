@@ -1,4 +1,5 @@
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, rm } from "node:fs/promises";
+import { splitMigrationStatements, DEFAULT_MIGRATIONS_DIR } from "../packages/db/src/migrate";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -303,4 +304,36 @@ it("round-trips all 63 tables, preserves FTS rowids, then resets each cursor onc
   } finally {
     await rm(dir, { recursive: true, force: true, maxRetries: 2 }).catch(() => undefined);
   }
+});
+
+it("counts only live shared notes through withdrawal, restoration, insertion and removal", async () => {
+  await seed();
+  const count = async () =>
+    (await db.execute("SELECT shared_bubble_count FROM reading_chapters")).rows[0]
+      ?.shared_bubble_count;
+  await db.execute(insertBubble());
+  expect(await count()).toBe(1);
+  await db.execute("UPDATE margin_bubbles SET note_text='[批注已撤回]'");
+  expect(await count()).toBe(0);
+  const migration = await readFile(
+    join(DEFAULT_MIGRATIONS_DIR, "0015_mobile_reading_and_sync.sql"),
+    "utf8",
+  );
+  const backfill = splitMigrationStatements(migration).find((sql) =>
+    sql.startsWith("UPDATE reading_chapters SET shared_bubble_count"),
+  );
+  await db.execute("UPDATE reading_chapters SET shared_bubble_count=42");
+  await db.execute(backfill!);
+  expect(await count()).toBe(0);
+  await db.execute("UPDATE margin_bubbles SET note_text='restored'");
+  expect(await count()).toBe(1);
+  await db.execute("DELETE FROM margin_bubbles");
+  await db.execute(
+    insertBubble()
+      .replace("quote_exact,", "quote_exact,note_text,")
+      .replace("'text',", "'text','[批注已撤回]',"),
+  );
+  expect(await count()).toBe(0);
+  await db.execute("DELETE FROM margin_bubbles");
+  expect(await count()).toBe(0);
 });

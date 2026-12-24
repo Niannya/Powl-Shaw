@@ -499,3 +499,45 @@ it("rejects mixed personal and account operations without partial writes", async
   expect(await db.list("applied_operations")).toEqual([]);
   expect(await db.list("marks")).toHaveLength(1);
 });
+
+it("rebases the unrelated third branch after both local and replicated resolutions", async () => {
+  const a = await device(),
+    b = await device("b", a.cloud),
+    c = await device("c", a.cloud);
+  await a.engine.save("marks", note);
+  await a.engine.push();
+  await b.engine.pull();
+  await c.engine.pull();
+  for (const [side, text] of [
+    [a, "A"],
+    [b, "B"],
+    [c, "C"],
+  ] as const) {
+    await side.engine.save("marks", { ...note, note: text, updated_at: 2 });
+    await side.engine.push();
+  }
+  await a.engine.pull();
+  await b.engine.pull();
+  const open = (side: typeof a) => side.db.list("sync_conflicts", { state: "open" });
+  const conflicts = await open(a);
+  expect(conflicts).toHaveLength(2);
+  await a.engine.resolve(
+    conflicts.find((x) => JSON.parse(x.remote_version_json).note === "B")!.id,
+    "keep_cloud",
+  );
+  await a.engine.push();
+  await b.engine.pull();
+  for (const side of [a, b]) {
+    const remaining = await open(side);
+    expect(remaining).toHaveLength(1);
+    expect(JSON.parse(remaining[0]!.local_version_json)).toMatchObject({ note: "B", revision: 3 });
+    expect(JSON.parse(remaining[0]!.remote_version_json).note).toBe("C");
+  }
+  await a.engine.resolve((await open(a))[0]!.id, "keep_both");
+  await a.engine.push();
+  await b.engine.pull();
+  for (const side of [a, b]) {
+    expect(await open(side)).toEqual([]);
+    expect((await side.db.list("marks")).map((x) => x.note).sort()).toEqual(["B", "C"]);
+  }
+});

@@ -14,6 +14,7 @@ import {
   type Input,
   type ScopeKey,
 } from "./schema";
+import { recoverInstallations } from "./install-recovery";
 import { resumePendingPurgeJobs, type PurgeHooks } from "./purge";
 
 export type SqlExecutor = Pick<
@@ -333,6 +334,7 @@ DO UPDATE SET value_json=excluded.value_json,revision=preferences.revision+1`,
 export async function openDualPartitionStore(
   adapter: SqlExecutor = PowlShawSqlite,
   hooks?: PurgeHooks,
+  removeInstallationFile?: (scope: ScopeKey, path: string) => Promise<void>,
 ) {
   const stores = new Map<ScopeKey, Promise<StoragePartition>>();
   let closed = false;
@@ -344,6 +346,10 @@ export async function openDualPartitionStore(
         for (const sql of schemaStatements(scope)) await db.exec(sql);
       });
       const store = new StoragePartition(ctx);
+      await recoverInstallations(
+        ctx,
+        removeInstallationFile ? (path) => removeInstallationFile(scope, path) : undefined,
+      );
       await resumePendingPurgeJobs(store);
       return store;
     } catch (error) {

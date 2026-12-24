@@ -125,6 +125,9 @@ function nextWithHeaders(
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
+  if (request.headers.has("cookie") && request.headers.has("authorization")) {
+    return plain(401, { "x-ps-gate": "1", "cache-control": "private, no-store" });
+  }
   // Public quote coordinates are always resolved against the live public text.
   if (request.method === "GET" && /^\/api\/works\/[^/]+\/quote-resolve$/.test(pathname)) {
     const headers = new Headers(request.headers);

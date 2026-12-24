@@ -7,7 +7,7 @@ import { decodeHtmlEntities } from "../../lib/server/epub-splitter.ts";
 import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "./bubbles.ts";
-import { findReaderBook } from "./permissions.ts";
+import { findReaderBook, readingBodySql, readingInteractionSql } from "./permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -114,9 +114,12 @@ export async function searchReadingBook(
                    c.chapter_index, c.title AS chapter_title
               FROM margin_bubbles m
               JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+              JOIN reading_books b ON b.id = c.book_id
+              JOIN users viewer ON viewer.id = ?
+              LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
               LEFT JOIN users u
                 ON m.author_id IS NULL AND u.id = m.user_id AND u.status = 'active' AND u.is_active = 1
-             WHERE c.book_id = ?
+             WHERE c.book_id = ? AND ${readingInteractionSql()}
                AND (? = 0 OR c.chapter_index <= ?)
                AND m.note_text <> ?
                AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
@@ -131,6 +134,7 @@ export async function searchReadingBook(
              ORDER BY c.chapter_index ASC, m.created_at DESC
              LIMIT ?`,
       args: [
+        actorId,
         book.id,
         maxChapterCap,
         maxChapterCap,
@@ -178,12 +182,15 @@ export async function searchReadingBook(
   }
 
   const chaptersRes = await client.execute({
-    sql: `SELECT chapter_index, title, sanitized_html
-            FROM reading_chapters
-           WHERE book_id = ?
-             AND (? = 0 OR chapter_index <= ?)
-           ORDER BY chapter_index ASC`,
-    args: [book.id, maxChapterCap, maxChapterCap],
+    sql: `SELECT c.chapter_index, c.title, c.sanitized_html
+            FROM reading_chapters c
+            JOIN reading_books b ON b.id = c.book_id
+            JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+           WHERE c.book_id = ? AND ${readingBodySql()}
+             AND (? = 0 OR c.chapter_index <= ?)
+           ORDER BY c.chapter_index ASC`,
+    args: [actorId, book.id, maxChapterCap, maxChapterCap],
   });
   const needleLower = q.toLowerCase();
   const textHits: ReadingTextSearchHitDto[] = [];

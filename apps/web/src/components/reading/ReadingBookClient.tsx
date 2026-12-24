@@ -102,14 +102,9 @@ export function ReadingBookClient({
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
   const hasChapters = overview.totalChapters > 0;
-  const rawFrontierIndex = myEnrollment?.lastChapterIndex ?? 1;
-  const currentChapterIndex = hasChapters
-    ? Math.min(Math.max(1, rawFrontierIndex), overview.totalChapters)
-    : 1;
-  const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
   const resumeChapterIndex = (() => {
     if (!hasChapters) return 1;
-    const maxAllowed = spoilerLockOn ? currentChapterIndex : overview.totalChapters;
+    const maxAllowed = overview.totalChapters;
     const serverResume = myEnrollment
       ? {
           chapterIndex: myEnrollment.currentChapterIndex ?? myEnrollment.lastChapterIndex,
@@ -135,9 +130,8 @@ export function ReadingBookClient({
     if (!match?.[1]) return;
     const targetChapter = Number(match[1]);
     if (!Number.isInteger(targetChapter) || targetChapter < 1) return;
-    if (spoilerLockOn && targetChapter > currentChapterIndex) return;
     router.replace(`/reading/${encodeURIComponent(overview.book.slug)}/${targetChapter}`);
-  }, [canOpenReadingRoom, currentChapterIndex, overview.book.slug, router, spoilerLockOn]);
+  }, [canOpenReadingRoom, overview.book.slug, router]);
 
   const handleExpandBubble = async (bubbleRef: string) => {
     if (loadingBubbleRef === bubbleRef) return;
@@ -399,12 +393,10 @@ export function ReadingBookClient({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {privateContext.recentBubbles.map((item) => {
               const revealed = revealedBubbles[item.bubbleRef] ?? null;
-              const liveSpoilerFolded =
-                item.isSpoilerFolded || (spoilerLockOn && item.chapterIndex > currentChapterIndex);
-              const isFolded = liveSpoilerFolded && revealed === null;
+              const isFolded = false;
               const quoteText = revealed ? revealed.quoteExact : (item.quoteExact ?? "");
               const noteText = revealed ? revealed.noteText : (item.noteText ?? "");
-              const canJumpChapter = !liveSpoilerFolded || !spoilerLockOn;
+              const canJumpChapter = true;
               const chapterLabel = `第 ${item.chapterIndex} 章${item.chapterTitle ? ` · ${item.chapterTitle}` : ""}`;
 
               return (
@@ -637,7 +629,7 @@ export function ReadingBookClient({
         bookAuthor={overview.book.bookAuthor}
         totalChapters={overview.totalChapters}
         ownAuthors={privateContext.ownAuthors}
-        onEnrolled={async ({ spoilerLockEnabled, authorSlug }) => {
+        onEnrolled={async ({ authorSlug }) => {
           setMyAuthorSlug(authorSlug);
           try {
             const refreshedRes = await fetch(
@@ -652,7 +644,7 @@ export function ReadingBookClient({
                   lastChapterIndex: 1,
                   lastScrollParagraph: 0,
                   completedChapterIndices: [],
-                  spoilerLockEnabled,
+                  spoilerLockEnabled: false,
                 },
                 memberProgressRows: matrix?.memberProgressRows ?? [],
               });

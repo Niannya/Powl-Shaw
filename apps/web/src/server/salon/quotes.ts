@@ -222,6 +222,7 @@ async function resolveWorkChapterQuote(
       sourceWorkId: work.id,
       sourceRefJson: JSON.stringify({
         targetType: "work_chapter",
+        chapterSlug: chapter.slug,
         workId: work.id,
         slug: work.slug,
         chapterIndex,
@@ -351,4 +352,22 @@ export async function loadSalonQuoteSourcesByWorkIds(
     });
   }
   return map;
+}
+
+/** Never fall back to a mutable chapter ordinal for old or malformed references. */
+export function salonChapterSlug(raw: unknown, workId: unknown): string | null | false {
+  if (raw == null) return null;
+  if (typeof raw !== "string") return false;
+  try {
+    const ref = JSON.parse(raw);
+    if (ref.targetType !== "work_chapter" && ref.chapterSlug == null) return null;
+    return typeof workId === "string" &&
+      (!("workId" in ref) || ref.workId === workId) &&
+      typeof ref.chapterSlug === "string" &&
+      ref.chapterSlug.length > 0
+      ? ref.chapterSlug
+      : false;
+  } catch {
+    return false;
+  }
 }

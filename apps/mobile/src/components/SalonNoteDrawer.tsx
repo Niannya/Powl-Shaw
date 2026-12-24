@@ -9,8 +9,11 @@ import { ArictiaButton, Icon, Stamp } from "@/components/primitives";
 
 export interface SalonPenNameOption {
   readonly id: string;
+  readonly slug: string | null;
   readonly name: string;
   readonly isAccountDefault: boolean;
+  /** True ONLY when this owned pen name is credited as an author on `linkedWorkSlug` (`P0-03a`). */
+  readonly creditedForWork?: boolean;
 }
 
 export interface SalonNoteDraftPayload {
@@ -19,6 +22,11 @@ export interface SalonNoteDraftPayload {
   readonly quoteText?: string;
   readonly linkedWorkSlug?: string;
   readonly linkedChapterSlug?: string;
+  readonly contentRevision?: number;
+  readonly paragraphIndex?: number;
+  readonly offsetStart?: number;
+  readonly offsetEnd?: number;
+  readonly authorSlug: string | null;
   readonly authorPenNameId: string;
 }
 
@@ -27,6 +35,10 @@ export function SalonNoteDrawer({
   quoteText,
   linkedWorkSlug,
   linkedChapterSlug,
+  contentRevision,
+  paragraphIndex,
+  offsetStart,
+  offsetEnd,
   availablePenNames,
   initialBody = "",
   onSubmit,
@@ -36,6 +48,10 @@ export function SalonNoteDrawer({
   quoteText?: string;
   linkedWorkSlug?: string;
   linkedChapterSlug?: string;
+  contentRevision?: number;
+  paragraphIndex?: number;
+  offsetStart?: number;
+  offsetEnd?: number;
   availablePenNames: readonly SalonPenNameOption[];
   initialBody?: string;
   onSubmit: (payload: SalonNoteDraftPayload) => void;
@@ -44,11 +60,11 @@ export function SalonNoteDrawer({
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState(initialBody);
-  // Strict P0-03a: only allow selecting non-default pen names when explicitly linked to a site work
+  // Strict P0-03a: only allow non-default pen names that belong to the intersection of owned pens AND credited authors of linkedWorkSlug
   const permittedPenNames = linkedWorkSlug
-    ? availablePenNames
+    ? availablePenNames.filter((p) => p.isAccountDefault || p.creditedForWork === true)
     : availablePenNames.filter((p) => p.isAccountDefault);
-  const [penNameId, setPenNameId] = useState(() => permittedPenNames[0]?.id ?? "account-default");
+  const [penNameId, setPenNameId] = useState(() => permittedPenNames[0]?.id ?? "");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -77,6 +93,11 @@ export function SalonNoteDrawer({
       setError("随笔正文超出 20,000 字上限，请精简后再发");
       return;
     }
+    const chosen = permittedPenNames.find((p) => p.id === penNameId);
+    if (!chosen) {
+      setError("请选择有效的署名身份");
+      return;
+    }
     setError(null);
     onSubmit({
       title: title.trim(),
@@ -84,7 +105,12 @@ export function SalonNoteDrawer({
       ...(quoteText ? { quoteText } : {}),
       ...(linkedWorkSlug ? { linkedWorkSlug } : {}),
       ...(linkedChapterSlug ? { linkedChapterSlug } : {}),
-      authorPenNameId: penNameId,
+      ...(contentRevision !== undefined ? { contentRevision } : {}),
+      ...(paragraphIndex !== undefined ? { paragraphIndex } : {}),
+      ...(offsetStart !== undefined ? { offsetStart } : {}),
+      ...(offsetEnd !== undefined ? { offsetEnd } : {}),
+      authorSlug: chosen.slug,
+      authorPenNameId: chosen.id,
     });
   };
 

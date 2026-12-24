@@ -468,6 +468,12 @@ describe("Batch 2 hardening, cross-account isolation & perf regressions", () => 
     await client.execute("UPDATE reading_books SET deleted_at = '2026-12-24' WHERE id = 'b1'");
     expect((await searchPublicGroups(client, u1Actor, "秘密真凶关键词XYZ", 10)).salon).toEqual([]);
     expect((await searchPublicGroups(client, u1Actor, "第十章剧透密码QRS", 10)).essays).toEqual([]);
+    // D94: soft-deleted co-reading books remain accessible to enrolled members in authenticated Salon views,
+    // while copyright takedown immediately blocks the post for everyone.
+    expect((await loadSalonNotesView(client, u1Actor, { limit: 10 })).items).toHaveLength(1);
+    await client.execute(
+      "UPDATE reading_books SET status = 'taken_down', taken_down_at = '2026-12-24' WHERE id = 'b1'",
+    );
     expect((await loadSalonNotesView(client, u1Actor, { limit: 10 })).items).toEqual([]);
   });
 

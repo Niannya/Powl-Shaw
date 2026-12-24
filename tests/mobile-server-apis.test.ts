@@ -1,3 +1,7 @@
+import {
+  loadSalonNotesView,
+  loadSalonThreadDetailView,
+} from "../apps/web/src/server/queries/salon";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NextRequest } from "../apps/web/node_modules/next/server";
 import { emptyRoomQuoteRefBlockSchema } from "@powlshaw/contracts";
@@ -62,13 +66,13 @@ function post(
 beforeEach(async () => {
   db = (await createP2Database()).client;
   const userId = await seedUser(db, { id: "reader", profileNickname: "Reader" });
-  for (const token of ["web", "device"]) {
+  for (const token of ["web", "wrong-domain", "device"]) {
     const id = await seedSession(db, {
       userId,
-      tokenHash: hashSessionToken(token),
+      tokenHash: hashSessionToken(token, token === "device" ? "device" : "web"),
       expiresAt: "2099-01-01T00:00:00Z",
     });
-    if (token === "device")
+    if (token !== "web")
       await db.execute({ sql: "UPDATE sessions SET session_kind='device' WHERE id=?", args: [id] });
   }
   const workId = await seedWork(db, {
@@ -102,6 +106,7 @@ afterEach(() => db.close());
 
 it("rejects web bearers, missing credentials, and mixed credentials on all writes", async () => {
   for (const handler of [pack, validate, notes]) {
+    expect((await post(handler, {}, "wrong-domain")).status).toBe(401);
     expect((await post(handler, {}, "web")).status).toBe(401);
     expect((await handler(new Request(url, { method: "POST" }))).status).toBe(401);
     expect((await post(handler, {}, "device", "ps_session=web")).status).toBe(401);
@@ -428,4 +433,24 @@ it("accepts single-character chapter slugs", () => {
       offsetEnd: 1,
     }).success,
   ).toBe(true);
+});
+
+it("revokes chapter notes in both guest projections even when the ordinal has a new occupant", async () => {
+  const { postId } = await (await post(notes, { ...note, authorSlug: "pen", quoteSource })).json();
+  const check = async (visible: boolean) => {
+    expect((await loadSalonNotesView(db, null, {})).items).toHaveLength(visible ? 1 : 0);
+    expect(!!(await loadSalonThreadDetailView(db, null, postId))).toBe(visible);
+  };
+  await check(true);
+  for (const visibility of ["members_only", "draft"]) {
+    await db.execute({
+      sql: "UPDATE work_chapters SET visibility=? WHERE slug='ch-17'",
+      args: [visibility],
+    });
+    await check(false);
+  }
+  await db.execute(
+    "UPDATE work_chapters SET slug='another', visibility='published' WHERE slug='ch-17'",
+  );
+  await check(false);
 });

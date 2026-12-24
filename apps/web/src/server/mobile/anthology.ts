@@ -36,7 +36,7 @@ export async function deviceRequest(
       sql: `SELECT u.id FROM sessions s JOIN users u ON u.id=s.user_id
  WHERE s.token_hash=? AND s.session_kind='device' AND s.expires_at>?
  AND u.status='active' AND u.is_active=1`,
-      args: [hashSessionToken(token), new Date().toISOString()],
+      args: [hashSessionToken(token, "device"), new Date().toISOString()],
     });
     const id = rows[0]?.["id"];
     const response =

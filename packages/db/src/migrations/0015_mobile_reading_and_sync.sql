@@ -139,7 +139,7 @@ CREATE TABLE reading_time_days (
 -- Backfill once for existing chapters. Counter-only updates are not chapter edits.
 UPDATE reading_chapters SET shared_bubble_count = (
   SELECT count(*) FROM margin_bubbles
-  WHERE target_type='book_chapter' AND target_id=reading_chapters.id AND visibility='co_reading_shared'
+  WHERE target_type='book_chapter' AND target_id=reading_chapters.id AND visibility='co_reading_shared' AND note_text <> '[批注已撤回]'
 );
 --> statement-breakpoint
 
@@ -325,7 +325,7 @@ END;
 CREATE TRIGGER mobile_margin_bubbles_insert AFTER INSERT ON margin_bubbles
 BEGIN
   UPDATE reading_chapters SET shared_bubble_count=shared_bubble_count+1
-  WHERE id=NEW.target_id AND NEW.target_type='book_chapter' AND NEW.visibility='co_reading_shared';
+  WHERE id=NEW.target_id AND NEW.target_type='book_chapter' AND NEW.visibility='co_reading_shared' AND NEW.note_text <> '[批注已撤回]';
   INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
   SELECT id,head_seq+1,'bubble',NEW.id,NEW.target_id,'upsert',strftime('%Y-%m-%dT%H:%M:%fZ','now')
   FROM mobile_streams WHERE bulk=0 AND (kind,scope_ref)=(
@@ -346,11 +346,11 @@ END;
 CREATE TRIGGER mobile_margin_bubbles_update AFTER UPDATE OF target_type,target_id,user_id,author_id,display_name,quote_exact,quote_prefix,quote_suffix,paragraph_index,char_offset_start,char_offset_end,note_text,visibility ON margin_bubbles
 BEGIN
   UPDATE reading_chapters SET shared_bubble_count=shared_bubble_count-1
-  WHERE id=OLD.target_id AND OLD.target_type='book_chapter' AND OLD.visibility='co_reading_shared'
-    AND (OLD.target_type<>NEW.target_type OR OLD.target_id<>NEW.target_id OR OLD.visibility<>NEW.visibility);
+  WHERE id=OLD.target_id AND OLD.target_type='book_chapter' AND OLD.visibility='co_reading_shared' AND OLD.note_text <> '[批注已撤回]'
+    AND (OLD.target_type<>NEW.target_type OR OLD.target_id<>NEW.target_id OR OLD.visibility<>NEW.visibility OR NEW.note_text = '[批注已撤回]');
   UPDATE reading_chapters SET shared_bubble_count=shared_bubble_count+1
-  WHERE id=NEW.target_id AND NEW.target_type='book_chapter' AND NEW.visibility='co_reading_shared'
-    AND (OLD.target_type<>NEW.target_type OR OLD.target_id<>NEW.target_id OR OLD.visibility<>NEW.visibility);
+  WHERE id=NEW.target_id AND NEW.target_type='book_chapter' AND NEW.visibility='co_reading_shared' AND NEW.note_text <> '[批注已撤回]'
+    AND (OLD.target_type<>NEW.target_type OR OLD.target_id<>NEW.target_id OR OLD.visibility<>NEW.visibility OR OLD.note_text = '[批注已撤回]');
   INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
   SELECT id,head_seq+1,'bubble',OLD.id,OLD.target_id,'delete',strftime('%Y-%m-%dT%H:%M:%fZ','now')
   FROM mobile_streams WHERE bulk=0 AND (kind,scope_ref)=(
@@ -371,7 +371,7 @@ END;
 CREATE TRIGGER mobile_margin_bubbles_delete AFTER DELETE ON margin_bubbles
 BEGIN
   UPDATE reading_chapters SET shared_bubble_count=shared_bubble_count-1
-  WHERE id=OLD.target_id AND OLD.target_type='book_chapter' AND OLD.visibility='co_reading_shared';
+  WHERE id=OLD.target_id AND OLD.target_type='book_chapter' AND OLD.visibility='co_reading_shared' AND OLD.note_text <> '[批注已撤回]';
   INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
   SELECT id,head_seq+1,'bubble',OLD.id,OLD.target_id,'delete',strftime('%Y-%m-%dT%H:%M:%fZ','now')
   FROM mobile_streams WHERE bulk=0 AND (kind,scope_ref)=(

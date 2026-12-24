@@ -70,6 +70,8 @@ interface RoomCanvasBlock {
   readonly layout?: RoomLayout | undefined;
   /** Present for `quote_ref` blocks so `#room=` encodes compact public references only. */
   readonly fragment?: WanderFragmentDto;
+  /** Original decoded `quote_ref` payload preserved verbatim so re-encoding never strips chapter/revision coordinates or downgrades unresolved references. */
+  readonly quoteRef?: Extract<EmptyRoomBlock, { kind: "quote_ref" }>;
 }
 
 type SilkLinkPair = readonly [string, string];
@@ -152,6 +154,13 @@ function toContractState(
       pinned: b.pinned,
       layout: b.layout,
     };
+    if (b.kind === "quote_ref" && b.quoteRef) {
+      return {
+        ...b.quoteRef,
+        ...base,
+        kind: "quote_ref" as const,
+      };
+    }
     if (b.kind === "quote_ref" && b.fragment) {
       return {
         ...base,
@@ -485,6 +494,7 @@ export function EmptyRoomClient({
           rotation: block.rotation,
           pinned: block.pinned,
           layout: block.layout,
+          quoteRef: block,
           ...(matched ? { fragment: matched } : {}),
         };
       });
@@ -498,9 +508,10 @@ export function EmptyRoomClient({
       const unresolved = decoded.state.blocks.filter(
         (b): b is Extract<EmptyRoomBlock, { kind: "quote_ref" }> =>
           b.kind === "quote_ref" &&
-          !fragmentByMatchKey.has(
-            fragmentMatchKey(b.workSlug, b.paragraphIndex, b.offsetStart, b.offsetEnd),
-          ),
+          (("chapterSlug" in b && typeof b.chapterSlug === "string" && b.chapterSlug.length > 0) ||
+            !fragmentByMatchKey.has(
+              fragmentMatchKey(b.workSlug, b.paragraphIndex, b.offsetStart, b.offsetEnd),
+            )),
       );
       if (unresolved.length === 0) return;
 

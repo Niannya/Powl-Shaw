@@ -255,10 +255,10 @@ function NativeAppBridgeInner() {
     const doc = document.documentElement;
     const native = isCapacitorNative();
     const standalone = isStandaloneDisplay();
+    if (isCommunityFusion()) {
+      doc.dataset.psCommunityFusion = "1";
+    }
     if (native) {
-      if (isCommunityFusion()) {
-        doc.dataset.psCommunityFusion = "1";
-      }
       doc.dataset.psNativeApp = "1";
       doc.dataset.psPlatform = getNativePlatform();
     }

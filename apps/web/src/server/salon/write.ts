@@ -29,7 +29,7 @@ import { rebuildSalonPostSearchDocument } from "../search/documents.ts";
 import { CLOCK_EXCLUDED_KEY, SALON_D22_RESTRICTION_FIELD } from "../works/audience-restriction.ts";
 import { sanitizeCommentHtml } from "../works/comment-html.ts";
 import { insertSalonReplyNotification } from "./notify.ts";
-import { resolveSalonQuoteSource } from "./quotes.ts";
+import { resolveSalonQuoteSource, salonChapterSlug } from "./quotes.ts";
 import type { SalonQuoteErrorCode } from "./quotes.ts";
 import {
   extractAndResolveSalonReferences,
@@ -558,6 +558,15 @@ export async function updateSalonPost(
     } else if (quoteInput !== undefined) {
       const quote = await resolveSalonQuoteSource(tx, actor, quoteInput, input.visibility);
       if (!quote.ok) return fail(quote.status, quote.code);
+      // An edit retaining an excerpt must not silently bind it to a different chapter.
+      if (
+        input.quoteSource === undefined &&
+        quoteInput.targetType === "work_chapter" &&
+        (sourceWorkId !== quote.value.sourceWorkId ||
+          salonChapterSlug(sourceRefJson, sourceWorkId) !==
+            salonChapterSlug(quote.value.sourceRefJson, quote.value.sourceWorkId))
+      )
+        return fail(404, "chapter_not_found");
       sourceWorkId = quote.value.sourceWorkId;
       sourceRefJson = quote.value.sourceRefJson;
     }

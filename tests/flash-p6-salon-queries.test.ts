@@ -409,6 +409,7 @@ describe("loadSalonPortalView", () => {
     });
     await seedChapter(handle.client, {
       id: "chapter-2",
+      slug: "chapter-2",
       workId,
       title: "第二章",
       sortOrder: 2,
@@ -428,6 +429,7 @@ describe("loadSalonPortalView", () => {
         targetType: "work_chapter",
         workId,
         slug: "chaptered-ember",
+        chapterSlug: "chapter-2",
         chapterIndex: 2,
         quoteText: "第二章的一句",
       }),

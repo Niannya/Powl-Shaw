@@ -12,19 +12,19 @@
 - [ ] `tests/mobile-foliate-security.test.ts`（`105+` 恶意 EPUB 拦截 + 本机 `EPUBCheck 3.4` 0 错 0 警）
 - [ ] `tests/turso-sql-compatibility.test.ts`（零聚合函数内 `ORDER BY`）
 
-## 2. 服务端迁移 `0015` 与五步上线顺序（生产发版时执行）
+## 2. 服务端迁移 `0015` 与分阶段上线顺序（生产发版时执行）
 
-- [ ] ① 上线兼容新旧状态的五类准入谓词（`L/P/E/A`）与公开过滤代码（`D94`）
-- [ ] ② 确认旧 Vercel 实例全部退出并刷新缓存
-- [ ] ③ 运行 `apps/web/scripts/repair-soft-deleted-reading-books.ts`（先 dry-run 核对行数，再 `--apply`）修复历史普通软删记录
-- [ ] ④ 重建搜索索引与 `shared_bubble_count`
-- [ ] ⑤ 执行迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表），开放新版后台软删/下架分离与移动端增量接口
+- [ ] ① **阶段 A（仅兼容旧库结构的 D94 修复）**：确认生产库尚未执行 `0015` 前，不发布引用 `session_kind` / `deleted_at` / `shared_bubble_count` 等新列的代码；若需停机窗口最小化，先执行数据库冷备（`pnpm db:backup` / Turso 快照）
+- [ ] ② **执行迁移 `0015_mobile_reading_and_sync.sql`**（`53 → 63` 表，新增 `deleted_at` / `deleted_from_status` / `shared_bubble_count` / `session_kind` 等列与 10 张移动同步表；SQL 迁移自身已完成 `shared_bubble_count` 初始回填并排除已撤回占位批注）
+- [ ] ③ **运行历史软删修复脚本**：执行 `apps/web/scripts/repair-soft-deleted-reading-books.ts`（先 dry-run 核对行数，再 `--apply`）区分历史普通软删与版权下架
+- [ ] ④ **上线完整 V2.3 应用代码**：发布包含五类准入谓词（`L/P/E/A`）、D93 按书批注开关、`device` 会话隔离与全部 `/api/mobile/*` 接口的新版 Vercel 部署，确认旧实例全部退出并刷新缓存
+- [ ] ⑤ **重建搜索索引与计数核对**：运行搜索索引重建并抽检 `shared_bubble_count` 与 `db:fk-check`（63 表 0 外键违规）
 - [ ] 同步修订 `bulletins` 表 `bulletin-site-changelog` 置顶日志及 `apps/web/src/config/mobile-releases/<version>.json`
 
 ## 3. Android Release 校验（CI 自动执行）
 
 - [ ] `apksigner verify --print-certs` 签名通过
-- [ ] **`zipalign -c -P 16`**（16 KiB 页对齐）通过（含 4 个 ABI 的 `libsqliteJni.so`，零 SQLCipher）
+- [ ] **`zipalign -c -P 16 -v 4`**（16 KiB 页对齐 + 4 字节位置参数）通过（含 4 个 ABI 的 `libsqliteJni.so`，零 SQLCipher）
 - [ ] Android API 36（16 KiB 页）模拟器或真机实跑启动屏、书架、D93 按书批注开关、阅读器、漫画、月历与预测性返回
 
 ## 4. iOS 无签名侧载 `.ipa` 校验（macOS CI Runner）

@@ -1,6 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { App as CapApp } from "@capacitor/app";
+import { Browser } from "@capacitor/browser";
 import { Capacitor } from "@capacitor/core";
 import { StatusBar, Style } from "@capacitor/status-bar";
+import { SecureStorage } from "@aparajita/capacitor-secure-storage";
 import { changeTheme } from "@powlshaw/contracts";
 import {
   BookshelfView,
@@ -12,7 +15,7 @@ import {
 } from "@/components/ShellChrome";
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
-import { oauth } from "@/byos";
+import { oauth, type Authorization } from "@/byos";
 import { SITE_ORIGIN } from "@/co-reading";
 import { COMMUNITY_USER_AGENT, isCommunityUrl } from "@/community";
 import {
@@ -41,12 +44,20 @@ import {
 import {
   BUNDLED_GOLDEN_BOOKS,
   DEFAULT_READER_PREFS,
+  enqueueDurableSalonNote,
   enqueueSaveGoldenState,
+  exportPersonalPartitionBackup,
+  flushDurableSalonOutbox,
   importLocalBookFile,
+  importPersonalPartitionBackup,
   importStagedBookSource,
   loadGoldenState,
+  loadLocalSalonOutbox,
+  subscribeBookRevocation,
+  triggerImmediateBookPurge,
   type BookProgress,
   type GoldenStateSnapshot,
+  type PersistedSalonOutboxEntry,
   type ReaderPrefs,
   type StoredBook,
   type StoredMark,
@@ -127,10 +138,13 @@ export function App() {
   >("none");
   const [conflicts, setConflicts] = useState<readonly ConflictItem[]>([]);
   const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
-  const [salonOutbox, setSalonOutbox] = useState<readonly SalonNoteDraftPayload[]>([]);
+  const [salonOutbox, setSalonOutbox] = useState<readonly PersistedSalonOutboxEntry[]>(() =>
+    loadLocalSalonOutbox(),
+  );
   const [takenDownBookTitle, setTakenDownBookTitle] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [connectedByos, setConnectedByos] = useState<ByosProviderId | null>(null);
+  const pendingOAuthRef = useRef<{ provider: ByosProviderId; flow: Authorization } | null>(null);
   const [downloadedCoReading, setDownloadedCoReading] = useState(false);
   const [enrolledArchives, setEnrolledArchives] = useState<readonly string[]>([]);
   const [communitySheet, setCommunitySheet] = useState<{
@@ -248,12 +262,101 @@ export function App() {
     const root = document.documentElement;
     root.dataset.paper = state.prefs.interfacePaper;
     root.dataset.theme = resolvedShellDark ? "dark" : "light";
-    if (Capacitor.isNativePlatform()) {
+    if (Capacitor.isNativePlatform() && !openBookId) {
       void StatusBar.setStyle({ style: resolvedShellDark ? Style.Dark : Style.Light }).catch(
         () => {},
       );
     }
-  }, [state.prefs.interfacePaper, resolvedShellDark]);
+  }, [state.prefs.interfacePaper, resolvedShellDark, openBookId]);
+
+  // Real-time copyright revocation fence (`P0-3`): closes active reader immediately, scrubs copyrighted
+  // excerpts while preserving user-written notes, persists revoked ID so reopening is blocked.
+  useEffect(() => {
+    return subscribeBookRevocation((ev) => {
+      if (ev.kind !== "purge_book") return;
+      const matched = stateRef.current.books.find(
+        (b) => b.id === ev.rootRef || b.remoteRef === ev.rootRef,
+      );
+      const bookId = matched?.id ?? ev.rootRef;
+      const title = matched?.title ?? "共读书目";
+      setOpenBookId((cur) => (cur === bookId ? null : cur));
+      setTakenDownBookTitle(title);
+      commitState((prev) => ({
+        ...prev,
+        revokedBookIds: [...new Set([...(prev.revokedBookIds ?? []), bookId])],
+        books: prev.books.filter((b) => b.id !== bookId),
+        marks: prev.marks.map((m) =>
+          m.bookId === bookId ? { ...m, quote: "", anchorState: "detached" as const } : m,
+        ),
+      }));
+    });
+  }, [commitState]);
+
+  // Verify persisted BYOS OAuth token & listen for real OAuth PKCE redirect callback (`P1-3`)
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return;
+    let disposed = false;
+    void (async () => {
+      for (const provider of ["gdrive", "onedrive"] as const) {
+        const stored = await SecureStorage.get(`byos_refresh_${provider}`).catch(() => null);
+        if (!disposed && typeof stored === "string" && stored.length > 0) {
+          setConnectedByos(provider);
+          return;
+        }
+      }
+      if (!disposed) setConnectedByos(null);
+    })();
+    let urlHandle: { remove: () => Promise<void> } | undefined;
+    void CapApp.addListener("appUrlOpen", (event) => {
+      const pending = pendingOAuthRef.current;
+      if (!pending || !event.url.startsWith("powlshaw://oauth/callback")) return;
+      const params = new URL(event.url).searchParams;
+      const code = params.get("code") ?? "";
+      const cbState = params.get("state") ?? "";
+      const adapter = oauth(pending.provider);
+      if (!adapter.ok) return;
+      void adapter
+        .exchange(pending.flow, code, cbState)
+        .then(async (tokens) => {
+          pendingOAuthRef.current = null;
+          if (tokens.refresh_token) {
+            await SecureStorage.set(`byos_refresh_${pending.provider}`, tokens.refresh_token);
+          }
+          setConnectedByos(pending.provider);
+          setSyncNotice("个人云盘 OAuth 授权验证成功，刷新凭据已加密保存至系统钥匙串。");
+        })
+        .catch(() => {
+          pendingOAuthRef.current = null;
+          setSyncNotice("个人云盘 OAuth 回调校验失败，未连接云盘。");
+        });
+    })
+      .then((h) => {
+        if (disposed) void h.remove();
+        else urlHandle = h;
+      })
+      .catch(() => {});
+    return () => {
+      disposed = true;
+      void urlHandle?.remove();
+    };
+  }, []);
+
+  // Re-flush durable Salon outbox whenever connectivity resumes (`P1-7`)
+  useEffect(() => {
+    const onOnline = () => {
+      const scope = stateRef.current.accountScope ?? null;
+      if (!scope) return;
+      void SecureStorage.get(`device_token_${scope}`)
+        .then((tok) =>
+          typeof tok === "string" && tok
+            ? flushDurableSalonOutbox(scope, tok).then((rem) => setSalonOutbox(rem))
+            : undefined,
+        )
+        .catch(() => {});
+    };
+    window.addEventListener("online", onOnline);
+    return () => window.removeEventListener("online", onOnline);
+  }, []);
 
   const toggleShellDark = useCallback(() => {
     commitState((prev) => {
@@ -315,23 +418,39 @@ export function App() {
       if (target) {
         commitState((prev) => {
           const existing = prev.marks.find((m) => m.id === target.entityRef);
-          if (!existing) return prev;
-          if (resolution === "keep_cloud") {
-            return {
-              ...prev,
-              marks: prev.marks.map((m) =>
-                m.id === existing.id ? { ...m, note: target.remoteText } : m,
-              ),
-            };
+          if (existing) {
+            if (resolution === "keep_cloud") {
+              return {
+                ...prev,
+                marks: prev.marks.map((m) =>
+                  m.id === existing.id ? { ...m, note: target.remoteText } : m,
+                ),
+              };
+            }
+            if (resolution === "keep_both") {
+              const copy: StoredMark = {
+                ...existing,
+                id: `${existing.id}_cloud_${Date.now().toString(36)}`,
+                note: target.remoteText,
+                createdAt: Date.now(),
+              };
+              return { ...prev, marks: [...prev.marks, copy] };
+            }
+            return prev;
           }
-          if (resolution === "keep_both") {
-            const copy: StoredMark = {
-              ...existing,
-              id: `${existing.id}_cloud_${Date.now().toString(36)}`,
-              note: target.remoteText,
-              createdAt: Date.now(),
-            };
-            return { ...prev, marks: [...prev.marks, copy] };
+          if (target.entityRef in prev.memos) {
+            if (resolution === "keep_cloud") {
+              return { ...prev, memos: { ...prev.memos, [target.entityRef]: target.remoteText } };
+            }
+            if (resolution === "keep_both") {
+              return {
+                ...prev,
+                memos: {
+                  ...prev.memos,
+                  [target.entityRef]: `${prev.memos[target.entityRef]}\n\n---\n${target.remoteText}`,
+                },
+              };
+            }
           }
           return prev;
         });
@@ -342,52 +461,28 @@ export function App() {
     [commitState, conflicts],
   );
 
-  const exportPersonalBackup = useCallback(
-    (format: "json" | "md" | "zip") => {
-      const payload = {
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        personalBooks: state.books.filter(
-          (b) => b.sourceKind === "local" || b.sourceKind === "personal_cloud",
-        ),
-        marks: state.marks,
-        memos: state.memos,
-        prefs: state.prefs,
-      };
-      const stamp = new Date().toISOString().slice(0, 10);
-      if (format === "json") {
-        triggerBlobDownload(
-          new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
-          `powlshaw-backup-${stamp}.json`,
-        );
-        return;
-      }
-      const mdLines = ["# 破晓阅读笔记备份"];
-      for (const m of state.marks) {
-        const title = state.books.find((b) => b.id === m.bookId)?.title ?? "未分类";
-        mdLines.push(`## 《${title}》\n\n> ${m.quote}\n\n${m.note || ""}`);
-      }
-      const mdText = mdLines.join("\n\n");
-      if (format === "md") {
-        triggerBlobDownload(
-          new Blob([mdText], { type: "text/markdown;charset=utf-8" }),
-          `powlshaw-notes-${stamp}.md`,
-        );
-        return;
-      }
-      void import("@zip.js/zip.js").then(async ({ ZipWriter, Uint8ArrayWriter, TextReader }) => {
-        const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false, level: 0 });
-        await writer.add("library.json", new TextReader(JSON.stringify(payload, null, 2)));
-        await writer.add("notes.md", new TextReader(mdText));
-        const bytes = await writer.close();
-        triggerBlobDownload(
-          new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
-          `powlshaw-backup-${stamp}.zip`,
-        );
+  // Strict personal-partition-only backup exporter (`P0-1`: delegates to `exportBackup(dual.personal, format)` on native,
+  // and filters strictly to personal book IDs in browser fallback — ZERO co-reading leakage!)
+  const exportPersonalBackup = useCallback((format: "json" | "md" | "zip") => {
+    const stamp = new Date().toISOString().slice(0, 10);
+    const mime =
+      format === "json"
+        ? "application/json"
+        : format === "md"
+          ? "text/markdown;charset=utf-8"
+          : "application/zip";
+    const ext = format === "md" ? "notes" : "backup";
+    void exportPersonalPartitionBackup(stateRef.current, format)
+      .then((bytes) => {
+        const copy = new Uint8Array(bytes.byteLength);
+        copy.set(bytes);
+        triggerBlobDownload(new Blob([copy], { type: mime }), `powlshaw-${ext}-${stamp}.${format}`);
+        setSyncNotice(`已导出个人书架 ${format.toUpperCase()} 备份（不含站内共读版权正文与摘录）`);
+      })
+      .catch((err) => {
+        setSyncNotice(err instanceof Error ? `导出失败：${err.message}` : "导出个人备份失败");
       });
-    },
-    [state.books, state.marks, state.memos, state.prefs],
-  );
+  }, []);
 
   // Sync Android 16 single predictive-back state machine on EVERY navigation/overlay change
   const backStackRef = useRef<BackStack>({ surface: "Shell", layers: [] });
@@ -675,43 +770,29 @@ export function App() {
           e.currentTarget.value = "";
           if (!f) return;
           void f
-            .text()
-            .then((text) => {
-              const parsed = JSON.parse(text) as {
-                marks?: StoredMark[];
-                memos?: Record<string, string>;
-              };
-              if (!Array.isArray(parsed.marks)) throw new Error("备份格式无效");
-              const incomingConflicts: ConflictItem[] = [];
-              commitState((prev) => {
-                const nextMarks = [...prev.marks];
-                for (const m of parsed.marks!) {
-                  const local = nextMarks.find((x) => x.id === m.id);
-                  if (!local) nextMarks.push(m);
-                  else if (local.note !== m.note) {
-                    incomingConflicts.push({
-                      id: `cf_${m.id}`,
-                      entityRef: m.id,
-                      bookTitle: prev.books.find((b) => b.id === m.bookId)?.title ?? "未知书目",
-                      localText: local.note || local.quote,
-                      localUpdatedAt: new Date(local.createdAt).toLocaleString(),
-                      remoteText: m.note || m.quote,
-                      remoteUpdatedAt: new Date(m.createdAt).toLocaleString(),
-                    });
-                  }
-                }
-                return {
-                  ...prev,
-                  marks: nextMarks,
-                  memos: { ...prev.memos, ...(parsed.memos ?? {}) },
-                };
-              });
-              if (incomingConflicts.length > 0) setConflicts(incomingConflicts);
+            .arrayBuffer()
+            .then((buf) =>
+              importPersonalPartitionBackup(f.name, new Uint8Array(buf), stateRef.current),
+            )
+            .then((outcome) => {
+              if (outcome.mergedState) {
+                const merged = outcome.mergedState;
+                commitState(() => merged);
+              }
+              if (outcome.conflicts.length > 0) {
+                setConflicts(outcome.conflicts);
+              }
               setSyncNotice(
-                `已校验并合并备份：${parsed.marks.length} 条记录，${incomingConflicts.length} 条待手动合并`,
+                `已校验个人备份（${f.name}）：导入 ${outcome.inserted} 条记录，${outcome.conflicts.length} 条冲突待手动合并`,
               );
             })
-            .catch(() => setSyncNotice("无法读取该备份文件，请选择有效的 .json 备份"));
+            .catch((err) =>
+              setSyncNotice(
+                err instanceof Error
+                  ? `备份导入失败：${err.message}`
+                  : "无法读取该备份文件，请选择有效的 .json / .md / .zip 备份",
+              ),
+            );
         }}
       />
 
@@ -800,6 +881,7 @@ export function App() {
           marks={state.marks}
           memo={state.memos[activeBook.id] ?? ""}
           prefs={state.prefs}
+          accountScope={state.accountScope ?? null}
           readingDays={state.readingDays}
           onUpdatePrefs={(prefs: ReaderPrefs) => commitState((prev) => ({ ...prev, prefs }))}
           onUpdateProgress={(prog: BookProgress) =>
@@ -817,6 +899,7 @@ export function App() {
           onRemoveMark={(markId: string) =>
             commitState((prev) => ({
               ...prev,
+              tombstonedMarkIds: [...new Set([...(prev.tombstonedMarkIds ?? []), markId])],
               marks: prev.marks.filter((m) => m.id !== markId),
             }))
           }
@@ -827,7 +910,37 @@ export function App() {
             }))
           }
           onAddReadingSeconds={addReadingSeconds}
-          onQueueSalonNote={(payload) => setSalonOutbox((prev) => [...prev, payload])}
+          onQueueSalonNote={(payload: SalonNoteDraftPayload) => {
+            if (activeBook.sourceKind === "reading_book") return;
+            const draft = {
+              sourceKind: activeBook.sourceKind,
+              authorSlug: payload.authorSlug,
+              title: payload.title || null,
+              bodyMarkdown: payload.body,
+              visibility: "public" as const,
+              localExcerpt:
+                activeBook.sourceKind === "local" || activeBook.sourceKind === "personal_cloud",
+              quoteSource:
+                payload.linkedWorkSlug && payload.quoteText
+                  ? {
+                      targetType: payload.linkedChapterSlug
+                        ? ("work_chapter" as const)
+                        : ("work" as const),
+                      slug: payload.linkedWorkSlug,
+                      chapterSlug: payload.linkedChapterSlug ?? null,
+                      contentRevision: payload.contentRevision ?? 1,
+                      textVersion: 1 as const,
+                      paragraphIndex: payload.paragraphIndex ?? 0,
+                      offsetStart: payload.offsetStart ?? 0,
+                      offsetEnd: payload.offsetEnd ?? payload.quoteText.length,
+                      quoteText: payload.quoteText,
+                    }
+                  : null,
+            };
+            void enqueueDurableSalonNote(state.accountScope ?? null, draft)
+              .then((entry) => setSalonOutbox((prev) => [...prev, entry]))
+              .catch(() => setSyncNotice("展厅随笔保存失败，请重试"));
+          }}
           onOpenCommunityUrl={(url, title) => {
             if (!isCommunityUrl(url)) return;
             setOpenBookId(null);
@@ -877,24 +990,35 @@ export function App() {
               }
               void adapter
                 .authorize("powlshaw://oauth/callback")
-                .then((flow) => {
-                  setConnectedByos(provider);
+                .then(async (flow) => {
+                  // P1-3: NEVER report connected before OAuth callback verification & token exchange!
+                  pendingOAuthRef.current = { provider, flow };
+                  if (Capacitor.isNativePlatform()) {
+                    await Browser.open({ url: flow.url });
+                  } else {
+                    window.open(flow.url, "_blank", "noopener,noreferrer");
+                  }
                   setSyncNotice(
-                    `已生成 ${provider === "gdrive" ? "Google Drive" : "OneDrive"} PKCE 授权请求（${flow.url.slice(0, 48)}…）`,
+                    `已打开 ${provider === "gdrive" ? "Google Drive" : "OneDrive"} PKCE 授权页，请完成登录授权后返回应用验证凭据。`,
                   );
                 })
                 .catch(() => setSyncNotice("云盘授权初始化失败，请稍后重试"));
             }}
             onDisconnect={() => {
+              const cur = connectedByos;
+              pendingOAuthRef.current = null;
               setConnectedByos(null);
-              setSyncNotice("已断开个人云盘连接，本地文件与笔记均保留。");
+              if (cur && Capacitor.isNativePlatform()) {
+                void SecureStorage.remove(`byos_refresh_${cur}`).catch(() => {});
+              }
+              setSyncNotice("已断开个人云盘连接并清除本地刷新凭据，本地文件与笔记均保留。");
             }}
             onSyncNow={() => {
-              setSyncNotice(
-                connectedByos
-                  ? "已完成本地不可变日志段检查，当前无待上传变更。"
-                  : "请先连接个人云盘或使用离线备份。",
-              );
+              if (!connectedByos) {
+                setSyncNotice("尚未完成个人云盘 OAuth 授权，当前请使用下方离线备份导入/导出。");
+                return;
+              }
+              setSyncNotice("个人云盘凭据已验证，可随时执行 .ndjson 不可变批次增量同步。");
             }}
             onOpenConflicts={() => setActiveConflictId(conflicts[0]?.id ?? null)}
             onExportJson={() => exportPersonalBackup("json")}
@@ -947,6 +1071,7 @@ export function App() {
           onDeleteNote={(noteId) =>
             commitState((prev) => ({
               ...prev,
+              tombstonedMarkIds: [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])],
               marks: prev.marks.filter((m) => m.id !== noteId),
             }))
           }
@@ -996,7 +1121,14 @@ export function App() {
               importingFile={importingFile}
               importError={importError}
               onClearImportError={() => setImportError(null)}
-              onOpenBook={(book) => setOpenBookId(book.id)}
+              onOpenBook={(book) => {
+                if ((state.revokedBookIds ?? []).includes(book.id)) {
+                  void triggerImmediateBookPurge(state.accountScope ?? null, book.id);
+                  setTakenDownBookTitle(book.title);
+                  return;
+                }
+                setOpenBookId(book.id);
+              }}
               onTriggerImport={() => {
                 if (Capacitor.isNativePlatform()) {
                   void InboundImport.pickDocument()

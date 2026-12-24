@@ -43,7 +43,7 @@ import { READING_GATE_SQL } from "../reading/permissions.ts";
 import { getDatabase } from "../db/index.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
-import { loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
+import { salonChapterSlug, loadSalonQuoteSourcesByWorkIds } from "../salon/quotes.ts";
 import {
   isCollection,
   isPlaceholderCollectionIntro,
@@ -203,25 +203,43 @@ function parseBookChapterQuoteRef(raw: string | null): ParsedBookChapterQuoteRef
 }
 
 /**
+ * Validate each work chapter by stable slug against its current parent.
  * D53 read-path guard (`step-5` P0-2): co-reading book quotes have `source_work_id = null`
  * and store the book pointer inside `source_ref_json`. Re-verify live book status
  * (`status <> 'taken_down'`), and body access on read so a
  * taken-down book can never keep leaking excerpts through historical Salon posts.
  */
-async function loadBlockedBookQuotePostIds(
+async function loadBlockedQuotePostIds(
   client: LibsqlClient,
   rows: readonly SalonPostRow[],
   viewer: SessionActor | null,
 ): Promise<Set<string>> {
   const blocked = new Set<string>();
+  const chapters: Array<[string, string | null, string]> = [];
   const refs: Array<{ postId: string; ref: BookChapterQuoteRef }> = [];
   for (const row of rows) {
+    const slug = salonChapterSlug(row.source_ref_json, row.source_work_id);
+    if (slug === false) blocked.add(row.id);
+    else if (slug !== null) chapters.push([row.id, row.source_work_id, slug]);
     const parsed = parseBookChapterQuoteRef(row.source_ref_json);
     if (parsed.kind === "invalid") {
       blocked.add(row.id);
     } else if (parsed.kind === "valid") {
       refs.push({ postId: row.id, ref: parsed.ref });
     }
+  }
+  if (chapters.length) {
+    const result = await client.execute({
+      sql: `SELECT json_extract(j.value,'$[0]') AS post_id
+             FROM json_each(?) j
+              JOIN works w ON w.id = json_extract(j.value,'$[1]')
+              JOIN work_chapters c ON c.work_id = w.id AND c.slug = json_extract(j.value,'$[2]')
+             WHERE w.visibility = 'published'
+               AND (c.visibility = 'published' OR (? = 1 AND c.visibility = 'members_only'))`,
+      args: [JSON.stringify(chapters), viewer ? 1 : 0],
+    });
+    const visible = new Set(result.rows.map((r) => r["post_id"]));
+    for (const [id] of chapters) if (!visible.has(id)) blocked.add(id);
   }
   if (refs.length === 0) return blocked;
   if (viewer === null) {
@@ -261,7 +279,7 @@ async function loadBlockedBookQuotePostIds(
       sql: `SELECT b.id, b.slug
               FROM reading_books b
               LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-             WHERE b.deleted_at IS NULL AND ${READING_GATE_SQL} AND (${clauses.join(" OR ")})`,
+             WHERE ${READING_GATE_SQL} AND (${clauses.join(" OR ")})`,
       args,
     });
     for (const row of res.rows) {
@@ -287,9 +305,9 @@ function prepareProjection(
   row: SalonPostRow,
   viewer: SessionActor | null,
   source: PublicSalonQuoteSource | undefined,
-  bookQuoteBlocked = false,
+  quoteBlocked = false,
 ): PreparedProjection | null {
-  if (bookQuoteBlocked) return null;
+  if (quoteBlocked) return null;
   const audienceRow: SalonPostRow =
     row.visibility === "members_only" ? { ...row, visibility: "public" } : row;
   const needsSource =
@@ -589,7 +607,7 @@ interface BatchContext {
   readonly cardsByPost: Map<string, SalonWorkMicroCardDto[]>;
   readonly notesByPost: Map<string, Record<string, string>>;
   readonly repliesByPost: Map<string, ReplyWithFloor[]>;
-  readonly blockedBookQuotePostIds: Set<string>;
+  readonly blockedQuotePostIds: Set<string>;
   readonly badges: Map<string, PublicAccountBadge>;
 }
 
@@ -604,7 +622,7 @@ async function loadBatchContext(
       rows.map((row) => row.source_work_id).filter((value): value is string => value !== null),
     ),
   ];
-  const [sources, cardBundle, repliesByPost, blockedBookQuotePostIds] = await Promise.all([
+  const [sources, cardBundle, repliesByPost, blockedQuotePostIds] = await Promise.all([
     sourceIds.length === 0
       ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
       : loadSalonQuoteSourcesByWorkIds(client, sourceIds),
@@ -614,7 +632,7 @@ async function loadBatchContext(
       rows.map((row) => row.id),
       replyLimit,
     ),
-    loadBlockedBookQuotePostIds(client, rows, viewer),
+    loadBlockedQuotePostIds(client, rows, viewer),
   ]);
   const badges = await loadPublicBadgesForRows(client, [
     ...rows
@@ -636,7 +654,7 @@ async function loadBatchContext(
     cardsByPost: cardBundle.cardsByPost,
     notesByPost: cardBundle.notesByPost,
     repliesByPost,
-    blockedBookQuotePostIds,
+    blockedQuotePostIds,
     badges,
   };
 }
@@ -662,7 +680,7 @@ async function projectRows(
       row,
       viewer,
       row.source_work_id === null ? undefined : context.sources.get(row.source_work_id),
-      context.blockedBookQuotePostIds.has(row.id),
+      context.blockedQuotePostIds.has(row.id),
     );
     if (projection === null) continue;
     const cards = context.cardsByPost.get(row.id) ?? [];
@@ -1130,7 +1148,7 @@ export async function loadSalonThreadDetailView(
   if (row.visibility === "members_only" && viewer === null) return null;
 
   const sourceIds = row.source_work_id === null ? [] : [row.source_work_id];
-  const [sources, cardBundle, repliesByPost, blockedBookQuotePostIds, anthologyBundle, canPin] =
+  const [sources, cardBundle, repliesByPost, blockedQuotePostIds, anthologyBundle, canPin] =
     await Promise.all([
       sourceIds.length === 0
         ? Promise.resolve(new Map<string, PublicSalonQuoteSource>())
@@ -1142,7 +1160,7 @@ export async function loadSalonThreadDetailView(
         DETAIL_REPLY_LIMIT,
         options.onlyOp === true ? row.user_id : undefined,
       ),
-      loadBlockedBookQuotePostIds(client, [row], viewer),
+      loadBlockedQuotePostIds(client, [row], viewer),
       loadSalonThreadAnthologyBundle(client, row),
       canViewerPin(client, viewer),
     ]);
@@ -1150,7 +1168,7 @@ export async function loadSalonThreadDetailView(
     row,
     viewer,
     row.source_work_id === null ? undefined : sources.get(row.source_work_id),
-    blockedBookQuotePostIds.has(row.id),
+    blockedQuotePostIds.has(row.id),
   );
   if (projection === null) return null;
   const cards = cardBundle.cardsByPost.get(row.id) ?? [];

@@ -160,8 +160,13 @@ export async function resolveProxyActor(
   const result = await client.execute({
     sql: `SELECT s.id AS session_id, u.id AS user_id, u.username, u.role, u.status, u.is_active
             FROM sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.token_hash = ? AND s.expires_at > ?`,
-    args: [hashSessionToken(sessionToken), nowIso],
+           WHERE s.token_hash = ? AND s.session_kind = 'web' AND s.expires_at > ?
+             AND u.status = 'active' AND u.is_active = 1
+             AND (s.parent_session_id IS NULL OR EXISTS (
+               SELECT 1 FROM sessions parent WHERE parent.id = s.parent_session_id
+               AND parent.user_id = s.user_id AND parent.session_kind = 'device' AND parent.expires_at > ?
+             ))`,
+    args: [hashSessionToken(sessionToken, "web"), nowIso, nowIso],
   });
   const row = result.rows[0];
   if (!row) return null;

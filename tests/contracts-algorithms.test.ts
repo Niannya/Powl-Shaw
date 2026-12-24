@@ -307,6 +307,8 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
           kind: "quote_ref",
           sourceKind: "review_quote",
           chapterSlug: "chapter-1",
+          contentRevision: 3,
+          textVersion: 1,
           refId: "rev-01",
           workSlug: "winter-bell",
           paragraphIndex: 1,
@@ -334,6 +336,8 @@ describe("V6 Empty Room #room= reference-only codec (09 §3 R1, D74)", () => {
         expect(decodedCrlf.state.blocks[0]).toMatchObject({
           sourceKind: "review_quote",
           chapterSlug: "chapter-1",
+          contentRevision: 3,
+          textVersion: 1,
         });
       }
     }

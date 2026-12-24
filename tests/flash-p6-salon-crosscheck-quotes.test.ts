@@ -587,6 +587,7 @@ describe("交叉核验 · quotes work_chapter 读者序位", () => {
       workId: work.workId,
       slug: work.slug,
       chapterIndex: 1,
+      chapterSlug: "public-opening",
       quoteText: "首章摘录",
     });
     expectFail(

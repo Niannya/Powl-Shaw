@@ -1,3 +1,8 @@
+import {
+  beginInstallation,
+  recoverInstallations,
+  type Installation,
+} from "../storage/install-recovery";
 import { encode, sha256 } from "../byos/journal";
 import { purgeBook, purgeWorkRef, type StoragePartition, type Input, type Rows } from "../storage";
 import type { PartitionContext } from "../storage/repository";
@@ -7,6 +12,7 @@ import { account, checked, type MobileClient } from "./client";
 export interface BookFiles {
   write(path: string, html: string): Promise<void>;
   read(path: string): Promise<string>;
+  /** Recovery may repeat a removal or clean up a path that was never written. Missing files are success. */
   remove(path: string): Promise<void>;
 }
 interface Chapter {
@@ -82,6 +88,10 @@ async function assertCurrent(ctx: PartitionContext, old: Snapshot) {
     throw Error("Book changed during sync");
 }
 
+export function recoverBookInstalls(store: StoragePartition, files: BookFiles) {
+  return account(store).run((ctx) => recoverInstallations(ctx, (path) => files.remove(path)));
+}
+
 // Stage under fresh names. Never overwrite files referenced by the live spine.
 export async function installBook(
   store: StoragePartition,
@@ -101,8 +111,7 @@ export async function installBook(
   const previous = new Map(old.spine.map((s) => [s.href, s]));
   const assets = new Map(old.assets.map((a) => [a.id, a]));
   const ready = new Map<string, Input<"assets">>();
-  const staged: string[] = [];
-  let committed = false;
+  const staged = new Map<string, { key: string; path: string }>();
   const refs = new Set<string>();
   let nextRow = 0;
   for (const s of old.spine) nextRow = Math.max(nextRow, s.fts_rowid);
@@ -128,7 +137,41 @@ export async function installBook(
         ready.set(entry.ref, asset);
     }
   }
+  const retained = new Set(Array.from(ready.values(), (a) => a.id));
+  const obsolete = old.assets.filter((a) => !retained.has(a.id));
+  const rowIds = new Map<string, number>();
+  const removed = old.spine.filter((s) => !refs.has(s.href)).map((s) => s.fts_rowid);
+  for (const entry of entries) {
+    if (ready.has(entry.ref)) continue;
+    const key = crypto.randomUUID();
+    staged.set(entry.ref, { key, path: "books/" + id + "/" + key + ".html" });
+    rowIds.set(entry.ref, previous.get(entry.ref)?.fts_rowid ?? ++nextRow);
+  }
+  const plan: Installation = {
+    staged: Array.from(staged.values(), (s) => s.path),
+    obsolete: obsolete.map((a) => a.relative_path),
+    ftsRowIds: [...removed, ...rowIds.values()],
+  };
+  const jobId = "install:" + id;
+  const ctx = account(store);
+  const release = beginInstallation(ctx, jobId);
+  let finalized = false;
   try {
+    await ctx.run(async (c) => {
+      await assertCurrent(c, old);
+      await c.put(
+        "jobs",
+        {
+          id: jobId,
+          kind: "import",
+          root_ref: jobId,
+          generation: revision,
+          phase: "staging",
+          checkpoint_json: JSON.stringify(plan),
+        },
+        true,
+      );
+    });
     await download(
       (entry) => !ready.has(entry.ref),
       async (entry, html, expected) => {
@@ -137,9 +180,7 @@ export async function installBook(
         const bytes = encode(html),
           digest = await sha256(bytes);
         if (expected !== undefined && digest !== expected) throw Error("Invalid chapter digest");
-        const key = crypto.randomUUID();
-        const path = "books/" + id + "/" + key + ".html";
-        staged.push(path);
+        const { key, path } = staged.get(entry.ref)!;
         await files.write(path, html);
         if ((await files.read(path)) !== html) throw Error("Incomplete chapter write");
         ready.set(entry.ref, {
@@ -158,88 +199,95 @@ export async function installBook(
       },
     );
     if (ready.size !== entries.length) throw Error("Incomplete book");
-    const retained = new Set(Array.from(ready.values(), (a) => a.id));
-    const obsolete = old.assets.filter((a) => !retained.has(a.id));
-    await account(store).run(async (ctx) => {
-      await assertCurrent(ctx, old);
-      const { db } = ctx,
-        index = await ctx.index(id);
-      await db.transaction(async () => {
-        await ctx.put("local_books", {
-          id,
-          source_kind: kind,
-          remote_ref: remote,
-          stable_identity: remote,
-          title,
-          format: "html",
-          content_revision: revision,
-          created_at: old.book?.created_at ?? Date.now(),
-          availability: "ready",
-          local_file_released: 0,
-        });
-        // Free changed ordinals first so a swap cannot violate the unique constraint.
-        const unchanged = new Set<string>();
-        for (const item of old.spine) {
-          const entry = entries[item.ordinal];
-          if (
-            entry?.ref === item.href &&
-            ready.get(entry.ref)?.id === item.asset_id &&
-            entry.title === item.title &&
-            (entry.roundEventSlug ?? null) === item.round_event_slug &&
-            (entry.trackSlug ?? null) === item.track_slug
-          ) {
-            unchanged.add(item.href);
-          } else await db.exec("DELETE FROM spine_items WHERE id=?", item.id);
-        }
-        for (const asset of obsolete) await db.exec("DELETE FROM assets WHERE id=?", asset.id);
-        await index.transaction(async () => {
-          for (const item of old.spine)
-            if (!refs.has(item.href))
-              await index.exec("DELETE FROM fts WHERE rowid=?", item.fts_rowid);
-          for (const [ordinal, entry] of entries.entries()) {
-            if (unchanged.has(entry.ref)) continue;
-            const asset = ready.get(entry.ref)!;
-            const prior = previous.get(entry.ref);
-            const row = prior?.fts_rowid ?? ++nextRow;
-            if (!assets.has(asset.id)) {
-              await ctx.put("assets", asset, true);
-              const html = await files.read(asset.relative_path);
-              if ((await sha256(encode(html))) !== asset.digest)
-                throw Error("Chapter changed before commit");
-              await index.exec(
-                "INSERT OR REPLACE INTO fts(rowid,body) VALUES (?,?)",
-                row,
-                html.replace(/<[^>]*>/g, " "),
+
+    await ctx.run(async (ctx) => {
+      try {
+        await assertCurrent(ctx, old);
+        const { db } = ctx,
+          index = await ctx.index(id);
+        await db.transaction(async () => {
+          await ctx.put("local_books", {
+            id,
+            source_kind: kind,
+            remote_ref: remote,
+            stable_identity: remote,
+            title,
+            format: "html",
+            content_revision: revision,
+            created_at: old.book?.created_at ?? Date.now(),
+            availability: "ready",
+            local_file_released: 0,
+          });
+          // Free changed ordinals first so a swap cannot violate the unique constraint.
+          const unchanged = new Set<string>();
+          for (const item of old.spine) {
+            const entry = entries[item.ordinal];
+            if (
+              entry?.ref === item.href &&
+              ready.get(entry.ref)?.id === item.asset_id &&
+              entry.title === item.title &&
+              (entry.roundEventSlug ?? null) === item.round_event_slug &&
+              (entry.trackSlug ?? null) === item.track_slug
+            ) {
+              unchanged.add(item.href);
+            } else await db.exec("DELETE FROM spine_items WHERE id=?", item.id);
+          }
+          for (const asset of obsolete) await db.exec("DELETE FROM assets WHERE id=?", asset.id);
+          await index.transaction(async () => {
+            await index.exec("CREATE TABLE install_pending(rowid INTEGER PRIMARY KEY,body TEXT)");
+            for (const row of removed)
+              await index.exec("INSERT INTO install_pending(rowid) VALUES (?)", row);
+            for (const [ordinal, entry] of entries.entries()) {
+              if (unchanged.has(entry.ref)) continue;
+              const asset = ready.get(entry.ref)!;
+              const prior = previous.get(entry.ref);
+              const row = prior?.fts_rowid ?? rowIds.get(entry.ref)!;
+              if (!assets.has(asset.id)) {
+                await ctx.put("assets", asset, true);
+                const html = await files.read(asset.relative_path);
+                if ((await sha256(encode(html))) !== asset.digest)
+                  throw Error("Chapter changed before commit");
+                await index.exec(
+                  "INSERT INTO install_pending(rowid,body) VALUES (?,?)",
+                  row,
+                  html.replace(/<[^>]*>/g, " "),
+                );
+              }
+              await ctx.put(
+                "spine_items",
+                {
+                  id: prior?.id ?? crypto.randomUUID(),
+                  book_id: id,
+                  ordinal,
+                  kind: "chapter",
+                  title: entry.title,
+                  href: entry.ref,
+                  asset_id: asset.id,
+                  fts_rowid: row,
+                  content_revision: entry.version,
+                  canonical_work_slug: entry.workSlug ?? null,
+                  canonical_chapter_slug: entry.chapterSlug ?? null,
+                  round_event_slug: entry.roundEventSlug ?? null,
+                  track_slug: entry.trackSlug ?? null,
+                },
+                true,
               );
             }
-            await ctx.put(
-              "spine_items",
-              {
-                id: prior?.id ?? crypto.randomUUID(),
-                book_id: id,
-                ordinal,
-                kind: "chapter",
-                title: entry.title,
-                href: entry.ref,
-                asset_id: asset.id,
-                fts_rowid: row,
-                content_revision: entry.version,
-                canonical_work_slug: entry.workSlug ?? null,
-                canonical_chapter_slug: entry.chapterSlug ?? null,
-                round_event_slug: entry.roundEventSlug ?? null,
-                track_slug: entry.trackSlug ?? null,
-              },
-              true,
-            );
-          }
-          await finish(ctx);
+            await finish(ctx);
+            await db.exec("UPDATE jobs SET phase='committed' WHERE id=?", jobId);
+          });
         });
-      });
-      committed = true;
+      } finally {
+        finalized = true;
+        release();
+        await recoverInstallations(ctx, (path) => files.remove(path));
+      }
     });
-    for (const a of obsolete) await files.remove(a.relative_path);
   } finally {
-    if (!committed) await Promise.all(staged.map((path) => files.remove(path)));
+    if (!finalized) {
+      release();
+      await ctx.run((c) => recoverInstallations(c, (path) => files.remove(path)), true);
+    }
   }
 }
 
@@ -274,6 +322,7 @@ export async function syncReadingBook(
   { bookId, bookSlug }: ReadingBook,
   source: ReadingSource,
 ) {
+  await recoverBookInstalls(store, files);
   const old = await snapshot(store, bookId, "reading_book", "reading:" + bookSlug);
   const [saved] = await store.list("sync_cursors", { channel: "powlshaw", stream_ref: bookId });
   let cursor = saved?.seq ?? 0,

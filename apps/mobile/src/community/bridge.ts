@@ -1,3 +1,4 @@
+import { defaultMobileTransport } from "../native/device-bridge";
 import { EMPTY_ROOM_MAX_HASH_LENGTH, emptyRoomQuoteRefBlockSchema } from "@powlshaw/contracts";
 import { SITE_ORIGIN, checked, type Transport } from "../co-reading/client";
 
@@ -10,7 +11,7 @@ const used = new Map<string, number>();
 export async function exchangeSessionCode(
   challenge: { code: string; expiresAt: string },
   credentials: CredentialStore,
-  send: Transport = fetch,
+  send: Transport = defaultMobileTransport(),
   now = Date.now(),
 ) {
   const { code } = challenge;

@@ -85,7 +85,6 @@ export function ReadingRoomClient({
 
   const router = useRouter();
   const readingCopy = catalog.pages.reading;
-  const readerBar = catalog.chrome.readerBar;
   const p5 = useExtraCopy("p5").reading;
 
   const [workbench, setWorkbench] = useState<ReadingWorkbenchDto>(initialWorkbench);
@@ -113,7 +112,6 @@ export function ReadingRoomClient({
   const [focusedParagraphIndex, setFocusedParagraphIndex] = useState<number | null>(null);
   const [pendingAnchor, setPendingAnchor] = useState<CapturedSelectionAnchor | null>(null);
   const [composeMode, setComposeMode] = useState<"quote" | "chapter_note">("quote");
-  const [togglingLock, setTogglingLock] = useState<boolean>(false);
   const [advancingChapter, setAdvancingChapter] = useState<boolean>(false);
   const [savingQuickPrivate, setSavingQuickPrivate] = useState<boolean>(false);
   const [markingDone, setMarkingDone] = useState<boolean>(false);
@@ -467,37 +465,6 @@ export function ReadingRoomClient({
     };
   }, [bubbles, bubblesVisible, currentChapter.sanitizedHtml, focusedParagraphIndex]);
 
-  const handleToggleSpoilerLock = useCallback(async () => {
-    if (!viewerEnrollment.isEnrolled || togglingLock) return;
-    setTogglingLock(true);
-    setBannerNotice(null);
-    const nextEnabled = !viewerEnrollment.spoilerLockEnabled;
-    const outcome = await postNow(buildProgressPayload({ spoilerLockEnabled: nextEnabled }));
-    if (outcome.ok) {
-      setBannerNotice({
-        variant: "info",
-        text: nextEnabled ? p5.spoilerLockToggledOn : p5.spoilerLockToggledOff,
-      });
-      await refreshWorkbench();
-    } else {
-      setBannerNotice({
-        variant: "error",
-        text: catalog.errors.unexpectedErrorDescription,
-      });
-    }
-    setTogglingLock(false);
-  }, [
-    catalog.errors.unexpectedErrorDescription,
-    buildProgressPayload,
-    postNow,
-    p5.spoilerLockToggledOff,
-    p5.spoilerLockToggledOn,
-    refreshWorkbench,
-    togglingLock,
-    viewerEnrollment.isEnrolled,
-    viewerEnrollment.spoilerLockEnabled,
-  ]);
-
   const isCurrentChapterCompleted = viewerEnrollment.completedChapterIndices.includes(
     currentChapter.chapterIndex,
   );
@@ -522,7 +489,7 @@ export function ReadingRoomClient({
       const mergedCompleted = Array.from(
         new Set([...viewerEnrollment.completedChapterIndices, currentChapter.chapterIndex]),
       ).sort((a, b) => a - b);
-      const outcome = await postNow(
+      await postNow(
         buildProgressPayload({
           lastChapterIndex: Math.max(viewerEnrollment.lastChapterIndex, nextChapterIndex),
           lastScrollParagraph:
@@ -534,16 +501,6 @@ export function ReadingRoomClient({
           completedChapterIndices: mergedCompleted,
         }),
       );
-      if (
-        !outcome.ok &&
-        viewerEnrollment.spoilerLockEnabled &&
-        nextChapterIndex > viewerEnrollment.lastChapterIndex
-      ) {
-        suppressExitSaveRef.current = false;
-        setBannerNotice({ variant: "error", text: p5.advanceChapterErrorNotice });
-        setAdvancingChapter(false);
-        return;
-      }
     }
     router.push(`/reading/${encodeURIComponent(book.slug)}/${nextChapterIndex}`);
     setAdvancingChapter(false);
@@ -1025,18 +982,6 @@ export function ReadingRoomClient({
         pressed: tocOpen,
         onClick: () => setTocOpen(true),
       },
-      ...(viewerEnrollment.isEnrolled
-        ? {
-            spoilerLock: {
-              label: viewerEnrollment.spoilerLockEnabled
-                ? readerBar.spoilerLockOn
-                : readerBar.spoilerLockOff,
-              pressed: viewerEnrollment.spoilerLockEnabled,
-              disabled: togglingLock,
-              onClick: () => void handleToggleSpoilerLock(),
-            },
-          }
-        : {}),
       bubblesToggle: {
         label: bubblesVisible ? p5.workBubblesToggleOn : p5.workBubblesToggleOff,
         pressed: bubblesVisible,
@@ -1096,7 +1041,6 @@ export function ReadingRoomClient({
       currentParagraphBookmark,
       isRetiredChapter,
       handleAddOrToggleCurrentBookmark,
-      handleToggleSpoilerLock,
       latchedSelection,
       offlineSaveSlot,
       p5.bookmarkAddAction,
@@ -1108,13 +1052,8 @@ export function ReadingRoomClient({
       p5.workBubblesToggleOff,
       p5.workBubblesToggleOn,
       quoteBubblesCount,
-      readerBar.spoilerLockOff,
-      readerBar.spoilerLockOn,
       readingCopy.tocDrawerTrigger,
       tocOpen,
-      togglingLock,
-      viewerEnrollment.isEnrolled,
-      viewerEnrollment.spoilerLockEnabled,
     ],
   );
   useRegisterBookShellOverrides(shellOverrides);
@@ -1449,7 +1388,7 @@ export function ReadingRoomClient({
         bookSlug={book.slug}
         bookTitle={book.title}
         currentChapterIndex={currentChapter.chapterIndex}
-        spoilerLockEnabled={viewerEnrollment.spoilerLockEnabled}
+        spoilerLockEnabled={false}
         isReadonlyMode={!viewerEnrollment.isEnrolled}
         chapters={tocChapters}
         bookmarks={bookmarks}

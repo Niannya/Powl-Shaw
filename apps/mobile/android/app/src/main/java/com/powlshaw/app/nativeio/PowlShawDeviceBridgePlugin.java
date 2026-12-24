@@ -14,6 +14,16 @@ import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.powlshaw.app.MainActivity;
 import com.powlshaw.app.R;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.CookieHandler;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.Map;
 import java.util.ArrayList;
 import java.util.List;
 import org.json.JSONObject;
@@ -41,6 +51,90 @@ public final class PowlShawDeviceBridgePlugin extends Plugin {
     private void refreshBack() {
         // A disabled callback hands root gestures to Android, including its exit animation.
         if (back != null) back.setEnabled(!("Shell".equals(surface) && "None".equals(layer)));
+    }
+
+    // CapacitorCookies installs a process-wide WebView cookie jar. Delegate all other
+    // connections unchanged, including concurrent requests on other threads.
+    private static final ThreadLocal<Boolean> isolated = new ThreadLocal<>();
+    private static final class ScopedCookies extends CookieHandler {
+        private final CookieHandler delegate;
+        ScopedCookies(CookieHandler delegate) { this.delegate = delegate; }
+
+        @Override public Map<String, List<String>> get(URI uri, Map<String, List<String>> headers)
+                throws IOException {
+            return isolated.get() != null ? Collections.emptyMap() : delegate.get(uri, headers);
+        }
+
+        @Override public void put(URI uri, Map<String, List<String>> headers) throws IOException {
+            if (isolated.get() == null) delegate.put(uri, headers);
+        }
+    }
+
+    private static synchronized void isolateCookies() {
+        CookieHandler handler = CookieHandler.getDefault();
+        if (handler != null && !(handler instanceof ScopedCookies))
+            CookieHandler.setDefault(new ScopedCookies(handler));
+        isolated.set(true);
+    }
+
+    @PluginMethod public void mobileApiRequest(PluginCall call) {
+        String raw = call.getString("url", "");
+        String method = call.getString("method", "");
+        String body = call.getString("body");
+        String auth = call.getString("authorization");
+        URI uri;
+        try {
+            uri = URI.create(raw);
+            if (!raw.startsWith("https://powlshaw.com/api/mobile/") ||
+                !raw.substring("https://powlshaw.com/api/mobile/".length())
+                    .matches("[A-Za-z0-9_/-]+(?:\\?[A-Za-z0-9_=&-]+)?") ||
+                !"https".equals(uri.getScheme()) || !"powlshaw.com".equals(uri.getHost()) ||
+                uri.getRawUserInfo() != null || raw.contains("\\") || raw.contains("..") ||
+                !(method.equals("GET") || method.equals("POST")) ||
+                (body != null && !method.equals("POST")) ||
+                (auth != null && !auth.matches("Bearer [A-Za-z0-9_-]+")))
+                throw new IllegalArgumentException();
+        } catch (IllegalArgumentException e) {
+            call.reject("Invalid mobile request");
+            return;
+        }
+        new Thread(() -> {
+            HttpURLConnection connection = null;
+            try {
+                isolateCookies();
+                connection = (HttpURLConnection) uri.toURL().openConnection();
+                connection.setInstanceFollowRedirects(false);
+                connection.setUseCaches(false);
+                connection.setConnectTimeout(15000);
+                connection.setReadTimeout(15000);
+                connection.setRequestMethod(method);
+                if (auth != null) connection.setRequestProperty("Authorization", auth);
+                if (body != null) {
+                    byte[] payload = body.getBytes(StandardCharsets.UTF_8);
+                    connection.setDoOutput(true);
+                    connection.setFixedLengthStreamingMode(payload.length);
+                    connection.setRequestProperty("Content-Type", "application/json");
+                    try (OutputStream out = connection.getOutputStream()) { out.write(payload); }
+                }
+                int status = connection.getResponseCode();
+                ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+                try (InputStream in = status >= 400 ? connection.getErrorStream() : connection.getInputStream()) {
+                    if (in != null) {
+                        byte[] buffer = new byte[8192];
+                        int n;
+                        while ((n = in.read(buffer)) != -1) bytes.write(buffer, 0, n);
+                    }
+                }
+                String type = connection.getContentType();
+                call.resolve(new JSObject().put("status", status)
+                    .put("body", bytes.toString("UTF-8")).put("contentType", type == null ? "" : type));
+            } catch (Exception e) {
+                call.reject("Mobile request failed");
+            } finally {
+                if (connection != null) connection.disconnect();
+                isolated.remove();
+            }
+        }, "PowlShawMobileApi").start();
     }
 
     @PluginMethod public void setBackState(PluginCall call) {

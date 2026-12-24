@@ -180,6 +180,8 @@ export class ByosEngine {
       table === "marks" && old
         ? { parents: await Promise.all((other ? [old, other] : [old]).map(versionDigest)) }
         : {};
+    if (table === "marks" && old)
+      await this.reconcileBranches(c, entity("marks", row), ancestry.parents, row);
     const operation_id = uuid();
     const base_revision =
       "revision" in row || table === "reading_progress"
@@ -255,6 +257,33 @@ export class ByosEngine {
       "byos:" + this.vault + ":*",
     );
   }
+  private async reconcileBranches(
+    c: PartitionContext,
+    ref: string,
+    parents: readonly string[] | undefined,
+    baseline?: PersonalRow,
+  ) {
+    const open = await c.db.query<Conflict>(
+      "SELECT * FROM sync_conflicts WHERE entity_ref=? AND state='open' AND id GLOB ?",
+      ref,
+      "byos:" + this.vault + ":*",
+    );
+    for (const conflict of open) {
+      if (parents?.includes(await versionDigest(JSON.parse(conflict.remote_version_json)))) {
+        await c.db.exec(
+          "UPDATE sync_conflicts SET state=? WHERE id=?",
+          baseline ? "resolved" : "superseded",
+          conflict.id,
+        );
+      } else if (baseline) {
+        await c.db.exec(
+          "UPDATE sync_conflicts SET local_version_json=? WHERE id=?",
+          JSON.stringify(baseline),
+          conflict.id,
+        );
+      }
+    }
+  }
   private async merge(c: PartitionContext, o: Operation) {
     validateOperation(o, this.vault);
     if (await this.remember(c, o)) return;
@@ -270,15 +299,7 @@ export class ByosEngine {
       if (current === (await versionDigest(row))) return;
       if (o.parents ? !o.parents.includes(current) : old.revision > o.base_revision) {
         // Replace an open remote branch only when its successor names that exact version.
-        const open = await c.db.query<Conflict>(
-          "SELECT * FROM sync_conflicts WHERE entity_ref=? AND state='open' AND id GLOB ?",
-          ref,
-          "byos:" + this.vault + ":*",
-        );
-        for (const conflict of open) {
-          if (o.parents?.includes(await versionDigest(JSON.parse(conflict.remote_version_json))))
-            await c.db.exec("UPDATE sync_conflicts SET state='superseded' WHERE id=?", conflict.id);
-        }
+        await this.reconcileBranches(c, ref, o.parents);
         await c.put(
           "sync_conflicts",
           {
@@ -294,7 +315,6 @@ export class ByosEngine {
         );
         return;
       }
-      if (row.revision > old.revision) await this.closeConflicts(c, ref);
     }
     if (!("revision" in row) && o.table !== "reading_progress") {
       if ((await this.metadataClock(c, o.table, row, o.operation_id, o.base_revision)) === null)
@@ -306,6 +326,11 @@ export class ByosEngine {
     )
       return;
     await c.put(o.table, row);
+    if (old && o.table === "marks") {
+      const baseline = await findRow(c, "marks", row);
+      if (!baseline) throw Error("Missing merged mark");
+      await this.reconcileBranches(c, entity("marks", row), o.parents, baseline);
+    }
   }
   apply(ops: Operation[]) {
     return this.transaction(async (c) => {

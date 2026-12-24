@@ -121,11 +121,31 @@ jobs:
           echo "ios_runner=${IOS_RUNNER}" >> "$GITHUB_OUTPUT"
           echo "should_release=${SHOULD_RELEASE}" >> "$GITHUB_OUTPUT"
 
+  v2-gates:
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Run V2.3 contrast, font, and vector asset gates
+        run: |
+          node apps/web/scripts/verify-tokens-contrast.mjs
+          node apps/mobile/scripts/verify-mobile-fonts.mjs
+          node apps/mobile/scripts/verify-mobile-assets.mjs
+
   build-android:
     env:
       POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
       POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
-    needs: prepare
+    needs: [prepare, v2-gates]
     if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'android'
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -148,11 +168,6 @@ jobs:
         with:
           cache-read-only: false
       - run: pnpm install --frozen-lockfile
-      - name: Run V2.3 contrast, font, and vector asset gates
-        run: |
-          node apps/web/scripts/verify-tokens-contrast.mjs
-          node apps/mobile/scripts/verify-mobile-fonts.mjs
-          node apps/mobile/scripts/verify-mobile-assets.mjs
       - name: Build mobile shell and sync Android project
         run: pnpm --filter @powlshaw/mobile sync:android
       - name: Detect Android signing secrets
@@ -187,7 +202,7 @@ jobs:
             apk=app/build/outputs/apk/release/app-release.apk
             tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
             "$tools/apksigner" verify --print-certs "$apk"
-            "$tools/zipalign" -c -P 16 "$apk"
+            "$tools/zipalign" -c -P 16 -v 4 "$apk"
             "$tools/aapt" dump badging "$apk" | grep -F "package: name='com.powlshaw.app' versionCode='${POWLSHAW_VERSION_CODE}' versionName='${POWLSHAW_VERSION_NAME}'"
             jarsigner -verify app/build/outputs/bundle/release/app-release.aab
             cp app/build/outputs/apk/release/app-release.apk \
@@ -210,7 +225,7 @@ jobs:
     env:
       POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
       POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
-    needs: prepare
+    needs: [prepare, v2-gates]
     if: needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios'
     runs-on: ${{ needs.prepare.outputs.ios_runner }}
     timeout-minutes: 35
@@ -265,9 +280,10 @@ jobs:
     env:
       POWLSHAW_VERSION_NAME: ${{ needs.prepare.outputs.version }}
       POWLSHAW_VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
-    needs: [prepare, build-ios]
+    needs: [prepare, v2-gates, build-ios]
     if: >-
       always() &&
+      needs.v2-gates.result == 'success' &&
       (needs.prepare.outputs.platform == 'all' || needs.prepare.outputs.platform == 'ios') &&
       needs.build-ios.result != 'success' &&
       needs.build-ios.result != 'skipped'
@@ -321,11 +337,12 @@ jobs:
           if-no-files-found: error
 
   release:
-    needs: [prepare, build-android, build-ios, build-ios-fallback]
+    needs: [prepare, v2-gates, build-android, build-ios, build-ios-fallback]
     permissions:
       contents: write
     if: >-
       always() && !cancelled() && needs.prepare.result == 'success' &&
+      needs.v2-gates.result == 'success' &&
       needs.prepare.outputs.should_release == 'true' &&
       (needs.prepare.outputs.platform == 'ios' || needs.build-android.result == 'success') &&
       (needs.prepare.outputs.platform == 'android' || needs.build-ios.result == 'success' || needs.build-ios-fallback.result == 'success')

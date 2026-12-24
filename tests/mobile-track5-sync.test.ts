@@ -1,3 +1,4 @@
+import { context } from "../apps/mobile/src/storage/repository";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -798,3 +799,99 @@ it("continues bounded D22 reconciliation across all pages after the volume sourc
   expect(await db.search("other", "textw101")).toEqual([]);
   expect(disk.size).toBe(8);
 });
+
+it.each(["rollback", "crash", "committed", "deferred"])(
+  "recovers cross-database installs after %s",
+  async (mode) => {
+    let revision = 1;
+    const api = client(() =>
+      json({
+        epoch: 1,
+        cursor: revision,
+        reset: true,
+        contentRevision: revision,
+        changes: [],
+        hasMore: false,
+      }),
+    );
+    const source = {
+      async manifest() {
+        return { title: "book", chapters: [{ ref: "a", title: "A", version: revision }] };
+      },
+      async chapter() {
+        return { html: "chapter" + revision };
+      },
+    };
+    await syncReadingBook(db, api, files, reading, source);
+    const before = new Map(disk);
+    const adapter = context(db).db.adapter;
+    const execute = adapter.execute.bind(adapter);
+    let staged = false;
+    const fault = vi.spyOn(adapter, "execute").mockImplementation(async (input) => {
+      if (mode !== "committed" && input.sql === "COMMIT" && input.handle.endsWith("account.sqlite"))
+        throw Error("account commit failed");
+      if (
+        mode !== "rollback" &&
+        input.sql === "BEGIN IMMEDIATE" &&
+        input.handle.endsWith(".fts.sqlite") &&
+        staged
+      )
+        throw Error("crash before replay");
+      await execute(input);
+      if (input.sql === "COMMIT" && input.handle.endsWith(".fts.sqlite")) staged = true;
+    });
+    revision = 2;
+    const guarded = {
+      ...files,
+      async write(path: string, html: string) {
+        const [job] = await db.list("jobs", { id: "install:book" });
+        expect(JSON.parse(job!.checkpoint_json!)).toEqual({
+          staged: [path],
+          obsolete: [...before.keys()],
+          ftsRowIds: [1],
+        });
+        await files.write(path, html);
+      },
+    };
+    await expect(syncReadingBook(db, api, guarded, reading, source)).rejects.toThrow(
+      mode === "rollback" ? "account commit failed" : "crash before replay",
+    );
+    fault.mockRestore();
+    if (mode !== "rollback") {
+      expect(await db.list("jobs", { id: "install:book" })).toHaveLength(1);
+      await store.close();
+      store = await openDualPartitionStore(
+        createSyncExecutor(
+          ({ partition, scope, bookId }) =>
+            new DatabaseSync(join(dir, [partition, scope, bookId].join("_"))),
+        ),
+        undefined,
+        mode === "deferred" ? undefined : (_, path) => files.remove(path),
+      );
+      db = await store.account("test");
+      if (mode === "deferred") {
+        expect(await db.list("jobs", { id: "install:book" })).toHaveLength(1);
+        expect(await db.search("book", "chapter2")).toEqual([]);
+        await expect(
+          syncReadingBook(
+            db,
+            client(() => {
+              throw Error("offline");
+            }),
+            files,
+            reading,
+            source,
+          ),
+        ).rejects.toThrow("offline");
+      }
+    }
+    expect(await db.list("jobs", { id: "install:book" })).toEqual([]);
+    expect(await db.search("book", "chapter1")).toEqual(mode === "committed" ? [] : [1]);
+    expect(await db.search("book", "chapter2")).toEqual(mode === "committed" ? [1] : []);
+    if (mode !== "committed") expect(disk).toEqual(before);
+    expect([...disk.keys()]).toEqual((await db.list("assets")).map((a) => a.relative_path));
+    await syncReadingBook(db, api, files, reading, source);
+    expect(await db.search("book", "chapter2")).toEqual([1]);
+    expect(disk.size).toBe(1);
+  },
+);

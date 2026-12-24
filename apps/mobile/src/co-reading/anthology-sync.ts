@@ -1,6 +1,13 @@
 import { purgeWorkRef, type StoragePartition } from "../storage";
 import { account, checked, type MobileClient } from "./client";
-import { installBook, snapshot, withdraw, type BookFiles, type Entry } from "./offline-sync";
+import {
+  recoverBookInstalls,
+  installBook,
+  snapshot,
+  withdraw,
+  type BookFiles,
+  type Entry,
+} from "./offline-sync";
 
 type Source = { kind: "event"; slug: string } | { kind: "collection"; postId: string };
 export interface Volume {
@@ -354,6 +361,7 @@ export async function packAnthology(
   report?: Report,
 ) {
   const { bookId, source } = volume;
+  await recoverBookInstalls(store, files);
   let old = await load(store, volume);
   const dirty = new Set<string>();
   if (old.book) {

@@ -1,3 +1,4 @@
+import { salonChapterSlug } from "../salon/quotes.ts";
 import {
   createHash,
   createHmac,
@@ -382,12 +383,23 @@ export function sanitizeSovereignDump(dump: DatabaseDump, dateKey: string): Sove
       .map((row) => row["id"]),
   );
   const salonPostsTable = dump.tables.find((t) => t.name === "salon_posts");
+  const publicChapterRefs = new Set(
+    (workChaptersTable?.rows ?? [])
+      .filter((row) => publicWorkChapterIds.has(row["id"]) && row["visibility"] === "published")
+      .map((row) => JSON.stringify([row["work_id"], row["slug"]])),
+  );
+  function exportableSource(workId: unknown, raw: unknown) {
+    const slug = salonChapterSlug(raw, workId);
+    if (slug === false) return false;
+    if (slug === null) return workId == null || publicIds.has(workId);
+    return publicIds.has(workId) && publicChapterRefs.has(JSON.stringify([workId, slug]));
+  }
   const publicSalonPostIds = new Set(
     (salonPostsTable?.rows ?? [])
       .filter(
         (row) =>
           (row["visibility"] === undefined || row["visibility"] === "public") &&
-          (!worksTable || row["source_work_id"] == null || publicIds.has(row["source_work_id"])) &&
+          exportableSource(row["source_work_id"], row["source_ref_json"]) &&
           (row["deleted_at"] === null || row["deleted_at"] === undefined),
       )
       .map((row) => row["id"]),

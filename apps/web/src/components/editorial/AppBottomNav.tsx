@@ -1,6 +1,6 @@
 "use client";
 
-import type { MouseEvent } from "react";
+import { useSyncExternalStore, type MouseEvent } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/primitives/Icon";
 import { useClientPathname } from "@/lib/ui/client-pathname";
@@ -75,11 +75,19 @@ function handleTabClick(event: MouseEvent<HTMLAnchorElement>, isCurrentPage: boo
  * - Dual-encoded active indicator (top 2px zone-accent rule + active ink + `aria-current="page"`).
  * - Strict `>= 44×44px` hit areas, `12px --font-ui 500`, `1.35px` `<Icon />`, zero SaaS pill/badge clutter.
  */
+const subscribeNoop = () => () => {};
+const getServerFusionSnapshot = () => false;
+
 export function AppBottomNav() {
   const pathname = useClientPathname();
   const mobileAppCopy = useExtraCopy("mobileApp");
+  const communityFusion = useSyncExternalStore(
+    subscribeNoop,
+    isCommunityFusion,
+    getServerFusionSnapshot,
+  );
 
-  if (isCommunityFusion() || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/")) {
+  if (communityFusion || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/")) {
     return null;
   }
 

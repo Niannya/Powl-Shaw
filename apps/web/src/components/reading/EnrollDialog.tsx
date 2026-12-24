@@ -6,7 +6,6 @@ import Link from "next/link";
 import {
   ArictiaButton,
   HairlineSelect,
-  Icon,
   PaperButton,
   PaperDialog,
   StatusNotice,
@@ -29,7 +28,8 @@ export interface EnrollDialogProps {
 
 /**
  * Native modal `<dialog>` for Co-Reading Enrollment (`07 §3.2`, `modern-web-guidance` `dialog` Rule 1).
- * Allows choosing any owned pen name (including strictly isolated aliases) and defaults spoiler lock ON.
+ * Allows choosing any owned pen name (including strictly isolated aliases). Per D93, automatic
+ * chapter spoiler lock is retired (`spoilerLockEnabled: false`).
  */
 export function EnrollDialog({
   open,
@@ -47,7 +47,6 @@ export function EnrollDialog({
   const p5 = useExtraCopy("p5").reading;
 
   const [selectedAuthorSlug, setSelectedAuthorSlug] = useState<string>(ownAuthors[0]?.slug ?? "");
-  const [spoilerLockEnabled, setSpoilerLockEnabled] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [enrolledDone, setEnrolledDone] = useState<boolean>(false);
@@ -65,7 +64,7 @@ export function EnrollDialog({
         body: JSON.stringify({
           bookSlug,
           authorSlug,
-          spoilerLockEnabled,
+          spoilerLockEnabled: false,
         }),
       });
       if (!response.ok) {
@@ -80,7 +79,7 @@ export function EnrollDialog({
         return;
       }
       setEnrolledDone(true);
-      onEnrolled({ spoilerLockEnabled, authorSlug });
+      onEnrolled({ spoilerLockEnabled: false, authorSlug });
     } catch {
       setErrorMessage(catalog.errors.serviceUnavailableDescription);
     } finally {
@@ -148,23 +147,6 @@ export function EnrollDialog({
             ))}
             <option value="">{p5.enrollPenNameDefaultAccount}</option>
           </HairlineSelect>
-
-          <label className="flex min-h-[44px] cursor-pointer items-start gap-2.5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium leading-[1.6] text-[var(--ink-primary)]">
-            <input
-              type="checkbox"
-              checked={spoilerLockEnabled}
-              onChange={(e) => setSpoilerLockEnabled(e.target.checked)}
-              className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent-vermilion)]"
-            />
-            <span className="flex items-start gap-1.5">
-              <Icon
-                name="lock"
-                size={13}
-                className="mt-1 shrink-0 text-[var(--accent-vermilion-ink)]"
-              />
-              <span>{readingCopy.enrollSpoilerLockLabel}</span>
-            </span>
-          </label>
 
           {errorMessage ? <StatusNotice variant="error">{errorMessage}</StatusNotice> : null}
 

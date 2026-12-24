@@ -400,6 +400,7 @@ describe("resolveSalonQuoteSource · work_chapter", () => {
       workId,
       sortOrder: 1,
       title: "二",
+      slug: "second",
       visibility: "published",
     });
     await seedChapter(handle.client, {
@@ -431,6 +432,7 @@ describe("resolveSalonQuoteSource · work_chapter", () => {
     expect(value.sourceWorkId).toBe(workId);
     expect(parseRef(value)).toEqual({
       targetType: "work_chapter",
+      chapterSlug: "second",
       workId,
       slug,
       chapterIndex: 2,
@@ -816,7 +818,7 @@ describe("resolveSalonQuoteSource · identity & serialization", () => {
       ["chapterIndex", "quoteText", "slug", "targetType", "workId"].sort(),
     );
     expect(Object.keys(parseRef(chapterValue)).sort()).toEqual(
-      ["chapterIndex", "quoteText", "slug", "targetType", "workId"].sort(),
+      ["chapterIndex", "chapterSlug", "quoteText", "slug", "targetType", "workId"].sort(),
     );
   });
 });

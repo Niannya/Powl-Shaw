@@ -1,3 +1,11 @@
+import { loadSalonThreadDetailView } from "../apps/web/src/server/queries/salon";
+import { searchReadingBook } from "../apps/web/src/server/reading/search";
+import {
+  upsertBookBookmark,
+  listBookBookmarks,
+  updateBookBookmarkNote,
+  deleteBookBookmark,
+} from "../apps/web/src/server/reading/bookmarks";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createP2Database, seedUser, seedReadingBook, seedSession } from "./helpers/p2-db";
 import * as p from "../apps/web/src/server/reading/permissions";
@@ -325,3 +333,73 @@ it("registers scoped deltas and refuses sync or time after takedown", async () =
   expect((await read()).status).toBe(404);
   expect((await send()).status).toBe(404);
 });
+
+it("keeps soft-deleted book Salon quotes for enrolled members only until takedown", async () => {
+  await enroll();
+  const actor = await getSessionActor(client, "web");
+  await client.execute({
+    sql: "INSERT INTO salon_posts(id,user_id,display_name,channel,referenced_work_ids_json,body_markdown,body_html,source_ref_json,visibility,last_activity_at,created_at) VALUES('post',?,'reader','notes','[]','note','note',?,'members_only','now','now')",
+    args: [user, JSON.stringify({ targetType: "book_chapter", bookId: "b", chapterIndex: 9 })],
+  });
+  await client.execute("UPDATE reading_books SET deleted_at='now'");
+  expect(await loadSalonThreadDetailView(client, actor, "post")).not.toBeNull();
+  expect(await loadSalonThreadDetailView(client, null, "post")).toBeNull();
+  expect(await loadSalonThreadDetailView(client, { ...actor!, id: "other" }, "post")).toBeNull();
+  await client.execute("UPDATE reading_books SET status='taken_down'");
+  expect(await loadSalonThreadDetailView(client, actor, "post")).toBeNull();
+});
+it.each(["text", "bubbles", "list"] as const)(
+  "gates %s inside the protected SELECT after takedown",
+  async (scope) => {
+    await enroll();
+    await client.execute({
+      sql: "INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,note_text,created_at,updated_at) VALUES ('m','book_chapter','ch',?,'reader','text','text','now','now')",
+      args: [user],
+    });
+    expect(
+      (await upsertBookBookmark(client, user, "book", { chapterIndex: 9, paragraphIndex: 0 })).ok,
+    ).toBe(true);
+    const execute = client.execute.bind(client);
+    const reader = {
+      execute: async (statement: Parameters<typeof execute>[0]) => {
+        const result = await execute(statement);
+        await execute("UPDATE reading_books SET status='taken_down'");
+        return result;
+      },
+    };
+    if (scope === "list")
+      expect(await listBookBookmarks(reader, user, "book")).toEqual({ ok: true, bookmarks: [] });
+    else
+      expect(await searchReadingBook(reader, user, "book", { scope, q: "text" })).toMatchObject({
+        ok: true,
+        textHits: [],
+        bubbleHits: [],
+      });
+  },
+);
+it.each(["upsert", "note", "delete"])(
+  "rechecks bookmark %s in the write transaction",
+  async (action) => {
+    await enroll();
+    const input = { chapterIndex: 9, paragraphIndex: 0, noteLabel: "old" };
+    const result = await upsertBookBookmark(client, user, "book", input);
+    if (!result.ok) throw Error(result.code);
+    const id = result.bookmark.id;
+    const begin = client.transaction.bind(client);
+    const spy = vi.spyOn(client, "transaction").mockImplementationOnce(async () => {
+      await client.execute("UPDATE reading_books SET status='taken_down'");
+      return begin("write");
+    });
+    const outcome =
+      action === "upsert"
+        ? await upsertBookBookmark(client, user, "book", { ...input, noteLabel: "new" })
+        : action === "note"
+          ? await updateBookBookmarkNote(client, user, "book", id, { noteLabel: "new" })
+          : await deleteBookBookmark(client, user, "book", id);
+    expect(spy).toHaveBeenCalledWith("write");
+    expect(outcome).toMatchObject({ ok: false, status: 404 });
+    expect((await client.execute("SELECT note_label FROM reading_bookmarks")).rows).toEqual([
+      { note_label: "old" },
+    ]);
+  },
+);

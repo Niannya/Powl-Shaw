@@ -6,6 +6,7 @@ import { decodeText } from "../apps/mobile/src/formats/txt-stream";
 import { resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import {
+  createNativeMobileTransport,
   bindBackStack,
   reduceBack,
   shortcutTitle,
@@ -496,6 +497,16 @@ describe("native source audit", () => {
   const swift = read(ios + "NativeIO/PowlShawInboundImportPlugin.swift");
   const iosDevice = read(ios + "NativeIO/PowlShawDeviceBridgePlugin.swift");
 
+  it("registers only scoped mobile requests without cookies or redirect following", () => {
+    for (const src of [device, iosDevice]) {
+      expect(src).toContain("mobileApiRequest");
+      expect(src).toContain("https://powlshaw.com/api/mobile/");
+    }
+    expect(device).toContain("setInstanceFollowRedirects(false)");
+    expect(device).toContain("CookieHandler");
+    expect(iosDevice).toContain("httpShouldSetCookies = false");
+    expect(iosDevice).toContain("completionHandler(nil)");
+  });
   it("uses a single verified provider descriptor and untrusted names only for display", () => {
     expect(inbound.match(/\.openFileDescriptor\(/g)).toHaveLength(1);
     for (const token of [
@@ -615,4 +626,97 @@ describe("native source audit", () => {
       expect(pbx.split("isa = PBXSourcesBuildPhase;")[1]?.split(");")[0]).toContain(build);
     }
   });
+});
+
+it("passes only JSON and bearer credentials, preserving HTTP errors and rejecting unsafe targets", async () => {
+  const mobileApiRequest = vi.fn(async () => ({
+    status: 401,
+    body: '{"error":"device_required"}',
+    contentType: "application/json",
+  }));
+  const send = createNativeMobileTransport({ mobileApiRequest });
+  const root = "https://powlshaw.com/api/mobile/";
+  const url = root + "salon/notes";
+  const response = await send(url, {
+    method: "POST",
+    headers: { Authorization: "Bearer abc", Other: "ignored" },
+    body: "{}",
+  });
+  expect(mobileApiRequest).toHaveBeenCalledWith({
+    url,
+    method: "POST",
+    body: "{}",
+    authorization: "Bearer abc",
+  });
+  expect(response.status).toBe(401);
+  expect(await response.json()).toEqual({ error: "device_required" });
+  for (const target of [
+    root + "../admin",
+    root + "%2e%2e/admin",
+    root + "a\\b",
+    url.replace(".com", ".com.evil"),
+    url.replace("https", "http"),
+    url.replace("powlshaw", "u@powlshaw"),
+    url.replace("mobile", "other"),
+  ]) {
+    await expect(send(target, {})).rejects.toThrow();
+  }
+  await expect(send(url, { method: "DELETE" })).rejects.toThrow();
+  await expect(send(url, { headers: { cookie: "ps_session=web" } })).rejects.toThrow();
+  expect(mobileApiRequest).toHaveBeenCalledTimes(1);
+  mobileApiRequest.mockResolvedValueOnce({ status: 302, body: "", contentType: "" });
+  await expect(send(root + "circle/feed?cursor=1", {})).rejects.toThrow(/redirect/);
+});
+
+it("defaults to the device plugin for session exchange and authenticated requests on native", async () => {
+  const mobileApiRequest = vi.fn(async () => ({
+    status: 200,
+    contentType: "application/json",
+    body: JSON.stringify({
+      tokenType: "Bearer",
+      token: "secret",
+      accountScope: "reader",
+      expiresAt: "2099-01-01T00:00:00Z",
+    }),
+  }));
+  const native = vi.fn(() => true);
+  vi.resetModules();
+  vi.doMock("../apps/mobile/node_modules/@capacitor/core", async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    Capacitor: { isNativePlatform: native },
+    registerPlugin: () => ({ mobileApiRequest }),
+  }));
+  try {
+    const { createMobileClient } = await import("../apps/mobile/src/co-reading/client");
+    const { exchangeSessionCode } = await import("../apps/mobile/src/community/bridge");
+    const save = vi.fn();
+    await exchangeSessionCode(
+      { code: "one", expiresAt: new Date(20000).toISOString() },
+      { save },
+      undefined,
+      0,
+    );
+    expect(save).toHaveBeenCalledWith("reader", "secret");
+    expect(mobileApiRequest).toHaveBeenCalledWith({
+      url: "https://powlshaw.com/api/mobile/session/exchange",
+      method: "POST",
+      body: '{"code":"one"}',
+    });
+    await createMobileClient("secret").feed(5);
+    expect(mobileApiRequest).toHaveBeenCalledWith({
+      url: "https://powlshaw.com/api/mobile/circle/feed?cursor=5",
+      method: "GET",
+      authorization: "Bearer secret",
+    });
+    const send = vi.fn(async () => new Response());
+    await createMobileClient("secret", send).feed();
+    expect(send).toHaveBeenCalledOnce();
+    native.mockReturnValue(false);
+    expect((await import("../apps/mobile/src/native/device-bridge")).defaultMobileTransport()).toBe(
+      fetch,
+    );
+  } finally {
+    vi.doUnmock("../apps/mobile/node_modules/@capacitor/core");
+    vi.resetModules();
+  }
 });

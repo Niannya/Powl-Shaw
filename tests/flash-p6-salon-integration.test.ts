@@ -677,6 +677,27 @@ describe("MT-P6-07 端到端：发帖 → 读模型 → 微匣 → 通知 → �
     expect(member.item.hasAnthologyBundle).toBe(true);
   });
 
+  it("refuses to rebind an existing excerpt when the chapter at its ordinal changes", async () => {
+    const world = await bootstrapWorld();
+    await db.client.execute({
+      sql: "UPDATE work_chapters SET slug='replacement' WHERE work_id=?",
+      args: [world.workA.workId],
+    });
+    const result = await updateSalonPost(db.client, {
+      actor: actor(world.ownerId, "owner"),
+      postId: world.postD,
+      rawInput: {
+        channel: "threads",
+        authorSlug: null,
+        prefixTag: "摘句",
+        title: "edited",
+        bodyMarkdown: "edited",
+        visibility: "members_only",
+      },
+      now: new Date(NOW.getTime() + 5000),
+    });
+    expect(result).toMatchObject({ ok: false, code: "chapter_not_found" });
+  });
   it("软删 / 硬删 / 编辑窗口：端到端行为与写入口契约一致", async () => {
     const world = await bootstrapWorld();
     const owner = actor(world.ownerId, "owner");

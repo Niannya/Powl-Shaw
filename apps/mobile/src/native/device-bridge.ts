@@ -1,4 +1,5 @@
-import { registerPlugin, type PluginListenerHandle } from "@capacitor/core";
+import type { Transport } from "../co-reading/client";
+import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor/core";
 
 export type ActiveSurface = "Shell" | "Reader" | "Community";
 export type TopLayer =
@@ -49,6 +50,12 @@ interface DeviceEvents {
   openBook: { bookId: string };
 }
 export interface DeviceBridgePlugin {
+  mobileApiRequest(options: {
+    url: string;
+    method: "GET" | "POST";
+    body?: string;
+    authorization?: string;
+  }): Promise<{ status: number; body: string; contentType: string }>;
   lookupTerm(options: { term: string }): Promise<void>;
   setPrivacyVeil(options: { enabled: boolean; paperBgHex: string; isDark: boolean }): Promise<void>;
   updateDynamicShortcuts(options: {
@@ -92,4 +99,37 @@ export async function bindBackStack(
     await listener.remove();
     throw error;
   }
+}
+
+export type PowlShawDeviceBridgePlugin = DeviceBridgePlugin;
+export function createNativeMobileTransport(
+  native: Pick<DeviceBridgePlugin, "mobileApiRequest"> = DeviceBridge,
+): Transport {
+  return async (url, init) => {
+    const method = init.method ?? "GET";
+    const headers = new Headers(init.headers);
+    const authorization = headers.get("authorization");
+    if (
+      !/^https:\/\/powlshaw\.com\/api\/mobile\/[A-Za-z0-9_/-]+(?:\?[A-Za-z0-9_=&-]+)?$/.test(url) ||
+      (method !== "GET" && method !== "POST") ||
+      headers.has("cookie") ||
+      (authorization !== null && !/^Bearer [A-Za-z0-9_-]+$/.test(authorization)) ||
+      (init.body != null && (method !== "POST" || typeof init.body !== "string"))
+    )
+      throw Error("Invalid mobile request");
+    const { status, body, contentType } = await native.mobileApiRequest({
+      url,
+      method,
+      ...(authorization ? { authorization } : {}),
+      ...(typeof init.body === "string" ? { body: init.body } : {}),
+    });
+    if (status >= 300 && status < 400) throw Error("Mobile redirect blocked");
+    return new Response(status === 204 || status === 205 ? null : body, {
+      status,
+      headers: { "content-type": contentType },
+    });
+  };
+}
+export function defaultMobileTransport(): Transport {
+  return Capacitor.isNativePlatform() ? createNativeMobileTransport() : fetch;
 }

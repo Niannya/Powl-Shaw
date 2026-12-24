@@ -26,6 +26,8 @@ function getServerScrollSnapshot(): boolean {
  * - Circular minimal button matching PowlShaw paper-ink palette; hides cleanly on `/` & `/desk/editor*`
  * - Respects `prefers-reduced-motion: reduce`
  */
+const subscribeNoop = () => () => {};
+
 export function BackToTopButton() {
   const pathname = useClientPathname();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -34,9 +36,14 @@ export function BackToTopButton() {
     getScrolledPastThreshold,
     getServerScrollSnapshot,
   );
+  const communityFusion = useSyncExternalStore(
+    subscribeNoop,
+    isCommunityFusion,
+    getServerScrollSnapshot,
+  );
 
   const isHiddenRoute =
-    isCommunityFusion() ||
+    communityFusion ||
     pathname === "/" ||
     pathname === "/desk/editor" ||
     pathname.startsWith("/desk/editor/");

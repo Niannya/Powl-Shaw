@@ -1,3 +1,5 @@
+import { NextRequest } from "../apps/web/node_modules/next/server";
+import { proxy } from "../apps/web/src/proxy";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
@@ -441,4 +443,20 @@ describe("gate failure policy", () => {
     });
     expect(decision.kind).toBe("pass");
   });
+});
+
+it("rejects mixed credentials before cookie resolution and ignores device rows with web hashes", async () => {
+  const result = await proxy(
+    new NextRequest("https://powlshaw.com/desk", {
+      headers: { cookie: "ps_session=" + TOKENS.member, authorization: "Bearer device" },
+    }),
+  );
+  expect(result.status).toBe(401);
+  await client.execute({
+    sql: "INSERT INTO sessions(id,user_id,token_hash,expires_at,created_at,session_kind) VALUES ('wrong-kind','u-member',?,?,?,'device')",
+    args: [hashSessionToken("wrong-kind"), LATER, ISO],
+  });
+  expect(
+    await evaluateGate({ client, pathname: "/desk", sessionToken: "wrong-kind", nowSeconds: NOW }),
+  ).toMatchObject({ kind: "redirect", clearCookies: true });
 });
