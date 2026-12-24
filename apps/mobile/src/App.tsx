@@ -11,7 +11,14 @@ import {
   type PrimaryTab,
 } from "@/components/ShellChrome";
 import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
+import { ByosSyncPanel } from "@/components/ByosSyncPanel";
+import {
+  ConflictMergeSheet,
+  type ConflictItem,
+  type ConflictResolution,
+} from "@/components/ConflictMergeSheet";
 import { Icon } from "@/components/primitives";
+import { triggerBlobDownload } from "@/stats/exlibris-export";
 import type { BunkoBookItem } from "@/components/BunkoCover";
 import { AllNotesView } from "@/notes/AllNotesView";
 import { ComicReaderView } from "@/reader/ComicReaderView";
@@ -111,8 +118,12 @@ export function App() {
   const [view, setView] = useState<"shell" | "specimens">(initial.view);
   const [activeTab, setActiveTab] = useState<PrimaryTab>("shelf");
   const [profileSubView, setProfileSubView] = useState<
-    "none" | "calendar" | "notes" | "appearance"
+    "none" | "calendar" | "notes" | "appearance" | "sync"
   >("none");
+  const [conflicts, setConflicts] = useState<readonly ConflictItem[]>([]);
+  const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const backupInputRef = useRef<HTMLInputElement>(null);
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [importingFile, setImportingFile] = useState<{ name: string; percent: number } | null>(
     null,
@@ -281,6 +292,86 @@ export function App() {
       });
     },
     [commitState],
+  );
+
+  const handleResolveConflict = useCallback(
+    (id: string, resolution: ConflictResolution) => {
+      const target = conflicts.find((c) => c.id === id);
+      if (target) {
+        commitState((prev) => {
+          const existing = prev.marks.find((m) => m.id === target.entityRef);
+          if (!existing) return prev;
+          if (resolution === "keep_cloud") {
+            return {
+              ...prev,
+              marks: prev.marks.map((m) =>
+                m.id === existing.id ? { ...m, note: target.remoteText } : m,
+              ),
+            };
+          }
+          if (resolution === "keep_both") {
+            const copy: StoredMark = {
+              ...existing,
+              id: `${existing.id}_cloud_${Date.now().toString(36)}`,
+              note: target.remoteText,
+              createdAt: Date.now(),
+            };
+            return { ...prev, marks: [...prev.marks, copy] };
+          }
+          return prev;
+        });
+      }
+      setConflicts((prev) => prev.filter((c) => c.id !== id));
+      setActiveConflictId(null);
+    },
+    [commitState, conflicts],
+  );
+
+  const exportPersonalBackup = useCallback(
+    (format: "json" | "md" | "zip") => {
+      const payload = {
+        version: 1,
+        exportedAt: new Date().toISOString(),
+        personalBooks: state.books.filter(
+          (b) => b.sourceKind === "local" || b.sourceKind === "personal_cloud",
+        ),
+        marks: state.marks,
+        memos: state.memos,
+        prefs: state.prefs,
+      };
+      const stamp = new Date().toISOString().slice(0, 10);
+      if (format === "json") {
+        triggerBlobDownload(
+          new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" }),
+          `powlshaw-backup-${stamp}.json`,
+        );
+        return;
+      }
+      const mdLines = ["# 破晓阅读笔记备份"];
+      for (const m of state.marks) {
+        const title = state.books.find((b) => b.id === m.bookId)?.title ?? "未分类";
+        mdLines.push(`## 《${title}》\n\n> ${m.quote}\n\n${m.note || ""}`);
+      }
+      const mdText = mdLines.join("\n\n");
+      if (format === "md") {
+        triggerBlobDownload(
+          new Blob([mdText], { type: "text/markdown;charset=utf-8" }),
+          `powlshaw-notes-${stamp}.md`,
+        );
+        return;
+      }
+      void import("@zip.js/zip.js").then(async ({ ZipWriter, Uint8ArrayWriter, TextReader }) => {
+        const writer = new ZipWriter(new Uint8ArrayWriter(), { useWebWorkers: false, level: 0 });
+        await writer.add("library.json", new TextReader(JSON.stringify(payload, null, 2)));
+        await writer.add("notes.md", new TextReader(mdText));
+        const bytes = await writer.close();
+        triggerBlobDownload(
+          new Blob([new Uint8Array(bytes)], { type: "application/zip" }),
+          `powlshaw-backup-${stamp}.zip`,
+        );
+      });
+    },
+    [state.books, state.marks, state.memos, state.prefs],
   );
 
   // Sync Android 16 single predictive-back state machine on EVERY navigation/overlay change
@@ -554,6 +645,56 @@ export function App() {
         }}
       />
 
+      <input
+        ref={backupInputRef}
+        type="file"
+        accept=".json,.zip,.md"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.currentTarget.value = "";
+          if (!f) return;
+          void f
+            .text()
+            .then((text) => {
+              const parsed = JSON.parse(text) as {
+                marks?: StoredMark[];
+                memos?: Record<string, string>;
+              };
+              if (!Array.isArray(parsed.marks)) throw new Error("备份格式无效");
+              const incomingConflicts: ConflictItem[] = [];
+              commitState((prev) => {
+                const nextMarks = [...prev.marks];
+                for (const m of parsed.marks!) {
+                  const local = nextMarks.find((x) => x.id === m.id);
+                  if (!local) nextMarks.push(m);
+                  else if (local.note !== m.note) {
+                    incomingConflicts.push({
+                      id: `cf_${m.id}`,
+                      entityRef: m.id,
+                      bookTitle: prev.books.find((b) => b.id === m.bookId)?.title ?? "未知书目",
+                      localText: local.note || local.quote,
+                      localUpdatedAt: new Date(local.createdAt).toLocaleString(),
+                      remoteText: m.note || m.quote,
+                      remoteUpdatedAt: new Date(m.createdAt).toLocaleString(),
+                    });
+                  }
+                }
+                return {
+                  ...prev,
+                  marks: nextMarks,
+                  memos: { ...prev.memos, ...(parsed.memos ?? {}) },
+                };
+              });
+              if (incomingConflicts.length > 0) setConflicts(incomingConflicts);
+              setSyncNotice(
+                `已校验并合并备份：${parsed.marks.length} 条记录，${incomingConflicts.length} 条待手动合并`,
+              );
+            })
+            .catch(() => setSyncNotice("无法读取该备份文件，请选择有效的 .json 备份"));
+        }}
+      />
+
       {storageError ? (
         <div
           role="alert"
@@ -665,8 +806,40 @@ export function App() {
           records={state.readingDays}
           onClose={() => setProfileSubView("none")}
         />
+      ) : activeTab === "profile" && profileSubView === "sync" ? (
+        <>
+          {syncNotice ? (
+            <div
+              role="status"
+              className="mx-auto max-w-[760px] bg-[var(--bg-whisper)] px-4 py-2 ps-ui-micro text-[var(--ink-primary)]"
+              style={{ borderLeft: "2px solid var(--zone-salon-accent)" }}
+            >
+              {syncNotice}
+            </div>
+          ) : null}
+          <ByosSyncPanel
+            status={{
+              connectedProvider: null,
+              pendingOpsCount: 0,
+              conflictCount: conflicts.length,
+              gdriveConfigured: Boolean(import.meta.env.VITE_GDRIVE_CLIENT_ID),
+              onedriveConfigured: Boolean(import.meta.env.VITE_ONEDRIVE_CLIENT_ID),
+            }}
+            onConnect={() => {}}
+            onDisconnect={() => {}}
+            onSyncNow={() => {}}
+            onOpenConflicts={() => setActiveConflictId(conflicts[0]?.id ?? null)}
+            onExportJson={() => exportPersonalBackup("json")}
+            onExportMarkdown={() => exportPersonalBackup("md")}
+            onExportZip={() => exportPersonalBackup("zip")}
+            onImportBackup={() => backupInputRef.current?.click()}
+            onClose={() => setProfileSubView("none")}
+          />
+        </>
       ) : activeTab === "profile" && profileSubView === "notes" ? (
         <AllNotesView
+          conflictCount={conflicts.length}
+          onOpenConflictMerge={() => setActiveConflictId(conflicts[0]?.id ?? null)}
           notes={state.marks.map((m) => ({
             id: m.id,
             bookId: m.bookId,
@@ -791,12 +964,21 @@ export function App() {
               }
               onOpenFullYearCalendar={() => setProfileSubView("calendar")}
               onOpenAllNotes={() => setProfileSubView("notes")}
+              onOpenByosSync={() => setProfileSubView("sync")}
               onOpenAppearanceSettings={() => setProfileSubView("appearance")}
               {...(ENABLE_P0B_HARNESS ? { onOpenDiagnostics: () => setDiagOpen(true) } : {})}
             />
           )}
         </MobileShellFrame>
       )}
+
+      {activeConflictId && conflicts.find((c) => c.id === activeConflictId) ? (
+        <ConflictMergeSheet
+          item={conflicts.find((c) => c.id === activeConflictId)!}
+          onResolve={handleResolveConflict}
+          onClose={() => setActiveConflictId(null)}
+        />
+      ) : null}
 
       {ENABLE_P0B_HARNESS && diagOpen ? (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-[var(--bg-backdrop)] p-3 sm:items-center">

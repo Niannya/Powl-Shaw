@@ -921,6 +921,7 @@ export function ProfileView({
   onChangeInterfacePaper,
   onOpenFullYearCalendar,
   onOpenAllNotes,
+  onOpenByosSync,
   onOpenAppearanceSettings,
   onOpenDiagnostics,
   storageBackendLabel,
@@ -934,6 +935,7 @@ export function ProfileView({
   onChangeInterfacePaper?: (p: InterfacePaper) => void;
   onOpenFullYearCalendar?: () => void;
   onOpenAllNotes?: () => void;
+  onOpenByosSync?: () => void;
   onOpenAppearanceSettings?: () => void;
   onOpenDiagnostics?: () => void;
   storageBackendLabel?: string;
@@ -1039,7 +1041,7 @@ export function ProfileView({
           </div>
         </div>
         {[
-          { label: "云同步与备份", note: "云盘 · 本地导出", action: undefined },
+          { label: "云同步与备份", note: "云盘 · 本地导出", action: onOpenByosSync },
           {
             label: "本机存储与缓存",
             note: storageBackendLabel?.includes("SQLite") ? "原生 SQLite · WAL" : "双分区本地存储",

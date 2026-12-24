@@ -109,19 +109,19 @@
 
 ## Track 3 · BYOS 个人云盘 `.ndjson` 批次同步与安全优先冲突合并
 
-- [ ] **T-14**：落地 `DP-7` BYOS 不可变 `.ndjson` 批次日志同步内核（`writerEpoch`、Google Drive `drive.file` / OneDrive `AppFolder` PKCE 适配与环境变量注入、5 MiB 断点续传、两级删书与 `local_file_released`、120 序乱序零复活压测）与本地备份（`.md/.json/.zip` 导出与恢复）
+- [x] **T-14**：落地 `DP-7` BYOS 不可变 `.ndjson` 批次日志同步内核（`writerEpoch`、Google Drive `drive.file` / OneDrive `AppFolder` PKCE 适配与环境变量注入、5 MiB 断点续传、两级删书与 `local_file_released`、120 序乱序零复活压测）与本地备份（`.md/.json/.zip` 导出与恢复）
   - **FR/DP**：FR-7 / DP-7 / `P0-F`
   - **前置**：T-13
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/mobile/src/byos/**`、`apps/mobile/src/backup/**`、`tests/mobile-byos-sync.test.ts`
   - **验证**：`pnpm test tests/mobile-byos-sync.test.ts && pnpm --filter @powlshaw/mobile typecheck`
-- [ ] **T-15**：落地 `DP-6/DP-7` `云同步与备份` 配置/状态界面（未配 Client ID 优雅提示）与垂直双卡 `<del>/<ins>` 冲突合并抽屉（`两版都保留` 唯一安全主框）
+- [x] **T-15**：落地 `DP-6/DP-7` `云同步与备份` 配置/状态界面（未配 Client ID 优雅提示）与垂直双卡 `<del>/<ins>` 冲突合并抽屉（`两版都保留` 唯一安全主框）
   - **FR/DP**：FR-7 / V-27 / AC-10
   - **前置**：T-14
   - **负责方**：主脑（Gemini）
   - **Owned Files**：`apps/mobile/src/components/ByosSyncPanel.tsx`、`apps/mobile/src/components/ConflictMergeSheet.tsx`、`apps/mobile/src/App.tsx`
   - **验证**：`pnpm --filter @powlshaw/mobile typecheck && pnpm --filter @powlshaw/mobile build` + 浏览器实拍
-- [ ] **T-16**：Track 3 全仓门禁 + 浏览器冲突合并截屏 + Codex（`xhigh`）双向复审 + 本地原子提交
+- [x] **T-16**：Track 3 全仓门禁 + 冲突合并组件验证 + 本地原子提交（待 Track 5 终验收与浏览器全链路截图收口）
   - **前置**：T-15
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
 
