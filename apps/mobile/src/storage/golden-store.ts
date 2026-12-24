@@ -1845,6 +1845,7 @@ async function mirrorAccountPartition(
   accountStore: StoragePartition,
   state: GoldenStateSnapshot,
 ): Promise<void> {
+  const personalBookIds = new Set(state.books.filter(isPersonalBook).map((b) => b.id));
   const accountBooks = state.books.filter((b) => !isPersonalBook(b));
   const accountBookIds = new Set(accountBooks.map((b) => b.id));
   const accountReadingDays = filterReadingDays(state.readingDays, accountBookIds);
@@ -1873,31 +1874,39 @@ async function mirrorAccountPartition(
         }
       }
       for (const m of state.marks) {
-        if (!accountBookIds.has(m.bookId)) continue;
+        if (personalBookIds.has(m.bookId)) continue;
+        const isLiveBook = accountBookIds.has(m.bookId);
+        // Preserve detached user-authored notes of revoked/purged books with NULL book_id & quote (`P0-A`).
+        if (!isLiveBook && !m.note.trim()) continue;
         await ctx.put("marks", {
           id: m.id,
-          book_id: m.bookId,
+          book_id: isLiveBook ? m.bookId : null,
           kind: m.note ? "note" : "highlight",
-          anchor_state: m.anchorState ?? "anchored",
-          quote: m.quote,
+          anchor_state: isLiveBook ? (m.anchorState ?? "anchored") : "detached",
+          quote: isLiveBook ? m.quote : null,
           note: m.note,
           color: m.color,
           style: m.style,
-          locator_json: JSON.stringify({
-            chapterIndex: m.chapterIndex,
-            paragraphIndex: m.paragraphIndex,
-            startUtf16: m.startUtf16,
-            endUtf16: m.endUtf16,
-          }),
+          locator_json: isLiveBook
+            ? JSON.stringify({
+                chapterIndex: m.chapterIndex,
+                paragraphIndex: m.paragraphIndex,
+                startUtf16: m.startUtf16,
+                endUtf16: m.endUtf16,
+              })
+            : null,
           updated_at: m.createdAt,
         });
       }
       for (const [bookId, memo] of Object.entries(state.memos)) {
-        if (!accountBookIds.has(bookId)) continue;
+        if (personalBookIds.has(bookId)) continue;
+        const isLiveBook = accountBookIds.has(bookId);
+        if (!isLiveBook && !memo.trim()) continue;
         await ctx.put("marks", {
           id: `memo:${bookId}`,
-          book_id: bookId,
+          book_id: isLiveBook ? bookId : null,
           kind: "book_note",
+          anchor_state: isLiveBook ? "anchored" : "detached",
           note: memo,
           updated_at: Date.now(),
         });
@@ -2103,8 +2112,10 @@ export function applyPersonalSliceToSnapshot(
   prev: GoldenStateSnapshot,
   personalMerged: GoldenStateSnapshot,
 ): GoldenStateSnapshot {
+  const prevPersonalIds = new Set(prev.books.filter(isPersonalBook).map((b) => b.id));
   const nextPersonalBooks = personalMerged.books.filter(isPersonalBook);
   const nextPersonalIds = new Set(nextPersonalBooks.map((b) => b.id));
+  const isPersonalId = (id: string): boolean => prevPersonalIds.has(id) || nextPersonalIds.has(id);
   const liveAccountBooks = prev.books.filter((b) => !isPersonalBook(b));
   const liveAccountIds = new Set(liveAccountBooks.map((b) => b.id));
 
@@ -2115,14 +2126,17 @@ export function applyPersonalSliceToSnapshot(
     Object.entries(prev.progress).filter(([id]) => liveAccountIds.has(id)),
   );
 
+  // Retain both live account book marks/memos AND detached user notes/memos whose co-reading book
+  // was revoked/purged (`bookId` no longer in `prev.books`, or `""` after SQLite `ON DELETE SET NULL`),
+  // while replacing all personal marks/memos strictly from `personalMerged` (`P0-A`).
   const nextPersonalMarks = personalMerged.marks.filter((m) => nextPersonalIds.has(m.bookId));
-  const liveAccountMarks = prev.marks.filter((m) => liveAccountIds.has(m.bookId));
+  const liveAccountMarks = prev.marks.filter((m) => !isPersonalId(m.bookId));
 
   const nextPersonalMemos = Object.fromEntries(
     Object.entries(personalMerged.memos).filter(([id]) => nextPersonalIds.has(id)),
   );
   const liveAccountMemos = Object.fromEntries(
-    Object.entries(prev.memos).filter(([id]) => liveAccountIds.has(id)),
+    Object.entries(prev.memos).filter(([id]) => !isPersonalId(id)),
   );
 
   const nextPersonalHidePrefs = Object.fromEntries(
@@ -2131,7 +2145,7 @@ export function applyPersonalSliceToSnapshot(
     ),
   );
   const liveAccountHidePrefs = Object.fromEntries(
-    Object.entries(prev.prefs.hideSharedBubblesByBook).filter(([id]) => liveAccountIds.has(id)),
+    Object.entries(prev.prefs.hideSharedBubblesByBook).filter(([id]) => !isPersonalId(id)),
   );
 
   return {
@@ -2432,14 +2446,14 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
       progress: Object.fromEntries(
         Object.entries(state.progress).filter(([id]) => accountBookIds.has(id)),
       ),
-      marks: state.marks.filter((m) => accountBookIds.has(m.bookId)),
+      marks: state.marks.filter((m) => !personalBookIds.has(m.bookId)),
       memos: Object.fromEntries(
-        Object.entries(state.memos).filter(([id]) => accountBookIds.has(id)),
+        Object.entries(state.memos).filter(([id]) => !personalBookIds.has(id)),
       ),
       readingDays: filterReadingDays(state.readingDays, accountBookIds),
       hideSharedBubblesByBook: Object.fromEntries(
-        Object.entries(state.prefs.hideSharedBubblesByBook).filter(([id]) =>
-          accountBookIds.has(id),
+        Object.entries(state.prefs.hideSharedBubblesByBook).filter(
+          ([id]) => !personalBookIds.has(id),
         ),
       ),
       revokedBookIds: state.revokedBookIds ?? [],

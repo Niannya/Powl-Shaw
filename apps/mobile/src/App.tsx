@@ -371,6 +371,7 @@ export function App() {
           { code, expiresAt },
           {
             save: async (scope, bearer) => {
+              if (disposed || sessionSwitchGenRef.current !== switchGen) return;
               await SecureStorage.set(`device_token_${scope}`, bearer);
             },
           },
@@ -432,7 +433,9 @@ export function App() {
             }
           })
           .catch(() => {
-            if (!disposed) setSyncNotice("账号登录回跳校验失败或已过期，请重新登录。");
+            if (!disposed && sessionSwitchGenRef.current === switchGen) {
+              setSyncNotice("账号登录回跳校验失败或已过期，请重新登录。");
+            }
           });
         return;
       }
