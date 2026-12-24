@@ -124,7 +124,7 @@ it("clips future time without blocking chapter advancement", async () => {
     ok: true,
     lastChapterIndex: 2,
     currentChapterIndex: 2,
-    spoilerLockEnabled: true,
+    spoilerLockEnabled: false,
     readingSeconds: 0,
   });
   expect(

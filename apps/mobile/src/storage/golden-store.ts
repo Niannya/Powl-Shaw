@@ -15,7 +15,16 @@ import { Directory, Filesystem } from "@capacitor/filesystem";
 import type { BunkoBookItem } from "@/components/BunkoCover";
 import { exportBackup, importBackup, type BackupFormat, type RestoreConflict } from "@/backup";
 import {
+  ByosEngine,
+  entity,
+  GoogleDriveClient,
+  oauth,
+  OneDriveClient,
+  type Provider,
+} from "@/byos";
+import {
   createMobileClient,
+  SITE_ORIGIN,
   syncReadingBook,
   type BookFiles,
   type ReadingSource,
@@ -27,10 +36,20 @@ import { inspectMobi, mobiPages } from "@/formats/mobi-gate";
 import { importBook, streamingSha256 } from "@/formats/importer";
 import type { ByteSource } from "@/formats/streaming-zip";
 import { decodeText } from "@/formats/txt-stream";
-import { hasNativeSqlite, PowlShawSqlite, type DatabaseHandle } from "@/native";
-import { openDualPartitionStore, type DualPartitionStore } from "./repository";
-import { importFromGoldenSnapshot } from "./migrations";
+import {
+  defaultMobileTransport,
+  hasNativeSqlite,
+  PowlShawSqlite,
+  type DatabaseHandle,
+} from "@/native";
+import {
+  context,
+  openDualPartitionStore,
+  type DualPartitionStore,
+  type StoragePartition,
+} from "./repository";
 import { purgeBook, type PurgePlan } from "./purge";
+import type { ScopeKey } from "./schema";
 import type { ComicPageItem } from "@/reader/ComicReaderView";
 import type { ReadingDayRecord } from "@/stats/ReadingCalendarView";
 import {
@@ -132,6 +151,7 @@ export interface GoldenStateSnapshot {
   readonly storageBackend: "sqlite-native" | "browser-localstorage";
   readonly revision: number;
   readonly accountScope?: string | null;
+  readonly ownedAuthorSlugs?: readonly string[];
   readonly revokedBookIds?: readonly string[];
   readonly tombstonedMarkIds?: readonly string[];
   readonly books: readonly StoredBook[];
@@ -377,6 +397,22 @@ function notifyRevocation(event: BookRevocationEvent): void {
   }
 }
 
+function isFileNotFoundError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /ENOENT|not\s+found|does\s+not\s+exist|no\s+such\s+file|FileNotFoundException|NoSuchFileException/i.test(
+    msg,
+  );
+}
+
+async function deleteNativeFileStrict(path: string): Promise<void> {
+  try {
+    await Filesystem.deleteFile({ directory: Directory.Data, path });
+  } catch (err) {
+    if (isFileNotFoundError(err)) return;
+    throw err;
+  }
+}
+
 async function deleteNativePartitionFiles(plan: PurgePlan): Promise<void> {
   const prefix = plan.scope === "device" ? "personal" : `accounts/${plan.scope}`;
   const paths = new Set<string>();
@@ -388,11 +424,14 @@ async function deleteNativePartitionFiles(plan: PurgePlan): Promise<void> {
     paths.add(`${prefix}/${fts}-wal`);
     paths.add(`${prefix}/${fts}-shm`);
   }
-  await Promise.all(
-    [...paths].map((path) =>
-      Filesystem.deleteFile({ directory: Directory.Data, path }).catch(() => {}),
-    ),
-  );
+  for (const path of paths) {
+    await deleteNativeFileStrict(path);
+  }
+}
+
+async function removeNativeInstallationFile(scope: ScopeKey, path: string): Promise<void> {
+  const prefix = scope === "device" ? "personal" : `accounts/${scope}`;
+  await deleteNativeFileStrict(`${prefix}/${path}`);
 }
 
 // Dual-partition 20-table repository initialized alongside legacy KV for seamless V2 native upgrade
@@ -401,21 +440,25 @@ let dualStorePromise: Promise<DualPartitionStore | null> | null = null;
 export function ensureDualStore(): Promise<DualPartitionStore | null> {
   if (!hasNativeSqlite()) return Promise.resolve(null);
   if (dualStorePromise) return dualStorePromise;
-  dualStorePromise = openDualPartitionStore(PowlShawSqlite, {
-    revoke: (target) => {
-      notifyRevocation(target);
+  dualStorePromise = openDualPartitionStore(
+    PowlShawSqlite,
+    {
+      revoke: (target) => {
+        notifyRevocation(target);
+      },
+      quarantineDelete: async (plan) => {
+        await deleteNativePartitionFiles(plan);
+      },
     },
-    quarantineDelete: async (plan) => {
-      await deleteNativePartitionFiles(plan);
-    },
-  }).catch(() => {
+    removeNativeInstallationFile,
+  ).catch(() => {
     dualStorePromise = null;
     return null;
   });
   return dualStorePromise;
 }
 
-const SALON_OUTBOX_STORAGE_KEY = "powlshaw_v2_salon_outbox_v1";
+const SALON_OUTBOX_KEY_PREFIX = "powlshaw_v2_salon_outbox_v1:";
 
 export interface PersistedSalonOutboxEntry {
   readonly id: string;
@@ -423,9 +466,16 @@ export interface PersistedSalonOutboxEntry {
   readonly createdAt: number;
 }
 
-export function loadLocalSalonOutbox(): readonly PersistedSalonOutboxEntry[] {
+function salonOutboxKey(accountScope: string): string {
+  return `${SALON_OUTBOX_KEY_PREFIX}${accountScope}`;
+}
+
+export function loadLocalSalonOutbox(
+  accountScope?: string | null,
+): readonly PersistedSalonOutboxEntry[] {
+  if (!accountScope || hasNativeSqlite()) return [];
   try {
-    const raw = window.localStorage.getItem(SALON_OUTBOX_STORAGE_KEY);
+    const raw = window.localStorage.getItem(salonOutboxKey(accountScope));
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as PersistedSalonOutboxEntry[]) : [];
@@ -434,31 +484,80 @@ export function loadLocalSalonOutbox(): readonly PersistedSalonOutboxEntry[] {
   }
 }
 
-function saveLocalSalonOutbox(entries: readonly PersistedSalonOutboxEntry[]): void {
+function saveLocalSalonOutbox(
+  accountScope: string,
+  entries: readonly PersistedSalonOutboxEntry[],
+): void {
+  if (hasNativeSqlite()) return;
   try {
-    window.localStorage.setItem(SALON_OUTBOX_STORAGE_KEY, JSON.stringify(entries));
+    window.localStorage.setItem(salonOutboxKey(accountScope), JSON.stringify(entries));
   } catch {
     // Ignore browser quota restrictions
   }
 }
 
 /**
- * Durable Salon outbox enqueue (`P1-7`): persists to the authenticated account SQLite partition via
- * `queueSalonNote()` on native devices and mirrors durably to localStorage in browser dev mode.
+ * Loads durable Salon outbox strictly scoped to `accountScope`.
+ * On native SQLite, reads exclusively from `accounts/<scope>/account.sqlite` (ZERO localStorage);
+ * in browser dev fallback, reads strictly from the account-scoped localStorage key.
+ */
+export async function loadAccountSalonOutbox(
+  accountScope: string | null,
+): Promise<readonly PersistedSalonOutboxEntry[]> {
+  if (!accountScope) return [];
+  const dual = await ensureDualStore();
+  if (dual) {
+    const accountStore = await dual.account(accountScope);
+    const pending = await accountStore.list("sync_outbox", {
+      channel: "powlshaw",
+      op: "salon_note",
+      state: "pending",
+    });
+    const drafts = await accountStore.list("drafts", { kind: "salon_note" });
+    const draftById = new Map(drafts.map((d) => [d.id, d]));
+    const out: PersistedSalonOutboxEntry[] = [];
+    for (const row of pending) {
+      const draftRow = draftById.get(row.entity_ref);
+      if (!draftRow) continue;
+      try {
+        out.push({
+          id: row.operation_id,
+          draft: JSON.parse(draftRow.body_json) as SalonDraft,
+          createdAt: draftRow.updated_at,
+        });
+      } catch {
+        // Ignore malformed draft row
+      }
+    }
+    return out;
+  }
+  return loadLocalSalonOutbox(accountScope);
+}
+
+/**
+ * Durable Salon outbox enqueue (`P1-7` + `Reg-3`): strictly requires an authenticated `accountScope`.
+ * On native devices, persists EXCLUSIVELY inside the account SQLite partition (ZERO localStorage).
  */
 export async function enqueueDurableSalonNote(
   accountScope: string | null,
   draft: SalonDraft,
 ): Promise<PersistedSalonOutboxEntry> {
-  let id: string = crypto.randomUUID();
-  const dual = await ensureDualStore();
-  if (dual && accountScope) {
-    const accountStore = await dual.account(accountScope);
-    id = await queueSalonNote(accountStore, draft);
+  if (!accountScope) {
+    throw new Error("请先登录破晓账号后再发布展厅随笔");
   }
-  const entry: PersistedSalonOutboxEntry = { id, draft, createdAt: Date.now() };
-  const next = [...loadLocalSalonOutbox(), entry];
-  saveLocalSalonOutbox(next);
+  const dual = await ensureDualStore();
+  if (dual) {
+    const accountStore = await dual.account(accountScope);
+    const id = await queueSalonNote(accountStore, draft);
+    return { id, draft, createdAt: Date.now() };
+  }
+  const entry: PersistedSalonOutboxEntry = {
+    id: crypto.randomUUID(),
+    draft,
+    createdAt: Date.now(),
+  };
+  const next = [...loadLocalSalonOutbox(accountScope), entry];
+  saveLocalSalonOutbox(accountScope, next);
   return entry;
 }
 
@@ -466,23 +565,15 @@ export async function flushDurableSalonOutbox(
   accountScope: string | null,
   deviceToken: string | null,
 ): Promise<readonly PersistedSalonOutboxEntry[]> {
-  if (!accountScope || !deviceToken) return loadLocalSalonOutbox();
+  if (!accountScope || !deviceToken) return loadAccountSalonOutbox(accountScope);
   const dual = await ensureDualStore();
   if (dual) {
     const accountStore = await dual.account(accountScope);
     const client = createMobileClient(deviceToken);
     await flushSalonOutbox(accountStore, client);
-    const remaining = await accountStore.list("sync_outbox", {
-      channel: "powlshaw",
-      op: "salon_note",
-      state: "pending",
-    });
-    const remainingIds = new Set(remaining.map((r) => r.operation_id));
-    const filtered = loadLocalSalonOutbox().filter((e) => remainingIds.has(e.id));
-    saveLocalSalonOutbox(filtered);
-    return filtered;
+    return loadAccountSalonOutbox(accountScope);
   }
-  return loadLocalSalonOutbox();
+  return loadLocalSalonOutbox(accountScope);
 }
 
 /**
@@ -540,6 +631,7 @@ export interface BackupImportConflict {
   readonly id: string;
   readonly entityKind: "mark" | "memo";
   readonly entityRef: string;
+  readonly rawEntityRef?: string;
   readonly bookTitle: string;
   readonly localText: string;
   readonly localUpdatedAt: string;
@@ -553,10 +645,144 @@ export interface BackupImportOutcome {
   readonly mergedState?: GoldenStateSnapshot;
 }
 
+function parsePersonalEntityRef(rawRef: string): {
+  readonly entityKind: "mark" | "memo";
+  readonly entityRef: string;
+} {
+  try {
+    const parsed = JSON.parse(rawRef) as unknown;
+    if (Array.isArray(parsed) && parsed.length === 2) {
+      const [table, key] = parsed as [string, Record<string, unknown>];
+      if (table === "marks" && typeof key?.["id"] === "string") {
+        const markId = key["id"];
+        if (markId.startsWith("memo:")) {
+          return { entityKind: "memo", entityRef: markId.slice(5) };
+        }
+        return { entityKind: "mark", entityRef: markId };
+      }
+      if (
+        table === "preferences" &&
+        key?.["target_kind"] === "book" &&
+        typeof key?.["target_id"] === "string"
+      ) {
+        return { entityKind: "memo", entityRef: key["target_id"] };
+      }
+    }
+  } catch {
+    // Fall back to legacy colon format if encountered
+  }
+  if (rawRef.startsWith("marks:")) {
+    const markId = rawRef.slice(6);
+    return markId.startsWith("memo:")
+      ? { entityKind: "memo", entityRef: markId.slice(5) }
+      : { entityKind: "mark", entityRef: markId };
+  }
+  return { entityKind: "memo", entityRef: rawRef };
+}
+
+async function mergePersonalPartitionIntoState(
+  personalStore: StoragePartition,
+  currentState: GoldenStateSnapshot,
+): Promise<GoldenStateSnapshot> {
+  const [booksRows, marksRows, prefsRows] = await Promise.all([
+    personalStore.list("local_books"),
+    personalStore.list("marks"),
+    personalStore.list("preferences"),
+  ]);
+  const nextBooks = [...currentState.books];
+  for (const row of booksRows) {
+    if (row.source_kind !== "local" && row.source_kind !== "personal_cloud") continue;
+    if (!nextBooks.some((b) => b.id === row.id)) {
+      nextBooks.push({
+        id: row.id,
+        stableIdentity: row.stable_identity,
+        title: row.title,
+        author: row.author ?? "本地导入",
+        sourceKind: row.source_kind,
+        format: (row.format as StoredBook["format"]) || "EPUB",
+        progressPct: 0,
+        progressLabel: "未读",
+        chapterTitle: "正文",
+        lastOpenedAt: row.last_opened_at ?? row.created_at,
+        chapters: [
+          {
+            id: "restored-ch-0",
+            ordinalLabel: "CHAPTER 01",
+            title: row.title,
+            paragraphs: ["（已从个人备份恢复书目记录，可重新导入原文或从个人云盘下载正文）"],
+            footnotes: [],
+          },
+        ],
+      });
+    }
+  }
+  const personalBookIds = new Set(
+    nextBooks
+      .filter((b) => b.sourceKind === "local" || b.sourceKind === "personal_cloud")
+      .map((b) => b.id),
+  );
+  const nonPersonalMarks = currentState.marks.filter((m) => !personalBookIds.has(m.bookId));
+  const restoredPersonalMarks: StoredMark[] = [];
+  const nextMemos: Record<string, string> = { ...currentState.memos };
+  for (const row of marksRows) {
+    if (!row.book_id || !personalBookIds.has(row.book_id)) continue;
+    if (row.kind === "book_note" || row.id.startsWith("memo:")) {
+      const targetBookId = row.id.startsWith("memo:") ? row.id.slice(5) : row.book_id;
+      if (typeof row.note === "string") nextMemos[targetBookId] = row.note;
+      continue;
+    }
+    if (row.kind === "bookmark") continue;
+    let loc: {
+      chapterIndex?: number;
+      paragraphIndex?: number;
+      startUtf16?: number;
+      endUtf16?: number;
+    } = {};
+    if (row.locator_json) {
+      try {
+        loc = JSON.parse(row.locator_json);
+      } catch {
+        loc = {};
+      }
+    }
+    restoredPersonalMarks.push({
+      id: row.id,
+      bookId: row.book_id,
+      chapterIndex: Number(loc.chapterIndex ?? 0),
+      paragraphIndex: Number(loc.paragraphIndex ?? 0),
+      startUtf16: Number(loc.startUtf16 ?? 0),
+      endUtf16: Number(loc.endUtf16 ?? 0),
+      quote: row.quote ?? "",
+      note: row.note ?? "",
+      color: (row.color as HighlightColor) || "red",
+      style: (row.style as HighlightStyle) || "fill",
+      anchorState: row.anchor_state,
+      createdAt: row.updated_at,
+    });
+  }
+  const nextHidePrefs: Record<string, boolean> = { ...currentState.prefs.hideSharedBubblesByBook };
+  for (const pref of prefsRows) {
+    if (
+      pref.target_kind === "book" &&
+      pref.key === "hide_shared_bubbles" &&
+      personalBookIds.has(pref.target_id)
+    ) {
+      nextHidePrefs[pref.target_id] = pref.value_json === "true";
+    }
+  }
+  return {
+    ...currentState,
+    books: nextBooks,
+    marks: [...nonPersonalMarks, ...restoredPersonalMarks],
+    memos: nextMemos,
+    prefs: { ...currentState.prefs, hideSharedBubblesByBook: nextHidePrefs },
+  };
+}
+
 /**
  * Format-aware personal backup restore (`P1-4`): handles `.json`, `.md`, and `.zip`, delegates to
- * `importBackup(dual.personal, ...)` on native SQLite (honoring `byos_tombstones`), and never
- * silently overwrites memos or resurrects tombstoned marks in browser fallback.
+ * `importBackup(dual.personal, ...)` on native SQLite (honoring `byos_tombstones`), reloads restored
+ * rows into `mergedState`, and parses exact `[table, key]` `entity_ref` tuples for conflict UI.
  */
 export async function importPersonalPartitionBackup(
   fileName: string,
@@ -576,16 +802,26 @@ export async function importPersonalPartitionBackup(
       format,
       bytes,
     );
+    const mergedState = await mergePersonalPartitionIntoState(dual.personal, currentState);
     return {
       inserted: res.inserted,
+      mergedState,
       conflicts: res.conflicts.map((c, idx) => {
         const localObj = (c.local ?? {}) as Record<string, unknown>;
         const incomingObj = c.incoming as Record<string, unknown>;
+        const parsedRef = parsePersonalEntityRef(c.entity_ref);
+        const targetBookId =
+          typeof incomingObj["book_id"] === "string"
+            ? incomingObj["book_id"]
+            : parsedRef.entityKind === "memo"
+              ? parsedRef.entityRef
+              : "";
         return {
-          id: `cf_${c.entity_ref}_${idx}`,
-          entityKind: c.entity_ref.startsWith("marks:") ? "mark" : "memo",
-          entityRef: c.entity_ref,
-          bookTitle: "个人书架记录",
+          id: `cf_${idx}_${parsedRef.entityRef}`,
+          entityKind: parsedRef.entityKind,
+          entityRef: parsedRef.entityRef,
+          rawEntityRef: c.entity_ref,
+          bookTitle: mergedState.books.find((b) => b.id === targetBookId)?.title ?? "个人书架记录",
           localText: String(localObj["note"] ?? localObj["quote"] ?? JSON.stringify(localObj)),
           localUpdatedAt: "本机版本",
           remoteText: String(
@@ -721,9 +957,7 @@ function createNativeBookFiles(scope: string): BookFiles {
       return typeof res.data === "string" ? res.data : await res.data.text();
     },
     async remove(path) {
-      await Filesystem.deleteFile({ directory: Directory.Data, path: prefix + path }).catch(
-        () => {},
-      );
+      await deleteNativeFileStrict(prefix + path);
     },
   };
 }
@@ -763,6 +997,535 @@ export async function runCoReadingBookSync(options: {
     return { status: "purged" };
   }
   return { status: "synced" };
+}
+
+/**
+ * Production caller for `runCoReadingBookSync` (`P0-3`): syncs active co-reading books for an
+ * authenticated account using authorized device-Bearer transport, triggering real physical purge
+ * and `TakenDownPlate` whenever the server reports `taken_down` or 410.
+ */
+export async function syncAccountCoReadingBooks(
+  state: GoldenStateSnapshot,
+  accountScope: string,
+  deviceToken: string,
+  targetBookId?: string,
+): Promise<{ readonly synced: number; readonly purged: number }> {
+  const targets = state.books.filter(
+    (b) => b.sourceKind === "reading_book" && (!targetBookId || b.id === targetBookId),
+  );
+  const transport = defaultMobileTransport();
+  let synced = 0;
+  let purged = 0;
+  for (const book of targets) {
+    const bookSlug = (book.remoteRef ?? book.stableIdentity).replace(/^reading:/, "");
+    const source: ReadingSource = {
+      async manifest() {
+        return {
+          title: book.title,
+          chapters: book.chapters.map((ch, idx) => ({
+            ref: ch.canonicalChapterSlug ?? ch.id ?? String(idx + 1),
+            title: ch.title,
+            version: ch.contentRevision ?? book.contentRevision ?? 1,
+          })),
+        };
+      },
+      async chapter(ref) {
+        const res = await transport(
+          `${SITE_ORIGIN}/reading/${encodeURIComponent(bookSlug)}/${encodeURIComponent(ref)}`,
+          {
+            method: "GET",
+            credentials: "omit",
+            redirect: "error",
+            cache: "no-store",
+            headers: { authorization: `Bearer ${deviceToken}` },
+          },
+        );
+        if (res.status === 410) throw res;
+        if (!res.ok) throw new Error(`Co-reading chapter fetch failed (${res.status})`);
+        return { html: await res.text() };
+      },
+    };
+    const outcome = await runCoReadingBookSync({
+      accountScope,
+      deviceToken,
+      bookId: book.id,
+      bookSlug,
+      source,
+    });
+    if (outcome.status === "synced") synced += 1;
+    if (outcome.status === "purged") purged += 1;
+  }
+  return { synced, purged };
+}
+
+/**
+ * Hydrates account-scoped books and real `spine_items` metadata (`canonical_work_slug`,
+ * `canonical_chapter_slug`, `round_event_slug`, `track_slug`, `content_revision`) from SQLite (`P1-8`).
+ */
+export async function hydrateAccountBooksFromPartition(
+  accountScope: string,
+  existingBooks: readonly StoredBook[],
+): Promise<readonly StoredBook[]> {
+  const dual = await ensureDualStore();
+  if (!dual) return existingBooks;
+  const accountStore = await dual.account(accountScope);
+  const [booksRows, spineRows] = await Promise.all([
+    accountStore.list("local_books"),
+    accountStore.list("spine_items"),
+  ]);
+  const spineByBook = new Map<string, typeof spineRows>();
+  for (const s of spineRows) {
+    const list = spineByBook.get(s.book_id) ?? [];
+    list.push(s);
+    spineByBook.set(s.book_id, list);
+  }
+  const existingById = new Map(existingBooks.map((b) => [b.id, b]));
+  const updated = existingBooks.map((b) => {
+    const row = booksRows.find((r) => r.id === b.id);
+    const items = (spineByBook.get(b.id) ?? []).slice().sort((a, x) => a.ordinal - x.ordinal);
+    if (!row && items.length === 0) return b;
+    const first = items[0];
+    const chapters: BookChapter[] =
+      items.length > 0
+        ? items.map((s, idx) => {
+            const prior = b.chapters[idx];
+            return {
+              id: prior?.id ?? s.href,
+              ordinalLabel: prior?.ordinalLabel ?? `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+              title: s.title ?? prior?.title ?? `第 ${idx + 1} 章`,
+              ...(prior?.epigraph ? { epigraph: prior.epigraph } : {}),
+              paragraphs: prior?.paragraphs ?? [],
+              footnotes: prior?.footnotes ?? [],
+              ...(s.canonical_work_slug ? { canonicalWorkSlug: s.canonical_work_slug } : {}),
+              ...(s.canonical_chapter_slug
+                ? { canonicalChapterSlug: s.canonical_chapter_slug }
+                : {}),
+              ...(s.round_event_slug ? { roundEventSlug: s.round_event_slug } : {}),
+              ...(s.track_slug ? { trackSlug: s.track_slug } : {}),
+              contentRevision: s.content_revision,
+              ...(prior?.creditedAuthorSlugs
+                ? { creditedAuthorSlugs: prior.creditedAuthorSlugs }
+                : {}),
+            };
+          })
+        : [...b.chapters];
+    return {
+      ...b,
+      ...(row?.remote_ref ? { remoteRef: row.remote_ref } : {}),
+      ...(first?.canonical_work_slug ? { canonicalWorkSlug: first.canonical_work_slug } : {}),
+      ...(first?.round_event_slug ? { roundEventSlug: first.round_event_slug } : {}),
+      ...(first?.track_slug ? { trackSlug: first.track_slug } : {}),
+      contentRevision: row?.content_revision ?? b.contentRevision ?? 1,
+      chapters,
+    };
+  });
+  for (const row of booksRows) {
+    if (existingById.has(row.id)) continue;
+    const items = (spineByBook.get(row.id) ?? []).slice().sort((a, x) => a.ordinal - x.ordinal);
+    const first = items[0];
+    updated.push({
+      id: row.id,
+      stableIdentity: row.stable_identity,
+      ...(row.remote_ref ? { remoteRef: row.remote_ref } : {}),
+      ...(first?.canonical_work_slug ? { canonicalWorkSlug: first.canonical_work_slug } : {}),
+      ...(first?.round_event_slug ? { roundEventSlug: first.round_event_slug } : {}),
+      ...(first?.track_slug ? { trackSlug: first.track_slug } : {}),
+      contentRevision: row.content_revision,
+      title: row.title,
+      author: row.author ?? "破晓站内",
+      sourceKind: row.source_kind,
+      format:
+        row.source_kind === "reading_book"
+          ? "共读"
+          : row.source_kind === "site_anthology"
+            ? "合订卷"
+            : "EPUB",
+      progressPct: 0,
+      progressLabel: "未读",
+      chapterTitle: first?.title ?? row.title,
+      lastOpenedAt: row.last_opened_at ?? row.created_at,
+      chapters: items.map((s, idx) => ({
+        id: s.href,
+        ordinalLabel: `CHAPTER ${String(idx + 1).padStart(2, "0")}`,
+        title: s.title ?? `第 ${idx + 1} 章`,
+        paragraphs: [],
+        footnotes: [],
+        ...(s.canonical_work_slug ? { canonicalWorkSlug: s.canonical_work_slug } : {}),
+        ...(s.canonical_chapter_slug ? { canonicalChapterSlug: s.canonical_chapter_slug } : {}),
+        ...(s.round_event_slug ? { roundEventSlug: s.round_event_slug } : {}),
+        ...(s.track_slug ? { trackSlug: s.track_slug } : {}),
+        contentRevision: s.content_revision,
+      })),
+    });
+  }
+  return updated;
+}
+
+const BYOS_VAULT_ID = "powlshaw-personal";
+
+/**
+ * Real BYOS personal-partition sync runner (`P1-3`): refreshes OAuth token, mirrors latest
+ * `personal/` records, runs `ByosEngine.pull()` + `ByosEngine.push()` against Google Drive /
+ * OneDrive, and returns live pending counts, conflicts, and reloaded personal state.
+ */
+export async function runByosCloudSync(
+  provider: Provider,
+  refreshToken: string,
+  currentState: GoldenStateSnapshot,
+): Promise<{
+  readonly pendingOpsCount: number;
+  readonly conflicts: readonly BackupImportConflict[];
+  readonly lastSyncAt: string;
+  readonly mergedState: GoldenStateSnapshot;
+  readonly rotatedRefreshToken?: string;
+}> {
+  const dual = await ensureDualStore();
+  if (!dual) throw new Error("个人云盘同步需要在原生 SQLite 环境下执行");
+  const transport = defaultMobileTransport();
+  const adapter = oauth(provider, undefined, transport as unknown as typeof fetch);
+  if (!adapter.ok) throw new Error(`尚未配置 ${adapter.envKey}`);
+  const tokens = await adapter.refresh(refreshToken);
+  await mirrorPersonalPartition(dual.personal, currentState);
+  const accessToken = async () => tokens.access_token;
+  const cloud =
+    provider === "gdrive"
+      ? new GoogleDriveClient(
+          accessToken,
+          dual.personal,
+          BYOS_VAULT_ID,
+          transport as unknown as typeof fetch,
+        )
+      : new OneDriveClient(accessToken, transport as unknown as typeof fetch);
+  const deviceId = "device-main";
+  const engine = new ByosEngine(dual.personal, cloud, BYOS_VAULT_ID, deviceId);
+  await engine.pull();
+  // Stage local personal rows modified since the last BYOS publish into immutable .ndjson outbox
+  const [writerRow] = await dual.personal.list("byos_devices", {
+    vault_id: BYOS_VAULT_ID,
+    device_id: deviceId,
+  });
+  const lastSeenAt = writerRow?.last_seen_at ?? 0;
+  const [booksRows, progressRows, marksRows, prefsRows] = await Promise.all([
+    dual.personal.list("local_books"),
+    dual.personal.list("reading_progress"),
+    dual.personal.list("marks"),
+    dual.personal.list("preferences"),
+  ]);
+  for (const row of booksRows) {
+    if ((row.last_opened_at ?? row.created_at) > lastSeenAt) {
+      await engine.save("local_books", row).catch(() => {});
+    }
+  }
+  for (const row of progressRows) {
+    if (row.updated_at > lastSeenAt) {
+      await engine.save("reading_progress", row).catch(() => {});
+    }
+  }
+  for (const row of marksRows) {
+    if (row.updated_at > lastSeenAt) {
+      await engine.save("marks", row).catch(() => {});
+    }
+  }
+  for (const row of prefsRows) {
+    if (lastSeenAt === 0 || row.key === "hide_shared_bubbles") {
+      await engine.save("preferences", row).catch(() => {});
+    }
+  }
+  await engine.push();
+
+  const [pending, openConflicts, mergedState] = await Promise.all([
+    dual.personal.list("sync_outbox", { channel: "byos", state: "pending" }),
+    dual.personal.list("sync_conflicts", { state: "open" }),
+    mergePersonalPartitionIntoState(dual.personal, currentState),
+  ]);
+  const conflicts: BackupImportConflict[] = openConflicts.map((c) => {
+    const parsedRef = parsePersonalEntityRef(c.entity_ref);
+    const localObj = JSON.parse(c.local_version_json) as Record<string, unknown>;
+    const remoteObj = JSON.parse(c.remote_version_json) as Record<string, unknown>;
+    const bookId = typeof localObj["book_id"] === "string" ? localObj["book_id"] : "";
+    return {
+      id: c.id,
+      entityKind: parsedRef.entityKind,
+      entityRef: parsedRef.entityRef,
+      rawEntityRef: c.entity_ref,
+      bookTitle: mergedState.books.find((b) => b.id === bookId)?.title ?? "个人书架记录",
+      localText: String(localObj["note"] ?? localObj["quote"] ?? ""),
+      localUpdatedAt: "本机版本",
+      remoteText: String(remoteObj["note"] ?? remoteObj["quote"] ?? ""),
+      remoteUpdatedAt: "云端版本",
+    };
+  });
+  return {
+    pendingOpsCount: pending.length,
+    conflicts,
+    lastSyncAt: new Date().toLocaleTimeString(),
+    mergedState,
+    ...(tokens.refresh_token ? { rotatedRefreshToken: tokens.refresh_token } : {}),
+  };
+}
+
+/**
+ * Persists a user's conflict merge decision into native `personal/` SQLite (`P1-4`).
+ */
+export async function resolveNativePersonalConflict(options: {
+  readonly conflictId: string;
+  readonly entityKind: "mark" | "memo";
+  readonly entityRef: string;
+  readonly remoteText: string;
+  readonly resolution: "keep_both" | "keep_local" | "keep_cloud";
+}): Promise<void> {
+  const dual = await ensureDualStore();
+  if (!dual) return;
+  if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+    const offlineTransport = {
+      list: async () => [],
+      read: async () => null,
+      write: async () => {},
+      begin: async () => {
+        throw new Error("Offline resolution");
+      },
+    };
+    const engine = new ByosEngine(dual.personal, offlineTransport, BYOS_VAULT_ID, "device-main");
+    try {
+      await engine.resolve(options.conflictId, options.resolution);
+      return;
+    } catch {
+      // Fall through to direct SQLite reconciliation if local row was edited since conflict capture
+    }
+  }
+  const markId = options.entityKind === "memo" ? `memo:${options.entityRef}` : options.entityRef;
+  await context(dual.personal).run((ctx) =>
+    ctx.db.transaction(async () => {
+      if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+        await ctx.db.exec(
+          "UPDATE sync_conflicts SET state=? WHERE id=?",
+          options.resolution,
+          options.conflictId,
+        );
+      }
+      const [existing] = await ctx.db.query<{
+        id: string;
+        book_id: string | null;
+        kind: "highlight" | "note" | "bookmark" | "book_note" | "draft_quote";
+        quote: string | null;
+        note: string | null;
+        color: string | null;
+        style: string | null;
+        locator_json: string | null;
+        revision: number;
+      }>("SELECT * FROM marks WHERE id=?", markId);
+      if (!existing) return;
+      if (options.resolution === "keep_cloud") {
+        await ctx.db.exec(
+          "UPDATE marks SET note=?,revision=revision+1,updated_at=? WHERE id=?",
+          options.remoteText,
+          Date.now(),
+          markId,
+        );
+      } else if (options.resolution === "keep_both") {
+        if (options.entityKind === "memo") {
+          const merged = `${existing.note ?? ""}\n\n---\n${options.remoteText}`;
+          await ctx.db.exec(
+            "UPDATE marks SET note=?,revision=revision+1,updated_at=? WHERE id=?",
+            merged,
+            Date.now(),
+            markId,
+          );
+        } else {
+          await ctx.put(
+            "marks",
+            {
+              id: `${existing.id}_cloud_${Date.now().toString(36)}`,
+              book_id: existing.book_id,
+              canonical_work_slug: null,
+              canonical_chapter_slug: null,
+              kind: existing.kind,
+              quote: existing.quote,
+              note: options.remoteText,
+              color: existing.color,
+              style: existing.style,
+              locator_json: existing.locator_json,
+              updated_at: Date.now(),
+            },
+            true,
+          );
+        }
+      }
+    }),
+  );
+}
+
+/**
+ * Unconditionally mirrors personal books, marks, memos, tombstones, and personal preferences into
+ * `dual.personal` (even when `accountScope === null`, fixing `Reg-1`) with ZERO co-reading leakage.
+ */
+async function mirrorPersonalPartition(
+  personalStore: StoragePartition,
+  state: GoldenStateSnapshot,
+): Promise<void> {
+  const personalBooks = state.books.filter(
+    (b) => b.sourceKind === "local" || b.sourceKind === "personal_cloud",
+  );
+  const personalBookIds = new Set(personalBooks.map((b) => b.id));
+  await context(personalStore).run((ctx) =>
+    ctx.db.transaction(async () => {
+      for (const b of personalBooks) {
+        await ctx.put("local_books", {
+          id: b.id,
+          source_kind: b.sourceKind,
+          remote_ref: null,
+          stable_identity: b.stableIdentity,
+          title: b.title,
+          author: b.author,
+          format: b.format,
+          txt_encoding: b.txtEncoding ?? null,
+          content_revision: b.contentRevision ?? 1,
+          created_at: b.lastOpenedAt,
+          last_opened_at: b.lastOpenedAt,
+        });
+        const prog = state.progress[b.id];
+        if (prog) {
+          await ctx.put("reading_progress", {
+            book_id: b.id,
+            current_locator: JSON.stringify(prog),
+            updated_at: prog.updatedAt,
+          });
+        }
+      }
+      for (const m of state.marks) {
+        if (!personalBookIds.has(m.bookId)) continue;
+        await ctx.put("marks", {
+          id: m.id,
+          book_id: m.bookId,
+          canonical_work_slug: null,
+          canonical_chapter_slug: null,
+          kind: m.note ? "note" : "highlight",
+          anchor_state: m.anchorState ?? "anchored",
+          quote: m.quote,
+          note: m.note,
+          color: m.color,
+          style: m.style,
+          locator_json: JSON.stringify({
+            chapterIndex: m.chapterIndex,
+            paragraphIndex: m.paragraphIndex,
+            startUtf16: m.startUtf16,
+            endUtf16: m.endUtf16,
+          }),
+          updated_at: m.createdAt,
+        });
+      }
+      for (const markId of state.tombstonedMarkIds ?? []) {
+        await ctx.db.exec("DELETE FROM marks WHERE id=?", markId);
+        await ctx.put("byos_tombstones", {
+          vault_id: BYOS_VAULT_ID,
+          entity_ref: entity("marks", { id: markId }),
+          generation: 1,
+          operation_id: `tomb_${markId.replace(/[^a-zA-Z0-9_-]/g, "_")}`,
+          deleted_at: Date.now(),
+          deletion_flags: 1,
+        });
+      }
+      for (const [bookId, memo] of Object.entries(state.memos)) {
+        if (!personalBookIds.has(bookId)) continue;
+        await ctx.put("marks", {
+          id: `memo:${bookId}`,
+          book_id: bookId,
+          canonical_work_slug: null,
+          canonical_chapter_slug: null,
+          kind: "book_note",
+          note: memo,
+          updated_at: Date.now(),
+        });
+      }
+      const personalHidePrefs = Object.fromEntries(
+        Object.entries(state.prefs.hideSharedBubblesByBook).filter(([bookId]) =>
+          personalBookIds.has(bookId),
+        ),
+      );
+      await ctx.put("preferences", {
+        target_kind: "global",
+        target_id: "reader",
+        key: "golden_prefs",
+        value_json: JSON.stringify({
+          ...state.prefs,
+          hideSharedBubblesByBook: personalHidePrefs,
+        }),
+      });
+      for (const [bookId, hidden] of Object.entries(personalHidePrefs)) {
+        await ctx.put("preferences", {
+          target_kind: "book",
+          target_id: bookId,
+          key: "hide_shared_bubbles",
+          value_json: JSON.stringify(hidden),
+        });
+      }
+    }),
+  );
+}
+
+async function mirrorAccountPartition(
+  accountStore: StoragePartition,
+  state: GoldenStateSnapshot,
+): Promise<void> {
+  const accountBooks = state.books.filter(
+    (b) => b.sourceKind !== "local" && b.sourceKind !== "personal_cloud",
+  );
+  const accountBookIds = new Set(accountBooks.map((b) => b.id));
+  await context(accountStore).run((ctx) =>
+    ctx.db.transaction(async () => {
+      for (const b of accountBooks) {
+        await ctx.put("local_books", {
+          id: b.id,
+          source_kind: b.sourceKind,
+          remote_ref: b.remoteRef ?? b.stableIdentity,
+          stable_identity: b.stableIdentity,
+          title: b.title,
+          author: b.author,
+          format: b.format,
+          content_revision: b.contentRevision ?? 1,
+          created_at: b.lastOpenedAt,
+          last_opened_at: b.lastOpenedAt,
+        });
+        const prog = state.progress[b.id];
+        if (prog) {
+          await ctx.put("reading_progress", {
+            book_id: b.id,
+            current_locator: JSON.stringify(prog),
+            updated_at: prog.updatedAt,
+          });
+        }
+      }
+      for (const m of state.marks) {
+        if (!accountBookIds.has(m.bookId)) continue;
+        await ctx.put("marks", {
+          id: m.id,
+          book_id: m.bookId,
+          kind: m.note ? "note" : "highlight",
+          anchor_state: m.anchorState ?? "anchored",
+          quote: m.quote,
+          note: m.note,
+          color: m.color,
+          style: m.style,
+          locator_json: JSON.stringify({
+            chapterIndex: m.chapterIndex,
+            paragraphIndex: m.paragraphIndex,
+            startUtf16: m.startUtf16,
+            endUtf16: m.endUtf16,
+          }),
+          updated_at: m.createdAt,
+        });
+      }
+      for (const [bookId, hidden] of Object.entries(state.prefs.hideSharedBubblesByBook)) {
+        if (!accountBookIds.has(bookId)) continue;
+        await ctx.put("preferences", {
+          target_kind: "book",
+          target_id: bookId,
+          key: "hide_shared_bubbles",
+          value_json: JSON.stringify(hidden),
+        });
+      }
+    }),
+  );
 }
 
 export async function triggerImmediateBookPurge(
@@ -893,6 +1656,7 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
   const payload = JSON.stringify({
     revision: state.revision,
     accountScope: state.accountScope ?? null,
+    ownedAuthorSlugs: state.ownedAuthorSlugs ?? [],
     revokedBookIds: state.revokedBookIds ?? [],
     tombstonedMarkIds: state.tombstonedMarkIds ?? [],
     books: stripEphemeralComicUrls(state.books),
@@ -915,28 +1679,16 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
             WHERE excluded.revision >= golden_kv.revision`,
       params: ["state_v1", payload, state.revision, Date.now()],
     });
-    // Mirror into the V2 dual-partition 20-table repository (strict personal vs authenticated account isolation)
+    // Mirror into V2 dual-partition 20-table repository:
+    // - Personal partition ALWAYS mirrors even when unauthenticated (`Reg-1`) with ZERO co-reading data
+    // - Account partition mirrors strictly when `accountScope` is authenticated
     const dual = await ensureDualStore();
     if (dual) {
+      await mirrorPersonalPartition(dual.personal, state).catch(() => {});
       const scope = state.accountScope ?? null;
       if (scope) {
         const accountStore = await dual.account(scope);
-        await importFromGoldenSnapshot(dual, scope, state, async () => {}).catch(() => {});
-        for (const [bookId, hidden] of Object.entries(state.prefs.hideSharedBubblesByBook)) {
-          const book = state.books.find((b) => b.id === bookId);
-          const partition =
-            !book || book.sourceKind === "local" || book.sourceKind === "personal_cloud"
-              ? dual.personal
-              : accountStore;
-          await partition.setHideSharedBubbles(bookId, hidden).catch(() => {});
-        }
-      } else {
-        for (const [bookId, hidden] of Object.entries(state.prefs.hideSharedBubblesByBook)) {
-          const book = state.books.find((b) => b.id === bookId);
-          if (!book || book.sourceKind === "local" || book.sourceKind === "personal_cloud") {
-            await dual.personal.setHideSharedBubbles(bookId, hidden).catch(() => {});
-          }
-        }
+        await mirrorAccountPartition(accountStore, state).catch(() => {});
       }
     }
     return;

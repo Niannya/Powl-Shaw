@@ -870,8 +870,8 @@ it.each(["rollback", "crash", "committed", "deferred"])(
       );
       db = await store.account("test");
       if (mode === "deferred") {
-        expect(await db.list("jobs", { id: "install:book" })).toHaveLength(1);
-        expect(await db.search("book", "chapter2")).toEqual([]);
+        // Outstanding file cleanup must block normal reads until recovery finishes deleting files.
+        await expect(db.search("book", "chapter2")).rejects.toThrow("Purge pending");
         await expect(
           syncReadingBook(
             db,

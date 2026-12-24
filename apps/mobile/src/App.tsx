@@ -17,7 +17,7 @@ import { AppearanceSettingsView } from "@/components/AppearanceSettingsView";
 import { ByosSyncPanel, type ByosProviderId } from "@/components/ByosSyncPanel";
 import { oauth, type Authorization } from "@/byos";
 import { SITE_ORIGIN } from "@/co-reading";
-import { COMMUNITY_USER_AGENT, isCommunityUrl } from "@/community";
+import { COMMUNITY_USER_AGENT, exchangeSessionCode, isCommunityUrl } from "@/community";
 import {
   ConflictMergeSheet,
   type ConflictItem,
@@ -48,12 +48,16 @@ import {
   enqueueSaveGoldenState,
   exportPersonalPartitionBackup,
   flushDurableSalonOutbox,
+  hydrateAccountBooksFromPartition,
   importLocalBookFile,
   importPersonalPartitionBackup,
   importStagedBookSource,
+  loadAccountSalonOutbox,
   loadGoldenState,
-  loadLocalSalonOutbox,
+  resolveNativePersonalConflict,
+  runByosCloudSync,
   subscribeBookRevocation,
+  syncAccountCoReadingBooks,
   triggerImmediateBookPurge,
   type BookProgress,
   type GoldenStateSnapshot,
@@ -138,15 +142,15 @@ export function App() {
   >("none");
   const [conflicts, setConflicts] = useState<readonly ConflictItem[]>([]);
   const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
-  const [salonOutbox, setSalonOutbox] = useState<readonly PersistedSalonOutboxEntry[]>(() =>
-    loadLocalSalonOutbox(),
-  );
+  const [salonOutbox, setSalonOutbox] = useState<readonly PersistedSalonOutboxEntry[]>([]);
   const [takenDownBookTitle, setTakenDownBookTitle] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [connectedByos, setConnectedByos] = useState<ByosProviderId | null>(null);
+  const [byosSyncing, setByosSyncing] = useState(false);
+  const [byosPendingOps, setByosPendingOps] = useState(0);
+  const [byosLastSyncAt, setByosLastSyncAt] = useState<string | undefined>(undefined);
   const pendingOAuthRef = useRef<{ provider: ByosProviderId; flow: Authorization } | null>(null);
   const [downloadedCoReading, setDownloadedCoReading] = useState(false);
-  const [enrolledArchives, setEnrolledArchives] = useState<readonly string[]>([]);
   const [communitySheet, setCommunitySheet] = useState<{
     readonly url: string;
     readonly title: string;
@@ -292,7 +296,34 @@ export function App() {
     });
   }, [commitState]);
 
-  // Verify persisted BYOS OAuth token & listen for real OAuth PKCE redirect callback (`P1-3`)
+  // Hydrate account-scoped Salon outbox & spine_items metadata whenever `accountScope` changes (`Reg-3`, `P1-8`)
+  useEffect(() => {
+    const scope = state.accountScope ?? null;
+    if (!scope) {
+      setSalonOutbox([]);
+      return;
+    }
+    let cancelled = false;
+    void loadAccountSalonOutbox(scope)
+      .then((entries) => {
+        if (!cancelled) setSalonOutbox(entries);
+      })
+      .catch(() => {});
+    if (hydrationState === "ready") {
+      void hydrateAccountBooksFromPartition(scope, stateRef.current.books)
+        .then((hydratedBooks) => {
+          if (!cancelled && hydratedBooks !== stateRef.current.books) {
+            setState((prev) => ({ ...prev, books: hydratedBooks }));
+          }
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [state.accountScope, hydrationState]);
+
+  // Verify persisted BYOS OAuth token & listen for OAuth + PowlShaw session deep links (`P1-3`, `P0-3`)
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return;
     let disposed = false;
@@ -308,6 +339,37 @@ export function App() {
     })();
     let urlHandle: { remove: () => Promise<void> } | undefined;
     void CapApp.addListener("appUrlOpen", (event) => {
+      if (event.url.startsWith("powlshaw://session/callback")) {
+        const params = new URL(event.url).searchParams;
+        const code = params.get("code") ?? "";
+        const expiresAt = params.get("expiresAt") ?? "";
+        void exchangeSessionCode(
+          { code, expiresAt },
+          {
+            save: async (scope, bearer) => {
+              await SecureStorage.set(`device_token_${scope}`, bearer);
+            },
+          },
+        )
+          .then(async ({ accountScope }) => {
+            commitState((prev) => ({ ...prev, accountScope }));
+            const tok = await SecureStorage.get(`device_token_${accountScope}`).catch(() => null);
+            const entries = await loadAccountSalonOutbox(accountScope).catch(() => []);
+            if (!disposed) setSalonOutbox(entries);
+            if (typeof tok === "string" && tok) {
+              await syncAccountCoReadingBooks(stateRef.current, accountScope, tok).catch(() => {});
+              const remaining = await flushDurableSalonOutbox(accountScope, tok).catch(
+                () => entries,
+              );
+              if (!disposed) setSalonOutbox(remaining);
+            }
+            if (!disposed) setSyncNotice("破晓账号会话已完成交换，站内共读分区已激活。");
+          })
+          .catch(() => {
+            if (!disposed) setSyncNotice("账号登录回跳校验失败或已过期，请重新登录。");
+          });
+        return;
+      }
       const pending = pendingOAuthRef.current;
       if (!pending || !event.url.startsWith("powlshaw://oauth/callback")) return;
       const params = new URL(event.url).searchParams;
@@ -339,23 +401,38 @@ export function App() {
       disposed = true;
       void urlHandle?.remove();
     };
-  }, []);
+  }, [commitState]);
 
-  // Re-flush durable Salon outbox whenever connectivity resumes (`P1-7`)
+  // Re-flush durable Salon outbox & verify co-reading revocation on connectivity / foreground resume (`P0-3`, `P1-7`)
   useEffect(() => {
-    const onOnline = () => {
+    const syncAuthenticatedAccount = () => {
       const scope = stateRef.current.accountScope ?? null;
       if (!scope) return;
       void SecureStorage.get(`device_token_${scope}`)
-        .then((tok) =>
-          typeof tok === "string" && tok
-            ? flushDurableSalonOutbox(scope, tok).then((rem) => setSalonOutbox(rem))
-            : undefined,
-        )
+        .then((tok) => {
+          if (typeof tok !== "string" || !tok) return;
+          void flushDurableSalonOutbox(scope, tok)
+            .then((rem) => setSalonOutbox(rem))
+            .catch(() => {});
+          void syncAccountCoReadingBooks(stateRef.current, scope, tok).catch(() => {});
+        })
         .catch(() => {});
     };
-    window.addEventListener("online", onOnline);
-    return () => window.removeEventListener("online", onOnline);
+    window.addEventListener("online", syncAuthenticatedAccount);
+    let appStateHandle: { remove: () => Promise<void> } | undefined;
+    if (Capacitor.isNativePlatform()) {
+      void CapApp.addListener("appStateChange", ({ isActive }) => {
+        if (isActive) syncAuthenticatedAccount();
+      })
+        .then((h) => {
+          appStateHandle = h;
+        })
+        .catch(() => {});
+    }
+    return () => {
+      window.removeEventListener("online", syncAuthenticatedAccount);
+      void appStateHandle?.remove();
+    };
   }, []);
 
   const toggleShellDark = useCallback(() => {
@@ -416,9 +493,20 @@ export function App() {
     (id: string, resolution: ConflictResolution) => {
       const target = conflicts.find((c) => c.id === id);
       if (target) {
+        const entityKind: "mark" | "memo" =
+          target.entityKind ??
+          (stateRef.current.marks.some((m) => m.id === target.entityRef) ? "mark" : "memo");
+        void resolveNativePersonalConflict({
+          conflictId: target.id,
+          entityKind,
+          entityRef: target.entityRef,
+          remoteText: target.remoteText,
+          resolution,
+        }).catch(() => {});
         commitState((prev) => {
-          const existing = prev.marks.find((m) => m.id === target.entityRef);
-          if (existing) {
+          if (entityKind === "mark") {
+            const existing = prev.marks.find((m) => m.id === target.entityRef);
+            if (!existing) return prev;
             if (resolution === "keep_cloud") {
               return {
                 ...prev,
@@ -438,16 +526,19 @@ export function App() {
             }
             return prev;
           }
-          if (target.entityRef in prev.memos) {
+          if (target.entityRef in prev.memos || entityKind === "memo") {
             if (resolution === "keep_cloud") {
               return { ...prev, memos: { ...prev.memos, [target.entityRef]: target.remoteText } };
             }
             if (resolution === "keep_both") {
+              const baseMemo = prev.memos[target.entityRef] ?? "";
               return {
                 ...prev,
                 memos: {
                   ...prev.memos,
-                  [target.entityRef]: `${prev.memos[target.entityRef]}\n\n---\n${target.remoteText}`,
+                  [target.entityRef]: baseMemo
+                    ? `${baseMemo}\n\n---\n${target.remoteText}`
+                    : target.remoteText,
                 },
               };
             }
@@ -882,6 +973,7 @@ export function App() {
           memo={state.memos[activeBook.id] ?? ""}
           prefs={state.prefs}
           accountScope={state.accountScope ?? null}
+          ownedAuthorSlugs={state.ownedAuthorSlugs ?? []}
           readingDays={state.readingDays}
           onUpdatePrefs={(prefs: ReaderPrefs) => commitState((prev) => ({ ...prev, prefs }))}
           onUpdateProgress={(prog: BookProgress) =>
@@ -897,11 +989,17 @@ export function App() {
             }))
           }
           onRemoveMark={(markId: string) =>
-            commitState((prev) => ({
-              ...prev,
-              tombstonedMarkIds: [...new Set([...(prev.tombstonedMarkIds ?? []), markId])],
-              marks: prev.marks.filter((m) => m.id !== markId),
-            }))
+            commitState((prev) => {
+              const isPersonalBook =
+                activeBook.sourceKind === "local" || activeBook.sourceKind === "personal_cloud";
+              return {
+                ...prev,
+                tombstonedMarkIds: isPersonalBook
+                  ? [...new Set([...(prev.tombstonedMarkIds ?? []), markId])]
+                  : (prev.tombstonedMarkIds ?? []),
+                marks: prev.marks.filter((m) => m.id !== markId),
+              };
+            })
           }
           onUpdateMemo={(nextMemo: string) =>
             commitState((prev) => ({
@@ -939,7 +1037,11 @@ export function App() {
             };
             void enqueueDurableSalonNote(state.accountScope ?? null, draft)
               .then((entry) => setSalonOutbox((prev) => [...prev, entry]))
-              .catch(() => setSyncNotice("展厅随笔保存失败，请重试"));
+              .catch((err) =>
+                setSyncNotice(
+                  err instanceof Error ? err.message : "展厅随笔保存失败，请先登录账号",
+                ),
+              );
           }}
           onOpenCommunityUrl={(url, title) => {
             if (!isCommunityUrl(url)) return;
@@ -973,9 +1075,11 @@ export function App() {
             </div>
           ) : null}
           <ByosSyncPanel
+            syncing={byosSyncing}
             status={{
               connectedProvider: connectedByos,
-              pendingOpsCount: salonOutbox.length,
+              ...(byosLastSyncAt ? { lastSyncAt: byosLastSyncAt } : {}),
+              pendingOpsCount: byosPendingOps,
               conflictCount: conflicts.length,
               gdriveConfigured: Boolean(import.meta.env.VITE_GDRIVE_CLIENT_ID),
               onedriveConfigured: Boolean(import.meta.env.VITE_ONEDRIVE_CLIENT_ID),
@@ -1018,7 +1122,43 @@ export function App() {
                 setSyncNotice("尚未完成个人云盘 OAuth 授权，当前请使用下方离线备份导入/导出。");
                 return;
               }
-              setSyncNotice("个人云盘凭据已验证，可随时执行 .ndjson 不可变批次增量同步。");
+              if (byosSyncing) return;
+              const provider = connectedByos;
+              setByosSyncing(true);
+              void (async () => {
+                try {
+                  const refreshToken = await SecureStorage.get(`byos_refresh_${provider}`).catch(
+                    () => null,
+                  );
+                  if (typeof refreshToken !== "string" || !refreshToken) {
+                    setConnectedByos(null);
+                    setSyncNotice("个人云盘刷新凭据已失效，请重新连接授权。");
+                    return;
+                  }
+                  const result = await runByosCloudSync(provider, refreshToken, stateRef.current);
+                  if (result.rotatedRefreshToken) {
+                    await SecureStorage.set(
+                      `byos_refresh_${provider}`,
+                      result.rotatedRefreshToken,
+                    ).catch(() => {});
+                  }
+                  setByosPendingOps(result.pendingOpsCount);
+                  setByosLastSyncAt(result.lastSyncAt);
+                  setConflicts(result.conflicts);
+                  commitState(() => result.mergedState);
+                  setSyncNotice(
+                    result.conflicts.length > 0
+                      ? `同步完成（${result.lastSyncAt}），发现 ${result.conflicts.length} 条多端冲突待合并。`
+                      : `个人云盘 .ndjson 增量同步完成（${result.lastSyncAt}），剩余待上传 ${result.pendingOpsCount} 条。`,
+                  );
+                } catch (err) {
+                  setSyncNotice(
+                    err instanceof Error ? `个人云盘同步失败：${err.message}` : "个人云盘同步失败",
+                  );
+                } finally {
+                  setByosSyncing(false);
+                }
+              })();
             }}
             onOpenConflicts={() => setActiveConflictId(conflicts[0]?.id ?? null)}
             onExportJson={() => exportPersonalBackup("json")}
@@ -1069,11 +1209,21 @@ export function App() {
             setOpenBookId(note.bookId);
           }}
           onDeleteNote={(noteId) =>
-            commitState((prev) => ({
-              ...prev,
-              tombstonedMarkIds: [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])],
-              marks: prev.marks.filter((m) => m.id !== noteId),
-            }))
+            commitState((prev) => {
+              const targetMark = prev.marks.find((m) => m.id === noteId);
+              const targetBook = targetMark
+                ? prev.books.find((b) => b.id === targetMark.bookId)
+                : undefined;
+              const isPersonalBook =
+                targetBook?.sourceKind === "local" || targetBook?.sourceKind === "personal_cloud";
+              return {
+                ...prev,
+                tombstonedMarkIds: isPersonalBook
+                  ? [...new Set([...(prev.tombstonedMarkIds ?? []), noteId])]
+                  : (prev.tombstonedMarkIds ?? []),
+                marks: prev.marks.filter((m) => m.id !== noteId),
+              };
+            })
           }
           onClose={() => setProfileSubView("none")}
         />
@@ -1143,27 +1293,85 @@ export function App() {
               }}
             />
           ) : activeTab === "co-reading" ? (
-            <CoReadingView
-              activeBookProgressPct={state.progress["book_glass_tower"]?.progressPct ?? 33}
-              activeChapterIndex={(state.progress["book_glass_tower"]?.chapterIndex ?? 0) + 1}
-              activeChapterTotal={
-                state.books.find((b) => b.id === "book_glass_tower")?.chapters.length ?? 3
-              }
-              isDownloaded={downloadedCoReading}
-              enrolledArchives={enrolledArchives}
-              onOpenActiveBook={() => setOpenBookId("book_glass_tower")}
-              onDownloadFullBook={() => setDownloadedCoReading(true)}
-              onEnrollConcludedBook={(archiveId, title) => {
-                if (enrolledArchives.includes(archiveId)) {
-                  setOpenBookId(
-                    archiveId === "archive-no01" ? "book_proces_verbal" : "book_glass_tower",
-                  );
-                } else {
-                  setEnrolledArchives((prev) => [...prev, archiveId]);
-                  setSyncNotice(`已补报名往期共读《${title}》`);
+            <>
+              {syncNotice ? (
+                <div
+                  role="status"
+                  className="mx-auto max-w-[820px] bg-[var(--bg-whisper)] px-4 py-2 ps-ui-micro text-[var(--ink-primary)]"
+                  style={{ borderLeft: "2px solid var(--accent-vermilion)" }}
+                >
+                  {syncNotice}
+                </div>
+              ) : null}
+              <CoReadingView
+                activeBookProgressPct={state.progress["book_glass_tower"]?.progressPct ?? 33}
+                activeChapterIndex={(state.progress["book_glass_tower"]?.chapterIndex ?? 0) + 1}
+                activeChapterTotal={
+                  state.books.find((b) => b.id === "book_glass_tower")?.chapters.length ?? 3
                 }
-              }}
-            />
+                isDownloaded={downloadedCoReading}
+                enrolledArchives={state.books
+                  .filter((b) => b.sourceKind === "reading_book")
+                  .map((b) => (b.remoteRef ?? b.stableIdentity).replace(/^reading:/, ""))}
+                onOpenActiveBook={() => setOpenBookId("book_glass_tower")}
+                onDownloadFullBook={() => {
+                  const scope = state.accountScope ?? null;
+                  if (!scope) {
+                    setSyncNotice("请先在「社区」页登录破晓账号后下载或同步站内共读整本。");
+                    return;
+                  }
+                  void SecureStorage.get(`device_token_${scope}`)
+                    .then(async (tok) => {
+                      if (typeof tok !== "string" || !tok) {
+                        setSyncNotice("登录会话已过期，请在「社区」页重新登录。");
+                        return;
+                      }
+                      const res = await syncAccountCoReadingBooks(
+                        stateRef.current,
+                        scope,
+                        tok,
+                        "book_glass_tower",
+                      );
+                      if (res.synced > 0) {
+                        setDownloadedCoReading(true);
+                        setSyncNotice("共读书目已完成离线整本同步与版权校验。");
+                      } else if (res.purged > 0) {
+                        setDownloadedCoReading(false);
+                      }
+                    })
+                    .catch((err) =>
+                      setSyncNotice(
+                        err instanceof Error ? `共读下载失败：${err.message}` : "共读下载失败",
+                      ),
+                    );
+                }}
+                onEnrollConcludedBook={(archiveId, title) => {
+                  const matchedBook = state.books.find(
+                    (b) =>
+                      b.sourceKind === "reading_book" &&
+                      (b.remoteRef === `reading:${archiveId}` ||
+                        b.stableIdentity === `reading:${archiveId}`),
+                  );
+                  if (matchedBook) {
+                    setOpenBookId(matchedBook.id);
+                    return;
+                  }
+                  if (!state.accountScope) {
+                    setSyncNotice(`请先在「社区」页登录破晓账号后再补报名往期共读《${title}》。`);
+                    return;
+                  }
+                  const targetUrl = `${SITE_ORIGIN}/reading`;
+                  if (isCommunityUrl(targetUrl)) {
+                    setActiveTab("community");
+                    setCommunitySheet({
+                      url: targetUrl,
+                      title: `补报名 · ${title}`,
+                      canPackAnthology: false,
+                    });
+                  }
+                }}
+              />
+            </>
           ) : activeTab === "community" ? (
             communitySheet ? (
               <section

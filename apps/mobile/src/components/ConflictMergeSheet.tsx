@@ -9,6 +9,7 @@ import { ArictiaButton, Icon } from "@/components/primitives";
 
 export interface ConflictItem {
   readonly id: string;
+  readonly entityKind?: "mark" | "memo";
   readonly entityRef: string;
   readonly bookTitle: string;
   readonly localText: string;

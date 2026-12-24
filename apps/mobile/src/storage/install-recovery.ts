@@ -22,6 +22,7 @@ export async function recoverInstallations(ctx: PartitionContext, remove?: Remov
   const jobs = await ctx.db.query<Rows["jobs"]>(
     "SELECT * FROM jobs WHERE kind='import' AND id GLOB 'install:*'",
   );
+  let deferred = false;
   for (const job of jobs) {
     if (active.get(ctx)?.has(job.id)) continue;
     const id = job.id.slice("install:".length);
@@ -46,8 +47,13 @@ export async function recoverInstallations(ctx: PartitionContext, remove?: Remov
     });
     const paths = committed ? plan.obsolete : plan.staged;
     // File access may only become available when the next sync supplies BookFiles.
-    if (!remove && paths.length) continue;
+    // Block normal reads until deferred file cleanup completes so stale/restricted HTML is never exposed.
+    if (!remove && paths.length) {
+      deferred = true;
+      continue;
+    }
     if (remove) for (const path of paths) await remove(path);
     await ctx.db.exec("DELETE FROM jobs WHERE id=?", job.id);
   }
+  ctx.deferredInstallCleanup = deferred;
 }

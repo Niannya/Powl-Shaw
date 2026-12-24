@@ -78,6 +78,7 @@ export function GoldenReaderView({
   memo,
   prefs,
   accountScope = null,
+  ownedAuthorSlugs = [],
   readingDays = {},
   onUpdatePrefs,
   onUpdateProgress,
@@ -96,6 +97,7 @@ export function GoldenReaderView({
   memo: string;
   prefs: ReaderPrefs;
   accountScope?: string | null;
+  ownedAuthorSlugs?: readonly string[];
   readingDays?: Readonly<Record<string, ReadingDayRecord>>;
   onUpdatePrefs: (next: ReaderPrefs) => void;
   onUpdateProgress: (next: BookProgress) => void;
@@ -114,7 +116,12 @@ export function GoldenReaderView({
   >(() =>
     book.sourceKind === "site_anthology" && progress.progressPct === 0 ? "frontispiece" : "none",
   );
-  const [salonQuoteSeed, setSalonQuoteSeed] = useState<string | null>(null);
+  const [salonSeed, setSalonSeed] = useState<{
+    readonly quote: string;
+    readonly paragraphIndex: number;
+    readonly startUtf16: number;
+    readonly endUtf16: number;
+  } | null>(null);
   const [tocTab, setTocTab] = useState<"chapters" | "bookmarks">("chapters");
   const [activeFootnoteId, setActiveFootnoteId] = useState<string | null>(null);
   const [selection, setSelection] = useState<ActiveSelection | null>(null);
@@ -129,7 +136,17 @@ export function GoldenReaderView({
   const [moreMenuOpen, setMoreMenuOpen] = useState(false);
   const [excerptModalQuote, setExcerptModalQuote] = useState<string | null>(null);
   const [statusNote, setStatusNote] = useState<string>("");
-  const [isolatedViewActive, setIsolatedViewActive] = useState(() => hasNativeReader());
+  const bookPartition = useMemo(
+    () =>
+      book.sourceKind === "local" || book.sourceKind === "personal_cloud"
+        ? ({ partition: "personal" } as const)
+        : accountScope
+          ? ({ partition: "account", scope: accountScope } as const)
+          : null,
+    [book.sourceKind, accountScope],
+  );
+  const canUseIsolatedReader = hasNativeReader() && bookPartition !== null;
+  const [isolatedViewActive, setIsolatedViewActive] = useState(() => canUseIsolatedReader);
   // D93 2026-12-24 revision: co-reading chapters default to showing others' shared bubbles directly;
   // per-book manual hide/show toggle persists across chapter changes.
   const hideSharedBubbles = prefs.hideSharedBubblesByBook[book.id] === true;
@@ -146,15 +163,6 @@ export function GoldenReaderView({
   const [txtPreviewWindows, setTxtPreviewWindows] = useState<
     Awaited<ReturnType<typeof encodingPreview>> | undefined
   >(undefined);
-  const bookPartition = useMemo(
-    () =>
-      book.sourceKind === "local" || book.sourceKind === "personal_cloud"
-        ? ({ partition: "personal" } as const)
-        : accountScope
-          ? ({ partition: "account", scope: accountScope } as const)
-          : null,
-    [book.sourceKind, accountScope],
-  );
   const bookCompletionStats = useMemo(() => {
     let totalSec = 0;
     let days = 0;
@@ -236,9 +244,16 @@ export function GoldenReaderView({
     }
   }, [chapterIndex, progress.locator?.paragraphIndex]);
 
+  // Prevent blank iframe when an account-scoped book is opened before authentication completes
+  useEffect(() => {
+    if (!canUseIsolatedReader && isolatedViewActive) {
+      setIsolatedViewActive(false);
+    }
+  }, [canUseIsolatedReader, isolatedViewActive]);
+
   // Native isolated ReaderHostPort container session (Plan C preferred, Plan A′ auto-fallback)
   useEffect(() => {
-    if (!isolatedViewActive || !hasNativeReader() || !bookPartition) return;
+    if (!isolatedViewActive || !canUseIsolatedReader || !bookPartition) return;
     let cancelled = false;
     let closeHandle: (() => void) | undefined;
     setIsolatedStatus("正在启动隔离阅读容器……");
@@ -633,7 +648,13 @@ export function GoldenReaderView({
       return;
     }
     if (action === "more" && book.sourceKind !== "reading_book") {
-      setSalonQuoteSeed(selection.quote);
+      // Capture exact selection locator coordinates BEFORE clearing selection (`P1-7`)
+      setSalonSeed({
+        quote: selection.quote,
+        paragraphIndex: selection.locator.paragraphIndex,
+        startUtf16: selection.locator.startUtf16,
+        endUtf16: selection.locator.endUtf16,
+      });
       setSelection(null);
       return;
     }
@@ -775,7 +796,7 @@ export function GoldenReaderView({
           </span>
 
           <div className="flex items-center">
-            {hasNativeReader() ? (
+            {canUseIsolatedReader ? (
               <button
                 type="button"
                 aria-pressed={isolatedViewActive}
@@ -938,7 +959,12 @@ export function GoldenReaderView({
               role="menuitem"
               onClick={() => {
                 setMoreMenuOpen(false);
-                setSalonQuoteSeed("");
+                setSalonSeed({
+                  quote: "",
+                  paragraphIndex: progress.locator?.paragraphIndex ?? 0,
+                  startUtf16: 0,
+                  endUtf16: 0,
+                });
               }}
               className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--zone-salon-ink)] cursor-pointer"
             >
@@ -997,7 +1023,7 @@ export function GoldenReaderView({
       ) : null}
 
       {/* Main Book Content OR Live Native Isolated ReaderHostPort Frame */}
-      {isolatedViewActive && hasNativeReader() ? (
+      {isolatedViewActive && canUseIsolatedReader ? (
         <div className="mx-auto flex w-full max-w-[720px] flex-1 flex-col px-4 pb-20">
           <div className="ps-ui-micro pb-2 text-[var(--ink-muted)]">{isolatedStatus}</div>
           <iframe
@@ -1535,10 +1561,10 @@ export function GoldenReaderView({
         </div>
       ) : null}
 
-      {salonQuoteSeed !== null && book.sourceKind !== "reading_book" ? (
+      {salonSeed !== null && book.sourceKind !== "reading_book" ? (
         <SalonNoteDrawer
           isOnline={typeof navigator !== "undefined" ? navigator.onLine : true}
-          {...(salonQuoteSeed ? { quoteText: salonQuoteSeed } : {})}
+          {...(salonSeed.quote ? { quoteText: salonSeed.quote } : {})}
           {...((chapter.canonicalWorkSlug ?? book.canonicalWorkSlug)
             ? { linkedWorkSlug: (chapter.canonicalWorkSlug ?? book.canonicalWorkSlug)! }
             : {})}
@@ -1546,14 +1572,9 @@ export function GoldenReaderView({
             ? { linkedChapterSlug: chapter.canonicalChapterSlug }
             : {})}
           contentRevision={chapter.contentRevision ?? book.contentRevision ?? 1}
-          paragraphIndex={
-            selection?.locator.paragraphIndex ?? progress.locator?.paragraphIndex ?? 0
-          }
-          offsetStart={selection?.locator.startUtf16 ?? 0}
-          offsetEnd={
-            selection?.locator.endUtf16 ??
-            Math.max(1, Math.min(20, (chapter.paragraphs[0] ?? "").length))
-          }
+          paragraphIndex={salonSeed.paragraphIndex}
+          offsetStart={salonSeed.startUtf16}
+          offsetEnd={salonSeed.endUtf16}
           availablePenNames={[
             {
               id: "account-default",
@@ -1561,24 +1582,26 @@ export function GoldenReaderView({
               name: "账号默认身份",
               isAccountDefault: true,
             },
-            ...(chapter.creditedAuthorSlugs ?? book.creditedAuthorSlugs ?? []).map((slug) => ({
-              id: `pen:${slug}`,
-              slug,
-              name: slug,
-              isAccountDefault: false,
-              creditedForWork: true,
-            })),
+            ...(chapter.creditedAuthorSlugs ?? book.creditedAuthorSlugs ?? [])
+              .filter((slug) => ownedAuthorSlugs.includes(slug))
+              .map((slug) => ({
+                id: `pen:${slug}`,
+                slug,
+                name: slug,
+                isAccountDefault: false,
+                creditedForWork: true,
+              })),
           ]}
           onSubmit={(payload) => {
             onQueueSalonNote?.(payload);
-            setSalonQuoteSeed(null);
+            setSalonSeed(null);
             setStatusNote(
               typeof navigator !== "undefined" && !navigator.onLine
                 ? "已加入离线随笔队列 · 联网后发布"
                 : "随笔已持久化至发送队列",
             );
           }}
-          onClose={() => setSalonQuoteSeed(null)}
+          onClose={() => setSalonSeed(null)}
         />
       ) : null}
 

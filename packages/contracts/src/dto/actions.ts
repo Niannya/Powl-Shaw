@@ -498,7 +498,7 @@ export type AnswerAskboxItemInput = z.input<typeof answerAskboxItemInputSchema>;
 export const enrollReadingBookInputSchema = z.object({
   bookSlug: z.string().min(1),
   authorSlug: z.string().min(1).nullable(),
-  spoilerLockEnabled: z.boolean().default(true),
+  spoilerLockEnabled: z.boolean().default(false),
 });
 export type EnrollReadingBookInput = z.input<typeof enrollReadingBookInputSchema>;
 

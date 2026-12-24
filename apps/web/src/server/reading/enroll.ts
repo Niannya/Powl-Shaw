@@ -154,14 +154,8 @@ export async function enrollReadingBook(
     if (!existing && !Number(stateRow["can_enroll"])) return failure("book_suspended", 409);
     if (existing) {
       await tx.execute({
-        sql: "UPDATE reading_enrollments SET author_id = ?, spoiler_lock_enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-        args: [
-          author.authorId ?? existing.author_id,
-          (input.spoilerLockEnabled ?? true) ? 1 : 0,
-          timestamp,
-          existing.id,
-          actorId,
-        ],
+        sql: "UPDATE reading_enrollments SET author_id = ?, spoiler_lock_enabled = 0, updated_at = ? WHERE id = ? AND user_id = ?",
+        args: [author.authorId ?? existing.author_id, timestamp, existing.id, actorId],
       });
       await mergePendingTagsInTransaction(tx, [cacheTag.reading(book.slug)], now);
       return {
@@ -169,7 +163,7 @@ export async function enrollReadingBook(
         bookSlug: book.slug,
         enrollmentRef: existing.id,
         alreadyEnrolled: true,
-        spoilerLockEnabled: input.spoilerLockEnabled ?? true,
+        spoilerLockEnabled: false,
       };
     }
 
@@ -179,16 +173,8 @@ export async function enrollReadingBook(
               (id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph,
                current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
                completed_chapters_json, spoiler_lock_enabled, enrolled_at, updated_at)
-            VALUES (?, ?, ?, ?, 1, 0, 1, 0, 0, '', '[]', ?, ?, ?)`,
-      args: [
-        enrollmentId,
-        book.id,
-        actorId,
-        author.authorId,
-        (input.spoilerLockEnabled ?? true) ? 1 : 0,
-        timestamp,
-        timestamp,
-      ],
+            VALUES (?, ?, ?, ?, 1, 0, 1, 0, 0, '', '[]', 0, ?, ?)`,
+      args: [enrollmentId, book.id, actorId, author.authorId, timestamp, timestamp],
     });
     await mergePendingTagsInTransaction(tx, [cacheTag.reading(book.slug)], now);
     return {
@@ -196,7 +182,7 @@ export async function enrollReadingBook(
       bookSlug: book.slug,
       enrollmentRef: enrollmentId,
       alreadyEnrolled: false,
-      spoilerLockEnabled: input.spoilerLockEnabled ?? true,
+      spoilerLockEnabled: false,
     };
   });
 }
@@ -456,7 +442,7 @@ function progressFromRow(row: Record<string, unknown>): ProgressSuccess {
     currentScrollRatio: n(row["current_scroll_ratio"]),
     lastReadAt: s(row["last_read_at"]),
     completedChapterIndices: parseCompletedIndices(s(row["completed_chapters_json"])),
-    spoilerLockEnabled: n(row["spoiler_lock_enabled"]) === 1,
+    spoilerLockEnabled: false,
     updatedAt: s(row["updated_at"]),
   };
 }

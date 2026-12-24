@@ -149,6 +149,7 @@ export class PartitionContext {
   private indexes = new Map<string, Connection>();
   private tail = Promise.resolve();
   blocked = false;
+  deferredInstallCleanup = false;
   pendingPurges = 0;
   closed = false;
   constructor(
@@ -160,9 +161,11 @@ export class PartitionContext {
   run<T>(fn: (ctx: PartitionContext) => Promise<T>, maintenance = false) {
     const operation = this.tail.then(async () => {
       if (this.closed) throw Error("Partition closed");
-      if (!maintenance && (this.blocked || this.pendingPurges > 0)) throw Error("Purge pending");
+      if (!maintenance && (this.blocked || this.pendingPurges > 0 || this.deferredInstallCleanup))
+        throw Error("Purge pending");
       const value = await fn(this);
-      if (!maintenance && (this.blocked || this.pendingPurges > 0)) throw Error("Purge pending");
+      if (!maintenance && (this.blocked || this.pendingPurges > 0 || this.deferredInstallCleanup))
+        throw Error("Purge pending");
       return value;
     });
     this.tail = operation.then(

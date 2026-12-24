@@ -89,7 +89,7 @@ async function assertCurrent(ctx: PartitionContext, old: Snapshot) {
 }
 
 export function recoverBookInstalls(store: StoragePartition, files: BookFiles) {
-  return account(store).run((ctx) => recoverInstallations(ctx, (path) => files.remove(path)));
+  return account(store).run((ctx) => recoverInstallations(ctx, (path) => files.remove(path)), true);
 }
 
 // Stage under fresh names. Never overwrite files referenced by the live spine.

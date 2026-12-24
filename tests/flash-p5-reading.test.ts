@@ -152,14 +152,14 @@ describe("enrollment", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.alreadyEnrolled).toBe(false);
-    expect(result.spoilerLockEnabled).toBe(true);
+    expect(result.spoilerLockEnabled).toBe(false);
     expect(JSON.stringify(result)).not.toContain(member.userId);
 
     const row = await findEnrollment(handle.client, book.bookId, member.userId);
     expect(row).not.toBeNull();
     expect(row?.author_id).toBe(member.authorId);
     expect(row?.last_chapter_index).toBe(1);
-    expect(row?.spoiler_lock_enabled).toBe(1);
+    expect(row?.spoiler_lock_enabled).toBe(0);
     expect(row?.completed_chapters_json).toBe("[]");
   });
 
