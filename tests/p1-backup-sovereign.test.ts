@@ -447,12 +447,23 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       await rm(root, { recursive: true, force: true });
     });
 
-    it("drops sessions and private-drawer rows but keeps every other table", async () => {
+    it("excludes mobile, session and personal data from the 63-table dump", async () => {
       const dump = await dumpDatabase(handle.client);
       const archive = sanitizeSovereignDump(dump, "20261205");
       const names = archive.tables.map((table) => table.name);
+      expect(dump.tables).toHaveLength(63);
       const stripped = new Set([
         "sessions",
+        "mobile_session_codes",
+        "mobile_mutation_receipts",
+        "mobile_streams",
+        "mobile_changes",
+        "mobile_circle_feed",
+        "local_reading_shares",
+        "local_reading_excerpts",
+        "local_excerpt_replies",
+        "local_excerpt_reactions",
+        "reading_time_days",
         "user_grants",
         "admin_audit_logs",
         "reading_bookmarks",
@@ -502,3 +513,43 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
     });
   });
 });
+
+it.each(["published", "draft", "members_only", "missing"])(
+  "checks current chapter visibility in Salon archive (%s)",
+  (visibility) => {
+    const archive = sanitizeSovereignDump(
+      {
+        formatVersion: 1,
+        capturedAt: now,
+        tables: [
+          {
+            name: "works",
+            rows: [{ id: "w", structure_mode: "multi_chapter", visibility: "published" }],
+          },
+          {
+            name: "work_chapters",
+            rows:
+              visibility === "missing" ? [] : [{ id: "c", work_id: "w", slug: "ch", visibility }],
+          },
+          {
+            name: "salon_posts",
+            rows: [
+              {
+                id: "s",
+                visibility: "public",
+                source_work_id: "w",
+                source_ref_json: JSON.stringify({ targetType: "work_chapter", chapterSlug: "ch" }),
+              },
+            ],
+          },
+          { name: "salon_replies", rows: [{ id: "r", post_id: "s" }] },
+        ],
+      },
+      "20261220",
+    );
+    for (const name of ["salon_posts", "salon_replies"])
+      expect(archive.tables.find((t) => t.name === name)?.rows).toHaveLength(
+        visibility === "published" ? 1 : 0,
+      );
+  },
+);

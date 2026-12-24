@@ -7,11 +7,10 @@
  * completed set is a union — because the reading room flushes with
  * `navigator.sendBeacon` and those requests can arrive out of order.
  */
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import {
   cacheTag,
-  readingTimeIntervalSchema,
   type EnrollReadingBookInput,
   type SyncReadingProgressInput,
 } from "@powlshaw/contracts";
@@ -19,11 +18,21 @@ import {
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { findEnrollment, findReadingBookBySlug, parseCompletedIndices } from "./permissions.ts";
+import { creditReadingTime, parseReadingSpans } from "./reading-time.ts";
+import {
+  enrollmentFromRow,
+  readingLiveSql,
+  readingEnrollmentSql,
+  readingLive,
+  findEnrollment,
+  findReadingBookBySlug,
+  parseCompletedIndices,
+} from "./permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
 export type ReadingWriteErrorCode =
+  | "operation_conflict"
   | "unauthorized"
   | "invalid_input"
   | "not_found"
@@ -47,6 +56,7 @@ export interface EnrollmentSuccess {
 
 export interface ProgressSuccess {
   readonly readingSeconds: number;
+  readonly outsideWindowSeconds?: number;
   readonly ok: true;
   readonly lastChapterIndex: number;
   readonly lastScrollParagraph: number;
@@ -124,7 +134,7 @@ export async function enrollReadingBook(
 
   const book = await findReadingBookBySlug(client, input.bookSlug);
   // A withdrawn book answers exactly like a book that never existed (`07 §4 R2`).
-  if (!book || book.status === "taken_down") return failure("not_found", 404);
+  if (!book || !readingLive(book)) return failure("not_found", 404);
 
   const author = await resolveClaimedAuthorId(client, actorId, input.authorSlug);
   if (!author.ok) return author;
@@ -135,26 +145,17 @@ export async function enrollReadingBook(
     // Re-check inside the write transaction so a concurrent takedown cannot be
     // slipped past the pre-flight read.
     const state = await tx.execute({
-      sql: "SELECT status, deleted_at FROM reading_books WHERE id = ? LIMIT 1",
-      args: [book.id],
+      sql: `SELECT ${readingEnrollmentSql()} AS can_enroll FROM reading_books b JOIN users viewer ON viewer.id=?
+      WHERE b.id=? AND ${readingLiveSql} AND viewer.status='active' AND viewer.is_active=1`,
+      args: [actorId, book.id],
     });
     const stateRow = state.rows[0];
-    if (!stateRow || stateRow["status"] === "taken_down") return failure("not_found", 404);
-    if (!existing && stateRow["deleted_at"] != null) {
-      // Ordinary suspension blocks only NEW enrollment. A current reader keeps
-      // their enrollment, progress and the unchanged spoiler gate.
-      return failure("book_suspended", 409);
-    }
+    if (!stateRow) return failure("not_found", 404);
+    if (!existing && !Number(stateRow["can_enroll"])) return failure("book_suspended", 409);
     if (existing) {
       await tx.execute({
-        sql: "UPDATE reading_enrollments SET author_id = ?, spoiler_lock_enabled = ?, updated_at = ? WHERE id = ? AND user_id = ?",
-        args: [
-          author.authorId ?? existing.author_id,
-          (input.spoilerLockEnabled ?? true) ? 1 : 0,
-          timestamp,
-          existing.id,
-          actorId,
-        ],
+        sql: "UPDATE reading_enrollments SET author_id = ?, spoiler_lock_enabled = 0, updated_at = ? WHERE id = ? AND user_id = ?",
+        args: [author.authorId ?? existing.author_id, timestamp, existing.id, actorId],
       });
       await mergePendingTagsInTransaction(tx, [cacheTag.reading(book.slug)], now);
       return {
@@ -162,7 +163,7 @@ export async function enrollReadingBook(
         bookSlug: book.slug,
         enrollmentRef: existing.id,
         alreadyEnrolled: true,
-        spoilerLockEnabled: input.spoilerLockEnabled ?? true,
+        spoilerLockEnabled: false,
       };
     }
 
@@ -172,16 +173,8 @@ export async function enrollReadingBook(
               (id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph,
                current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
                completed_chapters_json, spoiler_lock_enabled, enrolled_at, updated_at)
-            VALUES (?, ?, ?, ?, 1, 0, 1, 0, 0, '', '[]', ?, ?, ?)`,
-      args: [
-        enrollmentId,
-        book.id,
-        actorId,
-        author.authorId,
-        (input.spoilerLockEnabled ?? true) ? 1 : 0,
-        timestamp,
-        timestamp,
-      ],
+            VALUES (?, ?, ?, ?, 1, 0, 1, 0, 0, '', '[]', 0, ?, ?)`,
+      args: [enrollmentId, book.id, actorId, author.authorId, timestamp, timestamp],
     });
     await mergePendingTagsInTransaction(tx, [cacheTag.reading(book.slug)], now);
     return {
@@ -189,57 +182,111 @@ export async function enrollReadingBook(
       bookSlug: book.slug,
       enrollmentRef: enrollmentId,
       alreadyEnrolled: false,
-      spoilerLockEnabled: input.spoilerLockEnabled ?? true,
+      spoilerLockEnabled: false,
     };
   });
 }
 
-function mergeReadingIntervals(input: SyncReadingProgressInput["readingIntervals"], now: Date) {
-  if (input === undefined) return [];
-  if (!Array.isArray(input) || input.length > 24) return null;
-  // A fast client clock must neither advance the watermark past server time
-  // nor prevent chapter progress. Credit only the elapsed part of each span.
-  const limit = Math.floor(now.getTime() / 1000);
-  const spans: { startEpochSec: number; endEpochSec: number }[] = [];
-  for (const interval of input) {
-    const parsed = readingTimeIntervalSchema.safeParse(interval);
-    if (!parsed.success) return null;
-    const { startEpochSec, endEpochSec } = parsed.data;
-    if (startEpochSec < limit)
-      spans.push({ startEpochSec, endEpochSec: Math.min(endEpochSec, limit) });
-  }
-  const merged: typeof spans = [];
-  for (const span of spans.sort((a, b) => a.startEpochSec - b.startEpochSec)) {
-    const prev = merged.at(-1);
-    if (prev && span.startEpochSec <= prev.endEpochSec)
-      prev.endEpochSec = Math.max(prev.endEpochSec, span.endEpochSec);
-    else merged.push(span);
-  }
-  return merged.reduce((sum, span) => sum + span.endEpochSec - span.startEpochSec, 0) <= 3600
-    ? merged
-    : null;
-}
-
+type ProgressInput = SyncReadingProgressInput & { operationId?: string };
 export async function syncReadingProgress(
   client: LibsqlClient,
   actorId: string,
-  input: SyncReadingProgressInput,
-  now: Date = new Date(),
+  input: ProgressInput,
+  now = new Date(),
 ): Promise<ProgressSuccess | ReadingWriteFailure> {
-  const actor = await loadActiveActor(client, actorId);
-  if (!actor) return failure("unauthorized", 401);
-
-  const spans = mergeReadingIntervals(input.readingIntervals, now);
-  if (!spans || (input.timeOnly && !input.readingIntervals?.length))
+  const spans = parseReadingSpans(input.readingIntervals, input.operationId !== undefined);
+  if (!spans || (input.timeOnly && !spans.length)) return failure("invalid_input", 400);
+  const operationId = input.operationId;
+  if (
+    operationId !== undefined &&
+    (typeof operationId !== "string" || !operationId.trim() || operationId.length > 128)
+  )
     return failure("invalid_input", 400);
-  // Disjoint spans all compare against the pre-update watermark. Only the last
-  // end can advance it, so even concurrent retries need no read-modify-write.
-  const timeSet = spans.length
-    ? `reading_seconds = enr.reading_seconds + ${spans.map(() => "MAX(0, ? - MAX(?, enr.reading_time_through))").join(" + ")},
-                 reading_time_through = MAX(enr.reading_time_through, ?),`
-    : "";
-  const timeArgs = spans.flatMap((span) => [span.endEpochSec, span.startEpochSec]);
-  if (spans.length) timeArgs.push(spans.at(-1)!.endEpochSec);
+  if (!spans.length && !operationId) {
+    if (!(await loadActiveActor(client, actorId))) return failure("unauthorized", 401);
+    return updatePosition(client, actorId, input, now);
+  }
+  return withWriteTransaction(client, async (tx) => {
+    const state = await tx.execute({
+      sql: `SELECT enr.*, b.id AS live_book FROM users viewer
+        LEFT JOIN reading_books b ON b.slug=? AND ${readingLiveSql}
+        LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
+        WHERE viewer.id=? AND viewer.status='active' AND viewer.is_active=1`,
+      args: [input.bookSlug, actorId],
+    });
+    const row = state.rows[0];
+    if (!row) return failure("unauthorized", 401);
+    if (!row["live_book"]) return failure("not_found", 404);
+    if (!row["id"]) return failure("not_enrolled", 403);
+    const enrollment = enrollmentFromRow(row);
+    const digest = operationId
+      ? createHash("sha256")
+          .update(
+            JSON.stringify([
+              "reading",
+              enrollment.id,
+              spans,
+              input.timeOnly ? null : Object.entries(input).sort(([a], [b]) => a.localeCompare(b)),
+            ]),
+          )
+          .digest("hex")
+      : "";
+    if (operationId) {
+      // Bound retention work per mutation using the created_at index.
+      await tx.execute({
+        sql: `DELETE FROM mobile_mutation_receipts WHERE (user_id,operation_id) IN
+        (SELECT user_id,operation_id FROM mobile_mutation_receipts WHERE created_at<? ORDER BY created_at LIMIT 8)`,
+        args: [new Date(now.getTime() - 30 * 86400000).toISOString()],
+      });
+      const prior = (
+        await tx.execute({
+          sql: "SELECT digest,response_json FROM mobile_mutation_receipts WHERE user_id=? AND operation_id=?",
+          args: [actorId, operationId],
+        })
+      ).rows[0];
+      if (prior)
+        return prior["digest"] === digest
+          ? (JSON.parse(String(prior["response_json"])) as ProgressSuccess)
+          : failure("operation_conflict", 409);
+    }
+    if (input.timeOnly && enrollment.spoiler_lock_enabled !== 0) {
+      await tx.execute({
+        sql: "UPDATE reading_enrollments SET spoiler_lock_enabled = 0 WHERE id = ? AND spoiler_lock_enabled <> 0",
+        args: [enrollment.id],
+      });
+    }
+    const position = input.timeOnly
+      ? progressFromRow(row)
+      : await updatePosition(tx, actorId, input, now);
+    if (!position.ok) return position;
+    const { delta, outsideWindowSeconds } = await creditReadingTime(
+      tx,
+      enrollment.id,
+      spans,
+      now,
+      enrollment.enrolled_at,
+      enrollment.reading_time_through ?? 0,
+    );
+    const response = {
+      ...position,
+      readingSeconds: position.readingSeconds + delta,
+      outsideWindowSeconds,
+    };
+    if (operationId)
+      await tx.execute({
+        sql: "INSERT INTO mobile_mutation_receipts(user_id,operation_id,digest,response_json,created_at) VALUES (?,?,?,?,?)",
+        args: [actorId, operationId, digest, JSON.stringify(response), now.toISOString()],
+      });
+    return response;
+  });
+}
+
+async function updatePosition(
+  client: Reader,
+  actorId: string,
+  input: ProgressInput,
+  now: Date,
+): Promise<ProgressSuccess | ReadingWriteFailure> {
   const returning = `RETURNING last_chapter_index, last_scroll_paragraph,
                     current_chapter_index, current_scroll_paragraph, current_scroll_ratio, last_read_at,
                     completed_chapters_json, spoiler_lock_enabled, updated_at, reading_seconds`;
@@ -251,7 +298,7 @@ export async function syncReadingProgress(
     : serverNowIso;
   // Active reading-room writes carry `updatePosition: true` (or explicit `currentChapterIndex`).
   // They update the active resume pointer (`current_*`) freely (including when re-reading earlier
-  // chapters) while keeping `last_chapter_index` monotonic as the spoiler-lock frontier.
+  // chapters) while keeping `last_chapter_index` monotonic as the furthest progress marker.
   const isPositionUpdate =
     input.updatePosition === true ||
     input.currentChapterIndex !== undefined ||
@@ -272,20 +319,14 @@ export async function syncReadingProgress(
   // 3) the previous session write is older than 30s (prevents cross-device clock skew from blocking updates).
   const acceptPositionExpr = `(enr.last_read_at = '' OR incoming.recorded_at >= enr.last_read_at OR enr.updated_at < incoming.stale_cutoff)`;
 
-  const result = input.timeOnly
-    ? await client.execute({
-        sql: `UPDATE reading_enrollments AS enr
-                 SET ${timeSet} updated_at = MAX(enr.updated_at, ?)
-               WHERE enr.book_id = (SELECT id FROM reading_books WHERE slug = ? AND status <> 'taken_down')
-                 AND enr.user_id = ?
-               ${returning}`,
-        args: [...timeArgs, serverNowIso, input.bookSlug, actorId],
-      })
-    : await client.execute({
-        sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
+  // Explicit progress replacement can rewind the resume pointer independently of visibility.
+  const rewind =
+    "(incoming.recorded_at >= enr.updated_at AND enr.current_chapter_index > incoming.chapter)";
+  const result = await client.execute({
+    sql: `WITH incoming(chapter, paragraph, cur_chapter, cur_paragraph, cur_ratio, completed, spoiler_lock, recorded_at, server_now, stale_cutoff)
           AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
           UPDATE reading_enrollments AS enr
-             SET ${timeSet} last_chapter_index = ${
+             SET last_chapter_index = ${
                input.replaceCompleted === true
                  ? "CASE WHEN incoming.recorded_at >= enr.updated_at THEN MAX(1, incoming.chapter) ELSE enr.last_chapter_index END"
                  : "MAX(enr.last_chapter_index, incoming.chapter)"
@@ -301,22 +342,14 @@ export async function syncReadingProgress(
                  },
                  current_chapter_index = ${
                    input.replaceCompleted === true
-                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
-                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
-                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
-                        THEN MAX(1, incoming.chapter)
-                        ELSE enr.current_chapter_index END`
+                     ? `CASE WHEN ${rewind} THEN incoming.chapter ELSE enr.current_chapter_index END`
                      : isPositionUpdate
                        ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_chapter ELSE enr.current_chapter_index END`
                        : `CASE WHEN incoming.chapter > enr.last_chapter_index THEN incoming.chapter ELSE enr.current_chapter_index END`
                  },
                  current_scroll_paragraph = ${
                    input.replaceCompleted === true
-                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
-                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
-                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
-                        THEN 0
-                        ELSE enr.current_scroll_paragraph END`
+                     ? `CASE WHEN ${rewind} THEN 0 ELSE enr.current_scroll_paragraph END`
                      : isPositionUpdate
                        ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_paragraph ELSE enr.current_scroll_paragraph END`
                        : `CASE WHEN incoming.chapter > enr.last_chapter_index
@@ -325,11 +358,7 @@ export async function syncReadingProgress(
                  },
                  current_scroll_ratio = ${
                    input.replaceCompleted === true
-                     ? `CASE WHEN incoming.recorded_at >= enr.updated_at
-                          AND COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled) = 1
-                          AND enr.current_chapter_index > MAX(1, incoming.chapter)
-                        THEN 0
-                        ELSE enr.current_scroll_ratio END`
+                     ? `CASE WHEN ${rewind} THEN 0 ELSE enr.current_scroll_ratio END`
                      : isPositionUpdate
                        ? `CASE WHEN ${acceptPositionExpr} THEN incoming.cur_ratio ELSE enr.current_scroll_ratio END`
                        : `CASE WHEN incoming.chapter > enr.last_chapter_index THEN 0 ELSE enr.current_scroll_ratio END`
@@ -361,46 +390,42 @@ export async function syncReadingProgress(
                    ) WHERE chapter >= 1 AND (b.total_chapters <= 0 OR chapter <= b.total_chapters)
                  )`
                  },
-                 spoiler_lock_enabled = CASE WHEN incoming.recorded_at >= enr.updated_at OR enr.updated_at < incoming.stale_cutoff
-                   THEN COALESCE(incoming.spoiler_lock, enr.spoiler_lock_enabled)
-                   ELSE enr.spoiler_lock_enabled END,
+                 spoiler_lock_enabled = 0,
                  updated_at = ${
                    input.replaceCompleted === true
                      ? "MAX(enr.updated_at, incoming.recorded_at)"
                      : isPositionUpdate
-                       ? `CASE WHEN ${acceptPositionExpr} OR incoming.chapter >= enr.last_chapter_index OR incoming.spoiler_lock IS NOT NULL
+                       ? `CASE WHEN ${acceptPositionExpr} OR incoming.chapter >= enr.last_chapter_index
                             THEN MAX(enr.updated_at, incoming.server_now)
                             ELSE enr.updated_at END`
                        : `CASE WHEN incoming.chapter >= enr.last_chapter_index
-                   OR incoming.spoiler_lock IS NOT NULL THEN MAX(enr.updated_at, incoming.recorded_at)
+                   THEN MAX(enr.updated_at, incoming.recorded_at)
                    ELSE enr.updated_at END`
                  }
             FROM reading_books b, incoming
-           WHERE enr.book_id = b.id AND b.slug = ? AND b.status <> 'taken_down' AND enr.user_id = ?
+           WHERE enr.book_id = b.id AND b.slug = ? AND ${readingLiveSql} AND enr.user_id = ?
              AND (b.total_chapters <= 0 OR (incoming.chapter <= b.total_chapters AND incoming.cur_chapter <= b.total_chapters))
           ${returning}`,
-        args: [
-          input.lastChapterIndex,
-          Math.max(0, input.lastScrollParagraph),
-          targetCurrentChapter,
-          targetCurrentParagraph,
-          targetCurrentRatio,
-          JSON.stringify(input.completedChapterIndices),
-          input.spoilerLockEnabled === undefined ? null : Number(input.spoilerLockEnabled),
-          timestamp,
-          serverNowIso,
-          staleSessionCutoffIso,
-          ...timeArgs,
-          input.bookSlug,
-          actorId,
-        ],
-      });
+    args: [
+      input.lastChapterIndex,
+      Math.max(0, input.lastScrollParagraph),
+      targetCurrentChapter,
+      targetCurrentParagraph,
+      targetCurrentRatio,
+      JSON.stringify(input.completedChapterIndices),
+      0,
+      timestamp,
+      serverNowIso,
+      staleSessionCutoffIso,
+      input.bookSlug,
+      actorId,
+    ],
+  });
   const row = result.rows[0];
   if (!row) {
     const book = await findReadingBookBySlug(client, input.bookSlug);
-    if (!book || book.status === "taken_down") return failure("not_found", 404);
+    if (!book || !readingLive(book)) return failure("not_found", 404);
     if (
-      !input.timeOnly &&
       book.total_chapters > 0 &&
       (input.lastChapterIndex > book.total_chapters || targetCurrentChapter > book.total_chapters)
     ) {
@@ -408,6 +433,9 @@ export async function syncReadingProgress(
     }
     return failure("not_enrolled", 403);
   }
+  return progressFromRow(row);
+}
+function progressFromRow(row: Record<string, unknown>): ProgressSuccess {
   return {
     ok: true,
     readingSeconds: n(row["reading_seconds"]),
@@ -418,7 +446,7 @@ export async function syncReadingProgress(
     currentScrollRatio: n(row["current_scroll_ratio"]),
     lastReadAt: s(row["last_read_at"]),
     completedChapterIndices: parseCompletedIndices(s(row["completed_chapters_json"])),
-    spoilerLockEnabled: n(row["spoiler_lock_enabled"]) === 1,
+    spoilerLockEnabled: false,
     updatedAt: s(row["updated_at"]),
   };
 }

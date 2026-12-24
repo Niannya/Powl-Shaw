@@ -29,11 +29,12 @@ import { rebuildSalonPostSearchDocument } from "../search/documents.ts";
 import { CLOCK_EXCLUDED_KEY, SALON_D22_RESTRICTION_FIELD } from "../works/audience-restriction.ts";
 import { sanitizeCommentHtml } from "../works/comment-html.ts";
 import { insertSalonReplyNotification } from "./notify.ts";
-import { resolveSalonQuoteSource } from "./quotes.ts";
+import { resolveSalonQuoteSource, salonChapterSlug } from "./quotes.ts";
 import type { SalonQuoteErrorCode } from "./quotes.ts";
 import {
   extractAndResolveSalonReferences,
   parseSalonReferenceIds,
+  SALON_REFERENCE_MAX,
   serializeSalonReferenceIds,
 } from "./references.ts";
 
@@ -527,7 +528,7 @@ export async function updateSalonPost(
     const resolvedSelection = selection
       ? await resolveSelectionWithNotes(tx, params.actor.id, selection.data, publicPost)
       : null;
-    const referenceIds = selection
+    let referenceIds = selection
       ? (resolvedSelection?.referenceIdsJson ?? null)
       : serializeSalonReferenceIds(references);
     const collectionNotesJson = resolvedSelection?.collectionNotesJson ?? "{}";
@@ -556,10 +557,43 @@ export async function updateSalonPost(
       sourceWorkId = null;
       sourceRefJson = null;
     } else if (quoteInput !== undefined) {
-      const quote = await resolveSalonQuoteSource(tx, actor, quoteInput, input.visibility);
+      const original = quoteSourceFromSnapshot(snapshot);
+      const retained =
+        original &&
+        original.targetType === quoteInput.targetType &&
+        original.slug === quoteInput.slug &&
+        original.quoteText === quoteInput.quoteText &&
+        (original.targetType === "work" || original.chapterIndex === quoteInput.chapterIndex);
+      const stableSlug =
+        retained && quoteInput.targetType === "work_chapter"
+          ? salonChapterSlug(sourceRefJson, sourceWorkId)
+          : undefined;
+      if (stableSlug === false || stableSlug === null) return fail(404, "chapter_not_found");
+      const quote = await resolveSalonQuoteSource(
+        tx,
+        actor,
+        quoteInput,
+        input.visibility,
+        stableSlug,
+        retained && typeof snapshot?.["chapterId"] === "string" ? snapshot["chapterId"] : undefined,
+      );
       if (!quote.ok) return fail(quote.status, quote.code);
-      sourceWorkId = quote.value.sourceWorkId;
-      sourceRefJson = quote.value.sourceRefJson;
+      if (retained) {
+        if (sourceWorkId !== quote.value.sourceWorkId) return fail(404, "quote_source_not_found");
+        if (quoteInput.targetType === "book_chapter") {
+          const live = sourceSnapshot(quote.value.sourceRefJson);
+          if (snapshot?.["bookId"] != null && snapshot["bookId"] !== live?.["bookId"])
+            return fail(404, "chapter_not_found");
+        }
+        // Preserve the frozen coordinates and the mobile source micro-card.
+        if (!selection && sourceWorkId && snapshot?.["contentRevision"] != null) {
+          const ids = new Set([sourceWorkId, ...references.map((ref) => ref.workId)]);
+          referenceIds = JSON.stringify([...ids].slice(0, SALON_REFERENCE_MAX));
+        }
+      } else {
+        sourceWorkId = quote.value.sourceWorkId;
+        sourceRefJson = quote.value.sourceRefJson;
+      }
     }
 
     // Retaining an excerpt keeps its frozen byline, subject to the public credit gate.

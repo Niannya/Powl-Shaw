@@ -1,6 +1,6 @@
 /**
  * db-fk-check — rebuilds a throwaway database from migrations/*.sql and asserts
- * the P1 schema invariants (53 TABLE_NAMES, FTS5 virtual table, FK integrity).
+ * the schema invariants (63 TABLE_NAMES, FTS5 virtual table, FK integrity).
  * Run with: node scripts/db-fk-check.mjs [--url <libsql-url>] [--keep] [--print-temp-dir]
  */
 import { createClient, type Client } from "@libsql/client";
@@ -31,6 +31,10 @@ export const EXPECTED_TABLES = [
   "events",
   "invite_codes",
   "legacy_redirects",
+  "local_excerpt_reactions",
+  "local_excerpt_replies",
+  "local_reading_excerpts",
+  "local_reading_shares",
   "lore_entries",
   "lore_revisions",
   "lore_universes",
@@ -38,6 +42,11 @@ export const EXPECTED_TABLES = [
   "margin_bubble_replies",
   "margin_bubbles",
   "media_assets",
+  "mobile_changes",
+  "mobile_circle_feed",
+  "mobile_mutation_receipts",
+  "mobile_session_codes",
+  "mobile_streams",
   "notifications",
   "pen_name_claims",
   "reading_books",
@@ -45,6 +54,7 @@ export const EXPECTED_TABLES = [
   "reading_chapters",
   "reading_enrollments",
   "reading_essays",
+  "reading_time_days",
   "review_citations",
   "review_postscripts",
   "review_seconds",

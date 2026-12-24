@@ -36,7 +36,7 @@ import {
   sentenceBigramTokens,
   splitSentences,
 } from "../../lib/server/search-segmenter.ts";
-import { readingGateSql } from "../reading/permissions.ts";
+import { READING_GATE_SQL, readingPublicSql } from "../reading/permissions.ts";
 
 export const SEARCH_HITS_PER_GROUP = 8;
 
@@ -905,13 +905,9 @@ async function searchEssaysGroup(
     ["e.title", "b.title"],
     limit,
     (match) => ({
-      sql: `SELECT sd.entity_id, sd.plain_excerpt_text, sd.is_spoiler_zone,
-                 e.title AS essay_title, e.visibility AS essay_visibility,
-                 e.has_spoiler_warning, e.max_spoiler_chapter_index,
+      sql: `SELECT sd.entity_id, sd.plain_excerpt_text, e.title AS essay_title,
                  b.slug AS book_slug, b.title AS book_title,
                  a.display_name AS author_display,
-                 enr.spoiler_lock_enabled AS enr_spoiler_lock,
-                 enr.last_chapter_index AS enr_last_chapter,
                  CASE
                    WHEN LOWER(e.title) = LOWER(?) THEN 0
                    WHEN LOWER(e.title) LIKE LOWER(?) ESCAPE '\\' THEN 1
@@ -922,16 +918,14 @@ async function searchEssaysGroup(
             JOIN reading_essays e ON e.id = sd.entity_id
             JOIN reading_books b ON b.id = e.book_id
             LEFT JOIN authors a ON a.id = e.author_id AND a.claimed_by_user_id IS NOT NULL
-            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
            WHERE sd.doc_type = 'essay'
-             AND b.status <> 'taken_down'
-             AND b.deleted_at IS NULL
+             AND ${readingPublicSql()}
              AND ${essayScope}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
            ORDER BY match_rank ASC, e.created_at DESC, e.id ASC
            LIMIT ?`,
-      args: [normalized, pattern, pattern, actor?.id ?? "", ...match.args, limit],
+      args: [normalized, pattern, pattern, ...match.args, limit],
     }),
   );
 
@@ -940,40 +934,19 @@ async function searchEssaysGroup(
       const title = readString(row, "essay_title");
       const bookTitle = readString(row, "book_title");
       const author = readNullableString(row, "author_display");
-      const maxSpoilerCh =
-        row["max_spoiler_chapter_index"] === null || row["max_spoiler_chapter_index"] === undefined
-          ? null
-          : readNumber(row, "max_spoiler_chapter_index");
-      const hasChapterSpoiler = maxSpoilerCh !== null && maxSpoilerCh > 0;
-      const spoilerUnlockedForActor =
-        actor !== null &&
-        row["enr_last_chapter"] !== null &&
-        row["enr_last_chapter"] !== undefined &&
-        (readNumber(row, "enr_spoiler_lock") === 0 ||
-          (maxSpoilerCh !== null && readNumber(row, "enr_last_chapter") >= maxSpoilerCh));
-      const isSpoilerZone =
-        readNumber(row, "has_spoiler_warning") === 1 ||
-        (hasChapterSpoiler && !spoilerUnlockedForActor) ||
-        (!hasChapterSpoiler && readNumber(row, "is_spoiler_zone") === 1);
       return {
         group: "essays",
         title,
         href: `/reading/${readString(row, "book_slug")}/essays/${readString(row, "entity_id")}`,
         subtitleMeta: [bookTitle, author].filter((value) => value !== null).join(" · ") || null,
         trackVariant: null,
-        isSpoilerZone,
-        excerptSegments: isSpoilerZone
-          ? []
-          : toExcerptSegments(readString(row, "plain_excerpt_text"), raw, title),
+        isSpoilerZone: false,
+        excerptSegments: toExcerptSegments(readString(row, "plain_excerpt_text"), raw, title),
       };
     }),
     limit,
   );
 }
-
-const SALON_BOOK_QUOTE_GATE = readingGateSql(
-  "CAST(json_extract(p.source_ref_json, '$.chapterIndex') AS INTEGER)",
-);
 
 async function searchSalonGroup(
   candidates: () => Promise<string>,
@@ -1000,7 +973,7 @@ async function searchSalonGroup(
                  OR (json_extract(p.source_ref_json, '$.bookId') IS NULL AND b.slug = CAST(json_extract(p.source_ref_json, '$.bookSlug') AS TEXT))
                )
                AND CAST(json_extract(p.source_ref_json, '$.chapterIndex') AS INTEGER) >= 1
-               AND ${SALON_BOOK_QUOTE_GATE}
+               AND ${READING_GATE_SQL}
           )
         )`;
   const normalized = normalizeSearchQuery(raw);
@@ -1076,9 +1049,6 @@ async function searchSalonGroup(
   );
 }
 
-// Both FTS and the literal fallback join the same I-08 predicate.
-const BOOK_CHAPTER_GATE = readingGateSql("c.chapter_index");
-
 async function searchBookChaptersGroup(
   candidates: () => Promise<string>,
   client: LibsqlClient,
@@ -1110,8 +1080,9 @@ async function searchBookChaptersGroup(
             LEFT JOIN reading_enrollments enr
               ON enr.book_id = b.id AND enr.user_id = ?
            WHERE sd.doc_type = 'book_chapter'
-              AND (b.total_chapters <= 0 OR c.chapter_index <= b.total_chapters)
-             AND ${BOOK_CHAPTER_GATE}
+             AND b.deleted_at IS NULL
+             AND (b.total_chapters <= 0 OR c.chapter_index <= b.total_chapters)
+             AND ${READING_GATE_SQL}
              AND ${documentVisibilityClause(actor)}
              AND ${match.sql}
            ORDER BY match_rank ASC, b.created_at DESC, b.id ASC, c.chapter_index ASC
@@ -1216,17 +1187,17 @@ export async function searchMyBubbles(
             LEFT JOIN reading_books b ON b.id = c.book_id
             LEFT JOIN reading_enrollments enr
               ON enr.book_id = b.id AND enr.user_id = ?
-           WHERE (mb.user_id = ? OR mb.author_id IN (
+           WHERE (mb.user_id = ? OR (mb.visibility <> 'private_self' AND mb.author_id IN (
                     SELECT id FROM authors WHERE claimed_by_user_id = ?
-                  ))
+                  )))
              AND (
                (mb.target_type = 'work' AND w.visibility IN ('published', 'members_only'))
                OR (mb.target_type = 'work_chapter'
                    AND wc.visibility IN ('published', 'members_only')
                    AND w2.structure_mode='multi_chapter' AND w2.visibility IN ('published', 'members_only'))
                OR (mb.target_type = 'book_chapter'
-                   AND b.status <> 'taken_down'
-                   AND ${BOOK_CHAPTER_GATE})
+                   AND b.deleted_at IS NULL
+                   AND ${READING_GATE_SQL})
              )
              AND (
                mb.note_text LIKE ? ESCAPE '\\'

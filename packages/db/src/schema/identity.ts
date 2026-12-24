@@ -1,6 +1,7 @@
 import { desc, sql } from "drizzle-orm";
 import {
   index,
+  check,
   type AnySQLiteColumn,
   primaryKey,
   integer,
@@ -60,10 +61,18 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    sessionKind: text("session_kind", { enum: ["web", "device"] })
+      .notNull()
+      .default("web"),
+    parentSessionId: text("parent_session_id").references((): AnySQLiteColumn => sessions.id, {
+      onDelete: "cascade",
+    }),
     expiresAt: text("expires_at").notNull(),
     createdAt: text("created_at").notNull(),
   },
   (t) => [
+    check("check_sessions_kind", sql`${t.sessionKind} IN ('web','device')`),
+    index("idx_sessions_parent").on(t.parentSessionId),
     index("idx_sessions_user_id").on(t.userId),
     index("idx_sessions_expires_at").on(t.expiresAt),
   ],

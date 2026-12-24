@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createP2Database, seedSession, seedUser, seedReadingBook } from "./helpers/p2-db";
 import { enrollReadingBook, syncReadingProgress } from "../apps/web/src/server/reading/enroll";
 import { loadReadingProgressMatrixView } from "../apps/web/src/server/reading/queries";
+import { unionReadingSpans } from "../apps/web/src/server/reading/reading-time";
 import { loadReadingWorkbench } from "../apps/web/src/server/reading/workbench";
 
 vi.mock("../apps/web/src/server/db", () => ({ getDatabase: async () => ({ client }) }));
@@ -48,7 +49,7 @@ beforeEach(async () => {
 });
 afterEach(() => client.close());
 
-it("merges unordered overlaps and gaps and only credits time past the stored watermark", async () => {
+it("merges unordered overlaps and gaps including late batches without changing the resume state", async () => {
   const batch = {
     ...position,
     readingIntervals: [
@@ -61,7 +62,7 @@ it("merges unordered overlaps and gaps and only credits time past the stored wat
   for (const payload of [batch, batch, { ...batch, readingIntervals: [interval(-200, -190)] }]) {
     expect(await syncReadingProgress(client, actor, payload, now)).toMatchObject({
       ok: true,
-      readingSeconds: 120,
+      readingSeconds: payload === batch ? 120 : 130,
     });
   }
   const before = (await client.execute("SELECT * FROM reading_enrollments")).rows[0]!;
@@ -80,16 +81,37 @@ it("merges unordered overlaps and gaps and only credits time past the stored wat
     },
     new Date(now.getTime() + 1000),
   );
-  expect(result).toMatchObject({ ok: true, readingSeconds: 135 });
+  expect(result).toMatchObject({ ok: true, readingSeconds: 145 });
   expect((await client.execute("SELECT * FROM reading_enrollments")).rows[0]).toEqual({
     ...before,
-    reading_seconds: 135,
-    reading_time_through: t - 5,
-    updated_at: new Date(now.getTime() + 1000).toISOString(),
+    reading_seconds: 145,
   });
 });
 
-it("clips future time without blocking a spoiler-locked reader's chapter advancement", async () => {
+it("matches a per-second reference across 32,000 out-of-order batches", () => {
+  let seed = 18;
+  function next(limit: number) {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return Math.floor((seed / 4294967296) * limit);
+  }
+  let checked = 0;
+  for (let day = 0; day < 320; day++) {
+    const seconds = new Set<number>();
+    let spans: [number, number][] = [];
+    for (let i = 0; i < 100; i++) {
+      const start = next(1200),
+        end = start + 1 + next(90);
+      for (let s = start; s < end; s++) seconds.add(s);
+      spans = unionReadingSpans([...spans, [start, end]]);
+      if (spans.reduce((total, [a, b]) => total + b - a, 0) !== seconds.size)
+        throw Error("Mismatch at batch " + checked);
+      checked++;
+    }
+  }
+  expect(checked).toBe(32000);
+});
+
+it("clips future time without blocking chapter advancement", async () => {
   const fast = {
     ...position,
     lastChapterIndex: 2,
@@ -102,7 +124,7 @@ it("clips future time without blocking a spoiler-locked reader's chapter advance
     ok: true,
     lastChapterIndex: 2,
     currentChapterIndex: 2,
-    spoilerLockEnabled: true,
+    spoilerLockEnabled: false,
     readingSeconds: 0,
   });
   expect(
@@ -121,7 +143,58 @@ it("clips future time without blocking a spoiler-locked reader's chapter advance
     (await client.execute("SELECT reading_time_through FROM reading_enrollments")).rows[0]?.[
       "reading_time_through"
     ],
-  ).toBe(t);
+  ).toBe(0);
+});
+
+it("splits UTC days and replays receipts without crediting frozen or future seconds", async () => {
+  const midnight = t - 36000;
+  await client.execute({
+    sql: "UPDATE reading_enrollments SET enrolled_at=?, reading_time_through=?",
+    args: [new Date((midnight - 200) * 1000).toISOString(), midnight - 20],
+  });
+  const batch = {
+    ...position,
+    timeOnly: true,
+    operationId: "late",
+    readingIntervals: [interval(-36030, -35990), interval(-5, 5)],
+  };
+  const first = await syncReadingProgress(client, actor, batch, now);
+  expect(first).toMatchObject({ ok: true, readingSeconds: 35, outsideWindowSeconds: 15 });
+  expect(await syncReadingProgress(client, actor, batch, new Date(now.getTime() + 10000))).toEqual(
+    first,
+  );
+  expect(
+    await syncReadingProgress(
+      client,
+      actor,
+      { ...batch, readingIntervals: [interval(-7, 0)] },
+      now,
+    ),
+  ).toMatchObject({ ok: false, status: 409 });
+  expect(
+    (
+      await client.execute("SELECT covered_seconds FROM reading_time_days ORDER BY day_utc")
+    ).rows.map((row) => row["covered_seconds"]),
+  ).toEqual([20, 15]);
+  expect((await client.execute("SELECT * FROM mobile_mutation_receipts")).rows).toHaveLength(1);
+});
+
+it("clips to enrollment and the rolling fourteen day window", async () => {
+  const payload = { ...position, timeOnly: true, readingIntervals: [interval(-10020, -9990)] };
+  expect(await syncReadingProgress(client, actor, payload, now)).toMatchObject({
+    readingSeconds: 10,
+    outsideWindowSeconds: 20,
+  });
+  await client.execute("UPDATE reading_enrollments SET enrolled_at='2025-01-01T00:00:00Z'");
+  const cutoff = -14 * 86400;
+  expect(
+    await syncReadingProgress(
+      client,
+      actor,
+      { ...payload, readingIntervals: [interval(cutoff - 1, cutoff + 1)] },
+      now,
+    ),
+  ).toMatchObject({ readingSeconds: 11, outsideWindowSeconds: 1 });
 });
 
 it("rejects malformed and excessive intervals without partial writes", async () => {

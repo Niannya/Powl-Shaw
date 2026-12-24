@@ -37,7 +37,7 @@ const forbiddenObjectKeys = new Set(["__proto__", "constructor", "prototype"]);
 
 const publicSlugSchema = z
   .string()
-  .min(2)
+  .min(1)
   .max(80)
   .regex(/^[a-z0-9-]+$/)
   .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links");
@@ -99,6 +99,8 @@ export const emptyRoomQuoteRefBlockSchema = z
       .regex(/^[\p{L}\p{N}][\p{L}\p{N}-]*$/u)
       .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links"),
     chapterSlug: publicSlugSchema.optional(),
+    contentRevision: z.number().int().nonnegative().optional(),
+    textVersion: z.number().int().nonnegative().optional(),
     refId: z
       .string()
       .min(1)

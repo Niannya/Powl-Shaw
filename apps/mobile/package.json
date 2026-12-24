@@ -1,16 +1,24 @@
 {
   "name": "@powlshaw/mobile",
-  "version": "0.2.12",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "scripts": {
+    "dev": "vite --port 4173 --strictPort",
+    "build": "vite build && node scripts/build-shell.mjs --offline-only",
+    "preview": "vite preview --port 4173 --strictPort",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
     "shell:build": "node scripts/build-shell.mjs",
     "assets:generate": "node scripts/generate-assets.mjs",
-    "sync": "pnpm shell:build && cap sync",
-    "sync:android": "pnpm shell:build && cap sync android",
-    "sync:ios": "pnpm shell:build && cap sync ios"
+    "assets:verify": "node scripts/verify-mobile-assets.mjs",
+    "fonts:verify": "node scripts/verify-mobile-fonts.mjs",
+    "sync": "pnpm build && cap sync",
+    "sync:android": "pnpm build && cap sync android",
+    "sync:ios": "pnpm build && cap sync ios"
   },
   "dependencies": {
+    "@aparajita/capacitor-secure-storage": "8.0.1",
+    "@capacitor-community/keep-awake": "8.0.1",
     "@capacitor/app": "8.1.2",
     "@capacitor/browser": "8.0.5",
     "@capacitor/core": "8.7.1",
@@ -18,14 +26,27 @@
     "@capacitor/haptics": "8.0.2",
     "@capacitor/keyboard": "8.0.6",
     "@capacitor/network": "8.0.1",
+    "@capacitor/screen-orientation": "8.0.3",
     "@capacitor/share": "8.0.3",
     "@capacitor/splash-screen": "8.0.2",
-    "@capacitor/status-bar": "8.0.4"
+    "@capacitor/status-bar": "8.0.4",
+    "@powlshaw/contracts": "workspace:*",
+    "@zip.js/zip.js": "2.28.1",
+    "lucide-react": "1.86.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0"
   },
   "devDependencies": {
     "@capacitor/android": "8.7.1",
     "@capacitor/cli": "8.7.1",
     "@capacitor/ios": "8.7.1",
-    "sharp": "0.35.6"
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "6.4.0",
+    "sharp": "0.35.6",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.9.3",
+    "vite": "8.4.5"
   }
 }

@@ -102,14 +102,9 @@ export function ReadingBookClient({
   const myEnrollment = matrix?.myEnrollment ?? null;
   const isEnrolled = myEnrollment !== null;
   const hasChapters = overview.totalChapters > 0;
-  const rawFrontierIndex = myEnrollment?.lastChapterIndex ?? 1;
-  const currentChapterIndex = hasChapters
-    ? Math.min(Math.max(1, rawFrontierIndex), overview.totalChapters)
-    : 1;
-  const spoilerLockOn = myEnrollment?.spoilerLockEnabled ?? false;
   const resumeChapterIndex = (() => {
     if (!hasChapters) return 1;
-    const maxAllowed = spoilerLockOn ? currentChapterIndex : overview.totalChapters;
+    const maxAllowed = overview.totalChapters;
     const serverResume = myEnrollment
       ? {
           chapterIndex: myEnrollment.currentChapterIndex ?? myEnrollment.lastChapterIndex,
@@ -135,9 +130,8 @@ export function ReadingBookClient({
     if (!match?.[1]) return;
     const targetChapter = Number(match[1]);
     if (!Number.isInteger(targetChapter) || targetChapter < 1) return;
-    if (spoilerLockOn && targetChapter > currentChapterIndex) return;
     router.replace(`/reading/${encodeURIComponent(overview.book.slug)}/${targetChapter}`);
-  }, [canOpenReadingRoom, currentChapterIndex, overview.book.slug, router, spoilerLockOn]);
+  }, [canOpenReadingRoom, overview.book.slug, router]);
 
   const handleExpandBubble = async (bubbleRef: string) => {
     if (loadingBubbleRef === bubbleRef) return;
@@ -263,20 +257,25 @@ export function ReadingBookClient({
             ) : overview.book.status === "concluded" &&
               accessMode === "concluded_members_readonly" &&
               privateContext.isLoggedIn ? (
-              hasChapters ? (
-                <ArictiaButton
-                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
-                  tone="zone"
-                >
-                  {localResume && resumeChapterIndex > 1
-                    ? formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })
-                    : p5.enterReadonlyRoomAction}
-                </ArictiaButton>
-              ) : (
-                <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                  {p5.bookPendingUploadNotice}
-                </span>
-              )
+              <div className="flex flex-wrap items-center gap-3">
+                {hasChapters ? (
+                  <ArictiaButton
+                    href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
+                    tone="zone"
+                  >
+                    {localResume && resumeChapterIndex > 1
+                      ? formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })
+                      : p5.enterReadonlyRoomAction}
+                  </ArictiaButton>
+                ) : (
+                  <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    {p5.bookPendingUploadNotice}
+                  </span>
+                )}
+                <PaperButton variant="secondary" onClick={() => setEnrollOpen(true)}>
+                  {readingCopy.enrollAction}
+                </PaperButton>
+              </div>
             ) : privateContext.isLoggedIn ? (
               <ArictiaButton tone="zone" onClick={() => setEnrollOpen(true)}>
                 {readingCopy.enrollAction}
@@ -394,12 +393,10 @@ export function ReadingBookClient({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             {privateContext.recentBubbles.map((item) => {
               const revealed = revealedBubbles[item.bubbleRef] ?? null;
-              const liveSpoilerFolded =
-                item.isSpoilerFolded || (spoilerLockOn && item.chapterIndex > currentChapterIndex);
-              const isFolded = liveSpoilerFolded && revealed === null;
+              const isFolded = false;
               const quoteText = revealed ? revealed.quoteExact : (item.quoteExact ?? "");
               const noteText = revealed ? revealed.noteText : (item.noteText ?? "");
-              const canJumpChapter = !liveSpoilerFolded || !spoilerLockOn;
+              const canJumpChapter = true;
               const chapterLabel = `第 ${item.chapterIndex} 章${item.chapterTitle ? ` · ${item.chapterTitle}` : ""}`;
 
               return (
@@ -551,16 +548,9 @@ export function ReadingBookClient({
           <div className="flex flex-col divide-y divide-[var(--border-hair)] border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
             {overview.essays.map((item) => {
               const spoilerChapter = item.essay.maxSpoilerChapterIndex;
-              const exceedsProgress =
-                isEnrolled &&
-                spoilerLockOn &&
-                spoilerChapter !== null &&
-                spoilerChapter > currentChapterIndex;
-              const needsFold =
-                exceedsProgress || item.essay.hasSpoilerWarning || item.essay.contentHtml === null;
-              const revealedHtml = expandedEssays[item.essayRef] ?? null;
-              const isExpanded = !needsFold || revealedHtml !== null;
-              const htmlToShow = revealedHtml ?? item.essay.contentHtml;
+              // D93: never force-fold reading essays behind spoiler boxes; retain one plain notice line.
+              const hasPlainSpoilerNotice = item.essay.hasSpoilerWarning || spoilerChapter !== null;
+              const htmlToShow = expandedEssays[item.essayRef] ?? item.essay.contentHtml;
 
               return (
                 <article key={item.essayRef} className="px-6 py-6 sm:px-8">
@@ -598,27 +588,19 @@ export function ReadingBookClient({
                     ) : null}
                   </div>
 
-                  {!isExpanded ? (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3.5">
-                      <p className="m-0 flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
-                        <Icon
-                          name="lock"
-                          size={13}
-                          className="shrink-0 text-[var(--accent-vermilion-ink)]"
-                        />
-                        <span>
-                          {spoilerChapter !== null && isEnrolled
-                            ? formatSiteCopy(p5.essayFoldPromptTemplate, {
-                                current: currentChapterIndex,
-                                spoiler: spoilerChapter,
-                              })
-                            : spoilerChapter !== null
-                              ? formatSiteCopy(readingCopy.essaySpoilerFoldTemplate, {
-                                  chapter: spoilerChapter,
-                                })
-                              : p5.essayGenericSpoilerPrompt}
-                        </span>
-                      </p>
+                  {hasPlainSpoilerNotice ? (
+                    <p className="mt-3 mb-0 border-l-2 border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      {p5.essayGenericSpoilerPrompt}
+                    </p>
+                  ) : null}
+
+                  <div className="mt-4">
+                    {htmlToShow ? (
+                      <div
+                        className="ps-prose max-w-[var(--measure-book)] text-[0.96rem] leading-[1.9] text-[var(--ink-primary)]"
+                        dangerouslySetInnerHTML={{ __html: htmlToShow }}
+                      />
+                    ) : (
                       <PaperButton
                         variant="secondary"
                         disabled={loadingEssayRef === item.essayRef}
@@ -628,40 +610,10 @@ export function ReadingBookClient({
                       >
                         {loadingEssayRef === item.essayRef
                           ? p5.essayExpanding
-                          : p5.essayExpandAction}
+                          : p5.essayNoContentFallback}
                       </PaperButton>
-                    </div>
-                  ) : (
-                    <div className="mt-4">
-                      {htmlToShow ? (
-                        <div
-                          className="ps-prose max-w-[var(--measure-book)] text-[0.96rem] leading-[1.9] text-[var(--ink-primary)]"
-                          dangerouslySetInnerHTML={{ __html: htmlToShow }}
-                        />
-                      ) : (
-                        <p className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-                          {p5.essayNoContentFallback}
-                        </p>
-                      )}
-                      {needsFold ? (
-                        <div className="mt-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedEssays((prev) => {
-                                const next = { ...prev };
-                                delete next[item.essayRef];
-                                return next;
-                              })
-                            }
-                            className="inline-flex min-h-[44px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
-                          >
-                            [ {p5.essayCollapseAction} ]
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </article>
               );
             })}
@@ -677,7 +629,7 @@ export function ReadingBookClient({
         bookAuthor={overview.book.bookAuthor}
         totalChapters={overview.totalChapters}
         ownAuthors={privateContext.ownAuthors}
-        onEnrolled={async ({ spoilerLockEnabled, authorSlug }) => {
+        onEnrolled={async ({ authorSlug }) => {
           setMyAuthorSlug(authorSlug);
           try {
             const refreshedRes = await fetch(
@@ -692,7 +644,7 @@ export function ReadingBookClient({
                   lastChapterIndex: 1,
                   lastScrollParagraph: 0,
                   completedChapterIndices: [],
-                  spoilerLockEnabled,
+                  spoilerLockEnabled: false,
                 },
                 memberProgressRows: matrix?.memberProgressRows ?? [],
               });

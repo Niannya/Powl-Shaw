@@ -286,8 +286,8 @@ describe("Issue 1: EPUB/TXT/MD splitting & admin chapter editing", () => {
   });
 });
 
-describe("Issue 6: Book page recent bubbles with spoiler fold & on-demand reveal", () => {
-  it("folds spoiler chapters on initial load and reveals a single bubble on demand", async () => {
+describe("Issue 6: Book page recent bubbles on first load", () => {
+  it("shows unread chapter notes immediately and agrees with the single-note endpoint", async () => {
     const adminId = await seedUser(db.client, { role: "admin" });
     const memberId = await seedUser(db.client, { role: "member", username: "reader1" });
     const bookId = await seedReadingBook(db.client, {
@@ -330,9 +330,9 @@ describe("Issue 6: Book page recent bubbles with spoiler fold & on-demand reveal
     expect(recent).toHaveLength(2);
     expect(recent?.[0]).toMatchObject({
       bubbleRef: "b-ch3",
-      isSpoilerFolded: true,
-      quoteExact: null,
-      noteText: null,
+      isSpoilerFolded: false,
+      quoteExact: "第三章剧透句",
+      noteText: "第三章剧透批",
     });
     expect(recent?.[1]).toMatchObject({
       bubbleRef: "b-ch1",

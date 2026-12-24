@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
-import { ArictiaButton, EmptyState, Icon, RouteHeadingFocus, Stamp } from "@/components/primitives";
+import { ArictiaButton, EmptyState, RouteHeadingFocus, Stamp } from "@/components/primitives";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { formatSiteCopy } from "@/config/site-copy";
@@ -144,59 +144,26 @@ export default async function ReadingEssayDetailPage(props: {
         </div>
 
         {needsSpoilerFold ? (
-          <details className="mt-6 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] p-4">
-            <summary className="flex min-h-[44px] cursor-pointer items-center justify-between gap-3 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
-              <span className="inline-flex items-center gap-2">
-                <Icon
-                  name="lock"
-                  size={13}
-                  className="shrink-0 text-[var(--accent-vermilion-ink)]"
-                />
-                <span>
-                  {essay.maxSpoilerChapterIndex !== null
-                    ? formatSiteCopy(readingCopy.essaySpoilerFoldTemplate, {
-                        chapter: essay.maxSpoilerChapterIndex,
-                      })
-                    : p5.essayGenericSpoilerPrompt}
-                </span>
-              </span>
-              <span className="shrink-0 border border-[var(--border-control)] bg-[var(--bg-sheet)] px-2.5 py-1 text-[12px] text-[var(--ink-primary)]">
-                {p5.essayExpandAction}
-              </span>
-            </summary>
-            <ProseExcerptShareWrapper
-              html={essay.contentHtml}
-              className="ps-prose mt-5 max-w-[var(--measure-book)] border-t border-[var(--border-hair)] pt-5 text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
-              sourceTitle={essay.title}
-              sourceAuthor={essay.author.displayName}
-              chapterTitle={`《${bookTitle}》 · ${bookAuthor}`}
-              sourceKind="work"
-              brandBadgeKey="shareCardSourceEssayBadge"
-              publicUrlPath={
-                essay.visibility === "members_only"
-                  ? null
-                  : `/reading/${encodeURIComponent(bookSlug)}/essays/${encodeURIComponent(essayId)}`
-              }
-              dateLabel={essay.publishedDateLabel}
-            />
-          </details>
-        ) : (
-          <ProseExcerptShareWrapper
-            html={essay.contentHtml}
-            className="ps-prose mt-6 max-w-[var(--measure-book)] text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
-            sourceTitle={essay.title}
-            sourceAuthor={essay.author.displayName}
-            chapterTitle={`《${bookTitle}》 · ${bookAuthor}`}
-            sourceKind="work"
-            brandBadgeKey="shareCardSourceEssayBadge"
-            publicUrlPath={
-              essay.visibility === "members_only"
-                ? null
-                : `/reading/${encodeURIComponent(bookSlug)}/essays/${encodeURIComponent(essayId)}`
-            }
-            dateLabel={essay.publishedDateLabel}
-          />
-        )}
+          <p className="mt-5 mb-0 border-l-2 border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
+            {p5.essayGenericSpoilerPrompt}
+          </p>
+        ) : null}
+
+        <ProseExcerptShareWrapper
+          html={essay.contentHtml}
+          className="ps-prose mt-6 max-w-[var(--measure-book)] text-[0.98rem] leading-[1.9] text-[var(--ink-primary)]"
+          sourceTitle={essay.title}
+          sourceAuthor={essay.author.displayName}
+          chapterTitle={`《${bookTitle}》 · ${bookAuthor}`}
+          sourceKind="work"
+          brandBadgeKey="shareCardSourceEssayBadge"
+          publicUrlPath={
+            essay.visibility === "members_only"
+              ? null
+              : `/reading/${encodeURIComponent(bookSlug)}/essays/${encodeURIComponent(essayId)}`
+          }
+          dateLabel={essay.publishedDateLabel}
+        />
 
         <div className="mt-8 border-t border-[var(--border-hair)] pt-4">
           <Link

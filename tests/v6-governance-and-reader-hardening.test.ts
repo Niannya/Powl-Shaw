@@ -2,7 +2,7 @@
  * Behavior-level regression tests for the V6.0+ governance & reader hardening pass:
  * - EPUB HTML5/sanitize-html XSS & SVG neutralization + ZIP64 bomb guard + upload target isolation
  * - Co-reading concluded_members_readonly status enforcement, bookmarks CRUD & chapter move/merge sync,
- *   spoiler-locked search & annotations zero-leakage
+ *   chapter-independent search and annotation privacy
  * - Review bindPublicJudgeProfile privilege-escalation closure (must not grant event-team askbox)
  * - Registration nickname & reserved slug guard, user status toggle preserving pending claims,
  *   deactivated reset-password denial, legacy claim rollback hygiene & mergePenNames protection
@@ -162,7 +162,7 @@ describe("V6 governance & reader hardening", () => {
     });
   });
 
-  describe("Co-reading permissions, bookmarks, chapter sync & spoiler-safe search/annotations", () => {
+  describe("Co-reading permissions, bookmarks, chapter sync & search/annotation privacy", () => {
     async function seedCoReadingFixture() {
       const admin = await seedUser(handle.client, { username: "read-admin", role: "admin" });
       const reader = await seedUser(handle.client, { username: "read-member", role: "member" });
@@ -204,7 +204,7 @@ describe("V6 governance & reader hardening", () => {
       const f = await seedCoReadingFixture();
       const activeBook = await findReadingBookBySlug(handle.client, "mirror-test");
       expect(activeBook).not.toBeNull();
-      expect(isChapterUnlocked(accessFor(activeBook!, null), 1)).toBe(false);
+      expect(isChapterUnlocked(accessFor(activeBook!, null, true), 1)).toBe(false);
       const denied = await loadChapterAccess(handle.client, f.bookId, f.outsider, 1);
       expect(denied).toMatchObject({ ok: false, reason: "not_enrolled" });
 
@@ -214,7 +214,14 @@ describe("V6 governance & reader hardening", () => {
       });
       const concludedBook = await findReadingBookBySlug(handle.client, "mirror-test");
       expect(concludedBook).not.toBeNull();
-      expect(isChapterUnlocked(accessFor(concludedBook!, null), 1)).toBe(true);
+      expect(isChapterUnlocked(accessFor(concludedBook!, null), 1)).toBe(false);
+      expect(isChapterUnlocked(accessFor(concludedBook!, null, true), 1)).toBe(true);
+      expect(
+        await searchReadingBook(handle.client, f.outsider, "mirror-test", {
+          scope: "bubbles",
+          q: "XYZ",
+        }),
+      ).toMatchObject({ ok: false, status: 403 });
       const allowed = await loadChapterAccess(handle.client, f.bookId, f.outsider, 1);
       expect(allowed.ok).toBe(true);
     });
@@ -257,7 +264,7 @@ describe("V6 governance & reader hardening", () => {
       });
     });
 
-    it("enforces bookmark auth, spoiler lock, atomic upsert, cross-user isolation, and chapter merge sync", async () => {
+    it("enforces bookmark auth, unread chapter access, atomic upsert, cross-user isolation, and chapter merge sync", async () => {
       const f = await seedCoReadingFixture();
       // Guest -> 401; non-enrolled -> 403
       expect(await listBookBookmarks(handle.client, null, "mirror-test")).toMatchObject({
@@ -299,7 +306,7 @@ describe("V6 governance & reader hardening", () => {
         await deleteBookBookmark(handle.client, f.outsider, "mirror-test", first.bookmark.id),
       ).toMatchObject({ ok: false, status: 404 });
 
-      // Seed a bookmark & bubble on chapter 2 (with spoiler lock temporarily off), then merge ch2 into ch1
+      // Seed a bookmark & bubble on chapter 2, then merge ch2 into ch1
       const ch2BmId = randomUUID();
       await handle.client.execute({
         sql: `INSERT INTO reading_bookmarks
@@ -315,30 +322,35 @@ describe("V6 governance & reader hardening", () => {
         args: [ch2BubbleId, f.ch2, f.admin, P2_NOW, P2_NOW],
       });
 
-      // Before merge: spoiler-locked search & annotations must not leak chapter 2 text/bubbles
+      expect(await listBookBookmarks(handle.client, f.reader, "mirror-test")).toMatchObject({
+        ok: true,
+        bookmarks: [{ chapterIndex: 1 }, { id: ch2BmId, chapterIndex: 2 }],
+      });
       const textSearch = await searchReadingBook(handle.client, f.reader, "mirror-test", {
         scope: "text",
         q: "XYZ",
       });
       expect(textSearch.ok).toBe(true);
-      if (textSearch.ok) expect(textSearch.textHits).toHaveLength(0);
+      expect(textSearch).toMatchObject({ spoilerFiltered: false, textHits: [{ chapterIndex: 2 }] });
 
       const bubbleSearch = await searchReadingBook(handle.client, f.reader, "mirror-test", {
         scope: "bubbles",
         q: "XYZ",
       });
       expect(bubbleSearch.ok).toBe(true);
-      if (bubbleSearch.ok) expect(bubbleSearch.bubbleHits).toHaveLength(0);
+      expect(bubbleSearch).toMatchObject({
+        spoilerFiltered: false,
+        bubbleHits: [{ chapterIndex: 2, bubbleRef: ch2BubbleId }],
+      });
 
       const annotations = await loadAllBookBubblesPage(handle.client, f.reader, "mirror-test", {
         chapterIndex: 2,
       });
       expect(annotations.ok).toBe(true);
       if (annotations.ok) {
-        // Locked chapter filter must be ignored rather than acting as a spoiler oracle; card is spoiler-folded
         expect(annotations.data.items).toHaveLength(1);
-        expect(annotations.data.items[0]?.isSpoilerFolded).toBe(true);
-        expect(annotations.data.items[0]?.noteText).toBeNull();
+        expect(annotations.data.items[0]?.isSpoilerFolded).toBe(false);
+        expect(annotations.data.items[0]?.noteText).toBe("剧透批注XYZ");
         expect(annotations.data.items[0]?.agreeCount).toBe(0);
         expect(annotations.data.items[0]?.cleverCount).toBe(0);
       }

@@ -4,6 +4,25 @@
 
 ---
 
+## v0.3.0（2026-12-25）
+
+本次更新正式推出**破晓本地优先移动阅读器 V2（V2.3 统合终审版）、数据库迁移 `0015`（`53 → 63` 表）、全站 D93 按书批注开关与 D94 共读三态解耦、原生隔离阅读核与全格式持久渲染、跨模块融合容器与个人云盘 BYOS 增量同步**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.3.0.json)：
+
+- **本地优先移动阅读器 V2（朔望时间弧 × 刊/书/笺三层纯净素纸建筑学）**：
+  - `apps/mobile` 升级为轻量 Vite + React 19 + Tailwind CSS v4 本地主壳，全应用采用 100% 直白术语（`书架 / 共读 / 社区 / 我的`，阅读底栏 `目录 / 搜索 / 排版 / 笔记·批注`），随包 6 族 46 枚 SIL OFL 1.1 离线字体并新增 `404` 组移动端色彩矩阵（全仓 `verify-tokens-contrast.mjs` 扩至 **2,900 项** 0 违规）。
+  - 落地单版素纸案头大笺、`@container` 三档 LOD 微腰封文库书封、左齐错落章首与平面直角折角书签、无内竖线夹页划词坞（落墨原位 `✓ 已划线 · 撤销`）、`<=56dvh` 零滚动两级排版盘、角色感知极暗夜读、我的首屏七列双编码点格阅读月历、三变体虚拟季刊扉页 ⇄ `3:4` 竖幅纯净活版奥付藏书票及六大出版物级非理想态。
+- **无脚本隔离阅读核、双物理分区 20 表与全格式持久支持**：
+  - 集成安全补丁版 MIT `foliate-js`（移除 PDF/旧 `fflate`、禁用 `allow-scripts`、纯数据 `footnoteTap.runs`、`105+` 恶意 EPUB 压测 + `EPUBCheck 3.4` 0 错 0 警）与 `ReaderHostPort`（Plan C 跨源优先 / Plan A′ 保底，支持 5 分钟会话自动续期、视口安全区约束与全事件绑定）。
+  - 采用标准原生 SQLite（Android `androidx.sqlite:sqlite-bundled:2.6.2` 16 KiB 页对齐 + iOS Swift 原生桥，零 SQLCipher）双物理分区 20 表（`personal/` vs `accounts/<scope>/` + FTS5 `secure-delete=1` + 三阶段版权下架清理）；完整支持 EPUB（保留富文本与插图）、固定版式图文 EPUB、CBZ/ZIP 漫画单调半页槽 `0px` 无白裂双页、Markdown 及 TXT 原始字节重解与划线重绑；支持单 `ParcelFileDescriptor` `Os.fstat` 安全导书、Android 16 预测性返回逐层退出、原生文件保存导出、`openBook` 快捷方式恢复、iOS `sceneWillResignActive` 隐私遮罩与 `v0.2.12 → V2` 可断点续传本地迁移。
+- **全站 D93 去自动剧透锁、D94 共读三态解耦与迁移 `0015`（`53 → 63` 表）**：
+  - 全站移除自动章节剧透锁与长评强制折遮框，共读新章默认直接显示他人批注并提供按书记忆（切章不重置）的手动 **「隐藏批注 / 显示批注」** 开关（Web 存按书 `localStorage`、App 存本地偏好并随 BYOS 同步；长评保留一行直白提示，严格保留 `taken_down` 0 秒版权下架与手动 `[黑幕]`）；Web 同昵称读者改为按书不透明键独立筛选，已结营书目大厅与详情页均恢复直接 `报名共读`。
+  - 新增迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表，新增 `reading_books.content_revision`、`reading_chapters.shared_bubble_count`、`sessions.session_kind/parent_session_id` 及 10 张移动同步与时长表，并将 `reading_enrollments.spoiler_lock_enabled` SQL 默认重置为 `0`），同步修复 `server/backup/bundle.ts` `WITHOUT ROWID` 备份恢复与 `uploads/pipeline.ts` 换章修订递增，新增 `mobile_session_codes` / `mobile_mutation_receipts` / `mobile_changes` 有界清理与 `floor_seq` 推进。
+- **跨模块融合、个人云盘 BYOS 与依赖安全加固**：
+  - 落地原生限制型 `PowlShawCommunity/2` 副容器与 Web 端 100% 实色 `58px` 融合顶栏（精确限定导航 `header`）、两阶段 `anthology/{pack,validate}` 合订入架、展厅随笔 `salon/notes`（修复 `8,000` 字 HTML 静默截断、对齐成员可见性与编辑保留引文元数据）及 App 端可编辑重试待发队列、空房间 `wander-text-v1` + 免 Cookie `quote-resolve` 按章节修订精确恢复引文、共读前台阅读时长/进度双向同步。
+  - 个人书架支持本地 `.json/.md/.zip` 备份恢复与可选 Google Drive（`drive.file`）/ OneDrive（`AppFolder`）PKCE 不可变 `.ndjson` 批次日志同步（`writerEpoch`、5 MiB 续传、墓碑防复活、断连代际守卫与 `两版都保留` 唯一安全主框冲突合并）；升级 `apps/web` `fflate` `0.8.3 → 0.8.4`（修 `CVE-2026-142183`）。
+
+---
+
 ## v0.2.12（2026-12-23）
 
 本次更新聚焦**扉页双入口重构（K1-C）、纯黑深色模式（DK2）全面排查修复与日间对比度微调（L1）、`/desk/admin` 等 3 处生产 P0 SQL 崩溃与后台/策展/共读高危缺陷修复、首页「最近评论」齐边对齐与展厅同款悬浮（RC1）、错误页文案更新、公告页双区重构（BL1）与极简公告管理后台**，网页、Android 和 iOS 共用[版本摘要](apps/web/src/config/mobile-releases/0.2.12.json)：

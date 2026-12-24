@@ -6,10 +6,29 @@ import static org.junit.Assert.assertTrue;
 
 import java.io.File;
 import java.io.FileOutputStream;
-import java.nio.file.Files;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
 import org.junit.Test;
 
 public class PowlShawAndroidUtilsTest {
+    @Rule public TemporaryFolder temporary = new TemporaryFolder();
+
+    @Test public void coldAndWarmViewsOnlyForwardExactCallbacks() {
+        String view = "android.intent.action.VIEW";
+        for (String host : new String[]{"session", "oauth"}) {
+            String url = "powlshaw://" + host + "/callback";
+            assertTrue(PowlShawAndroidUtils.isCallback(view, url));
+            assertTrue(PowlShawAndroidUtils.isCallback(view, url + "?code=a%2Bb&state=x"));
+            assertFalse(PowlShawAndroidUtils.isCallback("android.intent.action.SEND", url));
+            assertFalse(PowlShawAndroidUtils.isCallback(view, url + "/extra"));
+        }
+        for (String url : new String[]{null, "powlshaw://evil", "powlshaw://evil/callback",
+            "powlshaw://session", "powlshaw://session:80/callback", "powlshaw://evil@oauth/callback",
+            "powlshaw://session/%63allback", "https://oauth/callback", "content://session/callback",
+            "content://provider/book.epub"}) {
+            assertFalse(PowlShawAndroidUtils.isCallback(view, url));
+        }
+    }
 
     @Test
     public void stripsOptionalBase64DataUrlPrefix() {
@@ -172,7 +191,7 @@ public class PowlShawAndroidUtilsTest {
 
     @Test
     public void prunesExpiredAndExcessCacheFiles() throws Exception {
-        File dir = Files.createTempDirectory("ps-cache-prune-test").toFile();
+        File dir = temporary.newFolder("ps-cache-prune-test");
         try {
             long now = 10_000_000L;
             long ttl = 1_000_000L;

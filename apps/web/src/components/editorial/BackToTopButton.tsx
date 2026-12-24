@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useClientPathname } from "@/lib/ui/client-pathname";
+import { isCommunityFusion } from "@/lib/ui/native-bridge";
 
 function subscribeScroll(onStoreChange: () => void): () => void {
   window.addEventListener("scroll", onStoreChange, { passive: true });
@@ -25,6 +26,8 @@ function getServerScrollSnapshot(): boolean {
  * - Circular minimal button matching PowlShaw paper-ink palette; hides cleanly on `/` & `/desk/editor*`
  * - Respects `prefers-reduced-motion: reduce`
  */
+const subscribeNoop = () => () => {};
+
 export function BackToTopButton() {
   const pathname = useClientPathname();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -33,9 +36,17 @@ export function BackToTopButton() {
     getScrolledPastThreshold,
     getServerScrollSnapshot,
   );
+  const communityFusion = useSyncExternalStore(
+    subscribeNoop,
+    isCommunityFusion,
+    getServerScrollSnapshot,
+  );
 
   const isHiddenRoute =
-    pathname === "/" || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/");
+    communityFusion ||
+    pathname === "/" ||
+    pathname === "/desk/editor" ||
+    pathname.startsWith("/desk/editor/");
 
   useEffect(() => {
     if (isHiddenRoute || !scrolled) return;

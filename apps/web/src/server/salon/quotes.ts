@@ -10,7 +10,7 @@
  *   may only appear in members-only posts and have no public projection.
  * - `book_chapter` quotes are never public (the contract schema blocks them
  *   first; a direct call must still 403) and stay behind the co-reading gate:
- *   `reading_enrollments` row + not `taken_down` + spoiler progress. `taken_down`
+ *   `reading_enrollments` row + not `taken_down`. `taken_down`
  *   wins over every other answer (404 for both visibilities, matching `07`), and
  *   the snapshot carries the book identity, so `source_work_id` is always `null`.
  * - Non-published works (draft / pending_review / submitted_sealed) are a flat
@@ -28,7 +28,7 @@ import type { CreateSalonPostInput, PublicSalonQuoteSource } from "@powlshaw/con
 
 import type { SessionActor } from "../auth/session.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { findEnrollment, findReadingBookBySlug } from "../reading/permissions.ts";
+import { findEnrollment, findReadingBookBySlug, readingLive } from "../reading/permissions.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
 
@@ -37,7 +37,6 @@ export type SalonQuoteErrorCode =
   | "blind_work_public_quote_blocked"
   | "reading_book_public_quote_blocked"
   | "book_chapter_not_enrolled"
-  | "spoiler_locked"
   | "chapter_not_found";
 
 export interface ResolvedSalonQuote {
@@ -201,6 +200,7 @@ async function resolveWorkChapterQuote(
   byline: string,
   quoteSource: NonNullable<CreateSalonPostInput["quoteSource"]>,
   visibility: "public" | "members_only",
+  retainedSlug?: string,
 ): Promise<SalonQuoteResolution> {
   // An omitted `chapterIndex` means "the work's opening chapter": the contract
   // leaves the field optional, and the chapter gate must still answer without an
@@ -209,7 +209,10 @@ async function resolveWorkChapterQuote(
     quoteSource.chapterIndex === undefined ? 1 : chapterIndexFrom(quoteSource.chapterIndex);
   if (chapterIndex === null) return fail(404, "chapter_not_found");
   const chapters = await loadQuotableChapters(client, work.id);
-  const chapter = chapters[chapterIndex - 1];
+  const chapter =
+    retainedSlug === undefined
+      ? chapters[chapterIndex - 1]
+      : chapters.find((c) => c.slug === retainedSlug);
   if (!chapter) return fail(404, "chapter_not_found");
   if (visibility === "public" && chapter.visibility !== "published") {
     return fail(403, "blind_work_public_quote_blocked");
@@ -223,6 +226,7 @@ async function resolveWorkChapterQuote(
       sourceWorkId: work.id,
       sourceRefJson: JSON.stringify({
         targetType: "work_chapter",
+        chapterSlug: chapter.slug,
         workId: work.id,
         slug: work.slug,
         chapterIndex,
@@ -239,12 +243,13 @@ async function resolveBookChapterQuote(
   actor: SessionActor,
   quoteSource: NonNullable<CreateSalonPostInput["quoteSource"]>,
   visibility: "public" | "members_only",
+  retainedBookChapterId?: string,
 ): Promise<SalonQuoteResolution> {
   const book = await findReadingBookBySlug(client, quoteSource.slug);
   // §1.4 last row + `07` §4 R2: a withdrawn book is 404 for both visibilities
   // and indistinguishable from one that never existed. This is checked before
   // the public wall so `taken_down` wins over the generic public 403.
-  if (!book || book.status === "taken_down") return fail(404, "quote_source_not_found");
+  if (!book || !readingLive(book)) return fail(404, "quote_source_not_found");
   // §1.4 — public posts can never carry a co-reading chapter (the contract
   // schema blocks the 400 path first; a direct call still lands on the 403 wall).
   if (visibility === "public") return fail(403, "reading_book_public_quote_blocked");
@@ -252,11 +257,9 @@ async function resolveBookChapterQuote(
   if (chapterIndex === null) return fail(404, "chapter_not_found");
   const enrollment = await findEnrollment(client, book.id, actor.id);
   if (!enrollment) return fail(403, "book_chapter_not_enrolled");
-  if (enrollment.spoiler_lock_enabled === 1 && chapterIndex > enrollment.last_chapter_index) {
-    return fail(403, "spoiler_locked");
-  }
   const chapter = await findBookChapter(client, book.id, chapterIndex);
-  if (!chapter) return fail(404, "chapter_not_found");
+  if (!chapter || (retainedBookChapterId !== undefined && retainedBookChapterId !== chapter.id))
+    return fail(404, "chapter_not_found");
   const quoteText = quoteSource.quoteText;
   return {
     ok: true,
@@ -285,9 +288,11 @@ export async function resolveSalonQuoteSource(
   actor: SessionActor,
   quoteSource: NonNullable<CreateSalonPostInput["quoteSource"]>,
   visibility: "public" | "members_only",
+  retainedSlug?: string,
+  retainedBookChapterId?: string,
 ): Promise<SalonQuoteResolution> {
   if (quoteSource.targetType === "book_chapter") {
-    return resolveBookChapterQuote(client, actor, quoteSource, visibility);
+    return resolveBookChapterQuote(client, actor, quoteSource, visibility, retainedBookChapterId);
   }
   const { slug } = quoteSource;
   if (!isPublicWorkSlug(slug)) return fail(404, "quote_source_not_found");
@@ -301,12 +306,16 @@ export async function resolveSalonQuoteSource(
   const byline = work.visibility === "published" ? await loadQuoteByline(client, work.id) : "";
   return quoteSource.targetType === "work"
     ? resolveWorkQuote(work, byline, quoteSource.quoteText)
-    : resolveWorkChapterQuote(client, work, byline, quoteSource, visibility);
+    : resolveWorkChapterQuote(client, work, byline, quoteSource, visibility, retainedSlug);
 }
 
+export type ViewerSalonQuoteSource = Omit<PublicSalonQuoteSource, "visibility"> & {
+  visibility: "published" | "members_only";
+};
+
 /**
- * List/detail batch projection: the sources that are *still* publicly
- * displayable right now (`published` + safe slug).
+ * List/detail batch projection for this viewer only. Like the audience row in
+ * prepareProjection, normalize after authorization. Never cache across viewers.
  * One works query plus one credits query regardless of how many posts point at
  * the same work — callers must not fall back to N+1.
  *
@@ -318,20 +327,35 @@ export async function resolveSalonQuoteSource(
 export async function loadSalonQuoteSourcesByWorkIds(
   client: LibsqlClient,
   workIds: readonly string[],
-): Promise<Map<string, PublicSalonQuoteSource>> {
-  const map = new Map<string, PublicSalonQuoteSource>();
+): Promise<Map<string, PublicSalonQuoteSource>>;
+export async function loadSalonQuoteSourcesByWorkIds(
+  client: LibsqlClient,
+  workIds: readonly string[],
+  viewer: SessionActor | null,
+): Promise<Map<string, ViewerSalonQuoteSource>>;
+export async function loadSalonQuoteSourcesByWorkIds(
+  client: LibsqlClient,
+  workIds: readonly string[],
+  viewer: SessionActor | null = null,
+): Promise<Map<string, ViewerSalonQuoteSource>> {
+  const map = new Map<string, ViewerSalonQuoteSource>();
   const unique = [...new Set(workIds.filter((id) => typeof id === "string" && id.length > 0))];
   if (unique.length === 0) return map;
   const placeholders = unique.map(() => "?").join(",");
   const result = await client.execute({
-    sql: `SELECT w.id AS id, w.slug AS slug, w.title AS title
+    sql: `SELECT w.id AS id, w.slug AS slug, w.title AS title, w.visibility
             FROM works w
            WHERE w.id IN (${placeholders})
-             AND w.visibility = 'published'`,
-    args: unique,
+             AND (w.visibility = 'published' OR (? = 1 AND w.visibility = 'members_only'))`,
+    args: [...unique, viewer?.status === "active" ? 1 : 0],
   });
   const rows = result.rows
-    .map((row) => ({ id: text(row["id"]), slug: text(row["slug"]), title: text(row["title"]) }))
+    .map((row) => ({
+      id: text(row["id"]),
+      slug: text(row["slug"]),
+      title: text(row["title"]),
+      visibility: row["visibility"],
+    }))
     .filter((row) => row.id.length > 0 && isPublicWorkSlug(row.slug));
   if (rows.length === 0) return map;
   const credits = await loadWorkCreditsByWorkIds(
@@ -350,9 +374,27 @@ export async function loadSalonQuoteSourcesByWorkIds(
       quoteText: "",
       authorDisplayName: byline,
       workId: row.id,
-      visibility: "published",
+      visibility: row.visibility === "members_only" ? "members_only" : "published",
       isRevealed: true,
     });
   }
   return map;
+}
+
+/** Never fall back to a mutable chapter ordinal for old or malformed references. */
+export function salonChapterSlug(raw: unknown, workId: unknown): string | null | false {
+  if (raw == null) return null;
+  if (typeof raw !== "string") return false;
+  try {
+    const ref = JSON.parse(raw);
+    if (ref.targetType !== "work_chapter" && ref.chapterSlug == null) return null;
+    return typeof workId === "string" &&
+      (!("workId" in ref) || ref.workId === workId) &&
+      typeof ref.chapterSlug === "string" &&
+      ref.chapterSlug.length > 0
+      ? ref.chapterSlug
+      : false;
+  } catch {
+    return false;
+  }
 }

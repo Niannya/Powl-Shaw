@@ -1,25 +1,17 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
-const DEFAULT_SERVER_URL = "https://powlshaw.com";
-
-function resolveServerOrigin(): URL {
-  const raw = (process.env["POWLSHAW_APP_URL"] ?? DEFAULT_SERVER_URL).trim();
+function resolveServerOrigin(): URL | undefined {
+  const raw = process.env["POWLSHAW_LEGACY_REMOTE_URL"]?.trim();
+  if (!raw) return undefined;
   const parsed = new URL(raw);
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
-    throw new Error(`Unsupported POWLSHAW_APP_URL protocol: ${parsed.protocol}`);
+  if (
+    !["https:", "http:"].includes(parsed.protocol) ||
+    parsed.hostname.replace(/\.+$/, "") === "psreader.androidplatform.net" ||
+    parsed.hostname.includes("*")
+  ) {
+    throw new Error("Invalid POWLSHAW_LEGACY_REMOTE_URL");
   }
   return parsed;
-}
-
-function buildAllowNavigation(hostname: string): string[] {
-  const normalized = hostname.toLowerCase();
-  const hosts = new Set<string>([normalized]);
-  if (normalized.startsWith("www.")) {
-    hosts.add(normalized.slice(4));
-  } else if (normalized.includes(".") && !/^\d+(?:\.\d+){3}$/.test(normalized)) {
-    hosts.add(`www.${normalized}`);
-  }
-  return Array.from(hosts);
 }
 
 const serverOrigin = resolveServerOrigin();
@@ -29,18 +21,18 @@ const config: CapacitorConfig = {
   appName: "破晓",
   webDir: "dist",
   backgroundColor: "#F7F6F3",
-  appendUserAgent: "PowlShawApp/1",
+  appendUserAgent: "PowlShawApp/2",
   server: {
-    url: serverOrigin.origin,
+    ...(serverOrigin && { url: serverOrigin.origin }),
     errorPath: "offline.html",
-    cleartext: serverOrigin.protocol === "http:",
+    cleartext: serverOrigin?.protocol === "http:",
     androidScheme: "https",
     iosScheme: "capacitor",
-    allowNavigation: buildAllowNavigation(serverOrigin.hostname),
+    allowNavigation: [],
   },
   android: {
     allowMixedContent: false,
-    webContentsDebuggingEnabled: false,
+    webContentsDebuggingEnabled: process.env["POWLSHAW_DEBUG_WEBVIEW"] === "1",
   },
   ios: {
     contentInset: "never",
@@ -48,6 +40,8 @@ const config: CapacitorConfig = {
     preferredContentMode: "mobile",
   },
   plugins: {
+    CapacitorCookies: { enabled: false },
+    CapacitorHttp: { enabled: false },
     SplashScreen: {
       launchShowDuration: 3000,
       launchAutoHide: true,

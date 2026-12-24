@@ -121,6 +121,91 @@ export interface TableRows {
   media_assets: MediaAssetRow;
   action_rate_limits: ActionRateLimitRow;
   admin_audit_logs: AdminAuditLogRow;
+  mobile_streams: {
+    id: string;
+    kind: "book" | "user";
+    scope_ref: string;
+    epoch: number;
+    head_seq: number;
+    floor_seq: number;
+    bulk: number;
+  };
+  mobile_changes: {
+    stream_id: string;
+    seq: number;
+    entity_kind: string;
+    entity_ref: string;
+    root_ref: string | null;
+    op: "upsert" | "delete" | "reset";
+    created_at: string;
+  };
+  mobile_circle_feed: {
+    seq: number;
+    kind: string;
+    entity_ref: string;
+    root_ref: string | null;
+    created_at: string;
+  };
+  mobile_mutation_receipts: {
+    user_id: string;
+    operation_id: string;
+    digest: string;
+    response_json: string;
+    created_at: string;
+  };
+  mobile_session_codes: {
+    code_hash: string;
+    user_id: string;
+    device_label: string;
+    expires_at: string;
+    consumed_at: string | null;
+    created_at: string;
+  };
+  local_reading_shares: {
+    id: string;
+    user_id: string;
+    book_identity: string;
+    policy_mask: number;
+    revision: number;
+    title: string | null;
+    author: string | null;
+    publisher: string | null;
+    isbn: string | null;
+    progress: number | null;
+    reading_seconds: number | null;
+    finished_at: string | null;
+    updated_at: string;
+  };
+  local_reading_excerpts: {
+    id: string;
+    user_id: string;
+    share_id: string;
+    quote_text: string;
+    note_text: string;
+    visibility: "public" | "members_only" | "private_self";
+    created_at: string;
+    updated_at: string;
+  };
+  local_excerpt_replies: {
+    id: string;
+    excerpt_id: string;
+    user_id: string;
+    body: string;
+    created_at: string;
+    deleted_at: string | null;
+  };
+  local_excerpt_reactions: {
+    excerpt_id: string;
+    user_id: string;
+    reaction: string;
+    created_at: string;
+  };
+  reading_time_days: {
+    enrollment_id: string;
+    day_utc: number;
+    spans_json: string;
+    covered_seconds: number;
+  };
 }
 
 export type TableRow<Name extends TableName> = TableRows[Name];

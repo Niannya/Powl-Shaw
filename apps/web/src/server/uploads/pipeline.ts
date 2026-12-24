@@ -9,6 +9,8 @@ import {
   type EpubChapter,
 } from "../../lib/server/epub-splitter";
 import { splitTextBook } from "../../lib/server/text-book-splitter";
+import { beginBookReset, finishBookReset } from "../reading/book-reset";
+import { readingPublicSql } from "../reading/permissions";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { rebuildBookChapterSearchDocument } from "../search/documents";
 import type { StorageProvider } from "../storage/types";
@@ -331,9 +333,10 @@ async function loadImportableReadingBook(
   client: Pick<ProcessDeps["client"], "execute">,
   bookId: string,
   guard: ReadingUploadGuard = {},
-): Promise<{ unopened: boolean; bookSlug: string }> {
+): Promise<{ unopened: boolean; bookSlug: string; hasChapters: boolean }> {
   const book = await client.execute({
     sql: `SELECT b.slug, b.status, b.deleted_at, b.access_mode, b.copyright_basis, b.total_chapters,
+                 ${readingPublicSql()} AS importable,
                  EXISTS (SELECT 1 FROM reading_chapters c WHERE c.book_id = b.id) AS has_chapters,
                  EXISTS (SELECT 1 FROM reading_enrollments e WHERE e.book_id = b.id) AS has_enrollment
             FROM reading_books b WHERE b.id = ?`,
@@ -345,7 +348,7 @@ async function loadImportableReadingBook(
   }
   // D07/D75 — a taken-down or soft-deleted book keeps its chapters and media untouched: the
   // rejection must happen before any write or storage deletion below.
-  if (String(bookRow["status"]) === "taken_down" || bookRow["deleted_at"] !== null) {
+  if (!bookRow["importable"]) {
     // `UploadValidationError` carries (code, message); its code is a free-form
     // string and the presign route maps `target_not_found` to 404.
     throw new UploadValidationError("target_not_found", "Reading book is taken down");
@@ -378,6 +381,7 @@ async function loadImportableReadingBook(
   }
   return {
     bookSlug,
+    hasChapters,
     unopened:
       bookRow.status === "recruiting" &&
       bookRow.access_mode === "enrolled_only" &&
@@ -489,7 +493,12 @@ async function commitReadingBook(input: {
         return { status: "fenced_out", jobId: job.id };
       }
       // Storage writes may take time; use the status and inventory under the write lock.
-      const { unopened, bookSlug } = await loadImportableReadingBook(tx, bookId, guard);
+      const { unopened, bookSlug, hasChapters } = await loadImportableReadingBook(
+        tx,
+        bookId,
+        guard,
+      );
+      if (hasChapters) await beginBookReset(tx, bookId);
       const previousAssets = await tx.execute({
         sql: "SELECT storage_key FROM media_assets WHERE owner_type = 'reading_book' AND owner_id = ?",
         args: [bookId],
@@ -599,6 +608,7 @@ async function commitReadingBook(input: {
           args: [chapters.length, bookId, chapters.length],
         });
       }
+      if (hasChapters) await finishBookReset(tx, bookId, timestamp);
       await mergePendingTagsInTransaction(tx, [cacheTag.reading(bookSlug)], new Date(timestamp));
       await tx.commit();
     } catch (error) {

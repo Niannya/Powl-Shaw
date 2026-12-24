@@ -51,9 +51,16 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   },
 };
 
-const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.2.12）";
+const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.3.0）";
 
-const DETAIL_HTML = `<h3>v0.2.12（2026-12-23）</h3>
+const DETAIL_HTML = `<h3>v0.3.0（2026-12-25）</h3>
+<ul>
+<li><strong>本地优先移动阅读器 V2（App V2）上线</strong>：全新四栏直白导航（书架 / 共读 / 社区 / 我的）、单版素纸案头大笺与 <code>@container</code> 三档微腰封文库书封、夹页划词坞原位撤销、<code>&lt;=56dvh</code> 零滚动两级排版盘、角色感知极暗夜读、当月七列双编码阅读月历、三变体虚拟季刊扉页与 <code>3:4</code> 竖幅纯净活版藏书票，随包 6 族 46 枚开源字体离线可用（全仓对比度门禁扩至 2,900 项 0 违规）。</li>
+<li><strong>无脚本隔离阅读核、全格式支持与原生双分区存储</strong>：采用补丁版 <code>foliate-js</code> 隔离沙箱（禁 <code>allow-scripts</code>、支持会话自动续期）与标准原生 SQLite 双物理分区 20 表（个人书架与站内账号隔离、无 SQLCipher、16 KiB 页对齐、FTS5 <code>secure-delete=1</code>）；支持 EPUB、固定版式图文 EPUB、CBZ/ZIP 漫画 0px 无白裂双页、Markdown 与 TXT 原始字节重解重绑，完整支持 Android 16 预测性返回与系统文件导出。</li>
+<li><strong>全站去自动剧透锁（D93）、共读三态解耦（D94）与数据库迁移 0015（63 表）</strong>：全站移除自动章节剧透锁与长评强制折遮框，共读新章默认直接显示他人批注并提供按书记忆（切章不重置）的「隐藏批注 / 显示批注」手动开关；共读书目严分版权下架（联网即清本机正文仅留脱锚笔记）、普通软删（老成员照读）与已结营开放补报名；服务端落地迁移 <code>0015</code>（53 → 63 表）、换章修订联动、同昵称读者独立筛选、有界变更清理与 63 表加密灾备修复。</li>
+<li><strong>跨模块融合与个人云盘 BYOS 同步</strong>：原生 <code>PowlShawCommunity/2</code> 限制型副容器配 100% 实色 58px 融合顶栏、两阶段合订卷离线入架、展厅随笔离线可编辑重试队列、空房间按修订精确恢复引文及共读时长/进度双向同步；个人书架支持本地 <code>.json/.md/.zip</code> 备份、可选 Google Drive / OneDrive <code>.ndjson</code> 增量同步与「两版都保留」安全冲突合并，并升级 <code>fflate</code> 至 <code>0.8.4</code>。</li>
+</ul>
+<h3>v0.2.12（2026-12-23）</h3>
 <ul>
 <li><strong>扉页双入口重构（K1-C）</strong>：主入口更名为「Fly Me To The Dawn」，次入口由「空房间」改为「共读室」（直达 <code>/reading</code>），精密对齐中英字体高度与字重（Newsreader 480 / 16px × 思源宋体 600 / 16px），修复菱标垂直居中并新增悬停/聚焦时文字与菱标同步变红效果。</li>
 <li><strong>纯黑深色模式全面修复（DK2）与日间对比度微调（L1）</strong>：大幅改善纯黑底色下的模块辨识度——拉升纸面/面板/悬停层次、中性化边框、修复弹窗遮罩泛白、增强暗色阴影与浮层外轮廓、补齐阅读器纯黑纸边线与评议丝线/共读矩阵/批注虚线/暗色黑幕/全局占位字对比度；同步更新离线壳（<code>sw.js v5</code>）与移动端原生底色（1,118 项对比度校验 0 违规）。日间浅色模式仅微微拉高纯白书页与页底对比。</li>

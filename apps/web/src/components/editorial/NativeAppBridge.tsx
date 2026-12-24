@@ -29,6 +29,7 @@ import {
   getNativePlatform,
   hideNativeSplashScreen,
   isCapacitorNative,
+  isCommunityFusion,
   isStandaloneDisplay,
   openExternalUrlNatively,
   readNativeDataUtf8,
@@ -216,6 +217,7 @@ function NativeAppBridgeInner() {
   const navSlowTimerRef = useRef<number | null>(null);
   const pullPillRef = useRef<HTMLDivElement | null>(null);
   const pullRefreshingRef = useRef(false);
+  const mobileHandoffInFlightRef = useRef(false);
 
   const showToast = useCallback((message: string) => {
     setToastMessage(message);
@@ -254,6 +256,9 @@ function NativeAppBridgeInner() {
     const doc = document.documentElement;
     const native = isCapacitorNative();
     const standalone = isStandaloneDisplay();
+    if (isCommunityFusion()) {
+      doc.dataset.psCommunityFusion = "1";
+    }
     if (native) {
       doc.dataset.psNativeApp = "1";
       doc.dataset.psPlatform = getNativePlatform();
@@ -280,6 +285,34 @@ function NativeAppBridgeInner() {
       window.cancelAnimationFrame(frame);
     };
   }, []);
+
+  // 1b. Handle `?mobile_session_handoff=1` across client-side navigations (shared layout never remounts!)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("mobile_session_handoff") !== "1" || mobileHandoffInFlightRef.current) return;
+    mobileHandoffInFlightRef.current = true;
+    params.delete("mobile_session_handoff");
+    const cleanSearch = params.toString();
+    const cleanUrl = `${window.location.pathname}${cleanSearch ? `?${cleanSearch}` : ""}${window.location.hash}`;
+    window.history.replaceState(null, "", cleanUrl);
+    void fetch("/api/mobile/session/code", {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ deviceLabel: "PowlShaw Mobile" }),
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { code?: string; expiresAt?: string } | null) => {
+        if (data?.code && data?.expiresAt) {
+          window.location.href = `powlshaw://session/callback?code=${encodeURIComponent(data.code)}&expiresAt=${encodeURIComponent(data.expiresAt)}`;
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        mobileHandoffInFlightRef.current = false;
+      });
+  }, [routeKey]);
 
   // 2a. Pull newer appearance changes written by the native offline center (`offline-library/appearance.json`).
   useEffect(() => {

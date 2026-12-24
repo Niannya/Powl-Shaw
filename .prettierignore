@@ -44,3 +44,4 @@ tools/legacy-migration/overrides.yaml
 apps/mobile/android/
 apps/mobile/ios/
 apps/mobile/dist/
+apps/mobile/vendor/

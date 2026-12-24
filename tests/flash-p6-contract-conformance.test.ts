@@ -889,6 +889,7 @@ describe("C · 读模型运行时投影 vs 契约键集", () => {
     expect(row["source_work_id"]).toBe(workId);
     expect(sortedKeys(snapshot)).toEqual([
       "chapterIndex",
+      "chapterSlug",
       "quoteText",
       "slug",
       "targetType",

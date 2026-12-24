@@ -1,5 +1,7 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { StorageProvider } from "../storage/types";
+import { pruneExpiredCodes } from "../mobile/session";
+import { pruneMobileHistory } from "../mobile/sync";
 import { runUploadJobGc } from "../uploads/gc";
 import {
   backupDateKey,
@@ -176,7 +178,9 @@ export async function runCleanupExpired(input: CleanupInput): Promise<CleanupRes
 
   const verifiedAt = now.toISOString();
   const deleted: Record<string, number> = {};
-  let batches = 1;
+  deleted["mobile_session_codes"] = await pruneExpiredCodes(input.client, now);
+  Object.assign(deleted, await pruneMobileHistory(input.client, now));
+  let batches = 4;
 
   const sessions = await deleteBatched(
     input.client,

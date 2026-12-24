@@ -289,17 +289,16 @@
       }
     },
     {
-      "name": "reading spoiler chapter locked",
+      "name": "reading beyond saved progress allowed",
       "path": "/reading/b-open/3",
       "actor": "member",
       "expect": {
-        "kind": "rewrite",
-        "status": 403,
-        "target": "/_forbidden"
+        "kind": "pass",
+        "private": true
       }
     },
     {
-      "name": "reading unlocked chapter allowed",
+      "name": "reading at saved progress allowed",
       "path": "/reading/b-open/2",
       "actor": "member",
       "expect": {

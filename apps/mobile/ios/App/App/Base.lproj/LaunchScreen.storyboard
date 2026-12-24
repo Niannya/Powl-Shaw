@@ -4,7 +4,8 @@
     <dependencies>
         <deployment identifier="iOS"/>
         <plugIn identifier="com.apple.InterfaceBuilder.IBCocoaTouchPlugin" version="17105"/>
-        <capability name="System colors in document resources" minToolsVersion="11.0"/>
+        <capability name="Named colors" minToolsVersion="9.0"/>
+        <capability name="Safe area layout guides" minToolsVersion="9.0"/>
         <capability name="documents saved in the Xcode 8 format" minToolsVersion="8.0"/>
     </dependencies>
     <scenes>
@@ -12,11 +13,27 @@
         <scene sceneID="EHf-IW-A2E">
             <objects>
                 <viewController id="01J-lp-oVM" sceneMemberID="viewController">
-                    <imageView key="view" userInteractionEnabled="NO" contentMode="scaleAspectFill" horizontalHuggingPriority="251" verticalHuggingPriority="251" image="Splash" id="snD-IY-ifK">
+                    <view key="view" id="snD-IY-ifK">
                         <rect key="frame" x="0.0" y="0.0" width="375" height="667"/>
-                        <autoresizingMask key="autoresizingMask"/>
-                        <color key="backgroundColor" systemColor="systemBackgroundColor"/>
-                    </imageView>
+                        <autoresizingMask key="autoresizingMask" widthSizable="YES" heightSizable="YES"/>
+                        <subviews>
+                            <imageView userInteractionEnabled="NO" contentMode="scaleAspectFit" image="SplashMark" translatesAutoresizingMaskIntoConstraints="NO" id="D3k-98-Oef">
+                                <rect key="frame" x="82.5" y="266.5" width="210" height="154"/>
+                                <constraints>
+                                    <constraint firstAttribute="width" secondItem="D3k-98-Oef" secondAttribute="height" multiplier="15:11" id="KQf-2B-Bmi"/>
+                                </constraints>
+                            </imageView>
+                        </subviews>
+                        <viewLayoutGuide key="safeArea" id="UOm-vQ-Xl3"/>
+                        <color key="backgroundColor" name="SplashBackground"/>
+                        <constraints>
+                            <constraint firstItem="D3k-98-Oef" firstAttribute="centerX" secondItem="UOm-vQ-Xl3" secondAttribute="centerX" id="K5L-nM-hU0"/>
+                            <constraint firstItem="D3k-98-Oef" firstAttribute="centerY" secondItem="UOm-vQ-Xl3" secondAttribute="centerY" id="IdF-ET-Jv2"/>
+                            <constraint firstItem="D3k-98-Oef" firstAttribute="width" relation="lessThanOrEqual" secondItem="UOm-vQ-Xl3" secondAttribute="width" multiplier="0.56" id="fkV-rt-YA4"/>
+                            <constraint firstItem="D3k-98-Oef" firstAttribute="width" relation="lessThanOrEqual" secondItem="UOm-vQ-Xl3" secondAttribute="height" multiplier="0.56" id="MwS-qf-USM"/>
+                            <constraint firstItem="D3k-98-Oef" firstAttribute="width" secondItem="UOm-vQ-Xl3" secondAttribute="width" multiplier="0.56" priority="999" id="tLu-iA-g7d"/>
+                        </constraints>
+                    </view>
                 </viewController>
                 <placeholder placeholderIdentifier="IBFirstResponder" id="iYj-Kq-Ea1" userLabel="First Responder" sceneMemberID="firstResponder"/>
             </objects>
@@ -24,9 +41,9 @@
         </scene>
     </scenes>
     <resources>
-        <image name="Splash" width="1366" height="1366"/>
-        <systemColor name="systemBackgroundColor">
-            <color white="1" alpha="1" colorSpace="custom" customColorSpace="genericGamma22GrayColorSpace"/>
-        </systemColor>
+        <image name="SplashMark" width="600" height="440"/>
+        <namedColor name="SplashBackground">
+            <color red="0.968627451" green="0.964705882" blue="0.952941176" alpha="1" colorSpace="custom" customColorSpace="sRGB"/>
+        </namedColor>
     </resources>
 </document>

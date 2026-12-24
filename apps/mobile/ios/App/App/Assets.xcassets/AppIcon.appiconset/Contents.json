@@ -1,12 +1,13 @@
 {
   "images": [
     {
-      "filename": "AppIcon-512@2x.png",
       "idiom": "universal",
+      "filename": "AppIcon-512@2x.png",
       "platform": "ios",
       "size": "1024x1024"
     },
     {
+      "idiom": "universal",
       "appearances": [
         {
           "appearance": "luminosity",
@@ -14,11 +15,11 @@
         }
       ],
       "filename": "AppIcon-512@2x-dark.png",
-      "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
     },
     {
+      "idiom": "universal",
       "appearances": [
         {
           "appearance": "luminosity",
@@ -26,7 +27,6 @@
         }
       ],
       "filename": "AppIcon-512@2x-tinted.png",
-      "idiom": "universal",
       "platform": "ios",
       "size": "1024x1024"
     }

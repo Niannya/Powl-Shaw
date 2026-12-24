@@ -1,15 +1,13 @@
 /**
  * In-book co-reading full-text & annotation search.
- * - Strictly honors `reading_books.status <> 'taken_down'` and the viewer's spoiler lock:
- *   locked future chapters are excluded in SQL / before snippet generation, leaking zero titles,
- *   zero excerpts, and zero match counts.
+ * Text follows body access. Shared notes require active enrollment, even on concluded books.
  */
 import { CHAPTER_NOTE_PARAGRAPH_INDEX } from "@powlshaw/contracts";
 import { decodeHtmlEntities } from "../../lib/server/epub-splitter.ts";
 import { loadPublicBadgesForRows } from "../auth/public-badges.ts";
 import type { LibsqlClient } from "../db/index.ts";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "./bubbles.ts";
-import { findEnrollment, findReadingBookBySlug } from "./permissions.ts";
+import { findReaderBook, readingBodySql, readingInteractionSql } from "./permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -99,21 +97,15 @@ export async function searchReadingBook(
   const rawQ = params.q.replace(/\s+/gu, " ").trim().slice(0, 64);
   const q = rawQ.normalize("NFKC").slice(0, 64);
   if (rawQ.length < 1) return { ok: false, code: "invalid_input", status: 400 };
-  const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
-
-  const enrollment = await findEnrollment(client, book.id, actorId);
-  const canRead =
-    enrollment !== null ||
-    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
-  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
-
-  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
-  const frontier = enrollment?.last_chapter_index ?? 0;
+  const book = await findReaderBook(client, bookSlug, actorId);
+  if (!book) return { ok: false, code: "not_found", status: 404 };
+  if (!book.canRead || (params.scope === "bubbles" && !book.canInteract)) {
+    return { ok: false, code: "not_enrolled", status: 403 };
+  }
   const safeLimit = Math.max(1, Math.min(params.limit ?? 30, 60));
   const rawLike = `%${escapeLike(rawQ)}%`;
   const nfkcLike = `%${escapeLike(q)}%`;
-  const maxChapterCap = book.total_chapters > 0 ? book.total_chapters : 0;
+  const maxChapterCap = book.totalChapters > 0 ? book.totalChapters : 0;
 
   if (params.scope === "bubbles") {
     const res = await client.execute({
@@ -122,10 +114,12 @@ export async function searchReadingBook(
                    c.chapter_index, c.title AS chapter_title
               FROM margin_bubbles m
               JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+              JOIN reading_books b ON b.id = c.book_id
+              JOIN users viewer ON viewer.id = ?
+              LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
               LEFT JOIN users u
                 ON m.author_id IS NULL AND u.id = m.user_id AND u.status = 'active' AND u.is_active = 1
-             WHERE c.book_id = ?
-               AND (? = 0 OR c.chapter_index <= ?)
+             WHERE c.book_id = ? AND ${readingInteractionSql()}
                AND (? = 0 OR c.chapter_index <= ?)
                AND m.note_text <> ?
                AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
@@ -140,11 +134,10 @@ export async function searchReadingBook(
              ORDER BY c.chapter_index ASC, m.created_at DESC
              LIMIT ?`,
       args: [
+        actorId,
         book.id,
         maxChapterCap,
         maxChapterCap,
-        spoilerOn ? 1 : 0,
-        frontier,
         WITHDRAWN_BUBBLE_PLACEHOLDER,
         actorId,
         rawLike,
@@ -185,18 +178,19 @@ export async function searchReadingBook(
         createdDateLabel: s(row["created_at"]).slice(0, 10),
       };
     });
-    return { ok: true, scope: "bubbles", spoilerFiltered: spoilerOn, textHits: [], bubbleHits };
+    return { ok: true, scope: "bubbles", spoilerFiltered: false, textHits: [], bubbleHits };
   }
 
-  // Strictly exclude locked future chapters in SQL before fetching chapter HTML over the wire.
   const chaptersRes = await client.execute({
-    sql: `SELECT chapter_index, title, sanitized_html
-            FROM reading_chapters
-           WHERE book_id = ?
-             AND (? = 0 OR chapter_index <= ?)
-             AND (? = 0 OR chapter_index <= ?)
-           ORDER BY chapter_index ASC`,
-    args: [book.id, maxChapterCap, maxChapterCap, spoilerOn ? 1 : 0, frontier],
+    sql: `SELECT c.chapter_index, c.title, c.sanitized_html
+            FROM reading_chapters c
+            JOIN reading_books b ON b.id = c.book_id
+            JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+           WHERE c.book_id = ? AND ${readingBodySql()}
+             AND (? = 0 OR c.chapter_index <= ?)
+           ORDER BY c.chapter_index ASC`,
+    args: [actorId, book.id, maxChapterCap, maxChapterCap],
   });
   const needleLower = q.toLowerCase();
   const textHits: ReadingTextSearchHitDto[] = [];
@@ -223,5 +217,5 @@ export async function searchReadingBook(
     if (textHits.length >= safeLimit) break;
   }
 
-  return { ok: true, scope: "text", spoilerFiltered: spoilerOn, textHits, bubbleHits: [] };
+  return { ok: true, scope: "text", spoilerFiltered: false, textHits, bubbleHits: [] };
 }

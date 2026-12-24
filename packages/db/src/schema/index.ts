@@ -6,3 +6,4 @@ export * from "./reading";
 export * from "./salon-lore";
 export * from "./platform";
 export * from "./discovery";
+export * from "./mobile";

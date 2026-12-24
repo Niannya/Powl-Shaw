@@ -2755,21 +2755,34 @@ async function main() {
     .replaceAll('color="#1b1a18"', 'color="currentColor"')
     .trim();
 
-  await mkdir(distDir, { recursive: true });
-  await Promise.all([
+  const offlineOnly = process.argv.includes("--offline-only");
+  const outDirFlagIdx = process.argv.indexOf("--out-dir");
+  const targetDir =
+    outDirFlagIdx >= 0 && process.argv[outDirFlagIdx + 1]
+      ? resolve(process.argv[outDirFlagIdx + 1])
+      : distDir;
+  await mkdir(targetDir, { recursive: true });
+  const writes = [
     writeFile(
-      resolve(distDir, "index.html"),
-      buildHtmlDocument({ mode: "boot", serverUrl, brandMarkSvg, appVersion }),
-      "utf8",
-    ),
-    writeFile(
-      resolve(distDir, "offline.html"),
+      resolve(targetDir, "offline.html"),
       buildHtmlDocument({ mode: "offline", serverUrl, brandMarkSvg, appVersion }),
       "utf8",
     ),
-  ]);
+  ];
+  if (!offlineOnly) {
+    writes.unshift(
+      writeFile(
+        resolve(targetDir, "index.html"),
+        buildHtmlDocument({ mode: "boot", serverUrl, brandMarkSvg, appVersion }),
+        "utf8",
+      ),
+    );
+  }
+  await Promise.all(writes);
 
-  console.log(`[mobile:shell] Built boot + offline center v${appVersion} for ${serverUrl}`);
+  console.log(
+    `[mobile:shell] Built ${offlineOnly ? "offline.html only" : "boot + offline center"} v${appVersion} for ${serverUrl}`,
+  );
 }
 
 main().catch((error) => {

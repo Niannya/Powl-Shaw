@@ -13,7 +13,6 @@ const STATUS_BY_REASON: Record<string, number> = {
   not_found: 404,
   login_required: 401,
   not_enrolled: 403,
-  spoiler_locked: 403,
   invalid_input: 400,
 };
 

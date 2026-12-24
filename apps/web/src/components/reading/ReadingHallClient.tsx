@@ -7,6 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArictiaButton,
+  PaperButton,
   EmptyState,
   RouteHeadingFocus,
   SectionRule,
@@ -390,14 +391,19 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                                 </Link>
                               );
                             })()
-                          ) : (
+                          ) : !privateContext.isLoggedIn || enrollment ? (
                             <Link
                               href={`/reading/${encodeURIComponent(book.slug)}`}
                               className="inline-flex min-h-[44px] items-center font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)] no-underline hover:text-[var(--ink-primary)] hover:underline"
                             >
                               {readingCopy.continueReadingAction}
                             </Link>
-                          )}
+                          ) : null}
+                          {privateContext.isLoggedIn && !enrollment ? (
+                            <PaperButton variant="secondary" onClick={() => setEnrollBook(book)}>
+                              {readingCopy.enrollAction}
+                            </PaperButton>
+                          ) : null}
                         </div>
                       </div>
                     </li>

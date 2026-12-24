@@ -11,26 +11,28 @@ import { listMarginBubbles } from "./bubble-queries.ts";
 import { findEnrollment, findReadingBookBySlug, loadChapterAccess } from "./permissions.ts";
 import { listReadingChapterShells, loadReadingToc } from "./queries.ts";
 
-export type WorkbenchDenial =
-  "not_found" | "login_required" | "not_enrolled" | "spoiler_locked" | "invalid_input";
+export type WorkbenchDenial = "not_found" | "login_required" | "not_enrolled" | "invalid_input";
 
 export type WorkbenchResult =
   | { readonly ok: true; readonly workbench: ReadingWorkbenchDto }
   | { readonly ok: false; readonly reason: WorkbenchDenial };
 
 function coReaderOptions(
-  bubbles: readonly MarginBubbleViewDto[],
-): readonly { readonly displayName: string; readonly count: number }[] {
-  const counts = new Map<string, number>();
-  for (const bubble of bubbles) {
-    counts.set(bubble.displayName, (counts.get(bubble.displayName) ?? 0) + 1);
+  bubbles: readonly (MarginBubbleViewDto & { readonly readerKey?: string })[],
+) {
+  const readers = new Map<string, { readerKey: string; displayName: string; count: number }>();
+  for (const { readerKey, displayName } of bubbles) {
+    if (!readerKey) continue;
+    const reader = readers.get(readerKey);
+    if (reader) reader.count++;
+    else readers.set(readerKey, { readerKey, displayName, count: 1 });
   }
-  return [...counts.entries()]
-    .map(([displayName, count]) => ({ displayName, count }))
-    .sort(
-      (left, right) =>
-        right.count - left.count || left.displayName.localeCompare(right.displayName),
-    );
+  return [...readers.values()].sort(
+    (a, b) =>
+      b.count - a.count ||
+      a.displayName.localeCompare(b.displayName) ||
+      a.readerKey.localeCompare(b.readerKey),
+  );
 }
 
 export async function loadReadingWorkbench(
@@ -115,7 +117,7 @@ export async function loadReadingWorkbench(
         currentScrollRatio: enrollment?.current_scroll_ratio ?? 0,
         lastReadAt: enrollment?.last_read_at ?? enrollment?.updated_at ?? "",
         completedChapterIndices: access.completedChapterIndices,
-        spoilerLockEnabled: enrollment?.spoiler_lock_enabled === 1,
+        spoilerLockEnabled: access.spoilerLockEnabled,
       },
       tocChapters,
       currentChapter: {

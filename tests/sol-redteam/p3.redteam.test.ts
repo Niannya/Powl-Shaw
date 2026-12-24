@@ -291,7 +291,7 @@ describe("P3 | search privacy", () => {
     expect((await search("灯", reader.cookie)).body.groups.reviews).toEqual([]);
   });
 
-  it("does not short-circuit a slow reader's concluded-book chapter or note lock", async () => {
+  it("shows all concluded chapters and only the viewer’s own notes regardless of progress", async () => {
     const slow = await member("slow-reader");
     const visitor = await member("non-enrolled-reader");
     const bookId = await seedReadingBook(handle.client, {
@@ -315,8 +315,9 @@ describe("P3 | search privacy", () => {
     expect(guest.groups.book_chapters).toEqual([]);
     expect(enrolled.groups.book_chapters.map(({ href }) => href)).toEqual([
       "/reading/slow-book#chapter-1",
+      "/reading/slow-book#chapter-2",
     ]);
-    expect(enrolled.myBubbles).toEqual([]);
+    expect(enrolled.myBubbles).toMatchObject([{ href: "/reading/slow-book#bubble-later-note" }]);
     expect(unenrolled.groups.book_chapters.map(({ href }) => href)).toEqual([
       "/reading/slow-book#chapter-1",
       "/reading/slow-book#chapter-2",

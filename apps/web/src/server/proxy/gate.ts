@@ -2,7 +2,7 @@ import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { hashSessionToken } from "../auth/session";
 import { WORK_AUTHOR_SQL } from "../media/access";
 import { hasGrant, canPlanEvents } from "../auth/management.ts";
-import { readingGateSql } from "../reading/permissions.ts";
+import { readingBodySql, readingOverviewSql } from "../reading/permissions.ts";
 import { FORBIDDEN_TARGET, LOGIN_FALLBACK } from "./internal-signature";
 
 export interface ProxyActor {
@@ -160,8 +160,13 @@ export async function resolveProxyActor(
   const result = await client.execute({
     sql: `SELECT s.id AS session_id, u.id AS user_id, u.username, u.role, u.status, u.is_active
             FROM sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.token_hash = ? AND s.expires_at > ?`,
-    args: [hashSessionToken(sessionToken), nowIso],
+           WHERE s.token_hash = ? AND s.session_kind = 'web' AND s.expires_at > ?
+             AND u.status = 'active' AND u.is_active = 1
+             AND (s.parent_session_id IS NULL OR EXISTS (
+               SELECT 1 FROM sessions parent WHERE parent.id = s.parent_session_id
+               AND parent.user_id = s.user_id AND parent.session_kind = 'device' AND parent.expires_at > ?
+             ))`,
+    args: [hashSessionToken(sessionToken, "web"), nowIso, nowIso],
   });
   const row = result.rows[0];
   if (!row) return null;
@@ -376,34 +381,39 @@ async function gateReading(
       return loginRedirect(pathname, search, false);
     }
     const overview = await client.execute({
-      sql: "SELECT status FROM reading_books WHERE slug = ? LIMIT 1",
-      args: [slug],
+      sql: `SELECT b.status, ${readingOverviewSql()} AS can_view FROM reading_books b
+            LEFT JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
+            WHERE b.slug = ? LIMIT 1`,
+      args: [actor?.id ?? null, slug],
     });
     const book = overview.rows[0];
     if (!book) return deny(404, "reading_book_not_found", { noindex: true });
     if (book["status"] === "taken_down") return forbidden("reading_book_taken_down");
+    if (!Number(book["can_view"])) return deny(404, "reading_book_not_found", { noindex: true });
     return pass(actor, "reading_overview");
   }
   if (!actor) return forbidden("reading_guest");
   const chapterIndex =
     chapterSegment && /^\d+$/.test(chapterSegment) ? Number(chapterSegment) : null;
   if (chapterIndex !== null && !Number.isSafeInteger(chapterIndex)) {
-    return forbidden("reading_spoiler_lock");
+    return deny(404, "reading_chapter_invalid", { noindex: true });
   }
   const result = await client.execute({
     sql: `SELECT b.status, enr.id AS enrollment_id,
-                 ${readingGateSql("COALESCE(?, enr.last_chapter_index)")} AS can_read
+                 ${readingBodySql()} AS can_read
             FROM reading_books b
-            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
+            JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
            WHERE b.slug = ? LIMIT 1`,
-    args: [chapterIndex, actor.id, slug],
+    args: [actor.id, slug],
   });
   const row = result.rows[0];
   if (!row) return deny(404, "reading_book_not_found", { noindex: true });
   if (row["status"] === "taken_down") return forbidden("reading_book_taken_down");
   const enrolled = row["enrollment_id"] !== null;
   if (Number(row["can_read"]) !== 1) {
-    return forbidden(enrolled ? "reading_spoiler_lock" : "reading_not_enrolled");
+    return forbidden("reading_not_enrolled");
   }
   return pass(actor, enrolled ? "reading_enrolled" : "reading_concluded_readonly");
 }

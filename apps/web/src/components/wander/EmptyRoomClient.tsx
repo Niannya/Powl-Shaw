@@ -1,6 +1,12 @@
 "use client";
 
 import { defaultRoomLayout, wrapRoomText, type RoomLayout } from "@/lib/ui/empty-room-layout";
+import {
+  fragmentMatchKey,
+  matchLegacyFragment,
+  quoteParameters,
+  type QuoteVersions,
+} from "./quote-identity";
 import { RoomTypesetting } from "./RoomTypesetting";
 import styles from "./RoomTypesetting.module.css";
 import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
@@ -69,7 +75,9 @@ interface RoomCanvasBlock {
   readonly pinned: boolean;
   readonly layout?: RoomLayout | undefined;
   /** Present for `quote_ref` blocks so `#room=` encodes compact public references only. */
-  readonly fragment?: WanderFragmentDto;
+  readonly fragment?: WanderFragmentDto & QuoteVersions;
+  /** Original decoded `quote_ref` payload preserved verbatim so re-encoding never strips chapter/revision coordinates or downgrades unresolved references. */
+  readonly quoteRef?: Extract<EmptyRoomBlock, { kind: "quote_ref" }>;
 }
 
 type SilkLinkPair = readonly [string, string];
@@ -125,15 +133,6 @@ function makeShortBlockId(existing: ReadonlySet<string>): string {
   return `b${Date.now().toString(36).slice(-6)}`;
 }
 
-function fragmentMatchKey(
-  workSlug: string,
-  paragraphIndex: number,
-  offsetStart: number,
-  offsetEnd: number,
-): string {
-  return `${workSlug}:${paragraphIndex}:${offsetStart}-${offsetEnd}`;
-}
-
 function toContractState(
   blocks: readonly RoomCanvasBlock[],
   links: readonly SilkLinkPair[],
@@ -152,12 +151,22 @@ function toContractState(
       pinned: b.pinned,
       layout: b.layout,
     };
+    if (b.kind === "quote_ref" && b.quoteRef) {
+      return {
+        ...b.quoteRef,
+        ...base,
+        kind: "quote_ref" as const,
+      };
+    }
     if (b.kind === "quote_ref" && b.fragment) {
       return {
         ...base,
         kind: "quote_ref" as const,
         sourceKind: b.fragment.kind,
         workSlug: b.fragment.workSlug,
+        chapterSlug: b.fragment.chapterSlug,
+        contentRevision: b.fragment.contentRevision,
+        textVersion: b.fragment.textVersion,
         paragraphIndex: b.fragment.paragraphIndex,
         offsetStart: b.fragment.offsetStart,
         offsetEnd: b.fragment.offsetEnd,
@@ -323,10 +332,7 @@ export function EmptyRoomClient({
   const fragmentByMatchKey = useMemo(() => {
     const map = new Map<string, WanderFragmentDto>();
     for (const frag of fragments) {
-      map.set(
-        fragmentMatchKey(frag.workSlug, frag.paragraphIndex, frag.offsetStart, frag.offsetEnd),
-        frag,
-      );
+      map.set(fragmentMatchKey(frag), frag);
     }
     return map;
   }, [fragments]);
@@ -465,13 +471,7 @@ export function EmptyRoomClient({
             layout: block.layout,
           };
         }
-        const key = fragmentMatchKey(
-          block.workSlug,
-          block.paragraphIndex,
-          block.offsetStart,
-          block.offsetEnd,
-        );
-        const matched = fragmentByMatchKey.get(key);
+        const matched = matchLegacyFragment(block, fragmentByMatchKey);
         return {
           id: block.id,
           kind: "quote_ref",
@@ -485,6 +485,7 @@ export function EmptyRoomClient({
           rotation: block.rotation,
           pinned: block.pinned,
           layout: block.layout,
+          quoteRef: block,
           ...(matched ? { fragment: matched } : {}),
         };
       });
@@ -497,60 +498,38 @@ export function EmptyRoomClient({
 
       const unresolved = decoded.state.blocks.filter(
         (b): b is Extract<EmptyRoomBlock, { kind: "quote_ref" }> =>
-          b.kind === "quote_ref" &&
-          !fragmentByMatchKey.has(
-            fragmentMatchKey(b.workSlug, b.paragraphIndex, b.offsetStart, b.offsetEnd),
-          ),
+          b.kind === "quote_ref" && !matchLegacyFragment(b, fragmentByMatchKey),
       );
       if (unresolved.length === 0) return;
 
       const resolved = await Promise.all(
         unresolved.map(async (refBlock) => {
           try {
-            const res = await fetch(`/api/works/${encodeURIComponent(refBlock.workSlug)}/preview`, {
-              signal: controller.signal,
-            });
+            // P0-02: Resolve exact original sentence via pure-public `no-store` quote-resolve endpoint;
+            // never fall back to `/preview` summary or degrade an unresolved quote_ref into user_note.
+            const params = quoteParameters(refBlock);
+            const res = await fetch(
+              `/api/works/${encodeURIComponent(refBlock.workSlug)}/quote-resolve?${params.toString()}`,
+              { signal: controller.signal, cache: "no-store" },
+            );
             if (!res.ok) return null;
-            const raw = (await res.json()) as Record<string, unknown>;
-            const rec =
-              typeof raw["preview"] === "object" && raw["preview"] !== null
-                ? (raw["preview"] as Record<string, unknown>)
-                : raw;
-            const excerpt =
-              typeof rec["excerpt"] === "string"
-                ? rec["excerpt"]
-                : typeof rec["subtitleHook"] === "string"
-                  ? rec["subtitleHook"]
-                  : "";
-            if (!excerpt) return null;
-            const title = typeof rec["title"] === "string" ? rec["title"] : refBlock.workSlug;
-            const bylines = rec["bylines"] as
-              | { kind?: string; stageAliasCode?: string; authors?: { displayName?: string }[] }
-              | undefined;
-            let authorLabel = "";
-            if (bylines?.kind === "anonymous" && typeof bylines.stageAliasCode === "string") {
-              authorLabel = bylines.stageAliasCode;
-            } else if (bylines?.kind === "signed" && Array.isArray(bylines.authors)) {
-              authorLabel = bylines.authors
-                .map((a) => (typeof a?.displayName === "string" ? a.displayName : ""))
-                .filter(Boolean)
-                .join(" · ");
-            } else if (typeof rec["authorLabel"] === "string") {
-              authorLabel = rec["authorLabel"];
-            }
+            const payload = (await res.json()) as { status?: string; quoteText?: string };
+            if (payload.status !== "ok" || typeof payload.quoteText !== "string") return null;
+            const exactQuote = payload.quoteText;
             return {
               id: refBlock.id,
-              text: excerpt.slice(0, 96),
+              key: fragmentMatchKey(refBlock),
+              text: exactQuote,
               fragment: {
-                fragmentId: `preview:${refBlock.workSlug}:${refBlock.paragraphIndex}`,
+                fragmentId: "quote:" + fragmentMatchKey(refBlock),
                 kind: refBlock.sourceKind ?? "work_quote",
                 workSlug: refBlock.workSlug,
                 paragraphIndex: refBlock.paragraphIndex,
                 offsetStart: refBlock.offsetStart,
                 offsetEnd: refBlock.offsetEnd,
-                text: excerpt.slice(0, 96),
-                sourceTitle: title,
-                sourceAuthorLabel: authorLabel,
+                text: exactQuote,
+                sourceTitle: refBlock.workSlug,
+                sourceAuthorLabel: "",
                 sourceHref: `/works/${refBlock.workSlug}`,
               } satisfies WanderFragmentDto,
             };
@@ -569,7 +548,9 @@ export function EmptyRoomClient({
       setBlocks((prev) =>
         prev.map((block) => {
           const patch = patches.get(block.id);
-          return patch ? { ...block, text: patch.text, fragment: patch.fragment } : block;
+          return patch && block.quoteRef && fragmentMatchKey(block.quoteRef) === patch.key
+            ? { ...block, text: patch.text, fragment: patch.fragment }
+            : block;
         }),
       );
     };

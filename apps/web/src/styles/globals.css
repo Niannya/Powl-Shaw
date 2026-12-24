@@ -2966,3 +2966,22 @@ html[data-ps-native-app="1"] button {
     }
   }
 }
+
+/* Unlayered PowlShawCommunity/2 fusion override (`R-2 / A7`): outranks @layer utilities without !important */
+html[data-ps-community-fusion="1"] {
+  --app-bottom-nav-h: 0px;
+}
+
+html[data-ps-community-fusion="1"] .ps-app-bottom-nav {
+  display: none;
+}
+
+html[data-ps-community-fusion="1"] header[data-ps-editorial-header] {
+  --header-main-h: 58px;
+  --bg-header-frost: var(--bg-page);
+  --tw-backdrop-blur: ;
+  background-color: var(--bg-page);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-height: 58px;
+}

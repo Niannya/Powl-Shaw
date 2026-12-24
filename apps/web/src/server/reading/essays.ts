@@ -23,7 +23,13 @@ import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts"
 import { enforceActionRateLimit } from "../auth/rate-limit.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
-import { findReadingBookBySlug, READING_GATE_SQL } from "./permissions.ts";
+import {
+  findReadingBookBySlug,
+  findReaderBook,
+  readingOverviewSql,
+  readingPublicSql,
+  readingInteractionSql,
+} from "./permissions.ts";
 import { rebuildEssaySearchDocument } from "../search/documents.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
@@ -110,8 +116,8 @@ export async function loadMyBookEssayWorkspace(
   actorId: string,
   bookSlug: string,
 ): Promise<BookEssayWorkspaceResult> {
-  const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") {
+  const book = await findReaderBook(client, bookSlug, actorId);
+  if (!book) {
     return { ok: false, code: "book_unavailable", status: 404 };
   }
   const [essays, highlights] = await Promise.all([
@@ -129,8 +135,9 @@ export async function loadMyBookEssayWorkspace(
               FROM margin_bubbles m
               JOIN reading_chapters ch ON m.target_type = 'book_chapter' AND ch.id = m.target_id
               JOIN reading_books b ON b.id = ch.book_id
-              LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-             WHERE m.user_id = ? AND b.id = ? AND ${READING_GATE_SQL}
+              JOIN users viewer ON viewer.id = ?
+              JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+             WHERE m.user_id = ? AND b.id = ? AND ${readingInteractionSql()}
              ORDER BY ch.chapter_index ASC, m.created_at ASC, m.id ASC`,
       args: [actorId, actorId, book.id],
     }),
@@ -138,7 +145,7 @@ export async function loadMyBookEssayWorkspace(
   return {
     ok: true,
     bookSlug,
-    totalChapters: book.total_chapters,
+    totalChapters: book.totalChapters,
     myEssays: essays.rows.map((row) => ({
       essayRef: String(row["id"]),
       authorSlug: String(row["author_slug"]),
@@ -165,15 +172,7 @@ export async function loadMyBookEssayWorkspace(
   };
 }
 
-/**
- * One essay's full body for a signed-in reader.
- *
- * `07 §4 R4`: `members_only` means "any authenticated member", exactly like a
- * members-only work or salon post. The caller already required a session, so
- * both visible states resolve here; only `taken_down` and unknown ids deny.
- * Restricting this to the author alone made the writer option a write-only row
- * (search returned the hit, the reader answered 404 for every member).
- */
+/** Public and members-only essays follow overview visibility, including former catalog books. */
 export async function loadExpandedReadingEssay(
   client: Reader,
   actorId: string | null,
@@ -190,18 +189,16 @@ export async function loadExpandedReadingEssay(
 } | null> {
   const result = await client.execute({
     sql: `SELECT e.id, e.title, e.content_html, e.has_spoiler_warning,
-                 e.max_spoiler_chapter_index, e.created_at, a.slug, a.display_name,
-                 a.claimed_by_user_id
+                 e.max_spoiler_chapter_index, e.created_at, a.slug, a.display_name
             FROM reading_essays e
-            JOIN reading_books b ON b.id = e.book_id AND b.status <> 'taken_down'
+            JOIN reading_books b ON b.id = e.book_id
+            LEFT JOIN users viewer ON viewer.id = ? AND viewer.status='active' AND viewer.is_active=1
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
             JOIN authors a ON a.id = e.author_id
-           WHERE b.slug = ? AND e.id = ?
-             AND (
-               e.visibility = 'public'
-               OR (? IS NOT NULL AND (e.visibility = 'members_only' OR a.claimed_by_user_id = ?))
-             )
+           WHERE b.slug = ? AND e.id = ? AND ${readingOverviewSql()}
+             AND (e.visibility = 'public' OR (e.visibility = 'members_only' AND viewer.id IS NOT NULL))
            LIMIT 1`,
-    args: [bookSlug, essayRef, actorId, actorId],
+    args: [actorId, bookSlug, essayRef],
   });
   const row = result.rows[0];
   if (!row) return null;
@@ -255,13 +252,15 @@ export async function loadReadingEssayDetail(
     sql: `SELECT e.id, e.title, e.content_html, e.visibility, e.has_spoiler_warning,
                  e.max_spoiler_chapter_index, e.created_at,
                  b.slug AS book_slug, b.title AS book_title, b.book_author AS book_author,
-                 a.slug AS author_slug, a.display_name AS author_display_name
+                 a.slug AS author_slug, a.display_name AS author_display_name, viewer.id IS NOT NULL AS signed_in
             FROM reading_essays e
-            JOIN reading_books b ON b.id = e.book_id AND b.status <> 'taken_down'
+            JOIN reading_books b ON b.id = e.book_id
+            LEFT JOIN users viewer ON viewer.id = ? AND viewer.status='active' AND viewer.is_active=1
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
             JOIN authors a ON a.id = e.author_id
-           WHERE b.slug = ? AND e.id = ?
+           WHERE b.slug = ? AND e.id = ? AND ${readingOverviewSql()}
            LIMIT 1`,
-    args: [bookSlug, essayRef],
+    args: [actorId, bookSlug, essayRef],
   });
   const row = result.rows[0];
   if (!row) return { kind: "not_found" };
@@ -269,7 +268,7 @@ export async function loadReadingEssayDetail(
   const visibility = String(row["visibility"]) as ReadingEssayRow["visibility"];
   const resolvedBookSlug = String(row["book_slug"]);
   const bookTitle = String(row["book_title"]);
-  if (visibility !== "public" && actorId === null) {
+  if (visibility !== "public" && !Number(row["signed_in"])) {
     return { kind: "login_required", bookSlug: resolvedBookSlug, bookTitle };
   }
 
@@ -338,8 +337,8 @@ export async function upsertReadingEssay(
     };
   }
 
-  const book = await findReadingBookBySlug(client, input.bookSlug);
-  if (!book || book.status === "taken_down") {
+  const book = await findReaderBook(client, input.bookSlug, actorId);
+  if (!book) {
     return { ok: false, code: "book_unavailable", status: 404 };
   }
 
@@ -364,15 +363,15 @@ export async function upsertReadingEssay(
   const chapter = input.maxSpoilerChapterIndex;
   if (
     chapter !== null &&
-    (!Number.isInteger(chapter) || chapter < 1 || chapter > book.total_chapters)
+    (!Number.isInteger(chapter) || chapter < 1 || chapter > book.totalChapters)
   ) {
     return { ok: false, code: "invalid_chapter", status: 400 };
   }
 
   const nowIso = now.toISOString();
   const result = await withWriteTransaction(client, async (tx) => {
-    const current = await findReadingBookBySlug(tx, input.bookSlug);
-    if (!current || current.id !== book.id || current.status === "taken_down") {
+    const current = await findReaderBook(tx, input.bookSlug, actorId);
+    if (!current || current.id !== book.id) {
       return { ok: false, code: "book_unavailable", status: 404 } as const;
     }
     const existing = await tx.execute({
@@ -430,7 +429,7 @@ export async function upsertReadingEssay(
   return result;
 }
 
-/** Public overview projection: spoiler HTML is folded and taken-down books resolve to no rows. */
+/** Only public essays from publicly listed books enter this projection. */
 export async function listPublicReadingEssays(
   client: Reader,
   bookSlug: string,
@@ -439,7 +438,7 @@ export async function listPublicReadingEssays(
   if (!book || book.status === "taken_down") return [];
   const result = await client.execute({
     sql: `SELECT e.* FROM reading_essays e JOIN reading_books b ON b.id = e.book_id
-           WHERE e.book_id = ? AND e.visibility = 'public' AND b.status <> 'taken_down'
+           WHERE e.book_id = ? AND e.visibility = 'public' AND ${readingPublicSql()}
            ORDER BY e.created_at DESC, e.id DESC`,
     args: [book.id],
   });

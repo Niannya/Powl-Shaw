@@ -14,8 +14,9 @@ export interface SessionActor {
   status: "active" | "suspended" | "deactivated";
 }
 
-export function hashSessionToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
+export function hashSessionToken(token: string, kind: "web" | "device" = "web"): string {
+  // Separate storage namespaces even for older cookie-only proxy lookups.
+  return (kind === "device" ? "device:" : "") + createHash("sha256").update(token).digest("hex");
 }
 
 /**
@@ -36,6 +37,7 @@ export function readCookie(header: string | null, name: string): string | null {
 }
 
 export function readSessionToken(request: Request): string | null {
+  if (request.headers.has("authorization")) return null;
   return readCookie(request.headers.get("cookie"), SESSION_COOKIE);
 }
 
@@ -44,13 +46,19 @@ export async function getSessionActor(
   client: LibsqlClient,
   token: string | null,
   now = new Date(),
+  kind: "web" | "device" = "web",
 ): Promise<SessionActor | null> {
   if (!token) return null;
   const result = await client.execute({
     sql: `SELECT u.id AS id, u.username AS username, u.role AS role, u.status AS status, u.is_active AS is_active
             FROM sessions s JOIN users u ON u.id = s.user_id
-           WHERE s.token_hash = ? AND s.expires_at > ?`,
-    args: [hashSessionToken(token), now.toISOString()],
+           WHERE s.token_hash = ? AND s.session_kind = ? AND s.expires_at > ?
+             AND (s.parent_session_id IS NULL OR EXISTS (
+               SELECT 1 FROM sessions parent
+               WHERE parent.id = s.parent_session_id AND parent.user_id = s.user_id
+                 AND parent.session_kind = 'device' AND parent.expires_at > ?
+             ))`,
+    args: [hashSessionToken(token, kind), kind, now.toISOString(), now.toISOString()],
   });
   const row = result.rows[0];
   if (!row || row["status"] !== "active" || Number(row["is_active"] ?? 0) !== 1) return null;

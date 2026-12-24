@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; frame-src 'self' blob:; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>阅读</title>
+    <style>
+      html,
+      body,
+      iframe {
+        margin: 0;
+        border: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+        overflow: hidden;
+      }
+    </style>
+    <script type="module" src="/src/reader/sandbox-runtime.ts"></script>
+  </head>
+  <body>
+    <iframe title="正文" sandbox="allow-same-origin"></iframe>
+  </body>
+</html>

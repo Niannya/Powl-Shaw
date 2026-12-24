@@ -205,7 +205,7 @@
       "expect": "deny403"
     },
     {
-      "id": "books-enrolled-within-lock",
+      "id": "books-enrolled-at-progress",
       "route": "books",
       "ref": "b1",
       "file": "b1-2.webp",
@@ -213,12 +213,12 @@
       "expect": "allow"
     },
     {
-      "id": "books-enrolled-beyond-lock",
+      "id": "books-enrolled-beyond-progress",
       "route": "books",
       "ref": "b1",
       "file": "b1-5.webp",
       "actor": "member",
-      "expect": "deny403"
+      "expect": "allow"
     },
     {
       "id": "books-concluded-no-enrollment",

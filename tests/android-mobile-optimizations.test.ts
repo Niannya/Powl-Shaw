@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
@@ -13,112 +14,124 @@ function readRepoFile(relPath: string): string {
 
 describe("Android client optimizations & security hardening", () => {
   it("builds offline.html without raw innerHTML sinks and includes hardened sanitizer & UX hooks", () => {
-    execFileSync(process.execPath, [resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs")], {
-      cwd: repoRoot,
-    });
-
-    const offlineHtml = readRepoFile("apps/mobile/dist/offline.html");
-    const indexHtml = readRepoFile("apps/mobile/dist/index.html");
-
-    // XSS fix: never mount cached HTML directly via readerBodyEl.innerHTML
-    expect(offlineHtml).not.toContain("readerBodyEl.innerHTML");
-    expect(offlineHtml).toContain("function sanitizeHtmlToFragment");
-    expect(offlineHtml).toContain("readerBodyEl.appendChild(sanitizeHtmlToFragment");
-    expect(offlineHtml).toContain("vbscript:");
-    expect(offlineHtml).toContain("data:text/html");
-    expect(offlineHtml).toContain("formaction");
-
-    // Verify sanitizeHtmlToFragment logic strips dangerous elements/attrs while keeping prose
-    const fnMatch = /function sanitizeHtmlToFragment\(html\) \{[\s\S]*?\n        \}/.exec(
-      offlineHtml,
-    );
-    expect(fnMatch?.[0]).toBeTruthy();
-
-    // Minimal DOM simulation for verifying attribute & tag filtering rules
-    const removedTags: string[] = [];
-    const removedAttrs: string[] = [];
-    const makeEl = (tag: string, attrs: Record<string, string>) => {
-      const attrMap = new Map(Object.entries(attrs));
-      return {
-        tag,
-        parentNode: {
-          removeChild: () => removedTags.push(tag),
+    const outDir = mkdtempSync(resolve(tmpdir(), "powlshaw-shell-test-"));
+    try {
+      execFileSync(
+        process.execPath,
+        [resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs"), "--out-dir", outDir],
+        {
+          cwd: repoRoot,
         },
-        get attributes() {
-          return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
-        },
-        removeAttribute(name: string) {
-          removedAttrs.push(`${tag}:${name}`);
-          attrMap.delete(name);
+      );
+
+      const offlineHtml = readFileSync(resolve(outDir, "offline.html"), "utf8");
+      const indexHtml = readFileSync(resolve(outDir, "index.html"), "utf8");
+
+      // XSS fix: never mount cached HTML directly via readerBodyEl.innerHTML
+      expect(offlineHtml).not.toContain("readerBodyEl.innerHTML");
+      expect(offlineHtml).toContain("function sanitizeHtmlToFragment");
+      expect(offlineHtml).toContain("readerBodyEl.appendChild(sanitizeHtmlToFragment");
+      expect(offlineHtml).toContain("vbscript:");
+      expect(offlineHtml).toContain("data:text/html");
+      expect(offlineHtml).toContain("formaction");
+
+      // Verify sanitizeHtmlToFragment logic strips dangerous elements/attrs while keeping prose
+      const fnMatch = /function sanitizeHtmlToFragment\(html\) \{[\s\S]*?\n        \}/.exec(
+        offlineHtml,
+      );
+      expect(fnMatch?.[0]).toBeTruthy();
+
+      // Minimal DOM simulation for verifying attribute & tag filtering rules
+      const removedTags: string[] = [];
+      const removedAttrs: string[] = [];
+      const makeEl = (tag: string, attrs: Record<string, string>) => {
+        const attrMap = new Map(Object.entries(attrs));
+        return {
+          tag,
+          parentNode: {
+            removeChild: () => removedTags.push(tag),
+          },
+          get attributes() {
+            return [...attrMap.entries()].map(([name, value]) => ({ name, value }));
+          },
+          removeAttribute(name: string) {
+            removedAttrs.push(`${tag}:${name}`);
+            attrMap.delete(name);
+          },
+        };
+      };
+      const fakeBlocked = [makeEl("script", {}), makeEl("iframe", {})];
+      const fakeElements = [
+        makeEl("p", { onclick: "alert(1)", class: "verse" }),
+        makeEl("a", { href: "JaVaScRiPt:alert(1)" }),
+        makeEl("a", { href: "data:text/html,<script>x</script>" }),
+        makeEl("a", { href: "https://powlshaw.com/home" }),
+        makeEl("img", { src: "vbscript:msgbox(1)", onerror: "evil()" }),
+        makeEl("form", { formaction: "javascript:evil()" }),
+        makeEl("ruby", {}),
+        makeEl("rt", {}),
+      ];
+      const fakeTemplate = {
+        innerHTML: "",
+        content: {
+          querySelectorAll(selector: string) {
+            if (selector === "*") return fakeElements;
+            return fakeBlocked;
+          },
         },
       };
-    };
-    const fakeBlocked = [makeEl("script", {}), makeEl("iframe", {})];
-    const fakeElements = [
-      makeEl("p", { onclick: "alert(1)", class: "verse" }),
-      makeEl("a", { href: "JaVaScRiPt:alert(1)" }),
-      makeEl("a", { href: "data:text/html,<script>x</script>" }),
-      makeEl("a", { href: "https://powlshaw.com/home" }),
-      makeEl("img", { src: "vbscript:msgbox(1)", onerror: "evil()" }),
-      makeEl("form", { formaction: "javascript:evil()" }),
-      makeEl("ruby", {}),
-      makeEl("rt", {}),
-    ];
-    const fakeTemplate = {
-      innerHTML: "",
-      content: {
-        querySelectorAll(selector: string) {
-          if (selector === "*") return fakeElements;
-          return fakeBlocked;
-        },
-      },
-    };
-    const runSanitize = new Function(
-      "document",
-      "html",
-      `${fnMatch![0]}; return sanitizeHtmlToFragment(html);`,
-    );
-    runSanitize({ createElement: () => fakeTemplate }, "<p>test</p>");
+      const runSanitize = new Function(
+        "document",
+        "html",
+        `${fnMatch![0]}; return sanitizeHtmlToFragment(html);`,
+      );
+      runSanitize({ createElement: () => fakeTemplate }, "<p>test</p>");
 
-    expect(removedTags).toEqual(["script", "iframe"]);
-    expect(removedAttrs).toEqual(
-      expect.arrayContaining(["p:onclick", "a:href", "img:src", "img:onerror", "form:formaction"]),
-    );
-    expect(removedAttrs.filter((entry) => entry === "a:href")).toHaveLength(2);
+      expect(removedTags).toEqual(["script", "iframe"]);
+      expect(removedAttrs).toEqual(
+        expect.arrayContaining([
+          "p:onclick",
+          "a:href",
+          "img:src",
+          "img:onerror",
+          "form:formaction",
+        ]),
+      );
+      expect(removedAttrs.filter((entry) => entry === "a:href")).toHaveLength(2);
 
-    // Offline center upgrades
-    expect(offlineHtml).toContain("new AbortController()");
-    expect(offlineHtml).toContain("syncNativeBars");
-    expect(offlineHtml).toContain("SystemBars.setStyle");
-    expect(offlineHtml).toContain("offline-library/appearance.json");
-    expect(offlineHtml).toContain("window.__psHandleNativeBack");
-    expect(offlineHtml).toContain("ps-mobile-offline-scroll:");
-    expect(offlineHtml).toContain('fetch("/__ps_reset_host", { method: "POST" })');
-    expect(offlineHtml).toContain("networkStatusChange");
-    expect(offlineHtml).toContain("prefers-reduced-motion: reduce");
-    expect(offlineHtml).toContain("library-search");
-    expect(offlineHtml).toContain("removeOfflineItem");
+      // Offline center upgrades
+      expect(offlineHtml).toContain("new AbortController()");
+      expect(offlineHtml).toContain("syncNativeBars");
+      expect(offlineHtml).toContain("SystemBars.setStyle");
+      expect(offlineHtml).toContain("offline-library/appearance.json");
+      expect(offlineHtml).toContain("window.__psHandleNativeBack");
+      expect(offlineHtml).toContain("ps-mobile-offline-scroll:");
+      expect(offlineHtml).toContain('fetch("/__ps_reset_host", { method: "POST" })');
+      expect(offlineHtml).toContain("networkStatusChange");
+      expect(offlineHtml).toContain("prefers-reduced-motion: reduce");
+      expect(offlineHtml).toContain("library-search");
+      expect(offlineHtml).toContain("removeOfflineItem");
 
-    // Boot shell shares the same safety invariants
-    expect(indexHtml).not.toContain("readerBodyEl.innerHTML");
-    expect(indexHtml).toContain("window.__psHandleNativeBack");
+      // Boot shell shares the same safety invariants
+      expect(indexHtml).not.toContain("readerBodyEl.innerHTML");
+      expect(indexHtml).toContain("window.__psHandleNativeBack");
+    } finally {
+      rmSync(outDir, { recursive: true, force: true });
+    }
   });
 
   it("hardens MainActivity, PowlShawClipboardPlugin, Manifest, FileProvider, Gradle, and ProGuard", () => {
     const mainActivity = readRepoFile(
       "apps/mobile/android/app/src/main/java/com/powlshaw/app/MainActivity.java",
     );
-    expect(mainActivity).toContain("CookieManager.getInstance().flush()");
+    // V2 local-first shell: single predictive-back callback, native plugins registered, zero remote V1 URL navigation
+    expect(mainActivity).toContain("OnBackPressedCallback");
+    expect(mainActivity).toContain("PowlShawDeviceBridgePlugin");
+    expect(mainActivity).toContain("PowlShawInboundImportPlugin");
     expect(mainActivity).toContain("onRenderProcessGone");
-    expect(mainActivity).toContain("setAlgorithmicDarkeningAllowed(false)");
-    expect(mainActivity).toContain("setForceDark(WebSettings.FORCE_DARK_OFF)");
-    expect(mainActivity).toContain("PowlShawAndroidUtils.shouldIgnoreWebViewError");
-    expect(mainActivity).toContain("PowlShawAndroidUtils.isValidCustomHost");
-    expect(mainActivity).toContain("__psHandleNativeBack");
-    expect(mainActivity).toContain("shouldInterceptRequest");
-    expect(mainActivity).toContain("/__ps_reset_host");
-    expect(mainActivity).toContain("handleShortcutIntent");
-    expect(mainActivity).toContain("onConfigurationChanged");
+    expect(mainActivity).toContain("CookieManager.getInstance().flush()");
+    expect(mainActivity).not.toContain("https://powlshaw.com");
+    expect(mainActivity).not.toContain("FLAG_SECURE");
 
     const clipboard = readRepoFile(
       "apps/mobile/android/app/src/main/java/com/powlshaw/app/PowlShawClipboardPlugin.java",
@@ -131,13 +144,14 @@ describe("Android client optimizations & security hardening", () => {
 
     const manifest = readRepoFile("apps/mobile/android/app/src/main/AndroidManifest.xml");
     expect(manifest).toContain('android:hardwareAccelerated="true"');
-    expect(manifest).toContain("android.app.shortcuts");
+    expect(manifest).toContain('android:allowBackup="false"');
+    expect(manifest).toContain('android:enableOnBackInvokedCallback="true"');
+    expect(manifest).not.toContain("application/pdf");
 
     const shortcuts = readRepoFile("apps/mobile/android/app/src/main/res/xml/shortcuts.xml");
-    expect(shortcuts).toContain("offline_library");
-    expect(shortcuts).toContain("reading");
-    expect(shortcuts).toContain("salon");
-    expect(shortcuts).toContain("offline_network");
+    // V2 cleans out conflicting V1 static shortcuts; dynamic shortcuts are managed by PowlShawDeviceBridgePlugin
+    expect(shortcuts).toContain("<shortcuts");
+    expect(shortcuts).not.toContain("offline_network");
 
     const filePaths = readRepoFile("apps/mobile/android/app/src/main/res/xml/file_paths.xml");
     expect(filePaths).not.toContain("<external-path");
@@ -185,8 +199,17 @@ describe("Android client optimizations & security hardening", () => {
 
   describe("offline center reader", () => {
     const readBuiltShell = () => {
-      execFileSync(process.execPath, [resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs")]);
-      return readRepoFile("apps/mobile/dist/offline.html");
+      const outDir = mkdtempSync(resolve(tmpdir(), "powlshaw-shell-reader-"));
+      try {
+        execFileSync(process.execPath, [
+          resolve(repoRoot, "apps/mobile/scripts/build-shell.mjs"),
+          "--out-dir",
+          outDir,
+        ]);
+        return readFileSync(resolve(outDir, "offline.html"), "utf8");
+      } finally {
+        rmSync(outDir, { recursive: true, force: true });
+      }
     };
     /** Runs functions of the shipped script as they are, with the page state they need passed in. */
     const evaluate = <T>(html: string, names: string[], globals: Record<string, unknown>): T => {
@@ -307,7 +330,8 @@ describe("Android client optimizations & security hardening", () => {
     );
     expect(activity).toContain("PowlShawAndroidUtils.extractNetErrorToken(description)");
     expect(activity).toContain("PowlShawAndroidUtils.isRepeatedCrash(");
-    expect(activity).toContain("doUpdateVisitedHistory");
-    expect(activity).toContain("savedInstanceState == null && handleShortcutIntent(getIntent())");
+    expect(activity).toContain("savedInstanceState == null) dispatch(launch, true)");
+    expect(activity).toContain("device.openShortcut(intent)");
+    expect(activity).toContain("inbound.receive(intent");
   });
 });

@@ -3,7 +3,13 @@ import { z } from "@powlshaw/contracts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { enforceNamedAction } from "../auth/rate-limit.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { findEnrollment, findReadingBookBySlug, loadChapterAccess } from "./permissions.ts";
+import {
+  findReaderBook,
+  findReadingBookBySlug,
+  loadChapterAccess,
+  readingLive,
+  readingBodySql,
+} from "./permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -50,44 +56,35 @@ export async function listBookBookmarks(
   | { readonly ok: false; readonly code: string; readonly status: 401 | 403 | 404 }
 > {
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
-  const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
-  const enrollment = await findEnrollment(client, book.id, actorId);
-  const canRead =
-    enrollment !== null ||
-    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
-  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
+  const book = await findReaderBook(client, bookSlug, actorId);
+  if (!book) return { ok: false, code: "not_found", status: 404 };
+  if (!book.canRead) return { ok: false, code: "not_enrolled", status: 403 };
 
   const res = await client.execute({
     sql: `SELECT bm.id, c.chapter_index AS chapter_index, bm.paragraph_index, bm.char_offset,
                  bm.quote_snippet, bm.note_label, bm.created_at, bm.updated_at,
                  c.title AS chapter_title
             FROM reading_bookmarks bm
-            JOIN reading_chapters c ON c.id = bm.chapter_id
-           WHERE bm.book_id = ? AND bm.user_id = ?
+            JOIN reading_chapters c ON c.id = bm.chapter_id AND c.book_id = bm.book_id
+            JOIN reading_books b ON b.id = c.book_id
+            JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+           WHERE bm.book_id = ? AND bm.user_id = viewer.id AND ${readingBodySql()}
            ORDER BY c.chapter_index ASC, bm.paragraph_index ASC, bm.created_at DESC`,
-    args: [book.id, actorId],
+    args: [actorId, book.id],
   });
 
-  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
-  const frontier = enrollment?.last_chapter_index ?? 0;
-
-  const bookmarks: ReadingBookmarkDto[] = res.rows
-    .filter((row) => {
-      if (!spoilerOn) return true;
-      return n(row["chapter_index"]) <= frontier;
-    })
-    .map((row) => ({
-      id: s(row["id"]),
-      chapterIndex: n(row["chapter_index"]),
-      chapterTitle: s(row["chapter_title"]),
-      paragraphIndex: n(row["paragraph_index"]),
-      charOffset: n(row["char_offset"]),
-      quoteSnippet: s(row["quote_snippet"]),
-      noteLabel: s(row["note_label"]),
-      createdDateLabel: s(row["created_at"]).slice(0, 10),
-      updatedAt: s(row["updated_at"]),
-    }));
+  const bookmarks: ReadingBookmarkDto[] = res.rows.map((row) => ({
+    id: s(row["id"]),
+    chapterIndex: n(row["chapter_index"]),
+    chapterTitle: s(row["chapter_title"]),
+    paragraphIndex: n(row["paragraph_index"]),
+    charOffset: n(row["char_offset"]),
+    quoteSnippet: s(row["quote_snippet"]),
+    noteLabel: s(row["note_label"]),
+    createdDateLabel: s(row["created_at"]).slice(0, 10),
+    updatedAt: s(row["updated_at"]),
+  }));
 
   return { ok: true, bookmarks };
 }
@@ -119,13 +116,7 @@ export async function upsertBookBookmark(
   const parsed = createBookmarkSchema.safeParse(rawInput);
   if (!parsed.success) return { ok: false, code: "invalid_input", status: 400 };
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
-
-  const access = await loadChapterAccess(client, book.id, actorId, parsed.data.chapterIndex);
-  if (!access.ok) {
-    const status = access.reason === "not_found" || access.reason === "taken_down" ? 404 : 403;
-    return { ok: false, code: access.reason, status };
-  }
+  if (!book || !readingLive(book)) return { ok: false, code: "not_found", status: 404 };
 
   const nowIso = new Date().toISOString();
   const quoteSnippet = parsed.data.quoteSnippet.replace(/\s+/g, " ").trim().slice(0, 160);
@@ -133,6 +124,16 @@ export async function upsertBookBookmark(
 
   // Enforce per-book bookmark cap atomically inside a write transaction to prevent TOCTOU bypass.
   const writeOutcome = await withWriteTransaction(client, async (tx) => {
+    const access = await loadChapterAccess(tx, book.id, actorId, parsed.data.chapterIndex);
+    if (!access.ok)
+      return {
+        ok: false as const,
+        code: access.reason,
+        status:
+          access.reason === "not_found" || access.reason === "taken_down"
+            ? (404 as const)
+            : (403 as const),
+      };
     const countCheck = (
       await tx.execute({
         sql: `SELECT COUNT(*) AS total,
@@ -181,11 +182,11 @@ export async function upsertBookBookmark(
     const savedId = savedRow ? s(savedRow["id"]) : candidateId;
     const savedCreatedAt = savedRow ? s(savedRow["created_at"]) : nowIso;
     const created = savedId === candidateId;
-    return { ok: true as const, savedId, savedCreatedAt, created };
+    return { ok: true as const, savedId, savedCreatedAt, created, access };
   });
 
   if (!writeOutcome.ok) return writeOutcome;
-  const { savedId, savedCreatedAt, created } = writeOutcome;
+  const { savedId, savedCreatedAt, created, access } = writeOutcome;
 
   return {
     ok: true,
@@ -205,7 +206,7 @@ export async function upsertBookBookmark(
 }
 
 export async function updateBookBookmarkNote(
-  client: Reader,
+  client: LibsqlClient,
   actorId: string | null,
   bookSlug: string,
   bookmarkId: string,
@@ -222,22 +223,25 @@ export async function updateBookBookmarkNote(
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
   const parsed = updateBookmarkNoteSchema.safeParse(rawInput);
   if (!parsed.success) return { ok: false, code: "invalid_input", status: 400 };
-  const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+  return withWriteTransaction(client, async (tx) => {
+    const book = await findReaderBook(tx, bookSlug, actorId);
+    if (!book?.canRead) return { ok: false as const, code: "not_found", status: 404 as const };
 
-  const noteLabel = parsed.data.noteLabel.trim().slice(0, 120);
-  const nowIso = new Date().toISOString();
-  const res = await client.execute({
-    sql: `UPDATE reading_bookmarks SET note_label = ?, updated_at = ?
+    const noteLabel = parsed.data.noteLabel.trim().slice(0, 120);
+    const nowIso = new Date().toISOString();
+    const res = await tx.execute({
+      sql: `UPDATE reading_bookmarks SET note_label = ?, updated_at = ?
            WHERE id = ? AND book_id = ? AND user_id = ?`,
-    args: [noteLabel, nowIso, bookmarkId, book.id, actorId],
+      args: [noteLabel, nowIso, bookmarkId, book.id, actorId],
+    });
+    if (res.rowsAffected === 0)
+      return { ok: false as const, code: "not_found", status: 404 as const };
+    return { ok: true as const, id: bookmarkId, noteLabel, updatedAt: nowIso };
   });
-  if (res.rowsAffected === 0) return { ok: false, code: "not_found", status: 404 };
-  return { ok: true, id: bookmarkId, noteLabel, updatedAt: nowIso };
 }
 
 export async function deleteBookBookmark(
-  client: Reader,
+  client: LibsqlClient,
   actorId: string | null,
   bookSlug: string,
   bookmarkId: string,
@@ -245,13 +249,16 @@ export async function deleteBookBookmark(
   { readonly ok: true } | { readonly ok: false; readonly code: string; readonly status: 401 | 404 }
 > {
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
-  const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+  return withWriteTransaction(client, async (tx) => {
+    const book = await findReaderBook(tx, bookSlug, actorId);
+    if (!book?.canRead) return { ok: false as const, code: "not_found", status: 404 as const };
 
-  const res = await client.execute({
-    sql: `DELETE FROM reading_bookmarks WHERE id = ? AND book_id = ? AND user_id = ?`,
-    args: [bookmarkId, book.id, actorId],
+    const res = await tx.execute({
+      sql: `DELETE FROM reading_bookmarks WHERE id = ? AND book_id = ? AND user_id = ?`,
+      args: [bookmarkId, book.id, actorId],
+    });
+    if (res.rowsAffected === 0)
+      return { ok: false as const, code: "not_found", status: 404 as const };
+    return { ok: true as const };
   });
-  if (res.rowsAffected === 0) return { ok: false, code: "not_found", status: 404 };
-  return { ok: true };
 }

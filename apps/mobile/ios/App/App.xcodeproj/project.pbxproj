@@ -16,6 +16,11 @@
 		504EC3121FED79650016851F /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 504EC3101FED79650016851F /* LaunchScreen.storyboard */; };
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
+		A1B2C3D42FE994010072D4E8 /* PowlShawSqlitePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */; };
+		A1B2C3D42FE994030072D4E8 /* PowlShawReaderHostPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */; };
+		A1B2C3D42FE994050072D4E8 /* PrivacyVeilManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */; };
+		A1B2C3D42FE994070072D4E8 /* PowlShawInboundImportPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */; };
+		A1B2C3D42FE994090072D4E8 /* PowlShawDeviceBridgePlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -30,6 +35,11 @@
 		50B271D01FEDC1A000F3C39B /* public */ = {isa = PBXFileReference; lastKnownFileType = folder; path = public; sourceTree = "<group>"; };
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
+		A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawSqlitePlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawReaderHostPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PrivacyVeilManager.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawInboundImportPlugin.swift; sourceTree = "<group>"; };
+		A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowlShawDeviceBridgePlugin.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -65,6 +75,7 @@
 			isa = PBXGroup;
 			children = (
 				9582B6822FE993A50072D4E8 /* SceneDelegate.swift */,
+				A1B2C3D42FE994100072D4E8 /* NativeIO */,
 				50379B222058CBB4000EE86E /* capacitor.config.json */,
 				504EC3071FED79650016851F /* AppDelegate.swift */,
 				504EC30B1FED79650016851F /* Main.storyboard */,
@@ -75,6 +86,18 @@
 				50B271D01FEDC1A000F3C39B /* public */,
 			);
 			path = App;
+			sourceTree = "<group>";
+		};
+		A1B2C3D42FE994100072D4E8 /* NativeIO */ = {
+			isa = PBXGroup;
+			children = (
+				A1B2C3D42FE994000072D4E8 /* PowlShawSqlitePlugin.swift */,
+				A1B2C3D42FE994020072D4E8 /* PowlShawReaderHostPlugin.swift */,
+				A1B2C3D42FE994040072D4E8 /* PrivacyVeilManager.swift */,
+				A1B2C3D42FE994060072D4E8 /* PowlShawInboundImportPlugin.swift */,
+				A1B2C3D42FE994080072D4E8 /* PowlShawDeviceBridgePlugin.swift */,
+			);
+			path = NativeIO;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -160,6 +183,11 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */,
+				A1B2C3D42FE994010072D4E8 /* PowlShawSqlitePlugin.swift in Sources */,
+				A1B2C3D42FE994030072D4E8 /* PowlShawReaderHostPlugin.swift in Sources */,
+				A1B2C3D42FE994050072D4E8 /* PrivacyVeilManager.swift in Sources */,
+				A1B2C3D42FE994070072D4E8 /* PowlShawInboundImportPlugin.swift in Sources */,
+				A1B2C3D42FE994090072D4E8 /* PowlShawDeviceBridgePlugin.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -300,14 +328,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 300;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.3.0;
 				OTHER_SWIFT_FLAGS = "$(inherited) \"-D\" \"COCOAPODS\" \"-DDEBUG\"";
 				PRODUCT_BUNDLE_IDENTIFIER = com.powlshaw.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -322,14 +350,14 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 300;
 				INFOPLIST_FILE = App/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 1.0;
+				MARKETING_VERSION = 0.3.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.powlshaw.app;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "";
