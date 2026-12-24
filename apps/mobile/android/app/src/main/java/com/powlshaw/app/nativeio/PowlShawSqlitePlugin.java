@@ -10,11 +10,12 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -180,9 +181,9 @@ public final class PowlShawSqlitePlugin extends Plugin {
             throw new IllegalArgumentException("Invalid partition file path");
         }
         File target = new File(root, rel).getCanonicalFile();
-        Path rootPath = root.toPath();
-        Path targetPath = target.toPath();
-        if (!targetPath.startsWith(rootPath) || targetPath.equals(rootPath)) {
+        String rootPrefix = root.getPath();
+        if (!rootPrefix.endsWith(File.separator)) rootPrefix = rootPrefix + File.separator;
+        if (!target.getPath().startsWith(rootPrefix)) {
             throw new IllegalArgumentException("Path escapes partition root");
         }
         return target;
@@ -190,10 +191,19 @@ public final class PowlShawSqlitePlugin extends Plugin {
 
     private static void deleteRecursive(File target) throws IOException {
         if (!target.exists()) return;
-        if (target.isDirectory() && !Files.isSymbolicLink(target.toPath())) {
+        File canonicalTarget = target.getCanonicalFile();
+        if (target.isDirectory()) {
             File[] children = target.listFiles();
             if (children != null) {
-                for (File child : children) deleteRecursive(child);
+                for (File child : children) {
+                    // Never follow symlinks pointing outside this directory
+                    File canonicalChildParent = child.getCanonicalFile().getParentFile();
+                    if (canonicalChildParent != null && canonicalChildParent.equals(canonicalTarget)) {
+                        deleteRecursive(child);
+                    } else if (!child.delete() && child.exists()) {
+                        throw new IOException("Failed to unlink " + child.getName());
+                    }
+                }
             }
         }
         if (!target.delete() && target.exists()) {
@@ -210,7 +220,9 @@ public final class PowlShawSqlitePlugin extends Plugin {
             if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
                 throw new IOException("Failed to create parent directory");
             }
-            Files.write(target.toPath(), text.getBytes(StandardCharsets.UTF_8));
+            try (FileOutputStream out = new FileOutputStream(target)) {
+                out.write(text.getBytes(StandardCharsets.UTF_8));
+            }
             return new JSObject();
         });
     }
@@ -219,7 +231,13 @@ public final class PowlShawSqlitePlugin extends Plugin {
         submit(call, () -> {
             File target = resolvePartitionPath(call);
             if (!target.isFile()) throw new IOException("File not found");
-            String text = new String(Files.readAllBytes(target.toPath()), StandardCharsets.UTF_8);
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            try (FileInputStream in = new FileInputStream(target)) {
+                byte[] chunk = new byte[8192];
+                int n;
+                while ((n = in.read(chunk)) != -1) buffer.write(chunk, 0, n);
+            }
+            String text = new String(buffer.toByteArray(), StandardCharsets.UTF_8);
             return new JSObject().put("text", text);
         });
     }

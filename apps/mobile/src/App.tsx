@@ -154,6 +154,7 @@ export function App() {
   const [byosPendingOps, setByosPendingOps] = useState(0);
   const [byosLastSyncAt, setByosLastSyncAt] = useState<string | undefined>(undefined);
   const pendingOAuthRef = useRef<{ provider: ByosProviderId; flow: Authorization } | null>(null);
+  const sessionSwitchGenRef = useRef(0);
   const [downloadedCoReading, setDownloadedCoReading] = useState(false);
   const [communitySheet, setCommunitySheet] = useState<{
     readonly url: string;
@@ -316,8 +317,18 @@ export function App() {
     if (hydrationState === "ready") {
       void hydrateAccountBooksFromPartition(scope, stateRef.current.books)
         .then((hydratedBooks) => {
-          if (!cancelled && hydratedBooks !== stateRef.current.books) {
-            setState((prev) => ({ ...prev, books: hydratedBooks }));
+          if (!cancelled && stateRef.current.accountScope === scope) {
+            setState((prev) =>
+              prev.accountScope === scope
+                ? {
+                    ...prev,
+                    books: [
+                      ...prev.books.filter(isPersonalBook),
+                      ...hydratedBooks.filter((b) => !isPersonalBook(b)),
+                    ],
+                  }
+                : prev,
+            );
           }
         })
         .catch(() => {});
@@ -356,6 +367,7 @@ export function App() {
           },
         )
           .then(async ({ accountScope, ownedAuthorSlugs }) => {
+            const switchGen = ++sessionSwitchGenRef.current;
             // Strict P0-2 account switch isolation: immediately close non-personal reader & purge
             // previous account's in-memory state BEFORE binding the new account partition!
             setOpenBookId((cur) => {
@@ -366,6 +378,7 @@ export function App() {
             setSalonOutbox([]);
             setDownloadedCoReading(false);
             const acctState = await loadAccountPartitionState(accountScope);
+            if (disposed || sessionSwitchGenRef.current !== switchGen) return;
             commitState((prev) =>
               stripAccountDataFromSnapshot(prev, accountScope, {
                 ...acctState,
@@ -374,23 +387,40 @@ export function App() {
             );
             const tok = await SecureStorage.get(`device_token_${accountScope}`).catch(() => null);
             const entries = await loadAccountSalonOutbox(accountScope).catch(() => []);
-            if (!disposed) setSalonOutbox(entries);
+            if (disposed || sessionSwitchGenRef.current !== switchGen) return;
+            setSalonOutbox(entries);
             if (typeof tok === "string" && tok) {
               const syncRes = await syncAccountCoReadingBooks(
                 stateRef.current,
                 accountScope,
                 tok,
               ).catch(() => null);
-              if (syncRes?.hydratedBooks) {
+              if (
+                syncRes?.hydratedBooks &&
+                !disposed &&
+                sessionSwitchGenRef.current === switchGen
+              ) {
                 const refreshedBooks = syncRes.hydratedBooks;
-                commitState((prev) => ({ ...prev, books: refreshedBooks }));
+                commitState((prev) =>
+                  prev.accountScope === accountScope
+                    ? {
+                        ...prev,
+                        books: [
+                          ...prev.books.filter(isPersonalBook),
+                          ...refreshedBooks.filter((b) => !isPersonalBook(b)),
+                        ],
+                      }
+                    : prev,
+                );
               }
               const remaining = await flushDurableSalonOutbox(accountScope, tok).catch(
                 () => entries,
               );
-              if (!disposed) setSalonOutbox(remaining);
+              if (!disposed && sessionSwitchGenRef.current === switchGen) setSalonOutbox(remaining);
             }
-            if (!disposed) setSyncNotice("破晓账号会话已完成交换，站内共读分区已激活。");
+            if (!disposed && sessionSwitchGenRef.current === switchGen) {
+              setSyncNotice("破晓账号会话已完成交换，站内共读分区已激活。");
+            }
           })
           .catch(() => {
             if (!disposed) setSyncNotice("账号登录回跳校验失败或已过期，请重新登录。");
@@ -1355,7 +1385,7 @@ export function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        const loginUrl = `${SITE_ORIGIN}/login?next=${encodeURIComponent("/me?mobile_session_handoff=1")}`;
+                        const loginUrl = `${SITE_ORIGIN}/login?next=${encodeURIComponent("/authors/me?mobile_session_handoff=1")}`;
                         if (isCommunityUrl(loginUrl)) {
                           setActiveTab("community");
                           setCommunitySheet({
@@ -1398,8 +1428,19 @@ export function App() {
                       const res = await syncAccountCoReadingBooks(stateRef.current, scope, tok);
                       if (res.hydratedBooks) {
                         const refreshedBooks = res.hydratedBooks;
-                        commitState((prev) => ({ ...prev, books: refreshedBooks }));
+                        commitState((prev) =>
+                          prev.accountScope === scope
+                            ? {
+                                ...prev,
+                                books: [
+                                  ...prev.books.filter(isPersonalBook),
+                                  ...refreshedBooks.filter((b) => !isPersonalBook(b)),
+                                ],
+                              }
+                            : prev,
+                        );
                       }
+                      if (stateRef.current.accountScope !== scope) return;
                       if (res.synced > 0) {
                         setDownloadedCoReading(true);
                         setSyncNotice("共读书目已完成离线整本同步与版权校验。");

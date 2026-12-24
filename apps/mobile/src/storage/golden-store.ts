@@ -596,6 +596,12 @@ export async function exportPersonalPartitionBackup(
 ): Promise<Uint8Array> {
   const dual = await ensureDualStore();
   if (dual) {
+    // Scrub any legacy per-device BYOS writer ID from `preferences` before exporting backup (`P1-2`)
+    await context(dual.personal).run((ctx) =>
+      ctx.db.exec(
+        "DELETE FROM preferences WHERE target_kind='global' AND target_id='byos' AND key='device_id'",
+      ),
+    );
     return exportBackup(dual.personal, format);
   }
   // Browser dev fallback: strictly filter every entity by personal book ownership (ZERO reading_book leakage!)
@@ -688,6 +694,7 @@ export function parsePersonalEntityRef(rawRef: string): {
 async function mergePersonalPartitionIntoState(
   personalStore: StoragePartition,
   currentState: GoldenStateSnapshot,
+  preferPartition = false,
 ): Promise<GoldenStateSnapshot> {
   const [booksRows, progressRows, marksRows, prefsRows] = await Promise.all([
     personalStore.list("local_books"),
@@ -698,7 +705,8 @@ async function mergePersonalPartitionIntoState(
   const nextBooks = [...currentState.books];
   for (const row of booksRows) {
     if (row.source_kind !== "local" && row.source_kind !== "personal_cloud") continue;
-    if (!nextBooks.some((b) => b.id === row.id)) {
+    const existingIdx = nextBooks.findIndex((b) => b.id === row.id);
+    if (existingIdx < 0) {
       nextBooks.push({
         id: row.id,
         stableIdentity: row.stable_identity,
@@ -720,6 +728,15 @@ async function mergePersonalPartitionIntoState(
           },
         ],
       });
+    } else if (preferPartition) {
+      const prior = nextBooks[existingIdx]!;
+      nextBooks[existingIdx] = {
+        ...prior,
+        title: row.title,
+        author: row.author ?? prior.author,
+        contentRevision: row.content_revision,
+        lastOpenedAt: row.last_opened_at ?? prior.lastOpenedAt,
+      };
     }
   }
   const personalBookIds = new Set(nextBooks.filter(isPersonalBook).map((b) => b.id));
@@ -729,7 +746,7 @@ async function mergePersonalPartitionIntoState(
     try {
       const parsed = JSON.parse(row.current_locator) as Partial<BookProgress>;
       const existing = nextProgress[row.book_id];
-      if (!existing || row.updated_at >= existing.updatedAt) {
+      if (preferPartition || !existing || row.updated_at >= existing.updatedAt) {
         nextProgress[row.book_id] = {
           bookId: row.book_id,
           chapterIndex: Number(parsed.chapterIndex ?? existing?.chapterIndex ?? 0),
@@ -784,9 +801,26 @@ async function mergePersonalPartitionIntoState(
       createdAt: row.updated_at,
     });
   }
+  let mergedPrefs: ReaderPrefs = currentState.prefs;
   const nextHidePrefs: Record<string, boolean> = { ...currentState.prefs.hideSharedBubblesByBook };
   for (const pref of prefsRows) {
     if (
+      preferPartition &&
+      pref.target_kind === "global" &&
+      pref.target_id === "reader" &&
+      pref.key === "golden_prefs"
+    ) {
+      try {
+        const parsedPrefs = JSON.parse(pref.value_json) as Partial<ReaderPrefs>;
+        mergedPrefs = {
+          ...DEFAULT_READER_PREFS,
+          ...mergedPrefs,
+          ...parsedPrefs,
+        };
+      } catch {
+        // Ignore malformed global prefs
+      }
+    } else if (
       pref.target_kind === "book" &&
       pref.key === "hide_shared_bubbles" &&
       personalBookIds.has(pref.target_id)
@@ -800,7 +834,7 @@ async function mergePersonalPartitionIntoState(
     progress: nextProgress,
     marks: [...nonPersonalMarks, ...restoredPersonalMarks],
     memos: nextMemos,
-    prefs: { ...currentState.prefs, hideSharedBubblesByBook: nextHidePrefs },
+    prefs: { ...mergedPrefs, hideSharedBubblesByBook: nextHidePrefs },
   };
 }
 
@@ -1210,20 +1244,19 @@ export async function hydrateAccountBooksFromPartition(
       continue;
     }
     const row = booksRows.find((r) => r.id === b.id);
+    // Strict P0-B: `dual.account(accountScope)` is authoritative for account books!
+    // If a book was purged from `local_books`, DROP it so it can NEVER reappear on next save.
+    if (!row) continue;
     const items = (spineByBook.get(b.id) ?? []).slice().sort((a, x) => a.ordinal - x.ordinal);
-    if (!row && items.length === 0) {
-      updated.push(b);
-      continue;
-    }
     const first = items[0];
     const chapters = items.length > 0 ? await buildChapters(items, b.chapters) : [...b.chapters];
     updated.push({
       ...b,
-      ...(row?.remote_ref ? { remoteRef: row.remote_ref } : {}),
+      ...(row.remote_ref ? { remoteRef: row.remote_ref } : {}),
       ...(first?.canonical_work_slug ? { canonicalWorkSlug: first.canonical_work_slug } : {}),
       ...(first?.round_event_slug ? { roundEventSlug: first.round_event_slug } : {}),
       ...(first?.track_slug ? { trackSlug: first.track_slug } : {}),
-      contentRevision: row?.content_revision ?? b.contentRevision ?? 1,
+      contentRevision: row.content_revision,
       chapters,
     });
   }
@@ -1369,20 +1402,25 @@ export async function runByosCloudSync(
   }
   for (const t of tombstoneRows) {
     if (propagatedRefs.has(t.entity_ref)) continue;
+    let parsed: [PersonalTable, Key] | null = null;
     try {
-      const parsed = JSON.parse(t.entity_ref) as [PersonalTable, Key];
+      const raw = JSON.parse(t.entity_ref) as unknown;
       if (
-        Array.isArray(parsed) &&
-        parsed.length === 2 &&
-        PERSONAL_BYOS_TABLES.includes(parsed[0]) &&
-        parsed[1] &&
-        typeof parsed[1] === "object"
+        Array.isArray(raw) &&
+        raw.length === 2 &&
+        PERSONAL_BYOS_TABLES.includes(raw[0] as PersonalTable) &&
+        raw[1] &&
+        typeof raw[1] === "object"
       ) {
-        await engine.remove(parsed[0], parsed[1]);
-        propagatedRefs.add(t.entity_ref);
+        parsed = [raw[0] as PersonalTable, raw[1] as Key];
       }
     } catch {
-      // Skip malformed legacy ref
+      parsed = null;
+    }
+    if (parsed) {
+      // Never swallow real `engine.remove` staging failures (`P1-B`)!
+      await engine.remove(parsed[0], parsed[1]);
+      propagatedRefs.add(t.entity_ref);
     }
   }
   for (const markId of currentState.tombstonedMarkIds ?? []) {
@@ -1433,6 +1471,9 @@ export async function runByosCloudSync(
     }
   }
   for (const row of prefsRows) {
+    if (row.target_kind === "global" && row.target_id === "byos" && row.key === "device_id") {
+      continue;
+    }
     if (
       existingTombstones.has(entity("preferences", row)) ||
       (row.target_kind === "book" &&
@@ -1448,7 +1489,7 @@ export async function runByosCloudSync(
   const [pending, openConflicts, mergedState] = await Promise.all([
     dual.personal.list("sync_outbox", { channel: "byos", state: "pending" }),
     dual.personal.list("sync_conflicts", { state: "open" }),
-    mergePersonalPartitionIntoState(dual.personal, currentState),
+    mergePersonalPartitionIntoState(dual.personal, currentState, true),
   ]);
   const conflicts: BackupImportConflict[] = openConflicts.map((c) => {
     const parsedRef = parsePersonalEntityRef(c.entity_ref);
@@ -1547,7 +1588,11 @@ export async function resolveNativePersonalConflict(options: {
     );
     if (options.resolution === "keep_cloud" && options.currentState) {
       return {
-        mergedState: await mergePersonalPartitionIntoState(dual.personal, options.currentState),
+        mergedState: await mergePersonalPartitionIntoState(
+          dual.personal,
+          options.currentState,
+          true,
+        ),
       };
     }
     return {};
@@ -1627,6 +1672,10 @@ async function mirrorPersonalPartition(
   const personalBookIds = new Set(personalBooks.map((b) => b.id));
   await context(personalStore).run((ctx) =>
     ctx.db.transaction(async () => {
+      // Remove any legacy per-device BYOS writer ID from synced/exported `preferences` (`P1-B`)
+      await ctx.db.exec(
+        "DELETE FROM preferences WHERE target_kind='global' AND target_id='byos' AND key='device_id'",
+      );
       for (const b of personalBooks) {
         await ctx.put("local_books", {
           id: b.id,
