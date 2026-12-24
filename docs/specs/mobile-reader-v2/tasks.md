@@ -1,7 +1,7 @@
 # PowlShaw App V2（V2.3 统合终审版）施工任务单（`tasks.md`）
 
 > 对应已批准规格：`docs/specs/mobile-reader-v2/{README,visual-system,design,spec,optimization-backlog-and-next-steps}.md`（`Status: approved (2026-12-24)`）
-> 分支：`feat/mobile-reader-v2`（切自 `main@b4c84d8`，仅本地提交，未 `git push`、未合并 `main`）
+> 分支：`feat/mobile-reader-v2`（切自 `main@b4c84d8`，最终提交 `cc9cbf1`）已合入并推送至 `main@908464f`。
 > 当前里程碑：**Tracks 0–5（`T-0..T-25`）全部完工并经 Codex `xhigh` 终审 `APPROVE`（0 阻塞项）**，全仓门禁、Web/Mobile 浏览器实测与 Android API 36（16 KiB）模拟器 + Maestro E2E 证据齐全。
 
 ---
@@ -177,6 +177,11 @@
   - **FR/DP**：AC-1..AC-10
   - **前置**：T-23
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
-- [x] **T-25**：更新 `tasks.md` 与 `handoff.md`，输出最终交付报告与实证索引（不执行 `git push`、不合并 `main`）
+- [x] **T-25**：更新 `tasks.md` 与 `handoff.md`，输出本地交付报告与实证索引。
   - **前置**：T-24
   - **负责方**：主脑（Gemini）
+
+## 生产发布（2026-12-25）
+
+- [x] `main@908464f` 已部署，生产库迁移至 `0015`，63 表灾备 `51658830350` 通过回读校验。
+- [x] `9098b2a` 修复 iOS 桥接协议类型，CI `51661902856` 与移动发布 `51663512787` 成功。[v0.3.0 / Build 300](https://github.com/Tzimtzum414/PowlShaw/releases/tag/app-v0.3.0) 四个文件、生产版本接口及双端下载均已核验，详见[发布检查清单第 6 节](./release-checklist.md)。

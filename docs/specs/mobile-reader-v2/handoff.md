@@ -1,14 +1,14 @@
-Status: completed (2026-12-24 · Tracks 0–5 全量落地，全仓门禁全绿并获 Codex xhigh 终审 APPROVE)
+Status: released (2026-12-25 · v0.3.0 / Build 300)
 
 # 跨会话交接单：PowlShaw App V2 视觉、美术与工程统合终审版（`handoff.md` · V2.3）
 
-> 按 `ff66ccff` 规约编写：记录最终交付快照、本地提交链、全仓实测门禁数字、Codex `xhigh` 终审轨迹、待办发版清单指针与不可违背铁律。
+> 第 1 节保留开发阶段的门禁数据。生产发布、安装包校验和线上验收见[发布检查清单](./release-checklist.md)。
 
 ---
 
 ## 1. 仓库与交付快照
 
-- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（本地分支 `feat/mobile-reader-v2`，切自 `main@b4c84d8`；严格遵守纯本地边界：**未执行 `git push`、未合并 `main`、未触碰生产 Turso / R2 / Vercel**；本地工作树干净，0 残留 `agy-worker/*` 分支）。
+- **主仓路径**：`E:\Tzimtzum\powl-shaw\powlshaw`。2026-12-25，`feat/mobile-reader-v2`（含 `cc9cbf1` 深色阅读器修正）已合入 `main` 并推送，合并提交为 `908464f56b9d63e823a7216d35e220c30a41611d`。
 - **Tracks 0–5 全部完成（`T-0..T-25` 全 `[x]`，共 21 个业务/修复提交 + 本收尾文档提交）**：
   - **Track 0 & Track 1（`b596d2f` → `34fa92c`）**：`fflate` 安全升级至 `0.8.4`；`apps/mobile` Vite + React 19 + Tailwind v4 壳体；6 族 46 WOFF2 随包字体与字表核验；Android/iOS 矢量启动图标生成与只读门禁；`verify-tokens-contrast.mjs` 扩至 `404` 组移动端矩阵（`2,900` 断言 0 违规）；`DP-1` 共享契约核；MIT `foliate-js@78914ae` 去 PDF/禁脚本安全补丁与 105 向量压测 + `EPUBCheck 3.4` 0 错 0 警；Android `androidx.sqlite:sqlite-bundled:2.6.2`（无 SQLCipher、16 KiB 页对齐）+ iOS Swift 原生桥；Android API 36 模拟器 `P0-B` Plan C 胜出实测。
   - **Track 2（`85c55a0` → `4587ece`）**：锁定 **D93 2026-12-24 修订**（共读新章默认直接显示他人批注 + 按书记忆手动「隐藏批注 / 显示批注」开关）；双物理分区完整 20 表仓储与三阶段清理协议；Android 单 `ParcelFileDescriptor` `Os.fstat` 安全导书、Android 16 `OnBackPressedCallback` 状态机、`NativeLookup`/`NativeShortcuts`/`PrivacyVeil` 及 iOS 对等 Swift 插件与 `v0.2.12 → V2` 三源无损迁移；全格式流式导入器（含 `MOBI/AZW3` 独立门禁与 TXT 编码重解）、切比雪夫圆滴聚类、漫画 `0px` 中缝双页视图与三层素纸二维主壳 UI。
@@ -33,9 +33,7 @@ Status: completed (2026-12-24 · Tracks 0–5 全量落地，全仓门禁全绿�
     - Android API 36（16 KiB，`PAGESIZE=16384`）模拟器实装运行 + Maestro E2E 冒烟 **20/20 步骤通过**；
     - Mobile Playwright（`390×844`）全链路 8 帧实拍通过；
     - Web Playwright（临时隔离 SQLite）4/4 用例通过、0 页面报错、5 帧实拍通过。
-- **待人工/远端 CI 接力项（仅限当前 Windows 本机不可执行部分）**：
-  - **iOS Xcode 打包与真机验证**：Swift 原生桥与 `project.pbxproj` 已接线且 iOS 资产门禁全绿，需在 macOS / GitHub Actions `macos-15` Runner 上按 `.github/workflows/mobile-release.yml` 与 [`docs/specs/mobile-reader-v2/release-checklist.md`](./release-checklist.md) 执行 Xcode 归档与真机签名验收。
-  - **上线发布流程**：按 [`docs/specs/mobile-reader-v2/release-checklist.md`](./release-checklist.md) 的五步顺序推进（先合并审查、预发验证 `0015` 迁移与 Step 3 幂等修复脚本、再推生产与提审双端商店）。
+- **发布状态**：生产库已迁移至 `0015`，迁移后 63 表灾备回读校验通过。双端安装包已发布，详见第 3 节。
 
 ---
 
@@ -58,8 +56,8 @@ Status: completed (2026-12-24 · Tracks 0–5 全量落地，全仓门禁全绿�
 
 ---
 
-## 3. 下一步发版与验收启动参考
+## 3. 生产发布与验收
 
-```text
-请先读 docs/specs/mobile-reader-v2/{handoff,tasks,release-checklist}.md。feat/mobile-reader-v2 分支已完成 Tracks 0–5 全量开发并通过本地全仓门禁与 Codex xhigh 终审 APPROVE（95bd70a）。请在人工审阅本地提交后，按 release-checklist.md 推进合并、macOS CI iOS Xcode 归档实机验收、预发库 0015 迁移与灰度发版。
-```
+`app-v0.3.0` 指向 iOS 桥接修复 `9098b2ae8c46b233213a582693f8d414c2c94b9f`。[发布运行 51663512787](https://github.com/Tzimtzum414/PowlShaw/actions/runs/51663512787) 已成功生成 [4 个正式发布文件](https://github.com/Tzimtzum414/PowlShaw/releases/tag/app-v0.3.0)。生产版本接口和双端 R2 下载均已核验。IPA 为无签名侧载包，真机签名安装未在本次执行。
+
+迁移计数、CI、Vercel、R2 灾备、标签调整、文件摘要和 HTTP 实测结果见[发布检查清单第 6 节](./release-checklist.md)。
