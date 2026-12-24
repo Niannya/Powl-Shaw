@@ -4200,32 +4200,40 @@ export function runPendingLegacyMigrationOnStartup(
     const { migrateOnDevice, exportLegacyPage, LEGACY_REMOTE } =
       await import("../legacy/migration");
     check();
-    // Rewind any interrupted mid-record cursor back to offset=0 so memory-buffered records are never silently skipped after a crash
+    // Rewind any interrupted mid-record cursor back to offset=0 (adjusting fontBytes) so memory-buffered records are never silently skipped or double-counted
     await context(store).run(async (ctx) => {
       for (const j of jobs) {
         if (j.phase !== "copying" || typeof j.checkpoint_json !== "string") continue;
+        let parsed:
+          | { offset?: number; total?: number; kind?: string; fontBytes?: number; key?: string }
+          | undefined;
         try {
-          const parsed = JSON.parse(j.checkpoint_json) as {
-            offset?: number;
-            total?: number;
-            key?: string;
-          };
-          if (
-            parsed &&
-            typeof parsed.offset === "number" &&
-            typeof parsed.total === "number" &&
-            parsed.offset > 0 &&
-            parsed.offset < parsed.total
-          ) {
-            await ctx.db.exec(
-              "UPDATE jobs SET checkpoint_json = ? WHERE id = ? AND scope_key = ?",
-              JSON.stringify({ ...parsed, offset: 0 }),
-              j.id,
-              ctx.scope,
-            );
-          }
+          parsed = JSON.parse(j.checkpoint_json) as typeof parsed;
         } catch {
-          // Leave malformed job for migrateOnDevice validation
+          // Leave malformed JSON for migrateOnDevice validation
+          continue;
+        }
+        if (
+          parsed &&
+          typeof parsed.offset === "number" &&
+          typeof parsed.total === "number" &&
+          parsed.offset > 0 &&
+          parsed.offset < parsed.total
+        ) {
+          const adjustedFontBytes =
+            parsed.kind === "font" && typeof parsed.fontBytes === "number"
+              ? Math.max(0, parsed.fontBytes - parsed.offset)
+              : parsed.fontBytes;
+          await ctx.db.exec(
+            "UPDATE jobs SET checkpoint_json = ? WHERE id = ? AND scope_key = ?",
+            JSON.stringify({
+              ...parsed,
+              offset: 0,
+              ...(adjustedFontBytes !== undefined ? { fontBytes: adjustedFontBytes } : {}),
+            }),
+            j.id,
+            ctx.scope,
+          );
         }
       }
     });
