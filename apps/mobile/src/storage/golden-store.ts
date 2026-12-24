@@ -1521,14 +1521,20 @@ export async function runByosCloudSync(
     dual.personal.list("marks"),
     dual.personal.list("preferences"),
   ]);
+  const liveBookIds = new Set(
+    booksRows
+      .filter((row) => !existingTombstones.has(entity("local_books", row)))
+      .map((row) => row.id),
+  );
   for (const row of booksRows) {
-    if (existingTombstones.has(entity("local_books", row))) continue;
+    if (!liveBookIds.has(row.id)) continue;
     if ((row.last_opened_at ?? row.created_at) > lastSeenAt) {
       await engine.save("local_books", row);
     }
   }
   for (const row of progressRows) {
     if (
+      !liveBookIds.has(row.book_id) ||
       existingTombstones.has(entity("reading_progress", row)) ||
       existingTombstones.has(entity("local_books", { id: row.book_id }))
     )
@@ -1541,6 +1547,7 @@ export async function runByosCloudSync(
     const targetBookId = row.book_id ?? (row.id.startsWith("memo:") ? row.id.slice(5) : null);
     if (
       !row.book_id ||
+      !liveBookIds.has(row.book_id) ||
       existingTombstones.has(entity("marks", row)) ||
       (targetBookId && existingTombstones.has(entity("local_books", { id: targetBookId })))
     )
@@ -1556,7 +1563,8 @@ export async function runByosCloudSync(
     if (
       existingTombstones.has(entity("preferences", row)) ||
       (row.target_kind === "book" &&
-        existingTombstones.has(entity("local_books", { id: row.target_id })))
+        (!liveBookIds.has(row.target_id) ||
+          existingTombstones.has(entity("local_books", { id: row.target_id }))))
     )
       continue;
     if (lastSeenAt === 0 || row.key === "hide_shared_bubbles") {
@@ -2339,6 +2347,85 @@ function buildSeedState(): GoldenStateSnapshot {
   };
 }
 
+async function readNativePersonalTombstoneRefs(db: DatabaseHandle): Promise<Set<string>> {
+  try {
+    const res = await PowlShawSqlite.query({
+      handle: db.handle,
+      sql: "SELECT entity_ref FROM byos_tombstones",
+    });
+    const out = new Set<string>();
+    for (const row of res.rows) {
+      if (typeof row["entity_ref"] === "string") out.add(row["entity_ref"]);
+    }
+    return out;
+  } catch {
+    // Table may not exist yet on a fresh install before `ensureDualStore()` runs migrations
+    return new Set<string>();
+  }
+}
+
+function filterPersonalSliceByTombstones(
+  books: readonly StoredBook[],
+  progress: Readonly<Record<string, BookProgress>>,
+  marks: readonly StoredMark[],
+  memos: Readonly<Record<string, string>>,
+  hideSharedBubblesByBook: Readonly<Record<string, boolean>>,
+  readingDays: Readonly<Record<string, ReadingDayRecord>>,
+  tombstonedRefs: ReadonlySet<string>,
+): {
+  readonly personalBooks: StoredBook[];
+  readonly personalBookIds: Set<string>;
+  readonly personalProgress: Record<string, BookProgress>;
+  readonly personalMarks: StoredMark[];
+  readonly personalMemos: Record<string, string>;
+  readonly personalHidePrefs: Record<string, boolean>;
+  readonly personalReadingDays: Record<string, ReadingDayRecord>;
+} {
+  const personalBooks = books.filter(
+    (b) => isPersonalBook(b) && !tombstonedRefs.has(entity("local_books", { id: b.id })),
+  );
+  const personalBookIds = new Set(personalBooks.map((b) => b.id));
+  const personalProgress = Object.fromEntries(
+    Object.entries(progress).filter(
+      ([id]) =>
+        personalBookIds.has(id) && !tombstonedRefs.has(entity("reading_progress", { book_id: id })),
+    ),
+  );
+  const personalMarks = marks.filter(
+    (m) => personalBookIds.has(m.bookId) && !tombstonedRefs.has(entity("marks", { id: m.id })),
+  );
+  const personalMemos = Object.fromEntries(
+    Object.entries(memos).filter(
+      ([id]) =>
+        personalBookIds.has(id) && !tombstonedRefs.has(entity("marks", { id: `memo:${id}` })),
+    ),
+  );
+  const personalHidePrefs = Object.fromEntries(
+    Object.entries(hideSharedBubblesByBook).filter(
+      ([id]) =>
+        personalBookIds.has(id) &&
+        !tombstonedRefs.has(
+          entity("preferences", {
+            scope_key: "device",
+            target_kind: "book",
+            target_id: id,
+            key: "hide_shared_bubbles",
+          }),
+        ),
+    ),
+  );
+  const personalReadingDays = filterReadingDays(readingDays, personalBookIds);
+  return {
+    personalBooks,
+    personalBookIds,
+    personalProgress,
+    personalMarks,
+    personalMemos,
+    personalHidePrefs,
+    personalReadingDays,
+  };
+}
+
 /**
  * Hydrates persisted state.
  * STRICTLY separates empty storage (0 rows -> seeds once) from read/parse failure
@@ -2365,8 +2452,16 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
       const parsed = JSON.parse(raw) as Partial<GoldenStateSnapshot>;
       const seed = buildSeedState();
       const personalSeedBooks = seed.books.filter(isPersonalBook);
-      const loadedPersonalBooks = (parsed.books ?? personalSeedBooks).filter(isPersonalBook);
-      const personalBookIds = new Set(loadedPersonalBooks.map((b) => b.id));
+      const tombstonedRefs = await readNativePersonalTombstoneRefs(db);
+      const filtered = filterPersonalSliceByTombstones(
+        parsed.books ?? personalSeedBooks,
+        parsed.progress ?? {},
+        parsed.marks ?? [],
+        parsed.memos ?? {},
+        parsed.prefs?.hideSharedBubblesByBook ?? {},
+        parsed.readingDays ?? seed.readingDays,
+        tombstonedRefs,
+      );
       const basePersonal: GoldenStateSnapshot = {
         storageBackend: "sqlite-native",
         revision: typeof parsed.revision === "number" ? parsed.revision : 1,
@@ -2374,23 +2469,15 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
         revokedBookIds: [],
         ownedAuthorSlugs: [],
         tombstonedMarkIds: parsed.tombstonedMarkIds ?? [],
-        books: loadedPersonalBooks,
-        progress: Object.fromEntries(
-          Object.entries(parsed.progress ?? {}).filter(([id]) => personalBookIds.has(id)),
-        ),
-        marks: (parsed.marks ?? []).filter((m) => personalBookIds.has(m.bookId)),
-        memos: Object.fromEntries(
-          Object.entries(parsed.memos ?? {}).filter(([id]) => personalBookIds.has(id)),
-        ),
-        readingDays: filterReadingDays(parsed.readingDays ?? seed.readingDays, personalBookIds),
+        books: filtered.personalBooks,
+        progress: filtered.personalProgress,
+        marks: filtered.personalMarks,
+        memos: filtered.personalMemos,
+        readingDays: filtered.personalReadingDays,
         prefs: {
           ...DEFAULT_READER_PREFS,
           ...(parsed.prefs ?? {}),
-          hideSharedBubblesByBook: Object.fromEntries(
-            Object.entries(parsed.prefs?.hideSharedBubblesByBook ?? {}).filter(([id]) =>
-              personalBookIds.has(id),
-            ),
-          ),
+          hideSharedBubblesByBook: filtered.personalHidePrefs,
         },
       };
       if (basePersonal.accountScope) {
@@ -2478,33 +2565,35 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
           }
         : b,
     );
-  // Strict physical partition isolation (`P0-2`): `personal/library.sqlite` (`golden_kv`) NEVER
-  // stores account books, co-reading marks/memos, revoked IDs, or owned author slugs!
-  const personalBooks = stripEphemeralComicUrls(state.books.filter(isPersonalBook));
-  const personalBookIds = new Set(personalBooks.map((b) => b.id));
-  const personalHidePrefs = Object.fromEntries(
-    Object.entries(state.prefs.hideSharedBubblesByBook).filter(([id]) => personalBookIds.has(id)),
+  const db = await ensureNativeDb();
+  // Strict physical partition isolation (`P0-2`) + tombstone filtering (`P0-A`): `personal/library.sqlite`
+  // (`golden_kv`) NEVER stores account data AND NEVER resurrects tombstoned personal rows if a
+  // preference save happens after pull succeeded and push failed!
+  const tombstonedRefs = db ? await readNativePersonalTombstoneRefs(db) : new Set<string>();
+  const filtered = filterPersonalSliceByTombstones(
+    stripEphemeralComicUrls(state.books),
+    state.progress,
+    state.marks,
+    state.memos,
+    state.prefs.hideSharedBubblesByBook,
+    state.readingDays,
+    tombstonedRefs,
   );
-  const personalReadingDays = filterReadingDays(state.readingDays, personalBookIds);
+  const personalBookIds = new Set(state.books.filter(isPersonalBook).map((b) => b.id));
   const personalPayload = JSON.stringify({
     revision: state.revision,
     accountScope: state.accountScope ?? null,
     tombstonedMarkIds: state.tombstonedMarkIds ?? [],
-    books: personalBooks,
-    progress: Object.fromEntries(
-      Object.entries(state.progress).filter(([id]) => personalBookIds.has(id)),
-    ),
-    marks: state.marks.filter((m) => personalBookIds.has(m.bookId)),
-    memos: Object.fromEntries(
-      Object.entries(state.memos).filter(([id]) => personalBookIds.has(id)),
-    ),
-    readingDays: personalReadingDays,
+    books: filtered.personalBooks,
+    progress: filtered.personalProgress,
+    marks: filtered.personalMarks,
+    memos: filtered.personalMemos,
+    readingDays: filtered.personalReadingDays,
     prefs: {
       ...state.prefs,
-      hideSharedBubblesByBook: personalHidePrefs,
+      hideSharedBubblesByBook: filtered.personalHidePrefs,
     },
   });
-  const db = await ensureNativeDb();
   if (db) {
     await PowlShawSqlite.execute({
       handle: db.handle,

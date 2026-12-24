@@ -80,14 +80,37 @@ export class ByosEngine {
   }
   private async blocked(c: PartitionContext, table: PersonalTable, row: PersonalRow) {
     if (await this.deleted(c, entity(table, row))) return true;
+    const memoBook =
+      table === "marks" && "id" in row && typeof row.id === "string" && row.id.startsWith("memo:")
+        ? row.id.slice(5)
+        : null;
     const book =
-      "book_id" in row
-        ? row.book_id
-        : "target_kind" in row && row.target_kind === "book"
-          ? row.target_id
-          : null;
+      ("book_id" in row ? row.book_id : null) ??
+      ("target_kind" in row && row.target_kind === "book" ? row.target_id : null) ??
+      memoBook;
     if (book && (await this.deleted(c, entity("local_books", { id: book })))) return true;
     return "shelf_id" in row && !!(await this.deleted(c, entity("shelves", { id: row.shelf_id })));
+  }
+  private async pruneBlockedOutbox(c: PartitionContext) {
+    const pending = await c.db.query<Rows["sync_outbox"]>(
+      "SELECT * FROM sync_outbox WHERE channel='byos' AND root_ref=? AND state='pending'",
+      this.vault,
+    );
+    for (const p of pending) {
+      let op: Operation | null = null;
+      try {
+        op = JSON.parse(p.payload_json) as Operation;
+      } catch {
+        op = null;
+      }
+      if (op && op.op === "put" && (await this.blocked(c, op.table, op.row))) {
+        await c.db.exec(
+          "DELETE FROM sync_outbox WHERE channel='byos' AND root_ref=? AND operation_id=?",
+          this.vault,
+          p.operation_id,
+        );
+      }
+    }
   }
   // Books have a content revision, but renaming them does not change the bytes.
   // For metadata without a row revision use a persistent per-entity logical clock.
@@ -249,6 +272,7 @@ export class ByosEngine {
     if (o.table === "local_books")
       await c.db.exec("DELETE FROM preferences WHERE target_kind='book' AND target_id=?", key.id!);
     await this.closeConflicts(c, ref);
+    await this.pruneBlockedOutbox(c);
   }
   private closeConflicts(c: PartitionContext, ref: string) {
     return c.db.exec(
@@ -430,23 +454,29 @@ export class ByosEngine {
       target_id: "byos",
       key: "device_id",
     });
-    const staleIds = pending
-      .filter((p) => p.entity_ref === legacyDeviceRef)
-      .map((p) => p.operation_id);
-    if (staleIds.length) {
-      await this.transaction(async (c) => {
-        for (const opId of staleIds) {
-          await c.db.exec(
-            "DELETE FROM sync_outbox WHERE channel='byos' AND root_ref=? AND operation_id=?",
-            this.vault,
-            opId,
-          );
+    const ops: Operation[] = [];
+    const staleIds: string[] = [];
+    await this.transaction(async (c) => {
+      for (const p of pending) {
+        if (p.entity_ref === legacyDeviceRef) {
+          staleIds.push(p.operation_id);
+          continue;
         }
-      });
-    }
-    const ops: Operation[] = pending
-      .filter((p) => p.entity_ref !== legacyDeviceRef)
-      .map((p) => JSON.parse(p.payload_json));
+        const op = JSON.parse(p.payload_json) as Operation;
+        if (op.op === "put" && (await this.blocked(c, op.table, op.row))) {
+          staleIds.push(p.operation_id);
+          continue;
+        }
+        ops.push(op);
+      }
+      for (const opId of staleIds) {
+        await c.db.exec(
+          "DELETE FROM sync_outbox WHERE channel='byos' AND root_ref=? AND operation_id=?",
+          this.vault,
+          opId,
+        );
+      }
+    });
     if (!ops.length) return;
     for (const o of ops) validateOperation(o, this.vault);
     const batches = segments(ops);

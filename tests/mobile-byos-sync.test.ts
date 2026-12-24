@@ -541,3 +541,45 @@ it("rebases the unrelated third branch after both local and replicated resolutio
     expect((await side.db.list("marks")).map((x) => x.note).sort()).toEqual(["B", "C"]);
   }
 });
+
+it("drops previously queued orphan mark and memo puts after pulling a remote book deletion", async () => {
+  const a = await device("a"),
+    b = await device("b", a.cloud);
+  await a.engine.save("local_books", book);
+  await a.engine.push();
+  await b.engine.pull();
+
+  // Device A queues a mark, a book memo, and a book preference, but upload is interrupted before push.
+  await a.engine.save("marks", {
+    id: "m1",
+    book_id: book.id,
+    kind: "note",
+    note: "批注",
+    updated_at: 2,
+  });
+  await a.engine.save("marks", {
+    id: `memo:${book.id}`,
+    book_id: book.id,
+    kind: "book_note",
+    note: "书目备忘",
+    updated_at: 2,
+  });
+  await a.engine.save("preferences", {
+    target_kind: "book",
+    target_id: book.id,
+    key: "hide_shared_bubbles",
+    value_json: "true",
+  });
+  expect(await a.db.list("sync_outbox", { channel: "byos", state: "pending" })).toHaveLength(3);
+
+  // Device B deletes the book remotely and publishes the tombstone.
+  await b.engine.deleteBook(book.id, "彻底删除");
+  await b.engine.push();
+
+  const writesBeforePull = a.cloud.writes.length;
+  await a.engine.pull();
+  // Pulling the remote book tombstone immediately prunes queued orphan puts; push publishes nothing.
+  expect(await a.db.list("sync_outbox", { channel: "byos", state: "pending" })).toEqual([]);
+  await a.engine.push();
+  expect(a.cloud.writes.length).toBe(writesBeforePull);
+});
