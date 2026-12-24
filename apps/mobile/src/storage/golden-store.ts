@@ -41,8 +41,6 @@ import { defaultMobileTransport } from "../native/device-bridge";
 import { SITE_ORIGIN } from "../co-reading/client";
 import { rebindTextAnchor, type SyncReadingProgressInput } from "@powlshaw/contracts";
 import {
-  decodeBytes,
-  encodeBytes,
   storeAsset,
   loadAsset,
   personalPartition,
@@ -3918,7 +3916,7 @@ async function readDeviceBearer(scope: string) {
 }
 type LegacyPages = Parameters<typeof import("../legacy/migration").migrateOnDevice>[2];
 const migrations = new Map<string, Promise<boolean>>();
-async function materializeLegacyRecord(
+async function materializeLegacyBytes(
   tx: {
     execute(sql: string, params?: readonly (string | number | null)[]): Promise<void>;
     query(
@@ -3927,184 +3925,171 @@ async function materializeLegacyRecord(
     ): Promise<Record<string, unknown>[]>;
   },
   scopeKey: string,
-  source: string,
   key: string,
-  total: number,
+  merged: Uint8Array,
   fallbackKind: string,
 ): Promise<void> {
-  const rows = await tx.query(
-    "SELECT remote_ref, payload_json FROM remote_cache WHERE scope_key = ? AND kind = 'legacy_chunk'",
-    [scopeKey],
-  );
-  const matchedRefs: string[] = [];
-  const parts: { offset: number; bytes: Uint8Array }[] = [];
-  for (const row of rows) {
-    try {
-      const remoteRef = String(row["remote_ref"]);
-      const ref = JSON.parse(remoteRef) as [string, string, number];
-      if (ref[0] !== source || ref[1] !== key) continue;
-      matchedRefs.push(remoteRef);
-      const payload = JSON.parse(String(row["payload_json"])) as { base64?: string };
-      if (typeof payload.base64 === "string") {
-        parts.push({ offset: ref[2], bytes: decodeBytes(payload.base64) });
-      }
-    } catch {
-      // Skip malformed chunk
-    }
-  }
-  const cleanupChunks = async () => {
-    for (const remoteRef of matchedRefs) {
-      await tx.execute(
-        "DELETE FROM remote_cache WHERE scope_key = ? AND kind = 'legacy_chunk' AND remote_ref = ?",
-        [scopeKey, remoteRef],
-      );
-    }
-  };
+  if (fallbackKind === "font") return;
+  let parsed: Record<string, unknown> | null = null;
   try {
-    parts.sort((a, b) => a.offset - b.offset);
-    const merged = new Uint8Array(total);
-    let cursor = 0;
-    for (const part of parts) {
-      if (part.offset !== cursor || cursor + part.bytes.length > total) return;
-      merged.set(part.bytes, cursor);
-      cursor += part.bytes.length;
+    const raw = JSON.parse(new TextDecoder().decode(merged));
+    if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+      parsed = raw as Record<string, unknown>;
     }
-    if (cursor !== total) return;
-    if (fallbackKind === "font") return;
-    let parsed: Record<string, unknown> | null = null;
-    try {
-      const raw = JSON.parse(new TextDecoder().decode(merged));
-      if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-        parsed = raw as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  if (!parsed) return;
+  const now = Date.now();
+
+  // Strictly match preference keys ONLY outside `offline-library/items/` (never substring-match book filenames!)
+  if (
+    !key.startsWith("offline-library/items/") &&
+    (key === "offline-library/appearance.json" ||
+      /^(?:ps-paper$|ps-reading-|ps-mobile-offline-|ps-appearance-updated-at$|ps-offline-custom-font-active$)/.test(
+        key,
+      ))
+  ) {
+    await tx.execute(
+      "INSERT INTO preferences(scope_key, target_kind, target_id, key, value_json, revision) VALUES(?, 'global', 'legacy_v1', ?, ?, 1) " +
+        "ON CONFLICT(scope_key, target_kind, target_id, key) DO UPDATE SET value_json=excluded.value_json, revision=preferences.revision+1",
+      [scopeKey, key.slice(0, 120), JSON.stringify(parsed)],
+    );
+    return;
+  }
+
+  if (key.startsWith("offline-library/items/") && typeof parsed["title"] === "string") {
+    const accessScope =
+      typeof parsed["accessScope"] === "string" ? parsed["accessScope"].trim() : undefined;
+    const ownerScope =
+      typeof parsed["ownerScope"] === "string" && parsed["ownerScope"].trim().length > 0
+        ? parsed["ownerScope"].trim()
+        : null;
+    const hrefOrUrl =
+      typeof parsed["href"] === "string"
+        ? parsed["href"]
+        : typeof parsed["url"] === "string"
+          ? parsed["url"]
+          : "";
+    const isReadingItem =
+      parsed["kind"] === "reading" ||
+      parsed["kind"] === "reading_chapter" ||
+      parsed["sourceKind"] === "reading_book" ||
+      /^\/reading\//.test(hrefOrUrl);
+
+    if (scopeKey === "device") {
+      // Personal partition strictly accepts ONLY public unowned non-reading works (fail closed).
+      if (accessScope !== "public" || ownerScope !== null || isReadingItem) return;
+    } else {
+      const acctId = scopeKey.replace(/^acct:/, "");
+      const explicitlyOwned =
+        ownerScope !== null && (ownerScope === acctId || ownerScope === scopeKey);
+      const explicitlyPublic = accessScope === "public" && ownerScope === null;
+      // Fail closed: untagged non-public V1 entries must NEVER be imported into another account.
+      if (!explicitlyOwned && !explicitlyPublic) return;
+    }
+
+    let remoteRef = key;
+    let stableIdentity = "";
+    let itemId = `legacy_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
+    let chapterOrdinal = 0;
+    let chapterHref = "legacy-ch-0";
+    let sourceKind: "local" | "reading_book" | "site_work" =
+      scopeKey === "device" ? "local" : "site_work";
+
+    if (isReadingItem) {
+      const urlMatch = /^\/reading\/([^/?#]+)(?:\/(\d+))?/.exec(hrefOrUrl);
+      const rawBookSlug =
+        (typeof parsed["bookSlug"] === "string" && parsed["bookSlug"].trim()) ||
+        (urlMatch?.[1] ?? "") ||
+        (typeof parsed["slug"] === "string" ? parsed["slug"].trim() : "");
+      let decodedSlug = "";
+      try {
+        decodedSlug = decodeURIComponent(rawBookSlug).trim();
+      } catch {
+        return;
       }
-    } catch {
-      return;
+      // Fail closed: reading_book MUST have a valid bookSlug so startup revocation checks can verify it.
+      if (!decodedSlug || !/^[A-Za-z0-9_-]{1,128}$/.test(decodedSlug)) return;
+      sourceKind = "reading_book";
+      remoteRef = `reading:${decodedSlug}`;
+      stableIdentity = `reading:${decodedSlug}`;
+      // Collapse all chapters of the same V1 reading book into ONE canonical book ID to prevent duplicate full-book syncs
+      itemId = `reading_${decodedSlug}`;
+      const rawCh =
+        typeof parsed["chapterIndex"] === "number" && Number.isInteger(parsed["chapterIndex"])
+          ? parsed["chapterIndex"]
+          : urlMatch?.[2]
+            ? Number.parseInt(urlMatch[2], 10)
+            : 1;
+      const safeCh = Number.isInteger(rawCh) && rawCh >= 1 ? rawCh : 1;
+      chapterOrdinal = safeCh - 1;
+      chapterHref = String(safeCh);
     }
-    if (!parsed) return;
-    const now = Date.now();
-    if (
-      key.endsWith("appearance.json") ||
-      key.includes("ps-paper") ||
-      key.includes("ps-reading-")
-    ) {
-      await tx.execute(
-        "INSERT INTO preferences(scope_key, target_kind, target_id, key, value_json, revision) VALUES(?, 'global', 'legacy_v1', ?, ?, 1) " +
-          "ON CONFLICT(scope_key, target_kind, target_id, key) DO UPDATE SET value_json=excluded.value_json, revision=preferences.revision+1",
-        [scopeKey, key.slice(0, 120), JSON.stringify(parsed)],
-      );
-      return;
-    }
-    if (key.startsWith("offline-library/items/") && typeof parsed["title"] === "string") {
-      const accessScope =
-        typeof parsed["accessScope"] === "string" ? parsed["accessScope"].trim() : undefined;
-      const ownerScope =
-        typeof parsed["ownerScope"] === "string" && parsed["ownerScope"].trim().length > 0
-          ? parsed["ownerScope"].trim()
-          : null;
-      const hrefOrUrl =
-        typeof parsed["href"] === "string"
-          ? parsed["href"]
-          : typeof parsed["url"] === "string"
-            ? parsed["url"]
+
+    if (!stableIdentity) stableIdentity = `legacy:${itemId}`;
+    const title = String(parsed["title"]).slice(0, 200);
+    const author =
+      typeof parsed["author"] === "string" ? parsed["author"].slice(0, 120) : "破晓旧版离线";
+    await tx.execute(
+      "INSERT OR IGNORE INTO local_books(scope_key, id, source_kind, stable_identity, remote_ref, title, author, format, content_revision, created_at, last_opened_at) " +
+        "VALUES(?, ?, ?, ?, ?, ?, ?, 'EPUB', 1, ?, ?)",
+      [scopeKey, itemId, sourceKind, stableIdentity, remoteRef, title, author, now, now],
+    );
+    const html =
+      typeof parsed["contentHtml"] === "string"
+        ? parsed["contentHtml"]
+        : typeof parsed["html"] === "string"
+          ? parsed["html"]
+          : typeof parsed["body"] === "string"
+            ? parsed["body"]
             : "";
-      const isReadingItem =
-        parsed["kind"] === "reading" ||
-        parsed["kind"] === "reading_chapter" ||
-        parsed["sourceKind"] === "reading_book" ||
-        /^\/reading\//.test(hrefOrUrl);
-
-      if (scopeKey === "device") {
-        // Personal partition strictly accepts ONLY public unowned non-reading works (fail closed).
-        if (accessScope !== "public" || ownerScope !== null || isReadingItem) return;
-      } else {
-        const acctId = scopeKey.replace(/^acct:/, "");
-        const explicitlyOwned =
-          ownerScope !== null && (ownerScope === acctId || ownerScope === scopeKey);
-        const explicitlyPublic = accessScope === "public" && ownerScope === null;
-        // Fail closed: untagged non-public V1 entries must NEVER be imported into another account.
-        if (!explicitlyOwned && !explicitlyPublic) return;
-      }
-
-      let remoteRef = key;
-      let stableIdentity = "";
-      let sourceKind: "local" | "reading_book" | "site_work" =
-        scopeKey === "device" ? "local" : "site_work";
-      if (isReadingItem) {
-        const rawBookSlug =
-          (typeof parsed["bookSlug"] === "string" && parsed["bookSlug"].trim()) ||
-          (/^\/reading\/([^/?#]+)/.exec(hrefOrUrl)?.[1] ?? "") ||
-          (typeof parsed["slug"] === "string" ? parsed["slug"].trim() : "");
-        let decodedSlug = "";
-        try {
-          decodedSlug = decodeURIComponent(rawBookSlug).trim();
-        } catch {
-          return;
-        }
-        // Fail closed: reading_book MUST have a valid bookSlug so startup revocation checks can verify it.
-        if (!decodedSlug || !/^[A-Za-z0-9_-]{1,128}$/.test(decodedSlug)) return;
-        sourceKind = "reading_book";
-        remoteRef = `reading:${decodedSlug}`;
-        stableIdentity = `reading:${decodedSlug}`;
-      }
-
-      const itemId = `legacy_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
-      if (!stableIdentity) stableIdentity = `legacy:${itemId}`;
-      const title = String(parsed["title"]).slice(0, 200);
-      const author =
-        typeof parsed["author"] === "string" ? parsed["author"].slice(0, 120) : "破晓旧版离线";
+    if (html.trim().length > 0) {
+      const spineId = `${itemId}:${chapterOrdinal}`;
       await tx.execute(
-        "INSERT OR IGNORE INTO local_books(scope_key, id, source_kind, stable_identity, remote_ref, title, author, format, content_revision, created_at, last_opened_at) " +
-          "VALUES(?, ?, ?, ?, ?, ?, ?, 'EPUB', 1, ?, ?)",
-        [scopeKey, itemId, sourceKind, stableIdentity, remoteRef, title, author, now, now],
+        "INSERT OR IGNORE INTO spine_items(id, book_id, ordinal, kind, title, href, content_revision, fts_rowid) VALUES(?, ?, ?, 'chapter', ?, ?, 1, ?)",
+        [spineId, itemId, chapterOrdinal, title, chapterHref, chapterOrdinal + 1],
       );
-      const html =
-        typeof parsed["contentHtml"] === "string"
-          ? parsed["contentHtml"]
-          : typeof parsed["html"] === "string"
-            ? parsed["html"]
-            : typeof parsed["body"] === "string"
-              ? parsed["body"]
-              : "";
-      if (html.trim().length > 0) {
-        await tx.execute(
-          "INSERT OR IGNORE INTO spine_items(id, book_id, ordinal, kind, title, href, content_revision, fts_rowid) VALUES(?, ?, 0, 'chapter', ?, 'legacy-ch-0', 1, 1)",
-          [`${itemId}:0`, itemId, title],
-        );
-        await tx.execute(
-          "INSERT INTO remote_cache(scope_key, kind, remote_ref, root_ref, revision, payload_json, validated_at) VALUES(?, 'legacy_html', ?, ?, 1, ?, ?) " +
-            "ON CONFLICT(scope_key, kind, remote_ref) DO UPDATE SET payload_json=excluded.payload_json, validated_at=excluded.validated_at",
-          [scopeKey, `${itemId}:0`, itemId, JSON.stringify({ html }), now],
-        );
-      }
-      return;
-    }
-    if (key.includes("draft")) {
-      const draftId = `legacy_draft_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
-      const draftKind = key.includes("review") ? "legacy_review" : "legacy_studio";
       await tx.execute(
-        "INSERT OR IGNORE INTO drafts(scope_key, id, kind, title, body_json, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
-        [
-          scopeKey,
-          draftId,
-          draftKind,
-          typeof parsed["title"] === "string" ? parsed["title"].slice(0, 200) : null,
-          JSON.stringify(parsed),
-          now,
-        ],
+        "INSERT INTO remote_cache(scope_key, kind, remote_ref, root_ref, revision, payload_json, validated_at) VALUES(?, 'legacy_html', ?, ?, 1, ?, ?) " +
+          "ON CONFLICT(scope_key, kind, remote_ref) DO UPDATE SET payload_json=excluded.payload_json, validated_at=excluded.validated_at",
+        [scopeKey, spineId, itemId, JSON.stringify({ html }), now],
       );
     }
-  } finally {
-    // Always scrub staging `legacy_chunk` rows in the same transaction so rejected/restricted data never persists
-    await cleanupChunks();
+    return;
+  }
+
+  if (
+    !key.startsWith("offline-library/items/") &&
+    (key.startsWith("ps:studio:draft:") ||
+      key.startsWith("ps:reading:essay-draft:") ||
+      key.includes("powlshaw-studio-drafts") ||
+      key.includes("powlshaw-review-drafts"))
+  ) {
+    const draftId = `legacy_draft_${key.replace(/[^a-zA-Z0-9_-]/g, "_").slice(-48)}`;
+    const draftKind = key.includes("review") ? "legacy_review" : "legacy_studio";
+    await tx.execute(
+      "INSERT OR IGNORE INTO drafts(scope_key, id, kind, title, body_json, updated_at) VALUES(?, ?, ?, ?, ?, ?)",
+      [
+        scopeKey,
+        draftId,
+        draftKind,
+        typeof parsed["title"] === "string" ? parsed["title"].slice(0, 200) : null,
+        JSON.stringify(parsed),
+        now,
+      ],
+    );
   }
 }
 
 /**
  * Runs resumable V1 (`v0.2.12`) -> V2 migration:
- * - Even before V2 login (`accountScope == null`), migrates local native `offline-library/*.json`
- *   into the `personal` partition (materializing appearance & offline items before marking done).
- * - Once authenticated (`accountScope` present), runs `migrateOnDevice` and materializes completed
- *   legacy records into V2 tables in the same transaction before advancing the checkpoint.
+ * - Buffers multi-chunk records in memory until complete and validates strict ownership/scope BEFORE
+ *   writing a single byte to SQLite (so interrupted migrations never leave unvalidated/restricted chunks behind).
+ * - Even before V2 login (`accountScope == null`), migrates strictly public unowned non-reading native
+ *   `offline-library/*.json` records and appearance settings into the `personal` partition.
+ * - Once authenticated (`accountScope` present), runs `migrateOnDevice` and materializes authorized records
+ *   into canonical V2 tables in the same transaction before advancing the checkpoint.
  */
 export function runPendingLegacyMigrationOnStartup(
   accountScope: string | null | undefined = activeScope,
@@ -4118,6 +4103,30 @@ export function runPendingLegacyMigrationOnStartup(
     const dual = await ensureDualStore();
     if (!dual) return false;
 
+    const MAX_RECORD_BUFFER = 8 * 1024 * 1024;
+    const buffers = new Map<string, { total: number; bytes: Uint8Array; filled: number }>();
+    const appendChunk = (
+      source: string,
+      chunk: { key: string; offset: number; total: number; bytes: Uint8Array },
+    ): Uint8Array | null => {
+      if (chunk.total <= 0 || chunk.total > MAX_RECORD_BUFFER) return null;
+      const mapKey = `${source}:${chunk.key}`;
+      let entry = buffers.get(mapKey);
+      if (!entry || chunk.offset === 0 || entry.total !== chunk.total) {
+        entry = { total: chunk.total, bytes: new Uint8Array(chunk.total), filled: 0 };
+        buffers.set(mapKey, entry);
+      }
+      if (chunk.offset < 0 || chunk.offset + chunk.bytes.length > entry.total) {
+        buffers.delete(mapKey);
+        return null;
+      }
+      entry.bytes.set(chunk.bytes, chunk.offset);
+      entry.filled = Math.max(entry.filled, chunk.offset + chunk.bytes.length);
+      if (entry.filled < entry.total) return null;
+      buffers.delete(mapKey);
+      return entry.bytes;
+    };
+
     // Phase 1: Migrate unauthenticated native V1 `offline-library` into personal partition if pending
     if (!accountScope) {
       const existingPersonalJobs = await dual.personal.list("jobs", { kind: "migrate" });
@@ -4130,31 +4139,19 @@ export function runPendingLegacyMigrationOnStartup(
       await context(dual.personal).run(async (ctx) => {
         for await (const chunk of exportNativeLibrary()) {
           if (chunk.key === "offline-library/session.json") continue;
-          const ref = JSON.stringify(["native", chunk.key, chunk.offset]);
+          const complete = appendChunk("native", chunk);
+          if (!complete) continue;
           await ctx.db.transaction(async () => {
-            await ctx.db.exec(
-              "INSERT INTO remote_cache(scope_key,kind,remote_ref,payload_json) VALUES(?, 'legacy_chunk', ?, ?) ON CONFLICT(scope_key,kind,remote_ref) DO UPDATE SET payload_json=excluded.payload_json",
+            await materializeLegacyBytes(
+              {
+                execute: (sql, params = []) => ctx.db.exec(sql, ...params),
+                query: (sql, params = []) => ctx.db.query(sql, ...params),
+              },
               ctx.scope,
-              ref,
-              JSON.stringify({
-                kind: chunk.kind,
-                total: chunk.total,
-                base64: encodeBytes(chunk.bytes),
-              }),
+              chunk.key,
+              complete,
+              chunk.kind,
             );
-            if (chunk.offset + chunk.bytes.length >= chunk.total) {
-              await materializeLegacyRecord(
-                {
-                  execute: (sql, params = []) => ctx.db.exec(sql, ...params),
-                  query: (sql, params = []) => ctx.db.query(sql, ...params),
-                },
-                ctx.scope,
-                "native",
-                chunk.key,
-                chunk.total,
-                chunk.kind,
-              );
-            }
           });
         }
         await ctx.db.exec(
@@ -4197,29 +4194,9 @@ export function runPendingLegacyMigrationOnStartup(
       async (tx, source, chunk) => {
         check();
         if (chunk.key === "offline-library/session.json") return;
-        const ref = JSON.stringify([source, chunk.key, chunk.offset]);
-        await tx.execute(
-          "INSERT INTO remote_cache(scope_key,kind,remote_ref,payload_json) VALUES(?, 'legacy_chunk', ?, ?) ON CONFLICT(scope_key,kind,remote_ref) DO UPDATE SET payload_json=excluded.payload_json",
-          [
-            store.scope,
-            ref,
-            JSON.stringify({
-              kind: chunk.kind,
-              total: chunk.total,
-              base64: encodeBytes(chunk.bytes),
-            }),
-          ],
-        );
-        if (chunk.offset + chunk.bytes.length >= chunk.total) {
-          await materializeLegacyRecord(
-            tx,
-            store.scope,
-            source,
-            chunk.key,
-            chunk.total,
-            chunk.kind,
-          );
-        }
+        const complete = appendChunk(source, chunk);
+        if (!complete) return;
+        await materializeLegacyBytes(tx, store.scope, chunk.key, complete, chunk.kind);
       },
       {
         exportPage(page, cursor) {
