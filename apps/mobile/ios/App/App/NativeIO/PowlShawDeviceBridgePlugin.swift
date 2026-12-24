@@ -70,7 +70,7 @@ public final class PowlShawDeviceBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "PowlShawDeviceBridge"
     public let pluginMethods = [
         "openCommunityView", "closeCommunityView", "exportFile",
-        "mobileApiRequest", "lookupTerm", "setPrivacyVeil", "updateDynamicShortcuts", "setBackState"
+        "mobileApiRequest", "lookupTerm", "setPrivacyVeil", "setSystemChrome", "updateDynamicShortcuts", "setBackState"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
     @MainActor private var books: [(id: String, title: String)]?
@@ -232,6 +232,23 @@ public final class PowlShawDeviceBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             else { call.reject("Invalid veil settings"); return }
             PrivacyVeilManager.shared.configure(enabled: enabled, paper: rgb, dark: call.getBool("isDark", false))
             self.publish(redact: enabled)
+            call.resolve()
+        }
+    }
+
+    @objc func setSystemChrome(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            guard let hex = call.getString("backgroundColor"), hex.count == 7, hex.first == "#",
+                  let rgb = Int(hex.dropFirst(), radix: 16)
+            else { call.reject("Invalid chrome color"); return }
+            let color = UIColor(
+                red: CGFloat((rgb >> 16) & 0xff) / 255,
+                green: CGFloat((rgb >> 8) & 0xff) / 255,
+                blue: CGFloat(rgb & 0xff) / 255,
+                alpha: 1
+            )
+            self.webView?.backgroundColor = color
+            self.bridge?.viewController?.view.backgroundColor = color
             call.resolve()
         }
     }

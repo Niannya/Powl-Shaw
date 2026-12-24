@@ -68,6 +68,7 @@ export interface DeviceBridgePlugin {
   }): Promise<{ status: number; body: string; contentType: string }>;
   lookupTerm(options: { term: string }): Promise<void>;
   setPrivacyVeil(options: { enabled: boolean; paperBgHex: string; isDark: boolean }): Promise<void>;
+  setSystemChrome(options: { backgroundColor: string; dark: boolean }): Promise<void>;
   updateDynamicShortcuts(options: {
     books: readonly ShortcutBook[];
     privacyVeilEnabled: boolean;

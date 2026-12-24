@@ -20,9 +20,13 @@ import android.content.pm.ShortcutManager;
 import android.graphics.Color;
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
 import android.widget.ImageView;
 import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.powlshaw.app.MainActivity;
@@ -348,6 +352,32 @@ public final class PowlShawDeviceBridgePlugin extends Plugin {
             applyPrivacy();
             if (changed || enabled) publish(call, enabled);
             else call.resolve();
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    @PluginMethod public void setSystemChrome(PluginCall call) {
+        String hex = call.getString("backgroundColor", "");
+        if (!hex.matches("#[0-9a-fA-F]{6}")) { call.reject("Invalid chrome color"); return; }
+        boolean dark = call.getBoolean("dark", false);
+        int bg = Color.parseColor(hex);
+        getActivity().runOnUiThread(() -> {
+            Window window = getActivity().getWindow();
+            if (window != null) {
+                View decor = window.getDecorView();
+                decor.setBackgroundColor(bg);
+                WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, decor);
+                controller.setAppearanceLightStatusBars(!dark);
+                controller.setAppearanceLightNavigationBars(!dark);
+                if (Build.VERSION.SDK_INT < 35) {
+                    window.setStatusBarColor(bg);
+                    window.setNavigationBarColor(bg);
+                }
+            }
+            if (bridge != null && bridge.getWebView() != null) {
+                bridge.getWebView().setBackgroundColor(bg);
+            }
+            call.resolve();
         });
     }
 

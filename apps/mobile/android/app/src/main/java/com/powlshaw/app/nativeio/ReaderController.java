@@ -5,13 +5,20 @@ final class ReaderController {
     static String html(ReaderSession session) {
         String template = """
             <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
-            <style>html,body,iframe{border:0;margin:0;width:100%%;height:100%%;display:block}</style>
+            <style>html,body,iframe{border:0;margin:0;width:100%%;height:100%%;display:block;background:transparent}</style>
             <iframe sandbox="allow-same-origin" title="Reader"></iframe>
             <script nonce="%s">
             const nonce='%s', isolated=%s, shell='https://localhost';
             const [, , sessionId, gen] = location.pathname.split('/');
             const generation=Number(gen), frame=document.querySelector('iframe');
-            let port, seq=0, ackSeq=0, appearanceRevision=0;
+            let port, seq=0, ackSeq=0, appearanceRevision=0, pendingLayout=null;
+            function applyLayout(p) {
+              const body=frame.contentDocument?.body;
+              if (!body) return;
+              body.style.fontSize=p.fontSize+'px';
+              body.style.lineHeight=String(p.lineHeight);
+              body.style.columnCount=String(p.columns);
+            }
             function emit(type, extra={}, overrideAck=ackSeq, overrideRev=appearanceRevision) {
               const message={protocol:1,sessionId,generation,seq:++seq,appearanceRevision:overrideRev,
                 payload:{type,...extra}};
@@ -41,6 +48,7 @@ final class ReaderController {
                         typeof win.CapacitorHttpAndroidInterface!=='undefined' || win.__psHostileScriptRan===true)) {
                       return emit('error',{code:'sandbox_breach'});
                     }
+                    if (pendingLayout) applyLayout(pendingLayout);
                     body.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault()});
                     emit('opened');
                   };
@@ -54,10 +62,8 @@ final class ReaderController {
                   appearanceRevision=m.appearanceRevision;
                   const layoutAck=m.seq;
                   const layoutRev=m.appearanceRevision;
-                  const style=frame.contentDocument.body.style;
-                  style.fontSize=p.fontSize+'px';
-                  style.lineHeight=String(p.lineHeight);
-                  style.columnCount=String(p.columns);
+                  pendingLayout=p;
+                  applyLayout(p);
                   requestAnimationFrame(()=>emit('layoutApplied',{},layoutAck,layoutRev));
                   break;
                 }

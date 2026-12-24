@@ -108,6 +108,14 @@ const LazySpecimenLab = import.meta.env.DEV
   : null;
 
 const VALID_PAPERS = new Set<InterfacePaper>(["washi", "porcelain", "dawn", "gallery"]);
+const SHELL_SURFACE_HEX: Readonly<
+  Record<InterfacePaper, { readonly light: string; readonly dark: string }>
+> = {
+  washi: { light: "#f7f6f3", dark: "#161412" },
+  porcelain: { light: "#f4f4f2", dark: "#141517" },
+  dawn: { light: "#f2f4f4", dark: "#10151a" },
+  gallery: { light: "#f6f6f5", dark: "#0b0b0c" },
+};
 const VALID_BOARDS = new Set<SpecimenBoardId>([
   "A",
   "B",
@@ -452,10 +460,20 @@ export function App() {
     const root = document.documentElement;
     root.dataset.paper = state.prefs.interfacePaper;
     root.dataset.theme = resolvedShellDark ? "dark" : "light";
-    if (Capacitor.isNativePlatform() && !openBookId) {
-      void StatusBar.setStyle({ style: resolvedShellDark ? Style.Dark : Style.Light }).catch(
-        () => {},
-      );
+    if (!openBookId) {
+      const palette = SHELL_SURFACE_HEX[state.prefs.interfacePaper] ?? SHELL_SURFACE_HEX.washi;
+      const bgHex = resolvedShellDark ? palette.dark : palette.light;
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta) meta.setAttribute("content", bgHex);
+      if (Capacitor.isNativePlatform()) {
+        void StatusBar.setStyle({ style: resolvedShellDark ? Style.Dark : Style.Light }).catch(
+          () => {},
+        );
+        void DeviceBridge.setSystemChrome({
+          backgroundColor: bgHex,
+          dark: resolvedShellDark,
+        }).catch(() => {});
+      }
     }
   }, [state.prefs.interfacePaper, resolvedShellDark, openBookId]);
 

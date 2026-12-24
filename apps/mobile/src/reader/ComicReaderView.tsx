@@ -5,6 +5,8 @@
  * - Geometry (`V-08 / Q11`): Monotonic half-page slot cursor (`layoutComicPages`), `20w > 23h` wide/spread独占, `spreadHeight` integer height, `ComicLocator` always bound to `sourceOrdinal`
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Capacitor } from "@capacitor/core";
+import { StatusBar, Style } from "@capacitor/status-bar";
 import {
   layoutComicPages,
   MOBILE_COPY,
@@ -13,7 +15,7 @@ import {
 } from "@powlshaw/contracts";
 import { Icon } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
-import type { Partition, TopLayer } from "@/native";
+import { DeviceBridge, type Partition, type TopLayer } from "@/native";
 import { resolveComicPageUrls, type StoredBook } from "@/storage/golden-store";
 import type { ComicPageItem } from "@/storage/ui-types";
 
@@ -100,6 +102,15 @@ export function ComicReaderView({
     () => initialDirection ?? (computeDefaultScrollMode(pages, true) ? "scroll" : "rtl"),
   );
   const [canvasMode, setCanvasMode] = useState<ComicCanvasMode>("dark-gray");
+  useEffect(() => {
+    const style = CANVAS_STYLES[canvasMode];
+    const dark = canvasMode !== "paper";
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", style.bg);
+    if (!Capacitor.isNativePlatform()) return;
+    void StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light }).catch(() => {});
+    void DeviceBridge.setSystemChrome({ backgroundColor: style.bg, dark }).catch(() => {});
+  }, [canvasMode]);
   const [showThinGutter, setShowThinGutter] = useState(false);
   const [dualPageEnabled, setDualPageEnabled] = useState(true);
   const [slotDeltas, setSlotDeltas] = useState<Partial<Record<number, 1>>>({});

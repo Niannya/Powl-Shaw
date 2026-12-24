@@ -46,7 +46,13 @@ import {
   type HighlightColor,
   type HighlightStyle,
 } from "@/lib/mobile-tokens";
-import { hasNativeReader, openNativeReader, PowlShawReaderHost, type TopLayer } from "@/native";
+import {
+  DeviceBridge,
+  hasNativeReader,
+  openNativeReader,
+  PowlShawReaderHost,
+  type TopLayer,
+} from "@/native";
 import type { ReaderHostPort } from "@/reader/protocol";
 import { loadAsset, rawPath } from "@/storage/asset-store";
 import {
@@ -93,12 +99,34 @@ function escapeHtml(text: string): string {
     .replaceAll('"', "&quot;");
 }
 
-function buildSanitizedChapterHtml(chapter: BookChapter, resolvedBodyHtml?: string): string {
+function buildSanitizedChapterHtml(
+  chapter: BookChapter,
+  resolvedBodyHtml?: string,
+  appearance?: {
+    readonly bg: string;
+    readonly ink: string;
+    readonly muted: string;
+    readonly fontSize: number;
+    readonly lineHeight: number;
+    readonly fontFamily: string;
+  },
+): string {
   const body =
     resolvedBodyHtml && resolvedBodyHtml.trim().length > 0
       ? resolvedBodyHtml
       : `<h1>${escapeHtml(chapter.title)}</h1>${chapter.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("\n")}`;
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(chapter.title)}</title><style>body{margin:0;padding:20px;font-family:serif;line-height:1.8}img{max-width:100%;height:auto;display:block;margin:12px auto}</style></head><body>${body}</body></html>`;
+  const bg = appearance?.bg ?? "#ffffff";
+  const ink = appearance?.ink ?? "#1b1a18";
+  const muted = appearance?.muted ?? "#53504a";
+  const fontSize = appearance?.fontSize ?? 18;
+  const lineHeight = appearance?.lineHeight ?? 1.8;
+  const rawFamily = appearance?.fontFamily ?? "serif";
+  const fontFamily = rawFamily.includes("--font-ui")
+    ? 'system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif'
+    : rawFamily.includes("var(")
+      ? '"Noto Serif CJK SC", "Source Han Serif SC", "Songti SC", Georgia, serif'
+      : rawFamily;
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(chapter.title)}</title><style>html,body{margin:0;padding:0;background:${bg};color:${ink}}body{padding:20px;font-family:${fontFamily};font-size:${fontSize}px;line-height:${lineHeight};overflow-wrap:break-word}h1,h2,h3{color:${ink};line-height:1.35;margin:0 0 0.85em}p{margin:0 0 0.75em;text-indent:2em}blockquote{color:${muted};border-left:2px solid ${muted};margin:1em 0;padding-left:1em}img{max-width:100%;height:auto;display:block;margin:12px auto}</style></head><body>${body}</body></html>`;
 }
 
 export function GoldenReaderView({
@@ -385,11 +413,23 @@ export function GoldenReaderView({
     MOBILE_READING_FONTS.find((f) => f.key === prefs.fontKey) ?? MOBILE_READING_FONTS[0]!;
   const opticalSize = computeOpticalFontSize(prefs.baseFontSize, activeFont.opticalScale);
 
-  // Sync native status bar icons with reading paper light/dark polarity
+  const readingVarMap = readingVars as Record<string, string>;
+  const readingBgHex = readingVarMap["--bg-sheet"] ?? (effectiveDark ? "#1c1a18" : "#ffffff");
+  const readingInkHex = readingVarMap["--ink-primary"] ?? (effectiveDark ? "#e4dfd6" : "#1b1a18");
+  const readingMutedHex =
+    readingVarMap["--ink-secondary"] ?? (effectiveDark ? "#b8b1a5" : "#53504a");
+
+  // Sync native status bar icons & system chrome surface with reading paper polarity and color
   useEffect(() => {
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", readingBgHex);
     if (!Capacitor.isNativePlatform()) return;
     void StatusBar.setStyle({ style: effectiveDark ? Style.Dark : Style.Light }).catch(() => {});
-  }, [effectiveDark]);
+    void DeviceBridge.setSystemChrome({
+      backgroundColor: readingBgHex,
+      dark: effectiveDark,
+    }).catch(() => {});
+  }, [effectiveDark, readingBgHex]);
 
   // Restore persisted TextLocator paragraph viewport on chapter open
   useEffect(() => {
@@ -446,11 +486,20 @@ export function GoldenReaderView({
       try {
         const ch = chapterRef.current;
         const chapterFile = `ch_${chapterIndex}.html`;
+        const stageLineHeight =
+          prefs.spacingPreset === "compact" ? 1.7 : prefs.spacingPreset === "relaxed" ? 1.9 : 1.8;
         await PowlShawReaderHost.stageChapter({
           ...partition,
           bookId: book.id,
           path: chapterFile,
-          html: buildSanitizedChapterHtml(ch, ch.sanitizedHtml),
+          html: buildSanitizedChapterHtml(ch, ch.sanitizedHtml, {
+            bg: readingBgHex,
+            ink: readingInkHex,
+            muted: readingMutedHex,
+            fontSize: opticalSize,
+            lineHeight: stageLineHeight,
+            fontFamily: activeFont.cssFamily,
+          }),
         });
         if (cancelled) return;
         const port = await openNativeReader(
@@ -575,10 +624,15 @@ export function GoldenReaderView({
     chapter.contentRevision,
     chapterIndex,
     effectiveDark,
+    readingBgHex,
+    readingInkHex,
+    readingMutedHex,
     opticalSize,
+    activeFont.cssFamily,
     prefs.appearanceRevision,
     prefs.dayPaper,
     prefs.nightPaper,
+    prefs.extraDim,
     prefs.spacingPreset,
   ]);
 
