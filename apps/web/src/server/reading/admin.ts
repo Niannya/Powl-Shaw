@@ -232,6 +232,28 @@ export function setReadingDeleted(
   return changeVisibility(client, actorId, slug, deleted ? "delete" : "restore", new Date());
 }
 
+async function beginBookReset(tx: Reader, bookId: string) {
+  await tx.execute({
+    sql: "UPDATE mobile_streams SET bulk=1 WHERE kind='book' AND scope_ref=?",
+    args: [bookId],
+  });
+}
+
+async function finishBookReset(tx: Reader, bookId: string, now: string) {
+  await tx.execute({
+    sql: "UPDATE reading_books SET content_revision=content_revision+1 WHERE id=?",
+    args: [bookId],
+  });
+  await tx.execute({
+    sql: `UPDATE mobile_streams SET epoch=epoch+1,floor_seq=head_seq+1,bulk=0 WHERE kind='book' AND scope_ref=?`,
+    args: [bookId],
+  });
+  await tx.execute({
+    sql: `INSERT INTO mobile_changes(stream_id,seq,entity_kind,entity_ref,root_ref,op,created_at)
+ SELECT id,head_seq+1,'book',scope_ref,scope_ref,'reset',? FROM mobile_streams WHERE kind='book' AND scope_ref=?`,
+    args: [now, bookId],
+  });
+}
 async function changeVisibility(
   client: LibsqlClient,
   actorId: string,
@@ -243,7 +265,7 @@ async function changeVisibility(
     if (!(await canManageReading(tx, actorId)))
       return { ok: false, code: "forbidden", status: 403 } as const;
     const result = await tx.execute({
-      sql: "SELECT id, slug, deleted_at, deleted_from_status FROM reading_books WHERE slug = ? LIMIT 1",
+      sql: "SELECT id, slug,status,taken_down_at, deleted_at, deleted_from_status FROM reading_books WHERE slug = ? LIMIT 1",
       args: [bookSlug],
     });
     const book = result.rows[0];
@@ -251,13 +273,21 @@ async function changeVisibility(
     const bookId = String(book["id"]);
     if (operation === "restore") {
       if (!book["deleted_at"]) return { ok: false, code: "not_deleted", status: 409 } as const;
+      await beginBookReset(tx, bookId);
       await tx.execute({
-        sql: "UPDATE reading_books SET status=deleted_from_status,deleted_at=NULL,deleted_from_status=NULL WHERE id=?",
+        sql: "UPDATE reading_books SET status=CASE WHEN taken_down_at IS NOT NULL OR deleted_from_status='taken_down' THEN 'taken_down' ELSE status END,deleted_at=NULL,deleted_from_status=NULL WHERE id=?",
         args: [bookId],
       });
-      if (book["deleted_from_status"] !== "taken_down") await rebuildReadingIndex(tx, bookId);
+      if (
+        book["status"] !== "taken_down" &&
+        book["taken_down_at"] == null &&
+        book["deleted_from_status"] !== "taken_down"
+      )
+        await rebuildReadingIndex(tx, bookId);
     } else {
-      if (book["deleted_at"]) return { ok: false, code: "book_deleted", status: 409 } as const;
+      if (operation === "delete" && book["deleted_at"])
+        return { ok: false, code: "book_deleted", status: 409 } as const;
+      await beginBookReset(tx, bookId);
       await tx.execute({
         sql: `DELETE FROM search_documents_fts WHERE rowid IN (
               SELECT d.rowid FROM search_documents d
@@ -278,11 +308,12 @@ async function changeVisibility(
       await tx.execute({
         sql:
           operation === "delete"
-            ? "UPDATE reading_books SET deleted_from_status=status, status='taken_down',deleted_at=? WHERE id=?"
+            ? "UPDATE reading_books SET deleted_from_status=status, deleted_at=? WHERE id=?"
             : "UPDATE reading_books SET status = 'taken_down', taken_down_at = ? WHERE id = ?",
         args: [now.toISOString(), bookId],
       });
     }
+    await finishBookReset(tx, bookId, now.toISOString());
     await mergePendingTagsInTransaction(tx, [
       cacheTag.reading(String(book["slug"])),
       cacheTag.readingIndex(),
@@ -754,6 +785,7 @@ export async function mutateAdminReadingChapter(
       if (Number(bubbleRes.rows[0]?.["n"] ?? 0) > 0) {
         return { ok: false, code: "chapter_has_bubbles", status: 409 } as const;
       }
+      await beginBookReset(tx, bookId);
       const mediaKeysRes = await tx.execute({
         sql: "SELECT storage_key FROM media_assets WHERE owner_type = 'reading_book' AND owner_id = ? AND chapter_index = ?",
         args: [bookId, target.chapterIndex],
@@ -803,6 +835,7 @@ export async function mutateAdminReadingChapter(
         `${prev.sanitizedHtml}\n${safeHeading ? `<h2>${safeHeading}</h2>\n` : ""}${target.sanitizedHtml}`,
       );
       const mergedWords = epubWordCount(mergedHtml);
+      await beginBookReset(tx, bookId);
       await tx.execute({
         sql: "UPDATE reading_chapters SET sanitized_html = ?, word_count = ? WHERE id = ?",
         args: [mergedHtml, mergedWords, prev.id],
@@ -880,6 +913,7 @@ export async function mutateAdminReadingChapter(
       if (activeChapterIds.has(first.id) !== activeChapterIds.has(second.id)) {
         return { ok: false, code: "invalid_input", status: 400 } as const;
       }
+      await beginBookReset(tx, bookId);
       await swapAdjacentChapters(
         tx,
         bookId,
@@ -895,6 +929,7 @@ export async function mutateAdminReadingChapter(
       return { ok: false, code: "invalid_input", status: 400 } as const;
     }
 
+    if (op.action !== "rename") await finishBookReset(tx, bookId, nowIso);
     await recordAdminAuditLog(tx, {
       actorUserId: actorId,
       action: `reading_chapter_${op.action}`,

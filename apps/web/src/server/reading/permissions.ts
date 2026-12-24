@@ -1,39 +1,57 @@
-/**
- * P5 — 07 §4 R3: one spoiler gate shared by every co-reading entry point.
- *
- * The exact predicate is frozen by the spec:
- *   book NOT taken_down AND (
- *     (enrollment IS NULL AND access_mode = 'concluded_members_readonly')
- *     OR (enrollment IS NOT NULL AND (spoiler_lock_enabled = 0 OR chapter <= last_chapter))
- *   )
- * The first branch only widens read-only access for un-enrolled members; it
- * must never short-circuit an enrolled slow reader who still has the lock on.
- *
- * `taken_down` is checked first everywhere: once a book is withdrawn, chapters,
- * bubbles, illustrations, essays and search rows all stop resolving in the same
- * request (`07 §4 R2`).
- */
+/** D94 separates public discovery, body access and member interaction. */
 import type { ReadingBookRow, ReadingChapterRow, ReadingEnrollmentRow } from "@powlshaw/contracts";
 
 import type { LibsqlClient } from "../db/index.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
-/** Callers bind the viewer separately and supply only static SQL expressions. */
-export function readingGateSql(chapterIndexSql = "ch.chapter_index"): string {
-  return `(
-    b.status <> 'taken_down'
-    AND (
-      (enr.id IS NULL AND b.status = 'concluded' AND b.access_mode = 'concluded_members_readonly')
-      OR (
-        enr.id IS NOT NULL
-        AND (enr.spoiler_lock_enabled = 0 OR ${chapterIndexSql} <= enr.last_chapter_index)
-      )
-    )
-  )`;
-}
+// Static aliases: b = book, enr = viewer enrollment, viewer = users row.
+// Join viewer and enr by the authenticated account, never by a request body id.
+export const readingLiveSql = `(b.status IN ('recruiting','active','concluded')
+  AND b.taken_down_at IS NULL AND COALESCE(b.deleted_from_status,'') <> 'taken_down')`;
+const activeSql = "(COALESCE(viewer.status='active' AND viewer.is_active=1,0))";
+export const readingPublicSql = () => `(${readingLiveSql} AND b.deleted_at IS NULL)`;
+export const readingInteractionSql = () =>
+  `(${activeSql} AND enr.id IS NOT NULL AND ${readingLiveSql})`;
+export const readingOverviewSql = () => `(${readingPublicSql()} OR ${readingInteractionSql()})`;
+export const readingEnrollmentSql = () => `(${activeSql} AND ${readingPublicSql()})`;
+const authenticatedBodySql = `(${readingLiveSql} AND (enr.id IS NOT NULL OR
+  (b.deleted_at IS NULL AND b.status='concluded' AND b.access_mode='concluded_members_readonly')))`;
+export const readingBodySql = () => `(${activeSql} AND ${authenticatedBodySql})`;
 
-export const READING_GATE_SQL = readingGateSql();
+// Legacy media/search/proxy callers already authenticate the viewer. Preserve
+// the proxy's one positional binding while ignoring all chapter expressions.
+export function readingGateSql(legacyExpression?: string) {
+  return legacyExpression?.includes("?")
+    ? `(COALESCE(?, 1) IS NOT NULL AND ${authenticatedBodySql})`
+    : authenticatedBodySql;
+}
+export const READING_GATE_SQL = authenticatedBodySql;
+
+export function readingLive(book: ReadingBookRow) {
+  return (
+    ["recruiting", "active", "concluded"].includes(book.status) &&
+    book.taken_down_at === null &&
+    book.deleted_from_status !== "taken_down"
+  );
+}
+export function readingPredicates(book: ReadingBookRow, active: boolean, enrolled: boolean) {
+  const live = readingLive(book);
+  const visible = live && book.deleted_at == null;
+  const interaction = active && enrolled && live;
+  return {
+    public: visible,
+    overview: visible || interaction,
+    body:
+      interaction ||
+      (active &&
+        visible &&
+        book.status === "concluded" &&
+        book.access_mode === "concluded_members_readonly"),
+    enrollment: active && visible,
+    interaction,
+  };
+}
 
 export type ReadingDenial =
   "not_found" | "taken_down" | "login_required" | "not_enrolled" | "spoiler_locked" | "forbidden";
@@ -87,7 +105,9 @@ export function mergeCompletedIndices(
   return [...merged].sort((left, right) => left - right);
 }
 
-function bookFromRow(row: Record<string, unknown>): ReadingBookRow {
+export function bookFromRow(
+  row: Record<string, unknown>,
+): ReadingBookRow & { content_revision: number } {
   return {
     id: s(row["id"]),
     slug: s(row["slug"]),
@@ -99,7 +119,13 @@ function bookFromRow(row: Record<string, unknown>): ReadingBookRow {
     access_mode: s(row["access_mode"]) as ReadingBookRow["access_mode"],
     copyright_basis: s(row["copyright_basis"]) as ReadingBookRow["copyright_basis"],
     copyright_note: s(row["copyright_note"]),
-    taken_down_at: row["taken_down_at"] === null ? null : s(row["taken_down_at"]),
+    content_revision: n(row["content_revision"]) || 1,
+    deleted_at: row["deleted_at"] == null ? null : s(row["deleted_at"]),
+    deleted_from_status:
+      row["deleted_from_status"] == null
+        ? null
+        : (s(row["deleted_from_status"]) as ReadingBookRow["status"]),
+    taken_down_at: row["taken_down_at"] == null ? null : s(row["taken_down_at"]),
     total_chapters: n(row["total_chapters"]),
     uploaded_by_id: s(row["uploaded_by_id"]),
     created_at: s(row["created_at"]),
@@ -186,7 +212,7 @@ export async function findEnrollment(
   userId: string,
 ): Promise<ReadingEnrollmentRow | null> {
   const result = await client.execute({
-    sql: "SELECT * FROM reading_enrollments WHERE book_id = ? AND user_id = ? LIMIT 1",
+    sql: "SELECT e.* FROM reading_enrollments e JOIN users u ON u.id=e.user_id WHERE e.book_id = ? AND e.user_id = ? AND u.status='active' AND u.is_active=1 LIMIT 1",
     args: [bookId, userId],
   });
   const row = result.rows[0];
@@ -202,39 +228,32 @@ export interface ReadingAccess {
   readonly completedChapterIndices: readonly number[];
   /** Only enrolled members may write bubbles; concluded read-only viewers read. */
   readonly canWriteBubbles: boolean;
+  readonly canReadBody: boolean;
 }
 
 export function accessFor(
   book: ReadingBookRow,
   enrollment: ReadingEnrollmentRow | null,
+  active = enrollment !== null,
 ): ReadingAccess {
+  const permission = readingPredicates(book, active, enrollment !== null);
   return {
     book,
     enrollment,
     isEnrolled: enrollment !== null,
-    spoilerLockEnabled: enrollment !== null && enrollment.spoiler_lock_enabled === 1,
+    spoilerLockEnabled: false,
     lastChapterIndex: enrollment?.last_chapter_index ?? 0,
     completedChapterIndices: enrollment
       ? parseCompletedIndices(enrollment.completed_chapters_json)
       : [],
-    canWriteBubbles: enrollment !== null && book.status !== "taken_down",
+    canWriteBubbles: permission.interaction,
+    canReadBody: permission.body,
   };
 }
 
-/**
- * 07 §4 R3 — the single in-memory evaluator. Mirrors `READING_GATE_SQL` so a
- * chapter page, a bubble write and a signed illustration can never disagree.
- */
+/** Chapter position never limits access to a book the viewer may read. */
 export function isChapterUnlocked(access: ReadingAccess, chapterIndex: number): boolean {
-  if (access.book.status === "taken_down") return false;
-  if (!Number.isInteger(chapterIndex) || chapterIndex < 1) return false;
-  if (access.enrollment === null) {
-    return (
-      access.book.status === "concluded" && access.book.access_mode === "concluded_members_readonly"
-    );
-  }
-  if (access.enrollment.spoiler_lock_enabled === 0) return true;
-  return chapterIndex <= access.enrollment.last_chapter_index;
+  return access.canReadBody && Number.isInteger(chapterIndex) && chapterIndex >= 1;
 }
 
 export async function loadReadingAccess(
@@ -245,7 +264,16 @@ export async function loadReadingAccess(
   const book = await findReadingBookById(client, bookId);
   if (!book) return null;
   const enrollment = userId === null ? null : await findEnrollment(client, bookId, userId);
-  return accessFor(book, enrollment);
+  const active =
+    enrollment !== null ||
+    (userId !== null &&
+      (
+        await client.execute({
+          sql: "SELECT 1 FROM users WHERE id=? AND status='active' AND is_active=1",
+          args: [userId],
+        })
+      ).rows.length > 0);
+  return accessFor(book, enrollment, active);
 }
 
 /** Loads book + enrollment + one chapter and applies the shared gate in one place. */
@@ -257,26 +285,17 @@ export async function loadChapterAccess(
 ): Promise<ReadingLookup<{ access: ReadingAccess; chapter: ReadingChapterRow }>> {
   const access = await loadReadingAccess(client, bookId, userId);
   if (!access) return { ok: false, reason: "not_found" };
-  if (access.book.status === "taken_down") return { ok: false, reason: "taken_down" };
+  if (!readingLive(access.book)) return { ok: false, reason: "taken_down" };
   if (userId === null) return { ok: false, reason: "login_required" };
   if (!isChapterUnlocked(access, chapterIndex)) {
-    return {
-      ok: false,
-      reason:
-        access.enrollment === null &&
-        !(
-          access.book.status === "concluded" &&
-          access.book.access_mode === "concluded_members_readonly"
-        )
-          ? "not_enrolled"
-          : "spoiler_locked",
-    };
+    return { ok: false, reason: "not_enrolled" };
   }
   const result = await client.execute({
     sql: `SELECT ch.* FROM reading_chapters ch
             JOIN reading_books b ON b.id = ch.book_id
-            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-           WHERE b.id = ? AND ch.chapter_index = ? AND ${READING_GATE_SQL}
+            JOIN users viewer ON viewer.id=?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+           WHERE b.id = ? AND ch.chapter_index = ? AND ${readingBodySql()}
            LIMIT 1`,
     args: [userId, bookId, chapterIndex],
   });
@@ -302,7 +321,7 @@ export interface BubbleTarget {
 /**
  * Resolves a public-facing bubble target ref into the polymorphic `target_id`.
  * `work` -> works.id, `work_chapter` -> work_chapters.id, `book_chapter` ->
- * reading_chapters.id. 07 §4 R2/R3 denies taken_down books and locked chapters.
+ * reading_chapters.id. 07 §4 R2/R3 requires active enrollment on a live book.
  */
 export async function resolveBubbleTarget(
   client: Reader,
@@ -364,6 +383,7 @@ export async function resolveBubbleTarget(
   const chapterIndex = n(row["chapter_index"]);
   const lookup = await loadChapterAccess(client, bookId, actorId, chapterIndex);
   if (!lookup.ok) return lookup;
+  if (!lookup.access.canWriteBubbles) return { ok: false, reason: "not_enrolled" };
   return {
     ok: true,
     target: {

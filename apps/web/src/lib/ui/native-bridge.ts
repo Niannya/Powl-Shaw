@@ -157,6 +157,15 @@ export function isCapacitorNative(): boolean {
   }
 }
 
+export function isCommunityFusion(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return /PowlShawCommunity\/2\b/i.test(navigator.userAgent);
+  } catch {
+    return false;
+  }
+}
+
 export function getNativePlatform(): NativePlatform {
   if (typeof window === "undefined") return "web";
   try {

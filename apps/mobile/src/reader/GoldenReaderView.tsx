@@ -23,8 +23,9 @@ import {
   TypographyDrawer,
   type JumpMemoryEntry,
 } from "@/components/ReaderPrimitives";
-import { ExLibrisColophonPreview } from "@/components/RitualPlates";
+import { AnthologyFrontispiece, ExLibrisColophonPreview } from "@/components/RitualPlates";
 import { ExcerptCardModal } from "@/components/ExcerptCardModal";
+import { SalonNoteDrawer, type SalonNoteDraftPayload } from "@/components/SalonNoteDrawer";
 import { Icon, Stamp } from "@/components/primitives";
 import { bindKeyboardTurner } from "@/reader/keyboard-turner";
 import { formatDurationCompact, type ReadingDayRecord } from "@/stats/ReadingCalendarView";
@@ -83,6 +84,7 @@ export function GoldenReaderView({
   onUpdateMemo,
   onAddReadingSeconds,
   onReplaceBook,
+  onQueueSalonNote,
   onExit,
 }: Readonly<{
   book: StoredBook;
@@ -98,12 +100,16 @@ export function GoldenReaderView({
   onUpdateMemo: (next: string) => void;
   onAddReadingSeconds?: (bookId: string, bookTitle: string, deltaSeconds: number) => void;
   onReplaceBook?: (nextBook: StoredBook, reboundMarks: readonly StoredMark[]) => void;
+  onQueueSalonNote?: (payload: SalonNoteDraftPayload) => void;
   onExit: () => void;
 }>) {
   const [hudVisible, setHudVisible] = useState(true);
   const [drawer, setDrawer] = useState<
-    "none" | "toc" | "search" | "typography" | "notes" | "exlibris" | "encoding"
-  >("none");
+    "none" | "toc" | "search" | "typography" | "notes" | "exlibris" | "encoding" | "frontispiece"
+  >(() =>
+    book.sourceKind === "site_anthology" && progress.progressPct === 0 ? "frontispiece" : "none",
+  );
+  const [salonQuoteSeed, setSalonQuoteSeed] = useState<string | null>(null);
   const [tocTab, setTocTab] = useState<"chapters" | "bookmarks">("chapters");
   const [activeFootnoteId, setActiveFootnoteId] = useState<string | null>(null);
   const [selection, setSelection] = useState<ActiveSelection | null>(null);
@@ -619,6 +625,11 @@ export function GoldenReaderView({
       setSelection(null);
       return;
     }
+    if (action === "more" && book.sourceKind !== "reading_book") {
+      setSalonQuoteSeed(selection.quote);
+      setSelection(null);
+      return;
+    }
     setStatusNote("已记录至本书摘句");
   };
 
@@ -844,6 +855,32 @@ export function GoldenReaderView({
               <span className="text-[var(--ink-muted)]">
                 {(book.txtEncoding ?? "utf-8").toUpperCase()}
               </span>
+            </button>
+          ) : null}
+          {book.sourceKind === "site_anthology" ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setDrawer("frontispiece");
+              }}
+              className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--ink-primary)] cursor-pointer"
+            >
+              <span>查看扉页</span>
+            </button>
+          ) : null}
+          {book.sourceKind !== "reading_book" && onQueueSalonNote ? (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                setSalonQuoteSeed("");
+              }}
+              className="flex min-h-[44px] items-center border-0 bg-transparent px-3.5 text-left ps-ui-micro text-[var(--zone-salon-ink)] cursor-pointer"
+            >
+              <span>发到展厅随笔</span>
             </button>
           ) : null}
           <button
@@ -1433,6 +1470,63 @@ export function GoldenReaderView({
             }}
             onClose={() => setDrawer("none")}
           />
+        </div>
+      ) : null}
+
+      {salonQuoteSeed !== null && book.sourceKind !== "reading_book" ? (
+        <SalonNoteDrawer
+          isOnline={typeof navigator !== "undefined" ? navigator.onLine : true}
+          {...(salonQuoteSeed ? { quoteText: salonQuoteSeed } : {})}
+          availablePenNames={[
+            { id: "account-default", name: "账号默认身份", isAccountDefault: true },
+          ]}
+          onSubmit={(payload) => {
+            onQueueSalonNote?.(payload);
+            setSalonQuoteSeed(null);
+            setStatusNote(
+              typeof navigator !== "undefined" && !navigator.onLine
+                ? "已加入离线随笔队列 · 联网后发布"
+                : "随笔已提交至发送队列",
+            );
+          }}
+          onClose={() => setSalonQuoteSeed(null)}
+        />
+      ) : null}
+
+      {drawer === "frontispiece" ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-[var(--bg-backdrop)] p-4">
+          <div className="w-full max-w-[780px]">
+            <div className="mb-2 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setDrawer("none")}
+                aria-label="关闭扉页"
+                className="inline-flex h-[44px] w-[44px] items-center justify-center border border-[var(--border-control)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] cursor-pointer"
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            <AnthologyFrontispiece
+              compactLandscape={typeof window !== "undefined" && window.innerHeight < 500}
+              data={{
+                variant:
+                  book.zoneAccent === "salon"
+                    ? "salon-collection"
+                    : book.stableIdentity.includes("10")
+                      ? "contest-current"
+                      : "event-archive",
+                stableIdentity: book.stableIdentity,
+                editionNumber: "10",
+                periodLabel: "2026 · 破晓季刊合订卷",
+                title: book.title,
+                editorNote: `${book.author} · 收录 ${book.chapters.length} 篇`,
+                tracks: [{ name: "正文收录", count: book.chapters.length }],
+                collectedDate: "2026.12.24",
+              }}
+              onStartReading={() => setDrawer("none")}
+              onOpenToc={() => setDrawer("toc")}
+            />
+          </div>
         </div>
       ) : null}
 

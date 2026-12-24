@@ -17,6 +17,8 @@ import {
   type ConflictItem,
   type ConflictResolution,
 } from "@/components/ConflictMergeSheet";
+import type { SalonNoteDraftPayload } from "@/components/SalonNoteDrawer";
+import { TakenDownPlate } from "@/components/TakenDownPlate";
 import { Icon } from "@/components/primitives";
 import { triggerBlobDownload } from "@/stats/exlibris-export";
 import type { BunkoBookItem } from "@/components/BunkoCover";
@@ -122,6 +124,8 @@ export function App() {
   >("none");
   const [conflicts, setConflicts] = useState<readonly ConflictItem[]>([]);
   const [activeConflictId, setActiveConflictId] = useState<string | null>(null);
+  const [salonOutbox, setSalonOutbox] = useState<readonly SalonNoteDraftPayload[]>([]);
+  const [takenDownBookTitle, setTakenDownBookTitle] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
   const [openBookId, setOpenBookId] = useState<string | null>(null);
@@ -721,7 +725,22 @@ export function App() {
         </div>
       ) : null}
 
-      {activeBook && activeBook.format === "CBZ" && activeBook.comicPages ? (
+      {takenDownBookTitle ? (
+        <TakenDownPlate
+          bookTitle={takenDownBookTitle}
+          retainedNoteCount={state.marks.filter((m) => m.note.trim()).length}
+          onViewRetainedNotes={() => {
+            setTakenDownBookTitle(null);
+            setActiveTab("profile");
+            setProfileSubView("notes");
+          }}
+          onReturnToShelf={() => {
+            setTakenDownBookTitle(null);
+            setOpenBookId(null);
+            setActiveTab("shelf");
+          }}
+        />
+      ) : activeBook && activeBook.format === "CBZ" && activeBook.comicPages ? (
         <ComicReaderView
           bookId={activeBook.id}
           title={activeBook.title}
@@ -792,6 +811,7 @@ export function App() {
             }))
           }
           onAddReadingSeconds={addReadingSeconds}
+          onQueueSalonNote={(payload) => setSalonOutbox((prev) => [...prev, payload])}
           onReplaceBook={(nextBook, reboundMarks) =>
             commitState((prev) => ({
               ...prev,
@@ -839,7 +859,9 @@ export function App() {
       ) : activeTab === "profile" && profileSubView === "notes" ? (
         <AllNotesView
           conflictCount={conflicts.length}
+          offlineSalonOutboxCount={salonOutbox.length}
           onOpenConflictMerge={() => setActiveConflictId(conflicts[0]?.id ?? null)}
+          onOpenOutbox={() => setActiveTab("community")}
           notes={state.marks.map((m) => ({
             id: m.id,
             bookId: m.bookId,
@@ -943,7 +965,13 @@ export function App() {
           ) : activeTab === "co-reading" ? (
             <CoReadingView />
           ) : activeTab === "community" ? (
-            <CommunityIndexView />
+            <CommunityIndexView
+              offlineSalonOutboxCount={salonOutbox.length}
+              onOpenOutbox={() => {
+                setActiveTab("profile");
+                setProfileSubView("notes");
+              }}
+            />
           ) : (
             <ProfileView
               interfacePaper={state.prefs.interfacePaper}

@@ -125,6 +125,16 @@ function nextWithHeaders(
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
   const { pathname, search } = request.nextUrl;
+  // Public quote coordinates are always resolved against the live public text.
+  if (request.method === "GET" && /^\/api\/works\/[^/]+\/quote-resolve$/.test(pathname)) {
+    const headers = new Headers(request.headers);
+    stripInternalHeaders(headers);
+    headers.delete("cookie");
+    headers.delete("authorization");
+    const response = NextResponse.next({ request: { headers } });
+    response.headers.set("Cache-Control", "no-store");
+    return response;
+  }
   // CSRF hardening runs before routing and before any gate query: a browser
   // request that did not originate here must not reach a write handler.
   const origin = requestOriginDecision(request);

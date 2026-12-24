@@ -760,11 +760,14 @@ export function BubbleNotesDrawer({
                   className="min-h-[34px] border-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)] max-sm:min-h-[44px] max-sm:text-[16px]"
                 >
                   <option value="">{p5.notesFilterAllPartners}</option>
-                  {coReaderOptions.map((opt) => (
-                    <option key={opt.displayName} value={opt.displayName}>
-                      {opt.displayName} ({opt.count})
-                    </option>
-                  ))}
+                  {coReaderOptions
+                    .slice()
+                    .sort((a, b) => a.displayName.localeCompare(b.displayName, "zh-CN"))
+                    .map((opt) => (
+                      <option key={opt.displayName} value={opt.displayName}>
+                        {opt.displayName}
+                      </option>
+                    ))}
                 </select>
               ) : null}
             </div>

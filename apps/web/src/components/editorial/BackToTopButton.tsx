@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { useClientPathname } from "@/lib/ui/client-pathname";
+import { isCommunityFusion } from "@/lib/ui/native-bridge";
 
 function subscribeScroll(onStoreChange: () => void): () => void {
   window.addEventListener("scroll", onStoreChange, { passive: true });
@@ -35,7 +36,10 @@ export function BackToTopButton() {
   );
 
   const isHiddenRoute =
-    pathname === "/" || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/");
+    isCommunityFusion() ||
+    pathname === "/" ||
+    pathname === "/desk/editor" ||
+    pathname.startsWith("/desk/editor/");
 
   useEffect(() => {
     if (isHiddenRoute || !scrolled) return;

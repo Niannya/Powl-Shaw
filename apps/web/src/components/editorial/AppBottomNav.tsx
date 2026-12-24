@@ -4,7 +4,11 @@ import type { MouseEvent } from "react";
 import Link from "next/link";
 import { Icon, type IconName } from "@/components/primitives/Icon";
 import { useClientPathname } from "@/lib/ui/client-pathname";
-import { OPEN_MOBILE_DRAWER_EVENT, triggerNativeHaptic } from "@/lib/ui/native-bridge";
+import {
+  isCommunityFusion,
+  OPEN_MOBILE_DRAWER_EVENT,
+  triggerNativeHaptic,
+} from "@/lib/ui/native-bridge";
 import { useExtraCopy } from "@/lib/ui/site-copy-context";
 
 interface BottomNavTabSpec {
@@ -75,7 +79,7 @@ export function AppBottomNav() {
   const pathname = useClientPathname();
   const mobileAppCopy = useExtraCopy("mobileApp");
 
-  if (pathname === "/desk/editor" || pathname.startsWith("/desk/editor/")) {
+  if (isCommunityFusion() || pathname === "/desk/editor" || pathname.startsWith("/desk/editor/")) {
     return null;
   }
 

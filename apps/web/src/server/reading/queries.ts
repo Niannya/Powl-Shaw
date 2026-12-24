@@ -1,13 +1,12 @@
 /**
  * P5.2 — 07 §3.2/§3.3 read side for the co-reading overview, the private
- * progress matrix and the spoiler-masked table of contents.
+ * progress matrix and table of contents.
  *
  * Everything here is either public-cache-safe (overview) or explicitly
  * per-viewer (`matrix`, `toc`) and must be served with `no-store` by its route.
  */
 import {
   formatVisibleDisplayName,
-  maskSpoilerChapterDensity,
   toPublicReadingEssayDto,
   type PublicAuthorLinkDto,
   type PublicReadingBookDto,
@@ -24,6 +23,12 @@ import type { LibsqlClient } from "../db/index.ts";
 import { loadPenProfileSlugs, withProfileLinks } from "../auth/profile-links.ts";
 import { sanitizeReadingEssayHtml } from "./essays.ts";
 import {
+  bookFromRow as asBook,
+  readingPredicates,
+  readingOverviewSql,
+  readingPublicSql,
+  readingLiveSql,
+  readingLive,
   enrollmentFromRow,
   findEnrollment,
   findReadingBookBySlug,
@@ -38,25 +43,6 @@ function s(value: unknown): string {
 
 function n(value: unknown): number {
   return typeof value === "number" ? value : Number(value ?? 0);
-}
-
-function asBook(row: Record<string, unknown>): ReadingBookRow {
-  return {
-    id: s(row["id"]),
-    slug: s(row["slug"]),
-    title: s(row["title"]),
-    book_author: s(row["book_author"]),
-    intro_markdown: s(row["intro_markdown"]),
-    schedule_weeks_json: s(row["schedule_weeks_json"]),
-    status: s(row["status"]) as ReadingBookRow["status"],
-    access_mode: s(row["access_mode"]) as ReadingBookRow["access_mode"],
-    copyright_basis: s(row["copyright_basis"]) as ReadingBookRow["copyright_basis"],
-    copyright_note: s(row["copyright_note"]),
-    taken_down_at: row["taken_down_at"] === null ? null : s(row["taken_down_at"]),
-    total_chapters: n(row["total_chapters"]),
-    uploaded_by_id: s(row["uploaded_by_id"]),
-    created_at: s(row["created_at"]),
-  };
 }
 
 export function parseScheduleWeeks(json: string): ReadingScheduleWeekDto[] {
@@ -131,10 +117,8 @@ export async function listPublicReadingBooks(
   client: Reader,
 ): Promise<PublicReadingBookListItemDto[]> {
   const result = await client.execute({
-    // An ordinary suspension hides the program from the public index only; the
-    // shared spoiler/taken_down gate is untouched so enrolled readers keep it.
     sql: `${READING_BOOK_LIST_SELECT} FROM reading_books b
-           WHERE b.status <> 'taken_down' AND b.deleted_at IS NULL
+           WHERE ${readingPublicSql()}
            ORDER BY b.created_at DESC, b.id DESC`,
   });
   return result.rows.map(readingBookListItem);
@@ -167,13 +151,33 @@ async function countValue(client: Reader, sql: string, args: readonly string[]):
  * 07 §3.2 — public cached overview. Member names never enter this payload; the
  * matrix is a separate per-viewer DTO behind `<Suspense>`.
  */
-export async function loadReadingBookOverview(
-  client: LibsqlClient,
-  bookSlug: string,
-): Promise<ReadingBookOverviewDto | null> {
+export async function loadPublicReadingOverview(client: LibsqlClient, bookSlug: string) {
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return null;
+  return book && readingPredicates(book, false, false).public ? buildOverview(client, book) : null;
+}
+// Existing public cache entry point. Never put viewer data into this path.
+export const loadReadingBookOverview = loadPublicReadingOverview;
 
+// Only call from a private, no-store response.
+export async function loadViewerReadingOverview(
+  client: LibsqlClient,
+  actorId: string,
+  bookSlug: string,
+) {
+  const result = await client.execute({
+    sql: `SELECT b.* FROM reading_books b
+ LEFT JOIN users viewer ON viewer.id=?
+ LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
+ WHERE b.slug=? AND ${readingOverviewSql()}`,
+    args: [actorId, bookSlug],
+  });
+  return result.rows[0] ? buildOverview(client, asBook(result.rows[0])) : null;
+}
+
+async function buildOverview(
+  client: LibsqlClient,
+  book: ReadingBookRow,
+): Promise<ReadingBookOverviewDto> {
   const [enrolledMemberCount, totalSharedBubblesCount, totalEssaysCount, essayRows] =
     await Promise.all([
       countValue(client, "SELECT COUNT(*) AS total FROM reading_enrollments WHERE book_id = ?", [
@@ -274,10 +278,11 @@ export async function loadReadingProgressMatrixView(
   bookSlug: string,
 ): Promise<ReadingProgressMatrixView | null> {
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return null;
+  if (!book || !readingLive(book)) return null;
 
   const mine = await findEnrollment(client, book.id, actorId);
   if (!mine) {
+    if (!readingPredicates(book, false, false).public) return null;
     const counts = await client.execute({
       sql: `SELECT COUNT(*) AS enrolled_count,
                    COALESCE(SUM(CASE WHEN ? > 0 AND last_chapter_index >= ? THEN 1 ELSE 0 END), 0)
@@ -353,7 +358,7 @@ export async function loadReadingProgressMatrixView(
     currentScrollRatio: mine.current_scroll_ratio ?? 0,
     lastReadAt: mine.last_read_at ?? mine.updated_at,
     completedChapterIndices: parseCompletedIndices(mine.completed_chapters_json),
-    spoilerLockEnabled: mine.spoiler_lock_enabled === 1,
+    spoilerLockEnabled: false,
   };
 
   return { kind: "enrolled", matrix: { myEnrollment, memberProgressRows } };
@@ -381,7 +386,7 @@ export async function listReadingChapterShells(
   bookId: string,
 ): Promise<ReadingChapterShell[]> {
   const result = await client.execute({
-    sql: "SELECT chapter_index, title, word_count FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index ASC",
+    sql: `SELECT c.chapter_index, c.title, c.word_count FROM reading_chapters c JOIN reading_books b ON b.id=c.book_id WHERE c.book_id = ? AND ${readingLiveSql} ORDER BY chapter_index ASC`,
     args: [bookId],
   });
   return result.rows.map((row) => ({
@@ -391,10 +396,6 @@ export async function listReadingChapterShells(
   }));
 }
 
-/**
- * 07 §3.3 — TOC density is masked for every chapter past the spoiler frontier,
- * and the mask is computed from the same enrollment row the gate uses.
- */
 export async function loadReadingToc(
   client: LibsqlClient,
   book: Pick<ReadingBookRow, "id">,
@@ -402,13 +403,14 @@ export async function loadReadingToc(
 ): Promise<ReadingTocChapterDto[]> {
   const result = await client.execute({
     sql: `SELECT c.chapter_index AS chapter_index, c.title AS title, c.word_count AS word_count,
-                 COUNT(b.id) AS bubble_count
+                 COUNT(m.id) AS bubble_count
             FROM reading_chapters c
-            LEFT JOIN margin_bubbles b
-              ON b.target_type = 'book_chapter'
-             AND b.target_id = c.id
-             AND b.visibility = 'co_reading_shared'
-             AND b.note_text <> '[批注已撤回]'
+            JOIN reading_books b ON b.id=c.book_id AND ${readingLiveSql}
+            LEFT JOIN margin_bubbles m
+              ON m.target_type = 'book_chapter'
+             AND m.target_id = c.id
+             AND m.visibility = 'co_reading_shared'
+             AND m.note_text <> '[批注已撤回]'
            WHERE c.book_id = ?
            GROUP BY c.id
            ORDER BY c.chapter_index ASC`,
@@ -420,14 +422,13 @@ export async function loadReadingToc(
     wordCount: n(row["word_count"]),
     bubbleCount: n(row["bubble_count"]),
   }));
-  return maskSpoilerChapterDensity(chapters, {
-    isEnrolled: enrollment !== null,
-    spoilerLockEnabled: enrollment?.spoiler_lock_enabled === 1,
-    lastChapterIndex: enrollment?.last_chapter_index ?? 0,
-    completedChapterIndices: enrollment
-      ? parseCompletedIndices(enrollment.completed_chapters_json)
-      : [],
-  });
+  const completed = new Set(parseCompletedIndices(enrollment?.completed_chapters_json ?? "[]"));
+  return chapters.map(({ bubbleCount, ...chapter }) => ({
+    ...chapter,
+    isCompleted: completed.has(chapter.chapterIndex),
+    isLockedBySpoiler: false,
+    bubbleDensityCount: bubbleCount,
+  }));
 }
 
 export { asBook };

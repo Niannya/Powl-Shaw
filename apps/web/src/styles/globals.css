@@ -2826,6 +2826,22 @@ html[data-ps-native-app="1"][data-ps-keyboard-open="1"] .ps-app-bottom-nav {
   display: none;
 }
 
+/* PowlShawCommunity/2 fusion container (`R-2 / A7`): 100% solid opaque 58px topbar, zero old bottom nav & zero floating back-to-top. */
+html[data-ps-community-fusion="1"] {
+  --app-bottom-nav-h: 0px;
+}
+
+html[data-ps-community-fusion="1"] .ps-app-bottom-nav {
+  display: none;
+}
+
+html[data-ps-community-fusion="1"] header {
+  background-color: var(--bg-page);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  min-height: 58px;
+}
+
 .ps-app-bottom-nav__inner {
   margin-inline: auto;
   display: grid;

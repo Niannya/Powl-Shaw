@@ -37,7 +37,7 @@ const forbiddenObjectKeys = new Set(["__proto__", "constructor", "prototype"]);
 
 const publicSlugSchema = z
   .string()
-  .min(2)
+  .min(1)
   .max(80)
   .regex(/^[a-z0-9-]+$/)
   .refine((slug) => !ulidPattern.test(slug), "ULID slugs are forbidden in public room links");

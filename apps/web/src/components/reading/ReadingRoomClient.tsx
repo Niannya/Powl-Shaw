@@ -91,7 +91,25 @@ export function ReadingRoomClient({
   const [workbench, setWorkbench] = useState<ReadingWorkbenchDto>(initialWorkbench);
   const [tocOpen, setTocOpen] = useState<boolean>(false);
   const [notesOpen, setNotesOpen] = useState<boolean>(false);
-  const [bubblesVisible, setBubblesVisible] = useState<boolean>(true);
+  // D93 2026-12-24 revision: co-reading chapters default to showing others' shared annotations directly;
+  // persist per-book manual hide/show preference in localStorage across chapter changes.
+  const bubblePrefKey = `ps-hide-bubbles:${initialWorkbench.book.slug}`;
+  const [bubblesVisible, setBubblesVisible] = useState<boolean>(() => {
+    if (typeof window === "undefined") return true;
+    try {
+      return window.localStorage.getItem(bubblePrefKey) !== "1";
+    } catch {
+      return true;
+    }
+  });
+  useEffect(() => {
+    try {
+      if (bubblesVisible) window.localStorage.removeItem(bubblePrefKey);
+      else window.localStorage.setItem(bubblePrefKey, "1");
+    } catch {
+      // Ignore storage quota errors in restricted browsing contexts.
+    }
+  }, [bubblePrefKey, bubblesVisible]);
   const [focusedParagraphIndex, setFocusedParagraphIndex] = useState<number | null>(null);
   const [pendingAnchor, setPendingAnchor] = useState<CapturedSelectionAnchor | null>(null);
   const [composeMode, setComposeMode] = useState<"quote" | "chapter_note">("quote");

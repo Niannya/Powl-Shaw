@@ -263,20 +263,25 @@ export function ReadingBookClient({
             ) : overview.book.status === "concluded" &&
               accessMode === "concluded_members_readonly" &&
               privateContext.isLoggedIn ? (
-              hasChapters ? (
-                <ArictiaButton
-                  href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
-                  tone="zone"
-                >
-                  {localResume && resumeChapterIndex > 1
-                    ? formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })
-                    : p5.enterReadonlyRoomAction}
-                </ArictiaButton>
-              ) : (
-                <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-                  {p5.bookPendingUploadNotice}
-                </span>
-              )
+              <div className="flex flex-wrap items-center gap-3">
+                {hasChapters ? (
+                  <ArictiaButton
+                    href={`/reading/${encodeURIComponent(overview.book.slug)}/${resumeChapterIndex}`}
+                    tone="zone"
+                  >
+                    {localResume && resumeChapterIndex > 1
+                      ? formatSiteCopy(p5.continueChapterTemplate, { chapter: resumeChapterIndex })
+                      : p5.enterReadonlyRoomAction}
+                  </ArictiaButton>
+                ) : (
+                  <span className="border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-3.5 py-2 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                    {p5.bookPendingUploadNotice}
+                  </span>
+                )}
+                <PaperButton variant="secondary" onClick={() => setEnrollOpen(true)}>
+                  {readingCopy.enrollAction}
+                </PaperButton>
+              </div>
             ) : privateContext.isLoggedIn ? (
               <ArictiaButton tone="zone" onClick={() => setEnrollOpen(true)}>
                 {readingCopy.enrollAction}
@@ -551,16 +556,9 @@ export function ReadingBookClient({
           <div className="flex flex-col divide-y divide-[var(--border-hair)] border border-[var(--border-hair)] bg-[var(--bg-sheet)]">
             {overview.essays.map((item) => {
               const spoilerChapter = item.essay.maxSpoilerChapterIndex;
-              const exceedsProgress =
-                isEnrolled &&
-                spoilerLockOn &&
-                spoilerChapter !== null &&
-                spoilerChapter > currentChapterIndex;
-              const needsFold =
-                exceedsProgress || item.essay.hasSpoilerWarning || item.essay.contentHtml === null;
-              const revealedHtml = expandedEssays[item.essayRef] ?? null;
-              const isExpanded = !needsFold || revealedHtml !== null;
-              const htmlToShow = revealedHtml ?? item.essay.contentHtml;
+              // D93: never force-fold reading essays behind spoiler boxes; retain one plain notice line.
+              const hasPlainSpoilerNotice = item.essay.hasSpoilerWarning || spoilerChapter !== null;
+              const htmlToShow = expandedEssays[item.essayRef] ?? item.essay.contentHtml;
 
               return (
                 <article key={item.essayRef} className="px-6 py-6 sm:px-8">
@@ -598,27 +596,19 @@ export function ReadingBookClient({
                     ) : null}
                   </div>
 
-                  {!isExpanded ? (
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border border-dashed border-[var(--border-control)] bg-[var(--bg-whisper)] px-4 py-3.5">
-                      <p className="m-0 flex items-center gap-2 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-secondary)]">
-                        <Icon
-                          name="lock"
-                          size={13}
-                          className="shrink-0 text-[var(--accent-vermilion-ink)]"
-                        />
-                        <span>
-                          {spoilerChapter !== null && isEnrolled
-                            ? formatSiteCopy(p5.essayFoldPromptTemplate, {
-                                current: currentChapterIndex,
-                                spoiler: spoilerChapter,
-                              })
-                            : spoilerChapter !== null
-                              ? formatSiteCopy(readingCopy.essaySpoilerFoldTemplate, {
-                                  chapter: spoilerChapter,
-                                })
-                              : p5.essayGenericSpoilerPrompt}
-                        </span>
-                      </p>
+                  {hasPlainSpoilerNotice ? (
+                    <p className="mt-3 mb-0 border-l-2 border-[var(--border-control)] bg-[var(--bg-whisper)] px-3 py-1.5 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+                      作者提示：本文包含关键剧情剧透
+                    </p>
+                  ) : null}
+
+                  <div className="mt-4">
+                    {htmlToShow ? (
+                      <div
+                        className="ps-prose max-w-[var(--measure-book)] text-[0.96rem] leading-[1.9] text-[var(--ink-primary)]"
+                        dangerouslySetInnerHTML={{ __html: htmlToShow }}
+                      />
+                    ) : (
                       <PaperButton
                         variant="secondary"
                         disabled={loadingEssayRef === item.essayRef}
@@ -628,40 +618,10 @@ export function ReadingBookClient({
                       >
                         {loadingEssayRef === item.essayRef
                           ? p5.essayExpanding
-                          : p5.essayExpandAction}
+                          : p5.essayNoContentFallback}
                       </PaperButton>
-                    </div>
-                  ) : (
-                    <div className="mt-4">
-                      {htmlToShow ? (
-                        <div
-                          className="ps-prose max-w-[var(--measure-book)] text-[0.96rem] leading-[1.9] text-[var(--ink-primary)]"
-                          dangerouslySetInnerHTML={{ __html: htmlToShow }}
-                        />
-                      ) : (
-                        <p className="m-0 font-[family-name:var(--font-ui)] text-[12.5px] font-medium text-[var(--ink-muted)]">
-                          {p5.essayNoContentFallback}
-                        </p>
-                      )}
-                      {needsFold ? (
-                        <div className="mt-3">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setExpandedEssays((prev) => {
-                                const next = { ...prev };
-                                delete next[item.essayRef];
-                                return next;
-                              })
-                            }
-                            className="inline-flex min-h-[44px] cursor-pointer items-center border-0 bg-transparent px-1 font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-muted)] hover:text-[var(--ink-primary)] hover:underline"
-                          >
-                            [ {p5.essayCollapseAction} ]
-                          </button>
-                        </div>
-                      ) : null}
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </article>
               );
             })}

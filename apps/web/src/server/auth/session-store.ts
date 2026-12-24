@@ -64,16 +64,19 @@ export async function persistSession(
   userId: string,
   session: IssuedSession,
   now: Date = new Date(),
+  options: { kind: "web"; parentSessionId?: string } | { kind: "device" } = { kind: "web" },
 ): Promise<void> {
   await executor.execute({
-    sql: `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at)
-          VALUES (?, ?, ?, ?, ?)`,
+    sql: `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at,session_kind,parent_session_id)
+          VALUES (?, ?, ?, ?, ?,?,?)`,
     args: [
       session.sessionId,
       userId,
-      hashSessionToken(session.token),
+      hashSessionToken(session.token, options.kind),
       session.expiresAt.toISOString(),
       now.toISOString(),
+      options.kind,
+      options.kind === "web" ? (options.parentSessionId ?? null) : null,
     ],
   });
 }
@@ -92,11 +95,12 @@ export async function createSession(
 export async function revokeSessionByToken(
   client: LibsqlClient,
   token: string | null,
+  kind: "web" | "device" = "web",
 ): Promise<void> {
   if (!token) return;
   await client.execute({
-    sql: "DELETE FROM sessions WHERE token_hash = ?",
-    args: [hashSessionToken(token)],
+    sql: "DELETE FROM sessions WHERE token_hash = ? AND session_kind=?",
+    args: [hashSessionToken(token, kind), kind],
   });
 }
 
@@ -127,7 +131,7 @@ export async function touchSession(
 ): Promise<SessionTouch | null> {
   const tokenHash = hashSessionToken(token);
   const result = await client.execute({
-    sql: `SELECT expires_at, created_at FROM sessions WHERE token_hash = ? LIMIT 1`,
+    sql: `SELECT expires_at, created_at FROM sessions WHERE token_hash = ? AND session_kind='web' LIMIT 1`,
     args: [tokenHash],
   });
   const row = result.rows[0];
@@ -143,7 +147,7 @@ export async function touchSession(
   if (Number.isFinite(createdMs) && now.getTime() - createdMs >= SESSION_RENEW_AFTER_MS) {
     const renewed = new Date(now.getTime() + SESSION_TTL_MS);
     await client.execute({
-      sql: "UPDATE sessions SET expires_at = ?, created_at = ? WHERE token_hash = ?",
+      sql: "UPDATE sessions SET expires_at = ?, created_at = ? WHERE token_hash = ? AND session_kind='web'",
       args: [renewed.toISOString(), now.toISOString(), tokenHash],
     });
     return { expiresAt: renewed };

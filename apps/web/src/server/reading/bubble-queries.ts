@@ -1,9 +1,7 @@
 /**
  * P5.3 — 07 §3.3 co-reading bubble list for one chapter.
  *
- * The list obeys the same gate as the chapter page (`loadChapterAccess`, the
- * I-08 double branch): a spoiler-locked chapter returns `spoiler_locked` and a
- * `taken_down` book returns `taken_down`, byte-for-byte like the reading room.
+ * Shared notes require active enrollment. Private notes remain author-only.
  *
  * Visibility: only `co_reading_shared` rows are shown to other members; a
  * `private_self` row is visible to its owner alone. Whole-chapter notes
@@ -23,7 +21,9 @@ import {
   findEnrollment,
   findReadingBookBySlug,
   loadChapterAccess,
-  READING_GATE_SQL,
+  readingInteractionSql,
+  readingLive,
+  readingLiveSql,
   type ReadingDenial,
 } from "./permissions.ts";
 
@@ -58,8 +58,9 @@ function n(value: unknown): number {
 const READABLE_BUBBLES = `
   JOIN reading_chapters ch ON m.target_type = 'book_chapter' AND ch.id = m.target_id
   JOIN reading_books b ON b.id = ch.book_id
-  LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?`;
-const BUBBLE_VISIBILITY = `ch.id = ? AND ${READING_GATE_SQL}
+  JOIN users viewer ON viewer.id=?
+  JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id`;
+const BUBBLE_VISIBILITY = `ch.id = ? AND ${readingInteractionSql()}
   AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)`;
 
 /**
@@ -130,7 +131,7 @@ export async function listMarginBubbles(
   if (!Number.isInteger(query.chapterIndex)) return failure("invalid_input", 400);
   const book = await findReadingBookBySlug(client, query.bookSlug);
   if (book === null) return failure("not_found", 404);
-  if (book.status === "taken_down") return failure("taken_down", 404);
+  if (!readingLive(book)) return failure("taken_down", 404);
 
   const lookup = await loadChapterAccess(client, book.id, actorId, query.chapterIndex);
   if (!lookup.ok) {
@@ -139,6 +140,7 @@ export async function listMarginBubbles(
     return failure(GATE_DENIAL[reason], 403);
   }
 
+  if (!lookup.access.canWriteBubbles) return { ok: true, bubbles: [] };
   return loadTargetBubbles(client, actorId, "book_chapter", lookup.chapter.id);
 }
 
@@ -381,9 +383,7 @@ export interface RecentReadingBubblePreviewDto {
 
 /**
  * Loads the latest shared co-reading highlights & margin notes for `/reading/[slug]`.
- * - Strictly requires an enrolled member (or concluded members-readonly member); returns `null` for guests/non-enrolled.
- * - Honors `spoiler_lock_enabled`: bubbles from chapters past the viewer's progress frontier arrive with
- *   `isSpoilerFolded: true` and `quoteExact: null, noteText: null` so initial HTML never leaks spoiler text.
+ * Requires a live book and an enrolled member.
  */
 export async function loadRecentBookBubbles(
   client: Reader,
@@ -393,13 +393,10 @@ export async function loadRecentBookBubbles(
 ): Promise<readonly RecentReadingBubblePreviewDto[] | null> {
   if (!actorId) return null;
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return null;
+  if (!book || !readingLive(book)) return null;
 
   const enrollment = await findEnrollment(client, book.id, actorId);
-  const canRead =
-    enrollment !== null ||
-    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
-  if (!canRead) return null;
+  if (!enrollment) return null;
 
   const safeLimit = Math.max(1, Math.min(limit, 20));
   const res = await client.execute({
@@ -408,6 +405,7 @@ export async function loadRecentBookBubbles(
                  c.chapter_index, c.title AS chapter_title
             FROM margin_bubbles m
             JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+            JOIN reading_books b ON b.id=c.book_id AND ${readingLiveSql}
            WHERE c.book_id = ?
              AND m.visibility = 'co_reading_shared'
              AND m.note_text <> ?
@@ -416,9 +414,6 @@ export async function loadRecentBookBubbles(
     args: [book.id, WITHDRAWN_BUBBLE_PLACEHOLDER, safeLimit],
   });
   if (res.rows.length === 0) return [];
-
-  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
-  const frontier = enrollment?.last_chapter_index ?? 0;
 
   const badges = await loadPublicBadgesForRows(
     client,
@@ -433,7 +428,6 @@ export async function loadRecentBookBubbles(
   return res.rows.map((row) => {
     const id = s(row["id"]);
     const chapterIndex = n(row["chapter_index"]);
-    const folded = spoilerOn && chapterIndex > frontier && s(row["user_id"]) !== actorId;
     const badge = badges.get(id);
     const authorId = row["author_id"] === null ? null : s(row["author_id"]);
     return {
@@ -444,9 +438,9 @@ export async function loadRecentBookBubbles(
       ...(badge ? { publicProfile: badge } : {}),
       createdDateLabel: s(row["created_at"]).slice(0, 10),
       isChapterNote: n(row["paragraph_index"]) === CHAPTER_NOTE_PARAGRAPH_INDEX,
-      isSpoilerFolded: folded,
-      quoteExact: folded ? null : s(row["quote_exact"]),
-      noteText: folded ? null : s(row["note_text"]),
+      isSpoilerFolded: false,
+      quoteExact: s(row["quote_exact"]),
+      noteText: s(row["note_text"]),
     };
   });
 }
@@ -462,17 +456,15 @@ export async function loadSingleBookBubbleReveal(
 > {
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+  if (!book || !readingLive(book)) return { ok: false, code: "not_found", status: 404 };
   const enrollment = await findEnrollment(client, book.id, actorId);
-  const canRead =
-    enrollment !== null ||
-    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
-  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
+  if (!enrollment) return { ok: false, code: "not_enrolled", status: 403 };
 
   const res = await client.execute({
     sql: `SELECT m.quote_exact, m.note_text
             FROM margin_bubbles m
             JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+            JOIN reading_books b ON b.id=c.book_id AND ${readingLiveSql}
            WHERE m.id = ? AND c.book_id = ?
              AND m.visibility = 'co_reading_shared'
              AND m.note_text <> ?
@@ -526,11 +518,7 @@ const ANNOTATIONS_DEFAULT_PAGE_SIZE = 40;
 
 /**
  * Full-book annotations list for `/reading/[slug]/annotations`.
- * - Enforces enrollment or `concluded_members_readonly` + `taken_down` gate.
- * - Honors `spoiler_lock_enabled`: bubbles beyond the reader's frontier arrive with
- *   `isSpoilerFolded: true`, `quoteExact: null, noteText: null`, and masked engagement counts
- *   (zero plot-twist density leakage via sort/filter), while allowing the reader to explicitly
- *   expand any single card via `/recent-bubbles?bubbleRef=...`.
+ * Requires a live book and an enrolled member.
  */
 export async function loadAllBookBubblesPage(
   client: Reader,
@@ -555,23 +543,15 @@ export async function loadAllBookBubblesPage(
 > {
   if (!actorId) return { ok: false, code: "unauthorized", status: 401 };
   const book = await findReadingBookBySlug(client, bookSlug);
-  if (!book || book.status === "taken_down") return { ok: false, code: "not_found", status: 404 };
+  if (!book || !readingLive(book)) return { ok: false, code: "not_found", status: 404 };
 
   const enrollment = await findEnrollment(client, book.id, actorId);
-  const canRead =
-    enrollment !== null ||
-    (book.status === "concluded" && book.access_mode === "concluded_members_readonly");
-  if (!canRead) return { ok: false, code: "not_enrolled", status: 403 };
+  if (!enrollment) return { ok: false, code: "not_enrolled", status: 403 };
 
-  const spoilerOn = enrollment !== null && enrollment.spoiler_lock_enabled === 1;
-  const frontier = enrollment?.last_chapter_index ?? 0;
   const scope = options.scope ?? "all";
   const member = options.member?.trim() ?? "";
   const qLower = options.q?.trim().toLowerCase() ?? "";
-  const rawChFilter = options.chapterIndex ?? null;
-  // Ignore chapter filter targeting a spoiler-locked future chapter to prevent bubble-count probing.
-  const chFilter =
-    rawChFilter !== null && (!spoilerOn || rawChFilter <= frontier) ? rawChFilter : null;
+  const chFilter = options.chapterIndex ?? null;
 
   const extraWhere: string[] = [];
   const extraArgs: Array<string | number> = [];
@@ -600,6 +580,7 @@ export async function loadAllBookBubblesPage(
                        c.chapter_index, c.title AS chapter_title
                   FROM margin_bubbles m
                   JOIN reading_chapters c ON m.target_type = 'book_chapter' AND c.id = m.target_id
+            JOIN reading_books b ON b.id=c.book_id AND ${readingLiveSql}
                  WHERE c.book_id = ?
                    AND (m.visibility = 'co_reading_shared' OR m.user_id = ?)
                    AND m.note_text <> ?
@@ -628,7 +609,7 @@ export async function loadAllBookBubblesPage(
         args: [book.id, actorId, WITHDRAWN_BUBBLE_PLACEHOLDER, ...extraArgs],
       },
       {
-        sql: `SELECT chapter_index, title FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index ASC`,
+        sql: `SELECT c.chapter_index, c.title FROM reading_chapters c JOIN reading_books b ON b.id=c.book_id AND ${readingLiveSql} WHERE c.book_id = ? ORDER BY chapter_index ASC`,
         args: [book.id],
       },
     ],
@@ -654,14 +635,10 @@ export async function loadAllBookBubblesPage(
     const chIdx = n(row["chapter_index"]);
     const visibility =
       s(row["visibility"]) === "private_self" ? "private_self" : "co_reading_shared";
-    const folded = spoilerOn && chIdx > frontier && s(row["user_id"]) !== actorId;
     const badge = visibility === "co_reading_shared" ? badges.get(id) : undefined;
     const authorId = row["author_id"] === null ? null : s(row["author_id"]);
     const displayName = authorId === null && badge ? badge.nickname : s(row["display_name"]);
-    // Under spoiler lock, only count unlocked/own annotations in member facet totals so locked counts stay hidden.
-    if (!folded) {
-      memberCounter.set(displayName, (memberCounter.get(displayName) ?? 0) + 1);
-    }
+    memberCounter.set(displayName, (memberCounter.get(displayName) ?? 0) + 1);
     return {
       bubbleRef: id,
       chapterIndex: chIdx,
@@ -673,25 +650,23 @@ export async function loadAllBookBubblesPage(
       createdDateLabel: s(row["created_at"]).slice(0, 10),
       createdAt: s(row["created_at"]),
       isChapterNote: n(row["paragraph_index"]) === CHAPTER_NOTE_PARAGRAPH_INDEX,
-      isSpoilerFolded: folded,
-      quoteExact: folded ? null : s(row["quote_exact"]),
-      noteText: folded ? null : s(row["note_text"]),
-      // Mask engagement counts on folded future-chapter cards so hot-plot ranking leaks nothing.
-      agreeCount: folded ? 0 : n(row["agree_cnt"]),
-      cleverCount: folded ? 0 : n(row["clever_cnt"]),
-      repliesCount: folded ? 0 : n(row["replies_cnt"]),
+      isSpoilerFolded: false,
+      quoteExact: s(row["quote_exact"]),
+      noteText: s(row["note_text"]),
+      agreeCount: n(row["agree_cnt"]),
+      cleverCount: n(row["clever_cnt"]),
+      repliesCount: n(row["replies_cnt"]),
     };
   });
 
   let filtered = allItems.filter((item) => {
-    if (member && (item.isSpoilerFolded || item.displayName !== member)) return false;
+    if (member && item.displayName !== member) return false;
     if (qLower) {
-      // Never match against folded spoiler text to prevent oracle leaks!
       const haystack = [
-        item.isSpoilerFolded ? "" : item.displayName,
-        item.isSpoilerFolded ? "" : item.chapterTitle,
-        item.isSpoilerFolded ? "" : (item.quoteExact ?? ""),
-        item.isSpoilerFolded ? "" : (item.noteText ?? ""),
+        item.displayName,
+        item.chapterTitle,
+        item.quoteExact ?? "",
+        item.noteText ?? "",
       ]
         .join(" ")
         .toLowerCase();
@@ -702,10 +677,6 @@ export async function loadAllBookBubblesPage(
 
   const sort = options.sort ?? "newest";
   filtered = [...filtered].sort((a, b) => {
-    // Under engagement sorts, keep spoiler-folded cards trailing with masked zero scores.
-    if ((sort === "popular" || sort === "replies") && a.isSpoilerFolded !== b.isSpoilerFolded) {
-      return a.isSpoilerFolded ? 1 : -1;
-    }
     switch (sort) {
       case "oldest":
         return a.createdAt.localeCompare(b.createdAt);
@@ -733,12 +704,10 @@ export async function loadAllBookBubblesPage(
   const start = (page - 1) * pageSize;
   const pageItems = filtered.slice(start, start + pageSize);
 
-  const chapterOptions = (chapterRes?.rows ?? [])
-    .map((row) => ({
-      chapterIndex: n(row["chapter_index"]),
-      title: s(row["title"]),
-    }))
-    .filter((ch) => !spoilerOn || ch.chapterIndex <= frontier);
+  const chapterOptions = (chapterRes?.rows ?? []).map((row) => ({
+    chapterIndex: n(row["chapter_index"]),
+    title: s(row["title"]),
+  }));
   const memberOptions = [...memberCounter.entries()]
     .map(([displayName, count]) => ({ displayName, count }))
     .sort((a, b) => b.count - a.count || a.displayName.localeCompare(b.displayName));
@@ -750,7 +719,7 @@ export async function loadAllBookBubblesPage(
       bookTitle: book.title,
       bookAuthor: book.book_author,
       totalChapters: book.total_chapters,
-      spoilerLockEnabled: spoilerOn,
+      spoilerLockEnabled: false,
       items: pageItems,
       totalCount: allItems.length,
       totalFilteredCount,

@@ -1,0 +1,65 @@
+import { getDatabase, type LibsqlClient } from "../db";
+import { withWriteTransaction } from "../auth/identity";
+import { getSessionActor, hashSessionToken, opaqueAccountScope } from "../auth/session";
+import { persistSession, prepareSession } from "../auth/session-store";
+import { randomUrlSafeToken } from "../auth/tokens";
+import { privateJson } from "../http/private-response";
+
+export async function issueCode(
+  client: LibsqlClient,
+  userId: string,
+  deviceLabel: string,
+  now = new Date(),
+) {
+  const code = randomUrlSafeToken();
+  const expiresAt = new Date(now.getTime() + 30_000).toISOString();
+  await client.execute({
+    sql: `INSERT INTO mobile_session_codes(code_hash,user_id,device_label,expires_at,created_at)
+ VALUES(?,?,?,?,?)`,
+    args: [hashSessionToken(code), userId, deviceLabel, expiresAt, now.toISOString()],
+  });
+  return { code, expiresAt };
+}
+
+export async function exchangeCode(client: LibsqlClient, code: string) {
+  return withWriteTransaction(client, async (tx) => {
+    const now = new Date();
+    const result = await tx.execute({
+      sql: `UPDATE mobile_session_codes SET consumed_at=?
+ WHERE code_hash=? AND consumed_at IS NULL AND expires_at>?
+ AND EXISTS(SELECT 1 FROM users u WHERE u.id=mobile_session_codes.user_id AND u.status='active' AND u.is_active=1)
+ RETURNING user_id`,
+      args: [now.toISOString(), hashSessionToken(code), now.toISOString()],
+    });
+    if (!result.rows[0]) return null;
+    const userId = String(result.rows[0]["user_id"]);
+    const session = prepareSession(now);
+    await persistSession(tx, userId, session, now, { kind: "device" });
+    return {
+      tokenType: "Bearer",
+      token: session.token,
+      expiresAt: session.expiresAt.toISOString(),
+      accountScope: opaqueAccountScope(userId),
+    };
+  });
+}
+
+export function unauthorized() {
+  return privateJson({ error: "unauthorized" }, 401);
+}
+export function invalidInput() {
+  return privateJson({ error: "invalid_input" }, 400);
+}
+
+export async function withDevice(
+  request: Request,
+  handle: (client: LibsqlClient, userId: string, token: string) => Promise<Response>,
+) {
+  if (request.headers.has("cookie")) return unauthorized();
+  const token = /^Bearer ([A-Za-z0-9_-]+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
+  if (!token) return unauthorized();
+  const { client } = await getDatabase();
+  const actor = await getSessionActor(client, token, new Date(), "device");
+  if (!actor) return unauthorized();
+  return handle(client, actor.id, token);
+}

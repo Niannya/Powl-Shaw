@@ -29,6 +29,7 @@ import {
   getNativePlatform,
   hideNativeSplashScreen,
   isCapacitorNative,
+  isCommunityFusion,
   isStandaloneDisplay,
   openExternalUrlNatively,
   readNativeDataUtf8,
@@ -255,6 +256,9 @@ function NativeAppBridgeInner() {
     const native = isCapacitorNative();
     const standalone = isStandaloneDisplay();
     if (native) {
+      if (isCommunityFusion()) {
+        doc.dataset.psCommunityFusion = "1";
+      }
       doc.dataset.psNativeApp = "1";
       doc.dataset.psPlatform = getNativePlatform();
     }

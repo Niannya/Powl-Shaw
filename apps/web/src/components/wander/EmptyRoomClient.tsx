@@ -507,50 +507,43 @@ export function EmptyRoomClient({
       const resolved = await Promise.all(
         unresolved.map(async (refBlock) => {
           try {
-            const res = await fetch(`/api/works/${encodeURIComponent(refBlock.workSlug)}/preview`, {
-              signal: controller.signal,
+            // P0-02: Resolve exact original sentence via pure-public `no-store` quote-resolve endpoint;
+            // never fall back to `/preview` summary or degrade an unresolved quote_ref into user_note.
+            const params = new URLSearchParams({
+              tv: "1",
+              p: String(refBlock.paragraphIndex),
+              s: String(refBlock.offsetStart),
+              e: String(refBlock.offsetEnd),
+              rev: String(
+                "contentRevision" in refBlock && typeof refBlock.contentRevision === "number"
+                  ? refBlock.contentRevision
+                  : 1,
+              ),
             });
-            if (!res.ok) return null;
-            const raw = (await res.json()) as Record<string, unknown>;
-            const rec =
-              typeof raw["preview"] === "object" && raw["preview"] !== null
-                ? (raw["preview"] as Record<string, unknown>)
-                : raw;
-            const excerpt =
-              typeof rec["excerpt"] === "string"
-                ? rec["excerpt"]
-                : typeof rec["subtitleHook"] === "string"
-                  ? rec["subtitleHook"]
-                  : "";
-            if (!excerpt) return null;
-            const title = typeof rec["title"] === "string" ? rec["title"] : refBlock.workSlug;
-            const bylines = rec["bylines"] as
-              | { kind?: string; stageAliasCode?: string; authors?: { displayName?: string }[] }
-              | undefined;
-            let authorLabel = "";
-            if (bylines?.kind === "anonymous" && typeof bylines.stageAliasCode === "string") {
-              authorLabel = bylines.stageAliasCode;
-            } else if (bylines?.kind === "signed" && Array.isArray(bylines.authors)) {
-              authorLabel = bylines.authors
-                .map((a) => (typeof a?.displayName === "string" ? a.displayName : ""))
-                .filter(Boolean)
-                .join(" · ");
-            } else if (typeof rec["authorLabel"] === "string") {
-              authorLabel = rec["authorLabel"];
+            if ("chapterSlug" in refBlock && typeof refBlock.chapterSlug === "string") {
+              params.set("ch", refBlock.chapterSlug);
             }
+            const res = await fetch(
+              `/api/works/${encodeURIComponent(refBlock.workSlug)}/quote-resolve?${params.toString()}`,
+              { signal: controller.signal, cache: "no-store" },
+            );
+            if (!res.ok) return null;
+            const payload = (await res.json()) as { status?: string; quoteText?: string };
+            if (payload.status !== "ok" || typeof payload.quoteText !== "string") return null;
+            const exactQuote = payload.quoteText;
             return {
               id: refBlock.id,
-              text: excerpt.slice(0, 96),
+              text: exactQuote,
               fragment: {
-                fragmentId: `preview:${refBlock.workSlug}:${refBlock.paragraphIndex}`,
+                fragmentId: `quote:${refBlock.workSlug}:${refBlock.paragraphIndex}:${refBlock.offsetStart}-${refBlock.offsetEnd}`,
                 kind: refBlock.sourceKind ?? "work_quote",
                 workSlug: refBlock.workSlug,
                 paragraphIndex: refBlock.paragraphIndex,
                 offsetStart: refBlock.offsetStart,
                 offsetEnd: refBlock.offsetEnd,
-                text: excerpt.slice(0, 96),
-                sourceTitle: title,
-                sourceAuthorLabel: authorLabel,
+                text: exactQuote,
+                sourceTitle: refBlock.workSlug,
+                sourceAuthorLabel: "",
                 sourceHref: `/works/${refBlock.workSlug}`,
               } satisfies WanderFragmentDto,
             };

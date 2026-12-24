@@ -724,7 +724,13 @@ export function CoReadingView() {
  */
 export function CommunityIndexView({
   showFusionPreview = false,
-}: Readonly<{ showFusionPreview?: boolean }>) {
+  offlineSalonOutboxCount = 0,
+  onOpenOutbox,
+}: Readonly<{
+  showFusionPreview?: boolean;
+  offlineSalonOutboxCount?: number;
+  onOpenOutbox?: () => void;
+}>) {
   return (
     <div className="mx-auto w-full max-w-[820px] px-[18px] pt-2 pb-6 sm:px-7">
       {showFusionPreview ? (
@@ -776,6 +782,20 @@ export function CommunityIndexView({
         </span>
         <Icon name="chevron-right" size={13} className="text-[var(--ink-muted)]" />
       </div>
+
+      {offlineSalonOutboxCount > 0 ? (
+        <button
+          type="button"
+          onClick={onOpenOutbox}
+          className="mt-2 flex min-h-[44px] w-full items-center justify-between gap-2 bg-[var(--bg-whisper)] px-3 py-2 text-left cursor-pointer"
+          style={{ borderLeft: "2px dashed var(--zone-salon-accent)" }}
+        >
+          <span className="ps-ui-micro text-[var(--ink-primary)]">
+            {offlineSalonOutboxCount} 条展厅随笔待发送 · 联网后发布
+          </span>
+          <Icon name="chevron-right" size={13} className="text-[var(--ink-muted)]" />
+        </button>
+      ) : null}
 
       {/* Volume I: Contests & Anthologies (Asymmetric 2-Col Lead Block + Numbered Dot-Leader Rows) */}
       <section className="mt-8">
