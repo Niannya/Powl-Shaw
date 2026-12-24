@@ -1,22 +1,41 @@
-Status: active (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论与 A1–A8 拍板统合定稿)
+Status: completed (2026-12-24 · Tracks 0–5 全量落地，全仓门禁全绿并获 Codex xhigh 终审 APPROVE)
 
 # 跨会话交接单：PowlShaw App V2 视觉、美术与工程统合终审版（`handoff.md` · V2.3）
 
-> 按 `ff66ccff` 规约编写：只存精准现场指针、已锁定决策、八轮多模型对撞排雷要点与正式开工启动提示词。
+> 按 `ff66ccff` 规约编写：记录最终交付快照、本地提交链、全仓实测门禁数字、Codex `xhigh` 终审轨迹、待办发版清单指针与不可违背铁律。
 
 ---
 
-## 1. 仓库与现场快照
+## 1. 仓库与交付快照
 
-- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（工作分支 `feat/mobile-reader-v2`，切自 `main@b4c84d8`；生产基线 `v0.2.12+` · 迁移 `0014` · 53 表 · `sw.js v5` · `D76–D96`）
-- **当前落地进度（截至 2026-12-24，Track 0 + Track 1 前置 + Track 1 黄金原型与真机 `P0-B` 竞速已完成，待主创看图签收后启动 Track 2）**：
-  - **Track 0（`b596d2f`）**：`apps/web` `fflate` 独立升至 `0.8.4`（修 `CVE-2026-142183`）；
-  - **Track 1 前置（`ab33937`）**：`apps/mobile` Vite + React 19 + Tailwind v4 壳体、`verify-tokens-contrast.mjs` 扩至 **2,900 次断言（含 404 组移动端色彩矩阵 0 违规）**、`verify-mobile-fonts.mjs`（6 族 46 WOFF2 0 违规）、`generate-assets.mjs` + 纯只读 `verify-mobile-assets.mjs`（Android `<=72.73dp` 安全圆、iOS 动态启动屏 17 枚转曲 `Newsreader 500` 字形、iOS 18 Dark 透明底图标）、以及 `A–G` / `A+–F+` 样稿四视口两轮浏览器实拍与 Codex `xhigh` 复审闭环；
-  - **Track 1（`c611bbe` + T-8 终稿提交）**：`DP-1` 共享契约核（29/29 通过）、vendored 补丁版 MIT `foliate-js@78914ae`（0 `allow-scripts` / 0 `pdf.js` / 0 `fflate.js` / 0 `BlobReader`，105/105 恶意载荷全拦截，本机 `EPUBCheck 3.4` 0 错 0 警，118/118 通过）、Android `androidx.sqlite:sqlite-bundled:2.6.2`（SQLite `3.50.1`、0 SQLCipher、12 段 ELF 16 KiB + `zipalign -P 16` 全过）与 iOS Swift 接线，并在 **Android 16（API 36 · `PAGESIZE=16384`）模拟器**实测通过 **Plan C 胜出（握手 `35.0ms` / 首开 `25.1ms` / 重排中位 `17.2ms` / 并发 `rAF` 峰值 `16.7ms`）+ Plan A′ 保底（`84.6ms / 26.1ms / 16.1ms / 16.8ms`）+ FTS5 `secure-delete=1` `1→0` + 强杀飞行模式持久化 + 5 张真机截屏**；全仓 `pnpm verify`（2,743/2,743）+ `pnpm build` 全绿；
-  - **Track 2 衔接遗留项（已由 Codex `xhigh` 终审登记）**：将主阅读视图默认正文渲染全面切入原生 `ReaderHostPort`（替代 React 原型段落）、落盘完整 20 张双分区表（增量章节存储替代整库 KV 快照）、补全全文件流式 SHA-256 与真实滚动视口 `TextLocator` 追踪，以及在 macOS/CI Runner 上执行 iOS Xcode 编译与实机验证。
-- **四阶段演进完结记录（累计 41 轮主创拍板：`M01–M12` + `Q1–Q11` + `U1–U10` + `A1–A8`，及 8 轮多模型深度交叉碰撞）**：
-  - V2.1–V2.2 阶段完成架构减重、无加密双物理分区 20 表、角色感知极暗色板、二维 `(W, H)` 多形态、两阶段合订、本地展厅随笔抽屉与空房间 `wander-text-v1`；
-  - V2.3 阶段（2026-12-24）召集 **Codex（`gpt-6.3-astra · max`）、Gemini Neon（XHigh）、Gemini Helium（XHigh）与主脑（Gemini Carbon High）** 对照现网 `https://powlshaw.com` 12 张多视口真实渲染像素完成两轮交叉辩论与 `A1–A8` 拍板，确立**「一册随身增订的破晓文库 —— 朔望时间弧 × 刊/书/笺三层纯净素纸建筑学」**唯一主轴，并将移动端新增色彩门禁扩至 **`404` 组（`>= 2,670` 次总断言，`0` 违规）**。
+- **主仓路径**：`e:\Tzimtzum\powl-shaw\powlshaw`（本地分支 `feat/mobile-reader-v2`，切自 `main@b4c84d8`；严格遵守纯本地边界：**未执行 `git push`、未合并 `main`、未触碰生产 Turso / R2 / Vercel**；本地工作树干净，0 残留 `agy-worker/*` 分支）。
+- **Tracks 0–5 全部完成（`T-0..T-25` 全 `[x]`，共 21 个业务/修复提交 + 本收尾文档提交）**：
+  - **Track 0 & Track 1（`b596d2f` → `34fa92c`）**：`fflate` 安全升级至 `0.8.4`；`apps/mobile` Vite + React 19 + Tailwind v4 壳体；6 族 46 WOFF2 随包字体与字表核验；Android/iOS 矢量启动图标生成与只读门禁；`verify-tokens-contrast.mjs` 扩至 `404` 组移动端矩阵（`2,900` 断言 0 违规）；`DP-1` 共享契约核；MIT `foliate-js@78914ae` 去 PDF/禁脚本安全补丁与 105 向量压测 + `EPUBCheck 3.4` 0 错 0 警；Android `androidx.sqlite:sqlite-bundled:2.6.2`（无 SQLCipher、16 KiB 页对齐）+ iOS Swift 原生桥；Android API 36 模拟器 `P0-B` Plan C 胜出实测。
+  - **Track 2（`85c55a0` → `4587ece`）**：锁定 **D93 2026-12-24 修订**（共读新章默认直接显示他人批注 + 按书记忆手动「隐藏批注 / 显示批注」开关）；双物理分区完整 20 表仓储与三阶段清理协议；Android 单 `ParcelFileDescriptor` `Os.fstat` 安全导书、Android 16 `OnBackPressedCallback` 状态机、`NativeLookup`/`NativeShortcuts`/`PrivacyVeil` 及 iOS 对等 Swift 插件与 `v0.2.12 → V2` 三源无损迁移；全格式流式导入器（含 `MOBI/AZW3` 独立门禁与 TXT 编码重解）、切比雪夫圆滴聚类、漫画 `0px` 中缝双页视图与三层素纸二维主壳 UI。
+  - **Track 3（`2e28829`）**：BYOS 个人云盘不可变 `.ndjson` 批次同步（Google Drive `drive.file` / OneDrive `AppFolder` PKCE、`writerEpoch`、5 MiB 断点续传、120 排列乱序零复活）、本地 `.md/.json/.zip` 备份恢复与垂直双卡 `<del>/<ins>` 冲突合并抽屉（`两版都保留` 唯一安全主框）。
+  - **Track 4（`72e0b49` → `ef2924d` → `2470aa8`）**：数据库迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表，`reading_enrollments.spoiler_lock_enabled` SQL/Drizzle/Zod/运行时全量默认 `0`）、同步修复 `server/backup/bundle.ts` `WITHOUT ROWID` 备份缺陷、共读五类准入谓词（`D94` 三态隔离）与 `timeOnly` 阅读时长、`/api/mobile/{session,reading,circle,anthology,salon}` 全套接口（含 Bearer 原子 `POST /api/mobile/reading/book` 与免 Cookie `GET /api/works/[slug]/quote-resolve`）、Web 端 D93/D94 改造与 `PowlShawCommunity/2` 100% 实色 `58px` 融合顶栏。
+  - **Track 5 与多轮 Codex `xhigh` 交叉审计加固（`0525862` → `42ccde1` → `42cd3f9` → `65e92cd` → `c44a99c` → `777bccb` → `e5b298b` → `debcbad` → `a5a7773` → `d0fff06` → `95bd70a`）**：共读整书离线同步、两阶段合订入架、展厅随笔离线 Outbox、动态短期缓存、社区副容器与 `/authors/me` 30s 令牌回跳、双端 CI 门禁 `.github/workflows/mobile-release.yml` 与 `release-checklist.md`；并经多轮独立 Codex `xhigh` 审计清零全部 P0/P1/P2（Android `minSdk=24` 纯 API-24 File I/O、原生分区文件根路径 `noBackupFilesDir`/`Application Support` 对齐与整书目录递归清理、`personal` / `accounts/<scope>` 严格物理隔离、已下架共读书目零引文脱锚笔记/备忘保留、`powlshaw://session/callback` 代际守卫防乱序覆盖令牌与提示、BYOS 仅本机 `byos_device_id`、`byos_tombstones` 双设备远端删书及中断上传 `sync_outbox`/`golden_kv` 零复活）。
+- **最终门禁与实测结果（在提交 `95bd70a` 上全部退出码 `0`）**：
+  - **格式 / Lint / TypeScript**：`prettier --check .`、`eslint . --max-warnings 0`、`@powlshaw/web lint`、`tsc --noEmit`（root + `@powlshaw/web` + `@powlshaw/mobile`）全部 0 错 0 警。
+  - **色彩 / 字体 / 资产 / 数据库 / Android API 24**：
+    - `node apps/web/scripts/verify-tokens-contrast.mjs`：**2,900 项断言（404 组移动端矩阵 + 1,118 项 Web 检查），0 违规**；
+    - `pnpm --filter @powlshaw/mobile fonts:verify`：**6 字体族、46 枚 WOFF2、8 份 OFL 声明，0 违规**；
+    - `pnpm --filter @powlshaw/mobile assets:verify`：**45 Android + 5 iOS 图像，0 孤儿、0 旧色**；
+    - `pnpm db:fk-check`：**16 份迁移、63 张表、FTS5 正常、0 外键违规、integrity ok**；
+    - 递归扫描 Android Java 源码 `java.nio.file` / `.toPath(`：**0 命中（`minSdk=24` 兼容）**。
+  - **全仓测试与构建**：
+    - `pnpm test --maxWorkers=3`：**172/173 测试文件通过（1 跳过），2,906 项通过 / 31 跳过 / 0 失败**（含 `EPUBCheck 3.4` 0 错 0 警及最新中断上传防孤儿回传回归测试）；
+    - 洁净 `pnpm build`（清理 `.next` 后执行 `next build && node scripts/phase0-csp.mjs`）：**PASS**；
+    - `pnpm --filter @powlshaw/mobile sync:android` + `.\gradlew.bat assembleDebug --no-daemon`：**`BUILD SUCCESSFUL`**；
+    - `zipalign -c -P 16 -v 4 app-debug.apk`：**`Verification successful`**（`arm64-v8a`、`armeabi-v7a`、`x86`、`x86_64` 四架构 `libsqliteJni.so` 全通过 16 KiB 对齐验签）。
+  - **独立 Codex `xhigh` 终审签收**：会话 `codex_28083c96e0f9cfd3`（`codex::gpt-6.3-astra`，`xhigh` + `priority`，只读沙箱）对 `95bd70a` 完成双设备删书、脱锚笔记三轮重载、六序回调竞态与两轮中断上传探针验证，给出 **`Final Verdict — APPROVE`（Remaining blockers: None）**。
+  - **真机与多视口浏览器 QA 实证**：
+    - Android API 36（16 KiB，`PAGESIZE=16384`）模拟器实装运行 + Maestro E2E 冒烟 **20/20 步骤通过**；
+    - Mobile Playwright（`390×844`）全链路 8 帧实拍通过；
+    - Web Playwright（临时隔离 SQLite）4/4 用例通过、0 页面报错、5 帧实拍通过。
+- **待人工/远端 CI 接力项（仅限当前 Windows 本机不可执行部分）**：
+  - **iOS Xcode 打包与真机验证**：Swift 原生桥与 `project.pbxproj` 已接线且 iOS 资产门禁全绿，需在 macOS / GitHub Actions `macos-15` Runner 上按 `.github/workflows/mobile-release.yml` 与 [`docs/specs/mobile-reader-v2/release-checklist.md`](./release-checklist.md) 执行 Xcode 归档与真机签名验收。
+  - **上线发布流程**：按 [`docs/specs/mobile-reader-v2/release-checklist.md`](./release-checklist.md) 的五步顺序推进（先合并审查、预发验证 `0015` 迁移与 Step 3 幂等修复脚本、再推生产与提审双端商店）。
 
 ---
 
@@ -39,8 +58,8 @@ Status: active (2026-12-24 · V2.3 经四模型审美圆桌两轮看图辩论与
 
 ---
 
-## 3. 正式进入施工阶段的推荐开场提示词
+## 3. 下一步发版与验收启动参考
 
 ```text
-请先读 docs/specs/mobile-reader-v2/{handoff,visual-system,design,spec,optimization-backlog-and-next-steps}.md。按已统合定稿的 V2.3 规格（朔望时间弧 × 刊/书/笺三层纯净素纸建筑学），先完成 Track 0 独立 fflate >= 0.8.4 安全微提交；再执行 Track 1 前置任务（6 款随包开源字体与字表核验、Newsreader 转曲启动与图标资产生成 + 纯只读 verify-mobile-assets.mjs、扩展 verify-tokens-contrast.mjs 覆盖新增 404 组色彩矩阵、产出工程样稿 A–G 与审美盲测样张 A+–F+）。门禁与样稿通过后推进 Track 1 黄金阅读原型与 P0-B 容器竞速。
+请先读 docs/specs/mobile-reader-v2/{handoff,tasks,release-checklist}.md。feat/mobile-reader-v2 分支已完成 Tracks 0–5 全量开发并通过本地全仓门禁与 Codex xhigh 终审 APPROVE（95bd70a）。请在人工审阅本地提交后，按 release-checklist.md 推进合并、macOS CI iOS Xcode 归档实机验收、预发库 0015 迁移与灰度发版。
 ```

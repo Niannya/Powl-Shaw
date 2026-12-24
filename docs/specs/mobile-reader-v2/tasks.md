@@ -1,8 +1,8 @@
 # PowlShaw App V2（V2.3 统合终审版）施工任务单（`tasks.md`）
 
 > 对应已批准规格：`docs/specs/mobile-reader-v2/{README,visual-system,design,spec,optimization-backlog-and-next-steps}.md`（`Status: approved (2026-12-24)`）
-> 分支：`feat/mobile-reader-v2`（切自 `main@b4c84d8`）
-> 本轮里程碑：**Track 0 + Track 1 前置 + Track 1（黄金阅读原型 & `P0-B` Android 36 16 KiB 模拟器竞速）**，完成双向交叉核验并交付全部截屏证据。
+> 分支：`feat/mobile-reader-v2`（切自 `main@b4c84d8`，仅本地提交，未 `git push`、未合并 `main`）
+> 当前里程碑：**Tracks 0–5（`T-0..T-25`）全部完工并经 Codex `xhigh` 终审 `APPROVE`（0 阻塞项）**，全仓门禁、Web/Mobile 浏览器实测与 Android API 36（16 KiB）模拟器 + Maestro E2E 证据齐全。
 
 ---
 
@@ -121,7 +121,7 @@
   - **负责方**：主脑（Gemini）
   - **Owned Files**：`apps/mobile/src/components/ByosSyncPanel.tsx`、`apps/mobile/src/components/ConflictMergeSheet.tsx`、`apps/mobile/src/App.tsx`
   - **验证**：`pnpm --filter @powlshaw/mobile typecheck && pnpm --filter @powlshaw/mobile build` + 浏览器实拍
-- [x] **T-16**：Track 3 全仓门禁 + 冲突合并组件验证 + 本地原子提交（待 Track 5 终验收与浏览器全链路截图收口）
+- [x] **T-16**：Track 3 全仓门禁 + 冲突合并组件验证 + 浏览器全链路实拍 + Codex `xhigh` 终审（含双设备 BYOS 删书与中断上传探针全过）+ 本地原子提交
   - **前置**：T-15
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
 
@@ -153,7 +153,7 @@
   - **负责方**：主脑（Gemini）
   - **Owned Files**：`apps/web/src/server/dto/reading.ts`、`apps/web/src/components/reading/**`、`apps/web/src/components/wander/EmptyRoomClient.tsx`、`apps/web/src/components/layout/**`、`apps/web/src/lib/ui/native-bridge.ts`、`apps/web/src/styles/**`、`apps/web/src/config/site-copy.ts`
   - **验证**：`node apps/web/scripts/verify-tokens-contrast.mjs && pnpm verify && pnpm build` + Web 浏览器多视口实拍
-- [ ] **T-21**：Track 4 全仓门禁 + Web 浏览器验证 + Codex（`xhigh`）双向复审 + 本地原子提交
+- [x] **T-21**：Track 4 全仓门禁 + Web 浏览器验证（临时 SQLite `4/4` PASS、0 page errors）+ Codex（`xhigh`）双向复审 + 本地原子提交
   - **前置**：T-20
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
 
@@ -173,10 +173,10 @@
   - **负责方**：主脑（Gemini）
   - **Owned Files**：`apps/mobile/src/components/**`、`apps/mobile/src/reader/GoldenReaderView.tsx`、`apps/mobile/src/App.tsx`
   - **验证**：`node apps/web/scripts/verify-tokens-contrast.mjs && pnpm verify && pnpm build`
-- [ ] **T-24**：Track 5 终极验收与双向复审：全仓 `pnpm verify && pnpm build` + 404 组色彩/字体/资产门禁 + 浏览器 `H/I` 与 `A+–F+` 三步盲测截屏 + Android 16（16 KiB）模拟器实跑 + Maestro E2E 回归 + APK R8/16 KiB 页对齐校验 + Codex（`xhigh`）终审
+- [x] **T-24**：Track 5 终极验收与双向复审：全仓 `pnpm verify && pnpm build`（Vitest `172/173` 文件、`2,906` 项通过、0 失败）+ 404 组色彩（2,900 断言）/ 46 WOFF2 字体 / 50 资产 / 63 表外键门禁 + 浏览器实测 + Android 16（API 36 · `PAGESIZE=16384`）模拟器实跑 + Maestro E2E `20/20` 通过 + APK 16 KiB 四架构 `zipalign -P 16` 验签 + Codex（`xhigh`）终审 **`APPROVE`**（`95bd70a`，0 阻塞项）
   - **FR/DP**：AC-1..AC-10
   - **前置**：T-23
   - **负责方**：主脑（Gemini）+ Codex（`xhigh`）互验
-- [ ] **T-25**：更新 `tasks.md` 与 `handoff.md`，输出最终交付报告与实证索引（不执行 `git push`、不合并 `main`）
+- [x] **T-25**：更新 `tasks.md` 与 `handoff.md`，输出最终交付报告与实证索引（不执行 `git push`、不合并 `main`）
   - **前置**：T-24
   - **负责方**：主脑（Gemini）
