@@ -3,7 +3,7 @@
  *
  * The resolver is the only place that may turn a client-supplied quote target
  * into the frozen `source_work_id` + `source_ref_json` snapshot, so every gate
- * is tested with public and members-only sources. Co-reading quotes stay behind the enrollment + spoiler gate, and a
+ * is tested with public and members-only sources. Co-reading quotes stay behind the enrollment gate, and a
  * `taken_down` book is indistinguishable from a missing one.
  *
  * Evidence type: unit tests over the real `:memory:` schema. No Next runtime.
@@ -633,21 +633,21 @@ describe("resolveSalonQuoteSource · book_chapter", () => {
     );
   });
 
-  it("已报名、防剧透开启且超出进度：403 spoiler_locked", async () => {
+  it("已报名成员可引用超出进度的章节", async () => {
     const actor = await seedActor();
     const { bookId, slug } = await seedBook({ chapters: 3 });
     await enroll(bookId, actor.id, { lastChapterIndex: 1, spoilerLockEnabled: 1 });
 
-    expectFail(
+    const value = expectOk(
       await resolveSalonQuoteSource(
         handle.client,
         actor,
         bookChapterQuote(slug, 2),
         "members_only",
       ),
-      403,
-      "spoiler_locked",
     );
+    expect(parseRef(value)).toMatchObject({ bookId, chapterIndex: 2 });
+    expect(value.source).toBeNull();
   });
 
   it("已报名且进度内：允许，source 恒 null、sourceWorkId 恒 null、ref 为 book_chapter 形状", async () => {

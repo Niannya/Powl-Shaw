@@ -1,6 +1,6 @@
 /**
  * Wave 2 hardening regression tests:
- *  - Co-reading book `taken_down` & spoiler-gate live enforcement on Salon reads (step-5 P0-2)
+ *  - Co-reading book `taken_down` & enrollment live enforcement on Salon reads (step-5 P0-2)
  *  - `onlyOp` SQL-side filtering preserving authentic floor numbers
  *  - Anthology bundle excluding non-published works from `hasAnthologyBundle` & `anthologyWorks`
  *  - `reviews/queries.ts` citation/postscript visibility parity (`ELIGIBLE_REVIEW_PREDICATE_SQL`)
@@ -42,7 +42,7 @@ function makeActor(
 }
 
 describe("Wave 2 Core hardening regressions", () => {
-  it("hides historical co-reading book quotes on read when book is taken_down or spoiler-locked", async () => {
+  it("hides historical co-reading book quotes on read after takedown regardless of reading progress", async () => {
     const db = await createP2Database();
     try {
       const uploaderId = await seedUser(db.client, { username: "uploader", role: "curator" });
@@ -106,16 +106,16 @@ describe("Wave 2 Core hardening regressions", () => {
       const detailDone = await loadSalonThreadDetailView(db.client, readerDone, postId);
       expect(detailDone?.item.postRef).toBe(postId);
 
-      // Reader still on chapter 1 is spoiler-gated from seeing chapter 2 quotes
+      // Enrollment also permits reading quotations from later chapters.
       const portalBehind = await loadSalonPortalView(db.client, readerBehind);
-      expect(portalBehind.latestThreads.map((t) => t.postRef)).not.toContain(postId);
+      expect(portalBehind.latestThreads.map((t) => t.postRef)).toContain(postId);
       const threadsBehind = await loadSalonThreadsView(db.client, readerBehind, {
         smartFilter: "all",
         sort: "activity",
       });
-      expect(threadsBehind.items.map((t) => t.postRef)).not.toContain(postId);
+      expect(threadsBehind.items.map((t) => t.postRef)).toContain(postId);
       const detailBehind = await loadSalonThreadDetailView(db.client, readerBehind, postId);
-      expect(detailBehind).toBeNull();
+      expect(detailBehind?.item.postRef).toBe(postId);
 
       // After book is taken_down, even readerDone loses read access everywhere
       await db.client.execute({

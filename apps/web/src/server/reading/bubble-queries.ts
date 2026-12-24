@@ -73,7 +73,6 @@ const GATE_DENIAL: Readonly<Record<ReadingDenial, BubbleListErrorCode>> = Object
   taken_down: "taken_down",
   login_required: "not_found",
   not_enrolled: "not_enrolled",
-  spoiler_locked: "spoiler_locked",
   forbidden: "not_found",
 });
 

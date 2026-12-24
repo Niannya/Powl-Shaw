@@ -184,7 +184,7 @@ describe("incremental disaster backups", () => {
         });
         expect(result).toMatchObject({
           ok: true,
-          expectedTables: 53,
+          expectedTables: 63,
           mediaVerified: 1,
           fkViolations: 0,
         });

@@ -71,7 +71,7 @@ export default async function ReadingChapterRoomPage(props: {
           {catalog.errors.forbiddenTitle}
         </h1>
         <EmptyState
-          message={result.reason === "spoiler_locked" ? p5.tocLockedHint : p5.matrixPrivateNotice}
+          message={p5.matrixPrivateNotice}
           action={
             <Link
               href={`/reading/${encodeURIComponent(slug)}`}

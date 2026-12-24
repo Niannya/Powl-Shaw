@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { BreadcrumbBar } from "@/components/editorial/BreadcrumbBar";
 import { PublicSignature, projectedProfileSlug } from "@/components/editorial/PublicSignature";
-import { ArictiaButton, EmptyState, Icon, RouteHeadingFocus, Stamp } from "@/components/primitives";
+import { ArictiaButton, EmptyState, RouteHeadingFocus, Stamp } from "@/components/primitives";
 import { PaperSchemePopover } from "@/components/primitives/PaperSchemePopover";
 import { ProseExcerptShareWrapper } from "@/components/reading/ProseExcerptShareWrapper";
 import { formatSiteCopy } from "@/config/site-copy";

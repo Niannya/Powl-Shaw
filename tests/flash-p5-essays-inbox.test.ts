@@ -339,7 +339,7 @@ describe("P5.3 reading essay writes", () => {
     expect(result).toEqual({ ok: false, code: "invalid_chapter", status: 400 });
   });
 
-  it("hides spoiler content and never lists members-only or taken-down essays", async () => {
+  it("shows public essays with warnings and excludes members-only or taken-down essays", async () => {
     await handle.client.execute({
       sql: `INSERT INTO reading_essays
               (id, book_id, author_id, title, content_html, content_doc_json, has_spoiler_warning,
@@ -367,7 +367,11 @@ describe("P5.3 reading essay writes", () => {
       contentHtml: "<p>安全正文</p>",
       likesCount: 3,
     });
-    expect(essays.find((essay) => essay.title === "公开剧透")?.contentHtml).toBeNull();
+    expect(essays.find((essay) => essay.title === "公开剧透")).toMatchObject({
+      contentHtml: "<p>剧透正文</p>",
+      hasSpoilerWarning: true,
+      maxSpoilerChapterIndex: 4,
+    });
     expect(JSON.stringify(essays)).not.toContain("私密正文");
     await handle.client.execute({
       sql: "UPDATE reading_books SET status = 'taken_down' WHERE id = ?",

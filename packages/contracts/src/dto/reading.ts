@@ -67,7 +67,7 @@ export interface PublicReadingEssayDto {
   likesCount: number;
 }
 
-/** Shared output never embeds spoiler-marked HTML; expansion is rendered in a separate view. */
+/** D93 keeps the author warning as metadata without hiding public essay text. */
 export function toPublicReadingEssayDto(
   row: ReadingEssayRow,
   book: Pick<ReadingBookRow, "id" | "status">,
@@ -79,8 +79,7 @@ export function toPublicReadingEssayDto(
   const hasSpoilerWarning = row.has_spoiler_warning === 1;
   return {
     title: row.title,
-    contentHtml:
-      hasSpoilerWarning || row.max_spoiler_chapter_index !== null ? null : row.content_html,
+    contentHtml: row.content_html,
     hasSpoilerWarning,
     maxSpoilerChapterIndex: row.max_spoiler_chapter_index,
     likesCount: row.likes_count,

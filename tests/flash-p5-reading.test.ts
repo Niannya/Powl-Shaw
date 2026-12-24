@@ -1,12 +1,4 @@
-/**
- * P5.2 — co-reading enrollment, monotonic progress, spoiler gate parity and the
- * public overview / private matrix read models (`07 §3.2`, `07 §4 R3`, I-08).
- *
- * The I-08 assertion here is explicit: the five reader-facing entries (chapter
- * page service, private workbench API, search, signed media, essays) are driven
- * by `READING_GATE_SQL` / `isChapterUnlocked`; this file proves the SQL and the
- * in-memory evaluator agree for every enrollment shape.
- */
+/** Co-reading enrollment, progress, D93 chapter access and D94 viewer permissions. */
 import { randomUUID } from "node:crypto";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -365,8 +357,8 @@ describe("progress sync", () => {
   });
 });
 
-describe("I-08 spoiler gate", () => {
-  it("keeps the frozen SQL predicate and the in-memory evaluator in lockstep", async () => {
+describe("D93 and D94 chapter access", () => {
+  it("keeps the authenticated SQL predicate and the in-memory evaluator in lockstep", async () => {
     const book = await seedBook({ chapters: 4, accessMode: "concluded_members_readonly" });
     const enrolled = await seedMember();
     const guest = await seedMember();
@@ -401,18 +393,19 @@ describe("I-08 spoiler gate", () => {
     const guestAccess = accessFor(
       bookRow,
       await findEnrollment(handle.client, book.bookId, guest.userId),
+      true, // Signed-in member without an enrollment.
     );
 
     const memoryEnrolled = [1, 2, 3, 4].filter((index) => isChapterUnlocked(enrolledAccess, index));
     const memoryGuest = [1, 2, 3, 4].filter((index) => isChapterUnlocked(guestAccess, index));
     expect(await sqlChapters(enrolled.userId)).toEqual(memoryEnrolled);
     expect(await sqlChapters(guest.userId)).toEqual(memoryGuest);
-    // An enrolled slow reader is never short-circuited by the read-only branch.
-    expect(memoryEnrolled).toEqual([1, 2]);
+    expect(memoryEnrolled).toEqual([1, 2, 3, 4]);
+    expect(isChapterUnlocked(accessFor(bookRow, null), 1)).toBe(false);
     expect(memoryGuest).toEqual([1, 2, 3, 4]);
   });
 
-  it("keeps an enrolled reader locked when the book is enrolled_only, and a guest out", async () => {
+  it("requires enrollment for enrolled_only even after conclusion", async () => {
     const book = await seedBook({ chapters: 3, accessMode: "concluded_members_readonly" });
     const guest = await seedMember();
     const missing = await loadChapterAccess(handle.client, book.bookId, guest.userId, 3);
@@ -427,13 +420,13 @@ describe("I-08 spoiler gate", () => {
     expect(denied).toMatchObject({ ok: false, reason: "not_enrolled" });
   });
 
-  it("fails closed for locked chapters and taken-down books", async () => {
+  it("allows unread chapters until takedown", async () => {
     const book = await seedBook({ chapters: 4 });
     const member = await seedMember();
     await enrollReadingBook(handle.client, member.userId, enrollInput(book.slug));
 
-    const locked = await loadChapterAccess(handle.client, book.bookId, member.userId, 3);
-    expect(locked).toMatchObject({ ok: false, reason: "spoiler_locked" });
+    const unread = await loadChapterAccess(handle.client, book.bookId, member.userId, 3);
+    expect(unread).toMatchObject({ ok: true, chapter: { chapter_index: 3 } });
 
     await handle.client.execute({
       sql: "UPDATE reading_books SET status = 'taken_down' WHERE id = ?",
@@ -492,7 +485,7 @@ describe("overview and private matrix", () => {
     expect(JSON.stringify(overview)).not.toContain("仅会员");
   });
 
-  it("nulls spoiler essay bodies in the public projection", async () => {
+  it("preserves the public essay body alongside the author warning", async () => {
     const book = await seedBook({ chapters: 3 });
     const member = await seedMember();
     const essayId = await seedReadingEssay(handle.client, {
@@ -507,7 +500,7 @@ describe("overview and private matrix", () => {
 
     const overview = await loadReadingBookOverview(handle.client, book.slug);
     const entry = overview?.essays.find((item) => item.essayRef === essayId);
-    expect(entry?.essay.contentHtml).toBeNull();
+    expect(entry?.essay.contentHtml).toBe("<p>读后感</p>");
     expect(entry?.essay.hasSpoilerWarning).toBe(true);
   });
 
@@ -567,7 +560,7 @@ describe("reading room workbench", () => {
     });
   }
 
-  it("returns the current chapter, masked TOC and visible bubbles", async () => {
+  it("returns the current chapter, full TOC and visible bubbles", async () => {
     const book = await seedBook({ chapters: 3 });
     const member = await seedMember();
     await enrollReadingBook(handle.client, member.userId, enrollInput(book.slug));
@@ -588,7 +581,8 @@ describe("reading room workbench", () => {
     expect(result.workbench.currentChapter.prevChapterIndex).toBe(1);
     expect(result.workbench.currentChapter.nextChapterIndex).toBe(3);
     expect(result.workbench.tocChapters[0]?.isCompleted).toBe(true);
-    expect(result.workbench.tocChapters[2]?.isLockedBySpoiler).toBe(true);
+    expect(result.workbench.tocChapters[2]?.isLockedBySpoiler).toBe(false);
+    expect(result.workbench.viewerEnrollment.spoilerLockEnabled).toBe(false);
     expect(result.workbench.bubbles).toHaveLength(1);
     expect(result.workbench.coReaderOptions[0]?.displayName).toBe(
       (
@@ -601,13 +595,13 @@ describe("reading room workbench", () => {
     expect(result.workbench.viewerEnrollment.lastScrollParagraph).toBe(4);
   });
 
-  it("fails closed for locked chapters, missing books and taken-down books", async () => {
+  it("opens unread chapters but rejects missing and taken-down books", async () => {
     const book = await seedBook({ chapters: 3 });
     const member = await seedMember();
     await enrollReadingBook(handle.client, member.userId, enrollInput(book.slug));
 
-    const locked = await loadReadingWorkbench(handle.client, member.userId, book.slug, 3);
-    expect(locked).toMatchObject({ ok: false, reason: "spoiler_locked" });
+    const unread = await loadReadingWorkbench(handle.client, member.userId, book.slug, 3);
+    expect(unread).toMatchObject({ ok: true, workbench: { currentChapter: { chapterIndex: 3 } } });
     const missing = await loadReadingWorkbench(handle.client, member.userId, "no-such-book", 1);
     expect(missing).toMatchObject({ ok: false, reason: "not_found" });
 
@@ -653,8 +647,8 @@ describe("reading room workbench", () => {
   });
 });
 
-describe("spoiler-masked TOC", () => {
-  it("masks dense future chapters and marks completed ones", async () => {
+describe("D93 TOC", () => {
+  it("shows density for unread chapters and marks completed ones", async () => {
     const book = await seedBook({ chapters: 4 });
     const member = await seedMember();
     await enrollReadingBook(handle.client, member.userId, enrollInput(book.slug));
@@ -679,8 +673,8 @@ describe("spoiler-masked TOC", () => {
     if (!bookRow) throw new Error("missing book");
     const enrollment = await findEnrollment(handle.client, book.bookId, member.userId);
     const toc = await loadReadingToc(handle.client, bookRow, enrollment);
-    expect(toc.map((chapter) => chapter.isLockedBySpoiler)).toEqual([false, false, true, true]);
-    expect(toc.map((chapter) => chapter.bubbleDensityCount)).toEqual([1, 1, null, null]);
+    expect(toc.map((chapter) => chapter.isLockedBySpoiler)).toEqual([false, false, false, false]);
+    expect(toc.map((chapter) => chapter.bubbleDensityCount)).toEqual([1, 1, 1, 1]);
     expect(toc[0]?.isCompleted).toBe(true);
     expect(toc[1]?.isCompleted).toBe(false);
   });

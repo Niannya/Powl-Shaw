@@ -7,7 +7,7 @@
  *
  *  R1 未登录 members_only 0 泄漏（门廊 / notes / threads / 详情 / 回响）
  *  R2 未揭面组合穷举（public × unrevealed / members-only work / members-only chapter）
- *  R3 book_chapter 五闸（公开禁摘、报名、防剧透进度、taken_down、章节存在）
+ *  R3 book_chapter 四闸（公开禁摘、报名、taken_down、章节存在）
  *  R4 /lab 零 DB 依赖（纯函数 + 源码静态断言）
  *  R5 8 张休眠表零写入 + salon_replies 无第二层列
  *  R6 30 分钟编辑边界（恰好 30:00 允许，+1ms 拒绝）
@@ -783,7 +783,7 @@ async function seedReadingBookWithChapters(
   return { bookId, uploaderId };
 }
 
-describe("R3 book_chapter 五闸：公开禁摘 / 报名 / 防剧透 / taken_down / 章节存在", () => {
+describe("R3 book_chapter 四闸：公开禁摘 / 报名 / taken_down / 章节存在", () => {
   it("public 帖摘书章 → 403 reading_book_public_quote_blocked", async () => {
     const owner = await claimOwner();
     const { bookId } = await seedReadingBookWithChapters();
@@ -821,7 +821,7 @@ describe("R3 book_chapter 五闸：公开禁摘 / 报名 / 防剧透 / taken_dow
     expect(resolution.code).toBe("book_chapter_not_enrolled");
   });
 
-  it("已报名但章节超出阅读进度 → 403 spoiler_locked", async () => {
+  it("已报名成员可引用未读章节，来源不公开", async () => {
     const owner = await claimOwner();
     const { bookId } = await seedReadingBookWithChapters({ chapters: 4 });
     await enrollReader(bookId, owner.userId, { lastChapterIndex: 2, spoilerLockEnabled: 1 });
@@ -836,10 +836,10 @@ describe("R3 book_chapter 五闸：公开禁摘 / 报名 / 防剧透 / taken_dow
       },
       "members_only",
     );
-    expect(resolution.ok).toBe(false);
-    if (resolution.ok) return;
-    expect(resolution.status).toBe(403);
-    expect(resolution.code).toBe("spoiler_locked");
+    expect(resolution.ok).toBe(true);
+    if (!resolution.ok) return;
+    expect(resolution.value.source).toBeNull();
+    expect(JSON.parse(resolution.value.sourceRefJson)).toMatchObject({ bookId, chapterIndex: 3 });
   });
 
   it("已报名且进度内 → 允许，记录 book_chapter 引文源且无作品外链", async () => {

@@ -309,18 +309,21 @@ describe("P5 EPUB import contract", () => {
   });
 });
 
-describe("P5 I-08 chapter visibility", () => {
+describe("P5 D93/D94 chapter visibility", () => {
   it("keeps the first-byte chapter gate and workbench on the enrolled branch", async () => {
     const { slow, visitor } = await seedReading();
     expect(await firstByte(slow)).toMatchObject({
-      kind: "rewrite",
-      status: 403,
+      kind: "pass",
+      reason: "reading_enrolled",
       privateNoStore: true,
     });
     expect(await firstByte(visitor)).toMatchObject({ kind: "pass", privateNoStore: true });
-    expect(await loadReadingWorkbench(db.client, slow.id, bookSlug, lockedIndex)).toEqual({
-      ok: false,
-      reason: "spoiler_locked",
+    expect(await loadReadingWorkbench(db.client, slow.id, bookSlug, lockedIndex)).toMatchObject({
+      ok: true,
+      workbench: {
+        viewerEnrollment: { canWriteBubbles: true, spoilerLockEnabled: false },
+        currentChapter: { chapterIndex: lockedIndex },
+      },
     });
     expect(await loadReadingWorkbench(db.client, visitor.id, bookSlug, lockedIndex)).toMatchObject({
       ok: true,
@@ -331,9 +334,13 @@ describe("P5 I-08 chapter visibility", () => {
     });
   });
 
-  it("denies an illustration decision for a slow reader but allows an unenrolled member", async () => {
+  it("allows illustrations for enrolled and concluded read-only viewers, but not guests", async () => {
     const { slow, visitor, bookId, fileName } = await seedReading();
-    expect(await resolveBookMedia(db.client, { bookId, fileName, actor: slow })).toEqual({
+    expect(await resolveBookMedia(db.client, { bookId, fileName, actor: slow })).toMatchObject({
+      allow: true,
+      fileName,
+    });
+    expect(await resolveBookMedia(db.client, { bookId, fileName, actor: null })).toEqual({
       allow: false,
       status: 403,
       reason: "forbidden",
@@ -346,11 +353,11 @@ describe("P5 I-08 chapter visibility", () => {
 
   it("gates both ordinary bubbles and the whole-chapter sentinel before projecting any notes", async () => {
     const { slow, visitor, chapterNote, quoteNote } = await seedReading();
-    expect(await listMarginBubbles(db.client, slow.id, chapterQuery)).toMatchObject({
-      ok: false,
-      status: 403,
+    expect(await listMarginBubbles(db.client, visitor.id, chapterQuery)).toEqual({
+      ok: true,
+      bubbles: [],
     });
-    expect(await listMarginBubbles(db.client, visitor.id, chapterQuery)).toMatchObject({
+    expect(await listMarginBubbles(db.client, slow.id, chapterQuery)).toMatchObject({
       ok: true,
       bubbles: [
         { bubbleRef: chapterNote, isChapterNote: true, anchor: { paragraphIndex: -1, exact: "" } },
@@ -362,7 +369,9 @@ describe("P5 I-08 chapter visibility", () => {
   it("keeps both the FTS and literal search branches on the same visibility rule", async () => {
     const { slow, visitor } = await seedReading();
     for (const query of [searchWord, searchCharacter]) {
-      expect((await searchPublicGroups(db.client, slow, query)).book_chapters).toEqual([]);
+      expect((await searchPublicGroups(db.client, slow, query)).book_chapters).toMatchObject([
+        { href: `/reading/${bookSlug}#chapter-${lockedIndex}` },
+      ]);
       expect((await searchPublicGroups(db.client, null, query)).book_chapters).toEqual([]);
       expect((await searchPublicGroups(db.client, visitor, query)).book_chapters).toMatchObject([
         { href: `/reading/${bookSlug}#chapter-${lockedIndex}` },

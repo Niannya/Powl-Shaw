@@ -19,13 +19,7 @@ const authenticatedBodySql = `(${readingLiveSql} AND (enr.id IS NOT NULL OR
   (b.deleted_at IS NULL AND b.status='concluded' AND b.access_mode='concluded_members_readonly')))`;
 export const readingBodySql = () => `(${activeSql} AND ${authenticatedBodySql})`;
 
-// Legacy media/search/proxy callers already authenticate the viewer. Preserve
-// the proxy's one positional binding while ignoring all chapter expressions.
-export function readingGateSql(legacyExpression?: string) {
-  return legacyExpression?.includes("?")
-    ? `(COALESCE(?, 1) IS NOT NULL AND ${authenticatedBodySql})`
-    : authenticatedBodySql;
-}
+// For callers that have already authenticated the viewer.
 export const READING_GATE_SQL = authenticatedBodySql;
 
 export function readingLive(book: ReadingBookRow) {
@@ -54,7 +48,7 @@ export function readingPredicates(book: ReadingBookRow, active: boolean, enrolle
 }
 
 export type ReadingDenial =
-  "not_found" | "taken_down" | "login_required" | "not_enrolled" | "spoiler_locked" | "forbidden";
+  "not_found" | "taken_down" | "login_required" | "not_enrolled" | "forbidden";
 
 export type ReadingLookup<T> = ({ ok: true } & T) | { ok: false; reason: ReadingDenial };
 
@@ -254,6 +248,29 @@ export function accessFor(
 /** Chapter position never limits access to a book the viewer may read. */
 export function isChapterUnlocked(access: ReadingAccess, chapterIndex: number): boolean {
   return access.canReadBody && Number.isInteger(chapterIndex) && chapterIndex >= 1;
+}
+
+/** Resolve the current actor's body and annotation access in the same live lookup. */
+export async function findReaderBook(client: Reader, slug: string, userId: string) {
+  const result = await client.execute({
+    sql: `SELECT b.id, b.slug, b.total_chapters, ${readingBodySql()} AS can_read,
+                 ${readingInteractionSql()} AS can_interact
+            FROM reading_books b
+            JOIN users viewer ON viewer.id = ? AND viewer.status='active' AND viewer.is_active=1
+            LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
+           WHERE b.slug = ? AND ${readingOverviewSql()} LIMIT 1`,
+    args: [userId, slug],
+  });
+  const row = result.rows[0];
+  return row
+    ? {
+        id: s(row["id"]),
+        slug: s(row["slug"]),
+        totalChapters: n(row["total_chapters"]),
+        canRead: n(row["can_read"]) === 1,
+        canInteract: n(row["can_interact"]) === 1,
+      }
+    : null;
 }
 
 export async function loadReadingAccess(

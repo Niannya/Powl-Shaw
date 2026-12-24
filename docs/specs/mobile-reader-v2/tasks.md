@@ -129,25 +129,25 @@
 
 ## Track 4 · 服务端迁移 `0015`、备份修复、五类谓词、移动接口与全站 Web D93/D94 改造
 
-- [ ] **T-17**：落地迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表）、Drizzle Schema、同步修复 `server/backup/bundle.ts`（`WITHOUT ROWID` 查询与恢复期触发器/游标失效）及 `db-fk-check` / 迁移测试
+- [x] **T-17**：落地迁移 `0015_mobile_reading_and_sync.sql`（`53 → 63` 表）、Drizzle Schema、同步修复 `server/backup/bundle.ts`（`WITHOUT ROWID` 查询与恢复期触发器/游标失效）及 `db-fk-check` / 迁移测试
   - **FR/DP**：FR-8 / DP-8 / R-7 / `P0-E`
   - **前置**：T-16
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`packages/db/**`、`apps/web/src/server/backup/**`、`apps/web/scripts/db-fk-check.ts`、`tests/db-migrate.test.ts`、`tests/mobile-migration-0015.test.ts`
   - **验证**：`pnpm db:fk-check && pnpm test tests/db-migrate.test.ts tests/mobile-migration-0015.test.ts tests/turso-sql-compatibility.test.ts`
-- [ ] **T-18**：落地共读五类准入谓词（`L/P/E/A`）+ 31 处公开过滤 + Step 3 幂等修复脚本 + `reading_time_days` 区间并集（`timeOnly` 解耦）+ `device` 会话隔离/30s 挑战码/共读与动态增量同步接口
+- [x] **T-18**：落地共读五类准入谓词（`L/P/E/A`）+ 31 处公开过滤 + Step 3 幂等修复脚本 + `reading_time_days` 区间并集（`timeOnly` 解耦）+ `device` 会话隔离/30s 挑战码/共读与动态增量同步接口
   - **FR/DP**：FR-8 / DP-8 / R-4 / D94
   - **前置**：T-17
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/web/src/server/reading/{permissions,queries,admin,enrollments,bubble-queries,reading-time}.ts`、`apps/web/src/server/auth/**`、`apps/web/src/server/mobile/{session,sync,circle}.ts`、`apps/web/src/app/api/mobile/{session,reading,circle}/**`、`apps/web/scripts/repair-soft-deleted-reading-books.ts`、`tests/reading-time.test.ts`、`tests/reading-predicates-d94.test.ts`
   - **验证**：`pnpm test tests/reading-time.test.ts tests/reading-predicates-d94.test.ts tests/turso-sql-compatibility.test.ts`
-- [ ] **T-19**：落地两阶段 `POST /api/mobile/anthology/{pack,validate}`、`POST /api/mobile/salon/notes`（修 `8,000` HTML 截断、笔名关联校验、章节持续验权与单写事务幂等）及纯公开 `no-store` `GET /api/works/[slug]/quote-resolve`（修 `empty-room-codec.ts` 与 `proxy.ts` 免 Cookie 分支）
+- [x] **T-19**：落地两阶段 `POST /api/mobile/anthology/{pack,validate}`、`POST /api/mobile/salon/notes`（修 `8,000` HTML 截断、笔名关联校验、章节持续验权与单写事务幂等）及纯公开 `no-store` `GET /api/works/[slug]/quote-resolve`（修 `empty-room-codec.ts` 与 `proxy.ts` 免 Cookie 分支）
   - **FR/DP**：FR-8 / DP-8 / R-8 / R-9 / `P0-E`
   - **前置**：T-17
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）
   - **Owned Files**：`apps/web/src/server/mobile/{anthology,salon-notes}.ts`、`apps/web/src/server/salon/note-html.ts`、`apps/web/src/app/api/mobile/{anthology,salon}/**`、`apps/web/src/app/api/works/[slug]/quote-resolve/route.ts`、`apps/web/src/proxy.ts`、`packages/contracts/src/algorithms/empty-room-codec.ts`、`tests/mobile-server-apis.test.ts`
   - **验证**：`pnpm test tests/mobile-server-apis.test.ts tests/turso-sql-compatibility.test.ts`
-- [ ] **T-20**：Web 前端去剧透与融合顶栏落地：清理 `dto/reading.ts` 与长评/共读三处剧透折遮（改一行直白提示）、Web 共读按书 `localStorage`「隐藏批注 / 显示批注」手动开关、恢复公开 `concluded` 书目 `报名共读` 按钮、`BubbleNotesDrawer` 去排名引用、`EmptyRoomClient` 保留原始 `quote_ref` 与 `/quote-resolve` 精确恢复、`PowlShawCommunity/2` 100% 实色 `58px` 单层融合顶栏（隐藏悬浮圆 `↑`）
+- [x] **T-20**：Web 前端去剧透与融合顶栏落地：清理 `dto/reading.ts` 与长评/共读三处剧透折遮（改一行直白提示）、Web 共读按书 `localStorage`「隐藏批注 / 显示批注」手动开关、恢复公开 `concluded` 书目 `报名共读` 按钮、`BubbleNotesDrawer` 去排名引用、`EmptyRoomClient` 保留原始 `quote_ref` 与 `/quote-resolve` 精确恢复、`PowlShawCommunity/2` 100% 实色 `58px` 单层融合顶栏（隐藏悬浮圆 `↑`）
   - **FR/DP**：FR-8 / FR-10 / D93 / D94 / R-2 / R-5
   - **前置**：T-18、T-19
   - **负责方**：主脑（Gemini）
@@ -161,7 +161,7 @@
 
 ## Track 5 · 共读整书离线、三变体扉页 ⇄ `3:4` 藏书票、实色融合跨模块流转、CI 门禁与终验收
 
-- [ ] **T-22**：落地 `DP-9/DP-10` 移动端站内同步层（共读一键整书下载、`taken_down`/`D22` 三阶段清理接线、两阶段合订入架与三维对账、展厅随笔离线 Outbox 投递、动态短期缓存与 `circle/validate`、社区副容器与 30s 兑换桥）+ 更新 `.github/workflows/mobile-release.yml` 双端 CI 门禁与 `release-checklist.md`
+- [x] **T-22**：落地 `DP-9/DP-10` 移动端站内同步层（共读一键整书下载、`taken_down`/`D22` 三阶段清理接线、两阶段合订入架与三维对账、展厅随笔离线 Outbox 投递、动态短期缓存与 `circle/validate`、社区副容器与 30s 兑换桥）+ 更新 `.github/workflows/mobile-release.yml` 双端 CI 门禁与 `release-checklist.md`
   - **FR/DP**：FR-9 / FR-10 / DP-9 / DP-10
   - **前置**：T-21
   - **负责方**：Codex（`gpt-6.3-astra` High + Fast）

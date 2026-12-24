@@ -7,7 +7,7 @@
  * offsets and a non-empty note, so `rebindTextAnchor` never fuzz-matches it to a
  * paragraph (`07 §4 R1`).
  *
- * Every book-chapter write re-enters the same spoiler / `taken_down` gate as the
+ * Every book-chapter write re-enters the same enrollment / `taken_down` gate as the
  * reading room (`resolveBubbleTarget` -> `loadChapterAccess`). Replies and
  * reactions live in their own tables (`07 §4 R4`), so a concurrent burst can
  * never overwrite a JSON column; the reply counter is bumped by one atomic
@@ -29,7 +29,7 @@ import { enforceActionRateLimit } from "../auth/rate-limit.ts";
 import { withWriteTransaction } from "../auth/identity.ts";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { READING_GATE_SQL, resolveBubbleTarget, type BubbleTarget } from "./permissions.ts";
+import { readingInteractionSql, resolveBubbleTarget, type BubbleTarget } from "./permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -44,14 +44,14 @@ export const BUBBLE_NOTE_MAX_LENGTH = 1000;
 export const BUBBLE_EXCERPT_MAX_LENGTH = 100;
 const BUBBLE_REACTION_LIMIT = 120;
 
-// mb denotes the row being created or interacted with. An inner enrollment
-// join makes the concluded branch read-only, even if access changes after a precheck.
+// Recheck active enrollment at write time, including on concluded books.
 const BUBBLE_TARGET_WRITE_SQL = `(
   (mb.target_type = 'book_chapter' AND EXISTS (
     SELECT 1 FROM reading_chapters ch
     JOIN reading_books b ON b.id = ch.book_id
-    JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-    WHERE ch.id = mb.target_id AND ${READING_GATE_SQL}
+    JOIN users viewer ON viewer.id = ?
+    JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+    WHERE ch.id = mb.target_id AND ${readingInteractionSql()}
   ))
   OR (mb.target_type = 'work' AND EXISTS (
     SELECT 1 FROM works w WHERE w.id = mb.target_id AND w.visibility IN ('published', 'members_only')
@@ -78,7 +78,6 @@ export type BubbleWriteErrorCode =
   | "not_found"
   | "taken_down"
   | "not_enrolled"
-  | "spoiler_locked"
   | "forbidden"
   | "author_invalid"
   | "rate_limited";
@@ -253,7 +252,7 @@ function interactionAuthorId(
 /**
  * Shared read gate for existing bubbles: the target must still be readable for
  * this actor. Every target type (including `work`) re-runs the same visibility
- * and spoiler / `taken_down` checks through `resolveBubbleTarget`.
+ * and enrollment / `taken_down` checks through `resolveBubbleTarget`.
  */
 async function resolveBubbleReadContext(
   client: Reader,
@@ -264,7 +263,6 @@ async function resolveBubbleReadContext(
   if (!resolved.ok) {
     const reason = resolved.reason;
     if (reason === "taken_down") return failure("taken_down", 404);
-    if (reason === "spoiler_locked") return failure("spoiler_locked", 403);
     if (reason === "not_enrolled") return failure("not_enrolled", 403);
     if (reason === "login_required") return failure("unauthorized", 401);
     if (reason === "forbidden") return failure("forbidden", 403);
@@ -325,7 +323,6 @@ export async function createMarginBubble(
   if (!resolved.ok) {
     const reason = resolved.reason;
     if (reason === "taken_down") return failure("taken_down", 404);
-    if (reason === "spoiler_locked") return failure("forbidden", 403);
     if (reason === "not_enrolled") return failure("not_enrolled", 403);
     if (reason === "login_required") return failure("unauthorized", 401);
     if (reason === "forbidden") return failure("forbidden", 403);

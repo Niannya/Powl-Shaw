@@ -39,6 +39,7 @@ import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import { hasGrant } from "../auth/management.ts";
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { SessionActor } from "../auth/session.ts";
+import { READING_GATE_SQL } from "../reading/permissions.ts";
 import { getDatabase } from "../db/index.ts";
 import { loadSalonThreadAnthologyBundle } from "../salon/anthology.ts";
 import { loadSalonWorkMicroCards } from "../salon/microcards.ts";
@@ -204,7 +205,7 @@ function parseBookChapterQuoteRef(raw: string | null): ParsedBookChapterQuoteRef
 /**
  * D53 read-path guard (`step-5` P0-2): co-reading book quotes have `source_work_id = null`
  * and store the book pointer inside `source_ref_json`. Re-verify live book status
- * (`status <> 'taken_down'`), enrollment and spoiler-lock progression on read so a
+ * (`status <> 'taken_down'`), and body access on read so a
  * taken-down book can never keep leaking excerpts through historical Salon posts.
  */
 async function loadBlockedBookQuotePostIds(
@@ -243,16 +244,8 @@ async function loadBlockedBookQuotePostIds(
     ),
   ];
 
-  interface BookGateState {
-    readonly status: string;
-    readonly accessMode: string;
-    readonly enrolled: boolean;
-    readonly spoilerLockEnabled: number;
-    readonly lastChapterIndex: number;
-  }
-
-  const stateById = new Map<string, BookGateState>();
-  const stateBySlug = new Map<string, BookGateState>();
+  const readableIds = new Set<string>();
+  const readableSlugs = new Set<string>();
   const clauses: string[] = [];
   const args: (string | number)[] = [viewer.id];
   if (bookIds.length > 0) {
@@ -265,47 +258,24 @@ async function loadBlockedBookQuotePostIds(
   }
   if (clauses.length > 0) {
     const res = await client.execute({
-      sql: `SELECT b.id AS id,
-                   b.slug AS slug,
-                   b.status AS status,
-                   b.access_mode AS access_mode,
-                   enr.id AS enr_id,
-                   enr.spoiler_lock_enabled AS spoiler_lock_enabled,
-                   enr.last_chapter_index AS last_chapter_index
+      sql: `SELECT b.id, b.slug
               FROM reading_books b
               LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
-             WHERE b.deleted_at IS NULL AND (${clauses.join(" OR ")})`,
+             WHERE b.deleted_at IS NULL AND ${READING_GATE_SQL} AND (${clauses.join(" OR ")})`,
       args,
     });
     for (const row of res.rows) {
       const record = row as RowRecord;
-      const state: BookGateState = {
-        status: readString(record, "status"),
-        accessMode: readString(record, "access_mode"),
-        enrolled: record["enr_id"] !== null && record["enr_id"] !== undefined,
-        spoilerLockEnabled: readNumber(record, "spoiler_lock_enabled"),
-        lastChapterIndex: readNumber(record, "last_chapter_index"),
-      };
-      stateById.set(readString(record, "id"), state);
-      stateBySlug.set(readString(record, "slug"), state);
+      readableIds.add(readString(record, "id"));
+      readableSlugs.add(readString(record, "slug"));
     }
   }
 
   for (const item of refs) {
-    const state =
-      item.ref.bookId !== null
-        ? stateById.get(item.ref.bookId)
-        : item.ref.bookSlug !== null
-          ? stateBySlug.get(item.ref.bookSlug)
-          : undefined;
     const canRead =
-      state !== undefined &&
-      state.status !== "taken_down" &&
-      ((!state.enrolled &&
-        state.status === "concluded" &&
-        state.accessMode === "concluded_members_readonly") ||
-        (state.enrolled &&
-          (state.spoilerLockEnabled === 0 || item.ref.chapterIndex <= state.lastChapterIndex)));
+      item.ref.bookId !== null
+        ? readableIds.has(item.ref.bookId)
+        : item.ref.bookSlug !== null && readableSlugs.has(item.ref.bookSlug);
     if (!canRead) {
       blocked.add(item.postId);
     }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { NextRequest } from "next/server";
+import { NextRequest } from "../apps/web/node_modules/next/server";
 import { emptyRoomQuoteRefBlockSchema } from "@powlshaw/contracts";
 import {
   createP2Database,
@@ -178,15 +178,17 @@ it("verifies collection type and uses curated membership beyond the first 30 wor
 it("uses unique point lookups for all eight items, with no content refill query", async () => {
   const open = db.transaction.bind(db);
   const queries: { sql: string; args: unknown[] }[] = [];
-  vi.spyOn(db, "transaction").mockImplementationOnce(async (mode) => {
-    const tx = await open(mode);
-    const execute = tx.execute.bind(tx);
-    vi.spyOn(tx, "execute").mockImplementation(async (statement) => {
-      if (typeof statement !== "string") queries.push(statement as (typeof queries)[number]);
-      return execute(statement);
-    });
-    return tx;
-  });
+  vi.spyOn(db, "transaction").mockImplementationOnce(
+    async (mode?: Parameters<typeof db.batch>[1]) => {
+      const tx = await open(mode);
+      const execute = tx.execute.bind(tx);
+      vi.spyOn(tx, "execute").mockImplementation(async (statement) => {
+        if (typeof statement !== "string") queries.push(statement as (typeof queries)[number]);
+        return execute(statement);
+      });
+      return tx;
+    },
+  );
   const response = await post(pack, { phase: "content", source, items: Array(8).fill(item) });
   expect((await response.json()).items).toHaveLength(8);
   expect(queries.filter((q) => q.sql.includes("substr("))).toHaveLength(1);

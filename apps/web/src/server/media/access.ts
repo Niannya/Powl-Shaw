@@ -1,6 +1,6 @@
 import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import type { SessionActor } from "../auth/session";
-import { readingGateSql } from "../reading/permissions.ts";
+import { readingBodySql } from "../reading/permissions.ts";
 
 export type MediaDenialStatus = 403 | 404;
 export type MediaDecision =
@@ -82,20 +82,17 @@ export async function resolveWorkMedia(
   return row["file_name"] ? allow(row) : DENY_NOT_FOUND;
 }
 
-/**
- * 07 §4 — double-branch anti-spoiler SQL (I-08): taken_down hides everything;
- * concluded members may read without enrollment; enrolled readers are capped
- * by last_chapter_index while spoiler_lock_enabled = 1.
- */
+/** Chapter illustrations follow live body access, independent of reading progress. */
 export async function resolveBookMedia(
   client: LibsqlClient,
   input: { bookId: string; fileName: string; actor: SessionActor | null },
 ): Promise<MediaDecision> {
   const result = await client.execute({
     sql: `SELECT a.storage_key, a.file_name, a.mime_type, a.chapter_index,
-                 ${readingGateSql("COALESCE(a.chapter_index, enr.last_chapter_index)")} AS can_read
+                 ${readingBodySql()} AS can_read
             FROM reading_books b
-            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = ?
+            LEFT JOIN users viewer ON viewer.id = ?
+            LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
             LEFT JOIN media_assets a ON a.owner_type = 'reading_book' AND a.owner_id = b.id
                   AND a.file_name = ? AND a.status = 'active'
            WHERE b.id = ? AND b.status <> 'taken_down'

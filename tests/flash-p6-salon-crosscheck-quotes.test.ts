@@ -15,7 +15,7 @@
  *   null — the locked red-team R2 asserts the same),
  * - the reader-order "opening chapter" for an omitted `chapterIndex`,
  * - book-chapter gate ordering (taken_down / public wall / enrollment /
- *   spoiler / chapter existence),
+ *   chapter existence),
  * - quoteText 1000 boundary and the `sourceRef` ↔ `referenced` single-work
  *   dedupe.
  *
@@ -729,7 +729,7 @@ describe("交叉核验 · quotes book_chapter 五闸与顺序", () => {
     );
   });
 
-  it("防剧透进度边界：last=2 时第 2 章允许、第 3 章 spoiler_locked", async () => {
+  it("D93 允许已报名成员引用进度内外的章节", async () => {
     const book = await seedBook({ chapters: 3 });
     const actor = await seedActor();
     await enroll(book.bookId, actor.id, { lastChapterIndex: 2, spoilerLockEnabled: 1 });
@@ -750,16 +750,16 @@ describe("交叉核验 · quotes book_chapter 五闸与顺序", () => {
       chapterIndex: 2,
       quoteText: "进度内",
     });
-    expectFail(
+    const unread = expectOk(
       await resolveSalonQuoteSource(
         handle.client,
         actor,
         bookChapterQuote(book.slug, 3, "剧透"),
         "members_only",
       ),
-      403,
-      "spoiler_locked",
     );
+    expect(parseRef(unread)).toMatchObject({ bookId: book.bookId, chapterIndex: 3 });
+    expect(unread.source).toBeNull();
   });
 
   it("关闭防剧透后，超出当前进度的章节也允许", async () => {
@@ -776,7 +776,7 @@ describe("交叉核验 · quotes book_chapter 五闸与顺序", () => {
     );
   });
 
-  it("防剧透开启时，进度外且不存在的章节仍报 spoiler_locked（不泄露章节存在性）", async () => {
+  it("进度外不存在的章节仍报 chapter_not_found", async () => {
     const book = await seedBook({ chapters: 3 });
     const actor = await seedActor();
     await enroll(book.bookId, actor.id, { lastChapterIndex: 1, spoilerLockEnabled: 1 });
@@ -787,8 +787,8 @@ describe("交叉核验 · quotes book_chapter 五闸与顺序", () => {
         bookChapterQuote(book.slug, 9),
         "members_only",
       ),
-      403,
-      "spoiler_locked",
+      404,
+      "chapter_not_found",
     );
   });
 

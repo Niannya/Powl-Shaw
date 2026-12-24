@@ -222,7 +222,10 @@ it("advances past invisible candidates in one batch and revalidates cached refer
   );
   const get = async (cursor = "") =>
     (await feed(new Request(url + "circle/feed" + cursor, { headers }))).json();
-  const reads = vi.spyOn(client, "execute");
+  // Vitest infers only the last (string) overload of Client.execute.
+  type Transaction = Awaited<ReturnType<typeof client.transaction>>;
+  const reader: Pick<Transaction, "execute"> = client;
+  const reads = vi.spyOn(reader, "execute");
   expect(await get()).toMatchObject({ items: [], cursor: 2 });
   const queries = reads.mock.calls
     .map(([q]) => q)

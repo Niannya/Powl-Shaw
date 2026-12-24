@@ -15,10 +15,12 @@ import {
 import {
   listPublicReadingBooks,
   loadReadingBookOverview,
+  loadViewerReadingOverview,
   loadReadingProgressMatrix,
   type PublicReadingBookListItemDto,
 } from "@/server/reading/queries";
-import { findReadingBookBySlug } from "@/server/reading/permissions";
+import { getOptionalServerActor } from "../desk/_data";
+import { findReadingBookBySlug, readingLive, readingLiveSql } from "@/server/reading/permissions";
 import { opaqueAccountScope, type SessionActor } from "@/server/auth/session";
 
 export interface ViewerAuthorOption {
@@ -82,10 +84,15 @@ export async function loadReadingBookOverviewSafe(bookSlug: string): Promise<{
   }
   const handle = await getDatabase();
   const liveBook = await findReadingBookBySlug(handle.client, bookSlug);
-  if (!liveBook || liveBook.status === "taken_down") {
+  if (!liveBook || !readingLive(liveBook)) {
     return null;
   }
-  const overview = await loadReadingBookOverviewCached(bookSlug);
+  // A soft-deleted book is visible only to existing members, outside the public cache.
+  const viewer = liveBook.deleted_at == null ? null : await getOptionalServerActor();
+  const overview =
+    liveBook.deleted_at == null
+      ? await loadReadingBookOverviewCached(bookSlug)
+      : viewer && (await loadViewerReadingOverview(handle.client, viewer.id, bookSlug));
   if (!overview) return null;
   return {
     overview,
@@ -135,10 +142,10 @@ export async function loadReadingHallPrivateContext(
     handle.client.execute({
       sql: `SELECT b.slug, b.total_chapters,
                    enr.last_chapter_index, enr.current_chapter_index,
-                   enr.last_read_at, enr.updated_at, enr.spoiler_lock_enabled
+                   enr.last_read_at, enr.updated_at
               FROM reading_enrollments enr
               JOIN reading_books b ON b.id = enr.book_id
-             WHERE enr.user_id = ? AND b.status <> 'taken_down'`,
+             WHERE enr.user_id = ? AND ${readingLiveSql}`,
       args: [actor.id],
     }),
   ]);
@@ -158,11 +165,8 @@ export async function loadReadingHallPrivateContext(
     const rawLast = Math.max(1, Number(row["last_chapter_index"] ?? 1));
     const rawCurrent = Math.max(1, Number(row["current_chapter_index"] ?? rawLast));
     const clamp = (val: number) => (totalChapters > 0 ? Math.min(val, totalChapters) : val);
-    const spoilerLockEnabled = Number(row["spoiler_lock_enabled"] ?? 1) === 1;
     const lastChapterIndex = clamp(rawLast);
-    const currentChapterIndex = spoilerLockEnabled
-      ? Math.min(clamp(rawCurrent), lastChapterIndex)
-      : clamp(rawCurrent);
+    const currentChapterIndex = clamp(rawCurrent);
     const lastReadAt =
       typeof row["last_read_at"] === "string" && row["last_read_at"].length > 0
         ? row["last_read_at"]
@@ -171,7 +175,7 @@ export async function loadReadingHallPrivateContext(
       lastChapterIndex,
       currentChapterIndex,
       lastReadAt,
-      spoilerLockEnabled,
+      spoilerLockEnabled: false,
     };
   }
   return {
@@ -193,7 +197,7 @@ export async function loadMyEnrolledAuthorSlug(
             FROM reading_enrollments enr
             JOIN reading_books b ON b.id = enr.book_id
             LEFT JOIN authors a ON a.id = enr.author_id
-           WHERE b.slug = ? AND enr.user_id = ?
+           WHERE b.slug = ? AND enr.user_id = ? AND ${readingLiveSql}
            LIMIT 1`,
     args: [bookSlug, actorId],
   });
@@ -226,7 +230,7 @@ export async function loadReadingBookPrivateContext(
               FROM reading_enrollments enr
               JOIN reading_books b ON b.id = enr.book_id
               LEFT JOIN authors a ON a.id = enr.author_id
-             WHERE b.slug = ? AND enr.user_id = ?
+             WHERE b.slug = ? AND enr.user_id = ? AND ${readingLiveSql}
              LIMIT 1`,
       args: [bookSlug, actor.id],
     }),

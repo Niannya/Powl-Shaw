@@ -11,8 +11,7 @@ import { listMarginBubbles } from "./bubble-queries.ts";
 import { findEnrollment, findReadingBookBySlug, loadChapterAccess } from "./permissions.ts";
 import { listReadingChapterShells, loadReadingToc } from "./queries.ts";
 
-export type WorkbenchDenial =
-  "not_found" | "login_required" | "not_enrolled" | "spoiler_locked" | "invalid_input";
+export type WorkbenchDenial = "not_found" | "login_required" | "not_enrolled" | "invalid_input";
 
 export type WorkbenchResult =
   | { readonly ok: true; readonly workbench: ReadingWorkbenchDto }
@@ -115,7 +114,7 @@ export async function loadReadingWorkbench(
         currentScrollRatio: enrollment?.current_scroll_ratio ?? 0,
         lastReadAt: enrollment?.last_read_at ?? enrollment?.updated_at ?? "",
         completedChapterIndices: access.completedChapterIndices,
-        spoilerLockEnabled: enrollment?.spoiler_lock_enabled === 1,
+        spoilerLockEnabled: access.spoilerLockEnabled,
       },
       tocChapters,
       currentChapter: {

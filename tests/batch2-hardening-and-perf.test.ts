@@ -350,7 +350,7 @@ describe("Batch 2 hardening, cross-account isolation & perf regressions", () => 
     }
   });
 
-  it("enforces co-reading gate on salon search and spoiler stripping on chapter-spoiler essay search, plus P1-04 single-work directory filter", async () => {
+  it("keeps salon quotes member-only, shows essay excerpts across chapters and filters retired work chapters", async () => {
     const client = await createTestDb();
     await client.execute({
       sql: `INSERT INTO users (id, username, password_hash, role, profile_nickname, created_at)
@@ -412,21 +412,22 @@ describe("Batch 2 hardening, cross-account isolation & perf regressions", () => 
       status: "active" as const,
     };
 
-    // P1-09: u2 at chapter 2 cannot discover chapter 9 salon quote via search; u1 at chapter 10 can.
+    expect((await searchPublicGroups(client, null, "秘密真凶关键词XYZ", 10)).salon).toEqual([]);
     const u2Salon = await searchPublicGroups(client, u2Actor, "秘密真凶关键词XYZ", 10);
     const u1Salon = await searchPublicGroups(client, u1Actor, "秘密真凶关键词XYZ", 10);
-    expect(u2Salon.salon).toHaveLength(0);
+    expect(u2Salon.salon).toHaveLength(1);
     expect(u1Salon.salon).toHaveLength(1);
 
-    // P1-14 + P2-3: essay with max_spoiler_chapter_index=10 masks excerpt for u2 (ch 2), reveals for u1 (ch 10).
+    // A legacy chapter marker never suppresses the excerpt.
     const u2Essay = await searchPublicGroups(client, u2Actor, "第十章剧透密码QRS", 10);
     expect(u2Essay.essays).toHaveLength(1);
-    expect(u2Essay.essays[0]?.isSpoilerZone).toBe(true);
-    expect(u2Essay.essays[0]?.excerptSegments).toEqual([]);
+    expect(u2Essay.essays[0]?.isSpoilerZone).toBe(false);
+    expect(u2Essay.essays[0]?.excerptSegments.length).toBeGreaterThan(0);
     const u1Essay = await searchPublicGroups(client, u1Actor, "第十章剧透密码QRS", 10);
     expect(u1Essay.essays).toHaveLength(1);
     expect(u1Essay.essays[0]?.isSpoilerZone).toBe(false);
     expect(u1Essay.essays[0]?.excerptSegments.length).toBeGreaterThan(0);
+    expect(u2Essay.essays).toEqual(u1Essay.essays);
 
     // P1-04: single-mode work with retired chapter row cannot match stale chapter title in searchDirectoryWorks.
     await client.execute({
@@ -462,8 +463,12 @@ describe("Batch 2 hardening, cross-account isolation & perf regressions", () => 
     // Batch salon notes gate works identically to per-row checks without N+1.
     const notesU2 = await loadSalonNotesView(client, u2Actor, { limit: 10 });
     const notesU1 = await loadSalonNotesView(client, u1Actor, { limit: 10 });
-    expect(notesU2.items).toHaveLength(0);
+    expect(notesU2.items).toHaveLength(1);
     expect(notesU1.items).toHaveLength(1);
+    await client.execute("UPDATE reading_books SET deleted_at = '2026-12-24' WHERE id = 'b1'");
+    expect((await searchPublicGroups(client, u1Actor, "秘密真凶关键词XYZ", 10)).salon).toEqual([]);
+    expect((await searchPublicGroups(client, u1Actor, "第十章剧透密码QRS", 10)).essays).toEqual([]);
+    expect((await loadSalonNotesView(client, u1Actor, { limit: 10 })).items).toEqual([]);
   });
 
   it("performs O(1) adjacent chapter swap, preserves retired empty chapter count, and updates bubble notification URLs", async () => {

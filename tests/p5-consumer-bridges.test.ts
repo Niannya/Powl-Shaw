@@ -230,7 +230,7 @@ describe("reading proxy consumer bridge", () => {
         sessionToken: token,
         nowSeconds: NOW_SECONDS,
       }),
-    ).toMatchObject({ kind: "rewrite", status: 403, reason: "reading_spoiler_lock" });
+    ).toMatchObject({ kind: "pass", reason: "reading_enrolled" });
     await db.execute({
       sql: "UPDATE reading_books SET status = 'taken_down' WHERE id = ?",
       args: [bookId],
@@ -442,7 +442,11 @@ describe("reading book admin bridge", () => {
       (await db.execute("SELECT COUNT(*) AS total FROM search_documents_fts")).rows[0]?.["total"],
     ).toBe(3);
     expect(await setReadingDeleted(db, adminId, bookSlug, true)).toMatchObject({ ok: true });
-    expect(await loadExpandedReadingEssay(db, memberId, bookSlug, essayId)).toBeNull();
+    expect(await loadExpandedReadingEssay(db, memberId, bookSlug, essayId)).toMatchObject({
+      essayRef: essayId,
+    });
+    expect(await loadExpandedReadingEssay(db, otherId, bookSlug, essayId)).toBeNull();
+    expect(await loadExpandedReadingEssay(db, null, bookSlug, essayId)).toBeNull();
     expect(await setReadingDeleted(db, adminId, bookSlug, false)).toMatchObject({ ok: true });
     expect(
       (await db.execute("SELECT COUNT(*) AS total FROM search_documents_fts")).rows[0]?.["total"],
@@ -498,7 +502,7 @@ describe("reading book admin bridge", () => {
 });
 
 describe("book-scoped essay workspace bridge", () => {
-  it("lists only own essays and unlocked own highlights; expands public, members-only and own essays", async () => {
+  it("lists only own essays and own highlights across chapters; expands public, members-only and own essays", async () => {
     await seedEnrollment(1, 1);
     const essayId = await seedReadingEssay(db, {
       bookId,
@@ -526,7 +530,7 @@ describe("book-scoped essay workspace bridge", () => {
       sql: "SELECT id FROM reading_chapters WHERE book_id = ? AND chapter_index = 2",
       args: [bookId],
     });
-    await createMarginBubble(
+    const future = await createMarginBubble(
       db,
       memberId,
       {
@@ -545,11 +549,14 @@ describe("book-scoped essay workspace bridge", () => {
     expect(workspace.myEssays.find((essay) => essay.essayRef === essayId)?.contentHtml).toBe(
       "<p>safe</p>",
     );
-    expect(workspace.myHighlights).toHaveLength(1);
-    expect(workspace.myHighlights[0]).toMatchObject({
-      bubbleRef: mine.ok ? mine.bubbleRef : "",
-      chapterIndex: 1,
-    });
+    expect(future.ok).toBe(true);
+    expect(workspace.myHighlights).toHaveLength(2);
+    expect(workspace.myHighlights).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ bubbleRef: mine.ok ? mine.bubbleRef : "", chapterIndex: 1 }),
+        expect.objectContaining({ bubbleRef: future.ok ? future.bubbleRef : "", chapterIndex: 2 }),
+      ]),
+    );
     expect(JSON.stringify(workspace)).not.toContain("user_id");
     expect(await loadExpandedReadingEssay(db, otherId, bookSlug, essayId)).toMatchObject({
       essayRef: essayId,

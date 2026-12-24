@@ -10,7 +10,7 @@
  *   may only appear in members-only posts and have no public projection.
  * - `book_chapter` quotes are never public (the contract schema blocks them
  *   first; a direct call must still 403) and stay behind the co-reading gate:
- *   `reading_enrollments` row + not `taken_down` + spoiler progress. `taken_down`
+ *   `reading_enrollments` row + not `taken_down`. `taken_down`
  *   wins over every other answer (404 for both visibilities, matching `07`), and
  *   the snapshot carries the book identity, so `source_work_id` is always `null`.
  * - Non-published works (draft / pending_review / submitted_sealed) are a flat
@@ -28,7 +28,7 @@ import type { CreateSalonPostInput, PublicSalonQuoteSource } from "@powlshaw/con
 
 import type { SessionActor } from "../auth/session.ts";
 import type { LibsqlClient } from "../db/index.ts";
-import { findEnrollment, findReadingBookBySlug } from "../reading/permissions.ts";
+import { findEnrollment, findReadingBookBySlug, readingLive } from "../reading/permissions.ts";
 import { loadWorkCreditsByWorkIds } from "../works/credits.ts";
 import { isPublicWorkSlug } from "../works/ids.ts";
 
@@ -37,7 +37,6 @@ export type SalonQuoteErrorCode =
   | "blind_work_public_quote_blocked"
   | "reading_book_public_quote_blocked"
   | "book_chapter_not_enrolled"
-  | "spoiler_locked"
   | "chapter_not_found";
 
 export interface ResolvedSalonQuote {
@@ -244,7 +243,7 @@ async function resolveBookChapterQuote(
   // §1.4 last row + `07` §4 R2: a withdrawn book is 404 for both visibilities
   // and indistinguishable from one that never existed. This is checked before
   // the public wall so `taken_down` wins over the generic public 403.
-  if (!book || book.status === "taken_down") return fail(404, "quote_source_not_found");
+  if (!book || !readingLive(book)) return fail(404, "quote_source_not_found");
   // §1.4 — public posts can never carry a co-reading chapter (the contract
   // schema blocks the 400 path first; a direct call still lands on the 403 wall).
   if (visibility === "public") return fail(403, "reading_book_public_quote_blocked");
@@ -252,9 +251,6 @@ async function resolveBookChapterQuote(
   if (chapterIndex === null) return fail(404, "chapter_not_found");
   const enrollment = await findEnrollment(client, book.id, actor.id);
   if (!enrollment) return fail(403, "book_chapter_not_enrolled");
-  if (enrollment.spoiler_lock_enabled === 1 && chapterIndex > enrollment.last_chapter_index) {
-    return fail(403, "spoiler_locked");
-  }
   const chapter = await findBookChapter(client, book.id, chapterIndex);
   if (!chapter) return fail(404, "chapter_not_found");
   const quoteText = quoteSource.quoteText;

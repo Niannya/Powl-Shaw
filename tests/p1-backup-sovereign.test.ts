@@ -447,12 +447,23 @@ describe("sovereign cultural archive (01 §4 R8)", () => {
       await rm(root, { recursive: true, force: true });
     });
 
-    it("drops sessions and private-drawer rows but keeps every other table", async () => {
+    it("excludes mobile, session and personal data from the 63-table dump", async () => {
       const dump = await dumpDatabase(handle.client);
       const archive = sanitizeSovereignDump(dump, "20261205");
       const names = archive.tables.map((table) => table.name);
+      expect(dump.tables).toHaveLength(63);
       const stripped = new Set([
         "sessions",
+        "mobile_session_codes",
+        "mobile_mutation_receipts",
+        "mobile_streams",
+        "mobile_changes",
+        "mobile_circle_feed",
+        "local_reading_shares",
+        "local_reading_excerpts",
+        "local_excerpt_replies",
+        "local_excerpt_reactions",
+        "reading_time_days",
         "user_grants",
         "admin_audit_logs",
         "reading_bookmarks",

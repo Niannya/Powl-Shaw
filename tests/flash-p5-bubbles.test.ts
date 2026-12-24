@@ -10,6 +10,7 @@ import {
   withdrawMarginBubble,
   WITHDRAWN_BUBBLE_PLACEHOLDER,
 } from "../apps/web/src/server/reading/bubbles.js";
+import { enrollReadingBook } from "../apps/web/src/server/reading/enroll.js";
 import { listMarginBubbles } from "../apps/web/src/server/reading/bubble-queries.js";
 import {
   createP2Database,
@@ -488,17 +489,16 @@ describe("P5.3 margin bubbles — visibility and gates", () => {
     expect(replyAttempt).toMatchObject({ ok: false, code: "not_found", status: 404 });
   });
 
-  it("returns 403 on a spoiler-locked chapter and 404 for a taken_down book", async () => {
+  it("allows unread chapters and returns 404 immediately after takedown", async () => {
     const fx = await setup();
-    // Fresh reader with the lock still on chapter 1.
     const slowReader = await seedUser(fx.db, { username: "slow-reader" });
     await seedEnrollment(fx.db, fx.bookId, slowReader, { lastChapterIndex: 1 });
 
-    const locked = await listMarginBubbles(fx.db, slowReader, {
+    const unread = await listMarginBubbles(fx.db, slowReader, {
       bookSlug: fx.bookSlug,
       chapterIndex: 2,
     });
-    expect(locked).toMatchObject({ ok: false, code: "spoiler_locked", status: 403 });
+    expect(unread).toEqual({ ok: true, bubbles: [] });
 
     await fx.db.execute({
       sql: "UPDATE reading_books SET status = 'taken_down', taken_down_at = ? WHERE id = ?",
@@ -511,7 +511,7 @@ describe("P5.3 margin bubbles — visibility and gates", () => {
     expect(gone).toMatchObject({ ok: false, code: "taken_down", status: 404 });
   });
 
-  it("lets an un-enrolled concluded reader list but never write", async () => {
+  it("keeps concluded annotations private until late enrollment", async () => {
     const accessMode = "concluded_members_readonly";
     const { client: db } = await createP2Database();
     const ownerId = await seedUser(db, { username: "lenient-owner" });
@@ -538,7 +538,7 @@ describe("P5.3 margin bubbles — visibility and gates", () => {
     });
     expect(list.ok).toBe(true);
     if (!list.ok) return;
-    expect(list.bubbles).toHaveLength(1);
+    expect(list.bubbles).toEqual([]);
 
     const write = await createMarginBubble(
       db,
@@ -547,6 +547,23 @@ describe("P5.3 margin bubbles — visibility and gates", () => {
       new Date(isoAt(1000)),
     );
     expect(write).toMatchObject({ ok: false, code: "not_enrolled", status: 403 });
+    const enrolled = await enrollReadingBook(db, outsiderId, {
+      bookSlug: "open-book",
+      authorSlug: null,
+      spoilerLockEnabled: true,
+    });
+    expect(enrolled.ok).toBe(true);
+    expect(
+      await listMarginBubbles(db, outsiderId, { bookSlug: "open-book", chapterIndex: 1 }),
+    ).toMatchObject({ ok: true, bubbles: [{ bubbleRef: created.ok ? created.bubbleRef : "" }] });
+    expect(
+      await createMarginBubble(
+        db,
+        outsiderId,
+        chapterBubbleInput(chapterId),
+        new Date(isoAt(2000)),
+      ),
+    ).toMatchObject({ ok: true });
   });
 });
 
