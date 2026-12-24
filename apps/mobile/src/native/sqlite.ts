@@ -35,6 +35,9 @@ export interface SqlitePlugin {
   query(statement: Statement): Promise<{ rows: Record<string, SqlValue>[] }>;
   closePartition(options: DatabaseHandle): Promise<void>;
   checkpointTruncate(options: DatabaseHandle): Promise<Checkpoint>;
+  writePartitionFile(options: Partition & { path: string; text: string }): Promise<void>;
+  readPartitionFile(options: Partition & { path: string }): Promise<{ text: string }>;
+  deletePartitionFile(options: Partition & { path: string }): Promise<void>;
   runFts5SecureDeleteSelfTest(): Promise<FtsProbe>;
 }
 
@@ -47,6 +50,9 @@ class BrowserSqlite extends WebPlugin implements SqlitePlugin {
   query = () => this.unavailableDatabase();
   closePartition = () => this.unavailableDatabase();
   checkpointTruncate = () => this.unavailableDatabase();
+  writePartitionFile = () => this.unavailableDatabase();
+  readPartitionFile = () => this.unavailableDatabase();
+  deletePartitionFile = () => this.unavailableDatabase();
   async runFts5SecureDeleteSelfTest() {
     return { passed: false, error: "native-unavailable" };
   }

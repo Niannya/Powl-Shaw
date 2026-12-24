@@ -249,6 +249,12 @@ export async function syncReadingProgress(
           ? (JSON.parse(String(prior["response_json"])) as ProgressSuccess)
           : failure("operation_conflict", 409);
     }
+    if (input.timeOnly && enrollment.spoiler_lock_enabled !== 0) {
+      await tx.execute({
+        sql: "UPDATE reading_enrollments SET spoiler_lock_enabled = 0 WHERE id = ? AND spoiler_lock_enabled <> 0",
+        args: [enrollment.id],
+      });
+    }
     const position = input.timeOnly
       ? progressFromRow(row)
       : await updatePosition(tx, actorId, input, now);

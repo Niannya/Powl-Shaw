@@ -54,12 +54,13 @@ export function SalonNoteDrawer({
   offsetEnd?: number;
   availablePenNames: readonly SalonPenNameOption[];
   initialBody?: string;
-  onSubmit: (payload: SalonNoteDraftPayload) => void;
+  onSubmit: (payload: SalonNoteDraftPayload) => Promise<void> | void;
   onClose: () => void;
 }>) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [title, setTitle] = useState("");
   const [body, setBody] = useState(initialBody);
+  const [submitting, setSubmitting] = useState(false);
   // Strict P0-03a: only allow non-default pen names that belong to the intersection of owned pens AND credited authors of linkedWorkSlug
   const permittedPenNames = linkedWorkSlug
     ? availablePenNames.filter((p) => p.isAccountDefault || p.creditedForWork === true)
@@ -84,7 +85,8 @@ export function SalonNoteDrawer({
 
   const charCount = Array.from(body).length;
 
-  const handleSave = () => {
+  const handleSave = async () => {
+    if (submitting) return;
     if (!body.trim()) {
       setError("请输入随笔正文");
       return;
@@ -99,19 +101,26 @@ export function SalonNoteDrawer({
       return;
     }
     setError(null);
-    onSubmit({
-      title: title.trim(),
-      body: body.trim(),
-      ...(quoteText ? { quoteText } : {}),
-      ...(linkedWorkSlug ? { linkedWorkSlug } : {}),
-      ...(linkedChapterSlug ? { linkedChapterSlug } : {}),
-      ...(contentRevision !== undefined ? { contentRevision } : {}),
-      ...(paragraphIndex !== undefined ? { paragraphIndex } : {}),
-      ...(offsetStart !== undefined ? { offsetStart } : {}),
-      ...(offsetEnd !== undefined ? { offsetEnd } : {}),
-      authorSlug: chosen.slug,
-      authorPenNameId: chosen.id,
-    });
+    setSubmitting(true);
+    try {
+      await onSubmit({
+        title: title.trim(),
+        body: body.trim(),
+        ...(quoteText ? { quoteText } : {}),
+        ...(linkedWorkSlug ? { linkedWorkSlug } : {}),
+        ...(linkedChapterSlug ? { linkedChapterSlug } : {}),
+        ...(contentRevision !== undefined ? { contentRevision } : {}),
+        ...(paragraphIndex !== undefined ? { paragraphIndex } : {}),
+        ...(offsetStart !== undefined ? { offsetStart } : {}),
+        ...(offsetEnd !== undefined ? { offsetEnd } : {}),
+        authorSlug: chosen.slug,
+        authorPenNameId: chosen.id,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "随笔未能保存，请重试");
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   return (
@@ -214,8 +223,8 @@ export function SalonNoteDrawer({
           className="flex shrink-0 items-center justify-between border-t border-[var(--border-hair)] bg-[var(--bg-sheet)] px-4 py-3"
           style={{ paddingBottom: "calc(12px + var(--safe-area-bottom))" }}
         >
-          <ArictiaButton tone="zone" onClick={handleSave}>
-            {isOnline ? "发布到展厅" : "联网后发布"}
+          <ArictiaButton tone="zone" disabled={submitting} onClick={() => void handleSave()}>
+            {submitting ? "保存中…" : isOnline ? "发布到展厅" : "联网后发布"}
           </ArictiaButton>
           <span className="ps-ui-micro ps-tabular text-[var(--ink-muted)]">
             {charCount} / 20000

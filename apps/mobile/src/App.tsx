@@ -376,7 +376,15 @@ export function App() {
             const entries = await loadAccountSalonOutbox(accountScope).catch(() => []);
             if (!disposed) setSalonOutbox(entries);
             if (typeof tok === "string" && tok) {
-              await syncAccountCoReadingBooks(stateRef.current, accountScope, tok).catch(() => {});
+              const syncRes = await syncAccountCoReadingBooks(
+                stateRef.current,
+                accountScope,
+                tok,
+              ).catch(() => null);
+              if (syncRes?.hydratedBooks) {
+                const refreshedBooks = syncRes.hydratedBooks;
+                commitState((prev) => ({ ...prev, books: refreshedBooks }));
+              }
               const remaining = await flushDurableSalonOutbox(accountScope, tok).catch(
                 () => entries,
               );
@@ -523,15 +531,20 @@ export function App() {
             ? "memo"
             : "other");
       void (async () => {
+        let resolvedMerged: GoldenStateSnapshot | undefined;
         try {
           // Await native persistence BEFORE dismissing conflict or updating React state (`P1-4`)
-          await resolveNativePersonalConflict({
+          const outcome = await resolveNativePersonalConflict({
             conflictId: target.id,
             entityKind,
             entityRef: target.entityRef,
+            ...(target.rawEntityRef ? { rawEntityRef: target.rawEntityRef } : {}),
+            ...(target.incomingRowJson ? { incomingRowJson: target.incomingRowJson } : {}),
             remoteText: target.remoteText,
             resolution,
+            currentState: stateRef.current,
           });
+          resolvedMerged = outcome.mergedState;
         } catch (err) {
           setSyncNotice(
             err instanceof Error
@@ -540,48 +553,53 @@ export function App() {
           );
           return;
         }
-        commitState((prev) => {
-          if (entityKind === "mark") {
-            const existing = prev.marks.find((m) => m.id === target.entityRef);
-            if (!existing) return prev;
-            if (resolution === "keep_cloud") {
-              return {
-                ...prev,
-                marks: prev.marks.map((m) =>
-                  m.id === existing.id ? { ...m, note: target.remoteText } : m,
-                ),
-              };
+        if (resolvedMerged) {
+          const nextMerged = resolvedMerged;
+          commitState(() => nextMerged);
+        } else {
+          commitState((prev) => {
+            if (entityKind === "mark") {
+              const existing = prev.marks.find((m) => m.id === target.entityRef);
+              if (!existing) return prev;
+              if (resolution === "keep_cloud") {
+                return {
+                  ...prev,
+                  marks: prev.marks.map((m) =>
+                    m.id === existing.id ? { ...m, note: target.remoteText } : m,
+                  ),
+                };
+              }
+              if (resolution === "keep_both") {
+                const copy: StoredMark = {
+                  ...existing,
+                  id: `${existing.id}_cloud_${Date.now().toString(36)}`,
+                  note: target.remoteText,
+                  createdAt: Date.now(),
+                };
+                return { ...prev, marks: [...prev.marks, copy] };
+              }
+              return prev;
             }
-            if (resolution === "keep_both") {
-              const copy: StoredMark = {
-                ...existing,
-                id: `${existing.id}_cloud_${Date.now().toString(36)}`,
-                note: target.remoteText,
-                createdAt: Date.now(),
-              };
-              return { ...prev, marks: [...prev.marks, copy] };
+            if (entityKind === "memo") {
+              if (resolution === "keep_cloud") {
+                return { ...prev, memos: { ...prev.memos, [target.entityRef]: target.remoteText } };
+              }
+              if (resolution === "keep_both") {
+                const baseMemo = prev.memos[target.entityRef] ?? "";
+                return {
+                  ...prev,
+                  memos: {
+                    ...prev.memos,
+                    [target.entityRef]: baseMemo
+                      ? `${baseMemo}\n\n---\n${target.remoteText}`
+                      : target.remoteText,
+                  },
+                };
+              }
             }
             return prev;
-          }
-          if (entityKind === "memo") {
-            if (resolution === "keep_cloud") {
-              return { ...prev, memos: { ...prev.memos, [target.entityRef]: target.remoteText } };
-            }
-            if (resolution === "keep_both") {
-              const baseMemo = prev.memos[target.entityRef] ?? "";
-              return {
-                ...prev,
-                memos: {
-                  ...prev.memos,
-                  [target.entityRef]: baseMemo
-                    ? `${baseMemo}\n\n---\n${target.remoteText}`
-                    : target.remoteText,
-                },
-              };
-            }
-          }
-          return prev;
-        });
+          });
+        }
         setConflicts((prev) => prev.filter((c) => c.id !== id));
         setActiveConflictId(null);
       })();
@@ -1045,7 +1063,7 @@ export function App() {
             }))
           }
           onAddReadingSeconds={addReadingSeconds}
-          onQueueSalonNote={(payload: SalonNoteDraftPayload) => {
+          onQueueSalonNote={async (payload: SalonNoteDraftPayload) => {
             if (activeBook.sourceKind === "reading_book") return;
             const draft = {
               sourceKind: activeBook.sourceKind,
@@ -1072,13 +1090,8 @@ export function App() {
                     }
                   : null,
             };
-            void enqueueDurableSalonNote(state.accountScope ?? null, draft)
-              .then((entry) => setSalonOutbox((prev) => [...prev, entry]))
-              .catch((err) =>
-                setSyncNotice(
-                  err instanceof Error ? err.message : "展厅随笔保存失败，请先登录账号",
-                ),
-              );
+            const entry = await enqueueDurableSalonNote(state.accountScope ?? null, draft);
+            setSalonOutbox((prev) => [...prev, entry]);
           }}
           onOpenCommunityUrl={(url, title) => {
             if (!isCommunityUrl(url)) return;
@@ -1382,17 +1395,18 @@ export function App() {
                         setSyncNotice("登录会话已过期，请在「社区」页重新登录。");
                         return;
                       }
-                      const res = await syncAccountCoReadingBooks(
-                        stateRef.current,
-                        scope,
-                        tok,
-                        "book_glass_tower",
-                      );
+                      const res = await syncAccountCoReadingBooks(stateRef.current, scope, tok);
+                      if (res.hydratedBooks) {
+                        const refreshedBooks = res.hydratedBooks;
+                        commitState((prev) => ({ ...prev, books: refreshedBooks }));
+                      }
                       if (res.synced > 0) {
                         setDownloadedCoReading(true);
                         setSyncNotice("共读书目已完成离线整本同步与版权校验。");
                       } else if (res.purged > 0) {
                         setDownloadedCoReading(false);
+                      } else {
+                        setSyncNotice("当前账号暂无已报名的在读共读书目，请先在共读页报名。");
                       }
                     })
                     .catch((err) =>

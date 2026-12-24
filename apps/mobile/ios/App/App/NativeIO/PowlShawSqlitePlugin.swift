@@ -37,6 +37,7 @@ public final class PowlShawSqlitePlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "PowlShawSqlite"
     public let pluginMethods: [CAPPluginMethod] = [
         "openPartition", "execute", "query", "closePartition", "checkpointTruncate",
+        "writePartitionFile", "readPartitionFile", "deletePartitionFile",
         "runFts5SecureDeleteSelfTest"
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
 
@@ -184,6 +185,50 @@ public final class PowlShawSqlitePlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func checkpointTruncate(_ call: CAPPluginCall) {
         submit(call) { try self.checkpoint(self.connection(call)) }
+    }
+
+    private func resolvePartitionPath(_ call: CAPPluginCall) throws -> URL {
+        let root = try NativeStore.partition(call)
+        guard let rel = call.getString("path"),
+              !rel.isEmpty, !rel.hasPrefix("/"), !rel.contains("\\"), !rel.contains(".."),
+              rel.range(of: #"\A[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*\z"#, options: .regularExpression) != nil
+        else { throw NativeStore.Failure.invalidInput }
+        let target = root.appendingPathComponent(rel).resolvingSymlinksInPath()
+        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        guard target.path.hasPrefix(rootPrefix) else { throw NativeStore.Failure.invalidInput }
+        return target
+    }
+
+    @objc func writePartitionFile(_ call: CAPPluginCall) {
+        submit(call) {
+            let target = try self.resolvePartitionPath(call)
+            guard let text = call.getString("text") else { throw NativeStore.Failure.invalidInput }
+            try FileManager.default.createDirectory(at: target.deletingLastPathComponent(),
+                                                    withIntermediateDirectories: true)
+            try Data(text.utf8).write(to: target, options: .atomic)
+            return [:]
+        }
+    }
+
+    @objc func readPartitionFile(_ call: CAPPluginCall) {
+        submit(call) {
+            let target = try self.resolvePartitionPath(call)
+            let data = try Data(contentsOf: target)
+            guard let text = String(data: data, encoding: .utf8) else {
+                throw NativeStore.Failure.invalidInput
+            }
+            return ["text": text]
+        }
+    }
+
+    @objc func deletePartitionFile(_ call: CAPPluginCall) {
+        submit(call) {
+            let target = try self.resolvePartitionPath(call)
+            if FileManager.default.fileExists(atPath: target.path) {
+                try FileManager.default.removeItem(at: target)
+            }
+            return [:]
+        }
     }
 
     @objc func runFts5SecureDeleteSelfTest(_ call: CAPPluginCall) {

@@ -12,6 +12,7 @@ export interface ConflictItem {
   readonly entityKind?: "mark" | "memo" | "other";
   readonly entityRef: string;
   readonly rawEntityRef?: string;
+  readonly incomingRowJson?: string;
   readonly bookTitle: string;
   readonly localText: string;
   readonly localUpdatedAt: string;

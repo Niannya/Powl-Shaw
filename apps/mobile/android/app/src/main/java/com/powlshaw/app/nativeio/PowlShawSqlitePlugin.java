@@ -12,6 +12,9 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -166,6 +169,67 @@ public final class PowlShawSqlitePlugin extends Plugin {
 
     @PluginMethod public void checkpointTruncate(PluginCall call) {
         submit(call, () -> checkpoint(connection(call)));
+    }
+
+    private File resolvePartitionPath(PluginCall call) throws IOException {
+        File root = partition(getContext(), call).getCanonicalFile();
+        String rel = call.getString("path", "");
+        if (rel == null || rel.isEmpty() || rel.startsWith("/") || rel.contains("\\") ||
+            rel.contains("..") || rel.indexOf('\0') >= 0 ||
+            !rel.matches("[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*")) {
+            throw new IllegalArgumentException("Invalid partition file path");
+        }
+        File target = new File(root, rel).getCanonicalFile();
+        Path rootPath = root.toPath();
+        Path targetPath = target.toPath();
+        if (!targetPath.startsWith(rootPath) || targetPath.equals(rootPath)) {
+            throw new IllegalArgumentException("Path escapes partition root");
+        }
+        return target;
+    }
+
+    private static void deleteRecursive(File target) throws IOException {
+        if (!target.exists()) return;
+        if (target.isDirectory() && !Files.isSymbolicLink(target.toPath())) {
+            File[] children = target.listFiles();
+            if (children != null) {
+                for (File child : children) deleteRecursive(child);
+            }
+        }
+        if (!target.delete() && target.exists()) {
+            throw new IOException("Failed to delete " + target.getName());
+        }
+    }
+
+    @PluginMethod public void writePartitionFile(PluginCall call) {
+        submit(call, () -> {
+            File target = resolvePartitionPath(call);
+            String text = call.getString("text");
+            if (text == null) throw new IllegalArgumentException("Missing text");
+            File parent = target.getParentFile();
+            if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+                throw new IOException("Failed to create parent directory");
+            }
+            Files.write(target.toPath(), text.getBytes(StandardCharsets.UTF_8));
+            return new JSObject();
+        });
+    }
+
+    @PluginMethod public void readPartitionFile(PluginCall call) {
+        submit(call, () -> {
+            File target = resolvePartitionPath(call);
+            if (!target.isFile()) throw new IOException("File not found");
+            String text = new String(Files.readAllBytes(target.toPath()), StandardCharsets.UTF_8);
+            return new JSObject().put("text", text);
+        });
+    }
+
+    @PluginMethod public void deletePartitionFile(PluginCall call) {
+        submit(call, () -> {
+            File target = resolvePartitionPath(call);
+            deleteRecursive(target);
+            return new JSObject();
+        });
     }
 
     @PluginMethod public void runFts5SecureDeleteSelfTest(PluginCall call) {

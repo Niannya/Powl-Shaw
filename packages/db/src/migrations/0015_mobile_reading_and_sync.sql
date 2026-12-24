@@ -3,6 +3,47 @@ ALTER TABLE reading_books ADD COLUMN content_revision INTEGER NOT NULL DEFAULT 1
 --> statement-breakpoint
 ALTER TABLE reading_chapters ADD COLUMN shared_bubble_count INTEGER NOT NULL DEFAULT 0;
 --> statement-breakpoint
+-- D93 (2026-12-24): retire automatic chapter spoiler locks and align SQLite default to 0.
+CREATE TABLE reading_enrollments_d93 (
+  id TEXT PRIMARY KEY NOT NULL,
+  book_id TEXT NOT NULL REFERENCES reading_books(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  author_id TEXT REFERENCES authors(id) ON DELETE SET NULL,
+  last_chapter_index INTEGER NOT NULL DEFAULT 1,
+  last_scroll_paragraph INTEGER NOT NULL DEFAULT 0,
+  completed_chapters_json TEXT NOT NULL DEFAULT '[]',
+  spoiler_lock_enabled INTEGER NOT NULL DEFAULT 0,
+  enrolled_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  current_chapter_index INTEGER NOT NULL DEFAULT 1,
+  current_scroll_paragraph INTEGER NOT NULL DEFAULT 0,
+  current_scroll_ratio REAL NOT NULL DEFAULT 0,
+  last_read_at TEXT NOT NULL DEFAULT '',
+  reading_seconds INTEGER NOT NULL DEFAULT 0 CHECK (reading_seconds >= 0),
+  reading_time_through INTEGER NOT NULL DEFAULT 0 CHECK (reading_time_through >= 0)
+);
+--> statement-breakpoint
+INSERT INTO reading_enrollments_d93 (
+  id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph,
+  completed_chapters_json, spoiler_lock_enabled, enrolled_at, updated_at,
+  current_chapter_index, current_scroll_paragraph, current_scroll_ratio,
+  last_read_at, reading_seconds, reading_time_through
+)
+SELECT
+  id, book_id, user_id, author_id, last_chapter_index, last_scroll_paragraph,
+  completed_chapters_json, 0, enrolled_at, updated_at,
+  current_chapter_index, current_scroll_paragraph, current_scroll_ratio,
+  last_read_at, reading_seconds, reading_time_through
+FROM reading_enrollments;
+--> statement-breakpoint
+DROP TABLE reading_enrollments;
+--> statement-breakpoint
+ALTER TABLE reading_enrollments_d93 RENAME TO reading_enrollments;
+--> statement-breakpoint
+CREATE UNIQUE INDEX uniq_reading_enrollment ON reading_enrollments(book_id,user_id);
+--> statement-breakpoint
+CREATE INDEX idx_reading_enrollments_user ON reading_enrollments(user_id,book_id);
+--> statement-breakpoint
 ALTER TABLE sessions ADD COLUMN session_kind TEXT NOT NULL DEFAULT 'web' CHECK(session_kind IN ('web','device'));
 --> statement-breakpoint
 ALTER TABLE sessions ADD COLUMN parent_session_id TEXT REFERENCES sessions(id) ON DELETE CASCADE;

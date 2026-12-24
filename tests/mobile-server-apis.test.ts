@@ -481,6 +481,20 @@ it("serves authorized co-reading manifest/chapters via /api/mobile/reading/book,
           VALUES('enr1','rb1','reader',?,?)`,
     args: [now, now],
   });
+  const enrCheck = await db.execute(
+    "SELECT spoiler_lock_enabled FROM reading_enrollments WHERE id='enr1'",
+  );
+  expect(enrCheck.rows[0]?.["spoiler_lock_enabled"]).toBe(0);
+
+  // Empty body discovers all live enrolled co-reading books for fresh accounts
+  const listRes = await post(readingBook, {});
+  expect(listRes.status).toBe(200);
+  expect(await listRes.json()).toEqual({
+    books: [
+      { id: "rb1", slug: "cat-case", title: "Cat Case", bookAuthor: "Author", contentRevision: 2 },
+    ],
+  });
+
   const manifestRes = await post(readingBook, { bookSlug: "cat-case" });
   expect(manifestRes.status).toBe(200);
   expect(await manifestRes.json()).toEqual({

@@ -11,7 +11,6 @@
  *   and real per-paragraph footnote anchor extraction.
  */
 import type { PureFootnoteRun, TextLocator } from "@powlshaw/contracts";
-import { Directory, Filesystem } from "@capacitor/filesystem";
 import type { BunkoBookItem } from "@/components/BunkoCover";
 import { exportBackup, importBackup, type BackupFormat, type RestoreConflict } from "@/backup";
 import {
@@ -20,6 +19,9 @@ import {
   GoogleDriveClient,
   oauth,
   OneDriveClient,
+  tables as PERSONAL_BYOS_TABLES,
+  type Key,
+  type PersonalTable,
   type Provider,
 } from "@/byos";
 import {
@@ -35,7 +37,7 @@ import { inspectMobi, mobiPages } from "@/formats/mobi-gate";
 import { importBook, streamingSha256 } from "@/formats/importer";
 import type { ByteSource } from "@/formats/streaming-zip";
 import { decodeText } from "@/formats/txt-stream";
-import { hasNativeSqlite, PowlShawSqlite, type DatabaseHandle } from "@/native";
+import { hasNativeSqlite, PowlShawSqlite, type DatabaseHandle, type Partition } from "@/native";
 import {
   context,
   openDualPartitionStore,
@@ -43,7 +45,7 @@ import {
   type StoragePartition,
 } from "./repository";
 import { purgeBook, type PurgePlan } from "./purge";
-import type { ScopeKey } from "./schema";
+import type { Input, ScopeKey } from "./schema";
 import type { ComicPageItem } from "@/reader/ComicReaderView";
 import type { ReadingDayRecord } from "@/stats/ReadingCalendarView";
 import {
@@ -404,41 +406,38 @@ export function scopeDir(scope: string): string {
   return scope === "device" ? "personal" : `accounts/${scope.replace(/^acct:/, "")}`;
 }
 
-function isFileNotFoundError(err: unknown): boolean {
-  const msg = err instanceof Error ? err.message : String(err ?? "");
-  return /ENOENT|not\s+found|does\s+not\s+exist|no\s+such\s+file|FileNotFoundException|NoSuchFileException/i.test(
-    msg,
-  );
+function partitionDescriptor(scope: string): Partition {
+  return scope === "device"
+    ? { partition: "personal" }
+    : { partition: "account", scope: scope.replace(/^acct:/, "") };
 }
 
-async function deleteNativeFileStrict(path: string): Promise<void> {
-  try {
-    await Filesystem.deleteFile({ directory: Directory.Data, path });
-  } catch (err) {
-    if (isFileNotFoundError(err)) return;
-    throw err;
-  }
-}
-
+/**
+ * Deletes every file referenced by a purge plan directly inside the native SQLite/ReaderHost
+ * partition root (`noBackupFilesDir` on Android / `Application Support` on iOS), including
+ * recursively purging `books/<bookId>` (catching all staged `ch_*.html`) when `book.destroy` is true!
+ */
 async function deleteNativePartitionFiles(plan: PurgePlan): Promise<void> {
-  const prefix = scopeDir(plan.scope);
+  const part = partitionDescriptor(plan.scope);
   const paths = new Set<string>();
   for (const book of plan.affectedBooks) {
-    for (const rel of book.paths) paths.add(`${prefix}/${rel}`);
+    for (const rel of book.paths) paths.add(rel);
+    if (book.destroy) {
+      paths.add(`books/${book.id}`);
+    }
   }
   for (const fts of plan.ftsFiles) {
-    paths.add(`${prefix}/${fts}`);
-    paths.add(`${prefix}/${fts}-wal`);
-    paths.add(`${prefix}/${fts}-shm`);
+    paths.add(fts);
+    paths.add(`${fts}-wal`);
+    paths.add(`${fts}-shm`);
   }
   for (const path of paths) {
-    await deleteNativeFileStrict(path);
+    await PowlShawSqlite.deletePartitionFile({ ...part, path });
   }
 }
 
 async function removeNativeInstallationFile(scope: ScopeKey, path: string): Promise<void> {
-  const prefix = scopeDir(scope);
-  await deleteNativeFileStrict(`${prefix}/${path}`);
+  await PowlShawSqlite.deletePartitionFile({ ...partitionDescriptor(scope), path });
 }
 
 // Dual-partition 20-table repository initialized alongside legacy KV for seamless V2 native upgrade
@@ -643,6 +642,7 @@ export interface BackupImportConflict {
   readonly entityKind: "mark" | "memo" | "other";
   readonly entityRef: string;
   readonly rawEntityRef?: string;
+  readonly incomingRowJson?: string;
   readonly bookTitle: string;
   readonly localText: string;
   readonly localUpdatedAt: string;
@@ -846,6 +846,7 @@ export async function importPersonalPartitionBackup(
           entityKind: parsedRef.entityKind,
           entityRef: parsedRef.entityRef,
           rawEntityRef: c.entity_ref,
+          incomingRowJson: JSON.stringify(c.incoming),
           bookTitle: mergedState.books.find((b) => b.id === targetBookId)?.title ?? "个人书架记录",
           localText: String(localObj["note"] ?? localObj["quote"] ?? JSON.stringify(localObj)),
           localUpdatedAt: "本机版本",
@@ -967,22 +968,17 @@ export async function importPersonalPartitionBackup(
 }
 
 function createNativeBookFiles(scope: string): BookFiles {
-  const prefix = `${scopeDir(scope)}/`;
+  const part = partitionDescriptor(scope);
   return {
     async write(path, html) {
-      await Filesystem.writeFile({
-        directory: Directory.Data,
-        path: prefix + path,
-        data: html,
-        recursive: true,
-      });
+      await PowlShawSqlite.writePartitionFile({ ...part, path, text: html });
     },
     async read(path) {
-      const res = await Filesystem.readFile({ directory: Directory.Data, path: prefix + path });
-      return typeof res.data === "string" ? res.data : await res.data.text();
+      const res = await PowlShawSqlite.readPartitionFile({ ...part, path });
+      return res.text;
     },
     async remove(path) {
-      await deleteNativeFileStrict(prefix + path);
+      await PowlShawSqlite.deletePartitionFile({ ...part, path });
     },
   };
 }
@@ -1025,24 +1021,49 @@ export async function runCoReadingBookSync(options: {
 }
 
 /**
- * Production caller for `runCoReadingBookSync` (`P0-3` + `P1-1`): uses `createMobileClient(token)`
- * via `/api/mobile/reading/book` (100% compatible with native `mobileApiRequest` allowlist!) and
- * triggers real physical purge + `TakenDownPlate` whenever the server reports `taken_down` / 410.
+ * Production caller for `runCoReadingBookSync` (`P0-3` + `P1-1`): discovers enrolled co-reading books
+ * from `POST /api/mobile/reading/book` when the local account partition has none yet (fresh login),
+ * downloads authorized chapters via `/api/mobile/reading/book`, triggers real physical purge on
+ * `taken_down` / 410, and returns hydrated account books!
  */
 export async function syncAccountCoReadingBooks(
   state: GoldenStateSnapshot,
   accountScope: string,
   deviceToken: string,
   targetBookId?: string,
-): Promise<{ readonly synced: number; readonly purged: number }> {
-  const targets = state.books.filter(
-    (b) => b.sourceKind === "reading_book" && (!targetBookId || b.id === targetBookId),
-  );
+): Promise<{
+  readonly synced: number;
+  readonly purged: number;
+  readonly hydratedBooks?: readonly StoredBook[];
+}> {
   const client = createMobileClient(deviceToken);
+  let targets: { id: string; slug: string }[] = state.books
+    .filter((b) => b.sourceKind === "reading_book" && (!targetBookId || b.id === targetBookId))
+    .map((b) => ({
+      id: b.id,
+      slug: (b.remoteRef ?? b.stableIdentity).replace(/^reading:/, ""),
+    }));
+
+  // Freshly logged-in account has no local co-reading rows yet: discover enrolled books from server!
+  if (targets.length === 0) {
+    const listRes = await client.post("reading/book", {});
+    if (listRes.ok) {
+      const payload = (await listRes.json()) as {
+        books?: { id: string; slug: string }[];
+      };
+      const discovered = Array.isArray(payload.books) ? payload.books : [];
+      targets = discovered
+        .filter(
+          (b) => !targetBookId || b.id === targetBookId || `reading:${b.slug}` === targetBookId,
+        )
+        .map((b) => ({ id: b.id, slug: b.slug }));
+    }
+  }
+
   let synced = 0;
   let purged = 0;
-  for (const book of targets) {
-    const bookSlug = (book.remoteRef ?? book.stableIdentity).replace(/^reading:/, "");
+  for (const target of targets) {
+    const bookSlug = target.slug;
     const source: ReadingSource = {
       async manifest() {
         const res = await client.post("reading/book", { bookSlug });
@@ -1067,14 +1088,18 @@ export async function syncAccountCoReadingBooks(
     const outcome = await runCoReadingBookSync({
       accountScope,
       deviceToken,
-      bookId: book.id,
+      bookId: target.id,
       bookSlug,
       source,
     });
     if (outcome.status === "synced") synced += 1;
     if (outcome.status === "purged") purged += 1;
   }
-  return { synced, purged };
+  const hydratedBooks =
+    synced > 0 || purged > 0
+      ? await hydrateAccountBooksFromPartition(accountScope, state.books)
+      : undefined;
+  return { synced, purged, ...(hydratedBooks ? { hydratedBooks } : {}) };
 }
 
 function htmlToParagraphs(html: string): string[] {
@@ -1129,11 +1154,13 @@ export async function hydrateAccountBooksFromPartition(
     items: typeof spineRows,
     priorChapters: readonly BookChapter[],
   ): Promise<BookChapter[]> => {
+    // Key strictly by exact `href` OR composite `work:<workSlug>#ch:<chapterSlug>` (NEVER bare chapterSlug!)
     const priorByKey = new Map<string, BookChapter>();
     for (const ch of priorChapters) {
       priorByKey.set(ch.id, ch);
-      if (ch.canonicalChapterSlug) priorByKey.set(`ch:${ch.canonicalChapterSlug}`, ch);
-      if (ch.canonicalWorkSlug && !ch.canonicalChapterSlug) {
+      if (ch.canonicalWorkSlug && ch.canonicalChapterSlug) {
+        priorByKey.set(`work:${ch.canonicalWorkSlug}#ch:${ch.canonicalChapterSlug}`, ch);
+      } else if (ch.canonicalWorkSlug && !ch.canonicalChapterSlug) {
         priorByKey.set(`work:${ch.canonicalWorkSlug}`, ch);
       }
     }
@@ -1141,7 +1168,9 @@ export async function hydrateAccountBooksFromPartition(
     for (const [idx, s] of items.entries()) {
       const matchedPrior =
         priorByKey.get(s.href) ??
-        (s.canonical_chapter_slug ? priorByKey.get(`ch:${s.canonical_chapter_slug}`) : undefined) ??
+        (s.canonical_work_slug && s.canonical_chapter_slug
+          ? priorByKey.get(`work:${s.canonical_work_slug}#ch:${s.canonical_chapter_slug}`)
+          : undefined) ??
         (s.canonical_work_slug && !s.canonical_chapter_slug
           ? priorByKey.get(`work:${s.canonical_work_slug}`)
           : undefined);
@@ -1237,28 +1266,36 @@ export async function hydrateAccountBooksFromPartition(
 
 const BYOS_VAULT_ID = "powlshaw-personal";
 
-async function getOrCreateByosDeviceId(personalStore: StoragePartition): Promise<string> {
-  const [existing] = await personalStore.list("preferences", {
-    target_kind: "global",
-    target_id: "byos",
-    key: "device_id",
-  });
-  if (existing?.value_json) {
-    try {
-      const parsed = JSON.parse(existing.value_json);
-      if (typeof parsed === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(parsed)) return parsed;
-    } catch {
-      // Regenerate below
+/**
+ * Local-only per-device BYOS writer identity stored in `golden_kv` (NOT in `preferences`, which is
+ * exported/synced across devices!), preventing backup restores from cloning a device ID (`P1-2`).
+ */
+async function getOrCreateByosDeviceId(): Promise<string> {
+  const db = await ensureNativeDb();
+  if (db) {
+    const res = await PowlShawSqlite.query({
+      handle: db.handle,
+      sql: "SELECT value_json FROM golden_kv WHERE key = ?",
+      params: ["byos_device_id"],
+    });
+    const raw = res.rows[0]?.["value_json"];
+    if (typeof raw === "string") {
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed === "string" && /^[a-zA-Z0-9_-]{1,160}$/.test(parsed)) return parsed;
+      } catch {
+        // Regenerate below
+      }
     }
+    const generated = `dev_${crypto.randomUUID().replaceAll("-", "")}`;
+    await PowlShawSqlite.execute({
+      handle: db.handle,
+      sql: "INSERT OR REPLACE INTO golden_kv(key, value_json, revision, updated_at) VALUES(?, ?, 1, ?)",
+      params: ["byos_device_id", JSON.stringify(generated), Date.now()],
+    });
+    return generated;
   }
-  const generated = `dev_${crypto.randomUUID().replaceAll("-", "")}`;
-  await personalStore.put("preferences", {
-    target_kind: "global",
-    target_id: "byos",
-    key: "device_id",
-    value_json: JSON.stringify(generated),
-  });
-  return generated;
+  return `dev_${crypto.randomUUID().replaceAll("-", "")}`;
 }
 
 /**
@@ -1269,7 +1306,7 @@ async function getOrCreateByosDeviceId(personalStore: StoragePartition): Promise
 export async function recordPersonalMarkDeletion(markId: string): Promise<void> {
   const dual = await ensureDualStore();
   if (!dual) return;
-  const deviceId = await getOrCreateByosDeviceId(dual.personal);
+  const deviceId = await getOrCreateByosDeviceId();
   const offlineTransport = {
     list: async () => [],
     read: async () => null,
@@ -1285,8 +1322,9 @@ export async function recordPersonalMarkDeletion(markId: string): Promise<void> 
 /**
  * Real BYOS personal-partition sync runner (`P1-3` + `P1-1` + `P1-2`):
  * - Uses standard `fetch` for third-party Google Drive / OneDrive OAuth & REST endpoints
- * - Uses a unique persisted per-device ID (`byos_device_id`)
- * - Propagates personal tombstones via `engine.remove` and never swallows real staging errors
+ * - Uses a unique local-only per-device ID stored outside synced/backed-up tables
+ * - Propagates both new AND legacy/unpropagated tombstones via `engine.remove`
+ * - Never swallows real staging errors
  */
 export async function runByosCloudSync(
   provider: Provider,
@@ -1310,21 +1348,49 @@ export async function runByosCloudSync(
     provider === "gdrive"
       ? new GoogleDriveClient(accessToken, dual.personal, BYOS_VAULT_ID)
       : new OneDriveClient(accessToken);
-  const deviceId = await getOrCreateByosDeviceId(dual.personal);
+  const deviceId = await getOrCreateByosDeviceId();
   const engine = new ByosEngine(dual.personal, cloud, BYOS_VAULT_ID, deviceId);
   await engine.pull();
 
-  // Propagate any pending personal mark deletions into BYOS tombstones + delete outbox ops
-  const existingTombstones = new Set(
-    (await dual.personal.list("byos_tombstones", { vault_id: BYOS_VAULT_ID })).map(
-      (t) => t.entity_ref,
-    ),
-  );
+  // Propagate both new personal mark deletions AND any legacy tombstones whose operation_id was
+  // never recorded in `applied_operations` (so remote clouds never retain deleted marks!).
+  const [tombstoneRows, appliedOpRows] = await Promise.all([
+    dual.personal.list("byos_tombstones", { vault_id: BYOS_VAULT_ID }),
+    dual.personal.list("applied_operations", { channel: "byos" }),
+  ]);
+  const appliedOpIds = new Set(appliedOpRows.map((op) => op.operation_id));
+  const propagatedRefs = new Set<string>();
+  const existingTombstones = new Set<string>();
+  for (const t of tombstoneRows) {
+    existingTombstones.add(t.entity_ref);
+    if (appliedOpIds.has(t.operation_id)) {
+      propagatedRefs.add(t.entity_ref);
+    }
+  }
+  for (const t of tombstoneRows) {
+    if (propagatedRefs.has(t.entity_ref)) continue;
+    try {
+      const parsed = JSON.parse(t.entity_ref) as [PersonalTable, Key];
+      if (
+        Array.isArray(parsed) &&
+        parsed.length === 2 &&
+        PERSONAL_BYOS_TABLES.includes(parsed[0]) &&
+        parsed[1] &&
+        typeof parsed[1] === "object"
+      ) {
+        await engine.remove(parsed[0], parsed[1]);
+        propagatedRefs.add(t.entity_ref);
+      }
+    } catch {
+      // Skip malformed legacy ref
+    }
+  }
   for (const markId of currentState.tombstonedMarkIds ?? []) {
     const ref = entity("marks", { id: markId });
-    if (!existingTombstones.has(ref)) {
+    if (!propagatedRefs.has(ref)) {
       await engine.remove("marks", { id: markId });
       existingTombstones.add(ref);
+      propagatedRefs.add(ref);
     }
   }
 
@@ -1367,9 +1433,6 @@ export async function runByosCloudSync(
     }
   }
   for (const row of prefsRows) {
-    if (row.target_kind === "global" && row.target_id === "byos" && row.key === "device_id") {
-      continue;
-    }
     if (
       existingTombstones.has(entity("preferences", row)) ||
       (row.target_kind === "book" &&
@@ -1397,6 +1460,7 @@ export async function runByosCloudSync(
       entityKind: parsedRef.entityKind,
       entityRef: parsedRef.entityRef,
       rawEntityRef: c.entity_ref,
+      incomingRowJson: c.remote_version_json,
       bookTitle: mergedState.books.find((b) => b.id === bookId)?.title ?? "个人书架记录",
       localText: String(localObj["note"] ?? localObj["quote"] ?? ""),
       localUpdatedAt: "本机版本",
@@ -1414,22 +1478,27 @@ export async function runByosCloudSync(
 }
 
 /**
- * Persists a user's conflict merge decision into native `personal/` SQLite (`P1-4`).
+ * Persists a user's conflict merge decision into native `personal/` SQLite (`P1-4`),
+ * including applying incoming non-mark rows (`reading_progress`, `preferences`, `local_books`, etc.)
+ * and returning reloaded `mergedState` when non-mark records change.
  */
 export async function resolveNativePersonalConflict(options: {
   readonly conflictId: string;
   readonly entityKind: "mark" | "memo" | "other";
   readonly entityRef: string;
+  readonly rawEntityRef?: string;
+  readonly incomingRowJson?: string;
   readonly remoteText: string;
   readonly resolution: "keep_both" | "keep_local" | "keep_cloud";
-}): Promise<void> {
+  readonly currentState?: GoldenStateSnapshot;
+}): Promise<{ readonly mergedState?: GoldenStateSnapshot }> {
   const dual = await ensureDualStore();
   if (!dual) {
     if (hasNativeSqlite()) throw new Error("本地个人数据库未就绪，冲突合并未能保存");
-    return;
+    return {};
   }
   if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
-    const deviceId = await getOrCreateByosDeviceId(dual.personal);
+    const deviceId = await getOrCreateByosDeviceId();
     const offlineTransport = {
       list: async () => [],
       read: async () => null,
@@ -1441,22 +1510,47 @@ export async function resolveNativePersonalConflict(options: {
     const engine = new ByosEngine(dual.personal, offlineTransport, BYOS_VAULT_ID, deviceId);
     try {
       await engine.resolve(options.conflictId, options.resolution);
-      return;
+      return {};
     } catch {
       // Fall through to direct SQLite reconciliation if local row was edited since conflict capture
     }
   }
   if (options.entityKind === "other") {
-    if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
-      await context(dual.personal).run((ctx) =>
-        ctx.db.exec(
-          "UPDATE sync_conflicts SET state=? WHERE id=?",
-          options.resolution,
-          options.conflictId,
-        ),
-      );
+    await context(dual.personal).run((ctx) =>
+      ctx.db.transaction(async () => {
+        if (options.conflictId.startsWith(`byos:${BYOS_VAULT_ID}:`)) {
+          await ctx.db.exec(
+            "UPDATE sync_conflicts SET state=? WHERE id=?",
+            options.resolution,
+            options.conflictId,
+          );
+        }
+        if (
+          options.resolution === "keep_cloud" &&
+          options.rawEntityRef &&
+          options.incomingRowJson
+        ) {
+          const parsedRef = JSON.parse(options.rawEntityRef) as [PersonalTable, Key];
+          const incomingRow = JSON.parse(options.incomingRowJson) as Record<string, unknown>;
+          if (
+            Array.isArray(parsedRef) &&
+            parsedRef.length === 2 &&
+            PERSONAL_BYOS_TABLES.includes(parsedRef[0]) &&
+            incomingRow &&
+            typeof incomingRow === "object"
+          ) {
+            const table = parsedRef[0];
+            await ctx.put(table, incomingRow as Input<typeof table>);
+          }
+        }
+      }),
+    );
+    if (options.resolution === "keep_cloud" && options.currentState) {
+      return {
+        mergedState: await mergePersonalPartitionIntoState(dual.personal, options.currentState),
+      };
     }
-    return;
+    return {};
   }
   const markId = options.entityKind === "memo" ? `memo:${options.entityRef}` : options.entityRef;
   await context(dual.personal).run((ctx) =>
@@ -1518,6 +1612,7 @@ export async function resolveNativePersonalConflict(options: {
       }
     }),
   );
+  return {};
 }
 
 /**
@@ -1618,12 +1713,62 @@ async function mirrorPersonalPartition(
   );
 }
 
+function filterReadingDays(
+  readingDays: Readonly<Record<string, ReadingDayRecord>>,
+  allowedBookIds: ReadonlySet<string>,
+): Record<string, ReadingDayRecord> {
+  const out: Record<string, ReadingDayRecord> = {};
+  for (const [dateKey, rec] of Object.entries(readingDays)) {
+    const books = rec.books.filter((b) => allowedBookIds.has(b.bookId));
+    if (books.length === 0) continue;
+    const seconds = books.reduce((sum, b) => sum + b.seconds, 0);
+    out[dateKey] = { dateKey, seconds, books };
+  }
+  return out;
+}
+
+function mergeReadingDays(
+  a: Readonly<Record<string, ReadingDayRecord>>,
+  b: Readonly<Record<string, ReadingDayRecord>>,
+): Record<string, ReadingDayRecord> {
+  const out: Record<string, ReadingDayRecord> = {};
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+  for (const dateKey of keys) {
+    const combined = new Map<string, { bookId: string; title: string; seconds: number }>();
+    for (const src of [a[dateKey], b[dateKey]]) {
+      if (!src) continue;
+      for (const entry of src.books) {
+        const cur = combined.get(entry.bookId);
+        if (cur) {
+          combined.set(entry.bookId, {
+            bookId: entry.bookId,
+            title: entry.title,
+            seconds: cur.seconds + entry.seconds,
+          });
+        } else {
+          combined.set(entry.bookId, { ...entry });
+        }
+      }
+    }
+    const books = [...combined.values()];
+    if (books.length > 0) {
+      out[dateKey] = {
+        dateKey,
+        seconds: books.reduce((sum, entry) => sum + entry.seconds, 0),
+        books,
+      };
+    }
+  }
+  return out;
+}
+
 async function mirrorAccountPartition(
   accountStore: StoragePartition,
   state: GoldenStateSnapshot,
 ): Promise<void> {
   const accountBooks = state.books.filter((b) => !isPersonalBook(b));
   const accountBookIds = new Set(accountBooks.map((b) => b.id));
+  const accountReadingDays = filterReadingDays(state.readingDays, accountBookIds);
   await context(accountStore).run((ctx) =>
     ctx.db.transaction(async () => {
       for (const b of accountBooks) {
@@ -1694,6 +1839,7 @@ async function mirrorAccountPartition(
         value_json: JSON.stringify({
           revokedBookIds: state.revokedBookIds ?? [],
           ownedAuthorSlugs: state.ownedAuthorSlugs ?? [],
+          readingDays: accountReadingDays,
         }),
       });
     }),
@@ -1705,6 +1851,7 @@ export interface AccountPartitionState {
   readonly progress: Readonly<Record<string, BookProgress>>;
   readonly marks: readonly StoredMark[];
   readonly memos: Readonly<Record<string, string>>;
+  readonly readingDays: Readonly<Record<string, ReadingDayRecord>>;
   readonly hideSharedBubblesByBook: Readonly<Record<string, boolean>>;
   readonly revokedBookIds: readonly string[];
   readonly ownedAuthorSlugs: readonly string[];
@@ -1790,6 +1937,7 @@ export async function loadAccountPartitionState(
     const hideSharedBubblesByBook: Record<string, boolean> = {};
     let revokedBookIds: string[] = [];
     let ownedAuthorSlugs: string[] = [];
+    let readingDays: Record<string, ReadingDayRecord> = {};
     for (const pref of prefsRows) {
       if (
         pref.target_kind === "book" &&
@@ -1806,6 +1954,7 @@ export async function loadAccountPartitionState(
           const meta = JSON.parse(pref.value_json) as {
             revokedBookIds?: unknown;
             ownedAuthorSlugs?: unknown;
+            readingDays?: Record<string, ReadingDayRecord>;
           };
           if (Array.isArray(meta.revokedBookIds)) {
             revokedBookIds = meta.revokedBookIds.filter((x): x is string => typeof x === "string");
@@ -1814,6 +1963,9 @@ export async function loadAccountPartitionState(
             ownedAuthorSlugs = meta.ownedAuthorSlugs.filter(
               (x): x is string => typeof x === "string",
             );
+          }
+          if (meta.readingDays && typeof meta.readingDays === "object") {
+            readingDays = filterReadingDays(meta.readingDays, accountBookIds);
           }
         } catch {
           // Ignore malformed meta
@@ -1825,6 +1977,7 @@ export async function loadAccountPartitionState(
       progress,
       marks,
       memos,
+      readingDays,
       hideSharedBubblesByBook,
       revokedBookIds,
       ownedAuthorSlugs,
@@ -1834,11 +1987,14 @@ export async function loadAccountPartitionState(
     const raw = window.localStorage.getItem(`${ACCOUNT_BROWSER_STATE_PREFIX}${accountScope}`);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AccountPartitionState>;
+      const books = Array.isArray(parsed.books) ? parsed.books : [];
+      const bookIds = new Set(books.map((b) => b.id));
       return {
-        books: Array.isArray(parsed.books) ? parsed.books : [],
+        books,
         progress: parsed.progress ?? {},
         marks: Array.isArray(parsed.marks) ? parsed.marks : [],
         memos: parsed.memos ?? {},
+        readingDays: parsed.readingDays ? filterReadingDays(parsed.readingDays, bookIds) : {},
         hideSharedBubblesByBook: parsed.hideSharedBubblesByBook ?? {},
         revokedBookIds: Array.isArray(parsed.revokedBookIds) ? parsed.revokedBookIds : [],
         ownedAuthorSlugs: Array.isArray(parsed.ownedAuthorSlugs) ? parsed.ownedAuthorSlugs : [],
@@ -1852,6 +2008,7 @@ export async function loadAccountPartitionState(
     progress: {},
     marks: [],
     memos: {},
+    readingDays: {},
     hideSharedBubblesByBook: {},
     revokedBookIds: [],
     ownedAuthorSlugs: [],
@@ -1859,8 +2016,8 @@ export async function loadAccountPartitionState(
 }
 
 /**
- * Strips all previous account-scoped books, marks, memos, progress, and metadata from a snapshot
- * before binding a new authenticated `accountScope` (`P0-2`: zero cross-account contamination!).
+ * Strips all previous account-scoped books, marks, memos, progress, `readingDays`, and metadata
+ * from a snapshot before binding a new authenticated `accountScope` (`P0-1` + `P0-2`).
  */
 export function stripAccountDataFromSnapshot(
   prev: GoldenStateSnapshot,
@@ -1876,6 +2033,7 @@ export function stripAccountDataFromSnapshot(
   const personalMemos = Object.fromEntries(
     Object.entries(prev.memos).filter(([id]) => personalBookIds.has(id)),
   );
+  const personalReadingDays = filterReadingDays(prev.readingDays, personalBookIds);
   const personalHidePrefs = Object.fromEntries(
     Object.entries(prev.prefs.hideSharedBubblesByBook).filter(([id]) => personalBookIds.has(id)),
   );
@@ -1889,6 +2047,9 @@ export function stripAccountDataFromSnapshot(
     progress: acct ? { ...personalProgress, ...acct.progress } : personalProgress,
     marks: acct ? [...personalMarks, ...acct.marks] : personalMarks,
     memos: acct ? { ...personalMemos, ...acct.memos } : personalMemos,
+    readingDays: acct
+      ? mergeReadingDays(personalReadingDays, acct.readingDays)
+      : personalReadingDays,
     prefs: {
       ...prev.prefs,
       hideSharedBubblesByBook: acct
@@ -1980,7 +2141,7 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
         memos: Object.fromEntries(
           Object.entries(parsed.memos ?? {}).filter(([id]) => personalBookIds.has(id)),
         ),
-        readingDays: parsed.readingDays ?? seed.readingDays,
+        readingDays: filterReadingDays(parsed.readingDays ?? seed.readingDays, personalBookIds),
         prefs: {
           ...DEFAULT_READER_PREFS,
           ...(parsed.prefs ?? {}),
@@ -2032,7 +2193,9 @@ export async function loadGoldenState(): Promise<LoadGoldenResult> {
             Object.entries(parsed.memos ?? {}).filter(([id]) => personalBookIds.has(id)),
           )
         : (parsed.memos ?? seed.memos),
-      readingDays: parsed.readingDays ?? seed.readingDays,
+      readingDays: parsed.accountScope
+        ? filterReadingDays(parsed.readingDays ?? seed.readingDays, personalBookIds)
+        : (parsed.readingDays ?? seed.readingDays),
       prefs: {
         ...DEFAULT_READER_PREFS,
         ...(parsed.prefs ?? {}),
@@ -2081,6 +2244,7 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
   const personalHidePrefs = Object.fromEntries(
     Object.entries(state.prefs.hideSharedBubblesByBook).filter(([id]) => personalBookIds.has(id)),
   );
+  const personalReadingDays = filterReadingDays(state.readingDays, personalBookIds);
   const personalPayload = JSON.stringify({
     revision: state.revision,
     accountScope: state.accountScope ?? null,
@@ -2093,7 +2257,7 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
     memos: Object.fromEntries(
       Object.entries(state.memos).filter(([id]) => personalBookIds.has(id)),
     ),
-    readingDays: state.readingDays,
+    readingDays: personalReadingDays,
     prefs: {
       ...state.prefs,
       hideSharedBubblesByBook: personalHidePrefs,
@@ -2140,6 +2304,7 @@ async function writeSnapshotAtomic(state: GoldenStateSnapshot): Promise<void> {
       memos: Object.fromEntries(
         Object.entries(state.memos).filter(([id]) => accountBookIds.has(id)),
       ),
+      readingDays: filterReadingDays(state.readingDays, accountBookIds),
       hideSharedBubblesByBook: Object.fromEntries(
         Object.entries(state.prefs.hideSharedBubblesByBook).filter(([id]) =>
           accountBookIds.has(id),

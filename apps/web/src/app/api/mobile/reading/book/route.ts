@@ -5,7 +5,7 @@ import { privateJson } from "../../../../../server/http/private-response";
 
 const bookInput = z
   .object({
-    bookSlug: z.string().trim().min(1).max(256),
+    bookSlug: z.string().trim().min(1).max(256).optional(),
     chapterIndex: z.number().int().positive().optional(),
   })
   .strict();
@@ -16,55 +16,94 @@ export async function POST(request: Request) {
     if (!parsed.success) return invalidInput();
     const { bookSlug, chapterIndex } = parsed.data;
 
-    const statusCheck = await client.execute({
-      sql: "SELECT id, status, title, content_revision FROM reading_books WHERE slug=?",
-      args: [bookSlug],
-    });
-    const rawBook = statusCheck.rows[0];
-    if (!rawBook) return privateJson({ error: "not_found" }, 404);
-    if (rawBook["status"] === "taken_down") return privateJson({ error: "taken_down" }, 410);
-
-    const authCheck = await client.execute({
-      sql: `SELECT b.id, b.title, b.content_revision
-              FROM reading_books b
-              JOIN users viewer ON viewer.id = ?
-              JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
-             WHERE b.slug = ? AND ${readingInteractionSql()}`,
-      args: [userId, bookSlug],
-    });
-    const book = authCheck.rows[0];
-    if (!book) return privateJson({ error: "not_found" }, 404);
-
-    const bookId = String(book["id"]);
-    const revision = Number(book["content_revision"] ?? 1);
-
-    if (chapterIndex === undefined) {
-      const chapters = await client.execute({
-        sql: "SELECT chapter_index, title FROM reading_chapters WHERE book_id=? ORDER BY chapter_index ASC",
-        args: [bookId],
+    // Mode 0: list authenticated member's live enrolled co-reading books (fresh-account discovery)
+    if (!bookSlug) {
+      if (chapterIndex !== undefined) return invalidInput();
+      const res = await client.execute({
+        sql: `SELECT b.id, b.slug, b.title, b.book_author, b.content_revision
+                FROM reading_books b
+                JOIN users viewer ON viewer.id = ?
+                JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+               WHERE ${readingInteractionSql()}
+               ORDER BY enr.enrolled_at DESC, b.id DESC`,
+        args: [userId],
       });
       return privateJson({
-        title: String(book["title"]),
-        contentRevision: revision,
-        chapters: chapters.rows.map((row) => ({
-          ref: String(row["chapter_index"]),
+        books: res.rows.map((row) => ({
+          id: String(row["id"]),
+          slug: String(row["slug"]),
           title: String(row["title"]),
-          version: revision,
+          bookAuthor: String(row["book_author"]),
+          contentRevision: Number(row["content_revision"] ?? 1),
         })),
       });
     }
 
-    const chapterRes = await client.execute({
-      sql: "SELECT chapter_index, title, sanitized_html FROM reading_chapters WHERE book_id=? AND chapter_index=?",
-      args: [bookId, chapterIndex],
+    // Mode 1: single atomic query joining authorization (`readingInteractionSql`) + manifest chapters
+    if (chapterIndex === undefined) {
+      const res = await client.execute({
+        sql: `SELECT b.title AS book_title, b.content_revision,
+                     c.chapter_index, c.title AS chapter_title
+                FROM reading_books b
+                JOIN users viewer ON viewer.id = ?
+                JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+                LEFT JOIN reading_chapters c ON c.book_id = b.id
+               WHERE b.slug = ? AND ${readingInteractionSql()}
+               ORDER BY c.chapter_index ASC`,
+        args: [userId, bookSlug],
+      });
+      if (res.rows.length === 0) {
+        const statusRes = await client.execute({
+          sql: "SELECT status FROM reading_books WHERE slug = ?",
+          args: [bookSlug],
+        });
+        if (statusRes.rows[0]?.["status"] === "taken_down") {
+          return privateJson({ error: "taken_down" }, 410);
+        }
+        return privateJson({ error: "not_found" }, 404);
+      }
+      const first = res.rows[0]!;
+      const revision = Number(first["content_revision"] ?? 1);
+      return privateJson({
+        title: String(first["book_title"]),
+        contentRevision: revision,
+        chapters: res.rows
+          .filter((row) => row["chapter_index"] !== null)
+          .map((row) => ({
+            ref: String(row["chapter_index"]),
+            title: String(row["chapter_title"]),
+            version: revision,
+          })),
+      });
+    }
+
+    // Mode 2: single atomic query joining authorization (`readingInteractionSql`) + chapter HTML
+    // Guarantees zero TOCTOU race if a book is taken down concurrently!
+    const chRes = await client.execute({
+      sql: `SELECT b.content_revision, c.chapter_index, c.title, c.sanitized_html
+              FROM reading_books b
+              JOIN users viewer ON viewer.id = ?
+              JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = viewer.id
+              JOIN reading_chapters c ON c.book_id = b.id AND c.chapter_index = ?
+             WHERE b.slug = ? AND ${readingInteractionSql()}`,
+      args: [userId, chapterIndex, bookSlug],
     });
-    const ch = chapterRes.rows[0];
-    if (!ch) return privateJson({ error: "not_found" }, 404);
+    const ch = chRes.rows[0];
+    if (!ch) {
+      const statusRes = await client.execute({
+        sql: "SELECT status FROM reading_books WHERE slug = ?",
+        args: [bookSlug],
+      });
+      if (statusRes.rows[0]?.["status"] === "taken_down") {
+        return privateJson({ error: "taken_down" }, 410);
+      }
+      return privateJson({ error: "not_found" }, 404);
+    }
     return privateJson({
       ref: String(ch["chapter_index"]),
       title: String(ch["title"]),
       html: String(ch["sanitized_html"]),
-      version: revision,
+      version: Number(ch["content_revision"] ?? 1),
     });
   });
 }

@@ -106,7 +106,7 @@ export function GoldenReaderView({
   onUpdateMemo: (next: string) => void;
   onAddReadingSeconds?: (bookId: string, bookTitle: string, deltaSeconds: number) => void;
   onReplaceBook?: (nextBook: StoredBook, reboundMarks: readonly StoredMark[]) => void;
-  onQueueSalonNote?: (payload: SalonNoteDraftPayload) => void;
+  onQueueSalonNote?: (payload: SalonNoteDraftPayload) => Promise<void> | void;
   onOpenCommunityUrl?: (url: string, title: string) => void;
   onExit: () => void;
 }>) {
@@ -1592,8 +1592,8 @@ export function GoldenReaderView({
                 creditedForWork: true,
               })),
           ]}
-          onSubmit={(payload) => {
-            onQueueSalonNote?.(payload);
+          onSubmit={async (payload) => {
+            await onQueueSalonNote?.(payload);
             setSalonSeed(null);
             setStatusNote(
               typeof navigator !== "undefined" && !navigator.onLine
