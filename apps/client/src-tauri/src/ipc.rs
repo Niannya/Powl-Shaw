@@ -1,5 +1,6 @@
 commands!(
     chrome_apply("state"),
+    back_intercept_set("enabled"),
     prefs_get_appearance(),
     prefs_save_appearance("prefs"),
     prefs_get_typography(),

@@ -1,4 +1,4 @@
-import release from "../../config/mobile-releases/3.0.0.json";
+import release from "../../config/mobile-releases/3.0.1.json";
 
 export const REPO_SLUG = "Tzimtzum414/PowlShaw";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=10`;
@@ -352,6 +352,20 @@ function githubApiHeaders(): Record<string, string> {
   return headers;
 }
 
+function pickPreferredPlatformAsset(
+  assets: readonly GitHubReleaseAsset[],
+  platform: AppDownloadPlatform,
+): GitHubReleaseAsset | undefined {
+  if (platform === "android") {
+    return (
+      assets.find(
+        (a) => typeof a.name === "string" && a.name.endsWith("-android-arm64-release.apk"),
+      ) ?? assets.find((a) => typeof a.name === "string" && a.name.endsWith(".apk"))
+    );
+  }
+  return assets.find((a) => typeof a.name === "string" && a.name.endsWith(".ipa"));
+}
+
 async function lookupRelease(): Promise<AppVersionPayload> {
   try {
     const res = await fetch(GITHUB_RELEASES_API, {
@@ -380,8 +394,8 @@ async function lookupRelease(): Promise<AppVersionPayload> {
         const match = valid[0];
         if (match) {
           const assets = Array.isArray(match.assets) ? match.assets : [];
-          const apk = assets.find((a) => typeof a.name === "string" && a.name.endsWith(".apk"));
-          const ipa = assets.find((a) => typeof a.name === "string" && a.name.endsWith(".ipa"));
+          const apk = pickPreferredPlatformAsset(assets, "android");
+          const ipa = pickPreferredPlatformAsset(assets, "ios");
           const androidApkUrl = safeGithubReleaseUrl(apk?.browser_download_url);
           const iosIpaUrl = safeGithubReleaseUrl(ipa?.browser_download_url);
           const androidVerified = safeTaggedAssetDownloadUrl(
@@ -478,9 +492,7 @@ export async function resolveTaggedAssetTarget(
     if (res.ok) {
       const item = (await res.json()) as GitHubReleaseItem;
       if (item && !item.draft && !item.prerelease && Array.isArray(item.assets)) {
-        const asset = item.assets.find(
-          (entry) => typeof entry.name === "string" && entry.name.endsWith(ext),
-        );
+        const asset = pickPreferredPlatformAsset(item.assets, platform);
         const verified = safeTaggedAssetDownloadUrl(tagName, asset?.browser_download_url);
         if (verified) {
           const fileName = verified.slice(verified.lastIndexOf("/") + 1);

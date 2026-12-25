@@ -4,7 +4,26 @@
 
 ---
 
-## v3.0.0（开发候选 · 2026-12-25）
+## v3.0.1（2026-12-25）
+
+本次维护与精修版本**彻底根治 `v3.0.0` Android 正式包冷启动闪退、实现全平台安装包大幅瘦身（新增 ~25 MB `arm64-v8a` 安卓精简安装包与 macOS 双架构拆包）、补齐发版 DEX 反射门禁，并完成移动端阅读器真分页、Android 16 预测性返回与全页面视觉动效深优**，网页与客户端共用[版本摘要](apps/web/src/config/mobile-releases/3.0.1.json)：
+
+- **根治 Android 正式包冷启动闪退（R8 枚举反射修复）与自动化 DEX 防回归门禁**：
+  - 实机复现并反编译验证 `v3.0.0` 正式包在 `MainActivity.onCreate → PluginManager.<clinit>` 抛 `NoSuchMethodException: y1.e0.values []`，系 `apps/client/src-tauri/gen/android/app/build.gradle.kts` 开启 `isMinifyEnabled = true` 时漏引 `getDefaultProguardFile("proguard-android-optimize.txt")` 导致 R8 裁除 37/38 个枚举的 `values()`（含 Jackson `SerializationFeature`/`DeserializationFeature`/`MapperFeature`）。
+  - 恢复标准 `proguard-android-optimize.txt` 并在 `proguard-rules.pro` 明确保留 `enum *`、`@TauriPlugin` / `@InvokeArg` / `@Command` / `@ActivityCallback` 与 Jackson `ConfigFeature`；新增零依赖发版守卫脚本 [`scripts/verify-android-release-apk.mjs`](scripts/verify-android-release-apk.mjs) 接入 `.github/workflows/client-v3-release.yml`，发版前自动解析 `classes*.dex` 断言核心类与所有枚举 `values()` 完整存活及 16 KiB 未压缩 ELF 对齐，并留存 R8 `mapping.txt` 构建产物。
+- **五端安装包大幅瘦身与按架构分包**：
+  - `apps/client/src-tauri/Cargo.toml` 补齐 `[profile.release]`（`opt-level = "s"`、`lto = "thin"`、`codegen-units = 1`、`strip = "symbols"`），剥离约 36 MB 冗余符号表并同步精简五端体积；
+  - Android 发版新增单架构精简包 `PowlShaw-v3.0.1-android-arm64-release.apk`（从 156 MB 四架构通用包瘦身至约 25 MB，线上 `/api/app/version` 与直链下载优先匹配），保留瘦身后的四架构通用包 `PowlShaw-v3.0.1-android-release.apk` 与 `AAB`；macOS 拆分为 `macos-arm64.zip` 与 `macos-x64.zip` 独立分发。
+- **阅读器真分页、触控手势与 Android 16 预测性返回**：
+  - `UnifiedReaderView.tsx` 落地真正的多栏横向分页（按真实视口高度与列宽精确计算章节页数，支持单栏/宽屏双栏与覆盖/平滑/无动画翻页）及 1:1 跟手左右滑动翻页，修复旧版单点即跨章问题；新增 Android WebView 防抖 `selectionchange` 选词监听确保长按划词胶囊稳态弹出，补齐横屏刘海 `--ps-safe-left/right` 避让；
+  - 落地 Android 16 预测性返回单一状态机（`SystemChromePlugin.backIntercept` ⇄ `useBackHandler`），逐层收起灯箱/编辑器/抽屉/阅读器/二级页与非书架页签，回到纯净书架根态自动交还系统原生返回手势；`WarmDrawer` 新增移动端 1:1 下拉关闭手势与合成层曲线动效。
+- **全页面视觉、数据映射与启动韧性精修**：
+  - 在 `apps/client/src/styles/v3-client.css` 内恢复客户端专属 `@theme inline` 温润圆角阶梯（不影响主站 Web 0px 刊物规范），修复 `EmptyPlate` 等组件圆角被主站 `tokens.css` 清零呈直角的问题；补齐 `overscroll-behavior: none`、`scroll-padding`、`touch-action: manipulation`、移动端 `16px` 输入防缩放、触控按压微反馈及底导中文 `12px` Layer 0 合规；
+  - 修复 `remote.rs` 展厅 `categoryLabel` 空字符串与文库缺省序号、清理共读卡片空 `NO.` 与误导性全零统计、修复书架在 Tauri 端重复拉起原生与 `<input type="file">` 双选择器、`App.tsx` 启动水合改用 `Promise.allSettled` 容错加载。
+
+---
+
+## v3.0.0（2026-12-25）
 
 本次重构推出**破晓全平台阅读器 V3（Tauri v2 五端统一架构 + 共享 React 19 / Tailwind v4 前端 + 补丁版 MIT `foliate-js`）、数据库迁移 `0016`（`63 → 65` 表，5 张 `WITHOUT ROWID` 表）、全部 45 路径 / 48 HTTP 操作原生 `/api/mobile/*` 接口与 Cloudflare SQLite DO 实时撤书 Hub**，规格唯一真源见 [`docs/specs/client-v3/`](docs/specs/client-v3/)：
 

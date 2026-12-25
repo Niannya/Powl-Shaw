@@ -372,10 +372,40 @@ fn essay(e: &V, book: &str) -> V {
 fn salon(v: &V) -> V {
     let replies=v["replies"]["items"].as_array().into_iter().flatten().map(|r|json!({"id":r["replyRef"],"authorName":r["author"],"body":r["bodyMarkdown"],"createdAt":r["createdAt"]})).collect::<Vec<_>>();
     let body = v["bodyMarkdown"].as_str().unwrap_or("");
-    json!({"id":v["postRef"],"kind":v["kind"],"title":v["title"].as_str().unwrap_or(""),"summary":body.chars().take(100).collect::<String>(),"body":body,"authorName":v["author"],"authorAvatarUrl":null,"categoryLabel":"","replyCount":replies.len(),"createdAt":v["createdAt"],"replies":replies})
+    let category = match v["kind"].as_str() {
+        Some("folio") => "合集",
+        Some("note") => "随笔",
+        Some("thread") => "讨论",
+        _ => "",
+    };
+    json!({"id":v["postRef"],"kind":v["kind"],"title":v["title"].as_str().unwrap_or(""),"summary":body.chars().take(100).collect::<String>(),"body":body,"authorName":v["author"],"authorAvatarUrl":null,"categoryLabel":category,"replyCount":replies.len(),"createdAt":v["createdAt"],"replies":replies})
 }
-fn work(v: &V, edition: &V) -> V {
-    json!({"id":v["slug"],"slug":v["slug"],"editionSlug":edition.as_str().unwrap_or(""),"ordinal":"","title":v["title"],"penName":v["penNames"].as_array().into_iter().flatten().filter_map(V::as_str).collect::<Vec<_>>().join("、"),"trackLabel":"","wordCount":0})
+fn nonblank(v: &V) -> Option<&str> {
+    v.as_str().map(str::trim).filter(|s| !s.is_empty())
+}
+fn work(v: &V, edition: &V, idx: Option<usize>) -> V {
+    let ordinal = nonblank(&v["ordinal"])
+        .map(str::to_owned)
+        .or_else(|| v["ordinal"].as_u64().map(|n| n.to_string()))
+        .or_else(|| idx.map(|i| format!("{:02}", i + 1)))
+        .unwrap_or_default();
+    let slug = nonblank(edition)
+        .or_else(|| nonblank(&v["eventSlug"]))
+        .unwrap_or_default();
+    json!({"id":v["slug"],"slug":v["slug"],"editionSlug":slug,"ordinal":ordinal,"title":v["title"],"penName":v["penNames"].as_array().into_iter().flatten().filter_map(V::as_str).collect::<Vec<_>>().join("、"),"trackLabel":"","wordCount":0})
+}
+fn library_editions(catalog: &[V]) -> Vec<V> {
+    let mut editions = std::collections::BTreeMap::new();
+    for w in catalog {
+        if let Some(slug) = nonblank(&w["eventSlug"]) {
+            let (title, count) = editions.entry(slug).or_insert((None, 0usize));
+            *title = title.or_else(|| nonblank(&w["eventTitle"]));
+            *count += 1;
+        }
+    }
+    editions.into_iter().map(|(slug, (title, count))| {
+        json!({"id":slug,"slug":slug,"title":title.unwrap_or(slug),"editionNumber":"","kind":"event","theme":"","workCount":count})
+    }).collect()
 }
 fn feed(v: &V) -> V {
     let e = &v["excerpt"];
@@ -722,23 +752,19 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
                 json!({"eventSlug":a["editionSlug"],"query":a["query"]}),
             )?;
             if name.ends_with("editions") {
-                let mut editions = std::collections::BTreeMap::new();
-                for w in catalog {
-                    if let Some(slug) = w["eventSlug"].as_str() {
-                        *editions.entry(slug.to_owned()).or_insert(0usize) += 1;
-                    }
-                }
-                for (slug, count) in editions {
-                    result.push(json!({"id":slug,"slug":slug,"title":slug,"editionNumber":"","kind":"event","theme":"","workCount":count}))
-                }
+                result = library_editions(&catalog);
             } else {
-                result = catalog.iter().map(|w| work(w, &a["editionSlug"])).collect()
+                result = catalog
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, w)| work(w, &a["editionSlug"], Some(idx)))
+                    .collect()
             }
         }
         "powlshaw_load_library_work" => {
             let w = fetch("powlshaw/library/work", json!({"slug":a["workSlug"]}))?;
             ensure!(w["allowBookshelf"] == false);
-            let mut v = work(&w, &V::Null);
+            let mut v = work(&w, &V::Null, None);
             v["allowBookshelf"] = json!(false);
             let lines = reader::plain(&ps_reader_host::sanitize(text(&w, "sanitizedHtml")?));
             v["paragraphs"] = json!(reader::paragraphs(&lines));
@@ -757,4 +783,39 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
         _ => anyhow::bail!("unknown command"),
     }
     Ok(V::Array(result))
+}
+
+#[cfg(test)]
+mod mapping_tests {
+    use super::*;
+
+    #[test]
+    fn catalog_preserves_ordinals_and_uses_nonempty_edition_titles() {
+        let rows = [
+            json!({"eventSlug":"first","eventTitle":"  ","ordinal":" "}),
+            json!({"eventSlug":"first","eventTitle":" 春季 ","ordinal":"A1"}),
+            json!({"eventSlug":"second","ordinal":12}),
+            json!({"eventSlug":" "}),
+        ];
+        assert_eq!(work(&rows[0], &V::Null, Some(0))["ordinal"], "01");
+        assert_eq!(work(&rows[1], &V::Null, Some(1))["ordinal"], "A1");
+        assert_eq!(work(&rows[2], &V::Null, Some(2))["ordinal"], "12");
+        let editions = library_editions(&rows);
+        assert_eq!(editions.len(), 2);
+        assert_eq!(editions[0]["title"], "春季");
+        assert_eq!(editions[0]["workCount"], 2);
+        assert_eq!(editions[1]["title"], "second");
+    }
+
+    #[test]
+    fn salon_labels_follow_kind() {
+        for (kind, label) in [
+            ("folio", "合集"),
+            ("note", "随笔"),
+            ("thread", "讨论"),
+            ("other", ""),
+        ] {
+            assert_eq!(salon(&json!({"kind":kind}))["categoryLabel"], label);
+        }
+    }
 }

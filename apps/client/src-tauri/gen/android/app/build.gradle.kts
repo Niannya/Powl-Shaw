@@ -16,8 +16,8 @@ android {
         applicationId = "com.powlshaw.app"
         minSdk = 24
         targetSdk = 36
-        versionCode = 30000
-        versionName = "3.0.0"
+        versionCode = 30001
+        versionName = "3.0.1"
     }
     packaging { jniLibs { useLegacyPackaging = false } }
     System.getenv("POWLSHAW_KEYSTORE_FILE")?.takeIf { it.isNotBlank() }?.let { path ->
@@ -45,6 +45,7 @@ android {
             isMinifyEnabled = true
             signingConfig = signingConfigs.findByName("release")
             proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
                 *fileTree(".") {
                   include("**/*.pro")
                   exclude("build/**")

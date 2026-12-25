@@ -41,6 +41,9 @@ async fn dispatch(
         if name == "chrome_apply" {
             return native::chrome(&app, &args["state"]);
         }
+        if name == "back_intercept_set" {
+            return native::back_intercept(&app, args["enabled"].as_bool().unwrap_or(false));
+        }
         let state = app.state::<State>();
         let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
         if guard.is_none() {

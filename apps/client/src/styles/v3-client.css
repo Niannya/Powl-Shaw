@@ -3,6 +3,18 @@
 @import "@web-styles/generated-fonts.css";
 @import "./v3-tokens.css";
 
+/* Restore V3 warm tactile radius scale in client app (without altering Web V6 0px print tokens) */
+@theme inline {
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+  --radius-full: 9999px;
+}
+
 html {
   background-color: var(--bg-page);
   color: var(--ink-primary);
@@ -17,6 +29,10 @@ html {
   hanging-punctuation: allow-end;
   text-autospace: normal;
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  scroll-padding-top: calc(var(--ps-safe-top) + 16px);
+  scroll-padding-bottom: calc(var(--ps-bottom-nav-h) + var(--ps-safe-bottom) + 16px);
 }
 
 body {
@@ -25,7 +41,29 @@ body {
   background-color: var(--bg-page);
   color: var(--ink-primary);
   overflow-wrap: break-word;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
+}
+
+button,
+a,
+[role="button"] {
+  touch-action: manipulation;
+}
+
+button,
+[role="button"] {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+@media (pointer: coarse) {
+  input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
 }
 
 ::selection {
@@ -427,4 +465,148 @@ dialog.ps-dialog:modal {
 .ps-heimu[data-revealed="true"] {
   background-color: var(--heimu-revealed-bg);
   color: var(--ink-primary);
+}
+
+/* Tactile press feedback (100ms ease-out, compositor-only, reduced-motion aware) */
+.ps-pressable {
+  transition:
+    transform 100ms ease-out,
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-pressable:active,
+  .ps-arictia-btn:active,
+  .ps-book-tile:active .ps-book-cover {
+    transform: scale(0.975);
+  }
+}
+
+/* Native sheet / drawer & HUD compositor-only entry transitions */
+.ps-sheet-scrim {
+  opacity: 1;
+  transition: opacity 220ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@starting-style {
+  .ps-sheet-scrim {
+    opacity: 0;
+  }
+}
+
+.ps-sheet-panel {
+  transform: translate3d(0, 0, 0);
+  opacity: 1;
+  transition:
+    transform 300ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 200ms ease-out;
+}
+
+.ps-sheet-panel[data-dragging="true"] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .ps-sheet-panel {
+      transform: translate3d(0, 28px, 0);
+      opacity: 0;
+    }
+  }
+
+  @media (min-width: 640px) {
+    @starting-style {
+      .ps-sheet-panel {
+        transform: translate3d(28px, 0, 0);
+        opacity: 0;
+      }
+    }
+  }
+}
+
+.ps-hud-top {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease-out;
+}
+
+.ps-hud-bottom {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 160ms ease-out;
+}
+
+.ps-dock-capsule {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+  transition:
+    transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 140ms ease-out;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .ps-hud-top {
+      opacity: 0;
+      transform: translate3d(0, -10px, 0);
+    }
+    .ps-hud-bottom {
+      opacity: 0;
+      transform: translate3d(0, 10px, 0);
+    }
+    .ps-dock-capsule {
+      opacity: 0;
+      transform: translate3d(0, 6px, 0) scale(0.97);
+    }
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-sheet-scrim,
+  .ps-sheet-panel,
+  .ps-hud-top,
+  .ps-hud-bottom,
+  .ps-dock-capsule {
+    transition-duration: 100ms;
+  }
+}
+
+/* True multi-column horizontal pagination for UnifiedReaderView */
+.ps-reader-paginated-viewport {
+  overflow: hidden;
+  touch-action: pan-y;
+}
+
+.ps-reader-paginated-track {
+  height: 100%;
+  box-sizing: border-box;
+  column-fill: auto;
+  will-change: transform;
+}
+
+.ps-reader-paginated-track[data-turn-mode="slide"] {
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.ps-reader-paginated-track[data-turn-mode="cover"] {
+  transition:
+    transform 220ms cubic-bezier(0.32, 0.72, 0, 1),
+    opacity 180ms ease-out;
+}
+
+.ps-reader-paginated-track[data-turn-mode="none"],
+.ps-reader-paginated-track[data-dragging="true"] {
+  transition: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-reader-paginated-track {
+    transition-duration: 0ms;
+  }
 }

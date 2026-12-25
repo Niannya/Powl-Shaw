@@ -11,6 +11,7 @@ import {
   WarmDrawer,
 } from "@/components/primitives";
 import { ExcerptCardModal } from "@/reader/ExcerptAndLightbox";
+import { useBackHandler } from "@/ports/client-port";
 import type {
   CircleFeedEntry,
   CoReadingBookSummary,
@@ -111,6 +112,19 @@ export function CoReadingView({
   const [replyTarget, setReplyTarget] = useState<CircleFeedEntry | null>(null);
   const [replyDraft, setReplyDraft] = useState("");
   const [excerptCardEntry, setExcerptCardEntry] = useState<CircleFeedEntry | null>(null);
+
+  useBackHandler(
+    Boolean(excerptCardEntry || replyTarget || composerMode || essayModalOpen || detailBook),
+    () => {
+      if (excerptCardEntry) setExcerptCardEntry(null);
+      else if (replyTarget) setReplyTarget(null);
+      else if (composerMode) {
+        setComposerMode(null);
+        onClearInitialComposerQuote?.();
+      } else if (essayModalOpen) setEssayModalOpen(false);
+      else if (detailBook) setDetailBook(null);
+    },
+  );
 
   const activeBooks = lobbyBooks.filter((b) => b.status === "active");
   const concludedBooks = lobbyBooks.filter((b) => b.status === "concluded");
@@ -223,6 +237,12 @@ export function CoReadingView({
                       book.totalChapters > 0
                         ? Math.round((book.viewerCompletedChapters / book.totalChapters) * 100)
                         : 0;
+                    const metaParts = [
+                      book.totalChapters > 0 ? `共 ${book.totalChapters} 章` : null,
+                      book.enrolledCount > 0 ? `${book.enrolledCount} 位书友共读` : null,
+                      book.bubbleCount > 0 ? `${book.bubbleCount} 条批注` : null,
+                      book.essayCount > 0 ? `${book.essayCount} 篇长评` : null,
+                    ].filter(Boolean);
                     return (
                       <PaperCard
                         key={book.id}
@@ -253,38 +273,41 @@ export function CoReadingView({
                           <div className="flex min-w-0 flex-1 flex-col justify-between">
                             <div>
                               <div className="mb-1.5 flex flex-wrap items-center gap-2">
-                                <span className="ps-tabular text-[11.5px] text-[var(--ink-muted)]">
-                                  NO. {book.editionNo}
-                                </span>
+                                {book.editionNo ? (
+                                  <span className="ps-tabular text-[11.5px] text-[var(--ink-muted)]">
+                                    NO. {book.editionNo}
+                                  </span>
+                                ) : null}
                                 <Stamp tone="vermilion">共读中</Stamp>
                               </div>
                               <h2 className="ps-display-title m-0 text-[19px] leading-snug text-[var(--ink-primary)]">
                                 {book.title}
                               </h2>
-                              <p className="ps-ui-label mt-0.5 mb-2 text-[13px] text-[var(--ink-secondary)]">
+                              <p className="ps-ui-label mt-1 mb-2 text-[13px] text-[var(--ink-secondary)]">
                                 {book.author}
                               </p>
-                              <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-muted)]">
-                                {book.enrolledCount} 位书友共读 · {book.bubbleCount} 条批注 ·{" "}
-                                {book.essayCount} 篇长评
-                              </p>
+                              {metaParts.length > 0 ? (
+                                <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-muted)]">
+                                  {metaParts.join(" · ")}
+                                </p>
+                              ) : null}
                             </div>
 
                             {/* Actions Row */}
-                            <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                            <div className="mt-4 flex flex-wrap items-center gap-2.5">
                               {book.enrolled ? (
                                 <>
                                   <button
                                     type="button"
                                     onClick={() => onOpenCoReadingBook(book.id)}
-                                    className="ps-ui-label rounded-full border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-1.5 text-[13px] text-[var(--bg-sheet)] cursor-pointer"
+                                    className="ps-ui-label ps-pressable min-h-[38px] rounded-full border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-1.5 text-[13px] text-[var(--bg-sheet)] cursor-pointer"
                                   >
                                     继续阅读（{pct}%）
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => void onDownloadOffline(book.id)}
-                                    className="ps-ui-label inline-flex items-center gap-1 rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
+                                    className="ps-ui-label ps-pressable inline-flex min-h-[38px] items-center gap-1 rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
                                   >
                                     <Icon name="download" size={14} />
                                     {book.offlineCached ? "已离线整本" : "离线整本"}
@@ -296,7 +319,7 @@ export function CoReadingView({
                                   onClick={() =>
                                     isLoggedIn ? void onEnrollBook(book.id) : onRequireLogin()
                                   }
-                                  className="ps-ui-label rounded-full border border-[var(--accent-vermilion)] bg-[color-mix(in_oklab,var(--accent-vermilion)_10%,var(--bg-sheet))] px-4 py-1.5 text-[13px] text-[var(--accent-vermilion-ink)] cursor-pointer"
+                                  className="ps-ui-label ps-pressable min-h-[38px] rounded-full border border-[var(--accent-vermilion)] bg-[color-mix(in_oklab,var(--accent-vermilion)_10%,var(--bg-sheet))] px-4 py-1.5 text-[13px] text-[var(--accent-vermilion-ink)] cursor-pointer"
                                 >
                                   加入共读
                                 </button>
@@ -304,7 +327,7 @@ export function CoReadingView({
                               <button
                                 type="button"
                                 onClick={() => void openBookDetail(book)}
-                                className="ps-ui-label border-0 bg-transparent px-2 py-1.5 text-[12.5px] text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--ink-primary)]"
+                                className="ps-ui-label ps-pressable min-h-[38px] border-0 bg-transparent px-2 py-1.5 text-[12.5px] text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--ink-primary)]"
                               >
                                 进度矩阵 & 书评 →
                               </button>
@@ -324,52 +347,64 @@ export function CoReadingView({
                     02 / ARCHIVED · 往期共读（开放补报名）
                   </span>
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    {concludedBooks.map((book) => (
-                      <PaperCard key={book.id} className="flex flex-col justify-between p-4">
-                        <div>
-                          <div className="mb-1 flex items-center justify-between">
-                            <span className="ps-tabular text-[11px] text-[var(--ink-muted)]">
-                              NO. {book.editionNo}
-                            </span>
-                            <Stamp tone="neutral">已结营 · 可补报名</Stamp>
+                    {concludedBooks.map((book) => {
+                      const concludedMeta = [
+                        book.author,
+                        book.totalChapters > 0 ? `共 ${book.totalChapters} 章` : null,
+                        book.bubbleCount > 0 ? `${book.bubbleCount} 批注` : null,
+                        book.essayCount > 0 ? `${book.essayCount} 长评` : null,
+                      ].filter(Boolean);
+                      return (
+                        <PaperCard key={book.id} className="flex flex-col justify-between p-4">
+                          <div>
+                            <div className="mb-1.5 flex items-center justify-between gap-2">
+                              {book.editionNo ? (
+                                <span className="ps-tabular text-[11px] text-[var(--ink-muted)]">
+                                  NO. {book.editionNo}
+                                </span>
+                              ) : (
+                                <span />
+                              )}
+                              <Stamp tone="neutral">已结营 · 可补报名</Stamp>
+                            </div>
+                            <h3 className="ps-display-title m-0 text-[16.5px] text-[var(--ink-primary)]">
+                              {book.title}
+                            </h3>
+                            <p className="ps-ui-label mt-1 mb-2 text-[12.5px] text-[var(--ink-secondary)]">
+                              {concludedMeta.join(" · ")}
+                            </p>
                           </div>
-                          <h3 className="ps-display-title m-0 text-[16.5px] text-[var(--ink-primary)]">
-                            {book.title}
-                          </h3>
-                          <p className="ps-ui-label mt-0.5 mb-2 text-[12.5px] text-[var(--ink-secondary)]">
-                            {book.author} · {book.bubbleCount} 批注 · {book.essayCount} 长评
-                          </p>
-                        </div>
-                        <div className="mt-2 flex items-center gap-2">
-                          {book.enrolled ? (
+                          <div className="mt-2.5 flex items-center gap-2">
+                            {book.enrolled ? (
+                              <button
+                                type="button"
+                                onClick={() => onOpenCoReadingBook(book.id)}
+                                className="ps-ui-label ps-pressable min-h-[36px] rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-whisper)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
+                              >
+                                阅读本书
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isLoggedIn ? void onEnrollBook(book.id) : onRequireLogin()
+                                }
+                                className="ps-ui-label ps-pressable min-h-[36px] rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer hover:border-[var(--accent-vermilion)]"
+                              >
+                                补报名共读
+                              </button>
+                            )}
                             <button
                               type="button"
-                              onClick={() => onOpenCoReadingBook(book.id)}
-                              className="ps-ui-label rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-whisper)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer"
+                              onClick={() => void openBookDetail(book)}
+                              className="ps-ui-label ps-pressable min-h-[36px] border-0 bg-transparent px-2 py-1 text-[12px] text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
                             >
-                              阅读本书
+                              详情与书评
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                isLoggedIn ? void onEnrollBook(book.id) : onRequireLogin()
-                              }
-                              className="ps-ui-label rounded-full border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3.5 py-1.5 text-[12.5px] text-[var(--ink-primary)] cursor-pointer hover:border-[var(--accent-vermilion)]"
-                            >
-                              补报名共读
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void openBookDetail(book)}
-                            className="ps-ui-label border-0 bg-transparent px-2 py-1 text-[12px] text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
-                          >
-                            详情与书评
-                          </button>
-                        </div>
-                      </PaperCard>
-                    ))}
+                          </div>
+                        </PaperCard>
+                      );
+                    })}
                   </div>
                 </section>
               ) : null}

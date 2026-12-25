@@ -198,10 +198,52 @@ describe("GET /api/app/version", () => {
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
     expect(json["latestVersion"]).toBe(clientPkg.version);
-    expect(json["latestVersion"]).toBe("3.0.0");
+    expect(json["latestVersion"]).toBe("3.0.1");
     expect(json["notesSummary"]).toEqual(
-      expect.arrayContaining([expect.stringContaining("Tauri v2")]),
+      expect.arrayContaining([expect.stringContaining("arm64-v8a")]),
     );
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
+  });
+
+  it("prefers the slim arm64-v8a Android APK when both arm64 and universal APKs are published", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            tag_name: "app-v3.0.1",
+            name: "破晓 PowlShaw App v3.0.1",
+            draft: false,
+            prerelease: false,
+            html_url: "https://github.com/Tzimtzum414/PowlShaw/releases/tag/app-v3.0.1",
+            published_at: "2026-12-25T15:00:00Z",
+            body: "### 核心更新亮点（v3.0.1）\n- 修复闪退并瘦身",
+            assets: [
+              {
+                name: "PowlShaw-v3.0.1-android-release.apk",
+                size: 98000000,
+                browser_download_url:
+                  "https://github.com/Tzimtzum414/PowlShaw/releases/download/app-v3.0.1/PowlShaw-v3.0.1-android-release.apk",
+              },
+              {
+                name: "PowlShaw-v3.0.1-android-arm64-release.apk",
+                size: 25000000,
+                browser_download_url:
+                  "https://github.com/Tzimtzum414/PowlShaw/releases/download/app-v3.0.1/PowlShaw-v3.0.1-android-arm64-release.apk",
+              },
+            ],
+          },
+        ]),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+
+    const { GET } = await import("../apps/web/src/app/api/app/version/route");
+    const response = await GET(new Request("https://powlshaw.com/api/app/version?fresh=1"));
+    expect(response.status).toBe(200);
+    const json = (await response.json()) as Record<string, unknown>;
+    expect(json["androidApkUrl"]).toBe(
+      "https://github.com/Tzimtzum414/PowlShaw/releases/download/app-v3.0.1/PowlShaw-v3.0.1-android-arm64-release.apk",
+    );
+    expect(json["androidApkSizeBytes"]).toBe(25000000);
   });
 });

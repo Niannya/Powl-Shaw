@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release version without leading v (e.g. 3.0.0)"
+        description: "Release version without leading v (e.g. 3.0.1)"
         required: false
-        default: "3.0.0"
+        default: "3.0.1"
       platform:
         description: "Target platform(s)"
         type: choice
@@ -165,7 +165,7 @@ jobs:
             fi
             echo "signed=false" >> "$GITHUB_OUTPUT"
           fi
-      - name: Build Signed Release Android 16 KiB APK/AAB & Verify ELF + zipalign + Zero-Demo
+      - name: Build Android packages and verify DEX, 16 KiB alignment, signatures and Zero-Demo
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           POWLSHAW_KEYSTORE_FILE: ${{ runner.temp }}/powlshaw-release.jks
@@ -176,32 +176,71 @@ jobs:
           set -euo pipefail
           pnpm --filter @powlshaw/client build
           mkdir -p "${RUNNER_TEMP}/android-out"
+          android=apps/client/src-tauri/gen/android
+          outputs="$android/app/build/outputs"
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          readelf="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
+          verify_apk() {
+            local apk="$1" variant="$2" unpack so abi align loads
+            test -s "$apk"
+            "$tools/apksigner" verify --verbose "$apk"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+            if [[ "$variant" != debug ]]; then
+              node scripts/verify-android-release-apk.mjs "$apk"
+            fi
+            unpack="$(mktemp -d)"
+            unzip -q "$apk" -d "$unpack"
+            node scripts/verify-v3-zero-demo.mjs "$unpack"
+            if [[ "$variant" == arm64 ]]; then
+              test "$(ls -1 "$unpack/lib")" = arm64-v8a
+            elif [[ "$variant" == universal ]]; then
+              for abi in arm64-v8a armeabi-v7a x86 x86_64; do
+                test -s "$unpack/lib/$abi/libpowlshaw_client_lib.so"
+              done
+            fi
+            for so in "$unpack"/lib/arm64-v8a/*.so "$unpack"/lib/x86_64/*.so; do
+              [ -f "$so" ] || continue
+              loads="$("$readelf" -lW "$so" | awk '$1 == "LOAD" { print $NF }')"
+              test -n "$loads"
+              for align in $loads; do
+                (( align >= 16384 )) || { echo "16 KiB alignment failed for $so ($align)"; exit 1; }
+              done
+            done
+          }
           if [[ "${{ steps.sign-check.outputs.signed }}" == "true" ]]; then
             pnpm --filter @powlshaw/client tauri android build --apk --aab --target aarch64 --target armv7 --target x86_64 --target i686
-            apk="$(find apps/client/src-tauri/gen/android/app/build/outputs/apk/universal/release -name '*.apk' | head -n 1)"
-            aab="$(find apps/client/src-tauri/gen/android/app/build/outputs/bundle/universalRelease -name '*.aab' | head -n 1)"
-            test -s "$apk"
+            # RustPlugin already populated jniLibs. Repackage only the arm64 flavor.
+            test -s "$android/app/src/main/jniLibs/arm64-v8a/libpowlshaw_client_lib.so"
+            (cd "$android" && bash ./gradlew :app:assembleArm64Release -x :app:rustBuildArm64Release)
+            apk="$(find "$outputs/apk/universal/release" -name '*.apk' -print -quit)"
+            arm="$(find "$outputs/apk/arm64/release" -name '*.apk' -print -quit)"
+            aab="$(find "$outputs/bundle/universalRelease" -name '*.aab' -print -quit)"
+            verify_apk "$apk" universal
+            verify_apk "$arm" arm64
+            for variant in universalRelease arm64Release; do
+              test -s "$outputs/mapping/$variant/mapping.txt"
+              test -s "$outputs/mapping/$variant/configuration.txt"
+            done
             test -s "$aab"
             jarsigner -verify "$aab"
+            cp "$arm" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-arm64-release.apk"
             cp "$apk" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.apk"
             cp "$aab" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-release.aab"
           else
             pnpm --filter @powlshaw/client tauri android build --debug --apk --target aarch64 --target x86_64
-            apk="$(find apps/client/src-tauri/gen/android/app/build/outputs/apk/universal/debug -name '*.apk' | head -n 1)"
-            test -s "$apk"
+            apk="$(find "$outputs/apk/universal/debug" -name '*.apk' -print -quit)"
+            verify_apk "$apk" debug
             cp "$apk" "${RUNNER_TEMP}/android-out/PowlShaw-v${VERSION}-android-debug.apk"
           fi
           rm -f "${RUNNER_TEMP}/powlshaw-release.jks"
-          unpack="$(mktemp -d)"
-          unzip -q "$apk" -d "$unpack"
-          node scripts/verify-v3-zero-demo.mjs "$unpack"
-          readelf="$NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-readelf"
-          for so in "$unpack"/lib/arm64-v8a/*.so "$unpack"/lib/x86_64/*.so; do
-            [ -f "$so" ] || continue
-            "$readelf" -lW "$so" | awk '/^\s*LOAD\s/{ if (strtonum($NF) < 16384) { print "16K align fail:", FILENAME, $0; exit 1 } }'
-          done
-          "$ANDROID_HOME/build-tools/36.0.0/zipalign" -c -P 16 -v 4 "$apk"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$apk"
+      - uses: actions/upload-artifact@v4
+        if: steps.sign-check.outputs.signed == 'true'
+        with:
+          name: powlshaw-v3-android-r8-mapping
+          path: |
+            apps/client/src-tauri/gen/android/app/build/outputs/mapping/**/mapping.txt
+            apps/client/src-tauri/gen/android/app/build/outputs/mapping/**/configuration.txt
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: powlshaw-v3-android
@@ -263,19 +302,25 @@ jobs:
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: pnpm install --frozen-lockfile
-      - name: Build Universal macOS Tauri v2 App & Verify Zero-Demo
+      - name: Build separate Apple Silicon and Intel apps and verify Zero-Demo
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
         run: |
           set -euo pipefail
           pnpm --filter @powlshaw/client build
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
-          pnpm --filter @powlshaw/client tauri build --target universal-apple-darwin --bundles app
           mkdir -p "${RUNNER_TEMP}/macos-out"
-          app_dir="apps/client/src-tauri/target/universal-apple-darwin/release/bundle/macos"
-          app_name="$(basename "$(find "$app_dir" -maxdepth 1 -name '*.app' | head -n 1)")"
-          test -n "$app_name"
-          (cd "$app_dir" && ditto -c -k --sequesterRsrc --keepParent "$app_name" "${RUNNER_TEMP}/macos-out/PowlShaw-v${VERSION}-macos-universal.zip")
+          for arch in arm64 x64; do
+            case "$arch" in
+              arm64) target=aarch64-apple-darwin ;;
+              x64) target=x86_64-apple-darwin ;;
+            esac
+            pnpm --filter @powlshaw/client tauri build --target "$target" --bundles app
+            apps=(apps/client/src-tauri/target/"$target"/release/bundle/macos/*.app)
+            test "${#apps[@]}" -eq 1
+            test -d "${apps[0]}"
+            ditto -c -k --sequesterRsrc --keepParent "${apps[0]}" "${RUNNER_TEMP}/macos-out/PowlShaw-v${VERSION}-macos-${arch}.zip"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: powlshaw-v3-macos
@@ -393,9 +438,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Download all built platform artifacts
+      - name: Download distributable platform artifacts only
         uses: actions/download-artifact@v4
         with:
+          pattern: "powlshaw-v3-{android,windows,macos,linux,ios}"
           path: downloaded-artifacts
       - name: Assemble release assets, SHA-256 checksums, and release notes
         env:
@@ -404,7 +450,13 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-assets
-          find downloaded-artifacts -type f -exec cp {} release-assets/ \;
+          for platform in android windows macos linux ios; do
+            dir="downloaded-artifacts/powlshaw-v3-$platform"
+            if [[ -d "$dir" ]]; then
+              find "$dir" -maxdepth 1 -type f \( -name "PowlShaw-v${VERSION}-*" -o -name libpowlshaw_client_lib.a \) -exec cp {} release-assets/ \;
+            fi
+          done
+          test -n "$(ls -A release-assets)"
           ls -lh release-assets
           if compgen -G 'release-assets/*debug*' >/dev/null; then
             echo "::error::Refusing to publish debug artifact in GitHub Release" >&2
@@ -420,7 +472,9 @@ jobs:
           - **应用包名**：\`com.powlshaw.app\`
           - **Android 签名状态**：正式签名（16 KiB 页对齐），可直接覆盖升级 \`v0.3.0\`（自动清零旧版演示书并脱锚保留真实笔记）
           - **iOS 构建状态**：未签名 IPA，需使用 AltStore / SideStore / Sideloadly / TrollStore 签名侧载
-          - **桌面端覆盖**：Windows x64（NSIS 安装包）、macOS Universal（Apple Silicon & Intel）、Linux amd64（DEB）
+          - **Android 安装** 现代手机优先下载 \`PowlShaw-v${VERSION}-android-arm64-release.apk\`。架构不确定或不兼容时使用通用包 \`PowlShaw-v${VERSION}-android-release.apk\`。\`PowlShaw-v${VERSION}-android-release.aab\` 供应用商店分发。
+          - **macOS 安装** Apple Silicon 请选择 \`PowlShaw-v${VERSION}-macos-arm64.zip\`，Intel 请选择 \`PowlShaw-v${VERSION}-macos-x64.zip\`。
+          - **其他桌面端** Windows x64（NSIS 安装包）、Linux amd64（DEB）
 
           ### 核心更新亮点（v${VERSION}）
           $(node -e 'const r = require("./apps/web/src/config/mobile-releases/" + process.env.VERSION + ".json"); for (const line of r.highlights) console.log("- " + line)')

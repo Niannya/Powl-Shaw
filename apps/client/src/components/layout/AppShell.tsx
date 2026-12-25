@@ -260,6 +260,8 @@ export function AppShell({
         style={{
           height: "calc(var(--ps-bottom-nav-h) + var(--ps-safe-bottom))",
           paddingBottom: "var(--ps-safe-bottom)",
+          paddingLeft: "var(--ps-safe-left)",
+          paddingRight: "var(--ps-safe-right)",
         }}
       >
         {PRIMARY_TABS.map((tab) => {
@@ -271,12 +273,12 @@ export function AppShell({
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(tab.key)}
-              className="relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
+              className="ps-pressable relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
             >
               <span
-                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-colors ${
+                className={`relative flex h-7 w-12 items-center justify-center rounded-full transition-[background-color,color] duration-150 ${
                   active
-                    ? "bg-[color-mix(in_oklab,var(--accent-vermilion)_10%,var(--bg-sheet))] text-[var(--accent-vermilion-ink)]"
+                    ? "bg-[color-mix(in_oklab,var(--accent-vermilion)_11%,var(--bg-sheet))] text-[var(--accent-vermilion-ink)]"
                     : "bg-transparent text-[var(--ink-muted)]"
                 }`}
               >
@@ -289,7 +291,7 @@ export function AppShell({
                 ) : null}
               </span>
               <span
-                className={`ps-ui-label text-[11px] leading-none ${
+                className={`ps-ui-label text-[12px] leading-none transition-colors duration-150 ${
                   active ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"
                 }`}
               >

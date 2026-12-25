@@ -14,8 +14,10 @@ import { deriveEffectiveTheme, resolveShellSurfaceHex } from "@/lib/v3-tokens";
 import {
   DEFAULT_APPEARANCE_PREFS,
   DEFAULT_TYPOGRAPHY_PREFS,
+  bindNativeBackBridge,
   getClientPort,
   isTauriRuntime,
+  useBackHandler,
 } from "@/ports/client-port";
 import type {
   AppLockConfig,
@@ -142,15 +144,23 @@ export function App() {
   const syncSystemChrome = useCallback(
     (surfaceHex: string, isDarkIcons: boolean, hideStatusBar: boolean) => {
       chromeRevRef.current += 1;
-      void port.applySystemChrome({
-        surfaceHex,
-        isDarkIcons,
-        hideStatusBar,
-        revision: chromeRevRef.current,
-      });
+      void port
+        .applySystemChrome({
+          surfaceHex,
+          isDarkIcons,
+          hideStatusBar,
+          revision: chromeRevRef.current,
+        })
+        .catch(() => {});
     },
     [port],
   );
+
+  // Bind Android 16 predictive-back bridge & root tab/modal unwind handlers
+  useEffect(() => bindNativeBackBridge(), []);
+  useBackHandler(activeTab !== "shelf", () => setActiveTab("shelf"));
+  useBackHandler(globalSearchOpen, () => setGlobalSearchOpen(false));
+  useBackHandler(authModalOpen, () => setAuthModalOpen(false));
 
   // Reflect theme, paper & paper-mist onto DOM + <meta name="color-scheme"> per modern-web-guidance
   useEffect(() => {
@@ -208,21 +218,9 @@ export function App() {
     };
   }, [appLock.privacyMaskOnBackground]);
 
-  // Initial hydration (strictly local-first, 0 demo books on clean install!)
+  // Initial hydration (strictly local-first, resilient to any single IPC failure, 0 demo books!)
   const refreshAllLocal = useCallback(async () => {
-    const [
-      loadedAppearance,
-      loadedTypo,
-      loadedBooks,
-      loadedGroups,
-      loadedMarks,
-      loadedSession,
-      loadedStats,
-      loadedByos,
-      loadedStorage,
-      loadedLock,
-      loadedRoots,
-    ] = await Promise.all([
+    const results = await Promise.allSettled([
       port.getAppearancePrefs(),
       port.getTypographyPrefs(),
       port.listShelfBooks(),
@@ -235,20 +233,22 @@ export function App() {
       port.getAppLockConfig(),
       port.listWatchRoots(),
     ]);
-    setAppearance(loadedAppearance);
-    setTypography(loadedTypo);
-    setBooks(loadedBooks);
-    setGroups(loadedGroups);
-    setMarks(loadedMarks);
-    setSession(loadedSession);
-    setStats(loadedStats);
-    setByos(loadedByos);
-    setStorage(loadedStorage);
-    setAppLock(loadedLock);
-    setWatchRoots(loadedRoots);
-    if (loadedLock.enabled && loadedLock.hasPin) {
-      setIsAppLocked(true);
+    if (results[0].status === "fulfilled") setAppearance(results[0].value);
+    if (results[1].status === "fulfilled") setTypography(results[1].value);
+    if (results[2].status === "fulfilled") setBooks(results[2].value);
+    if (results[3].status === "fulfilled") setGroups(results[3].value);
+    if (results[4].status === "fulfilled") setMarks(results[4].value);
+    if (results[5].status === "fulfilled") setSession(results[5].value);
+    if (results[6].status === "fulfilled") setStats(results[6].value);
+    if (results[7].status === "fulfilled") setByos(results[7].value);
+    if (results[8].status === "fulfilled") setStorage(results[8].value);
+    if (results[9].status === "fulfilled") {
+      setAppLock(results[9].value);
+      if (results[9].value.enabled && results[9].value.hasPin) {
+        setIsAppLocked(true);
+      }
     }
+    if (results[10].status === "fulfilled") setWatchRoots(results[10].value);
   }, [port]);
 
   const refreshOnlineFeeds = useCallback(async () => {

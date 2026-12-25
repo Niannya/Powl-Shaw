@@ -11,6 +11,7 @@ import {
   WarmDrawer,
 } from "@/components/primitives";
 import { getReadingSurfaceCssVars, resolveReadingPaperPalette } from "@/lib/v3-tokens";
+import { useBackHandler } from "@/ports/client-port";
 import type {
   LibraryEventEdition,
   LibraryWorkContent,
@@ -88,6 +89,19 @@ export function PowlshawSpaceView({
   const [readingWork, setReadingWork] = useState<LibraryWorkContent | null>(null);
   const [revealedHeimu, setRevealedHeimu] = useState<ReadonlySet<string>>(new Set());
 
+  useBackHandler(
+    Boolean(readingWork || activePost || bulletinDrawerOpen || noteComposerOpen),
+    () => {
+      if (readingWork) setReadingWork(null);
+      else if (activePost) setActivePost(null);
+      else if (bulletinDrawerOpen) setBulletinDrawerOpen(false);
+      else if (noteComposerOpen) {
+        setNoteComposerOpen(false);
+        onClearInitialNoteDraft?.();
+      }
+    },
+  );
+
   const pinnedBulletin = bulletins.find((b) => b.pinned) ?? bulletins[0] ?? null;
   const pendingOutboxCount = salonPosts.filter((p) => p.pendingSync).length;
 
@@ -133,16 +147,18 @@ export function PowlshawSpaceView({
         style={vars as CSSProperties}
       >
         <header
-          className="ps-surface-mist flex shrink-0 items-center justify-between border-b border-[var(--border-hair)] px-3"
+          className="ps-surface-mist flex shrink-0 items-center justify-between border-b border-[var(--border-hair)]"
           style={{
             paddingTop: "var(--ps-safe-top)",
+            paddingLeft: "calc(12px + var(--ps-safe-left))",
+            paddingRight: "calc(12px + var(--ps-safe-right))",
             height: "calc(52px + var(--ps-safe-top))",
           }}
         >
           <button
             type="button"
             onClick={() => setReadingWork(null)}
-            className="ps-ui-label inline-flex min-h-[44px] items-center gap-1.5 border-0 bg-transparent px-2 text-[13.5px] text-[var(--ink-primary)] cursor-pointer"
+            className="ps-ui-label ps-pressable inline-flex min-h-[44px] items-center gap-1.5 border-0 bg-transparent px-2 text-[13.5px] text-[var(--ink-primary)] cursor-pointer"
           >
             <Icon name="arrow-left" size={18} />
             返回文库
@@ -150,26 +166,38 @@ export function PowlshawSpaceView({
           <span className="ps-ui-label truncate px-2 text-[12px] text-[var(--ink-muted)]">
             破晓文库 · 站内只读
           </span>
-          <span className="ps-tabular px-2 text-[11.5px] text-[var(--ink-muted)]">
-            {readingWork.wordCount} 字
-          </span>
+          {readingWork.wordCount > 0 ? (
+            <span className="ps-tabular px-2 text-[11.5px] text-[var(--ink-muted)]">
+              {readingWork.wordCount} 字
+            </span>
+          ) : (
+            <span className="w-8" />
+          )}
         </header>
 
         <article
-          className="ps-drawer-scroll mx-auto w-full max-w-[700px] flex-1 px-6 py-8 sm:px-10"
+          className="ps-drawer-scroll mx-auto w-full max-w-[700px] flex-1 py-8"
           style={{
             fontSize: `${readerPrefs.fontSizePx}px`,
             lineHeight: readerPrefs.lineHeight,
+            paddingLeft: "calc(24px + var(--ps-safe-left))",
+            paddingRight: "calc(24px + var(--ps-safe-right))",
             paddingBottom: "calc(48px + var(--ps-safe-bottom))",
           }}
         >
           <div className="mb-8 border-b border-[var(--border-hair)] pb-6">
-            <div className="mb-2 flex items-center gap-2">
-              <span className="ps-tabular text-[12px] text-[var(--ink-muted)]">
-                NO. {readingWork.ordinal}
-              </span>
-              <Stamp tone="neutral">{readingWork.trackLabel}</Stamp>
-            </div>
+            {readingWork.ordinal || readingWork.trackLabel ? (
+              <div className="mb-2 flex items-center gap-2">
+                {readingWork.ordinal ? (
+                  <span className="ps-tabular text-[12px] text-[var(--ink-muted)]">
+                    NO. {readingWork.ordinal}
+                  </span>
+                ) : null}
+                {readingWork.trackLabel ? (
+                  <Stamp tone="neutral">{readingWork.trackLabel}</Stamp>
+                ) : null}
+              </div>
+            ) : null}
             <h1 className="ps-display-title m-0 text-[1.6em] leading-snug text-[var(--ink-primary)]">
               {readingWork.title}
             </h1>
@@ -300,10 +328,10 @@ export function PowlshawSpaceView({
                       setSalonKind(tab.key);
                       onSelectSalonKind(tab.key);
                     }}
-                    className={`ps-ui-label inline-flex items-baseline gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] cursor-pointer ${
+                    className={`ps-ui-label ps-pressable inline-flex min-h-[36px] items-baseline gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] cursor-pointer ${
                       active
-                        ? "border-[color-mix(in_oklab,var(--zone-salon-accent)_40%,transparent)] bg-[var(--bg-sheet)] text-[var(--zone-salon-ink)] shadow-xs"
-                        : "border-transparent bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)]"
+                        ? "border-[color-mix(in_oklab,var(--zone-salon-accent)_42%,transparent)] bg-[var(--bg-sheet)] text-[var(--zone-salon-ink)] shadow-xs"
+                        : "border-[var(--ps-border-card)] bg-[var(--bg-whisper)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                     }`}
                   >
                     <span>{tab.label}</span>
@@ -361,7 +389,9 @@ export function PowlshawSpaceView({
                     <div className="flex items-center gap-1.5">
                       {post.pendingSync ? <Stamp tone="celadon">待联网发送</Stamp> : null}
                       {post.pinned ? <Stamp tone="vermilion">置顶</Stamp> : null}
-                      <Stamp tone="celadon">{post.categoryLabel}</Stamp>
+                      {post.categoryLabel ? (
+                        <Stamp tone="celadon">{post.categoryLabel}</Stamp>
+                      ) : null}
                     </div>
                   </div>
 
@@ -479,32 +509,46 @@ export function PowlshawSpaceView({
             />
           ) : (
             <PaperCard className="divide-y divide-[var(--border-hair)] overflow-hidden">
-              {visibleWorks.map((work) => (
-                <button
-                  key={work.id}
-                  type="button"
-                  onClick={async () => {
-                    const full = await onLoadLibraryWork(work.slug);
-                    if (full) setReadingWork(full);
-                  }}
-                  className="flex w-full items-center gap-3.5 border-0 bg-transparent px-4 py-3.5 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
-                >
-                  <span className="ps-tabular w-7 shrink-0 text-[12px] text-[var(--ink-muted)]">
-                    {work.ordinal}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="ps-display-title truncate text-[15.5px] text-[var(--ink-primary)]">
-                      {work.title}
+              {visibleWorks.map((work, idx) => {
+                const ordinal = work.ordinal || String(idx + 1).padStart(2, "0");
+                const subMeta = [work.penName, work.trackLabel].filter(Boolean).join(" · ");
+                return (
+                  <button
+                    key={work.id}
+                    type="button"
+                    onClick={async () => {
+                      const full = await onLoadLibraryWork(work.slug);
+                      if (full) setReadingWork(full);
+                    }}
+                    className="ps-pressable flex w-full items-center gap-3.5 border-0 bg-transparent px-4 py-3.5 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                  >
+                    <span className="ps-tabular w-7 shrink-0 text-[12px] text-[var(--ink-muted)]">
+                      {ordinal}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="ps-display-title truncate text-[15.5px] text-[var(--ink-primary)]">
+                        {work.title}
+                      </div>
+                      {subMeta ? (
+                        <div className="ps-ui-label mt-0.5 text-[12px] text-[var(--ink-muted)]">
+                          {subMeta}
+                        </div>
+                      ) : null}
                     </div>
-                    <div className="ps-ui-label mt-0.5 text-[12px] text-[var(--ink-muted)]">
-                      {work.penName} · {work.trackLabel}
-                    </div>
-                  </div>
-                  <span className="ps-tabular shrink-0 text-[11.5px] text-[var(--ink-muted)]">
-                    {work.wordCount} 字
-                  </span>
-                </button>
-              ))}
+                    {work.wordCount > 0 ? (
+                      <span className="ps-tabular shrink-0 text-[11.5px] text-[var(--ink-muted)]">
+                        {work.wordCount} 字
+                      </span>
+                    ) : (
+                      <Icon
+                        name="chevron-right"
+                        size={16}
+                        className="shrink-0 text-[var(--ink-muted)]"
+                      />
+                    )}
+                  </button>
+                );
+              })}
             </PaperCard>
           )}
         </div>

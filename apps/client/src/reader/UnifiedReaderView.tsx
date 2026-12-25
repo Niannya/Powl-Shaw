@@ -6,9 +6,11 @@ import {
   useState,
   type CSSProperties,
   type MouseEvent,
+  type PointerEvent as ReactPointerEvent,
 } from "react";
 import { mergeHighlightSlices, solveSelectionDockPosition } from "@powlshaw/reader-core";
 import { Icon, Stamp, WarmDialog, WarmDrawer } from "@/components/primitives";
+import { useBackHandler } from "@/ports/client-port";
 import {
   DAY_READING_PAPERS,
   HIGHLIGHT_SWATCHES,
@@ -277,6 +279,31 @@ export function UnifiedReaderView({
   // Foreground elapsed timer (batched on exit / chapter switch / 5-min cadence)
   const sessionStartMsRef = useRef<number>(Date.now());
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const frameRef = useRef<HTMLDivElement | null>(null);
+  const trackRef = useRef<HTMLElement | null>(null);
+  const [frameSize, setFrameSize] = useState<{ width: number; height: number }>({
+    width: 0,
+    height: 0,
+  });
+  const swipeRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startTime: number;
+    locked: boolean;
+    aborted: boolean;
+    lastDx: number;
+  } | null>(null);
+  const suppressNextClickRef = useRef(false);
+
+  const isPaginated =
+    !isComic && prefs.pageTurnMode !== "scroll" && prefs.writingDirection !== "vertical-rl";
+  const isTwoColumnSpread = isPaginated && prefs.twoColumnDesktop && frameSize.width >= 960;
+  const pageGapPx = isTwoColumnSpread ? 48 : 32;
+  const pageStridePx = Math.max(1, frameSize.width + pageGapPx);
+  const columnWidthPx = isTwoColumnSpread
+    ? Math.max(220, Math.floor((frameSize.width - pageGapPx) / 2))
+    : Math.max(180, frameSize.width);
 
   const chapter = chapters[chapterIndex] ?? chapters[0];
   const palette = useMemo(
@@ -297,28 +324,51 @@ export function UnifiedReaderView({
     onChromeSync(palette.sheet, !isDark, prefs.immersiveHideStatusBar);
   }, [palette.sheet, isDark, prefs.immersiveHideStatusBar, onChromeSync]);
 
-  // Recalculate page count cleanly whenever typography or viewport changes (NO iframe rebuild, NO display:none!)
+  // Observe real paginated viewport frame dimensions
   useEffect(() => {
-    const el = contentRef.current;
-    if (!el || prefs.pageTurnMode === "scroll" || isComic) {
+    const frame = frameRef.current;
+    if (!frame) return;
+    const measure = () => {
+      const rect = frame.getBoundingClientRect();
+      setFrameSize((prev) => {
+        const w = Math.floor(rect.width);
+        const h = Math.floor(rect.height);
+        return prev.width === w && prev.height === h ? prev : { width: w, height: h };
+      });
+    };
+    measure();
+    if (typeof ResizeObserver !== "undefined") {
+      const ro = new ResizeObserver(measure);
+      ro.observe(frame);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [isPaginated, prefs.marginPreset, prefs.showHeaderFooterMeta]);
+
+  // Recalculate true multi-column page count whenever typography, chapter or frame size changes
+  useEffect(() => {
+    if (!isPaginated || frameSize.width <= 0) {
       setTotalPagesInChapter(1);
       setPageIdx(0);
       return;
     }
     const recalc = () => {
-      const vw = Math.max(1, el.clientWidth);
-      const sw = el.scrollWidth;
-      const pages = Math.max(1, Math.round(sw / vw));
+      const track = trackRef.current;
+      if (!track) return;
+      const sw = track.scrollWidth;
+      const pages = Math.max(1, Math.ceil((sw + pageGapPx - 2) / pageStridePx));
       setTotalPagesInChapter(pages);
       setPageIdx((prev) => Math.min(prev, pages - 1));
     };
-    const raf = window.requestAnimationFrame(recalc);
-    window.addEventListener("resize", recalc);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.removeEventListener("resize", recalc);
-    };
+    const raf = window.requestAnimationFrame(() => window.requestAnimationFrame(recalc));
+    return () => window.cancelAnimationFrame(raf);
   }, [
+    isPaginated,
+    frameSize.width,
+    frameSize.height,
+    pageGapPx,
+    pageStridePx,
     chapterIndex,
     prefs.fontSizePx,
     prefs.lineHeight,
@@ -327,7 +377,7 @@ export function UnifiedReaderView({
     prefs.pageTurnMode,
     prefs.writingDirection,
     prefs.twoColumnDesktop,
-    isComic,
+    chapter?.paragraphs.length,
   ]);
 
   // Persist reading progress with elapsed seconds
@@ -393,7 +443,7 @@ export function UnifiedReaderView({
       setHudVisible(false);
       setMoreMenuOpen(false);
       setSelectionState(null);
-      if (prefs.pageTurnMode === "scroll" || isComic) {
+      if (!isPaginated) {
         if (delta > 0 && chapterIndex < chapters.length - 1) {
           jumpToChapter(chapterIndex + 1, false, true);
         } else if (delta < 0 && chapterIndex > 0) {
@@ -404,12 +454,6 @@ export function UnifiedReaderView({
       const nextPage = pageIdx + delta;
       if (nextPage >= 0 && nextPage < totalPagesInChapter) {
         setPageIdx(nextPage);
-        if (contentRef.current) {
-          contentRef.current.scrollTo({
-            left: nextPage * contentRef.current.clientWidth,
-            behavior: prefs.pageTurnMode === "none" ? ("instant" as ScrollBehavior) : "smooth",
-          });
-        }
       } else if (delta > 0 && chapterIndex < chapters.length - 1) {
         // Natural end-of-chapter arrival marks chapter truly completed!
         jumpToChapter(chapterIndex + 1, false, true);
@@ -417,16 +461,28 @@ export function UnifiedReaderView({
         jumpToChapter(chapterIndex - 1, false, false);
       }
     },
-    [
-      chapterIndex,
-      chapters.length,
-      isComic,
-      jumpToChapter,
-      pageIdx,
-      prefs.pageTurnMode,
-      totalPagesInChapter,
-    ],
+    [chapterIndex, chapters.length, isPaginated, jumpToChapter, pageIdx, totalPagesInChapter],
   );
+
+  // Android 16 predictive-back single state machine inside reader
+  useBackHandler(true, () => {
+    if (lightboxImage) setLightboxImage(null);
+    else if (noteEditorTarget) setNoteEditorTarget(null);
+    else if (excerptTarget) setExcerptTarget(null);
+    else if (memoDialogOpen) setMemoDialogOpen(false);
+    else if (activeBubbleParagraph !== null) setActiveBubbleParagraph(null);
+    else if (dictState) setDictState(null);
+    else if (selectionState) {
+      setSelectionState(null);
+      window.getSelection()?.removeAllRanges();
+    } else if (drawer) setDrawer(null);
+    else if (moreMenuOpen) setMoreMenuOpen(false);
+    else if (hudVisible) setHudVisible(false);
+    else {
+      commitProgress(chapterIndex);
+      onClose();
+    }
+  });
 
   // Desktop keyboard shortcuts (vertical-rl aware)
   useEffect(() => {
@@ -537,8 +593,105 @@ export function UnifiedReaderView({
     });
   }, [chapter, chapterIndex, marks]);
 
+  // Debounced selectionchange listener so Android WebView touch selection handles reliably show SelectionDock
+  useEffect(() => {
+    if (isComic) return;
+    let timer: number | null = null;
+    const onSelectionChange = () => {
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        const sel = window.getSelection();
+        if (!sel || sel.isCollapsed || !sel.toString().trim()) return;
+        handleTextSelectionComplete();
+      }, 180);
+    };
+    document.addEventListener("selectionchange", onSelectionChange);
+    return () => {
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener("selectionchange", onSelectionChange);
+    };
+  }, [handleTextSelectionComplete, isComic]);
+
+  // 1:1 horizontal swipe gesture for paginated reading (zero conflict with selection or vertical scroll)
+  const handleCanvasPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isPaginated || e.button !== 0) return;
+    if (drawer || noteEditorTarget || lightboxImage || selectionState) return;
+    if ((e.target as HTMLElement).closest("button, a, input, [data-reader-interactive='true']")) {
+      return;
+    }
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) return;
+    swipeRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      startTime: performance.now(),
+      locked: false,
+      aborted: false,
+      lastDx: 0,
+    };
+  };
+
+  const handleCanvasPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const s = swipeRef.current;
+    if (!s || s.pointerId !== e.pointerId || s.aborted) return;
+    const dx = e.clientX - s.startX;
+    const dy = e.clientY - s.startY;
+    if (!s.locked) {
+      if (Math.abs(dy) > 14 && Math.abs(dy) > Math.abs(dx)) {
+        s.aborted = true;
+        return;
+      }
+      if (Math.abs(dx) > 12 && Math.abs(dx) > Math.abs(dy) * 1.2) {
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
+          s.aborted = true;
+          return;
+        }
+        s.locked = true;
+        trackRef.current?.setAttribute("data-dragging", "true");
+      } else {
+        return;
+      }
+    }
+    const atStart = pageIdx === 0 && chapterIndex === 0 && dx > 0;
+    const atEnd =
+      pageIdx >= totalPagesInChapter - 1 && chapterIndex >= chapters.length - 1 && dx < 0;
+    const resisted = atStart || atEnd ? dx * 0.24 : dx;
+    s.lastDx = resisted;
+    if (trackRef.current) {
+      trackRef.current.style.transform = `translate3d(${Math.round(-pageIdx * pageStridePx + resisted)}px, 0, 0)`;
+    }
+  };
+
+  const finishCanvasSwipe = (e: ReactPointerEvent<HTMLDivElement>, cancelled: boolean) => {
+    const s = swipeRef.current;
+    swipeRef.current = null;
+    const track = trackRef.current;
+    if (track) {
+      track.removeAttribute("data-dragging");
+      track.style.transform = `translate3d(${-pageIdx * pageStridePx}px, 0, 0)`;
+    }
+    if (!s || !s.locked || cancelled) return;
+    suppressNextClickRef.current = true;
+    window.setTimeout(() => {
+      suppressNextClickRef.current = false;
+    }, 80);
+    const dx = e.clientX - s.startX;
+    const dt = Math.max(16, performance.now() - s.startTime);
+    const velocity = Math.abs(dx) / dt;
+    const threshold = Math.min(84, Math.max(44, frameSize.width * 0.2));
+    if (Math.abs(dx) > threshold || (Math.abs(dx) > 22 && velocity > 0.36)) {
+      turnPage(dx < 0 ? 1 : -1);
+    }
+  };
+
   // Tap zone dispatch on reader canvas (Left 28% / Center 44% HUD / Right 28%)
   const handleCanvasClick = (e: MouseEvent<HTMLDivElement>) => {
+    if (suppressNextClickRef.current) {
+      suppressNextClickRef.current = false;
+      return;
+    }
     const sel = window.getSelection();
     if (sel && !sel.isCollapsed && sel.toString().trim().length > 0) {
       return;
@@ -553,10 +706,11 @@ export function UnifiedReaderView({
       return;
     }
     const ratioX = e.clientX / Math.max(1, window.innerWidth);
+    const isVert = prefs.writingDirection === "vertical-rl";
     if (ratioX < 0.28) {
-      turnPage(prefs.oneHandNextOnly ? 1 : -1);
+      turnPage(prefs.oneHandNextOnly ? 1 : isVert ? 1 : -1);
     } else if (ratioX > 0.72) {
-      turnPage(1);
+      turnPage(isVert && !prefs.oneHandNextOnly ? -1 : 1);
     } else {
       setHudVisible((prev) => !prev);
       setMoreMenuOpen(false);
@@ -623,10 +777,14 @@ export function UnifiedReaderView({
       {/* Subtle Top Micro-Header (fades out cleanly when HUD appears) */}
       {prefs.showHeaderFooterMeta ? (
         <div
-          className={`pointer-events-none flex shrink-0 items-center justify-between px-5 pb-1 text-[11px] text-[var(--ink-muted)] transition-opacity duration-150 ${
+          className={`pointer-events-none flex shrink-0 items-center justify-between pb-1 text-[11px] text-[var(--ink-muted)] transition-opacity duration-150 ${
             hudVisible ? "opacity-0" : "opacity-80"
           }`}
-          style={{ paddingTop: "calc(8px + var(--ps-safe-top))" }}
+          style={{
+            paddingTop: "calc(8px + var(--ps-safe-top))",
+            paddingLeft: "calc(20px + var(--ps-safe-left))",
+            paddingRight: "calc(20px + var(--ps-safe-right))",
+          }}
         >
           <span className="ps-ui-label truncate">{chapter?.title ?? book.title}</span>
           <span className="ps-tabular shrink-0">
@@ -639,23 +797,34 @@ export function UnifiedReaderView({
         <div style={{ height: "var(--ps-safe-top)" }} />
       )}
 
-      {/* Main Live Full-Bleed Reading Canvas (NEVER display:none, ZERO gray box, ZERO iframe reset!) */}
+      {/* Main Live Full-Bleed Reading Canvas (NEVER display:none, ZERO gray box, true multi-column pagination!) */}
       <div
         ref={contentRef}
         onClick={handleCanvasClick}
-        onPointerUp={handleTextSelectionComplete}
+        onPointerDown={handleCanvasPointerDown}
+        onPointerMove={handleCanvasPointerMove}
+        onPointerUp={(e) => {
+          finishCanvasSwipe(e, false);
+          handleTextSelectionComplete();
+        }}
+        onPointerCancel={(e) => finishCanvasSwipe(e, true)}
         onKeyUp={handleTextSelectionComplete}
         className={`relative min-h-0 flex-1 ${
           isComic
             ? comicDirection === "strip"
               ? "overflow-y-auto"
               : "flex items-center justify-center overflow-hidden"
-            : prefs.pageTurnMode === "scroll"
-              ? "overflow-y-auto"
-              : "overflow-x-hidden overflow-y-auto"
+            : isPaginated
+              ? "ps-reader-paginated-viewport"
+              : "overflow-y-auto"
         }`}
         style={{
-          paddingInline: isComic ? 0 : paddingInline,
+          paddingLeft: isComic
+            ? "var(--ps-safe-left)"
+            : `calc(${paddingInline} + var(--ps-safe-left))`,
+          paddingRight: isComic
+            ? "var(--ps-safe-right)"
+            : `calc(${paddingInline} + var(--ps-safe-right))`,
           paddingBlock: isComic ? 0 : "12px",
           writingMode:
             !isComic && prefs.writingDirection === "vertical-rl" ? "vertical-rl" : "horizontal-tb",
@@ -693,200 +862,231 @@ export function UnifiedReaderView({
             )}
           </div>
         ) : (
-          /* Full-Bleed Refined Editorial Prose */
-          <article
-            className={`mx-auto w-full ${
-              prefs.twoColumnDesktop
-                ? "max-w-[740px] lg:max-w-[1060px] lg:columns-2 lg:gap-14"
-                : "max-w-[720px]"
-            }`}
-            style={{
-              fontFamily: prefs.usePublisherStyles
-                ? "var(--font-body-serif)"
-                : activeFont.cssFamily,
-              fontSize: `${effectiveFontPx}px`,
-              lineHeight: prefs.lineHeight,
-            }}
+          /* Full-Bleed Refined Editorial Prose (True Multi-Column Paginated or Scroll) */
+          <div
+            ref={frameRef}
+            className={
+              isPaginated
+                ? `mx-auto h-full w-full overflow-hidden ${
+                    prefs.twoColumnDesktop ? "max-w-[740px] lg:max-w-[1060px]" : "max-w-[720px]"
+                  }`
+                : "w-full"
+            }
           >
-            <h1 className="ps-display-title mt-2 mb-6 text-[1.4em] leading-snug text-[var(--ink-primary)]">
-              {chapter?.title ?? book.title}
-            </h1>
+            <article
+              ref={trackRef}
+              data-turn-mode={isPaginated ? prefs.pageTurnMode : undefined}
+              className={
+                isPaginated
+                  ? "ps-reader-paginated-track"
+                  : `mx-auto w-full ${
+                      prefs.twoColumnDesktop
+                        ? "max-w-[740px] lg:max-w-[1060px] lg:columns-2 lg:gap-14"
+                        : "max-w-[720px]"
+                    }`
+              }
+              style={{
+                fontFamily: prefs.usePublisherStyles
+                  ? "var(--font-body-serif)"
+                  : activeFont.cssFamily,
+                fontSize: `${effectiveFontPx}px`,
+                lineHeight: prefs.lineHeight,
+                ...(isPaginated && frameSize.width > 0
+                  ? {
+                      width: `${frameSize.width}px`,
+                      columnWidth: `${columnWidthPx}px`,
+                      columnGap: `${pageGapPx}px`,
+                      transform: `translate3d(${-pageIdx * pageStridePx}px, 0, 0)`,
+                    }
+                  : {}),
+              }}
+            >
+              <h1 className="ps-display-title mt-1 mb-6 text-[1.4em] leading-snug text-[var(--ink-primary)] [break-after:avoid-column]">
+                {chapter?.title ?? book.title}
+              </h1>
 
-            {(chapter?.paragraphs ?? []).map((para) => {
-              const pMarks = chapterMarks.filter((m) => m.paragraphIndex === para.index);
-              const slices = sliceParagraphWithMarks(para.text, pMarks);
-              const pBubbles = !hideAnnotations
-                ? chapterBubbles.filter((b) => b.paragraphIndex === para.index)
-                : [];
-              const hasSharedAnnotation = pBubbles.length > 0;
+              {(chapter?.paragraphs ?? []).map((para) => {
+                const pMarks = chapterMarks.filter((m) => m.paragraphIndex === para.index);
+                const slices = sliceParagraphWithMarks(para.text, pMarks);
+                const pBubbles = !hideAnnotations
+                  ? chapterBubbles.filter((b) => b.paragraphIndex === para.index)
+                  : [];
+                const hasSharedAnnotation = pBubbles.length > 0;
 
-              return (
-                <div key={para.id} className="relative mb-[0.95em] break-inside-avoid-column">
-                  {para.imageUrl ? (
-                    <figure className="my-4 flex flex-col items-center">
-                      <img
-                        src={para.imageUrl}
-                        alt={para.imageAlt ?? ""}
-                        data-reader-interactive="true"
-                        onClick={() =>
-                          setLightboxImage({
-                            src: para.imageUrl!,
-                            alt: para.imageAlt ?? chapter?.title ?? "",
-                          })
-                        }
-                        className="max-h-[60dvh] max-w-full rounded-[8px] object-contain cursor-zoom-in"
-                      />
-                    </figure>
-                  ) : null}
-
-                  <p
-                    data-para-index={para.index}
-                    className={`ps-prose m-0 indent-[2em] ${
-                      hasSharedAnnotation
-                        ? "underline decoration-[color-mix(in_oklab,var(--accent-vermilion)_48%,transparent)] decoration-dotted underline-offset-[6px]"
-                        : ""
-                    }`}
-                  >
-                    {slices.map((sl, idx) => {
-                      if (sl.marks.length === 0) {
-                        if (para.hasHeimu) {
-                          const revealed = revealedHeimu.has(`${para.id}-${idx}`);
-                          return (
-                            <span
-                              key={idx}
-                              data-reader-interactive="true"
-                              data-revealed={revealed ? "true" : "false"}
-                              onClick={() =>
-                                setRevealedHeimu((prev) => {
-                                  const next = new Set(prev);
-                                  const k = `${para.id}-${idx}`;
-                                  if (next.has(k)) next.delete(k);
-                                  else next.add(k);
-                                  return next;
-                                })
-                              }
-                              className="ps-heimu"
-                            >
-                              {sl.text}
-                            </span>
-                          );
-                        }
-                        return <span key={idx}>{sl.text}</span>;
-                      }
-
-                      const topMark = sl.marks[0]!;
-                      const colorVar =
-                        topMark.color === "red"
-                          ? "var(--ps-mark-red)"
-                          : topMark.color === "green"
-                            ? "var(--ps-mark-green)"
-                            : topMark.color === "yellow"
-                              ? "var(--ps-mark-yellow)"
-                              : "var(--ps-mark-gray)";
-                      const fillVar =
-                        topMark.color === "red"
-                          ? "var(--ps-mark-red-fill)"
-                          : topMark.color === "green"
-                            ? "var(--ps-mark-green-fill)"
-                            : topMark.color === "yellow"
-                              ? "var(--ps-mark-yellow-fill)"
-                              : "var(--ps-mark-gray-fill)";
-
-                      const styleObj: CSSProperties =
-                        topMark.style === "fill"
-                          ? { backgroundColor: fillVar, borderRadius: "3px" }
-                          : {
-                              textDecorationLine: "underline",
-                              textDecorationColor: colorVar,
-                              textDecorationStyle: topMark.style === "wave" ? "wavy" : "solid",
-                              textUnderlineOffset: "4px",
-                              textDecorationThickness: "1.5px",
-                            };
-
-                      return (
-                        <mark
-                          key={idx}
+                return (
+                  <div key={para.id} className="relative mb-[0.95em]">
+                    {para.imageUrl ? (
+                      <figure className="my-4 flex flex-col items-center break-inside-avoid-column">
+                        <img
+                          src={para.imageUrl}
+                          alt={para.imageAlt ?? ""}
                           data-reader-interactive="true"
-                          style={{
-                            ...styleObj,
-                            color: "inherit",
-                            background: styleObj.backgroundColor ?? "transparent",
-                          }}
-                          className="cursor-pointer"
+                          onClick={() =>
+                            setLightboxImage({
+                              src: para.imageUrl!,
+                              alt: para.imageAlt ?? chapter?.title ?? "",
+                            })
+                          }
+                          className="max-h-[60dvh] max-w-full rounded-[8px] object-contain cursor-zoom-in"
+                        />
+                      </figure>
+                    ) : null}
+
+                    <p
+                      data-para-index={para.index}
+                      className={`ps-prose m-0 indent-[2em] ${
+                        hasSharedAnnotation
+                          ? "underline decoration-[color-mix(in_oklab,var(--accent-vermilion)_48%,transparent)] decoration-dotted underline-offset-[6px]"
+                          : ""
+                      }`}
+                    >
+                      {slices.map((sl, idx) => {
+                        if (sl.marks.length === 0) {
+                          if (para.hasHeimu) {
+                            const revealed = revealedHeimu.has(`${para.id}-${idx}`);
+                            return (
+                              <span
+                                key={idx}
+                                data-reader-interactive="true"
+                                data-revealed={revealed ? "true" : "false"}
+                                onClick={() =>
+                                  setRevealedHeimu((prev) => {
+                                    const next = new Set(prev);
+                                    const k = `${para.id}-${idx}`;
+                                    if (next.has(k)) next.delete(k);
+                                    else next.add(k);
+                                    return next;
+                                  })
+                                }
+                                className="ps-heimu"
+                              >
+                                {sl.text}
+                              </span>
+                            );
+                          }
+                          return <span key={idx}>{sl.text}</span>;
+                        }
+
+                        const topMark = sl.marks[0]!;
+                        const colorVar =
+                          topMark.color === "red"
+                            ? "var(--ps-mark-red)"
+                            : topMark.color === "green"
+                              ? "var(--ps-mark-green)"
+                              : topMark.color === "yellow"
+                                ? "var(--ps-mark-yellow)"
+                                : "var(--ps-mark-gray)";
+                        const fillVar =
+                          topMark.color === "red"
+                            ? "var(--ps-mark-red-fill)"
+                            : topMark.color === "green"
+                              ? "var(--ps-mark-green-fill)"
+                              : topMark.color === "yellow"
+                                ? "var(--ps-mark-yellow-fill)"
+                                : "var(--ps-mark-gray-fill)";
+
+                        const styleObj: CSSProperties =
+                          topMark.style === "fill"
+                            ? { backgroundColor: fillVar, borderRadius: "3px" }
+                            : {
+                                textDecorationLine: "underline",
+                                textDecorationColor: colorVar,
+                                textDecorationStyle: topMark.style === "wave" ? "wavy" : "solid",
+                                textUnderlineOffset: "4px",
+                                textDecorationThickness: "1.5px",
+                              };
+
+                        return (
+                          <mark
+                            key={idx}
+                            data-reader-interactive="true"
+                            style={{
+                              ...styleObj,
+                              color: "inherit",
+                              background: styleObj.backgroundColor ?? "transparent",
+                            }}
+                            className="cursor-pointer"
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              const rect = (
+                                ev.currentTarget as HTMLElement
+                              ).getBoundingClientRect();
+                              setHudVisible(false);
+                              setSelectionState({
+                                paragraphIndex: para.index,
+                                startUtf16: topMark.startUtf16,
+                                endUtf16: topMark.endUtf16,
+                                exact: topMark.exact,
+                                prefix: topMark.prefix,
+                                suffix: topMark.suffix,
+                                dockPosition: computeDockPosition(rect),
+                                activeMark: topMark,
+                                overlappingMarks: sl.marks,
+                              });
+                            }}
+                          >
+                            {sl.text}
+                          </mark>
+                        );
+                      })}
+
+                      {/* Outer-Margin Co-Reading Paragraph Bubble Pill (44x44 touch target, D93 default on) */}
+                      {hasSharedAnnotation ? (
+                        <button
+                          type="button"
+                          data-reader-interactive="true"
+                          aria-label={`查看本段 ${pBubbles.length} 条同读批注`}
                           onClick={(ev) => {
                             ev.stopPropagation();
-                            const rect = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                            setHudVisible(false);
-                            setSelectionState({
-                              paragraphIndex: para.index,
-                              startUtf16: topMark.startUtf16,
-                              endUtf16: topMark.endUtf16,
-                              exact: topMark.exact,
-                              prefix: topMark.prefix,
-                              suffix: topMark.suffix,
-                              dockPosition: computeDockPosition(rect),
-                              activeMark: topMark,
-                              overlappingMarks: sl.marks,
-                            });
+                            setActiveBubbleParagraph(para.index);
                           }}
+                          className="ps-tabular ml-1.5 inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--accent-vermilion)_48%,transparent)] bg-[color-mix(in_oklab,var(--accent-vermilion)_10%,var(--bg-sheet))] px-1.5 text-[11px] text-[var(--accent-vermilion-ink)] align-middle cursor-pointer"
                         >
-                          {sl.text}
-                        </mark>
-                      );
-                    })}
+                          {pBubbles.length}
+                        </button>
+                      ) : null}
+                    </p>
+                  </div>
+                );
+              })}
 
-                    {/* Outer-Margin Co-Reading Paragraph Bubble Pill (44x44 touch target, D93 default on) */}
-                    {hasSharedAnnotation ? (
-                      <button
-                        type="button"
-                        data-reader-interactive="true"
-                        aria-label={`查看本段 ${pBubbles.length} 条同读批注`}
-                        onClick={(ev) => {
-                          ev.stopPropagation();
-                          setActiveBubbleParagraph(para.index);
-                        }}
-                        className="ps-tabular ml-1.5 inline-flex h-[22px] min-w-[22px] items-center justify-center rounded-full border border-[color-mix(in_oklab,var(--accent-vermilion)_48%,transparent)] bg-[color-mix(in_oklab,var(--accent-vermilion)_10%,var(--bg-sheet))] px-1.5 text-[11px] text-[var(--accent-vermilion-ink)] align-middle cursor-pointer"
-                      >
-                        {pBubbles.length}
-                      </button>
-                    ) : null}
-                  </p>
-                </div>
-              );
-            })}
-
-            {/* Natural Chapter Navigation Footer */}
-            <div className="mt-10 mb-8 flex items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-6">
-              <button
-                type="button"
-                data-reader-interactive="true"
-                disabled={chapterIndex <= 0}
-                onClick={() => jumpToChapter(chapterIndex - 1, false, false)}
-                className="ps-ui-label rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] px-4 py-2 text-[13px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-35"
-              >
-                ← 上一章
-              </button>
-              <button
-                type="button"
-                data-reader-interactive="true"
-                disabled={chapterIndex >= chapters.length - 1}
-                onClick={() => jumpToChapter(chapterIndex + 1, false, true)}
-                className="ps-ui-label rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] px-4 py-2 text-[13px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-35"
-              >
-                下一章 →
-              </button>
-            </div>
-          </article>
+              {/* Natural Chapter Navigation Footer */}
+              <div className="mt-10 mb-8 flex items-center justify-between gap-3 border-t border-[var(--border-hair)] pt-6 break-inside-avoid-column">
+                <button
+                  type="button"
+                  data-reader-interactive="true"
+                  disabled={chapterIndex <= 0}
+                  onClick={() => jumpToChapter(chapterIndex - 1, false, false)}
+                  className="ps-ui-label ps-pressable rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] px-4 py-2 text-[13px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-35"
+                >
+                  ← 上一章
+                </button>
+                <button
+                  type="button"
+                  data-reader-interactive="true"
+                  disabled={chapterIndex >= chapters.length - 1}
+                  onClick={() => jumpToChapter(chapterIndex + 1, false, true)}
+                  className="ps-ui-label ps-pressable rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-whisper)] px-4 py-2 text-[13px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-35"
+                >
+                  下一章 →
+                </button>
+              </div>
+            </article>
+          </div>
         )}
       </div>
 
       {/* Subtle Bottom Micro-Footer */}
       {prefs.showHeaderFooterMeta ? (
         <div
-          className={`pointer-events-none flex shrink-0 items-center justify-between px-5 pt-1 text-[11px] text-[var(--ink-muted)] transition-opacity duration-150 ${
+          className={`pointer-events-none flex shrink-0 items-center justify-between pt-1 text-[11px] text-[var(--ink-muted)] transition-opacity duration-150 ${
             hudVisible ? "opacity-0" : "opacity-80"
           }`}
-          style={{ paddingBottom: "calc(8px + var(--ps-safe-bottom))" }}
+          style={{
+            paddingBottom: "calc(8px + var(--ps-safe-bottom))",
+            paddingLeft: "calc(20px + var(--ps-safe-left))",
+            paddingRight: "calc(20px + var(--ps-safe-right))",
+          }}
         >
           <span className="ps-tabular">
             {isComic
@@ -904,9 +1104,11 @@ export function UnifiedReaderView({
       {/* Floating Top HUD (position: fixed — 0px layout shift on reader canvas!) */}
       {hudVisible ? (
         <header
-          className="ps-surface-mist fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-2 border-b border-[var(--border-hair)] px-2 shadow-[var(--ps-shadow-card)]"
+          className="ps-surface-mist ps-hud-top fixed inset-x-0 top-0 z-40 flex items-center justify-between gap-2 border-b border-[var(--border-hair)] shadow-[var(--ps-shadow-card)]"
           style={{
             paddingTop: "var(--ps-safe-top)",
+            paddingLeft: "calc(8px + var(--ps-safe-left))",
+            paddingRight: "calc(8px + var(--ps-safe-right))",
             height: "calc(52px + var(--ps-safe-top))",
           }}
         >
@@ -1036,8 +1238,12 @@ export function UnifiedReaderView({
       {/* Floating Bottom HUD (2-section: Progress Scrub + 4 Clean Functions) */}
       {hudVisible ? (
         <footer
-          className="ps-surface-mist fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-hair)] shadow-[var(--ps-shadow-float)]"
-          style={{ paddingBottom: "var(--ps-safe-bottom)" }}
+          className="ps-surface-mist ps-hud-bottom fixed inset-x-0 bottom-0 z-40 border-t border-[var(--border-hair)] shadow-[var(--ps-shadow-float)]"
+          style={{
+            paddingBottom: "var(--ps-safe-bottom)",
+            paddingLeft: "var(--ps-safe-left)",
+            paddingRight: "var(--ps-safe-right)",
+          }}
         >
           {/* Floating Jump-Back Pill (3-step history) */}
           {jumpStack.length > 0 ? (

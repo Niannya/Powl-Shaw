@@ -144,7 +144,7 @@ export function SelectionDock({
       ) : null}
 
       {/* Main 84px 2-Row Capsule */}
-      <div className="ps-surface-mist relative rounded-[14px] border border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)]">
+      <div className="ps-surface-mist ps-dock-capsule relative rounded-[14px] border border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)]">
         {/* Directional Caret Pointer */}
         <span
           aria-hidden="true"

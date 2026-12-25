@@ -8,6 +8,8 @@ import android.os.Build
 import android.provider.DocumentsContract
 import android.view.Window
 import android.webkit.WebView
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.ActivityResult
 import androidx.core.view.*
 import app.tauri.annotation.*
@@ -19,6 +21,11 @@ class VaultArgs {
     lateinit var op: String
     lateinit var key: String
     var value: String? = null
+}
+
+@InvokeArg
+class BackInterceptArgs {
+    var enabled = false
 }
 
 @InvokeArg
@@ -44,6 +51,11 @@ class SystemChromePlugin(private val host: Activity) : Plugin(host) {
     private var revision = -1L
     private var hidden = false
     private var picker: PickArgs? = null
+    private val backCallback = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            view?.evaluateJavascript("window.dispatchEvent(new CustomEvent('ps-native-back'))", null)
+        }
+    }
 
     companion object {
         @Suppress("DEPRECATION")
@@ -59,6 +71,11 @@ class SystemChromePlugin(private val host: Activity) : Plugin(host) {
     }
 
     override fun load(webView: WebView) {
+        if (view == null) {
+            (host as? ComponentActivity)?.let {
+                it.onBackPressedDispatcher.addCallback(it, backCallback)
+            }
+        }
         view = webView
         webView.post {
             prepare(host.window)
@@ -101,6 +118,15 @@ class SystemChromePlugin(private val host: Activity) : Plugin(host) {
         web.evaluateJavascript("(()=>{const s=document.documentElement?.style;if(!s)return;" +
             "'$names'.split(' ').forEach((n,i)=>s.setProperty('--ps-'+n," +
             "$values[i]/window.devicePixelRatio+'px'))})()", null)
+    }
+
+    @Command
+    fun backIntercept(invoke: Invoke) {
+        val args = invoke.parseArgs(BackInterceptArgs::class.java)
+        host.runOnUiThread {
+            backCallback.isEnabled = args.enabled
+            invoke.resolve()
+        }
     }
 
     @Command

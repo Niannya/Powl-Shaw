@@ -133,6 +133,14 @@ pub fn init(app: &AppHandle) -> Result<(PathBuf, Vault)> {
     }
     Ok((root, vault))
 }
+pub fn back_intercept(app: &AppHandle, enabled: bool) -> Result<V> {
+    #[cfg(target_os = "android")]
+    call(app, "backIntercept", json!({"enabled": enabled}))?;
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, enabled);
+    Ok(V::Null)
+}
+
 pub fn chrome(app: &AppHandle, state: &V) -> Result<V> {
     let hex = state["surfaceHex"].as_str().context("surface")?;
     ensure!(

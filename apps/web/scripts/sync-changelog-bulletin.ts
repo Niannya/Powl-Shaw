@@ -51,9 +51,22 @@ const SANITIZE_OPTIONS: sanitizeHtml.IOptions = {
   },
 };
 
-const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v0.3.0）";
+const SUMMARY_MD = "破晓站点与客户端近期更新日志（截至 v3.0.1）";
 
-const DETAIL_HTML = `<h3>v0.3.0（2026-12-25）</h3>
+const DETAIL_HTML = `<h3>v3.0.1（2026-12-25）</h3>
+<ul>
+<li><strong>根治 Android 正式包冷启动闪退与发版 DEX 门禁加固</strong>：修复 <code>v3.0.0</code> Android Release 混淆构建漏引标准 <code>proguard-android-optimize.txt</code> 导致 R8 裁除 Jackson 枚举反射方法引发的启动闪退；补齐 <code>proguard-rules.pro</code> 反射保留规则，并新增发版前 DEX 枚举/类/16 KiB 对齐自动化门禁脚本。</li>
+<li><strong>五端安装包大幅瘦身与按架构分包</strong>：为 Rust Release 启用 <code>opt-level="s"</code>、Thin LTO 与符号剥离；Android 新增精简 <code>arm64-v8a</code> 正式签名安装包（由 156 MB 降至约 25 MB，网页下载默认优先匹配），同时保留瘦身后的四架构通用 APK 与 AAB；macOS 拆分为 Apple Silicon（arm64）与 Intel（x64）独立包。</li>
+<li><strong>移动端阅读器真分页、手势与 Android 16 预测性返回</strong>：重构阅读器真多栏横向分页与 1:1 跟手滑动翻页，修复单点跨章问题；补齐 Android WebView 长按划词 <code>selectionchange</code> 稳态监听、横屏安全区避让、抽屉 1:1 下拉关闭手势与 Android 16 预测性返回单一状态机。</li>
+<li><strong>全页面视觉与稳定性精修</strong>：恢复客户端 V3 温润圆角令牌（修复空白书架图标盒等直角退化），补齐移动端原生触控反馈与底导 12px 中文无障碍规范，清理共读空编号/假零统计、展厅空虚线印章、文库空序号与双文件选择器冲突，并加固客户端启动容错水合。</li>
+</ul>
+<h3>v3.0.0（2026-12-25）</h3>
+<ul>
+<li><strong>全平台阅读器 V3（Tauri v2 五端统一架构）正式发布</strong>：一套代码覆盖 Android / iOS / Windows / macOS / Linux，彻底移除旧版副 WebView 与网页登录回跳，直连 45 路径全原生 <code>/api/mobile/*</code> 接口与迁移 <code>0016</code>（65 表）。</li>
+<li><strong>四栏分治架构与纯净零演示书架</strong>：<code>书架 / 共读 / 破晓 / 我的</code> 全原生重构，采用「破晓素纸 × 现代温润器物感」设计令牌（全仓对比度门禁 2,924 项 0 违规）；书架仅收纳导入精装电子书与已报名共读书，破晓文库仅在站内独立阅读器阅览绝不入架。</li>
+<li><strong>满屏沉浸阅读器与 84px 极简悬浮划线胶囊</strong>：支持 8 格式流式导入与真封面提取、FTS5 真实全文检索与查词、扫描线重叠划线、正文共读点线气泡、WebDAV/S3 免跳转云盘同步、阅读仪表盘长图报告、应用锁与 <code>v0.3.0</code> 同包名无损覆盖升级。</li>
+</ul>
+<h3>v0.3.0（2026-12-25）</h3>
 <ul>
 <li><strong>本地优先移动阅读器 V2（App V2）上线</strong>：全新四栏直白导航（书架 / 共读 / 社区 / 我的）、单版素纸案头大笺与 <code>@container</code> 三档微腰封文库书封、夹页划词坞原位撤销、<code>&lt;=56dvh</code> 零滚动两级排版盘、角色感知极暗夜读、当月七列双编码阅读月历、三变体虚拟季刊扉页与 <code>3:4</code> 竖幅纯净活版藏书票，随包 6 族 46 枚开源字体离线可用（全仓对比度门禁扩至 2,900 项 0 违规）。</li>
 <li><strong>无脚本隔离阅读核、全格式支持与原生双分区存储</strong>：采用补丁版 <code>foliate-js</code> 隔离沙箱（禁 <code>allow-scripts</code>、支持会话自动续期）与标准原生 SQLite 双物理分区 20 表（个人书架与站内账号隔离、无 SQLCipher、16 KiB 页对齐、FTS5 <code>secure-delete=1</code>）；支持 EPUB、固定版式图文 EPUB、CBZ/ZIP 漫画 0px 无白裂双页、Markdown 与 TXT 原始字节重解重绑，完整支持 Android 16 预测性返回与系统文件导出。</li>

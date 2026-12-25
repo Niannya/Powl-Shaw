@@ -1,6 +1,6 @@
 {
   "productName": "破晓",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "identifier": "com.powlshaw.app",
   "build": {
     "frontendDist": "../dist",

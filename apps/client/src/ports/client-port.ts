@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import type {
   AppLockConfig,
   AppearancePrefs,
@@ -78,8 +79,9 @@ export interface ImportedBookInput {
 }
 
 export interface ClientPort {
-  // System chrome & window
+  // System chrome, predictive back & window
   applySystemChrome(state: SystemChromeState): Promise<void>;
+  setBackIntercept(enabled: boolean): Promise<void>;
   getAppearancePrefs(): Promise<AppearancePrefs>;
   saveAppearancePrefs(prefs: AppearancePrefs): Promise<void>;
   getTypographyPrefs(): Promise<ReaderTypographyPrefs>;
@@ -354,6 +356,7 @@ function createZeroDemoWebAdapter(): ClientPort {
         meta.content = state.surfaceHex;
       }
     },
+    async setBackIntercept() {},
     async getAppearancePrefs() {
       return { ...DEFAULT_APPEARANCE_PREFS, ...lsGet<Partial<AppearancePrefs>>("appearance", {}) };
     },
@@ -970,6 +973,7 @@ function createTauriClientAdapter(): ClientPort {
   return {
     ...fallback,
     applySystemChrome: (state) => tauriInvoke("chrome_apply", { state }),
+    setBackIntercept: (enabled) => tauriInvoke("back_intercept_set", { enabled }),
     getAppearancePrefs: () => tauriInvoke("prefs_get_appearance"),
     saveAppearancePrefs: (prefs) => tauriInvoke("prefs_save_appearance", { prefs }),
     getTypographyPrefs: () => tauriInvoke("prefs_get_typography"),
@@ -1061,4 +1065,72 @@ export function getClientPort(): ClientPort {
     cachedPort = isTauriRuntime() ? createTauriClientAdapter() : createZeroDemoWebAdapter();
   }
   return cachedPort;
+}
+
+// ============================================================================
+// Single State Machine for Android 16 Predictive Back (`ps-native-back`)
+// ============================================================================
+interface BackStackEntry {
+  readonly id: number;
+  handler: () => void;
+}
+
+const backStack: BackStackEntry[] = [];
+let nextBackId = 1;
+let backBridgeBound = false;
+let lastInterceptSent: boolean | null = null;
+
+function syncNativeBackIntercept(): void {
+  const shouldIntercept = backStack.length > 0;
+  if (lastInterceptSent === shouldIntercept) return;
+  lastInterceptSent = shouldIntercept;
+  void getClientPort()
+    .setBackIntercept(shouldIntercept)
+    .catch(() => {});
+}
+
+export function bindNativeBackBridge(): () => void {
+  if (typeof window === "undefined") return () => {};
+  if (backBridgeBound) {
+    syncNativeBackIntercept();
+    return () => {};
+  }
+  backBridgeBound = true;
+  const onNativeBack = () => {
+    const top = backStack[backStack.length - 1];
+    if (top) {
+      top.handler();
+    }
+  };
+  window.addEventListener("ps-native-back", onNativeBack);
+  syncNativeBackIntercept();
+  return () => {
+    window.removeEventListener("ps-native-back", onNativeBack);
+    backBridgeBound = false;
+    lastInterceptSent = null;
+  };
+}
+
+/**
+ * Registers a LIFO back handler while `active` is true.
+ * When the stack becomes empty, Android predictive-back-to-home is re-enabled natively.
+ */
+export function useBackHandler(active: boolean, handler: () => void): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    if (!active) return;
+    const entry: BackStackEntry = {
+      id: nextBackId++,
+      handler: () => handlerRef.current(),
+    };
+    backStack.push(entry);
+    syncNativeBackIntercept();
+    return () => {
+      const idx = backStack.findIndex((item) => item.id === entry.id);
+      if (idx >= 0) backStack.splice(idx, 1);
+      syncNativeBackIntercept();
+    };
+  }, [active]);
 }

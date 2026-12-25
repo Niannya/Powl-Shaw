@@ -16,6 +16,7 @@ import {
 } from "@/lib/v3-tokens";
 import { ExcerptCardModal } from "@/reader/ExcerptAndLightbox";
 import { NoteQuickEditor } from "@/reader/NoteQuickEditor";
+import { useBackHandler } from "@/ports/client-port";
 import type {
   AppLockConfig,
   AppearancePrefs,
@@ -89,10 +90,17 @@ export interface ProfileDashboardViewProps {
 }
 
 function formatDuration(minutes: number): string {
-  if (minutes < 60) return `${minutes}分`;
+  if (minutes < 60) return `${minutes} 分`;
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  return m > 0 ? `${h}时${m}分` : `${h}小时`;
+  return m > 0 ? `${h} 时 ${m} 分` : `${h} 小时`;
+}
+
+function formatDurationParts(minutes: number): { readonly num: string; readonly unit: string } {
+  if (minutes < 60) return { num: String(minutes), unit: "分" };
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m > 0 ? { num: `${h}h${m}`, unit: "m" } : { num: String(h), unit: "小时" };
 }
 
 function formatBytes(bytes: number): string {
@@ -150,6 +158,33 @@ export function ProfileDashboardView({
   const [notesColorFilter, setNotesColorFilter] = useState<HighlightColor | "all">("all");
   const [editingMark, setEditingMark] = useState<ReaderHighlightMark | null>(null);
   const [excerptMark, setExcerptMark] = useState<ReaderHighlightMark | null>(null);
+
+  useBackHandler(
+    Boolean(
+      excerptMark ||
+      editingMark ||
+      aboutOpen ||
+      privacyOpen ||
+      storageOpen ||
+      byosOpen ||
+      notesOpen ||
+      reportOpen ||
+      accountOpen ||
+      inboxOpen,
+    ),
+    () => {
+      if (excerptMark) setExcerptMark(null);
+      else if (editingMark) setEditingMark(null);
+      else if (aboutOpen) setAboutOpen(false);
+      else if (privacyOpen) setPrivacyOpen(false);
+      else if (storageOpen) setStorageOpen(false);
+      else if (byosOpen) setByosOpen(false);
+      else if (notesOpen) setNotesOpen(false);
+      else if (reportOpen) setReportOpen(false);
+      else if (accountOpen) setAccountOpen(false);
+      else if (inboxOpen) setInboxOpen(false);
+    },
+  );
 
   // Account edit form
   const [profileName, setProfileName] = useState(session?.displayName ?? "");
@@ -376,15 +411,15 @@ export function ProfileDashboardView({
                   <div className="ps-display-title text-[18px] text-[var(--ink-primary)]">
                     本机私人书架
                   </div>
-                  <p className="ps-ui-label mt-0.5 mb-0 text-[12.5px] text-[var(--ink-muted)]">
-                    登录破晓账号以开启共读、书友圈与展厅互动
+                  <p className="ps-ui-label mt-1 mb-0 text-[12px] leading-snug text-[var(--ink-muted)] [text-wrap:pretty]">
+                    登录后开启共读、书友圈与展厅
                   </p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={onOpenLogin}
-                className="ps-ui-label shrink-0 rounded-full border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[13px] text-[var(--bg-sheet)] cursor-pointer"
+                className="ps-ui-label ps-pressable min-h-[40px] shrink-0 rounded-full border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 py-2 text-[13px] text-[var(--bg-sheet)] cursor-pointer"
               >
                 登录 / 注册
               </button>
@@ -414,24 +449,29 @@ export function ProfileDashboardView({
             </button>
           </div>
 
-          {/* 4 KPI Cells */}
+          {/* 4 KPI Cells (Refactoring UI §4.4 baseline-aligned value + secondary unit) */}
           <div className="mb-4 grid grid-cols-4 gap-2">
             {(
               [
-                { label: "累计时长", value: formatDuration(stats.totalMinutes) },
-                { label: "本月天数", value: `${stats.monthActiveDays}天` },
-                { label: "已读完", value: `${stats.finishedCount}本` },
-                { label: "全部笔记", value: `${stats.notesCount}条` },
+                { label: "累计时长", ...formatDurationParts(stats.totalMinutes) },
+                { label: "本月天数", num: String(stats.monthActiveDays), unit: "天" },
+                { label: "已读完", num: String(stats.finishedCount), unit: "本" },
+                { label: "全部笔记", num: String(stats.notesCount), unit: "条" },
               ] as const
             ).map((kpi) => (
               <div
                 key={kpi.label}
-                className="rounded-[11px] bg-[var(--bg-whisper)] px-2.5 py-2.5 text-center"
+                className="rounded-[12px] bg-[var(--bg-whisper)] px-2 py-2.5 text-center"
               >
-                <div className="ps-tabular text-[16px] font-medium text-[var(--ink-stat-emphasis,var(--ink-primary))]">
-                  {kpi.value}
+                <div className="flex items-baseline justify-center gap-0.5">
+                  <span className="ps-tabular text-[18px] leading-none font-medium text-[var(--ink-stat-emphasis,var(--ink-primary))]">
+                    {kpi.num}
+                  </span>
+                  <span className="ps-ui-label text-[11px] text-[var(--ink-muted)]">
+                    {kpi.unit}
+                  </span>
                 </div>
-                <div className="ps-ui-label mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                <div className="ps-ui-label mt-1.5 text-[11.5px] text-[var(--ink-muted)]">
                   {kpi.label}
                 </div>
               </div>

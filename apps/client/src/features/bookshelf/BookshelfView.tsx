@@ -10,6 +10,7 @@ import {
   WarmDrawer,
 } from "@/components/primitives";
 import { HardcoverCover } from "./HardcoverCover";
+import { isTauriRuntime, useBackHandler } from "@/ports/client-port";
 import type { ShelfBook, ShelfGroup, StorageMode } from "@/ports/types";
 
 type IntentFilter = "all" | "reading" | "coreading" | "finished" | string;
@@ -97,6 +98,44 @@ export function BookshelfView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
+
+  useBackHandler(
+    Boolean(
+      assignGroupTargetIds ||
+      detailBook ||
+      editBook ||
+      activeMenuBook ||
+      groupDialogOpen ||
+      importMenuOpen ||
+      viewMenuOpen ||
+      searchOpen ||
+      selecting,
+    ),
+    () => {
+      if (assignGroupTargetIds) setAssignGroupTargetIds(null);
+      else if (detailBook) setDetailBook(null);
+      else if (editBook) setEditBook(null);
+      else if (activeMenuBook) setActiveMenuBook(null);
+      else if (groupDialogOpen) setGroupDialogOpen(false);
+      else if (importMenuOpen) setImportMenuOpen(false);
+      else if (viewMenuOpen) setViewMenuOpen(false);
+      else if (searchOpen) {
+        setSearchOpen(false);
+        setSearchQuery("");
+      } else if (selecting) {
+        setSelecting(false);
+        setSelectedIds(new Set());
+      }
+    },
+  );
+
+  const triggerCopyImport = () => {
+    if (isTauriRuntime()) {
+      onImportNativePicker("copy");
+    } else {
+      fileInputRef.current?.click();
+    }
+  };
 
   // Single compact "Continue Reading" book (most recently opened)
   const continueBook = useMemo(() => {
@@ -223,6 +262,19 @@ export function BookshelfView({
             支持 EPUB / TXT / MD / CBZ / ZIP / MOBI / AZW3
           </p>
         </div>
+      ) : null}
+
+      {/* Click-outside backdrop to dismiss open view/import popovers cleanly */}
+      {viewMenuOpen || importMenuOpen ? (
+        <button
+          type="button"
+          aria-label="关闭菜单"
+          onClick={() => {
+            setViewMenuOpen(false);
+            setImportMenuOpen(false);
+          }}
+          className="fixed inset-0 z-30 border-0 bg-transparent p-0 cursor-default"
+        />
       ) : null}
 
       {/* Top 52px Clean Header or Multi-Select Action Header */}
@@ -387,8 +439,7 @@ export function BookshelfView({
                     type="button"
                     onClick={() => {
                       setImportMenuOpen(false);
-                      onImportNativePicker("copy");
-                      fileInputRef.current?.click();
+                      triggerCopyImport();
                     }}
                     className="flex w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 py-2.5 text-left text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
                   >
@@ -490,16 +541,7 @@ export function BookshelfView({
           icon="book-open"
           title="从第一本书开始"
           description="书架仅收纳你导入的个人电子书与已报名共读书，保持纯净零预装。支持 EPUB、固定版式 EPUB、TXT、Markdown、CBZ、ZIP、MOBI 与 AZW3。"
-          primaryAction={
-            <ArictiaButton
-              onClick={() => {
-                onImportNativePicker("copy");
-                fileInputRef.current?.click();
-              }}
-            >
-              导入本地电子书
-            </ArictiaButton>
-          }
+          primaryAction={<ArictiaButton onClick={triggerCopyImport}>导入本地电子书</ArictiaButton>}
           secondaryActions={
             <>
               <button

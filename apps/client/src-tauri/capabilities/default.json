@@ -4,6 +4,7 @@
     "main"
   ],
   "permissions": [
+    "allow-back-intercept-set",
     "allow-prefs-get-appearance",
     "allow-prefs-save-appearance",
     "allow-prefs-get-typography",

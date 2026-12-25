@@ -39,9 +39,15 @@ regex = "1"
 [profile.dev]
 debug = 0
 
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+
 [package]
 name = "powlshaw-client"
-version = "3.0.0"
+version = "3.0.1"
 edition.workspace = true
 publish.workspace = true
 

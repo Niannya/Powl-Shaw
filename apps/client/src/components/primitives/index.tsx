@@ -475,6 +475,15 @@ export function WarmDrawer({
   scrimLight?: boolean;
   children: ReactNode;
 }>) {
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const scrimRef = useRef<HTMLButtonElement | null>(null);
+  const dragRef = useRef<{ startY: number; startTime: number; active: boolean; lastDy: number }>({
+    startY: 0,
+    startTime: 0,
+    active: false,
+    lastDy: 0,
+  });
+
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -489,6 +498,18 @@ export function WarmDrawer({
 
   if (!open) return null;
 
+  const resetDragStyles = () => {
+    const panel = panelRef.current;
+    const scrim = scrimRef.current;
+    if (panel) {
+      panel.removeAttribute("data-dragging");
+      panel.style.transform = "";
+    }
+    if (scrim) {
+      scrim.style.opacity = "";
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -498,44 +519,102 @@ export function WarmDrawer({
     >
       {/* Translucent scrim keeping reader paper live & visible */}
       <button
+        ref={scrimRef}
         type="button"
         aria-label="收起面板"
         onClick={onClose}
-        className="fixed inset-0 border-0 p-0 cursor-default"
+        className="ps-sheet-scrim fixed inset-0 border-0 p-0 cursor-default"
         style={{
           backgroundColor: scrimLight ? "var(--ps-reader-scrim)" : "var(--bg-backdrop)",
         }}
       />
 
-      {/* Drawer body */}
+      {/* Drawer body with 1:1 pointer swipe-to-dismiss on mobile sheet header */}
       <div
-        className={`ps-surface-mist relative z-10 flex w-full flex-col overflow-hidden rounded-t-[var(--ps-radius-drawer)] border-t border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)] sm:h-full sm:max-h-none sm:w-[388px] sm:rounded-t-none sm:rounded-l-[var(--ps-radius-drawer)] sm:border-t-0 sm:border-l ${maxHeightClass}`}
+        ref={panelRef}
+        className={`ps-surface-mist ps-sheet-panel relative z-10 flex w-full flex-col overflow-hidden rounded-t-[var(--ps-radius-drawer)] border-t border-[var(--ps-border-card-strong)] shadow-[var(--ps-shadow-float)] sm:h-full sm:max-h-none sm:w-[388px] sm:rounded-t-none sm:rounded-l-[var(--ps-radius-drawer)] sm:border-t-0 sm:border-l ${maxHeightClass}`}
         style={{
           paddingBottom: "var(--ps-safe-bottom)",
+          paddingLeft: "var(--ps-safe-left)",
+          paddingRight: "var(--ps-safe-right)",
         }}
       >
-        {/* Subtle handle for mobile sheet */}
-        <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
-          <span className="h-1 w-9 rounded-full bg-[var(--border-control)] opacity-50" />
-        </div>
-
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hair)] px-4 py-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            {headerLeft}
-            <h2 className="ps-display-title m-0 truncate text-[16px] text-[var(--ink-primary)]">
-              {title}
-            </h2>
+        {/* Subtle handle + draggable top region for mobile bottom sheet */}
+        <div
+          className="flex touch-pan-x flex-col"
+          onPointerDown={(e) => {
+            if (window.innerWidth >= 640 || e.button !== 0) return;
+            if ((e.target as HTMLElement).closest("button")) return;
+            dragRef.current = {
+              startY: e.clientY,
+              startTime: performance.now(),
+              active: true,
+              lastDy: 0,
+            };
+            panelRef.current?.setAttribute("data-dragging", "true");
+            e.currentTarget.setPointerCapture(e.pointerId);
+          }}
+          onPointerMove={(e) => {
+            if (!dragRef.current.active) return;
+            const rawDy = e.clientY - dragRef.current.startY;
+            const dy = rawDy >= 0 ? rawDy : rawDy * 0.18;
+            dragRef.current.lastDy = dy;
+            const panel = panelRef.current;
+            const scrim = scrimRef.current;
+            if (panel) {
+              panel.style.transform = `translate3d(0, ${Math.round(dy)}px, 0)`;
+            }
+            if (scrim && panel) {
+              const h = Math.max(180, panel.offsetHeight);
+              const progress = Math.max(0, Math.min(1, 1 - Math.max(0, dy) / h));
+              scrim.style.opacity = String(progress);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (!dragRef.current.active) return;
+            dragRef.current.active = false;
+            try {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            } catch {
+              // ignore if capture already released
+            }
+            const dy = dragRef.current.lastDy;
+            const dt = Math.max(16, performance.now() - dragRef.current.startTime);
+            const velocity = dy / dt;
+            const panelH = panelRef.current?.offsetHeight ?? 320;
+            resetDragStyles();
+            if (dy > Math.min(120, panelH * 0.34) || (dy > 28 && velocity > 0.45)) {
+              onClose();
+            }
+          }}
+          onPointerCancel={() => {
+            if (!dragRef.current.active) return;
+            dragRef.current.active = false;
+            resetDragStyles();
+          }}
+        >
+          <div className="flex justify-center pt-2.5 pb-1 sm:hidden" aria-hidden="true">
+            <span className="h-1 w-10 rounded-full bg-[var(--border-control)] opacity-45" />
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {headerRight}
-            <button
-              type="button"
-              aria-label="关闭"
-              onClick={onClose}
-              className="ps-touch-btn -mr-1.5 flex items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-            >
-              <Icon name="x" size={18} />
-            </button>
+
+          <div className="flex items-center justify-between gap-2 border-b border-[var(--border-hair)] px-4 py-2.5">
+            <div className="flex min-w-0 items-center gap-2">
+              {headerLeft}
+              <h2 className="ps-display-title m-0 truncate text-[16px] text-[var(--ink-primary)]">
+                {title}
+              </h2>
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              {headerRight}
+              <button
+                type="button"
+                aria-label="关闭"
+                onClick={onClose}
+                className="ps-touch-btn ps-pressable -mr-1.5 flex items-center justify-center rounded-full border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+              >
+                <Icon name="x" size={18} />
+              </button>
+            </div>
           </div>
         </div>
 
@@ -560,20 +639,25 @@ export function EmptyPlate({
   secondaryActions?: ReactNode;
 }>) {
   return (
-    <div className="mx-auto flex max-w-[420px] flex-col items-center justify-center px-6 py-14 text-center">
+    <div className="mx-auto flex max-w-[400px] flex-col items-center justify-center px-6 py-12 text-center">
       <div
-        className="mb-5 flex h-16 w-16 items-center justify-center rounded-2xl border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)]"
-        style={{ boxShadow: "var(--ps-shadow-card)" }}
+        className="mb-5 flex h-16 w-16 items-center justify-center rounded-[16px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] text-[var(--ink-secondary)]"
+        style={{
+          boxShadow:
+            "inset 0 1px 0 color-mix(in oklab, var(--bg-sheet) 70%, transparent), var(--ps-shadow-card)",
+        }}
       >
         <Icon name={icon} size={26} />
       </div>
-      <h2 className="ps-display-title m-0 text-[20px] text-[var(--ink-primary)]">{title}</h2>
-      <p className="mt-2.5 mb-0 text-[14px] leading-relaxed text-[var(--ink-secondary)]">
+      <h2 className="ps-display-title m-0 text-[20px] leading-snug text-[var(--ink-primary)]">
+        {title}
+      </h2>
+      <p className="ps-prose mt-2.5 mb-0 max-w-[32ch] text-[14px] leading-[1.7] text-[var(--ink-secondary)]">
         {description}
       </p>
       {primaryAction ? <div className="mt-6">{primaryAction}</div> : null}
       {secondaryActions ? (
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-x-5 gap-y-2">
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2.5">
           {secondaryActions}
         </div>
       ) : null}
