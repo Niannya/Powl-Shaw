@@ -191,16 +191,16 @@ describe("GET /api/app/version", () => {
 
   it("returns clean fallback payload pointing to /releases/latest when both API and Atom fail", async () => {
     vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("network down"));
-    const mobilePkg = (await import("../apps/mobile/package.json")).default;
+    const clientPkg = (await import("../apps/client/package.json")).default;
     const { GET } = await import("../apps/web/src/app/api/app/version/route");
     const response = await GET();
     expect(response.status).toBe(200);
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
-    expect(json["latestVersion"]).toBe(mobilePkg.version);
-    expect(json["latestVersion"]).toBe("0.3.0");
+    expect(json["latestVersion"]).toBe(clientPkg.version);
+    expect(json["latestVersion"]).toBe("3.0.0");
     expect(json["notesSummary"]).toEqual(
-      expect.arrayContaining([expect.stringContaining("本地优先移动阅读器 V2")]),
+      expect.arrayContaining([expect.stringContaining("Tauri v2")]),
     );
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });

@@ -3,7 +3,7 @@ name: Mobile App Release (Android & iOS)
 on:
   push:
     tags:
-      - "app-v*"
+      - "app-v0.*"
   workflow_dispatch:
     inputs:
       version:
