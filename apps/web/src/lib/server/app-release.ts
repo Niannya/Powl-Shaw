@@ -451,7 +451,6 @@ export async function resolveTaggedAssetTarget(
   platform: AppDownloadPlatform,
 ): Promise<TaggedAssetTarget | null> {
   if (!APP_TAG_RE.test(tagName)) return null;
-  const ext = platform === "android" ? ".apk" : ".ipa";
   const cacheKey = `${tagName}:${platform}`;
 
   // Reuse recent tag target metadata to avoid exhausting unauthenticated GitHub API quota.
