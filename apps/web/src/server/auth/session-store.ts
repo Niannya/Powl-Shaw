@@ -23,6 +23,20 @@ import { clearedSessionCookies } from "../proxy/internal-signature";
 export const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 export const SESSION_RENEW_AFTER_MS = 24 * 60 * 60 * 1000;
 
+export interface DeviceSessionOptions {
+  kind: "device";
+  deviceLabel?: string;
+  devicePlatform?: string;
+  appVersion?: string;
+  prepareToken?: (sessionId: string) => string;
+  recordIssue?: (
+    tx: Pick<LibsqlClient, "execute">,
+    userId: string,
+    session: IssuedSession,
+  ) => Promise<void>;
+}
+export type SessionOptions = { kind: "web"; parentSessionId?: string } | DeviceSessionOptions;
+
 export interface IssuedSession {
   sessionId: string;
   token: string;
@@ -64,8 +78,28 @@ export async function persistSession(
   userId: string,
   session: IssuedSession,
   now: Date = new Date(),
-  options: { kind: "web"; parentSessionId?: string } | { kind: "device" } = { kind: "web" },
+  options: SessionOptions = { kind: "web" },
 ): Promise<void> {
+  if (options.kind === "device" && options.deviceLabel) {
+    if (options.prepareToken) session.token = options.prepareToken(session.sessionId);
+    await executor.execute({
+      sql: `INSERT INTO sessions(id,user_id,token_hash,expires_at,created_at,session_kind,device_label,device_platform,app_version,last_seen_at)
+ VALUES(?,?,?,?,?,'device',?,?,?,?)`,
+      args: [
+        session.sessionId,
+        userId,
+        hashSessionToken(session.token, "device"),
+        session.expiresAt.toISOString(),
+        now.toISOString(),
+        options.deviceLabel,
+        options.devicePlatform ?? null,
+        options.appVersion ?? null,
+        now.toISOString(),
+      ],
+    });
+    await options.recordIssue?.(executor, userId, session);
+    return;
+  }
   await executor.execute({
     sql: `INSERT INTO sessions (id, user_id, token_hash, expires_at, created_at,session_kind,parent_session_id)
           VALUES (?, ?, ?, ?, ?,?,?)`,
@@ -81,14 +115,35 @@ export async function persistSession(
   });
 }
 
+export async function getLiveDevice(client: LibsqlClient, token: string, now = new Date()) {
+  const actor = await getSessionActor(client, token, now, "device");
+  if (!actor) return null;
+  const hash = hashSessionToken(token, "device");
+  const device = (
+    await client.execute({
+      sql: "SELECT id,expires_at,device_label,device_platform,app_version,last_seen_at FROM sessions WHERE token_hash=? AND session_kind='device' AND user_id=? AND expires_at>?",
+      args: [hash, actor.id, now.toISOString()],
+    })
+  ).rows[0];
+  if (!device) return null;
+  const cutoff = new Date(now.getTime() - SESSION_RENEW_AFTER_MS).toISOString();
+  if (!device["last_seen_at"] || String(device["last_seen_at"]) <= cutoff)
+    await client.execute({
+      sql: "UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND session_kind='device' AND (last_seen_at IS NULL OR last_seen_at<=?)",
+      args: [now.toISOString(), hash, cutoff],
+    });
+  return { actor, device, token };
+}
+
 export async function createSession(
   client: LibsqlClient,
   userId: string,
   now: Date = new Date(),
   ttlMs: number = SESSION_TTL_MS,
+  options?: SessionOptions,
 ): Promise<IssuedSession> {
   const session = prepareSession(now, ttlMs);
-  await persistSession(client, userId, session, now);
+  await persistSession(client, userId, session, now, options);
   return session;
 }
 

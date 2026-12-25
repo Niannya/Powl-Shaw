@@ -30,6 +30,12 @@ const CAS_FILE_PATTERN = /^[0-9a-f]{64}\.age$/u;
 
 const TABLE_SET = new Set<string>(TABLE_NAMES);
 
+// Only the FTS pair shares rowids. All five WITHOUT ROWID tables, including
+// circle_book_list_items, round-trip through their declared keys alone.
+function preservesRowid(name: TableName): boolean {
+  return name === "search_documents" || name === "search_documents_fts";
+}
+
 /** `age` v1 emits this ASCII header before the stanza body. */
 const AGE_MAGIC = new Uint8Array(Buffer.from("age-encryption.org/v1\n", "utf8"));
 
@@ -229,11 +235,7 @@ export async function dumpDatabase(
   const publicAskboxIds: string[] = [];
   try {
     for (const name of TABLE_NAMES) {
-      // Only the FTS pair needs aligned rowids. Composite-key tables have none.
-      const projection =
-        name === "search_documents" || name === "search_documents_fts"
-          ? "rowid AS __rowid, *"
-          : "*";
+      const projection = preservesRowid(name) ? "rowid AS __rowid, *" : "*";
       const result = await tx.execute(`SELECT ${projection} FROM ${quoteIdentifier(name)}`);
       const rows = result.rows.map((row) => {
         const encoded: Record<string, unknown> = {};
@@ -1189,7 +1191,6 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
         errors.push(`unknown table in dump: ${table.name}`);
         continue;
       }
-      const isFts = table.name === "search_documents_fts";
       restoreStatements.push(`DELETE FROM ${quoteIdentifier(table.name)}`);
       if (table.rows.length === 0) {
         counts[table.name] = 0;
@@ -1202,8 +1203,7 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
         }
       }
       const columns = [...columnSet];
-      const needsExplicitRowid =
-        isFts || (table.name === "search_documents" && !columnSet.has("rowid"));
+      const needsExplicitRowid = preservesRowid(table.name) && !columnSet.has("rowid");
       const columnSql = columns.map(quoteIdentifier).join(", ");
       const placeholders = columns.map(() => "?").join(", ");
       const sql = needsExplicitRowid

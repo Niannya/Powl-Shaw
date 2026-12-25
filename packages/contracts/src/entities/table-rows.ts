@@ -35,6 +35,8 @@ import type {
   AskboxMuteRow,
 } from "./reviews.ts";
 import type {
+  CircleBookListRow,
+  CircleBookListItemRow,
   MarginBubbleRow,
   MarginBubbleReplyRow,
   MarginBubbleReactionRow,
@@ -161,6 +163,8 @@ export interface TableRows {
     consumed_at: string | null;
     created_at: string;
   };
+  circle_book_lists: CircleBookListRow;
+  circle_book_list_items: CircleBookListItemRow;
   local_reading_shares: {
     id: string;
     user_id: string;

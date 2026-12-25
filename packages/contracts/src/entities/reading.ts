@@ -101,6 +101,27 @@ export interface ReadingEssayRow {
   updated_at: string;
 }
 
+export interface CircleBookListRow {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string;
+  visibility: "public" | "members_only" | "private_self";
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  deleted_at: string | null;
+}
+
+export interface CircleBookListItemRow {
+  list_id: string;
+  share_id: string;
+  user_id: string;
+  sort_order: number;
+  recommendation: string;
+  added_at: string;
+}
+
 export interface ReadingBookmarkRow {
   id: string;
   book_id: string;

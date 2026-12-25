@@ -1,0 +1,141 @@
+mod commands;
+mod native;
+mod reader;
+mod remote;
+mod sync;
+use ps_reader_host::ReaderHost;
+use serde_json::Value;
+use std::sync::{Arc, Mutex};
+use tauri::{
+    Manager,
+    ipc::{InvokeBody, Request},
+};
+
+#[derive(Default)]
+struct State {
+    client: Mutex<Option<commands::Client>>,
+    host: Arc<ReaderHost>,
+}
+
+async fn dispatch(
+    name: &'static str,
+    webview: tauri::Webview,
+    request: Request<'_>,
+) -> Result<Value, String> {
+    let InvokeBody::Json(args) = request.body() else {
+        return Err("invalid_input".into());
+    };
+    let fields = fields(name).ok_or("invalid_command")?;
+    if !args
+        .as_object()
+        .is_some_and(|obj| obj.keys().all(|key| fields.contains(&key.as_str())))
+    {
+        return Err("invalid_input".into());
+    }
+    if webview.label() != "main" || args.to_string().len() > 8 * 1024 * 1024 {
+        return Err("invalid_input".into());
+    }
+    let app = webview.app_handle().clone();
+    let args = args.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if name == "chrome_apply" {
+            return native::chrome(&app, &args["state"]);
+        }
+        let state = app.state::<State>();
+        let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
+        if guard.is_none() {
+            *guard = Some(commands::Client::open(&app, state.host.clone())?);
+        }
+        guard.as_mut().unwrap().execute(name, &args, &app)
+    })
+    .await
+    .map_err(|_| "task_failed")?
+    .map_err(|e| {
+        if let Some(status) = e.downcast_ref::<reqwest::Error>().and_then(|e| e.status()) {
+            return format!("http_{}", status.as_u16());
+        }
+        if let Some(code) = e.downcast_ref::<remote::ApiError>() {
+            return code.to_string();
+        }
+        format!("{name}_failed")
+    })
+}
+macro_rules! commands {
+    ($($name:ident($($arg:literal),*)),+ $(,)?) => {
+        fn fields(name:&str)->Option<&'static [&'static str]>{
+            match name { $(stringify!($name)=>Some(&[$($arg),*]),)+ _=>None }
+        }
+        $(#[tauri::command]
+        async fn $name(webview:tauri::Webview,request:Request<'_>)->Result<Value,String>{
+            dispatch(stringify!($name),webview,request).await
+        })+
+        fn register(builder:tauri::Builder<tauri::Wry>)->tauri::Builder<tauri::Wry>{
+            builder.invoke_handler(tauri::generate_handler![$($name),+])
+        }
+    }
+}
+include!("ipc.rs");
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let builder = tauri::Builder::default().manage(State::default());
+    #[cfg(not(target_os = "android"))]
+    let builder = builder.plugin(tauri_plugin_dialog::init());
+    #[cfg(mobile)]
+    let builder = builder.plugin(native::plugin());
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<tauri::Wry>::new("desktop-chrome")
+            .js_init_script(include_str!("window.js"))
+            .build(),
+    );
+    register(builder)
+        .register_uri_scheme_protocol("psreader", |ctx, request| {
+            let state = ctx.app_handle().state::<State>();
+            let mut response = tauri::http::Response::builder();
+            if request.method() == "GET"
+                && let Ok(r) = state.host.handle(&request.uri().to_string())
+            {
+                for (k, v) in r.headers {
+                    response = response.header(k, v)
+                }
+                response
+                    .header("Content-Type", r.body.mime)
+                    .body(r.body.bytes)
+                    .unwrap()
+            } else {
+                response
+                    .status(404)
+                    .header("Cache-Control", "no-store")
+                    .body(Vec::new())
+                    .unwrap()
+            }
+        })
+        .setup(|app| {
+            let app = app.handle().clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<State>();
+                let mut guard = state.client.lock().unwrap();
+                if guard.is_none() {
+                    *guard = commands::Client::open(&app, state.host.clone()).ok();
+                }
+            });
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Focused(true)) {
+                let app = window.app_handle().clone();
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Ok(mut g) = app.state::<State>().client.lock()
+                        && let Some(c) = g.as_mut()
+                    {
+                        c.refresh_subscription(&app);
+                    }
+                });
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("startup failed")
+}
+#[cfg(all(test, desktop))]
+mod tests;

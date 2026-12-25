@@ -5,3 +5,4 @@ export * from "./comic-layout.ts";
 export * from "./reader-protocol.ts";
 export * from "./jump-history.ts";
 export * from "./copy-dictionary.ts";
+export * from "./v3/index.ts";

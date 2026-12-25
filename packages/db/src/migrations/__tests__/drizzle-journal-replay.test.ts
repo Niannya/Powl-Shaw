@@ -42,7 +42,7 @@ describe("drizzle journal replay", () => {
       await drizzleMigrate(drizzle(client), { migrationsFolder });
 
       const applied = await client.execute("SELECT id FROM __drizzle_migrations ORDER BY id");
-      expect(applied.rows.length).toBe(16);
+      expect(applied.rows.length).toBe(17);
 
       const tables = await client.execute(
         "SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name",
@@ -58,7 +58,7 @@ describe("drizzle journal replay", () => {
             !name.startsWith("sqlite_") &&
             name !== "__drizzle_migrations",
         ),
-      ).toHaveLength(63);
+      ).toHaveLength(65);
 
       const fk = await client.execute("PRAGMA foreign_key_check");
       expect(fk.rows.length).toBe(0);

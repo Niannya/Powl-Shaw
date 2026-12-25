@@ -12,6 +12,12 @@ export default defineConfig({
       "@powlshaw/contracts": fileURLToPath(
         new URL("./packages/contracts/src/index.ts", import.meta.url),
       ),
+      "@powlshaw/reader-core": fileURLToPath(
+        new URL("./packages/reader-core/src/index.ts", import.meta.url),
+      ),
+      "@powlshaw/reader-foliate": fileURLToPath(
+        new URL("./packages/reader-foliate/src/index.ts", import.meta.url),
+      ),
       "@powlshaw/asset-pipeline": fileURLToPath(
         new URL("./tools/asset-pipeline/src/index.ts", import.meta.url),
       ),

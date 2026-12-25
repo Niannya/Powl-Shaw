@@ -1,0 +1,171 @@
+name: PowlShaw Client V3 Five-Platform Release (Tauri v2)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without leading v (e.g. 3.0.0)"
+        required: false
+        default: "3.0.0"
+      platform:
+        description: "Target platform(s)"
+        type: choice
+        options:
+          - all
+          - android
+          - ios
+          - windows
+          - macos
+          - linux
+        default: all
+
+permissions:
+  contents: read
+
+concurrency:
+  group: client-v3-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  gates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - run: pnpm install --frozen-lockfile
+      - name: Web, V3 Contracts, Contrast, Fonts, Assets & Zero-Demo Gates
+        run: |
+          node apps/web/scripts/verify-tokens-contrast.mjs
+          pnpm --filter @powlshaw/mobile fonts:verify
+          pnpm --filter @powlshaw/mobile assets:verify
+          pnpm --filter @powlshaw/client typecheck
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm verify
+      - name: Rust Workspace Format, Clippy & Unit Tests
+        working-directory: apps/client/src-tauri
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+  build-android:
+    needs: gates
+    if: github.event.inputs.platform == 'all' || github.event.inputs.platform == 'android'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android,i686-linux-android
+      - run: pnpm install --frozen-lockfile
+      - name: Build Android 16 KiB APK & Verify ELF + zipalign + Zero-Demo
+        run: |
+          set -euo pipefail
+          pnpm --filter @powlshaw/client build
+          pnpm --filter @powlshaw/client tauri android build --apk
+          apk="$(find apps/client/src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)"
+          test -n "$apk"
+          unpack="$(mktemp -d)"
+          unzip -q "$apk" -d "$unpack"
+          node scripts/verify-v3-zero-demo.mjs "$unpack"
+          readelf="$(find "$ANDROID_HOME/ndk" -name llvm-readelf | sort -V | tail -n 1)"
+          for so in "$unpack"/lib/arm64-v8a/*.so "$unpack"/lib/x86_64/*.so; do
+            [ -f "$so" ] || continue
+            "$readelf" -lW "$so" | awk '/LOAD/{ if (strtonum($NF) < 16384) { print "16K align fail:", FILENAME, $0; exit 1 } }'
+          done
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          "$tools/zipalign" -c -P 16 -v 4 "$apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-android
+          path: apps/client/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          if-no-files-found: error
+
+  build-desktop:
+    needs: gates
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-latest
+          - platform: macos
+            os: macos-15
+          - platform: linux
+            os: ubuntu-latest
+    if: github.event.inputs.platform == 'all' || github.event.inputs.platform == matrix.platform
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux WebKitGTK Dependencies
+        if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+      - run: pnpm install --frozen-lockfile
+      - name: Build Tauri v2 Desktop Bundle & Verify Zero-Demo
+        run: |
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm --filter @powlshaw/client tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: powlshaw-v3-${{ matrix.platform }}
+          path: apps/client/src-tauri/target/release/bundle/**/*
+          if-no-files-found: warn
+
+  build-ios:
+    needs: gates
+    if: github.event.inputs.platform == 'all' || github.event.inputs.platform == 'ios'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - run: pnpm install --frozen-lockfile
+      - name: Build Tauri v2 iOS Archive
+        run: |
+          pnpm --filter @powlshaw/client build
+          node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm --filter @powlshaw/client tauri ios build --export-method ad-hoc

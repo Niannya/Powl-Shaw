@@ -1,0 +1,12 @@
+{
+  "repository": "https://github.com/johnfactotum/foliate-js",
+  "commit": "78914aef4466eb960965702401634c2cb348e9b1",
+  "fetched": "2026-12-24",
+  "license": "MIT",
+  "scope": "EPUB rendering, CFI, progress, search and overlay modules only",
+  "patches": [
+    "paginator and fixed-layout keep same-origin DOM access only in the isolated controller.",
+    "V3 view accepts prepared books only. Removed mobile import, external navigation, whole-file, network, speech and alternative format loaders.",
+    "epub keeps package, navigation and spine parsing. Replaced resource rewriting, decryption and media loading with bounded, sanitized document and section callbacks."
+  ]
+}

@@ -21,6 +21,8 @@ export interface TableRows extends ContractRows {
   mobile_circle_feed: DatabaseRow<typeof schema.mobileCircleFeed.$inferSelect>;
   mobile_mutation_receipts: DatabaseRow<typeof schema.mobileMutationReceipts.$inferSelect>;
   mobile_session_codes: DatabaseRow<typeof schema.mobileSessionCodes.$inferSelect>;
+  circle_book_lists: DatabaseRow<typeof schema.circleBookLists.$inferSelect>;
+  circle_book_list_items: DatabaseRow<typeof schema.circleBookListItems.$inferSelect>;
   local_reading_shares: DatabaseRow<typeof schema.localReadingShares.$inferSelect>;
   local_reading_excerpts: DatabaseRow<typeof schema.localReadingExcerpts.$inferSelect>;
   local_excerpt_replies: DatabaseRow<typeof schema.localExcerptReplies.$inferSelect>;

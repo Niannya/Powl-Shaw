@@ -3,6 +3,8 @@
   "compilerOptions": {
     "paths": {
       "@powlshaw/contracts": ["./packages/contracts/src/index.ts"],
+      "@powlshaw/reader-core": ["./packages/reader-core/src/index.ts"],
+      "@powlshaw/reader-foliate": ["./packages/reader-foliate/src/index.ts"],
       "@powlshaw/asset-pipeline": ["./tools/asset-pipeline/src/index.ts"]
     }
   },

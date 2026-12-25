@@ -7,9 +7,11 @@ import {
   syncTime,
 } from "../../../../../server/mobile/sync";
 import { syncReadingProgress } from "../../../../../server/reading/enroll";
+import { compatibleV3 } from "../../../../../server/mobile/v3-auth-reading";
 import { privateJson } from "../../../../../server/http/private-response";
 
-export async function POST(request: Request) {
+export const POST = compatibleV3("POST reading/sync", legacy);
+async function legacy(request: Request) {
   return withDevice(request, async (client, userId) => {
     const body = await request.json().catch(() => null);
     const stream = streamInput.safeParse(body);

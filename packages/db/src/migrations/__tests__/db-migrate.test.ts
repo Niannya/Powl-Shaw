@@ -30,7 +30,7 @@ afterAll(async () => {
 /**
  * Regression (P2-12): the repo exposed no migration command outside the
  * build-time auto-migrate path. This CLI must apply every SQL file once and
- * leave the 63-table schema (including FTS5) behind on an empty database.
+ * leave the 65-table schema (including FTS5) behind on an empty database.
  */
 describe("db-migrate CLI", () => {
   it("applies all migrations to an empty database and is idempotent", async () => {
@@ -55,6 +55,7 @@ describe("db-migrate CLI", () => {
       "0013_salon_pinning_collections_reading_resume.sql",
       "0014_turso_indexes_and_reading_time.sql",
       "0015_mobile_reading_and_sync.sql",
+      "0016_mobile_native_v3.sql",
     ]);
 
     const second = await runDbMigrateCli([], { NODE_ENV: "test", POWLSHAW_DB_URL: url });
@@ -77,7 +78,7 @@ describe("db-migrate CLI", () => {
           !name.startsWith("sqlite_") &&
           !name.startsWith("search_documents_fts_"),
       );
-      expect(businessTables.length).toBe(63);
+      expect(businessTables.length).toBe(65);
       expect(
         (await client.execute("PRAGMA table_info(reviews)")).rows.map((row) => row.name),
       ).not.toContain("is_long_review");
@@ -144,6 +145,7 @@ it("upgrades a populated 0004 database once without disclosing an old manuscript
       "0013_salon_pinning_collections_reading_resume.sql",
       "0014_turso_indexes_and_reading_time.sql",
       "0015_mobile_reading_and_sync.sql",
+      "0016_mobile_native_v3.sql",
     ]);
     expect(
       (await client.execute("SELECT session_kind,parent_session_id FROM sessions WHERE id='web'"))

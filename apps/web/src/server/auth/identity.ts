@@ -25,7 +25,13 @@ import {
   enforceNamedAction,
   recordAuthFailure,
 } from "./rate-limit";
-import { createSession, persistSession, prepareSession, type IssuedSession } from "./session-store";
+import {
+  createSession,
+  persistSession,
+  prepareSession,
+  type IssuedSession,
+  type DeviceSessionOptions,
+} from "./session-store";
 import {
   RESET_CODE_TTL_MS,
   UNTRUSTED_IP_HASH,
@@ -36,7 +42,8 @@ import {
 } from "./tokens";
 
 type Executor = Pick<LibsqlClient, "execute">;
-type WriteTransaction = Executor & { commit(): Promise<void>; rollback(): Promise<void> };
+type WriteTransaction = Executor &
+  Pick<Awaited<ReturnType<LibsqlClient["transaction"]>>, "batch" | "commit" | "rollback">;
 
 export type IdentityErrorCode =
   | "invalid_input"
@@ -62,6 +69,7 @@ export interface IdentityFailure {
 export type IdentityResult<T> = ({ ok: true } & T) | IdentityFailure;
 
 export interface AuthAttemptContext {
+  device?: DeviceSessionOptions;
   ipHash: string;
   now?: Date;
 }
@@ -74,13 +82,44 @@ export interface RegisteredAccount {
   session: IssuedSession;
 }
 
+// A scoped client lets domain services join an outer receipt transaction.
+// Only execute and batch are exposed. The owner alone commits or rolls back.
+const activeWrites = new WeakMap<LibsqlClient, WriteTransaction>();
+function scopedClient(tx: WriteTransaction) {
+  const scoped = { execute: tx.execute.bind(tx), batch: tx.batch.bind(tx) } as LibsqlClient;
+  activeWrites.set(scoped, tx);
+  return scoped;
+}
+export function withScopedWrite<T>(
+  client: LibsqlClient,
+  work: (scoped: LibsqlClient) => Promise<T>,
+) {
+  return withWriteTransaction(client, (tx) => work(scopedClient(tx)));
+}
+
+// For staged uploads, allow a receipt to join the domain's own CAS. Storage
+// preparation and post-commit cleanup must run outside the database write lock.
+const commitHooks = new WeakMap<LibsqlClient, (db: LibsqlClient) => Promise<void>>();
+export function withCommitHook(client: LibsqlClient, hook: (db: LibsqlClient) => Promise<void>) {
+  const scoped = {
+    execute: client.execute.bind(client),
+    transaction: client.transaction.bind(client),
+  } as LibsqlClient;
+  commitHooks.set(scoped, hook);
+  return scoped;
+}
+
 export async function withWriteTransaction<T>(
   client: LibsqlClient,
   work: (tx: WriteTransaction) => Promise<T>,
 ): Promise<T> {
+  const active = activeWrites.get(client);
+  if (active) return work(active);
   const tx = (await client.transaction("write")) as WriteTransaction;
   try {
     const value = await work(tx);
+    const hook = commitHooks.get(client);
+    if (hook && value !== null) await hook(scopedClient(tx));
     await tx.commit();
     return value;
   } catch (error) {
@@ -223,7 +262,7 @@ export async function registerWithInvite(
         sql: "UPDATE users SET public_profile_slug = username, profile_nickname = ? WHERE id = ?",
         args: [input.initialDisplayName.trim(), userId],
       });
-      await persistSession(tx, userId, preparedSession, now);
+      await persistSession(tx, userId, preparedSession, now, context.device);
       return { userId, authorId };
     });
     if (!result) return failure("invite_invalid", 400);
@@ -281,7 +320,19 @@ export async function login(
   }
 
   await clearAuthFailures(client, { username, ipHash: context.ipHash });
-  const session = await createSession(client, user.id, now);
+  const session = context.device
+    ? await withWriteTransaction(client, async (tx) => {
+        const unchanged = await tx.execute({
+          sql: "SELECT 1 FROM users WHERE id=? AND password_hash=? AND status='active' AND is_active=1",
+          args: [user.id, digest],
+        });
+        if (!unchanged.rows.length) return null;
+        const issued = prepareSession(now);
+        await persistSession(tx, user.id, issued, now, context.device);
+        return issued;
+      })
+    : await createSession(client, user.id, now);
+  if (!session) return failure("invalid_credentials", 401);
   return {
     ok: true,
     actor: { id: user.id, username: user.username, role: user.role },
@@ -298,6 +349,7 @@ export async function logout(client: LibsqlClient, token: string | null): Promis
 }
 
 export interface ChangePasswordInput {
+  device?: DeviceSessionOptions;
   userId: string;
   currentToken: string | null;
   currentPassword: string;
@@ -341,18 +393,21 @@ export async function changePassword(
   }
   const newHash = await hashPassword(parsed.data.newPassword);
   const rotatedSession = prepareSession(now);
-  await withWriteTransaction(client, async (tx) => {
-    await tx.execute({
-      sql: "UPDATE users SET password_hash = ? WHERE id = ?",
-      args: [newHash, context.userId],
+  const changed = await withWriteTransaction(client, async (tx) => {
+    const result = await tx.execute({
+      sql: "UPDATE users SET password_hash = ? WHERE id = ? AND password_hash=? AND status='active' AND is_active=1",
+      args: [newHash, context.userId, stored],
     });
+    if (!result.rowsAffected) return false;
     // Revoke every existing session (including the pre-change token) and issue a rotated session atomically.
     await tx.execute({
       sql: "DELETE FROM sessions WHERE user_id = ?",
       args: [context.userId],
     });
-    await persistSession(tx, context.userId, rotatedSession, now);
+    await persistSession(tx, context.userId, rotatedSession, now, context.device);
+    return true;
   });
+  if (!changed) return failure("invalid_credentials", 401);
   await clearAuthFailures(client, { username, ipHash: context.ipHash });
   return { ok: true, userId: context.userId, session: rotatedSession };
 }
@@ -383,8 +438,8 @@ export async function issuePasswordResetCode(
 export async function resetPassword(
   client: LibsqlClient,
   rawInput: unknown,
-  context: { ipHash: string; now?: Date },
-): Promise<IdentityResult<{ userId: string }>> {
+  context: AuthAttemptContext,
+): Promise<IdentityResult<{ userId: string; session?: IssuedSession }>> {
   const parsed = resetPasswordInputSchema.safeParse(rawInput);
   if (!parsed.success) return failure("invalid_input", 400);
   if (!isAcceptablePassword(parsed.data.newPassword)) return failure("invalid_input", 400);
@@ -430,6 +485,7 @@ export async function resetPassword(
 
   const userId = String(row["id"]);
   const newHash = await hashPassword(parsed.data.newPassword);
+  const session = context.device ? prepareSession(now) : undefined;
   const consumed = await withWriteTransaction(client, async (tx) => {
     // Single-use is enforced with a compare-and-set on the digest + active account check.
     const claimedCode = await tx.execute({
@@ -444,11 +500,12 @@ export async function resetPassword(
       args: [newHash, userId],
     });
     await tx.execute({ sql: "DELETE FROM sessions WHERE user_id = ?", args: [userId] });
+    if (session) await persistSession(tx, userId, session, now, context.device);
     return true;
   });
   if (!consumed) return failure("reset_token_invalid", 400);
   await clearAuthFailures(client, { username, ipHash: context.ipHash });
-  return { ok: true, userId };
+  return { ok: true, userId, ...(session ? { session } : {}) };
 }
 
 export interface StatusChangeSummary {

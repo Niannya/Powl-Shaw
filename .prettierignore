@@ -40,8 +40,13 @@ coverage/
 # JSON-syntax overrides file (valid YAML 1.2 subset); prettier would re-emit YAML and break JSON.parse
 tools/legacy-migration/overrides.yaml
 
-# Generated native Capacitor projects & compiled shell output
+# Generated native Capacitor / Tauri projects & compiled shell output
 apps/mobile/android/
 apps/mobile/ios/
 apps/mobile/dist/
 apps/mobile/vendor/
+apps/client/dist/
+apps/client/src-tauri/
+apps/revocation-hub/dist/
+packages/reader-foliate/vendor/
+docs/specs/client-v3/

@@ -1,6 +1,22 @@
 # 更新日志（Changelog）
 
-本文件记录 **破晓 PowlShaw** 近期在现网主应用（`apps/web`）、数据与契约层（`packages/*`）以及跨端移动客户端（`apps/mobile`）的主要演进与修复，按时间倒序排列。
+本文件记录 **破晓 PowlShaw** 近期在现网主应用（`apps/web`）、数据与契约层（`packages/*`）以及跨端全平台客户端（`apps/client` / `apps/mobile`）的主要演进与修复，按时间倒序排列。
+
+---
+
+## v3.0.0（开发候选 · 2026-12-25）
+
+本次重构推出**破晓全平台阅读器 V3（Tauri v2 五端统一架构 + 共享 React 19 / Tailwind v4 前端 + 补丁版 MIT `foliate-js`）、数据库迁移 `0016`（`63 → 65` 表，5 张 `WITHOUT ROWID` 表）、全部 45 路径 / 48 HTTP 操作原生 `/api/mobile/*` 接口与 Cloudflare SQLite DO 实时撤书 Hub**，规格唯一真源见 [`docs/specs/client-v3/`](docs/specs/client-v3/)：
+
+- **Tauri v2 五端统一客户端（`apps/client/` + 7 个 Rust 核心 Crate）**：
+  - 全新四栏原生主壳（`书架 / 共读 / 破晓 / 我的`），彻底移除 `PowlShawCommunity/2` 副 WebView 与网页登录回跳；采用「破晓素纸 × 现代温润器物感」视觉令牌（四套素纸 + 墨砚/OLED 纯黑四边微亮描边 + 10 套独立阅读纸 + 夜间限定极暗夜读 + 可关闭轻透纸雾），`verify-tokens-contrast.mjs` 扩至 **2,924 项** 0 违规。
+  - 书架仅收纳用户导入电子书与已报名共读书（零演示数据纯净引导态、单行续读卡、3–6 列精装真封面、分组/改元数据换封面/多选整理）；阅读器落地满屏无框精排、84px 双层悬浮划线胶囊（`SelectionDock`）、直连单条轻编辑器、正文共读点线与气泡讨论抽屉、FTS5 真实查词与搜索、4 套横排书摘图、插图灯箱及漫画模式，彻底根除 `display:none` 闪烁与段落单击劫持。
+  - Rust 核心工作区（`ps_db` / `ps_migration` / `ps_importer` / `ps_reader_host` / `ps_sync_byos` / `ps_keystore` / `ps_api_client`）落地标准原生 SQLite（零 SQLCipher、双物理分区 + FTS5 + 8 张 V3 新表）、8 格式流式导入与真封面提取、无脚本 `psreader` 自定义协议、WebDAV/S3 优先不可变 `.ndjson` 同步、9 阶段可恢复 `v0.3.0 → V3` 覆盖升级与零明文三因子演示书清理器；Android 16 KiB 页对齐通过 `llvm-readelf`（全 `LOAD 0x4000`）+ `zipalign -c -P 16` + 正式包拆包零演示扫描（`scripts/verify-v3-zero-demo.mjs`），并在 API 36 (16 KiB) 模拟器通过 `v0.3.0 → V3` 同包名覆盖升级与状态栏反色实测。
+- **共享阅读引擎包（`packages/reader-core` & `packages/reader-foliate`）与 V3 契约（`packages/contracts/src/mobile/v3`）**：
+  - 冻结 `TextAnchorV3` 脚注无关 UTF-16 锚点、持久化优先树 $O(n \log n)$ 扫描线重叠划线合并、切比雪夫段末气泡聚类、`SelectionDock` 代价函数定位求解器，以及锁定 MIT Commit `78914aef` 的 `TrustedReaderController`（三维生命周期与 WebKit 218086 白名单静态 DOM 兜底）。
+- **迁移 `0016`（65 表）、45 路径全原生 `/api/mobile/*` 与 D94 边缘撤书 Hub（`apps/revocation-hub`）**：
+  - 追加 `0016_mobile_native_v3.sql`（`sessions` 设备元信息 + `circle_book_lists` / `circle_book_list_items` 复合外键防跨账号拼装），同步 `bundle.ts` 备份恢复与 `db:fk-check`。
+  - 落地原生认证/设备会话、资料/头像、共读室、书友圈/书单、独立破晓展厅与只读文库（`allowBookshelf: false` 绝不入架）及消息信箱全量端点；修复 V3 共读插图 R2 预签名窗口（实时验权代理 `private, no-store`），合并 `reading/sync` 进度与 5 分钟时长合批降低免费额度消耗；新增 Cloudflare Worker Free + SQLite DO 休眠 WebSocket 撤书 Hub（本地 1,000 并发 P95 < 1ms、0% 漏送）。
 
 ---
 

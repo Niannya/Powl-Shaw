@@ -61,6 +61,10 @@ export const sessions = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     tokenHash: text("token_hash").notNull().unique(),
+    deviceLabel: text("device_label"),
+    devicePlatform: text("device_platform"),
+    appVersion: text("app_version"),
+    lastSeenAt: text("last_seen_at"),
     sessionKind: text("session_kind", { enum: ["web", "device"] })
       .notNull()
       .default("web"),

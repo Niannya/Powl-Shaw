@@ -1,3 +1,5 @@
+import { queueRevocation, pushRevocation } from "./revocation-push";
+import type { RevocationEvent } from "@powlshaw/contracts";
 import { randomUUID } from "node:crypto";
 import sanitizeHtml from "sanitize-html";
 
@@ -150,7 +152,8 @@ export async function upsertReadingBook(
     return { ok: false, code: "invalid_input", status: 400 };
   }
   try {
-    return await withWriteTransaction(client, async (tx) => {
+    let pending: RevocationEvent | undefined;
+    const outcome = await withWriteTransaction(client, async (tx) => {
       if (!(await canManageReading(tx, actorId)))
         return { ok: false, code: "forbidden", status: 403 } as const;
       const existing = await tx.execute({
@@ -179,12 +182,18 @@ export async function upsertReadingBook(
         input.copyrightNote,
       ];
       if (book) {
+        const restoring = book["status"] === "taken_down" && input.status !== "taken_down";
+        if (restoring) await beginBookReset(tx, String(book["id"]));
         await tx.execute({
           sql: `UPDATE reading_books SET title = ?, book_author = ?, intro_markdown = ?,
                        schedule_weeks_json = ?, status = ?, access_mode = ?, copyright_basis = ?,
                        copyright_note = ?, taken_down_at=CASE WHEN ?='taken_down' THEN taken_down_at ELSE NULL END WHERE id = ?`,
           args: [...values, input.status, String(book["id"])],
         });
+        if (restoring) {
+          await finishBookReset(tx, String(book["id"]), new Date().toISOString());
+          pending = await queueRevocation(tx, String(book["id"]), "restored");
+        }
         if (
           input.status !== "taken_down" &&
           (book["status"] === "taken_down" || input.title !== book["title"])
@@ -207,6 +216,8 @@ export async function upsertReadingBook(
       ]);
       return { ok: true, bookSlug: input.slug } as const;
     });
+    if (pending) await pushRevocation(client, pending);
+    return outcome;
   } catch (error) {
     if (error instanceof Error && /UNIQUE constraint failed/i.test(error.message)) {
       return { ok: false, code: "slug_taken", status: 409 };
@@ -240,7 +251,8 @@ async function changeVisibility(
   operation: "down" | "delete" | "restore",
   now: Date,
 ): Promise<ReadingAdminResult> {
-  return withWriteTransaction(client, async (tx) => {
+  let pending: RevocationEvent | undefined;
+  const outcome = await withWriteTransaction(client, async (tx) => {
     if (!(await canManageReading(tx, actorId)))
       return { ok: false, code: "forbidden", status: 403 } as const;
     const result = await tx.execute({
@@ -293,6 +305,7 @@ async function changeVisibility(
       });
     }
     await finishBookReset(tx, bookId, now.toISOString());
+    if (operation === "down") pending = await queueRevocation(tx, bookId, "taken_down");
     await mergePendingTagsInTransaction(tx, [
       cacheTag.reading(String(book["slug"])),
       cacheTag.readingIndex(),
@@ -300,6 +313,8 @@ async function changeVisibility(
     ]);
     return { ok: true, bookSlug: String(book["slug"]) } as const;
   });
+  if (pending) await pushRevocation(client, pending);
+  return outcome;
 }
 
 export interface AdminReadingChapterItemDto {

@@ -522,7 +522,7 @@ function checkDimPalette(audit, label, paper, marks, sheet, level, issues) {
   }
 }
 
-async function auditMobileSources(root, issues) {
+async function auditMobileSources(root, issues, prefix = "apps/mobile/src/") {
   let entries;
   try {
     entries = await readdir(root, { recursive: true, withFileTypes: true });
@@ -537,6 +537,7 @@ async function auditMobileSources(root, issues) {
     ["768px", /\b768px\b/i],
     ["md-prefix", /(?<![-\w])(?:max-)?md:(?!\s)/],
     ["important", /!\s*important\b/i],
+    ["oklch", /color-mix\(\s*in\s+oklch\b/i],
     ["lucide", /\b(?:from|import|require)\s*(?:\(\s*)?["']lucide-react(?:["']|\/)/],
   ];
   let scanned = 0;
@@ -556,7 +557,7 @@ async function auditMobileSources(root, issues) {
       const match = pattern.exec(source);
       if (match) {
         const line = source.slice(0, match.index).split("\n").length;
-        issues.push("[mobile:" + name + "] apps/mobile/src/" + rel + ":" + line);
+        issues.push("[mobile:" + name + "] " + prefix + rel + ":" + line);
       }
     }
   }
@@ -1207,7 +1208,27 @@ export async function verifyTokensContrast() {
     }
   }
 
-  const mobileFiles = await auditMobileSources(join(webRoot, "../mobile/src"), issues);
+  const mobileFiles = await auditMobileSources(
+    join(webRoot, "../mobile/src"),
+    issues,
+    "apps/mobile/src/",
+  );
+  const clientFiles = await auditMobileSources(
+    join(webRoot, "../client/src"),
+    issues,
+    "apps/client/src/",
+  );
+  for (const p of V6_PAPERS) {
+    for (const [mode, cfg, accent, pcts] of [
+      ["day", p.day, "#b2342c", [8, 15, 24]],
+      ["night", p.night, "#cc6258", [14, 24, 36]],
+    ]) {
+      for (const pct of pcts) {
+        const calBg = mixOklabOnBackdrop(accent, pct, cfg.whisper);
+        runContrast(`[v3:cal ${p.key} ${mode} ${pct}%] ink1`, wcagContrast(cfg.ink1, calBg), 4.5);
+      }
+    }
+  }
   const categories = [mobile.reading, mobile.cover, mobile.obi, mobile.calendar, mobile.dim].map(
     (c) => c.summary(),
   );
@@ -1244,6 +1265,7 @@ export async function verifyTokensContrast() {
     paletteChecks: mobile.paletteChecks,
     totalAssertions: totalContrast + mobile.paletteChecks,
     mobileFiles,
+    clientFiles,
     sourceFilesScanned: sourceFiles.length,
     registeredZones: REGISTERED_ZONES.size,
   };

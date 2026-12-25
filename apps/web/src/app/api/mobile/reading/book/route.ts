@@ -2,6 +2,7 @@ import { z } from "@powlshaw/contracts";
 import { withDevice, invalidInput } from "../../../../../server/mobile/session";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../../../../../server/reading/bubbles";
 import { readingInteractionSql } from "../../../../../server/reading/permissions";
+import { compatibleV3 } from "../../../../../server/mobile/v3-auth-reading";
 import { privateJson } from "../../../../../server/http/private-response";
 
 const bookInput = z
@@ -11,7 +12,8 @@ const bookInput = z
   })
   .strict();
 
-export async function POST(request: Request) {
+export const POST = compatibleV3("POST reading/book", legacy);
+async function legacy(request: Request) {
   return withDevice(request, async (client, userId) => {
     const parsed = bookInput.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return invalidInput();

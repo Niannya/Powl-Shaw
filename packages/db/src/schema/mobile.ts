@@ -13,7 +13,7 @@ import {
 import { users } from "./identity";
 import { readingEnrollments } from "./reading";
 
-// The physical WITHOUT ROWID layout for composite keys is set by migration 0015.
+// Migrations 0015 and 0016 set the physical WITHOUT ROWID layout.
 
 export const mobileStreams = sqliteTable(
   "mobile_streams",
@@ -146,6 +146,54 @@ export const localReadingShares = sqliteTable(
     ),
     uniqueIndex("uniq_local_share_book").on(t.userId, t.bookIdentity),
     uniqueIndex("uniq_local_share_owner").on(t.id, t.userId),
+  ],
+);
+
+export const circleBookLists = sqliteTable(
+  "circle_book_lists",
+  {
+    id: text("id").primaryKey(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    visibility: text("visibility", { enum: ["public", "members_only", "private_self"] })
+      .notNull()
+      .default("public"),
+    revision: integer("revision").notNull().default(1),
+    createdAt: text("created_at").notNull(),
+    updatedAt: text("updated_at").notNull(),
+    deletedAt: text("deleted_at"),
+  },
+  (t) => [
+    index("idx_circle_book_lists_user").on(t.userId, t.updatedAt, t.id),
+    uniqueIndex("uniq_circle_book_list_owner").on(t.id, t.userId),
+  ],
+);
+
+export const circleBookListItems = sqliteTable(
+  "circle_book_list_items",
+  {
+    listId: text("list_id").notNull(),
+    shareId: text("share_id").notNull(),
+    userId: text("user_id").notNull(),
+    sortOrder: integer("sort_order").notNull(),
+    recommendation: text("recommendation").notNull().default(""),
+    addedAt: text("added_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.listId, t.shareId] }),
+    foreignKey({
+      columns: [t.listId, t.userId],
+      foreignColumns: [circleBookLists.id, circleBookLists.userId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [t.shareId, t.userId],
+      foreignColumns: [localReadingShares.id, localReadingShares.userId],
+    }).onDelete("cascade"),
+    uniqueIndex("uniq_circle_book_list_sort").on(t.listId, t.sortOrder),
+    index("idx_circle_book_list_items_share").on(t.shareId),
   ],
 );
 

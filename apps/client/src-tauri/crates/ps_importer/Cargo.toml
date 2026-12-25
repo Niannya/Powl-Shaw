@@ -1,0 +1,22 @@
+[package]
+name = "ps_importer"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ps_reader_host.workspace = true
+ps_db.workspace = true
+anyhow.workspace = true
+rusqlite.workspace = true
+tempfile.workspace = true
+zip.workspace = true
+roxmltree.workspace = true
+image.workspace = true
+encoding_rs.workspace = true
+encoding_rs_io.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+natord.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true

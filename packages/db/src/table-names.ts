@@ -11,6 +11,8 @@ export const MOBILE_TABLE_NAMES = Object.freeze([
   "local_excerpt_replies",
   "local_excerpt_reactions",
   "reading_time_days",
+  "circle_book_lists",
+  "circle_book_list_items",
 ] as const);
 
 // Keep a single entry per table as the shared contracts adopt the mobile schema.

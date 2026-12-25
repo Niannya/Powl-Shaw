@@ -555,7 +555,7 @@ describe("P1-RT13 real ciphertext empty-target restore", () => {
     };
     expect(report).toMatchObject({
       ok: true,
-      expectedTables: 63,
+      expectedTables: 65,
       fkViolations: 0,
       ftsAvailable: true,
       mediaVerified: 1,

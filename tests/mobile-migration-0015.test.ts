@@ -40,15 +40,16 @@ function insertBubble(visibility: "private_self" | "co_reading_shared" = "co_rea
 const share = `INSERT INTO local_reading_shares(id,user_id,book_identity,updated_at)
       VALUES ('l','u','identity','now')`;
 
-it("replays 0000–0015 once with 63 application tables and four WITHOUT ROWID tables", async () => {
-  expect(applied).toHaveLength(16);
-  expect(applied.at(-1)).toBe("0015_mobile_reading_and_sync.sql");
+it("replays 0000–0016 once with 65 application tables and five WITHOUT ROWID tables", async () => {
+  expect(applied).toHaveLength(17);
+  expect(applied.at(-1)).toBe("0016_mobile_native_v3.sql");
   expect(await migrate(db)).toEqual([]);
   const { rows } = await db.execute(`SELECT name,sql FROM sqlite_master WHERE type='table'
     AND name NOT GLOB 'sqlite_*' AND name NOT GLOB 'search_documents_fts_*'
     AND name != '__powlshaw_migrations' ORDER BY name`);
-  expect(rows).toHaveLength(63);
+  expect(rows).toHaveLength(65);
   expect(rows.filter((r) => /WITHOUT ROWID/i.test(String(r.sql))).map((r) => r.name)).toEqual([
+    "circle_book_list_items",
     "local_excerpt_reactions",
     "mobile_changes",
     "mobile_mutation_receipts",
@@ -224,7 +225,7 @@ it("rejects cross-account excerpts and marks withdrawn replies deleted in the ow
   ]);
 });
 
-it("round-trips all 63 tables, preserves FTS rowids, then resets each cursor once and resumes tracking", async () => {
+it("round-trips all 65 tables, preserves FTS rowids, then resets each cursor once and resumes tracking", async () => {
   await seed();
   await db.execute(insertBubble());
   await db.execute(share);
@@ -242,7 +243,7 @@ it("round-trips all 63 tables, preserves FTS rowids, then resets each cursor onc
     UPDATE mobile_streams SET epoch=7,bulk=1 WHERE id='p';
   `);
   const original = await dumpDatabase(db);
-  expect(original.tables).toHaveLength(63);
+  expect(original.tables).toHaveLength(65);
   const archive = sanitizeSovereignDump(original, "2026-12-24");
   expect(JSON.stringify(archive)).not.toContain("mobile_session_codes");
   const dir = await mkdtemp(join(tmpdir(), "mobile-0015-"));
@@ -252,7 +253,7 @@ it("round-trips all 63 tables, preserves FTS rowids, then resets each cursor onc
   try {
     await mkdir(mediaDir);
     const { manifest } = await writeDisasterBundle({ client: db, bundleDir, mediaDir });
-    expect(manifest.tables).toHaveLength(63);
+    expect(manifest.tables).toHaveLength(65);
     const report = await restoreDisasterBundle({
       bundleDir,
       databaseUrl,
@@ -261,7 +262,7 @@ it("round-trips all 63 tables, preserves FTS rowids, then resets each cursor onc
     expect(report.errors).toEqual([]);
     expect(report).toMatchObject({
       ok: true,
-      expectedTables: 63,
+      expectedTables: 65,
       fkViolations: 0,
       ftsAvailable: true,
     });

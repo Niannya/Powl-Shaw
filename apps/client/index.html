@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>破晓 PowlShaw</title>
+    <script>
+      try {
+        var scheme = localStorage.getItem("ps_v3_color_scheme");
+        if (scheme === "light" || scheme === "dark") {
+          document.querySelector('meta[name="color-scheme"]').setAttribute("content", scheme);
+          document.documentElement.setAttribute("data-theme", scheme);
+        }
+        var paper = localStorage.getItem("ps_v3_interface_paper");
+        if (paper === "washi" || paper === "porcelain" || paper === "dawn" || paper === "gallery") {
+          document.documentElement.setAttribute("data-paper", paper);
+        }
+        var mist = localStorage.getItem("ps_v3_paper_mist");
+        if (mist === "off") {
+          document.documentElement.setAttribute("data-mist", "off");
+        }
+      } catch (_err) {}
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

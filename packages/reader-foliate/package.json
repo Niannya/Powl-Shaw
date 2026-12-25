@@ -1,0 +1,13 @@
+{
+  "name": "@powlshaw/reader-foliate",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@powlshaw/contracts": "workspace:*",
+    "@powlshaw/reader-core": "workspace:*"
+  }
+}

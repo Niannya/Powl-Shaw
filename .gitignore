@@ -78,6 +78,8 @@ test-results/
 *.p12
 *.mobileprovision
 apps/mobile/dist/
+apps/client/dist/
+apps/revocation-hub/dist/
 apps/mobile/android/.gradle/
 apps/mobile/android/local.properties
 apps/mobile/android/build/

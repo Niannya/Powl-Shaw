@@ -1,0 +1,10 @@
+[package]
+name = "ps_reader_host"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+uuid.workspace = true
+ammonia.workspace = true

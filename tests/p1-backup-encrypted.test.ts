@@ -210,7 +210,7 @@ describe("encrypted daily backup drill (CLI)", () => {
     };
     expect(backup).toMatchObject({
       ok: true,
-      tables: 63,
+      tables: 65,
       media: 1,
       casObjects: 1,
       artifact: "disaster-20261203.tar.zst.age",
@@ -265,7 +265,7 @@ describe("encrypted daily backup drill (CLI)", () => {
     };
     expect(restore).toMatchObject({
       ok: true,
-      expectedTables: 63,
+      expectedTables: 65,
       fkViolations: 0,
       mediaVerified: 1,
       mediaFailed: [],

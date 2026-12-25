@@ -1,0 +1,430 @@
+@import "tailwindcss";
+@import "@web-styles/tokens.css";
+@import "@web-styles/generated-fonts.css";
+@import "./v3-tokens.css";
+
+html {
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  font-family: var(--font-body-serif);
+  font-size: 16px;
+  line-height: 1.72;
+  font-feature-settings:
+    "kern" 1,
+    "liga" 1,
+    "chws" 1;
+  text-spacing-trim: trim-start;
+  hanging-punctuation: allow-end;
+  text-autospace: normal;
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  background-color: var(--bg-page);
+  color: var(--ink-primary);
+  overflow-wrap: break-word;
+  -webkit-tap-highlight-color: transparent;
+}
+
+::selection {
+  background-color: var(--sel-bg);
+  color: inherit;
+}
+
+:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 2px;
+}
+
+/* --------------------------------------------------------------------------
+ * Typography Helpers (strictly respecting V6 6-tier stack, zero weight 800)
+ * -------------------------------------------------------------------------- */
+.ps-display-title {
+  font-family: var(--font-display-serif);
+  font-weight: 500;
+  text-wrap: balance;
+  line-break: strict;
+  overflow-wrap: break-word;
+}
+
+.ps-prose {
+  font-family: var(--font-body-serif);
+  text-wrap: pretty;
+  line-break: strict;
+  overflow-wrap: break-word;
+}
+
+.ps-marginalia {
+  font-family: var(--font-marginalia);
+}
+
+.ps-latin-eyebrow {
+  font-family: var(--font-en);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  font-weight: 500;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.ps-ui-label {
+  font-family: var(--font-ui);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  font-weight: 500;
+}
+
+.ps-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.ps-icon-stroke {
+  stroke-width: 1.5px;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* --------------------------------------------------------------------------
+ * Warm Tactile Surfaces & Mist Chrome
+ * -------------------------------------------------------------------------- */
+.ps-card {
+  border-radius: var(--ps-radius-card);
+  background-color: var(--bg-sheet);
+  border: 1px solid var(--ps-border-card);
+  box-shadow: var(--ps-shadow-card);
+}
+
+.ps-surface-mist {
+  background-color: var(--ps-surface-mist);
+  backdrop-filter: blur(var(--ps-mist-blur));
+  -webkit-backdrop-filter: blur(var(--ps-mist-blur));
+}
+
+:root[data-mist="off"] .ps-surface-mist {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+.ps-nav-mist {
+  background-color: var(--ps-surface-nav);
+  backdrop-filter: blur(var(--ps-mist-blur));
+  -webkit-backdrop-filter: blur(var(--ps-mist-blur));
+}
+
+:root[data-mist="off"] .ps-nav-mist {
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+
+/* --------------------------------------------------------------------------
+ * Modern Web Guidance: Top-Layer <dialog> & [popover] with @starting-style
+ * and WebKit/Firefox data-closing fallback + reduced-motion discipline
+ * -------------------------------------------------------------------------- */
+dialog.ps-dialog {
+  margin: auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - var(--ps-safe-top) - var(--ps-safe-bottom) - 24px);
+  overflow: visible;
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: var(--ease-editorial);
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.ps-dialog {
+    transform: translateY(10px) scale(0.98);
+  }
+}
+
+dialog.ps-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.ps-dialog[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.ps-dialog[open]:where(:not([data-closing])) {
+    transform: translateY(0) scale(1);
+  }
+
+  @starting-style {
+    dialog.ps-dialog[open]:where(:not([data-closing])) {
+      transform: translateY(10px) scale(0.98);
+    }
+  }
+}
+
+dialog.ps-dialog::backdrop {
+  background-color: rgba(0, 0, 0, 0);
+  overscroll-behavior: contain;
+  transition-property: background-color, display, overlay;
+  transition-duration: 0.22s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.ps-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: var(--bg-backdrop);
+}
+
+@starting-style {
+  dialog.ps-dialog[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgba(0, 0, 0, 0);
+  }
+}
+
+dialog.ps-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+/* Viewport-aware popover with @supports fallback per modern-web-guidance */
+[popover].ps-anchored-popover {
+  border: 1px solid var(--ps-border-card-strong);
+  border-radius: 14px;
+  background-color: var(--ps-surface-mist);
+  color: var(--ink-primary);
+  box-shadow: var(--ps-shadow-float);
+  padding: 6px;
+}
+
+@supports (position-area: block-end) {
+  [popover].ps-anchored-popover {
+    inset: auto;
+    margin: 6px 0 0 0;
+    position-area: block-end span-inline-start;
+    position-try-fallbacks:
+      flip-block,
+      flip-inline,
+      flip-block flip-inline;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.ps-dialog,
+  dialog.ps-dialog::backdrop,
+  .ps-animated-surface {
+    transition-duration: 0.1s;
+  }
+}
+
+/* Single vertical scroll container inside drawers */
+.ps-drawer-scroll {
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-control) transparent;
+}
+
+/* --------------------------------------------------------------------------
+ * Hardcover Bookshelf Container Grid (3-6 columns responsive, 2 cols on tiny/large-text)
+ * -------------------------------------------------------------------------- */
+.ps-shelf-container {
+  container-type: inline-size;
+  container-name: bookshelf;
+}
+
+.ps-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  column-gap: 16px;
+  row-gap: 22px;
+}
+
+.ps-shelf-grid[data-density="large"],
+.ps-shelf-grid[data-large-text="true"] {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@container bookshelf (max-width: 319.99px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container bookshelf (min-width: 560px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .ps-shelf-grid[data-density="large"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@container bookshelf (min-width: 840px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+  .ps-shelf-grid[data-density="large"] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@container bookshelf (min-width: 1120px) {
+  .ps-shelf-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .ps-shelf-grid[data-density="large"] {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+/* Asymmetric Hardcover Book Frame (2px left spine, 6px right fore-edge) */
+.ps-book-cover {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--ps-radius-book-spine) var(--ps-radius-book-edge) var(--ps-radius-book-edge)
+    var(--ps-radius-book-spine);
+  border: 1px solid var(--ps-border-book);
+  box-shadow: var(--ps-shadow-book);
+  overflow: hidden;
+  background-color: var(--cover-bg, var(--bg-sheet));
+  transition:
+    transform 180ms var(--ease-editorial),
+    box-shadow 180ms var(--ease-editorial);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ps-book-tile:hover .ps-book-cover {
+    transform: translateY(-2px);
+  }
+}
+
+.ps-book-crease {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 6px;
+  background: linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.16) 0px,
+    rgba(0, 0, 0, 0.05) 2px,
+    rgba(255, 255, 255, 0.24) 3px,
+    rgba(0, 0, 0, 0.06) 4.5px,
+    transparent 6px
+  );
+  pointer-events: none;
+  z-index: 2;
+}
+
+/* Deterministic 5-tier paper washes for typographic fallback covers */
+[data-paper-index="0"] {
+  --cover-bg: var(--bg-sheet);
+}
+[data-paper-index="1"] {
+  --cover-bg: var(--bg-whisper);
+}
+[data-paper-index="2"] {
+  --cover-bg: color-mix(
+    in oklab,
+    var(--zone-salon-accent) var(--ps-cover-wash-pct),
+    var(--bg-sheet)
+  );
+}
+[data-paper-index="3"] {
+  --cover-bg: color-mix(in oklab, var(--palette-shiqing) var(--ps-cover-wash-pct), var(--bg-sheet));
+}
+[data-paper-index="4"] {
+  --cover-bg: color-mix(
+    in oklab,
+    var(--palette-tuorong) var(--ps-cover-tuorong-pct),
+    var(--bg-sheet)
+  );
+}
+
+/* Arictia cross-crop signature button (max 1 per screen for high-ceremony CTA) */
+.ps-arictia-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 10px 22px;
+  border: 1px solid var(--ink-primary);
+  border-radius: 4px;
+  background-color: var(--bg-sheet);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 0.875rem;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease,
+    border-color 140ms ease;
+}
+
+.ps-arictia-btn::before,
+.ps-arictia-btn::after {
+  content: "";
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-color: var(--accent-vermilion);
+  pointer-events: none;
+}
+
+.ps-arictia-btn::before {
+  top: -3px;
+  left: -3px;
+  border-top: 1px solid var(--accent-vermilion);
+  border-left: 1px solid var(--accent-vermilion);
+}
+
+.ps-arictia-btn::after {
+  right: -3px;
+  bottom: -3px;
+  border-right: 1px solid var(--accent-vermilion);
+  border-bottom: 1px solid var(--accent-vermilion);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ps-arictia-btn:hover {
+    background-color: color-mix(in oklab, var(--accent-vermilion) 7%, var(--bg-sheet));
+    border-color: var(--accent-vermilion);
+  }
+}
+
+/* Touch floor & utility */
+.ps-touch-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.ps-no-scrollbar {
+  scrollbar-width: none;
+}
+.ps-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Reader Manual Heimutext Spoiler `[黑幕]` */
+.ps-heimu {
+  background-color: var(--heimu-bg);
+  color: transparent;
+  border-radius: 3px;
+  padding: 0 3px;
+  cursor: pointer;
+  transition:
+    background-color 160ms ease,
+    color 160ms ease;
+}
+
+.ps-heimu[data-revealed="true"] {
+  background-color: var(--heimu-revealed-bg);
+  color: var(--ink-primary);
+}

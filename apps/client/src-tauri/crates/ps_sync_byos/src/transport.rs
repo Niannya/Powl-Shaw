@@ -1,0 +1,284 @@
+use super::*;
+use hmac::{Hmac, Mac};
+use reqwest::{
+    Method, Url,
+    blocking::{Client, RequestBuilder, Response},
+    redirect::Policy,
+};
+use std::time::Duration;
+use time::{OffsetDateTime, macros::format_description};
+
+pub trait Cloud {
+    fn list(&self, prefix: &str) -> Result<Vec<String>>;
+    fn put_new(&self, key: &str, body: &[u8]) -> Result<()>;
+    fn get(&self, key: &str) -> Result<Vec<u8>>;
+}
+pub trait GoogleDrive: Cloud {
+    fn drive_file_root(&self) -> &str;
+}
+pub trait OneDrive: Cloud {
+    fn app_folder(&self) -> &str;
+}
+pub enum Credentials {
+    Basic(String, String),
+    Bearer(String),
+    S3 {
+        access: String,
+        secret: String,
+        region: String,
+    },
+}
+pub struct Remote {
+    base: Url,
+    client: Client,
+    credentials: Credentials,
+}
+fn hmac(key: &[u8], s: &str) -> Vec<u8> {
+    let mut h = Hmac::<Sha256>::new_from_slice(key).expect("valid key length");
+    h.update(s.as_bytes());
+    h.finalize().into_bytes().to_vec()
+}
+fn safe(path: &str) -> bool {
+    !path.starts_with('/')
+        && path.split('/').all(|s| {
+            s != "."
+                && s != ".."
+                && s.bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_.-".contains(&c))
+        })
+}
+fn read(resp: Response, limit: usize) -> Result<Vec<u8>> {
+    ensure!(resp.status().is_success(), "cloud HTTP {}", resp.status());
+    let mut b = Vec::new();
+    resp.take((limit + 1) as u64).read_to_end(&mut b)?;
+    ensure!(b.len() <= limit);
+    Ok(b)
+}
+fn encode(s: &str) -> String {
+    const SET: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
+        .remove(b'-')
+        .remove(b'_')
+        .remove(b'.')
+        .remove(b'~');
+    percent_encoding::utf8_percent_encode(s, SET).to_string()
+}
+impl Remote {
+    /// WebDAV servers generally require explicit parents. S3 prefixes are implicit.
+    pub fn collection(&self, path: &str) -> Result<()> {
+        if matches!(self.credentials, Credentials::Basic(..)) {
+            ensure!(path.ends_with('/') && safe(path));
+            let status = self
+                .request(
+                    Method::from_bytes(b"MKCOL")?,
+                    path,
+                    "",
+                    &[],
+                    OffsetDateTime::now_utc(),
+                )?
+                .send()?
+                .status();
+            ensure!(
+                status.is_success() || status.as_u16() == 405,
+                "collection unavailable"
+            );
+        }
+        Ok(())
+    }
+    /// For S3, base includes the bucket in the host or path.
+    pub fn new(base: &str, credentials: Credentials) -> Result<Self> {
+        let mut base = Url::parse(base)?;
+        ensure!(
+            base.scheme() == "https"
+                && base.username().is_empty()
+                && base.password().is_none()
+                && base.query().is_none()
+                && base.fragment().is_none()
+        );
+        if !base.path().ends_with('/') {
+            base.path_segments_mut()
+                .map_err(|_| anyhow::anyhow!("base"))?
+                .push("");
+        }
+        Ok(Self {
+            base,
+            credentials,
+            client: Client::builder()
+                .https_only(true)
+                .redirect(Policy::none())
+                .timeout(Duration::from_secs(45))
+                .build()?,
+        })
+    }
+    fn request(
+        &self,
+        method: Method,
+        key: &str,
+        query: &str,
+        body: &[u8],
+        now: OffsetDateTime,
+    ) -> Result<RequestBuilder> {
+        ensure!(safe(key));
+        let mut url = self.base.clone();
+        if !key.is_empty() {
+            url = self.base.join(key)?;
+        }
+        if !query.is_empty() {
+            url.set_query(Some(query));
+        }
+        let mut req = self.client.request(method.clone(), url.clone());
+        if method == Method::PUT {
+            req = req.header("If-None-Match", "*").body(body.to_vec());
+        }
+        Ok(match &self.credentials {
+            Credentials::Basic(u, p) => req.basic_auth(u, Some(p)),
+            Credentials::Bearer(s) => req.bearer_auth(s),
+            Credentials::S3 {
+                access,
+                secret,
+                region,
+            } => {
+                let timestamp = now.format(format_description!(
+                    "[year][month][day]T[hour][minute][second]Z"
+                ))?;
+                let day = &timestamp[..8];
+                let scope = format!("{day}/{region}/s3/aws4_request");
+                let payload = digest(body);
+                let host = url.authority();
+                let signed = "host;x-amz-content-sha256;x-amz-date";
+                let canonical = format!(
+                    "{method}\n{}\n{query}\nhost:{host}\nx-amz-content-sha256:{payload}\nx-amz-date:{timestamp}\n\n{signed}\n{payload}",
+                    url.path()
+                );
+                let sign = format!(
+                    "AWS4-HMAC-SHA256\n{timestamp}\n{scope}\n{}",
+                    digest(canonical)
+                );
+                let mut k = format!("AWS4{secret}").into_bytes();
+                for part in [day, region.as_str(), "s3", "aws4_request"] {
+                    k = hmac(&k, part);
+                }
+                let signature = hmac(&k, &sign)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>();
+                req.header("x-amz-content-sha256",payload).header("x-amz-date",timestamp).header("Authorization",format!("AWS4-HMAC-SHA256 Credential={access}/{scope}, SignedHeaders={signed}, Signature={signature}"))
+            }
+        })
+    }
+}
+impl Cloud for Remote {
+    fn put_new(&self, key: &str, body: &[u8]) -> Result<()> {
+        ensure!(body.len() <= MAX_SEGMENT);
+        let response = self
+            .request(Method::PUT, key, "", body, OffsetDateTime::now_utc())?
+            .send()?;
+        if response.status().as_u16() == 412 {
+            ensure!(self.get(key)? == body, "cloud conflict");
+        } else {
+            ensure!(
+                response.status().is_success(),
+                "upload failed: {}",
+                response.status()
+            );
+        }
+        Ok(())
+    }
+    fn get(&self, key: &str) -> Result<Vec<u8>> {
+        read(
+            self.request(Method::GET, key, "", &[], OffsetDateTime::now_utc())?
+                .send()?,
+            MAX_SEGMENT,
+        )
+    }
+    fn list(&self, prefix: &str) -> Result<Vec<String>> {
+        ensure!(safe(prefix));
+        let s3 = matches!(self.credentials, Credentials::S3 { .. });
+        let mut token = String::new();
+        let mut keys = Vec::new();
+        loop {
+            let req = if s3 {
+                let q = format!("{token}list-type=2&prefix={}", encode(prefix));
+                self.request(Method::GET, "", &q, &[], OffsetDateTime::now_utc())?
+            } else {
+                self.request(
+                    Method::from_bytes(b"PROPFIND")?,
+                    prefix,
+                    "",
+                    &[],
+                    OffsetDateTime::now_utc(),
+                )?
+                .header("Depth", "1")
+                .header("Content-Type", "application/xml")
+                .body("<d:propfind xmlns:d='DAV:'><d:prop><d:getetag/></d:prop></d:propfind>")
+            };
+            let raw = String::from_utf8(read(req.send()?, 4 << 20)?)?;
+            let doc = roxmltree::Document::parse(&raw)?;
+            for node in doc
+                .descendants()
+                .filter(|n| n.has_tag_name(if s3 { "Key" } else { "href" }))
+            {
+                let raw = node.text().context("key")?;
+                let key = if s3 {
+                    raw.to_owned()
+                } else {
+                    let url = self.base.join(raw)?;
+                    ensure!(url.origin() == self.base.origin());
+                    percent_encoding::percent_decode_str(
+                        url.path().strip_prefix(self.base.path()).context("root")?,
+                    )
+                    .decode_utf8()?
+                    .into_owned()
+                };
+                if key != prefix && key.starts_with(prefix) && safe(&key) {
+                    keys.push(key);
+                }
+            }
+            ensure!(keys.len() <= 100000);
+            if !s3
+                || !doc
+                    .descendants()
+                    .any(|n| n.has_tag_name("IsTruncated") && n.text() == Some("true"))
+            {
+                break;
+            }
+            let next = doc
+                .descendants()
+                .find(|n| n.has_tag_name("NextContinuationToken"))
+                .and_then(|n| n.text())
+                .context("listing truncated")?;
+            let next = format!("continuation-token={}&", encode(next));
+            ensure!(next != token);
+            token = next;
+        }
+        Ok(keys)
+    }
+}
+#[test]
+fn requests() -> Result<()> {
+    let t = OffsetDateTime::from_unix_timestamp(1369353600)?;
+    let s = Remote::new(
+        "https://examplebucket.s3.amazonaws.com/",
+        Credentials::S3 {
+            region: "us-east-1".into(),
+            access: "example".into(),
+            secret: "key".into(),
+        },
+    )?;
+    let req = s.request(Method::PUT, "a.ndjson", "", b"abc", t)?.build()?;
+    assert_eq!(req.headers()["if-none-match"], "*");
+    assert_eq!(req.headers()["x-amz-date"], "20130524T000000Z");
+    assert!(
+        req.headers()["authorization"].to_str()?.ends_with(
+            "Signature=bf91cc7ab917ec47faddbbe53c13365037c902ed6bc5e6c76891371e1758227a"
+        )
+    );
+    assert!(s.request(Method::GET, "../other", "", &[], t).is_err());
+    let d = Remote::new(
+        "https://example.org/dav",
+        Credentials::Bearer("example".into()),
+    )?;
+    let req = d.request(Method::GET, "a", "", &[], t)?.build()?;
+    assert_eq!(req.url().path(), "/dav/a");
+    assert_eq!(req.headers()["authorization"], "Bearer example");
+    Ok(())
+}

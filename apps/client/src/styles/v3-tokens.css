@@ -1,0 +1,144 @@
+/*
+ * PowlShaw V3 Visual Design System · 「破晓素纸 × 现代温润器物感」
+ * Grounded exclusively in live https://powlshaw.com tokens (`@web-styles/tokens.css`).
+ *
+ * Hard Invariants:
+ * - Zero `768px` or `md:` breakpoints (locked to 640 / 1024 / 1280 from tokens.css)
+ * - Zero `font-weight: 800`, zero `!important`, zero image paper-grain textures
+ * - `color-mix()` strictly `in oklab`
+ * - Dark mode 4-edge subtle rim (`rgba(235, 230, 222, 0.11)`) + OLED pure black (`gallery` night)
+ * - Toggleable paper mist (`[data-mist="off"]` degrades cleanly to 100% solid pure paper)
+ * - Dual-track safe area insets (`max(--ps-safe-*, env(safe-area-inset-*))`)
+ */
+
+:root {
+  /* Dual-track safe-area & IME variables (never double-accumulated with env()) */
+  --ps-native-safe-top: 0px;
+  --ps-native-safe-right: 0px;
+  --ps-native-safe-bottom: 0px;
+  --ps-native-safe-left: 0px;
+  --ps-safe-top: max(var(--ps-native-safe-top), env(safe-area-inset-top, 0px));
+  --ps-safe-right: max(var(--ps-native-safe-right), env(safe-area-inset-right, 0px));
+  --ps-safe-bottom: max(var(--ps-native-safe-bottom), env(safe-area-inset-bottom, 0px));
+  --ps-safe-left: max(var(--ps-native-safe-left), env(safe-area-inset-left, 0px));
+  --ps-ime-bottom: 0px;
+  --ps-gesture-left: 0px;
+  --ps-gesture-right: 0px;
+
+  /* Shell geometry */
+  --ps-bottom-nav-h: 58px;
+  --ps-rail-collapsed-w: 76px;
+  --ps-rail-expanded-w: 216px;
+  --ps-desktop-titlebar-h: 38px;
+  --ps-touch-target: 44px;
+
+  /* Warm tactile geometry radii (eliminates v0.3.0 harsh 0px boxes) */
+  --ps-radius-book-spine: 2px;
+  --ps-radius-book-edge: 6px;
+  --ps-radius-card: 14px;
+  --ps-radius-drawer: 20px;
+  --ps-radius-modal: 16px;
+  --ps-radius-pill: 999px;
+  --ps-radius-control: 10px;
+  --ps-radius-stamp: 4px;
+
+  /* Surface borders & grounding shadows (Day) */
+  --ps-border-card: color-mix(in oklab, var(--ink-primary) 9%, transparent);
+  --ps-border-card-strong: color-mix(in oklab, var(--ink-primary) 16%, transparent);
+  --ps-border-book: color-mix(in oklab, var(--ink-primary) 11%, transparent);
+  --ps-shadow-card:
+    0 1px 2px color-mix(in oklab, var(--ink-primary) 4%, transparent),
+    0 6px 18px -8px color-mix(in oklab, var(--ink-primary) 8%, transparent);
+  --ps-shadow-book: 0 4px 12px -4px rgba(27, 26, 24, 0.14), 0 1px 2px rgba(27, 26, 24, 0.08);
+  --ps-shadow-float: 0 12px 32px -6px rgba(27, 26, 24, 0.16), 0 2px 6px rgba(27, 26, 24, 0.08);
+
+  /* Light paper mist (default on; disabled cleanly under [data-mist="off"]) */
+  --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
+  --ps-surface-nav: color-mix(in oklab, var(--bg-page) 94%, var(--bg-sheet));
+  --ps-mist-blur: 14px;
+
+  /* Cover washes & calendar 3-tier vermilion wash */
+  --ps-cover-wash-pct: 4.5%;
+  --ps-cover-tuorong-pct: 5%;
+  --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 8%, var(--bg-whisper));
+  --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 15%, var(--bg-whisper));
+  --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+
+  /* Reader highlight swatches (verified across 10 reading papers + 3 Extra-Dim tiers) */
+  --ps-mark-red: #b2342c;
+  --ps-mark-green: #2b665b;
+  --ps-mark-yellow: #8c6200;
+  --ps-mark-gray: #53504a;
+  --ps-mark-red-fill: color-mix(in oklab, var(--ps-mark-red) 16%, transparent);
+  --ps-mark-green-fill: color-mix(in oklab, var(--ps-mark-green) 16%, transparent);
+  --ps-mark-yellow-fill: color-mix(in oklab, var(--ps-mark-yellow) 20%, transparent);
+  --ps-mark-gray-fill: color-mix(in oklab, var(--ps-mark-gray) 15%, transparent);
+
+  /* Reader overlay scrim (light enough that live text remains readable behind drawers) */
+  --ps-reader-scrim: color-mix(in oklab, var(--ink-primary) 12%, transparent);
+}
+
+:root[data-theme="dark"],
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  /* Orbis-inspired 4-edge subtle luminance rim in dark mode */
+  --ps-border-card: rgba(235, 230, 222, 0.11);
+  --ps-border-card-strong: rgba(235, 230, 222, 0.18);
+  --ps-border-book: rgba(235, 230, 222, 0.12);
+  --ps-shadow-card: inset 0 0 0 1px rgba(235, 230, 222, 0.04), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+  --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
+  --ps-shadow-float: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);
+
+  --ps-surface-mist: color-mix(in oklab, var(--bg-sheet) 94%, transparent);
+  --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+  --ps-cover-wash-pct: 7%;
+  --ps-cover-tuorong-pct: 7%;
+  --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-whisper));
+  --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+  --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 36%, var(--bg-whisper));
+
+  --ps-mark-red: #cc6258;
+  --ps-mark-green: #82c2b5;
+  --ps-mark-yellow: #ddb052;
+  --ps-mark-gray: #b8b1a5;
+  --ps-mark-red-fill: color-mix(in oklab, var(--ps-mark-red) 24%, transparent);
+  --ps-mark-green-fill: color-mix(in oklab, var(--ps-mark-green) 22%, transparent);
+  --ps-mark-yellow-fill: color-mix(in oklab, var(--ps-mark-yellow) 24%, transparent);
+  --ps-mark-gray-fill: color-mix(in oklab, var(--ps-mark-gray) 20%, transparent);
+
+  --ps-reader-scrim: rgba(0, 0, 0, 0.28);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(:has(> head > meta[name="color-scheme"][content="light"])) {
+    --ps-border-card: rgba(235, 230, 222, 0.11);
+    --ps-border-card-strong: rgba(235, 230, 222, 0.18);
+    --ps-border-book: rgba(235, 230, 222, 0.12);
+    --ps-shadow-card:
+      inset 0 0 0 1px rgba(235, 230, 222, 0.04), 0 6px 20px -6px rgba(0, 0, 0, 0.42);
+    --ps-shadow-book: inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 6px 16px -4px rgba(0, 0, 0, 0.48);
+    --ps-shadow-float:
+      inset 0 0 0 1px rgba(235, 230, 222, 0.1), 0 14px 36px -6px rgba(0, 0, 0, 0.58);
+    --ps-surface-nav: color-mix(in oklab, var(--bg-sheet) 94%, var(--bg-page));
+    --ps-cover-wash-pct: 7%;
+    --ps-cover-tuorong-pct: 7%;
+    --ps-cal-tier1: color-mix(in oklab, var(--accent-vermilion) 14%, var(--bg-whisper));
+    --ps-cal-tier2: color-mix(in oklab, var(--accent-vermilion) 24%, var(--bg-whisper));
+    --ps-cal-tier3: color-mix(in oklab, var(--accent-vermilion) 36%, var(--bg-whisper));
+    --ps-mark-red: #cc6258;
+    --ps-mark-green: #82c2b5;
+    --ps-mark-yellow: #ddb052;
+    --ps-mark-gray: #b8b1a5;
+    --ps-reader-scrim: rgba(0, 0, 0, 0.28);
+  }
+}
+
+/* Paper mist disabled mode: 100% solid pure paper */
+:root[data-mist="off"] {
+  --ps-surface-mist: var(--bg-sheet);
+  --ps-surface-nav: var(--bg-page);
+  --ps-mist-blur: 0px;
+}
+
+:root[data-mist="off"][data-theme="dark"] {
+  --ps-surface-nav: var(--bg-sheet);
+}
