@@ -12,12 +12,21 @@ on:
         type: choice
         options:
           - all
+          - apple
           - android
           - ios
           - windows
           - macos
           - linux
         default: all
+      macos_runner:
+        description: "GitHub macOS runner image for macOS/iOS builds"
+        type: choice
+        options:
+          - macos-15-intel
+          - macos-15
+          - macos-latest
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -143,8 +152,8 @@ jobs:
 
   build-macos:
     needs: gates
-    if: inputs.platform == 'all' || inputs.platform == 'macos'
-    runs-on: macos-15
+    if: inputs.platform == 'all' || inputs.platform == 'apple' || inputs.platform == 'macos'
+    runs-on: ${{ inputs.macos_runner }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -156,16 +165,18 @@ jobs:
           node-version: 24
           cache: pnpm
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - run: pnpm install --frozen-lockfile
-      - name: Build macOS Tauri v2 App & Verify Zero-Demo
+      - name: Build Universal macOS Tauri v2 App & Verify Zero-Demo
         run: |
           pnpm --filter @powlshaw/client build
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
-          pnpm --filter @powlshaw/client tauri build --bundles app
+          pnpm --filter @powlshaw/client tauri build --target universal-apple-darwin --bundles app
       - uses: actions/upload-artifact@v4
         with:
           name: powlshaw-v3-macos
-          path: apps/client/src-tauri/target/release/bundle/macos/*.app
+          path: apps/client/src-tauri/target/universal-apple-darwin/release/bundle/macos/*.app
           if-no-files-found: error
 
   build-linux:
@@ -201,8 +212,8 @@ jobs:
 
   build-ios:
     needs: gates
-    if: inputs.platform == 'all' || inputs.platform == 'ios'
-    runs-on: macos-15
+    if: inputs.platform == 'all' || inputs.platform == 'apple' || inputs.platform == 'ios'
+    runs-on: ${{ inputs.macos_runner }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -217,7 +228,7 @@ jobs:
         with:
           targets: aarch64-apple-ios,aarch64-apple-ios-sim
       - run: pnpm install --frozen-lockfile
-      - name: Build Client Dist & Verify Rust iOS Staticlib + Swift Package
+      - name: Build Client Dist & Verify Rust iOS Staticlib + Unsigned IPA
         run: |
           set -euo pipefail
           pnpm --filter @powlshaw/client build
@@ -225,7 +236,7 @@ jobs:
           (cd apps/client/src-tauri && cargo build --release --lib --target aarch64-apple-ios)
           pnpm --filter @powlshaw/client tauri ios init --ci --non-interactive || true
           mkdir -p "${RUNNER_TEMP}/ios-out"
-          xcodeproj="$(find apps/client/src-tauri/gen/apple -maxdepth 2 -name '*.xcodeproj' | head -n 1)"
+          xcodeproj="$(find apps/client/src-tauri/gen/apple -maxdepth 2 -name '*.xcodeproj' | head -n 1 || true)"
           if [[ -n "$xcodeproj" ]]; then
             scheme="$(xcodebuild -list -project "$xcodeproj" | awk '/Schemes:/{f=1;next} f && NF{print $1; exit}')"
             xcodebuild -project "$xcodeproj" \
