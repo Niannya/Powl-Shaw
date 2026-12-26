@@ -826,7 +826,12 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
           setSelection={setSelection}
           chapter={chapter}
           edit={(target) => setNote({ editorInstanceId: ++nextEditorId.current, target })}
-          lookup={(term) => open({ term })}
+          lookup={(term) =>
+            open({
+              term,
+              at: { chapterIndex: chapter.index, paragraphIndex: selection.paragraphIndex },
+            })
+          }
           excerpt={(quote, note) => open({ quote, ...(note ? { note } : {}) })}
         />
       )}

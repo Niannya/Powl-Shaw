@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
+import { splitHits, type TextPlace } from "./earlier-hits";
 import { editableMark } from "./ReaderSelection";
 import {
   buildContentsIndex,
@@ -23,7 +24,8 @@ import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { PinnedReaderPane, type ReaderPaneMode } from "./PinnedReaderPane";
 
 export type PinnablePanel = "toc" | "notes" | { paragraphs: readonly number[]; chapterKey: string };
-export type SidePanel = PinnablePanel | "search" | "memo" | "encoding" | { term: string };
+export type SidePanel =
+  PinnablePanel | "search" | "memo" | "encoding" | { term: string; at: TextPlace };
 type Props = {
   reader: UnifiedReaderViewProps;
   chapter: ReaderChapter;
@@ -379,16 +381,52 @@ function Match({ hit, term }: { hit: SearchHit; term: string }) {
   return hit.snippet.split(pattern).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part));
 }
 
+/** 查词先列选中处之前的出现；后文可能透露情节，由读者自己点开。 */
+function LookupHits({
+  hits,
+  at,
+  showLater,
+  onShowLater,
+  row,
+}: {
+  hits: readonly SearchHit[];
+  at: TextPlace;
+  showLater: boolean;
+  onShowLater: () => void;
+  row: (hit: SearchHit, index: number) => ReactNode;
+}) {
+  const { earlier, later } = useMemo(() => splitHits(hits, at), [hits, at]);
+  return (
+    <>
+      {earlier.length ? earlier.map(row) : <p>这是书中第一次出现</p>}
+      {later.length > 0 &&
+        (showLater ? (
+          <>
+            <h3 className="mt-5">后文出现</h3>
+            {later.map(row)}
+          </>
+        ) : (
+          <button type="button" className="reader-action mt-3" onClick={onShowLater}>
+            也看后文（可能透露情节）
+          </button>
+        ))}
+    </>
+  );
+}
+
 function BookSearch({
   reader,
   jump,
   lookup,
+  at,
 }: {
   reader: UnifiedReaderViewProps;
   jump: Props["jump"];
   lookup?: string;
+  at?: TextPlace;
 }) {
   const [query, setQuery] = useState(lookup ?? "");
+  const [showLater, setShowLater] = useState(false);
   const term = query.trim();
   const [result, setResult] = useState<{
     term: string;
@@ -416,6 +454,27 @@ function BookSearch({
       window.clearTimeout(timer);
     };
   }, [term, lookup, reader.onSearchBook]);
+  const row = (hit: SearchHit, i: number) => (
+    <button
+      type="button"
+      key={`${hit.chapterIndex}-${hit.paragraphIndex}-${i}`}
+      className="reader-row reader-entry"
+      onClick={() => {
+        jump({
+          chapterIndex: hit.chapterIndex,
+          paragraphIndex: hit.paragraphIndex,
+          matchTerm: hit.matchTerm.trim() || term,
+        });
+      }}
+    >
+      <strong>
+        {hit.chapterTitle} · 第 {hit.paragraphIndex + 1} 段
+      </strong>
+      <span>
+        <Match hit={hit} term={term} />
+      </span>
+    </button>
+  );
   return (
     <>
       {lookup ? (
@@ -432,7 +491,7 @@ function BookSearch({
               使用系统词典查词
             </Submit>
           )}
-          <h3 className="mt-5">本书出场记录</h3>
+          <h3 className="mt-5">此前出现</h3>
         </div>
       ) : (
         <input
@@ -453,28 +512,16 @@ function BookSearch({
             <p>搜索失败，请重试</p>
           ) : !result.hits.length ? (
             <p>本书中未找到相关内容</p>
+          ) : at ? (
+            <LookupHits
+              hits={result.hits}
+              at={at}
+              showLater={showLater}
+              onShowLater={() => setShowLater(true)}
+              row={row}
+            />
           ) : (
-            result.hits.map((hit, i) => (
-              <button
-                type="button"
-                key={`${hit.chapterIndex}-${hit.paragraphIndex}-${i}`}
-                className="reader-row reader-entry"
-                onClick={() => {
-                  jump({
-                    chapterIndex: hit.chapterIndex,
-                    paragraphIndex: hit.paragraphIndex,
-                    matchTerm: hit.matchTerm.trim() || term,
-                  });
-                }}
-              >
-                <strong>
-                  {hit.chapterTitle} · 第 {hit.paragraphIndex + 1} 段
-                </strong>
-                <span>
-                  <Match hit={hit} term={term} />
-                </span>
-              </button>
-            ))
+            result.hits.map(row)
           )}
         </div>
       )}
@@ -1084,7 +1131,7 @@ export function ReaderSideDrawers(props: Props) {
       ) : panel === "search" ? (
         <BookSearch reader={reader} jump={jump} />
       ) : "term" in panel ? (
-        <BookSearch reader={reader} jump={jump} lookup={panel.term} />
+        <BookSearch reader={reader} jump={jump} lookup={panel.term} at={panel.at} />
       ) : (
         <Discussion
           key={JSON.stringify([props.chapter.key, paragraphs])}
