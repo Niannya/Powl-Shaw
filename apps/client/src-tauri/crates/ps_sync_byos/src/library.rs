@@ -34,7 +34,8 @@ pub fn restore_library_report(p: &mut ps_db::Partition, input: impl Read) -> Res
     JOIN local_books b ON b.id=json_extract(o.data,'$.row.id')
       AND b.stable_identity=json_extract(o.data,'$.row.stable_identity')
     WHERE json_extract(o.data,'$.table')='local_books'
-      AND json_extract(o.data,'$.vault_id')='personal-backup' AND b.status<>'taken_down'",
+      AND json_extract(o.data,'$.vault_id')='personal-backup' AND b.status<>'taken_down'
+             AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)",
         )?
         .query_map([], |r| {
             Ok((
@@ -162,7 +163,8 @@ fn rebuild_book(
     let named = path.with_extension(ext);
     std::fs::rename(&path, &named)?;
     ensure!(
-        ps_importer::import(p, &named, ps_importer::Mode::Copy)? == id,
+        ps_importer::import_background(p, &named, ps_importer::Mode::Copy)?
+            .is_none_or(|key| key == id),
         "identity mismatch"
     );
     Ok(())
@@ -172,12 +174,12 @@ const TABLES: &[&str] = &[
     "shelves",
     "shelf_books",
     "book_metadata_overrides",
-    "preferences",
     "reading_progress",
     "chapter_completions",
     "reading_sessions",
     "marks",
     "bookmarks",
+    "preferences",
     "book_settings",
 ];
 
@@ -497,6 +499,20 @@ fn materialize(db: &Connection, cloud: bool) -> Result<()> {
         let mut rows = st.query([table])?;
         while let Some(r) = rows.next()? {
             let op: Operation = serde_json::from_str(&r.get::<_, String>(0)?)?;
+            if table == "preferences"
+                && op.row["target_kind"] == "book"
+                && let Some(id) = op.row["key"]
+                    .as_str()
+                    .and_then(|k| k.strip_prefix("bookmark.locator:"))
+                && !db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND book_id=?)",
+                    params![id, op.book_id()],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                // A bookmark tombstone also retires its optional locator.
+                continue;
+            }
             let local = current(db, &op, &cols)?;
             let previous = applied(db, &op.key()?)?;
             if local.as_ref() == Some(&op.row) || (op.deleted() && local.is_none()) {

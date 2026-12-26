@@ -119,6 +119,7 @@ impl Client {
         Ok(p.db.query_row(
             "SELECT coalesce(remote_ref,id) FROM local_books
              WHERE id=? AND status!='taken_down' AND availability!='quarantine'
+               AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=local_books.id)
                AND (source_kind IN ('local','personal_cloud') OR (source_kind='reading_book' AND enrolled=1))",
             [id],
             |r| r.get(0),

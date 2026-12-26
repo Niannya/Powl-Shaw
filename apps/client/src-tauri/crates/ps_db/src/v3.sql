@@ -120,3 +120,9 @@ BEGIN
  DELETE FROM preferences WHERE target_kind='book' AND target_id=OLD.book_id
     AND key='bookmark.locator:'||OLD.id;
 END;
+
+-- Use a portable book preference. Removing a shelf entry on another device
+-- must never grant permission to unlink the original on this device.
+CREATE VIEW IF NOT EXISTS removed_from_shelf AS
+ SELECT target_id AS book_id FROM preferences
+ WHERE scope_key='device' AND target_kind='book' AND key='shelf.removed' AND value_json='true';

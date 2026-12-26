@@ -385,6 +385,20 @@ fn unlink_superseded_files(
 }
 
 pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
+    import_source(p, path, mode, true)?.context("not imported")
+}
+
+/// Directory watchers, backups and cloud downloads are not user requests
+/// to put a previously removed title back on the shelf.
+pub fn import_background(p: &mut Partition, path: &Path, mode: Mode) -> Result<Option<String>> {
+    import_source(p, path, mode, false)
+}
+fn import_source(
+    p: &mut Partition,
+    path: &Path,
+    mode: Mode,
+    explicit: bool,
+) -> Result<Option<String>> {
     ensure!(p.scope == "device" && !path.is_symlink() && path.is_file());
     let path = path.canonicalize()?;
     let extension = path
@@ -433,6 +447,21 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
             |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
         )
         .optional()?;
+    let book = existing.as_ref().map(|(key, _)| key).unwrap_or(&id);
+    if tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=?)",
+        [book],
+        |r| r.get::<_, bool>(0),
+    )? {
+        if !explicit {
+            return Ok(None);
+        }
+        tx.execute(
+            "UPDATE preferences SET value_json='false',revision=revision+1 WHERE scope_key='device'
+            AND target_kind='book' AND target_id=? AND key='shelf.removed'",
+            [book],
+        )?;
+    }
     let restoring = existing.is_some();
     let restore_suffix = restoring.then(|| {
         let nanos = SystemTime::now()
@@ -464,9 +493,9 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
                     &mut Sink::new(&tx, &found)?,
                     archive::Import::NotesOnly,
                 )?;
-                tx.commit()?;
             }
-            return Ok(found);
+            tx.commit()?;
+            return Ok(Some(found));
         }
         ensure!(ps_db::safe_key(&found));
         id = found;
@@ -581,7 +610,7 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
         return Err(error.into());
     }
     unlink_superseded_files(&p.dir, &superseded, retained.as_deref())?;
-    Ok(id)
+    Ok(Some(id))
 }
 fn modified(p: &Path) -> Result<i64> {
     Ok(p.metadata()?
@@ -704,8 +733,9 @@ pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
         )? {
             continue;
         }
-        let id = match import(p, &path, Mode::Link) {
-            Ok(id) => id,
+        let id = match import_background(p, &path, Mode::Link) {
+            Ok(Some(id)) => id,
+            Ok(None) => continue,
             Err(error) => {
                 first_error.get_or_insert(error);
                 continue;

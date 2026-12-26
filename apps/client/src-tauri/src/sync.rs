@@ -69,7 +69,7 @@ fn sync_originals(
     destination: &str,
 ) -> Result<()> {
     remote.collection("vault/books/")?;
-    let bindings=p.db.prepare("SELECT stable_identity,relative_path,format FROM local_books b LEFT JOIN assets a ON a.book_id=b.id AND a.kind='source_book' WHERE b.source_kind='local' AND (b.availability='missing' OR a.state='ready')")?
+    let bindings=p.db.prepare("SELECT stable_identity,relative_path,format FROM local_books b LEFT JOIN assets a ON a.book_id=b.id AND a.kind='source_book' WHERE b.source_kind='local' AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id) AND (b.availability='missing' OR a.state='ready')")?
         .query_map([],|r|Ok((r.get::<_,String>(0)?,r.get::<_,Option<String>>(1)?,r.get::<_,String>(2)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for (identity, path, format) in bindings {
         let Some((hash, len)) = identity
@@ -132,7 +132,7 @@ fn sync_originals(
                 tmp.write_all(&bytes)?;
             }
             ensure!(format!("{:x}", digest.finalize()) == hash);
-            ps_importer::import(p, tmp.path(), ps_importer::Mode::Copy)?;
+            ps_importer::import_background(p, tmp.path(), ps_importer::Mode::Copy)?;
             set(p, &completed, &json!(true))?;
         }
     }
@@ -257,27 +257,16 @@ fn flush_pending(
     Ok(())
 }
 
-fn upload(
-    p: &mut ps_db::Partition,
-    remote: &Remote,
-    status: &mut V,
+#[cfg(test)]
+mod replication;
+
+fn transfer_metadata(
+    p: &ps_db::Partition,
+    remote: &impl Cloud,
+    stream_device: &str,
     destination: &str,
 ) -> Result<()> {
     let journal = Journal::open(&p.db)?;
-    let device = get(p, "device", json!(id()))?;
-    set(p, "device", &device)?;
-    let device = device.as_str().context("device")?;
-    let stream_device_key = state_key(destination, "streamDevice");
-    let stream_device = get(p, &stream_device_key, json!(stream_id(device, destination)))?;
-    set(p, &stream_device_key, &stream_device)?;
-    let stream_device = stream_device.as_str().context("stream device")?;
-    for dir in [
-        "vault/",
-        "vault/journals/",
-        &format!("vault/journals/{stream_device}/"),
-    ] {
-        remote.collection(dir)?;
-    }
     pending_schema(p)?;
     flush_pending(p, remote, stream_device, destination, true)?;
     journal.capture_local()?;
@@ -315,6 +304,31 @@ fn upload(
         tx.commit()?;
     }
     journal.apply_cloud()?;
+    Ok(())
+}
+
+fn upload(
+    p: &mut ps_db::Partition,
+    remote: &Remote,
+    status: &mut V,
+    destination: &str,
+) -> Result<()> {
+    let journal = Journal::open(&p.db)?;
+    let device = get(p, "device", json!(id()))?;
+    set(p, "device", &device)?;
+    let device = device.as_str().context("device")?;
+    let stream_device_key = state_key(destination, "streamDevice");
+    let stream_device = get(p, &stream_device_key, json!(stream_id(device, destination)))?;
+    set(p, &stream_device_key, &stream_device)?;
+    let stream_device = stream_device.as_str().context("stream device")?;
+    for dir in [
+        "vault/",
+        "vault/journals/",
+        &format!("vault/journals/{stream_device}/"),
+    ] {
+        remote.collection(dir)?;
+    }
+    transfer_metadata(p, remote, stream_device, destination)?;
     status["conflicts"] = serde_json::to_value(journal.pending_conflicts()?)?;
     status["pendingOps"] = json!(journal.queued()?);
     if status["syncBookFiles"] == true {

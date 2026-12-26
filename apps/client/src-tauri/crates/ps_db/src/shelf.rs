@@ -100,7 +100,7 @@ impl Partition {
  (SELECT json_group_array(gid) FROM (SELECT s.id AS gid FROM shelves s JOIN shelf_books m ON s.id=m.shelf_id WHERE m.book_id=b.id AND s.deleted_at IS NULL AND m.deleted_at IS NULL ORDER BY s.sort_order,s.id))
  FROM local_books b LEFT JOIN book_metadata_overrides o ON o.book_id=b.id LEFT JOIN file_bindings f ON f.book_id=b.id LEFT JOIN reading_progress p ON p.book_id=b.id
  LEFT JOIN spine_items cur ON cur.book_id=b.id AND cur.ordinal=(CASE WHEN json_valid(p.current_locator) THEN coalesce(json_extract(p.current_locator,'$.chapterIndex'),0) ELSE 0 END)
- WHERE {filter} b.availability!='quarantine' AND b.status!='taken_down' AND ((?1 AND b.source_kind IN ('local','personal_cloud')) OR (NOT ?1 AND b.source_kind='reading_book' AND b.enrolled=1
+ WHERE {filter} b.availability!='quarantine' AND b.status!='taken_down' AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id) AND ((?1 AND b.source_kind IN ('local','personal_cloud')) OR (NOT ?1 AND b.source_kind='reading_book' AND b.enrolled=1
  AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) ORDER BY b.last_opened_at DESC");
         let mut q = self.db.prepare_cached(&sql)?;
         let mut result = Vec::new();
@@ -175,7 +175,7 @@ impl Partition {
                  JOIN (SELECT book_id,reading_round,count(*) AS done FROM chapter_completions GROUP BY book_id,reading_round) c
                    ON c.book_id=b.id AND c.reading_round=coalesce(p.reading_round,1)
                  WHERE b.availability!='quarantine'
-                   AND b.status!='taken_down'
+                   AND b.status!='taken_down' AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
                    AND ((?1 AND b.source_kind IN ('local','personal_cloud'))
                         OR (NOT ?1 AND b.source_kind='reading_book' AND b.enrolled=1 AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))
                    AND s.total>0
@@ -203,7 +203,7 @@ impl Partition {
             .collect::<rusqlite::Result<_>>()?)
     }
     pub fn groups(&self) -> Result<Vec<ShelfGroup>> {
-        Ok(self.db.prepare("SELECT s.id,s.name,s.sort_order,count(m.book_id) FROM shelves s LEFT JOIN shelf_books m ON m.shelf_id=s.id AND m.deleted_at IS NULL WHERE s.deleted_at IS NULL GROUP BY s.id ORDER BY s.sort_order")?.query_map([],|r|Ok(ShelfGroup{id:r.get(0)?,name:r.get(1)?,sort_order:r.get(2)?,book_count:r.get(3)?}))?.collect::<rusqlite::Result<_>>()?)
+        Ok(self.db.prepare("SELECT s.id,s.name,s.sort_order,count(m.book_id) FROM shelves s LEFT JOIN shelf_books m ON m.shelf_id=s.id AND m.deleted_at IS NULL AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=m.book_id) WHERE s.deleted_at IS NULL GROUP BY s.id ORDER BY s.sort_order")?.query_map([],|r|Ok(ShelfGroup{id:r.get(0)?,name:r.get(1)?,sort_order:r.get(2)?,book_count:r.get(3)?}))?.collect::<rusqlite::Result<_>>()?)
     }
     pub fn save_group(&self, id: &str, name: &str, order: i64) -> Result<()> {
         ensure!(!name.trim().is_empty());

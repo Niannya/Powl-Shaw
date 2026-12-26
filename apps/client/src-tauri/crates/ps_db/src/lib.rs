@@ -325,6 +325,7 @@ impl Partition {
                      SELECT 1 FROM spine_items WHERE book_id=?1 AND paragraphs_json IS NULL)
                  FROM local_books b LEFT JOIN book_metadata_overrides o ON o.book_id=b.id
                  WHERE b.id=?1 AND b.status!='taken_down' AND b.availability!='quarantine'
+                 AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
                  AND (b.source_kind IN ('local','personal_cloud') OR
                  (b.source_kind='reading_book' AND b.enrolled=1
                   AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))",
@@ -349,6 +350,7 @@ impl Partition {
  FROM chapter_fts f JOIN local_books b ON b.id=f.book_id JOIN spine_items s ON s.book_id=b.id AND s.ordinal=f.ordinal
  LEFT JOIN book_metadata_overrides o ON o.book_id=b.id WHERE {predicate} AND (?2 IS NULL OR b.id=?2)
  AND b.status!='taken_down' AND b.availability!='quarantine'
+                 AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
  AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1
  AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) LIMIT 200");
         Ok(self
@@ -412,7 +414,13 @@ impl Partition {
 
     pub fn delete_book(&mut self, id: &str) -> Result<()> {
         let tx = self.db.transaction()?;
+        let personal = self.scope=="device" && tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND source_kind IN ('local','personal_cloud'))",
+            [id],|r|r.get::<_,bool>(0))?;
         detach_and_delete(&tx, id)?;
+        if personal {
+            tx.execute("INSERT INTO preferences(target_kind,target_id,key,value_json) VALUES('book',?,'shelf.removed','true')", [id])?;
+        }
         tx.commit()?;
         self.finish_cleanup()
     }
