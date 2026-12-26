@@ -136,7 +136,16 @@ export interface ReaderParagraph {
   readonly imageAlt?: string;
 }
 
+export interface MarkSpan {
+  readonly paragraphIndex: number;
+  readonly startUtf16: number;
+  readonly endUtf16: number;
+}
+
 export interface ReaderHighlightMark {
+  /** A multi-paragraph mark is still one annotation. The first span also fills
+   * the legacy position fields. The quotation joins the spans with newlines. */
+  readonly spans?: readonly MarkSpan[];
   readonly id: string;
   readonly partition?: "personal" | "account";
   readonly bookId: string | null;

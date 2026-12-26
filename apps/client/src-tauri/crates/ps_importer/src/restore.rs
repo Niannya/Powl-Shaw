@@ -77,6 +77,44 @@ fn position(mark: &PriorMark, lines: &[String]) -> Option<(usize, usize)> {
     only_hit(lines, q)
 }
 
+// A multi-paragraph highlight is one note. Reuse its exact ranges together
+// after a reparse, or keep the quotation for manual relocation.
+pub(super) fn same_spans(anchor: &Value, quote: &str, lines: &[String]) -> Option<()> {
+    let spans = anchor["spans"].as_array()?;
+    if spans.len() < 2 || spans.len() > lines.len() {
+        return None;
+    }
+    for field in ["paragraphIndex", "startUtf16", "endUtf16"] {
+        if spans[0][field] != anchor[field] {
+            return None;
+        }
+    }
+    let mut last = None;
+    let mut expected = quote.encode_utf16();
+    for span in spans {
+        let index = usize::try_from(span["paragraphIndex"].as_u64()?).ok()?;
+        if let Some(prev) = last
+            && (index <= prev || expected.next() != Some(10))
+        {
+            return None;
+        }
+        last = Some(index);
+        let line = lines.get(index)?;
+        let start = usize::try_from(span["startUtf16"].as_u64()?).ok()?;
+        let end = usize::try_from(span["endUtf16"].as_u64()?).ok()?;
+        if start >= end || end > line.len() {
+            return None;
+        }
+        let mut units = line.encode_utf16().skip(start);
+        for _ in start..end {
+            if expected.next()? != units.next()? {
+                return None;
+            }
+        }
+    }
+    expected.next().is_none().then_some(())
+}
+
 pub(super) fn reanchor(db: &Connection, book: &str, prior: Vec<PriorMark>) -> Result<()> {
     let mut groups = HashMap::new();
     for m in prior {
@@ -106,7 +144,12 @@ pub(super) fn reanchor(db: &Connection, book: &str, prior: Vec<PriorMark>) -> Re
             .transpose()?
             .unwrap_or_default();
         for m in marks {
-            if let Some((paragraph, byte)) = position(&m, &lines)
+            if m.anchor.get("spans").is_some() && same_spans(&m.anchor, &m.quote, &lines).is_some()
+            {
+                continue;
+            }
+            if m.anchor.get("spans").is_none()
+                && let Some((paragraph, byte)) = position(&m, &lines)
                 && let Some((ordinal, stable, _)) = &chapter
                 && m.anchor.is_object()
             {
@@ -134,4 +177,15 @@ pub(super) fn reanchor(db: &Connection, book: &str, prior: Vec<PriorMark>) -> Re
         }
     }
     Ok(())
+}
+
+#[test]
+fn a_cross_paragraph_note_requires_every_utf16_range() {
+    let loc = json!({"paragraphIndex":0,"startUtf16":1,"endUtf16":4,"spans":[
+       {"paragraphIndex":0,"startUtf16":1,"endUtf16":4},
+       {"paragraphIndex":1,"startUtf16":0,"endUtf16":2}]});
+    let mut lines = vec!["甲𠮷山".to_owned(), "古道长".to_owned()];
+    assert!(same_spans(&loc, "𠮷山\n古道", &lines).is_some());
+    lines[1] = "别处".into();
+    assert!(same_spans(&loc, "𠮷山\n古道", &lines).is_none());
 }

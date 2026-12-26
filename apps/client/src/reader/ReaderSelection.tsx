@@ -7,8 +7,9 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { mergeHighlightSlices, solveSelectionDockPosition } from "@powlshaw/reader-core";
-import type { ReaderChapter, ReaderHighlightMark, ReaderParagraph } from "@/ports/types";
+import { offsetInParagraph, originalMark, selectionText, type PaintedMark } from "./mark-ranges";
+import { solveSelectionDockPosition } from "@powlshaw/reader-core";
+import type { ReaderChapter, ReaderHighlightMark, MarkSpan } from "@/ports/types";
 import { getClientPort, isTauriRuntime } from "@/ports/client-port";
 import { segmentInlineFootnotes, verifiedFootnotes } from "./InlineNote";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
@@ -16,6 +17,7 @@ import { SelectionDock, type SelectionDockPosition } from "./SelectionDock";
 import { NoteQuickEditor } from "./NoteQuickEditor";
 
 export interface PendingSelectionState {
+  readonly spans?: readonly MarkSpan[] | undefined;
   readonly paragraphIndex: number;
   readonly startUtf16: number;
   readonly endUtf16: number;
@@ -35,32 +37,6 @@ export function editableMark(mark: ReaderHighlightMark): NoteTarget {
   return draft;
 }
 
-function validMarkRange(mark: ReaderHighlightMark, text: string) {
-  const { startUtf16: start, endUtf16: end, exact } = mark;
-  return (
-    Number.isInteger(start) &&
-    Number.isInteger(end) &&
-    start >= 0 &&
-    end > start &&
-    end <= text.length &&
-    text.slice(start, end) === exact &&
-    !/^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(exact)
-  );
-}
-
-export function markMatchesParagraph(
-  mark: ReaderHighlightMark,
-  chapter: ReaderChapter,
-  para: ReaderParagraph,
-) {
-  return (
-    mark.anchorState === "attached" &&
-    (mark.chapterKey ? mark.chapterKey === chapter.key : mark.chapterIndex === chapter.index) &&
-    mark.paragraphIndex === para.index &&
-    validMarkRange(mark, para.text)
-  );
-}
-
 export function selectionClipboardText(
   chapter: ReaderChapter,
   selection: Pick<PendingSelectionState, "paragraphIndex" | "startUtf16" | "endUtf16" | "exact">,
@@ -77,76 +53,6 @@ export function selectionClipboardText(
     .filter((s) => !s.notes.length && s.start < endUtf16 && s.end > startUtf16)
     .map((s) => para.text.slice(Math.max(s.start, startUtf16), Math.min(s.end, endUtf16)))
     .join("");
-}
-
-interface VisualSlice {
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-  readonly marks: readonly ReaderHighlightMark[];
-}
-
-/** Projects a paragraph into non-overlapping visual slices using @powlshaw/reader-core's O(n log n) sweep-line */
-export function sliceParagraphWithMarks(
-  text: string,
-  paraMarks: readonly ReaderHighlightMark[],
-): readonly VisualSlice[] {
-  if (paraMarks.length === 0) {
-    return [{ start: 0, end: text.length, text, marks: [] }];
-  }
-  const byId = new Map<string, ReaderHighlightMark>();
-  const coreMarks = paraMarks
-    .filter((m) => validMarkRange(m, text))
-    .map((m) => {
-      const { startUtf16, endUtf16 } = m;
-      byId.set(m.id, m);
-      return {
-        id: m.id,
-        startUtf16,
-        endUtf16,
-        color: m.color,
-        style: m.style,
-        hasNote: m.note.trim().length > 0,
-        createdAt: Date.parse(m.createdAt) || 0,
-      };
-    });
-
-  if (coreMarks.length === 0) {
-    return [{ start: 0, end: text.length, text, marks: [] }];
-  }
-
-  const merged = mergeHighlightSlices(coreMarks);
-  const slices: VisualSlice[] = [];
-  let cursor = 0;
-  for (const seg of merged) {
-    if (seg.startUtf16 > cursor) {
-      slices.push({
-        start: cursor,
-        end: seg.startUtf16,
-        text: text.slice(cursor, seg.startUtf16),
-        marks: [],
-      });
-    }
-    const covering = seg.markIds
-      .map((id) => byId.get(id))
-      .filter((m): m is ReaderHighlightMark => Boolean(m));
-    slices.push({
-      start: seg.startUtf16,
-      end: seg.endUtf16,
-      text: text.slice(seg.startUtf16, seg.endUtf16),
-      marks: covering,
-    });
-    cursor = seg.endUtf16;
-  }
-  if (cursor < text.length) {
-    slices.push({
-      start: cursor,
-      end: text.length,
-      text: text.slice(cursor),
-      marks: [],
-    });
-  }
-  return slices;
 }
 
 function computeDockPosition(
@@ -278,7 +184,16 @@ function PositionedSelectionDock({
 
 function fromMark(mark: ReaderHighlightMark) {
   const { paragraphIndex, startUtf16, endUtf16, exact, prefix, suffix } = mark;
-  return { paragraphIndex, startUtf16, endUtf16, exact, prefix, suffix, activeMark: mark };
+  return {
+    paragraphIndex,
+    startUtf16,
+    endUtf16,
+    exact,
+    prefix,
+    suffix,
+    spans: mark.spans,
+    activeMark: mark,
+  };
 }
 
 export function selectMark(
@@ -391,52 +306,77 @@ export function nativeClipboardText(root: HTMLElement, chapter: ReaderChapter) {
   return changed && cleaned ? cleaned : null;
 }
 
-// Only source text lives inside data-para-index. DOM ranges and JS strings both count UTF-16 units.
+// Selection ranges are ordered in document order even for a reverse drag.
+// Resolve both endpoints against their own paragraph. Browser Range.toString()
+// may include presentation text and cannot serve as a persisted offset.
 export function readSelection(
   root: HTMLElement,
   chapter: ReaderChapter,
-  marks: readonly ReaderHighlightMark[],
-) {
+  marks: readonly PaintedMark[],
+): PendingSelectionState | null {
   const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return null;
+  if (!selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
-  const source = sourceForBoundary(root, range.startContainer);
-  const endSource = sourceForBoundary(root, range.endContainer);
-  if (!source || source !== endSource || source.closest('[data-revealed="false"]')) return null;
-  const paragraphIndex = Number(source.dataset.paraIndex);
-  const para = chapter.paragraphs.find((p) => p.index === paragraphIndex);
-  if (!para) return null;
-  const normalized = clampRangeToSource(range, source);
-  if (!normalized) return null;
-  const raw = normalized.toString();
-  const exact = raw.trim();
-  if (!exact || /^[\uDC00-\uDFFF]|[\uD800-\uDBFF]$/.test(exact)) return null;
-  const rawStart = sourceTextOffset(source, normalized.startContainer, normalized.startOffset);
-  const rawEnd = sourceTextOffset(source, normalized.endContainer, normalized.endOffset);
-  if (rawStart === null || rawEnd === null || rawEnd < rawStart) return null;
-  const startUtf16 = rawStart + raw.length - raw.trimStart().length;
-  const endUtf16 = startUtf16 + exact.length;
-  if (para.text.slice(startUtf16, endUtf16) !== exact) return null;
+  const first = sourceForBoundary(root, range.startContainer);
+  const last = sourceForBoundary(root, range.endContainer);
+  if (!first || !last) return null;
+  const sources =
+    first === last
+      ? [first]
+      : Array.from(root.querySelectorAll<HTMLElement>("[data-para-index]")).filter((el) =>
+          range.intersectsNode(el),
+        );
+  const paragraphs = new Map(chapter.paragraphs.map((p) => [p.index, p]));
+  const ranges: MarkSpan[] = [];
+  for (const source of sources) {
+    if (source.closest('[data-revealed="false"]')) return null;
+    const part = clampRangeToSource(range, source);
+    if (!part) return null;
+    const paragraphIndex = Number(source.dataset.paraIndex);
+    const startUtf16 = offsetInParagraph(source, part.startContainer, part.startOffset);
+    const endUtf16 = offsetInParagraph(source, part.endContainer, part.endOffset);
+    if (startUtf16 === null || endUtf16 === null) return null;
+    ranges.push({ paragraphIndex, startUtf16, endUtf16 });
+  }
+  const selected = selectionText(paragraphs, ranges);
+  if (!selected) return null;
+  const spans = selected.spans ?? [selected];
+  const selectionByIndex = new Map(spans.map((span) => [span.paragraphIndex, span]));
+  const overlapping = new Set<ReaderHighlightMark>();
+  for (const projected of marks) {
+    const hit = selectionByIndex.get(projected.paragraphIndex);
+    if (hit && projected.startUtf16 < hit.endUtf16 && projected.endUtf16 > hit.startUtf16)
+      overlapping.add(originalMark(projected));
+  }
+  const overlappingMarks = [...overlapping];
+  const activeMark =
+    overlappingMarks.find(
+      (m) =>
+        m.paragraphIndex === selected.paragraphIndex &&
+        m.startUtf16 === selected.startUtf16 &&
+        m.endUtf16 === selected.endUtf16 &&
+        m.exact === selected.exact,
+    ) ?? null;
   const backward =
     selection.focusNode === range.startContainer && selection.focusOffset === range.startOffset;
-  const overlappingMarks = marks.filter(
-    (m) =>
-      markMatchesParagraph(m, chapter, para) && m.startUtf16 < endUtf16 && m.endUtf16 > startUtf16,
-  );
   return {
-    paragraphIndex,
-    startUtf16,
-    endUtf16,
-    exact,
-    prefix: para.text
-      .slice(Math.max(0, startUtf16 - 24), startUtf16)
-      .replace(/^[\uDC00-\uDFFF]/, ""),
-    suffix: para.text.slice(endUtf16, endUtf16 + 24).replace(/[\uD800-\uDBFF]$/, ""),
-    dockAnchor: { range: normalized, backward },
-    activeMark:
-      overlappingMarks.find((m) => m.startUtf16 === startUtf16 && m.endUtf16 === endUtf16) ?? null,
+    ...selected,
+    dockAnchor: { range: range.cloneRange(), backward },
+    activeMark,
     overlappingMarks,
   };
+}
+
+function clipboardQuote(chapter: ReaderChapter, selection: PendingSelectionState) {
+  if (!selection.spans) return selectionClipboardText(chapter, selection);
+  const paragraphs = new Map(chapter.paragraphs.map((p) => [p.index, p.text]));
+  return selection.spans
+    .map((span) => {
+      const exact =
+        paragraphs.get(span.paragraphIndex)?.slice(span.startUtf16, span.endUtf16) ?? "";
+      return selectionClipboardText(chapter, { ...span, exact });
+    })
+    .join("\n");
 }
 
 type SelectionProps = {
@@ -463,7 +403,8 @@ function nativeRangeIsValid(anchor: PendingSelectionState["dockAnchor"]) {
     range.startContainer.isConnected &&
     range.endContainer.isConnected &&
     start &&
-    start === end &&
+    end &&
+    start.closest("[data-reader-chapter]") === end.closest("[data-reader-chapter]") &&
     range.toString().trim(),
   );
 }
@@ -498,6 +439,8 @@ export function ReaderSelection({
     paragraphIndex,
     startUtf16,
     endUtf16,
+    selection.spans?.at(-1)?.paragraphIndex ?? "",
+    selection.spans?.at(-1)?.endUtf16 ?? "",
     activeMark?.partition ?? "",
     activeMark?.id ?? "",
   ].join(":");
@@ -574,6 +517,7 @@ export function ReaderSelection({
           paragraphIndex,
           startUtf16,
           endUtf16,
+          ...(selection.spans && { spans: selection.spans }),
           exact,
           prefix,
           suffix,
@@ -668,7 +612,7 @@ export function ReaderSelection({
       onCopy={async () => {
         const origin = selectionToken;
         try {
-          const text = selectionClipboardText(chapter, selection);
+          const text = clipboardQuote(chapter, selection);
           if (!text) {
             onNotify("未选中正文", "error");
             return;
@@ -692,7 +636,9 @@ export function ReaderSelection({
               chapterTitle: chapter.title,
             }
           : target();
-        edit(isCoReading && !activeMark ? { ...draft, visibility: "public" } : draft);
+        edit(
+          isCoReading && !activeMark && !draft.spans ? { ...draft, visibility: "public" } : draft,
+        );
         close(selectionToken);
       }}
       onOpenExcerptCard={() => {
@@ -793,7 +739,9 @@ export function ReaderNoteEditor({
   target: NoteTarget;
   close: () => void;
 }) {
-  const isCoReading = reader.book.origin === "coreading";
+  // Shared discussion anchors address one paragraph. Keep a longer selection
+  // together as a private annotation without publishing an incorrect range.
+  const isCoReading = reader.book.origin === "coreading" && !target.spans;
   const existing = reader.marks.find(
     (m) => m.id === target.id && (!target.partition || m.partition === target.partition),
   );

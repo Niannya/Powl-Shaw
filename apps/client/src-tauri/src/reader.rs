@@ -679,6 +679,9 @@ fn marks(c: &Client, p: &Partition, book: Option<&str>) -> Result<Vec<V>> {
                 v[k] = loc[k].clone()
             }
         }
+        if loc["spans"].is_array() && v["anchorState"] != "detached" {
+            v["spans"] = loc["spans"].clone();
+        }
         v["partition"] = json!(partition_name(p));
         items.push(v)
     }
@@ -707,6 +710,7 @@ fn marks(c: &Client, p: &Partition, book: Option<&str>) -> Result<Vec<V>> {
                     return false;
                 }
                 item["bookId"] = V::Null;
+                item.as_object_mut().unwrap().remove("spans");
                 for field in [
                     "bookTitle",
                     "bookAuthor",
@@ -950,7 +954,7 @@ mod tests {
         account.db.execute_batch("INSERT INTO local_books(id,remote_ref,source_kind,stable_identity,title,format,created_at,enrolled)
             VALUES('book','ref','reading_book','reading:slug','Title','COREADING',0,1);
             INSERT INTO marks(id,book_id,kind,note,quote,locator_json,updated_at) VALUES
-            ('same','book','note','mine','restricted','{\"prefix\":\"restricted\",\"suffix\":\"restricted\"}',1),
+            ('same','book','note','mine','restricted','{\"prefix\":\"restricted\",\"suffix\":\"restricted\",\"spans\":[{\"paragraphIndex\":7}]}',1),
             ('empty','book','highlight',null,'restricted',null,2);")?;
         c.personal.db.execute_batch(
             "INSERT INTO marks(id,kind,note,updated_at) VALUES('same','note','personal',1)",
@@ -961,6 +965,7 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert!(!rows[0].to_string().contains("restricted"));
         assert_eq!(rows[0]["note"], "mine");
+        assert!(rows[0].get("spans").is_none());
         assert_eq!(rows[0]["partition"], "account");
         assert!(execute(&c, "reader_delete_mark", &json!({"markId":"same"})).is_err());
         assert!(

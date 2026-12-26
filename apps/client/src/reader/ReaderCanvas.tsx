@@ -18,12 +18,11 @@ import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import type { ReaderPosition, ReaderViewport } from "./ReaderNavigation";
 import {
   selectMark,
-  sliceParagraphWithMarks,
   readSelection,
-  markMatchesParagraph,
   nativeClipboardText,
   type PendingSelectionState,
 } from "./ReaderSelection";
+import { projectMarks, sliceParagraphWithMarks } from "./mark-ranges";
 import { columnGap, useMarginBubbles, useReaderLayout } from "./useReaderLayout";
 import {
   InlineNote,
@@ -52,7 +51,7 @@ type CanvasProps = {
   onOpenFootnote?: ((note: InlineFootnote) => void) | undefined;
 };
 
-function markStyle(mark: ReaderHighlightMark): CSSProperties {
+function markStyle(mark: { color: string; style: string }): CSSProperties {
   const color = `var(--ps-mark-${mark.color})`;
   return mark.style === "fill"
     ? {
@@ -108,7 +107,7 @@ const Paragraph = memo(function Paragraph({
   const noIndent = hasExplicitLineBreaks(para);
   const renderSliceText = (slice: (typeof slices)[number], start: number, end: number) => {
     const text = slice.text.slice(start - slice.start, end - slice.start);
-    const primary = slice.marks[0];
+    const primary = slice.primary;
     if (!primary) return text;
     return (
       <mark
@@ -421,13 +420,7 @@ export function ReaderCanvas({
     frozen: footnoteOpen,
   });
   const activeFocus = readingFocusEnabled ? readingFocus.activeParagraph : focus;
-  const marks = useMemo(() => {
-    const paragraphs = new Map(chapter.paragraphs.map((p) => [p.index, p]));
-    return reader.marks.filter((mark) => {
-      const para = paragraphs.get(mark.paragraphIndex);
-      return para && markMatchesParagraph(mark, chapter, para);
-    });
-  }, [reader.marks, chapter]);
+  const marks = useMemo(() => projectMarks(chapter, reader.marks), [chapter, reader.marks]);
   const grouped = useMemo(() => {
     const map = new Map<number, ReaderHighlightMark[]>();
     for (const m of marks) {

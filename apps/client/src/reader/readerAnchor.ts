@@ -1,3 +1,5 @@
+import { verifiedSpans } from "./mark-ranges";
+import type { MarkSpan } from "@/ports/types";
 export interface ReaderPosition {
   chapterIndex: number;
   chapterKey?: string;
@@ -18,6 +20,7 @@ export type ReaderLocation = {
   readonly endUtf16?: number;
   readonly exact?: string;
   readonly matchTerm?: string;
+  readonly spans?: readonly MarkSpan[];
   readonly status?: string;
 };
 
@@ -120,6 +123,7 @@ function firstCharacter(source: HTMLElement, box: DOMRect) {
   const range = doc.createRange();
   let base = 0;
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    if (node.parentElement?.closest("[data-ps-skip]")) continue;
     const text = (node as Text).data;
     range.selectNodeContents(node);
     if (text.length && firstVisible(range.getClientRects(), box)) {
@@ -187,6 +191,7 @@ function positionRect(container: HTMLElement, { paragraphIndex, startUtf16 }: Re
     const walker = doc.createTreeWalker(source, NodeFilter.SHOW_TEXT);
     let offset = startUtf16;
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (node.parentElement?.closest("[data-ps-skip]")) continue;
       const length = (node as Text).length;
       if (offset < length) {
         const range = doc.createRange();
@@ -292,13 +297,21 @@ export function resolveLocation(
     startUtf16 = 0,
     matchTerm,
   } = location;
+  let exact = location.exact;
+  if (location.spans) {
+    const chapter =
+      (chapterKey && chapters.find((c) => c.key === chapterKey)) ||
+      chapters.find((c) => c.index === chapterIndex);
+    const parts = verifiedSpans(location, new Map(chapter?.paragraphs?.map((p) => [p.index, p])));
+    exact = parts?.[0]?.text ?? "";
+  }
   const anchor = resolveNoteJumpTarget(
     {
       chapterIndex,
       chapterKey,
       paragraphIndex,
       startUtf16,
-      ...(location.exact !== undefined && { exact: location.exact }),
+      ...(exact !== undefined && { exact }),
       ...(location.endUtf16 !== undefined && { endUtf16: location.endUtf16 }),
       anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
     },

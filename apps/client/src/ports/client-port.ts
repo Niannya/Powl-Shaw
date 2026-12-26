@@ -1,3 +1,4 @@
+import { verifiedSpans } from "@/reader/mark-ranges";
 import { useEffect, useRef } from "react";
 import type {
   CustomReadingFont,
@@ -571,7 +572,13 @@ function txtMark(
   if (mark.anchorState === "detached" || !mark.exact) return mark;
   const chapter = chapters[mark.chapterIndex];
   const line = chapter?.paragraphs[mark.paragraphIndex]?.text;
-  const relocated = line ? refreshTxtAnchor(mark, line) : null;
+  const relocated = mark.spans
+    ? verifiedSpans(mark, new Map(chapter?.paragraphs.map((p) => [p.index, p])))
+      ? mark
+      : null
+    : line
+      ? refreshTxtAnchor(mark, line)
+      : null;
   if (!chapter || !line || !relocated) {
     return { ...mark, anchorState: "needs_relocation" };
   }

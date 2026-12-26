@@ -156,6 +156,22 @@ fn shelf_and_reader_round_trip_without_paths() -> Result<()> {
     let saved = reader::execute(&c, "reader_upsert_mark", &json!({"mark":mark}))?;
     assert_eq!(saved["anchorState"], "attached");
     assert_eq!(saved["startUtf16"], 2);
+    let multi = json!({"id":"span","bookId":book,"note":"","exact":"1\nReading","anchorState":"attached","visibility":"private_self","chapterKey":"ch-0","chapterIndex":0,"paragraphIndex":0,"startUtf16":8,"endUtf16":9,"spans":[{"paragraphIndex":0,"startUtf16":8,"endUtf16":9},{"paragraphIndex":1,"startUtf16":0,"endUtf16":7}]});
+    reader::execute(&c, "reader_upsert_mark", &json!({"mark":multi}))?;
+    let saved = reader::execute(&c, "reader_list_marks", &json!({"bookId":book}))?;
+    let span = saved
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "span")
+        .unwrap();
+    assert_eq!(span["spans"], multi["spans"]);
+    assert_eq!(span["exact"], "1\nReading");
+    reader::execute(
+        &c,
+        "reader_delete_mark",
+        &json!({"markId":"span","partition":"personal"}),
+    )?;
     let view = c.reload_txt(&json!({"bookId":book,"encoding":"auto"}), |uri| {
         Ok(std::fs::File::open(uri)?)
     })?;
