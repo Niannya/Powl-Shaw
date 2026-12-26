@@ -441,10 +441,10 @@ class SystemChromePlugin(host: Activity) : Plugin(host) {
             val stage = File(invoke.parseArgs(BackupArgs::class.java).path).canonicalFile
             val dir = requireNotNull(stage.parentFile)
             require(dir.parentFile == appContext.noBackupFilesDir.canonicalFile && dir.name.startsWith(".backup-"))
-            require(stage.isFile && stage.extension == "psv3" && stage.length() >= 16)
+            require(stage.isFile && stage.extension in setOf("psv3", "md") && stage.length() >= 16)
             val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE)
-                type = "application/octet-stream"
+                type = if (stage.extension == "md") "text/markdown" else "application/octet-stream"
                 putExtra(Intent.EXTRA_TITLE, stage.name)
             }
             startActivityForResult(invoke, intent, "backupDocument")

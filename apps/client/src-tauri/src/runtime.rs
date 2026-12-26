@@ -65,6 +65,7 @@ fn lane(name: &str) -> Lane {
         | "library_remove_watch_root"
         | "reader_system_lookup"
         | "media_save_png"
+        | "notes_export_markdown"
         | "library_import_bytes"
         | "app_open_external_url" => Lane::Library,
         "auth_logout" | "auth_get_cached_session" => Lane::Local,

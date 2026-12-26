@@ -1,5 +1,6 @@
 commands!(
     media_save_png("filename", "base64Png"),
+    notes_export_markdown("markdown"),
     fonts_list_custom(),
     fonts_import_custom("filename", "base64Font"),
     fonts_remove_custom("id"),

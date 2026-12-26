@@ -7,6 +7,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-media-save-png",
+    "allow-notes-export-markdown",
     "allow-fonts-list-custom",
     "allow-fonts-import-custom",
     "allow-fonts-remove-custom",

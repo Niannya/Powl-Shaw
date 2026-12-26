@@ -153,7 +153,7 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
         let storage = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                                   appropriateFor: nil, create: false)
         guard directory.deletingLastPathComponent().path == storage.resolvingSymlinksInPath().path,
-              directory.lastPathComponent.hasPrefix(".backup-"), source.pathExtension == "psv3",
+              directory.lastPathComponent.hasPrefix(".backup-"), ["psv3", "md"].contains(source.pathExtension),
               FileManager.default.isReadableFile(atPath: source.path) else {
             invoke.reject("Backup unavailable")
             return

@@ -294,6 +294,8 @@ export interface ClientPort {
   disconnectByos(): Promise<ByosStatus>;
   importLocalBackup(request: LocalBackupRequest): Promise<LocalBackupImportResult>;
   exportLocalBackup(includeOriginals: boolean): Promise<{ filename: string; bytes: number }>;
+  /** 读者取消保存时返回 null。 */
+  exportNotesMarkdown(markdown: string): Promise<{ filename: string } | null>;
   getStorageUsage(): Promise<StorageUsageBreakdown>;
   clearCache(): Promise<StorageUsageBreakdown>;
   getAppLockConfig(): Promise<AppLockConfig>;
@@ -1680,6 +1682,18 @@ function createZeroDemoWebAdapter(): ClientPort {
     async importLocalBackup() {
       throw new Error("本地备份恢复需要使用原生客户端");
     },
+    async exportNotesMarkdown(markdown) {
+      const filename = `powlshaw-notes-${new Date().toISOString().slice(0, 10)}.md`;
+      const url = URL.createObjectURL(
+        new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
+      );
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+      return { filename };
+    },
     async exportLocalBackup() {
       const payload = JSON.stringify({
         version: "v3",
@@ -2112,6 +2126,7 @@ function createTauriClientAdapter(): ClientPort {
       tauriInvoke("byos_resolve_conflict", { conflictId, resolution }),
     disconnectByos: () => tauriInvoke("byos_disconnect"),
     importLocalBackup: (request) => tauriInvoke("backup_import_local", { request }),
+    exportNotesMarkdown: (markdown) => tauriInvoke("notes_export_markdown", { markdown }),
     exportLocalBackup: (includeOriginals) =>
       tauriInvoke("backup_export_local", { includeOriginals }),
     getStorageUsage: () => tauriInvoke("storage_get_usage"),

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArictiaButton, EmptyPlate, Icon, WarmDrawer } from "@/components/primitives";
 import { HIGHLIGHT_SWATCHES, type HighlightColor } from "@/lib/v3-tokens";
-import { useBackHandler } from "@/ports/client-port";
+import { getClientPort, useBackHandler } from "@/ports/client-port";
 import type { ReaderHighlightMark } from "@/ports/types";
 import { ExcerptCardModal } from "@/reader/ExcerptAndLightbox";
 import type { ProfileDashboardViewProps, ReaderNoteLocation } from "./ProfileDashboardView";
@@ -10,7 +10,7 @@ import {
   type PaletteChapter,
   type PaletteCommand,
 } from "../auth/commandResults";
-import { downloadBlob, useProfileAction } from "./ProfileShared";
+import { useProfileAction } from "./ProfileShared";
 import { filterNotes, indexNotes, noteSearch, notesMarkdown, type NoteKind } from "./notesIndex";
 
 type Props = Pick<
@@ -33,13 +33,6 @@ const NOTE_KINDS = [
 
 function markKey(mark: ReaderHighlightMark) {
   return JSON.stringify([mark.partition, mark.id]);
-}
-
-function exportMarkdown(marks: readonly ReaderHighlightMark[]) {
-  downloadBlob(
-    new Blob([notesMarkdown(marks)], { type: "text/markdown;charset=utf-8" }),
-    `powlshaw-notes-${new Date().toISOString().slice(0, 10)}.md`,
-  );
 }
 
 function ColorFilter({
@@ -202,6 +195,7 @@ export function AllNotesSheet({
   const active = selection ? results.find((mark) => markKey(mark) === selection.key) : undefined;
   const editing = selection?.mode === "edit" ? active : undefined;
   const excerpt = selection?.mode === "excerpt" && active?.exact?.trim() ? active : undefined;
+  const [saving, setSaving] = useState(false);
   const editorOriginRef = useRef<HTMLButtonElement | null>(null);
   const editorOriginKeyRef = useRef<string | null>(null);
   const wasEditingRef = useRef(false);
@@ -236,12 +230,18 @@ export function AllNotesSheet({
     setColor("all");
     setKind("all");
   }
-  function download() {
+  async function download() {
+    if (saving) return;
+    const count = results.length;
+    setSaving(true);
     try {
-      exportMarkdown(results);
-      actions.onNotify(`已导出 ${results.length} 条笔记`, "success");
+      // 读者在系统窗口里取消时不提示已导出
+      if (await getClientPort().exportNotesMarkdown(notesMarkdown(results)))
+        actions.onNotify(`已导出 ${count} 条笔记`, "success");
     } catch {
       actions.onNotify("导出失败，请检查存储空间后重试。", "error");
+    } finally {
+      setSaving(false);
     }
   }
   return (
@@ -309,9 +309,9 @@ export function AllNotesSheet({
                 </span>
                 <button
                   type="button"
-                  disabled={!results.length}
+                  disabled={!results.length || saving}
                   className="profile-link"
-                  onClick={download}
+                  onClick={() => void download()}
                 >
                   <Icon name="download" size={14} />
                   导出这 {results.length} 条

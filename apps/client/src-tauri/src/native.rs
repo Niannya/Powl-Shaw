@@ -301,6 +301,14 @@ impl BackupFile {
         })
     }
 
+    /// Text exports share the staging and the system picker, not the PSV3 checks.
+    fn publish_text(mut self, text: &str) -> Result<()> {
+        let publish = self.publish.take().context("already closed")?;
+        self.file.write_all(text.as_bytes())?;
+        self.file.sync_all()?;
+        publish()
+    }
+
     pub fn metadata(&self) -> std::io::Result<std::fs::Metadata> {
         match &self.verified {
             Some(metadata) => Ok(metadata.clone()),
@@ -353,6 +361,15 @@ impl BackupFile {
         publish()?;
         self.verified = Some(metadata);
         Ok(())
+    }
+}
+
+/// Returns null when the reader closes the picker, so the page never claims a save.
+pub fn save_notes(app: &AppHandle, name: &str, markdown: &str) -> Result<V> {
+    match backup_file(app, name).and_then(|file| file.publish_text(markdown)) {
+        Ok(()) => Ok(json!({"filename":name})),
+        Err(error) if format!("{error:#}").contains("cancelled") => Ok(V::Null),
+        Err(error) => Err(error),
     }
 }
 
@@ -766,6 +783,20 @@ mod tests {
     use std::fs;
 
     #[cfg(desktop)]
+    #[cfg(desktop)]
+    #[test]
+    fn notes_text_replaces_the_target_only_when_complete() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let destination = dir.path().join("notes.md");
+        std::fs::write(&destination, "旧笔记")?;
+        drop(BackupFile::beside(destination.clone())?);
+        assert_eq!(std::fs::read_to_string(&destination)?, "旧笔记");
+        BackupFile::beside(destination.clone())?.publish_text("# 破晓读书笔记\n")?;
+        assert_eq!(std::fs::read_to_string(&destination)?, "# 破晓读书笔记\n");
+        assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
     #[test]
     fn backup_only_replaces_the_destination_after_successful_export() -> Result<()> {
         let dir = tempfile::tempdir()?;

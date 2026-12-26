@@ -196,6 +196,10 @@ impl Client {
         };
         let null = V::Null;
         match name {
+            "notes_export_markdown" => {
+                let name = format!("powlshaw-notes-{}.md", &now()[..10]);
+                native::save_notes(app, &name, text(a, "markdown")?)
+            }
             "media_save_png" => native::save_png(app, text(a, "filename")?, text(a, "base64Png")?),
             "fonts_list_custom" | "fonts_import_custom" | "fonts_remove_custom" => {
                 crate::media::fonts(self, name, a)
