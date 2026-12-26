@@ -26,10 +26,10 @@ on:
         description: "GitHub macOS runner image for macOS/iOS builds"
         type: choice
         options:
+          - macos-latest
           - macos-15
           - macos-15-intel
-          - macos-latest
-        default: macos-15
+        default: macos-latest
       publish_release:
         description: "Create or update GitHub Release (app-v<version>)"
         type: boolean
@@ -64,14 +64,14 @@ jobs:
         run: |
           set -euo pipefail
           PLATFORM="${INPUT_PLATFORM:-all}"
-          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15}"
+          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-latest}"
           SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
             if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
               PLATFORM="all"
-              MACOS_RUNNER="macos-15"
+              MACOS_RUNNER="macos-latest"
               SHOULD_RELEASE="true"
             fi
           else
@@ -394,10 +394,12 @@ jobs:
       - name: Build Client Dist & Unsigned iOS IPA
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
+          HOMEBREW_NO_AUTO_UPDATE: "1"
         run: |
           set -euo pipefail
           pnpm --filter @powlshaw/client build
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
+          pnpm --filter @powlshaw/client tauri ios init --ci
           pnpm --filter @powlshaw/client tauri ios build --ci --no-sign --target aarch64
           mkdir -p "${RUNNER_TEMP}/ios-out"
           ipa_src="$(find apps/client/src-tauri/gen/apple/build -name '*.ipa' | head -n 1)"
