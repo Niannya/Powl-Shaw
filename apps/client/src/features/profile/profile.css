@@ -264,6 +264,8 @@
   content: "";
   position: absolute;
   inset: 9px 1px;
+  /* The shared switch centers its track with translate; this inset already does. */
+  translate: none;
   border-radius: 18px;
   border: 1px solid var(--border-control);
   background: var(--bg-whisper);
