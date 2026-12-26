@@ -45,6 +45,7 @@ type CanvasProps = {
   hudVisible: boolean;
   onProgress?: ((percent: number) => void) | undefined;
   viewport: Ref<ReaderViewport>;
+  onPositionChange: () => void;
   onSelect: (selection: PendingSelectionState) => void;
   onImage: (src: string, alt: string) => void;
   onDiscuss: (paragraphs: number[]) => void;
@@ -452,6 +453,7 @@ export function ReaderCanvas({
   ordinal,
   position,
   viewport,
+  onPositionChange,
   activeFont,
   hudVisible,
   onProgress,
@@ -479,6 +481,7 @@ export function ReaderCanvas({
     position,
     chapter,
     viewport,
+    onPositionChange,
     typography: `${fontFamily}:${fontSize}:${readingFocusEnabled ? "focus" : "plain"}`,
   });
   const [footnoteOpen, setFootnoteOpen] = useState(false);

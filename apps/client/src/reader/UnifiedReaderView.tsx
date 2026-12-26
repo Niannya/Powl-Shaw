@@ -429,7 +429,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     onChromeSync(palette.sheet, !isDark, prefs.immersiveHideStatusBar);
   }, [palette.sheet, isDark, prefs.immersiveHideStatusBar, onChromeSync]);
 
-  const commit = useReadingProgress(reader, ordinal, { viewport });
+  const { commit, checkpoint } = useReadingProgress(reader, ordinal, { viewport });
   const hideHud = useCallback(() => {
     setHud(false);
     setMenu(false);
@@ -565,6 +565,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
         reader.onChapterChange?.(target.chapterIndex);
         commit(next, mode === "turn" && next > ordinal ? chapter : undefined, target, ready);
       }
+      // Resolve the previous chapter's last page after its layout has mounted.
+      if (!comic && (next === ordinal || target.atEnd)) checkpoint();
     }
     if (!entry.deferred) return display(entry);
     if (!reader.onLoadChapter) return;
@@ -743,6 +745,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             viewport={viewport}
             activeFont={activeFont}
             hudVisible={hud}
+            onPositionChange={checkpoint}
             onProgress={setOverallPercent}
             onSelect={select}
             onImage={openImage}

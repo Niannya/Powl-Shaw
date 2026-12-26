@@ -135,6 +135,13 @@ describe("reader frame geometry", () => {
     hit = box(330, 0);
     const track = { getBoundingClientRect: () => box(-300, 0) } as HTMLElement;
     expect(placeReaderPosition(frame, point!, { track, stride: 300 })).toBe(2);
+    // The outgoing page is still visible while the incoming one is animating.
+    hit = box(430, 0);
+    expect(captureReadingAnchor(frame, { index: 0, key: "a" })).toBeNull();
+    expect(
+      captureReadingAnchor(frame, { index: 0, key: "a" }, { track, stride: 300, page: 2 }),
+    ).toMatchObject({ paragraphIndex: 3, startUtf16: 5 });
+    hit = box(330, 0);
     restoreReadingAnchor(frame, { ...point!, startUtf16: 999 });
     expect(frame.scrollTop).toBe(140);
     restoreReadingAnchor(frame, { chapterIndex: 0, paragraphIndex: -1 });

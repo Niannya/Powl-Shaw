@@ -16,9 +16,17 @@ type LayoutOptions = {
   chapter: ReaderChapter;
   viewport: Ref<ReaderViewport>;
   typography: string;
+  onPositionChange: () => void;
 };
 
-export function useReaderLayout({ prefs, position, chapter, viewport, typography }: LayoutOptions) {
+export function useReaderLayout({
+  prefs,
+  position,
+  chapter,
+  viewport,
+  typography,
+  onPositionChange,
+}: LayoutOptions) {
   const frame = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLElement>(null);
   const vertical = prefs.writingDirection === "vertical-rl";
@@ -59,6 +67,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     };
     const release = () => {
       anchor.current = null;
+      onPositionChange();
       queueCapture();
     };
     releaseAnchor.current = release;
@@ -70,6 +79,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
       scrollTop = el.scrollTop;
       // Range measurement belongs at scroll rest, not on every frame of a fling.
       anchor.current = null;
+      onPositionChange();
       cancelAnimationFrame(pending);
       pending = 0;
       window.clearTimeout(scrollTimer);
@@ -172,6 +182,7 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
     prefs.lineHeight,
     prefs.marginPreset,
     typography,
+    onPositionChange,
   ]);
 
   useImperativeHandle(
@@ -182,7 +193,17 @@ export function useReaderLayout({ prefs, position, chapter, viewport, typography
         const point =
           anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0
             ? anchor.current
-            : captureReadingAnchor(el, chapter);
+            : captureReadingAnchor(
+                el,
+                chapter,
+                paged && track.current
+                  ? {
+                      track: track.current,
+                      page: layout.page,
+                      stride: layout.stride,
+                    }
+                  : undefined,
+              );
         return {
           ...(paged
             ? { page: layout.page }

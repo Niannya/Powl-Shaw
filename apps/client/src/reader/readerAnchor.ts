@@ -103,7 +103,8 @@ export interface ReadingAnchor extends ReaderPosition {
   viewportRatio: number;
 }
 
-function firstVisible(rects: DOMRectList, box: DOMRect) {
+type Clip = Pick<DOMRect, "left" | "right" | "top" | "bottom" | "height" | "width">;
+function firstVisible(rects: DOMRectList, box: Clip) {
   for (const rect of rects) {
     if (
       rect.width > 0 &&
@@ -120,7 +121,7 @@ function firstVisible(rects: DOMRectList, box: DOMRect) {
 
 // A paragraph may wrap across pages and contain several marked text nodes.
 // Searching prefixes keeps the predicate monotone even across column breaks.
-function firstCharacter(source: HTMLElement, box: DOMRect) {
+function firstCharacter(source: HTMLElement, box: Clip) {
   const doc = source.ownerDocument;
   const walker = doc.createTreeWalker(source, NodeFilter.SHOW_TEXT);
   const range = doc.createRange();
@@ -156,12 +157,19 @@ function firstCharacter(source: HTMLElement, box: DOMRect) {
 export function captureReadingAnchor(
   container: HTMLElement,
   chapter: Chapter | { chapterIndex: number; chapterKey: string },
+  pagination?: { track: HTMLElement; page: number; stride: number },
 ): ReadingAnchor | null {
   const vertical = container.dataset.mode === "vertical";
   // A centered paged track can be narrower than the frame. Its measure clips adjacent pages.
   const clip =
     container.dataset.mode === "paged" ? container.querySelector(".reader-measure") : null;
-  const box = (clip ?? container).getBoundingClientRect();
+  const { left, top, width, height } = (clip ?? container).getBoundingClientRect();
+  // Escape, backgrounding or a bookmark can arrive during the CSS transition.
+  // Measure against the destination column in the track's current coordinates.
+  const x = pagination
+    ? pagination.track.getBoundingClientRect().left + pagination.page * pagination.stride
+    : left;
+  const box = { left: x, right: x + width, top, bottom: top + height, width, height };
   if (!box.width || !box.height) return null;
   for (const source of container.querySelectorAll<HTMLElement>("[data-para-index]")) {
     const paragraphIndex = Number(source.dataset.paraIndex);

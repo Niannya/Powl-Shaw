@@ -1,4 +1,11 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type PointerEvent as ReactPointerEvent,
+  type MouseEvent,
+} from "react";
 import { readingPoint, readingPercent } from "./reading-progress";
 import type { ReaderChapter } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
@@ -29,6 +36,11 @@ export function useReadingProgress(
 ) {
   const start = useRef<number | null>(document.hidden || !active ? null : performance.now());
   const accrued = useRef(0);
+  const pending = useRef<number | undefined>(undefined);
+  const cancel = useCallback(() => {
+    window.clearTimeout(pending.current);
+    pending.current = undefined;
+  }, []);
   const commit = (
     next: number,
     completed?: ReaderChapter,
@@ -36,6 +48,7 @@ export function useReadingProgress(
     ready?: ReaderChapter,
   ) => {
     if (!active || (ownerDialog && !ownerDialog.current?.open)) return;
+    cancel();
     const chapter = ready ?? reader.chapters[next];
     if (!chapter) return;
     const now = performance.now();
@@ -69,9 +82,16 @@ export function useReadingProgress(
     });
   };
   const latest = useRef(() => commit(ordinal));
-  useEffect(() => {
+  useLayoutEffect(() => {
     latest.current = () => commit(ordinal);
   });
+  // A long chapter can take much longer than the interval below. Save after
+  // actual movement settles, with one write for a burst of turns or a fling.
+  const checkpoint = useCallback(() => {
+    cancel();
+    pending.current = window.setTimeout(() => latest.current(), 1200);
+  }, [cancel]);
+  useLayoutEffect(() => cancel, [active, cancel]);
   useEffect(() => {
     const owner = ownerDialog?.current;
     function sync(visible: boolean) {
@@ -97,7 +117,7 @@ export function useReadingProgress(
       unsubscribe();
     };
   }, [active, ownerDialog]);
-  return commit;
+  return { commit, checkpoint };
 }
 
 interface InputOptions extends ReaderScope {
