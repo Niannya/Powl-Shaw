@@ -34,6 +34,7 @@ import {
   DEFAULT_TYPOGRAPHY_PREFS,
   bindNativeBackBridge,
   getClientPort,
+  onImportFailures,
   isTauriRuntime,
   useBackHandler,
 } from "@/ports/client-port";
@@ -637,6 +638,29 @@ export function App() {
       ),
     [port, read],
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime() || appLockLoaded !== "ready" || isAppLocked) return;
+    let disposed = false;
+    const listen = import("@tauri-apps/api/event")
+      .then((events) =>
+        events.listen("ps-shelf-changed", () => {
+          if (disposed) return;
+          void refreshShelf();
+          void port
+            .listWatchRoots()
+            .then((roots) => {
+              if (!disposed) setWatchRoots(roots);
+            })
+            .catch(() => {});
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      void listen.then((unlisten) => unlisten?.());
+    };
+  }, [appLockLoaded, isAppLocked, port, refreshShelf]);
 
   const refreshGroups = useCallback(
     () => read("groups", "书架分组刷新失败", () => port.listShelfGroups(), setGroups),
@@ -1521,17 +1545,23 @@ export function App() {
   }
 
   async function importBooks(message: string, action: () => Promise<readonly ShelfBook[]>) {
+    if (importingNote) return;
     setImportingNote(message);
+    let reported = false;
+    const stop = onImportFailures(() => {
+      reported = true;
+    });
     try {
       const imported = await action();
       if (!imported.length) return;
       await Promise.all([refreshPartition(), refreshGroups()]);
-      notify(`已导入 ${imported.length} 本书`, "success");
+      if (!reported) notify(`已导入 ${imported.length} 本书`, "success");
     } catch (error) {
       // A dropped batch may have completed earlier files before the first error.
       void refreshShelf().catch(() => {});
-      notify(importErrorMessage(error, "导入失败，请检查文件后重试"), "error");
+      if (!reported) notify(importErrorMessage(error, "导入失败，请检查文件后重试"), "error");
     } finally {
+      stop();
       setImportingNote(null);
     }
   }
@@ -2235,6 +2265,8 @@ export function App() {
                 onAddWatchRoot={async () => {
                   const added = await port.addWatchRoot();
                   if (added) {
+                    if (added.failedCount)
+                      notify(`已添加文件夹，有 ${added.failedCount} 个文件未导入`, "neutral");
                     setWatchRoots(await port.listWatchRoots());
                     await Promise.all([refreshPartition(), refreshGroups()]);
                   }

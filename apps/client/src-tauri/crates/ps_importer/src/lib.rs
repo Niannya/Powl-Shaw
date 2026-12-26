@@ -701,11 +701,29 @@ fn sniff_format(file: &mut File, extension: &str) -> Result<String> {
 }
 
 pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
+    let result = scan_report(p, root, true)?;
+    if result.imported.is_empty()
+        && let Some((_, e)) = result.failures.into_iter().next()
+    {
+        return Err(e);
+    }
+    Ok(result.imported)
+}
+
+#[derive(Default)]
+pub struct ScanReport {
+    pub imported: Vec<String>,
+    pub failures: Vec<(String, anyhow::Error)>,
+    pub changed: bool,
+}
+
+/// Only explicit watch requests register a root. Missing links are inferred
+/// after a complete enumeration, including when one file failed to parse.
+pub fn scan_report(p: &mut Partition, root: &Path, watch: bool) -> Result<ScanReport> {
     ensure!(p.scope == "device");
     let root = root.canonicalize()?;
-    let mut imported = Vec::new();
+    let mut report = ScanReport::default();
     let mut seen = std::collections::HashSet::new();
-    let mut first_error = None;
     for e in fs::read_dir(&root)? {
         let e = e?;
         let path = e.path();
@@ -723,9 +741,23 @@ pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
         ) {
             continue;
         }
-        let uri = path.to_str().context("path")?;
         seen.insert(path.clone());
-        let stamp = modified(&path)?;
+        let mut failed = |err| {
+            report
+                .failures
+                .push((e.file_name().to_string_lossy().into_owned(), err))
+        };
+        let Some(uri) = path.to_str() else {
+            failed(anyhow::anyhow!("path encoding"));
+            continue;
+        };
+        let stamp = match modified(&path) {
+            Ok(t) => t,
+            Err(e) => {
+                failed(e);
+                continue;
+            }
+        };
         if p.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM file_bindings WHERE uri=? AND modified_ns=? AND status='ready')",
             params![uri, stamp],
@@ -737,34 +769,33 @@ pub fn scan(p: &mut Partition, root: &Path) -> Result<Vec<String>> {
             Ok(Some(id)) => id,
             Ok(None) => continue,
             Err(error) => {
-                first_error.get_or_insert(error);
+                failed(error);
                 continue;
             }
         };
         p.db.execute("UPDATE file_bindings SET status=CASE WHEN book_id=?1 THEN 'ready' ELSE 'changed' END,modified_ns=?2 WHERE uri=?3",params![id,stamp,uri])?;
-        imported.push(id);
+        report.imported.push(id);
+        report.changed = true;
     }
     // Only mark missing after a complete enumeration. Offline volumes keep all rows.
     let links=p.db.prepare("SELECT uri FROM file_bindings f JOIN local_books b ON b.id=f.book_id WHERE b.storage_mode='link' AND f.status='ready'")?.query_map([],|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     for uri in links {
         let path = Path::new(&uri);
         if path.parent() == Some(root.as_path()) && !seen.contains(path) && !path.try_exists()? {
+            report.changed = true;
             p.db.execute(
                 "UPDATE file_bindings SET status='missing' WHERE uri=?",
                 [uri],
             )?;
         }
     }
-    p.db.execute(
-        "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
-        params![root.to_str(), modified(&root)?.to_string()],
-    )?;
-    if imported.is_empty()
-        && let Some(error) = first_error
-    {
-        return Err(error);
+    if watch {
+        p.db.execute(
+            "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
+            params![root.to_str(), modified(&root)?.to_string()],
+        )?;
     }
-    Ok(imported)
+    Ok(report)
 }
 
 #[cfg(test)]

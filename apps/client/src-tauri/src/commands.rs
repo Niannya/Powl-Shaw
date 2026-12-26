@@ -337,7 +337,11 @@ impl Client {
             | "library_relink_file" => {
                 let folder = matches!(name, "library_import_folder" | "library_add_watch_root");
                 let relink = name == "library_relink_file";
-                let (ids, root) = native::pick(
+                let native::Picked {
+                    ids,
+                    root,
+                    failures,
+                } = native::pick(
                     app,
                     &mut self.personal,
                     folder,
@@ -351,16 +355,28 @@ impl Client {
                         "INSERT OR REPLACE INTO watch_roots VALUES(?,?,unixepoch()*1000)",
                         params![root, ids.len().to_string()],
                     )?;
-                    return reader::root_item(&self.personal, &root);
+                    let mut item = reader::root_item(&self.personal, &root)?;
+                    if !failures.is_empty() {
+                        item["failedCount"] = json!(failures.len());
+                    }
+                    return Ok(item);
                 }
                 if name == "library_add_watch_root" {
                     return Ok(null);
                 }
-                if ids.is_empty() {
-                    return Ok(if relink { null } else { json!([]) });
+                let books = if ids.is_empty() {
+                    json!([])
+                } else {
+                    self.shelf(Some(&ids))?
+                };
+                if relink {
+                    return Ok(books[0].clone());
                 }
-                let books = self.shelf(Some(&ids))?;
-                Ok(if relink { books[0].clone() } else { books })
+                if failures.is_empty() {
+                    Ok(books)
+                } else {
+                    Ok(json!({"books":books,"failures":failures}))
+                }
             }
             "library_list_watch_roots" | "library_remove_watch_root" => reader::roots(p, a),
             "reader_load_chapters" => {

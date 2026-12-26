@@ -615,6 +615,7 @@ export interface SystemChromeState {
 }
 
 export interface WatchRootItem {
+  readonly failedCount?: number;
   readonly id: string;
   readonly path: string;
   readonly bookCount: number;

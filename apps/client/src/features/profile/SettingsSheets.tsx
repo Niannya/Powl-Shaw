@@ -10,7 +10,7 @@ import {
   WarmDrawer,
 } from "@/components/primitives";
 import { INTERFACE_PAPERS } from "@/lib/v3-tokens";
-import { getClientPort, isTauriRuntime, useBackHandler } from "@/ports/client-port";
+import { getClientPort, isTauriRuntime, nativePlatform, useBackHandler } from "@/ports/client-port";
 import type {
   AppLockConfig,
   CustomReadingFont,
@@ -160,8 +160,8 @@ export function SettingsCards(props: Dashboard & { onOpen: Open }) {
         />
         <RestoreBackup {...props} />
         <ProfileRow
-          title="本机存储与文件夹"
-          hint={`已用 ${formatBytes(used)} · 管理监听文件夹和缓存`}
+          title={nativePlatform() === "desktop" ? "本机存储与文件夹" : "本机存储"}
+          hint={`已用 ${formatBytes(used)} · 管理缓存`}
           onClick={() => onOpen("storage")}
         />
       </SettingsGroup>
@@ -551,43 +551,47 @@ function Storage({
         清理临时缓存
       </button>
       {status}
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="ps-display-title">监听文件夹</h3>
-        <button
-          className="profile-link"
-          disabled={busy}
-          onClick={() =>
-            void run("正在选择文件夹…", "", "无法添加文件夹，请检查访问权限。", onAddWatchRoot)
-          }
-        >
-          添加文件夹
-        </button>
-      </div>
-      {!watchRoots.length && (
-        <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
-      )}
-      {watchRoots.map((root) => (
-        <div key={root.id} className="profile-inset">
-          <p>{root.path}</p>
-          <div className="flex items-center justify-between gap-2">
-            <span className="profile-hint">
-              {root.bookCount} 本{root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
-            </span>
+      {nativePlatform() === "desktop" && (
+        <>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="ps-display-title">监听文件夹</h3>
             <button
               className="profile-link"
               disabled={busy}
-              aria-label={"停止监听 " + root.path}
               onClick={() =>
-                void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
-                  onRemoveWatchRoot(root.id),
-                )
+                void run("正在选择文件夹…", "", "无法添加文件夹，请检查访问权限。", onAddWatchRoot)
               }
             >
-              停止监听
+              添加文件夹
             </button>
           </div>
-        </div>
-      ))}
+          {!watchRoots.length && (
+            <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
+          )}
+          {watchRoots.map((root) => (
+            <div key={root.id} className="profile-inset">
+              <p>{root.path}</p>
+              <div className="flex items-center justify-between gap-2">
+                <span className="profile-hint">
+                  {root.bookCount} 本{root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
+                </span>
+                <button
+                  className="profile-link"
+                  disabled={busy}
+                  aria-label={"停止监听 " + root.path}
+                  onClick={() =>
+                    void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
+                      onRemoveWatchRoot(root.id),
+                    )
+                  }
+                >
+                  停止监听
+                </button>
+              </div>
+            </div>
+          ))}
+        </>
+      )}
     </div>
   );
 }

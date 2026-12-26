@@ -461,3 +461,35 @@ fn east_asian_text_and_boms_preserve_exact_characters() -> Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn mixed_scan_reports_basenames_and_watch_is_explicit() -> Result<()> {
+    let t = tempfile::tempdir()?;
+    let path = t.path();
+    let mut p = Partition::open(&path.join("private"), "device")?;
+    fs::write(path.join("甲.txt"), "Chapter 1\nfirst book")?;
+    fs::write(path.join("坏书.epub"), b"PK\x03\x04\0\0")?;
+    fs::write(path.join("乙.txt"), "Chapter 1\nsecond book")?;
+    let result = ps_importer::scan_report(&mut p, path, false)?;
+    assert_eq!(result.imported.len(), 2);
+    assert!(result.changed);
+    assert_eq!(result.failures.len(), 1);
+    assert_eq!(result.failures[0].0, "坏书.epub");
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM watch_roots", [], |r| r
+            .get::<_, usize>(0))?,
+        0
+    );
+    let next = ps_importer::scan_report(&mut p, path, true)?;
+    assert!(!next.changed);
+    assert_eq!(next.failures.len(), 1);
+    drop(p);
+    let p = Partition::open(&path.join("private"), "device")?;
+    assert_eq!(p.books()?.len(), 2);
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM watch_roots", [], |r| r
+            .get::<_, usize>(0))?,
+        1
+    );
+    Ok(())
+}

@@ -167,7 +167,8 @@ impl State {
     }
 
     #[cfg(desktop)]
-    fn rescan(&self) -> Result<()> {
+    fn rescan(&self, app: &AppHandle) -> Result<()> {
+        use tauri::Emitter;
         let Ok(_guard) = self.imports.try_lock() else {
             return Ok(());
         };
@@ -180,11 +181,18 @@ impl State {
         })?;
         if !roots.is_empty() {
             let mut personal = self.local(|c| connect(&c.personal))?;
+            let mut changed = false;
             for root in roots {
                 let path = std::path::Path::new(&root);
-                if !path.is_symlink() && path.is_dir() {
-                    let _ = ps_importer::scan(&mut personal, path);
+                if !path.is_symlink()
+                    && path.is_dir()
+                    && let Ok(scan) = ps_importer::scan_report(&mut personal, path, true)
+                {
+                    changed |= scan.changed;
                 }
+            }
+            if changed {
+                let _ = app.emit_to("main", "ps-shelf-changed", ());
             }
         }
         Ok(())
@@ -204,7 +212,7 @@ pub fn foreground(app: &AppHandle) {
             remote::refresh_later(&app, &session, true);
         }
         #[cfg(desktop)]
-        let _ = state.rescan();
+        let _ = state.rescan(&app);
     });
 }
 

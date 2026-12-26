@@ -76,6 +76,14 @@ export function isTauriRuntime(): boolean {
   );
 }
 
+export function nativePlatform() {
+  if (!isTauriRuntime()) return "browser";
+  if ("__PS_DESKTOP_CHROME__" in window) return "desktop";
+  return (
+    (window as Window & { __PS_MOBILE_OS__?: "ios" | "android" }).__PS_MOBILE_OS__ ?? "unknown"
+  );
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
@@ -1809,6 +1817,15 @@ export function onImportFailures(listener: (report: ImportFailureReport) => void
   };
 }
 
+type NativeImport = ShelfBook[] | { books: ShelfBook[]; failures: ImportFailureReport["failures"] };
+
+function unpackImport(result: NativeImport): readonly ShelfBook[] {
+  if (Array.isArray(result)) return result;
+  const report = { importedCount: result.books.length, failures: result.failures };
+  for (const listener of importListeners) listener(report);
+  return result.books;
+}
+
 async function importIndividually(
   files: readonly File[],
   importFile: (file: File, position: number) => Promise<readonly ShelfBook[]>,
@@ -1992,8 +2009,9 @@ function createTauriClientAdapter(): ClientPort {
     removeBooks: (bookIds) => tauriInvoke("library_remove_books", { bookIds }),
     setBookHideAnnotations: (bookId, hide) =>
       tauriInvoke("library_set_hide_annotations", { bookId, hide }),
-    importFromNativePicker: (mode) => tauriInvoke("library_import_picker", { mode }),
-    importFromNativeFolder: () => tauriInvoke("library_import_folder"),
+    importFromNativePicker: async (mode) =>
+      unpackImport(await tauriInvoke("library_import_picker", { mode })),
+    importFromNativeFolder: async () => unpackImport(await tauriInvoke("library_import_folder")),
     relinkBookFile: (bookId) => tauriInvoke("library_relink_file", { bookId }),
     listWatchRoots: () => tauriInvoke("library_list_watch_roots"),
     addWatchRoot: () => tauriInvoke("library_add_watch_root"),

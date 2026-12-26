@@ -506,10 +506,12 @@ export function BookshelfView({
             }}
             onImportLink={() => {
               setImportMenuOpen(false);
+              setDropNotice(null);
               onImportNativePicker("link");
             }}
             onImportFolder={() => {
               setImportMenuOpen(false);
+              setDropNotice(null);
               onImportNativeFolder();
             }}
             onToggleSearch={() => {

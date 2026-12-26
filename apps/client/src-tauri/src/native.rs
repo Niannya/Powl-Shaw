@@ -21,6 +21,11 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     #[cfg(target_os = "ios")]
     tauri::ios_plugin_binding!(init_plugin_system_chrome);
     tauri::plugin::Builder::new("system-chrome")
+        .js_init_script(if cfg!(target_os = "android") {
+            "Object.defineProperty(window,'__PS_MOBILE_OS__',{value:'android'})"
+        } else {
+            "Object.defineProperty(window,'__PS_MOBILE_OS__',{value:'ios'})"
+        })
         .setup(|app, api| {
             #[cfg(target_os = "android")]
             let handle = api.register_android_plugin("com.powlshaw.app", "SystemChromePlugin")?;
@@ -521,14 +526,29 @@ pub(crate) fn import_error_code(error: &anyhow::Error) -> &'static str {
         "import_unsupported_format"
     }
 }
+#[derive(Default)]
+pub(crate) struct Picked {
+    pub ids: Vec<String>,
+    pub root: Option<String>,
+    pub failures: Vec<V>,
+}
+fn failure(name: &str, error: &anyhow::Error) -> V {
+    let leaf = name.rsplit(['/', '\\']).next().unwrap_or_default();
+    let name = leaf
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(180)
+        .collect::<String>();
+    json!({"name":if name.is_empty(){"文件"}else{&name},"reason":import_error_code(error)})
+}
 pub fn pick(
     app: &AppHandle,
     p: &mut ps_db::Partition,
     folder: bool,
     link: bool,
     relink: Option<&str>,
-) -> Result<(Vec<String>, Option<String>)> {
-    let mut ids = Vec::new();
+) -> Result<Picked> {
+    let mut batch = Picked::default();
     #[cfg(not(target_os = "ios"))]
     let link = link || relink.is_some();
     #[cfg(target_os = "ios")]
@@ -542,13 +562,18 @@ pub fn pick(
         #[cfg(desktop)]
         if folder {
             let Some(path) = dialog.blocking_pick_folder() else {
-                return Ok((ids, None));
+                return Ok(batch);
             };
             let root = path.into_path()?;
-            return Ok((
-                ps_importer::scan(p, &root)?,
-                Some(root.to_string_lossy().into_owned()),
-            ));
+            let report = ps_importer::scan_report(p, &root, false)?;
+            batch.root = Some(root.canonicalize()?.to_string_lossy().into_owned());
+            batch.ids = report.imported;
+            batch.failures = report
+                .failures
+                .into_iter()
+                .map(|(name, error)| failure(&name, &error))
+                .collect();
+            return Ok(batch);
         }
         #[cfg(target_os = "ios")]
         let dialog = dialog.set_file_access_mode(tauri_plugin_dialog::FileAccessMode::Copy);
@@ -562,13 +587,18 @@ pub fn pick(
         } else {
             dialog.blocking_pick_files().unwrap_or_default()
         };
-        let mut first_error = None;
         for file in files {
+            let mut name = String::new();
             // into_path decodes file:// URLs exactly once and preserves plain paths.
             let result = file
                 .into_path()
                 .map_err(anyhow::Error::from)
                 .and_then(|path| {
+                    name = path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned();
                     #[cfg(desktop)]
                     {
                         import_one(p, &path, link, relink, None)
@@ -579,18 +609,12 @@ pub fn pick(
                     }
                 });
             match result {
-                Ok(id) => ids.push(id),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
+                Ok(id) => batch.ids.push(id),
+                Err(error) if relink.is_some() => return Err(error),
+                Err(error) => batch.failures.push(failure(&name, &error)),
             }
         }
-        if ids.is_empty()
-            && let Some(error) = first_error
-        {
-            anyhow::bail!(import_error_code(&error));
-        }
-        Ok((ids, None))
+        Ok(batch)
     }
     #[cfg(target_os = "android")]
     {
@@ -601,9 +625,8 @@ pub fn pick(
             json!({"multiple":relink.is_none(),"folder":folder,"persist":link||folder}),
         )?;
         let Some(items) = selected["files"].as_array() else {
-            return Ok((ids, selected["root"].as_str().map(str::to_owned)));
+            return Ok(batch);
         };
-        let mut first_error = None;
         for item in items {
             let result = (|| -> Result<String> {
                 let uri = item["uri"].as_str().context("uri")?;
@@ -633,18 +656,15 @@ pub fn pick(
                 import_one(p, &path, link && persisted, relink, Some(uri))
             })();
             match result {
-                Ok(id) => ids.push(id),
-                Err(error) => {
-                    first_error.get_or_insert(error);
-                }
+                Ok(id) => batch.ids.push(id),
+                Err(error) if relink.is_some() => return Err(error),
+                Err(error) => batch
+                    .failures
+                    .push(failure(item["name"].as_str().unwrap_or(""), &error)),
             }
         }
-        if ids.is_empty()
-            && let Some(error) = first_error
-        {
-            anyhow::bail!(import_error_code(&error));
-        }
-        Ok((ids, selected["root"].as_str().map(str::to_owned)))
+        batch.root = selected["root"].as_str().map(str::to_owned);
+        Ok(batch)
     }
 }
 
