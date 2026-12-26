@@ -279,13 +279,11 @@
   position: relative;
   height: 18px;
   width: 18px;
-  translate: none;
-  transform: translateX(0);
   background: var(--ink-secondary);
   border: 0;
 }
+/* The shared switch already moves the knob with translate. */
 .profile-switch > button[aria-checked="true"] > span {
-  transform: translateX(20px);
   background: var(--bg-sheet);
 }
 @media (prefers-reduced-motion: reduce) {
