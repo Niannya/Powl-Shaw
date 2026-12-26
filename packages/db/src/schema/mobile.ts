@@ -1,4 +1,4 @@
-import { desc, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import {
   check,
   foreignKey,
@@ -52,17 +52,13 @@ export const mobileChanges = sqliteTable(
   ],
 );
 
-export const mobileCircleFeed = sqliteTable(
-  "mobile_circle_feed",
-  {
-    seq: integer("seq").primaryKey({ autoIncrement: true }),
-    kind: text("kind").notNull(),
-    entityRef: text("entity_ref").notNull(),
-    rootRef: text("root_ref"),
-    createdAt: text("created_at").notNull(),
-  },
-  (t) => [index("idx_mobile_circle_feed_kind_seq").on(t.kind, desc(t.seq))],
-);
+export const mobileCircleFeed = sqliteTable("mobile_circle_feed", {
+  seq: integer("seq").primaryKey({ autoIncrement: true }),
+  kind: text("kind").notNull(),
+  entityRef: text("entity_ref").notNull(),
+  rootRef: text("root_ref"),
+  createdAt: text("created_at").notNull(),
+});
 
 export const mobileMutationReceipts = sqliteTable(
   "mobile_mutation_receipts",

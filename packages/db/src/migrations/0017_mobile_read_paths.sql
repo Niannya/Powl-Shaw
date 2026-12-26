@@ -4,9 +4,6 @@ CREATE INDEX IF NOT EXISTS idx_salon_posts_v3_channel_act
   ON salon_posts(channel, is_pinned DESC, last_activity_at DESC, id DESC)
   WHERE deleted_at IS NULL AND is_collapsed = 0;
 --> statement-breakpoint
-CREATE INDEX IF NOT EXISTS idx_mobile_circle_feed_kind_seq
-  ON mobile_circle_feed(kind, seq DESC);
---> statement-breakpoint
 CREATE INDEX IF NOT EXISTS idx_works_v3_catalog_sort
   ON works(visibility, COALESCE(initial_published_at, created_at) DESC, slug DESC)
   WHERE visibility = 'published';
