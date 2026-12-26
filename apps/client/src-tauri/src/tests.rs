@@ -243,3 +243,76 @@ fn lazy_resources_follow_the_same_revocation_boundary() -> Result<()> {
     assert!(host.handle(&url).is_err());
     Ok(())
 }
+
+#[cfg(desktop)]
+#[test]
+fn windows_send_only_requested_text_and_keep_concurrent_images_live() -> Result<()> {
+    use std::io::Write;
+    let temp = tempfile::tempdir()?;
+    let root = temp.path().to_owned();
+    let personal = ps_db::Partition::open(&root.join("personal"), "device")?;
+    prepare(&personal)?;
+    let mut c = Client {
+        root,
+        personal,
+        account: None,
+        vault: ps_keystore::native::SystemStore,
+        host: Arc::default(),
+        sessions: Default::default(),
+        reconciler: Default::default(),
+        epoch: Arc::default(),
+        verified: false,
+    };
+    let path = c.root.join("book.txt");
+    let data = (1..=1000)
+        .map(|i| format!("第{i}章 章节{i}\n第{i}段内容。{}\n", "窗前灯影".repeat(50)))
+        .collect::<String>();
+    std::fs::write(&path, data)?;
+    let book = ps_importer::import(&mut c.personal, &path, ps_importer::Mode::Copy)?;
+    let contents = c.load_window(&book, &json!({"mode":"contents"}))?;
+    let toc = contents["toc"].as_array().unwrap();
+    assert_eq!(toc.len(), 1000);
+    assert!(contents.get("chapters").is_none() && !contents.to_string().contains("窗前灯影"));
+    let start = c.load_window(
+        &book,
+        &json!({"mode":"open","chapterIndex":2,"chapterKey":toc[720]["key"]}),
+    )?;
+    assert_eq!(start["chapters"].as_array().unwrap().len(), 1);
+    assert_eq!(start["chapters"][0]["index"], 720);
+    assert!(
+        start["chapters"][0]["html"]
+            .as_str()
+            .unwrap()
+            .contains("第721段")
+    );
+    assert!(start.get("windowId").is_none());
+    assert!(
+        c.load_window(&book, &json!({"mode":"chapter","chapterIndex":2000}))
+            .is_err()
+    );
+    let next = c.load_window(&book, &json!({"mode":"chapter","chapterIndex":346}))?;
+    assert!(next.get("toc").is_none());
+    assert_eq!(next["chapters"][0]["index"], 346);
+    let cbz = c.root.join("comic.cbz");
+    let mut archive = zip::ZipWriter::new(std::fs::File::create(&cbz)?);
+    for name in ["1.png", "2.png"] {
+        archive.start_file(name, zip::write::SimpleFileOptions::default())?;
+        archive.write_all(include_bytes!("../icons/32x32.png"))?;
+    }
+    archive.finish()?;
+    let comic = ps_importer::import(&mut c.personal, &cbz, ps_importer::Mode::Copy)?;
+    let a = c.load_window(&comic, &json!({"mode":"open","chapterIndex":1}))?;
+    let b = c.load_window(&comic, &json!({"mode":"chapter","chapterIndex":1}))?;
+    assert_eq!(a["chapters"].as_array().unwrap().len(), 2);
+    let token = a["windowId"].as_str().unwrap();
+    let first = a["chapters"][0]["imageUrl"].as_str().unwrap();
+    let second = b["chapters"][0]["imageUrl"].as_str().unwrap();
+    c.release_window(&book, token);
+    assert!(c.host.handle(first).is_ok());
+    c.release_window(&comic, token);
+    assert!(c.host.handle(first).is_err());
+    assert!(c.host.handle(second).is_ok());
+    c.close_book(&comic);
+    assert!(c.host.handle(second).is_err() && c.sessions.is_empty());
+    Ok(())
+}

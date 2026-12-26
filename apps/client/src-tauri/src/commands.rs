@@ -379,12 +379,29 @@ impl Client {
                 }
             }
             "library_list_watch_roots" | "library_remove_watch_root" => reader::roots(p, a),
-            "reader_load_chapters" => {
+            "reader_release_window" => {
+                self.release_window(book, text(a, "windowId")?);
+                Ok(V::Null)
+            }
+            "reader_load_window" | "reader_load_chapters" => {
                 if self.part(book)?.scope != "device" {
                     remote::refresh_later(app, &self.reconciler, false);
                 }
+                if name == "reader_load_window" {
+                    return self.load_window(
+                        book,
+                        #[cfg(target_os = "android")]
+                        app,
+                        &a["request"],
+                    );
+                }
                 let index: Option<u64> = serde_json::from_value(a["chapterIndex"].clone())?;
-                self.chapters(book, app, index)
+                self.chapters(
+                    book,
+                    #[cfg(target_os = "android")]
+                    app,
+                    index,
+                )
             }
             "reader_reload_txt_encoding" => {
                 #[cfg(target_os = "ios")]

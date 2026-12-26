@@ -189,7 +189,10 @@ function BookDetail({
   const local = useDetailRequest(
     async () => {
       if (!localId) return [];
-      const chapters = await getClientPort().loadBookChapters(localId);
+      const port = getClientPort();
+      const chapters = port.loadBookWindow
+        ? ((await port.loadBookWindow(localId, { mode: "contents" })).toc ?? [])
+        : await port.loadBookChapters(localId);
       return chapters.map(({ index, title }) => ({ index, title }));
     },
     !!localId && section === "contents",

@@ -59,7 +59,20 @@ export interface ShelfGroup {
   readonly bookCount: number;
 }
 
+export type ReaderWindowRequest =
+  | { mode: "contents" }
+  | { mode: "open"; chapterIndex: number; chapterKey?: string }
+  | { mode: "chapter"; chapterIndex: number };
+
+export interface ReaderWindow {
+  readonly toc?: readonly Pick<ReaderChapter, "index" | "title" | "key">[];
+  readonly chapters?: readonly ReaderChapter[];
+  readonly windowId?: string;
+}
+
 export interface ReaderChapter {
+  /** Directory entry. Resolve its body before navigating to it. */
+  readonly deferred?: true;
   readonly index: number;
   readonly key: string;
   readonly title: string;

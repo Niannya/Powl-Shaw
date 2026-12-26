@@ -9,6 +9,17 @@ export interface ReaderPosition {
   followStrip?: boolean;
 }
 
+export type ReaderLocation = {
+  readonly chapterIndex: number;
+  readonly chapterKey?: string;
+  readonly paragraphIndex?: number;
+  readonly startUtf16?: number;
+  readonly endUtf16?: number;
+  readonly exact?: string;
+  readonly matchTerm?: string;
+  readonly status?: string;
+};
+
 type Chapter = { index: number; key: string };
 type NoteChapter = Chapter & {
   paragraphs?: readonly { index: number; text: string }[];
@@ -260,4 +271,39 @@ export function jumpToReaderLocation(container: HTMLElement, position: ReaderPos
     ...position,
     viewportRatio: position.viewportRatio ?? 0.2,
   });
+}
+
+export function resolveLocation(
+  location: ReaderLocation,
+  chapters: readonly NoteChapter[],
+): NoteJumpTarget {
+  const {
+    status,
+    chapterIndex,
+    chapterKey = "",
+    paragraphIndex = -1,
+    startUtf16 = 0,
+    matchTerm,
+  } = location;
+  const anchor = resolveNoteJumpTarget(
+    {
+      chapterIndex,
+      chapterKey,
+      paragraphIndex,
+      startUtf16,
+      ...(location.exact !== undefined && { exact: location.exact }),
+      ...(location.endUtf16 !== undefined && { endUtf16: location.endUtf16 }),
+      anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
+    },
+    chapters,
+  );
+  if (!matchTerm || anchor.kind !== "sentence") return anchor;
+  const text = chapters
+    .find((c) => c.index === anchor.position.chapterIndex)
+    ?.paragraphs?.find((p) => p.index === paragraphIndex)?.text;
+  const pattern = new RegExp(matchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
+  const offset = text === undefined ? undefined : pattern.exec(text)?.index;
+  return offset === undefined
+    ? anchor
+    : { ...anchor, position: { ...anchor.position, startUtf16: offset } };
 }

@@ -35,6 +35,8 @@ commands!(
     library_list_watch_roots(),
     library_add_watch_root(),
     library_remove_watch_root("id"),
+    reader_load_window("bookId", "request"),
+    reader_release_window("bookId", "windowId"),
     reader_load_chapters("bookId", "chapterIndex"),
     reader_reload_txt_encoding("bookId", "encoding"),
     reader_save_progress("params"),

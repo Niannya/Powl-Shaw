@@ -70,6 +70,7 @@ function markStyle(mark: ReaderHighlightMark): CSSProperties {
 
 const Paragraph = memo(function Paragraph({
   para,
+  heading,
   marks,
   focused,
   onSelect,
@@ -80,6 +81,7 @@ const Paragraph = memo(function Paragraph({
   onFootnoteOpenChange,
 }: Pick<CanvasProps, "onSelect" | "onImage"> & {
   para: ReaderParagraph;
+  heading: boolean;
   marks: readonly ReaderHighlightMark[];
   focused: boolean;
   readingFocusEnabled: boolean;
@@ -100,6 +102,7 @@ const Paragraph = memo(function Paragraph({
       ),
     [hidden, para.footnotes, para.text],
   );
+  const Line = heading ? "h1" : "p";
   const image = para.imageUrl;
   const noIndent = hasExplicitLineBreaks(para);
   const renderSliceText = (slice: (typeof slices)[number], start: number, end: number) => {
@@ -182,7 +185,7 @@ const Paragraph = memo(function Paragraph({
           <img src={image} alt={para.imageAlt ?? ""} />
         </button>
       )}
-      <p className="ps-prose">
+      <Line className={heading ? "reader-chapter-title" : "ps-prose"}>
         <span
           {...(para.hasHeimu
             ? {
@@ -216,7 +219,7 @@ const Paragraph = memo(function Paragraph({
               onOpenChange={onFootnoteOpenChange}
             />
           ))}
-      </p>
+      </Line>
     </section>
   );
 });
@@ -428,6 +431,17 @@ export function ReaderCanvas({
     }
     return map;
   }, [marks]);
+  // TXT chapter splitting keeps the heading as a real paragraph. Render that
+  // paragraph in place so its selection, notes and search offsets stay valid.
+  const first = chapter.paragraphs[0];
+  const heading =
+    first &&
+    !first.imageUrl &&
+    !first.hasHeimu &&
+    chapter.title.trim() &&
+    first.text.trim() === chapter.title.trim()
+      ? first
+      : undefined;
   // A progress update should not rebuild every paragraph in a long chapter.
   const paragraphs = useMemo(
     () =>
@@ -435,6 +449,7 @@ export function ReaderCanvas({
         <Paragraph
           key={para.id}
           para={para}
+          heading={para === heading}
           marks={grouped.get(para.index) ?? noMarks}
           focused={activeFocus === para.index}
           onSelect={onSelect}
@@ -447,6 +462,7 @@ export function ReaderCanvas({
       )),
     [
       chapter.paragraphs,
+      heading,
       grouped,
       activeFocus,
       onSelect,
@@ -555,7 +571,7 @@ export function ReaderCanvas({
                 : {}),
             }}
           >
-            <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>
+            {!heading && <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>}
             {paragraphs}
             <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
               <Fleuron variant={isLastChapter ? "eclipse-phases" : "cjk-rings"} />

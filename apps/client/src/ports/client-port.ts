@@ -27,6 +27,8 @@ import type {
   PowlshawBulletinItem,
   ReaderBookmark,
   ReaderChapter,
+  ReaderWindow,
+  ReaderWindowRequest,
   ReaderHighlightMark,
   ReaderTypographyPrefs,
   ReadingStatsSummary,
@@ -167,6 +169,8 @@ export interface ClientPort {
   removeWatchRoot(id: string): Promise<void>;
 
   // Reader content, FTS5 search, progress, highlights & bookmarks
+  loadBookWindow?(bookId: string, request: ReaderWindowRequest): Promise<ReaderWindow>;
+  releaseBookWindow?(bookId: string, windowId: string): Promise<void>;
   loadBookChapters(bookId: string, chapterIndex?: number): Promise<readonly ReaderChapter[]>;
   reloadTxtEncoding(bookId: string, encoding: TxtEncoding): Promise<ReloadedTxt>;
   saveReadingProgress(params: {
@@ -2026,6 +2030,9 @@ function createTauriClientAdapter(): ClientPort {
     listWatchRoots: () => tauriInvoke("library_list_watch_roots"),
     addWatchRoot: () => tauriInvoke("library_add_watch_root"),
     removeWatchRoot: (id) => tauriInvoke("library_remove_watch_root", { id }),
+    loadBookWindow: (bookId, request) => tauriInvoke("reader_load_window", { bookId, request }),
+    releaseBookWindow: (bookId, windowId) =>
+      tauriInvoke("reader_release_window", { bookId, windowId }),
     loadBookChapters: (bookId, chapterIndex) =>
       tauriInvoke("reader_load_chapters", { bookId, chapterIndex }),
     reloadTxtEncoding: (bookId, encoding) =>

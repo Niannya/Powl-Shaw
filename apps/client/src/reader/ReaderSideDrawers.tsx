@@ -11,7 +11,6 @@ import {
   type SetStateAction,
 } from "react";
 import { editableMark } from "./ReaderSelection";
-import { resolveNoteJumpTarget } from "./readerAnchor";
 import {
   buildContentsIndex,
   chapterWindowSize,
@@ -460,25 +459,11 @@ function BookSearch({
                 key={`${hit.chapterIndex}-${hit.paragraphIndex}-${i}`}
                 className="reader-row reader-entry"
                 onClick={() => {
-                  const chapter = reader.chapters.find((ch) => ch.index === hit.chapterIndex);
-                  if (!chapter) {
-                    reader.onNotify("未找到原章节，请重新搜索");
-                    return;
-                  }
-                  const location = { chapterIndex: chapter.index, chapterKey: chapter.key };
-                  const paragraph = chapter.paragraphs.find((p) => p.index === hit.paragraphIndex);
-                  if (!paragraph) {
-                    jump(location);
-                    reader.onNotify("未找到原段落，已定位到章节");
-                    return;
-                  }
-                  const offset = searchPattern(hit, term)?.exec(paragraph.text)?.index;
                   jump({
-                    ...location,
-                    paragraphIndex: paragraph.index,
-                    ...(offset !== undefined && { startUtf16: offset }),
+                    chapterIndex: hit.chapterIndex,
+                    paragraphIndex: hit.paragraphIndex,
+                    matchTerm: hit.matchTerm.trim() || term,
                   });
-                  if (offset === undefined) reader.onNotify("未找到原词，已按段落定位");
                 }}
               >
                 <strong>
@@ -571,17 +556,7 @@ function PersonalMark({
         className="reader-entry"
         disabled={mark.anchorState === "detached" || mark.bookId !== reader.book.id}
         onClick={() => {
-          const target = resolveNoteJumpTarget(mark, reader.chapters);
-          if (target.kind === "detached") {
-            reader.onNotify("未找到原章节");
-            return;
-          }
-          if (target.kind === "chapter" && target.notice) {
-            jump(target.position);
-            reader.onNotify(target.notice);
-            return;
-          }
-          jump({ ...target.position, status: mark.anchorState });
+          jump({ ...mark, status: mark.anchorState });
         }}
       >
         {mark.anchorState !== "detached" && <span className="ps-marginalia">{mark.exact}</span>}

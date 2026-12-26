@@ -13,7 +13,9 @@ use std::{
     io::Read,
     path::{Path, PathBuf},
 };
+#[cfg(target_os = "android")]
 use tauri::AppHandle;
+mod window;
 
 pub fn confined(dir: &Path, rel: &str) -> Result<PathBuf> {
     let file = dir.join(rel).canonicalize()?;
@@ -356,6 +358,7 @@ fn shelf_details(p: &Partition, books: &[ps_db::ShelfBook]) -> Result<HashMap<St
 
 impl Client {
     pub fn close_book(&mut self, book: &str) {
+        self.release_book_windows(book);
         for k in [
             format!("cover:{book}"),
             format!("chapters:{book}"),
@@ -425,12 +428,12 @@ impl Client {
         self.sessions.extend(cache);
         Ok(V::Array(out))
     }
-    pub fn chapters(
-        &mut self,
+    fn load_spine(
+        &self,
         book: &str,
-        app: &AppHandle,
+        #[cfg(target_os = "android")] app: &AppHandle,
         chapter_index: Option<u64>,
-    ) -> Result<V> {
+    ) -> Result<(V, Option<String>)> {
         let p = self.part(book)?;
         let reference = p.db.query_row(
             "SELECT coalesce(remote_ref,id) FROM local_books WHERE id=? AND availability='ready'",
@@ -441,8 +444,9 @@ impl Client {
         if p.scope=="device" && let Some((uri,copy))=p.db.query_row(
             "SELECT f.uri,b.storage_mode='copy' FROM local_books b JOIN file_bindings f ON f.book_id=b.id
              WHERE b.id=? AND b.format IN ('EPUB','FIXED_EPUB') AND f.status='ready' AND EXISTS(
-               SELECT 1 FROM spine_items WHERE book_id=b.id AND instr(html,'<img')>0 AND instr(html,'psimg:')=0)",
-            [book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
+               SELECT 1 FROM spine_items WHERE book_id=b.id AND ordinal BETWEEN coalesce(?2,0) AND coalesce(?2,9223372036854775807)
+               AND instr(html,'<img')>0 AND instr(html,'psimg:')=0)",
+            params![book,chapter_index],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
             && let Ok(mut archive)=open_archive(#[cfg(target_os="android")] app,&p.dir,&uri,copy){
             // A missing or replaced linked file must not block cached text.
             let _=ps_importer::repair_epub_images(p,book,&mut archive);
@@ -452,11 +456,16 @@ impl Client {
         let mut source = None;
         let mut archive_image = |name| -> Result<Loader> {
             if source.is_none() {
-                source = Some(zip_cache::Archive::for_book(p, book, app)?);
+                source = Some(zip_cache::Archive::for_book(
+                    p,
+                    book,
+                    #[cfg(target_os = "android")]
+                    app,
+                )?);
             }
             Ok(source.as_ref().expect("bound archive").loader(name))
         };
-        let mut st=p.db.prepare("SELECT ordinal,coalesce(stable_chapter_key,href),coalesce(title,''),coalesce(html,''),coalesce(paragraphs_json,'[]'),kind,href,id FROM spine_items WHERE book_id=?1 AND (?2 IS NULL OR ordinal=?2) ORDER BY ordinal")?;
+        let mut st=p.db.prepare("SELECT ordinal,coalesce(stable_chapter_key,href),coalesce(title,''),coalesce(html,''),coalesce(paragraphs_json,'[]'),kind,href,id FROM spine_items WHERE book_id=?1 AND ordinal BETWEEN coalesce(?2,0) AND coalesce(?2,9223372036854775807) ORDER BY ordinal")?;
         let mut rows = st.query(params![book, chapter_index])?;
         while let Some(row) = rows.next()? {
             let index = row.get::<_, usize>(0)?;
@@ -549,6 +558,7 @@ impl Client {
         drop(st);
 
         attach_epub_notes(p, book, chapter_index, &mut out)?;
+        let mut window_id = None;
         if !pages.is_empty() {
             let token = self.host.open_pages(&reference, pages)?;
             for ch in &mut out {
@@ -557,7 +567,7 @@ impl Client {
                         para["imageUrl"] = json!(url(&token, key))
                     }
                 }
-                let idx = ch["index"].as_u64().context("chapter")?;
+                let idx = ch["index"].as_u64().expect("chapter ordinal");
                 if ch["html"].as_str().is_some_and(|h| h.contains("psimg:")) {
                     let session = token.clone();
                     ch["html"] = V::String(sanitize_images(
@@ -572,12 +582,15 @@ impl Client {
                 }
             }
 
-            if let Some(old) = self.sessions.insert(format!("pages:{book}"), token) {
-                self.host.close(&old)
-            }
+            window_id = Some(token);
         }
-        self.part(book)?;
-        Ok(V::Array(out))
+        if let Err(error) = self.part(book) {
+            if let Some(token) = &window_id {
+                self.host.close(token);
+            }
+            return Err(error);
+        }
+        Ok((V::Array(out), window_id))
     }
 }
 pub fn root_item(p: &Partition, uri: &str) -> Result<V> {

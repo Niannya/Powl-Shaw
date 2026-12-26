@@ -130,10 +130,21 @@ impl State {
         }
         let epoch = self.privacy.lock().unwrap().begin(name)?;
         let mut result = self.run_command(name, args, app)?;
-        self.privacy
+        let check = self
+            .privacy
             .lock()
             .unwrap()
-            .finish(name, epoch, &mut result)?;
+            .finish(name, epoch, &mut result);
+        if check.is_err()
+            && name == "reader_load_window"
+            && let Some(token) = result["windowId"].as_str()
+        {
+            self.local(|c| {
+                c.release_window(args["bookId"].as_str().unwrap_or_default(), token);
+                Ok(())
+            })?;
+        }
+        check?;
         Ok(result)
     }
 

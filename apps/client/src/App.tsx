@@ -23,6 +23,7 @@ import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceVi
 import type { ProfileDashboardViewProps } from "@/features/profile/ProfileDashboardView";
 import { autoSyncKey, readAutoSyncOnLaunch } from "@/features/profile/cloudPresets";
 import { WishProvider } from "@/features/wishlist/WishProvider";
+import { BookWindow } from "@/reader/book-window";
 import { useAppCommands, type OpenTarget } from "@/lib/useAppCommands";
 import { useBookTypography } from "@/lib/useBookTypography";
 import { useWishList } from "@/lib/useWishList";
@@ -366,6 +367,15 @@ export function App() {
   // Active reader state
   const [openBookId, setOpenBookId] = useState<string | null>(null);
   const [openTarget, setOpenTarget] = useState<(OpenTarget & { key: number }) | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!openBookId && opener.current) {
+      const previous = opener.current;
+      opener.current = null;
+      if (previous.isConnected && document.activeElement === document.body)
+        previous.focus({ preventScroll: true });
+    }
+  }, [openBookId]);
   const mountedReaderId = useRef<string | null>(null);
   const openGeneration = useRef(0);
   const txtReloadSequence = useRef(0);
@@ -374,7 +384,7 @@ export function App() {
     ++openGeneration.current;
     pendingBook.current = null;
   }, []);
-  const reader = useRef<{ book: ShelfBook; chapterIndex: number } | null>(null);
+  const reader = useRef<{ book: ShelfBook; chapterIndex: number; window: BookWindow } | null>(null);
   const [openChapters, setOpenChapters] = useState<readonly ReaderChapter[]>([]);
   const [openBookmarks, setOpenBookmarks] = useState<readonly ReaderBookmark[]>([]);
   const [openBubbles, setOpenBubbles] = useState<readonly CoReadingBubbleItem[]>([]);
@@ -860,6 +870,7 @@ export function App() {
       requests.current.delete("bubbles");
       requests.current.delete("bookmarks");
       setToasts((prev) => prev.filter((item) => item.id !== "bubbles" && item.id !== "bookmarks"));
+      reader.current?.window.close();
       reader.current = null;
       mountedReaderId.current = null;
       clearBookTypography();
@@ -1205,26 +1216,40 @@ export function App() {
       ++txtReloadSequence.current;
       pendingBook.current = book;
       const chapterIndex = target?.chapterIndex ?? book.currentChapterIndex;
+      const view = new BookWindow(port, book.id);
       try {
-        const [chapters, applyTypography] = await Promise.all([
-          port.loadBookChapters(book.id),
+        const [loaded, applyTypography] = await Promise.all([
+          view.open({
+            mode: "open",
+            chapterIndex,
+            ...(target?.chapterKey ? { chapterKey: target.chapterKey } : {}),
+          }),
           loadBookTypography(book.id),
         ]);
-        if (!current() || pendingBook.current?.id !== book.id) return;
+        if (!loaded || !current() || pendingBook.current?.id !== book.id) return;
         applyTypography();
         mountedReaderId.current = null;
-        reader.current = { book, chapterIndex };
+        if (!reader.current && document.activeElement instanceof HTMLElement)
+          opener.current = document.activeElement;
+        reader.current?.window.close();
+        const chapters = view.chapters;
+        const index =
+          chapters.find((ch) => ch.key === target?.chapterKey)?.index ??
+          chapters.find((ch) => ch.index === chapterIndex)?.index ??
+          chapters[0]!.index;
+        reader.current = { book, chapterIndex: index, window: view };
         requests.current.delete("bubbles");
         setOpenChapters(chapters);
         setOpenBookmarks([]);
         setOpenBubbles([]);
-        setOpenTarget({ ...target, chapterIndex, key });
+        setOpenTarget({ ...target, chapterIndex: index, key });
         setOpenBookId(book.id);
         void refreshBookmarks(book.id);
         void refreshBubbles(book);
       } catch {
         if (current()) notify("这本书暂时无法打开，请检查本地文件后重试", "error");
       } finally {
+        if (reader.current?.window !== view) view.close();
         if (key === openGeneration.current) pendingBook.current = null;
       }
     },
@@ -1272,6 +1297,7 @@ export function App() {
       setMarks((prev) => [...prev.filter((mark) => mark.bookId !== id), ...view.marks]);
       requests.current.delete("bookmarks");
       // Preserve the mounted reader's page, scroll position, history and time counter.
+      session.window.close();
       setOpenChapters(view.chapters);
       setOpenBookmarks(view.bookmarks);
     } catch (error) {
@@ -1869,7 +1895,18 @@ export function App() {
         ...(openTarget?.paragraphIndex !== undefined
           ? { initialParagraphIndex: openTarget.paragraphIndex }
           : {}),
-        onChapterChange: (index) => void refreshBubbles(activeBook, index),
+        onLoadChapter: async (index) => {
+          const current = reader.current;
+          if (!current || current.book.id !== activeBook.id) return;
+          const chapter = await current.window.load(index);
+          if (!chapter || current !== reader.current) return;
+          setOpenChapters(current.window.chapters);
+          return chapter;
+        },
+        onChapterChange: (index) => {
+          reader.current?.window.activate(index);
+          void refreshBubbles(activeBook, index);
+        },
         ...(activeBook.origin === "local" && activeBook.format === "TXT"
           ? { onReloadWithEncoding: reloadTxtEncoding }
           : {}),
@@ -2015,6 +2052,7 @@ export function App() {
         onRequireLogin={() => setAuthModalOpen(true)}
       >
         <AppShell
+          readerOpen={!!readerProps}
           activeTab={activeTab}
           onSelectTab={selectTab}
           isDark={isDark}

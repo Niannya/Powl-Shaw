@@ -31,7 +31,7 @@ import { ReaderCanvas } from "./ReaderCanvas";
 import { ReaderComicView, useComicLayout, type ComicDirection } from "./ReaderComicView";
 import { excerptPrefix, ReaderHud, ReadingRestBanner, type ReaderDrawerKind } from "./ReaderHud";
 import { useReadingRestClock, type ReadingRestMinutes } from "./readingClock";
-import { retainReadingAnchor, resolveNoteJumpTarget } from "./readerAnchor";
+import { retainReadingAnchor, resolveLocation, type ReaderLocation } from "./readerAnchor";
 import { useCanPinReaderPane } from "./PinnedReaderPane";
 import {
   ReaderTypographyDrawer,
@@ -70,14 +70,6 @@ const ImageLightbox = lazy(() =>
   import("./ExcerptAndLightbox").then((module) => ({ default: module.ImageLightbox })),
 );
 
-type ReaderLocation = {
-  readonly chapterIndex: number;
-  readonly chapterKey?: string;
-  readonly paragraphIndex?: number;
-  readonly startUtf16?: number;
-  readonly status?: string;
-};
-
 export interface UnifiedReaderViewProps {
   readonly book: ShelfBook;
   readonly chapters: readonly ReaderChapter[];
@@ -93,6 +85,7 @@ export interface UnifiedReaderViewProps {
   readonly onActiveBookId?: (bookId: string) => void;
   readonly onDrawerBlockingChange?: (blocked: boolean) => void;
   readonly initialParagraphIndex?: number;
+  readonly onLoadChapter?: (chapterIndex: number) => Promise<ReaderChapter | undefined>;
   readonly onChapterChange?: (chapterIndex: number) => void;
   readonly onSavePng?: (
     filename: string,
@@ -174,20 +167,6 @@ type Overlay =
   | { src: string; alt: string }
   | { quote: string; note?: string };
 const emptyPages: readonly ReaderChapter[] = [];
-
-function resolveLocation(location: ReaderLocation, chapters: readonly ReaderChapter[]) {
-  const { status, chapterIndex, chapterKey = "", paragraphIndex = -1, startUtf16 = 0 } = location;
-  return resolveNoteJumpTarget(
-    {
-      chapterIndex,
-      chapterKey,
-      paragraphIndex,
-      startUtf16,
-      anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
-    },
-    chapters,
-  );
-}
 
 // A paged track translates rather than scrolling. Its off-screen columns
 // share the same y coordinates as the visible text, so clip on both axes.
@@ -306,6 +285,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     if (el) retainReadingAnchor(el);
   }, []);
   const announceOpening = useEffectEvent(() => {
+    if (!document.querySelector('dialog[open], [aria-modal="true"]'))
+      stage.current?.focus({ preventScroll: true });
     reader.onActiveBookId?.(book.id);
     if (opening.kind === "chapter" && opening.notice) reader.onNotify(opening.notice);
     if (opening.kind === "detached") reader.onNotify("找不到原文位置");
@@ -539,43 +520,64 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     window.getSelection()?.removeAllRanges();
     return true;
   };
-  function navigate(target: ReaderPosition, mode: "jump" | "turn" | "back" | "strip") {
-    const next = chapters.findIndex((ch) => ch.index === target.chapterIndex);
-    if (next < 0) {
+  const navigation = useRef(0);
+  function navigate(
+    input: ReaderPosition,
+    mode: "jump" | "turn" | "back" | "strip",
+    location?: ReaderLocation,
+  ) {
+    const ticket = ++navigation.current;
+    const keyed = input.chapterKey ? chapters.findIndex((ch) => ch.key === input.chapterKey) : -1;
+    const next = keyed < 0 ? chapters.findIndex((ch) => ch.index === input.chapterIndex) : keyed;
+    const entry = chapters[next];
+    if (!entry) {
       reader.onNotify("找不到对应章节", "error");
       return;
     }
-    if (mode === "jump") {
-      const point = {
-        chapterIndex: chapter.index,
-        chapterKey: chapter.key,
-        ...viewport.current?.snapshot(),
-      };
-      setHistory((stack) => [...stack.slice(-2), point]);
+    function display(ready: ReaderChapter) {
+      if (navigation.current !== ticket) return;
+      const resolved = location ? resolveLocation(location, [ready]) : undefined;
+      if (resolved?.kind === "detached") {
+        reader.onNotify("找不到原文位置");
+        return;
+      }
+      if (resolved?.kind === "chapter" && resolved.notice) reader.onNotify(resolved.notice);
+      const target = resolved?.position ?? input;
+      if (mode === "jump") {
+        const point = {
+          chapterIndex: chapter.index,
+          chapterKey: chapter.key,
+          ...viewport.current?.snapshot(),
+        };
+        setHistory((stack) => [...stack.slice(-2), point]);
+      }
+      if (mode === "back") setHistory((stack) => stack.slice(0, -1));
+      if (mode !== "strip") {
+        hideHud();
+        closePanel();
+        if (!pinned) setSide(null);
+        if (footnoteOpen) closeFootnote();
+        dismissSelection();
+      }
+      setPosition(target);
+      if (next !== ordinal) {
+        reader.onChapterChange?.(target.chapterIndex);
+        commit(next, mode === "turn" && next > ordinal ? chapter : undefined);
+      }
     }
-    if (mode === "back") setHistory((stack) => stack.slice(0, -1));
-    if (mode !== "strip") {
-      hideHud();
-      closePanel();
-      if (!pinned) setSide(null);
-      if (footnoteOpen) closeFootnote();
-      dismissSelection();
-    }
-    setPosition(target);
-    if (next !== ordinal) {
-      reader.onChapterChange?.(target.chapterIndex);
-      commit(next, mode === "turn" && next > ordinal ? chapter : undefined);
-    }
+    if (!entry.deferred) return display(entry);
+    if (!reader.onLoadChapter) return;
+    void reader
+      .onLoadChapter(entry.index)
+      .then((ready) => {
+        if (ready && surface.current) display(ready);
+      })
+      .catch(() => {
+        if (navigation.current === ticket && surface.current)
+          reader.onNotify("章节加载失败，请重试", "error");
+      });
   }
-  const jump = (location: ReaderLocation) => {
-    const target = resolveLocation(location, chapters);
-    if (target.kind === "detached") {
-      reader.onNotify("找不到原文位置");
-      return;
-    }
-    if (target.kind === "chapter" && target.notice) reader.onNotify(target.notice);
-    navigate(target.position, "jump");
-  };
+  const jump = (location: ReaderLocation) => navigate(location, "jump", location);
   const lastJump = useRef<number | null>(null);
   const acceptJump = useEffectEvent(jump);
   useLayoutEffect(() => {
@@ -595,12 +597,14 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     }
   }
   function turn(delta: -1 | 1) {
+    ++navigation.current;
     hideHud();
     dismissSelection();
     if (viewport.current?.turn(delta)) rest.onPageTurn();
     else step(delta, false);
   }
   const leave = () => {
+    ++navigation.current;
     commit(ordinal);
     reader.onClose();
   };
@@ -672,6 +676,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
         }
         ref={stage}
         tabIndex={-1}
+        role="region"
+        aria-label={book.title}
         onClickCapture={(event) => {
           if (
             !footnoteOpen ||

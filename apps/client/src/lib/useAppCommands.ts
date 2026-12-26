@@ -11,6 +11,7 @@ export type OpenTarget = {
   readonly paragraphIndex?: number;
   readonly startUtf16?: number;
   readonly status?: string;
+  readonly matchTerm?: string;
 };
 
 type Options = {
@@ -146,7 +147,11 @@ export function useAppCommands(options: Options) {
     onOpenHit: (hit) => {
       const book = books.find((entry) => entry.id === hit.bookId);
       if (book)
-        navigate(book, { chapterIndex: hit.chapterIndex, paragraphIndex: hit.paragraphIndex });
+        navigate(book, {
+          chapterIndex: hit.chapterIndex,
+          paragraphIndex: hit.paragraphIndex,
+          matchTerm: hit.matchTerm,
+        });
     },
   } satisfies Omit<CommandPaletteProps, "open" | "onClose" | "onSearch">;
 

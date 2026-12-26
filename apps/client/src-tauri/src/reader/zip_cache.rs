@@ -7,6 +7,7 @@ use std::{
     io::Read,
     sync::{Arc, Mutex},
 };
+#[cfg(target_os = "android")]
 use tauri::AppHandle;
 use zip::ZipArchive;
 
@@ -27,7 +28,11 @@ impl Archive {
         }
     }
 
-    pub(super) fn for_book(p: &Partition, book: &str, app: &AppHandle) -> Result<Arc<Self>> {
+    pub(super) fn for_book(
+        p: &Partition,
+        book: &str,
+        #[cfg(target_os = "android")] app: &AppHandle,
+    ) -> Result<Arc<Self>> {
         let (uri, copy) = p.db.query_row(
             "SELECT uri, storage_mode='copy' FROM file_bindings JOIN local_books ON book_id=id
              WHERE book_id=? AND file_bindings.status='ready'",
@@ -37,8 +42,6 @@ impl Archive {
         let dir = p.dir.clone();
         #[cfg(target_os = "android")]
         let app = app.clone();
-        #[cfg(not(target_os = "android"))]
-        let _ = app;
         Ok(Arc::new(Self::new(move || {
             open_archive(
                 #[cfg(target_os = "android")]
