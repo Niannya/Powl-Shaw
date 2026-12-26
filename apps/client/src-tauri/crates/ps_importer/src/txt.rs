@@ -76,7 +76,7 @@ struct Mark {
 }
 
 // Match the reader's 24 UTF-16 units without splitting a surrogate pair.
-fn quote_context(chars: impl Iterator<Item = char>) -> String {
+pub(super) fn quote_context(chars: impl Iterator<Item = char>) -> String {
     chars
         .scan(24_usize, |left, ch| {
             *left = left.checked_sub(ch.len_utf16())?;

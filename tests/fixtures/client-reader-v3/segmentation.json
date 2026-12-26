@@ -1,0 +1,66 @@
+{
+  "说明": "EPUB 正文与期望分段的最小对照。body 为章节正文，paragraphs 为写入 paragraphs_json 的结果；偏移一律以 paragraphs[i] 的 UTF-16 计。内容均为自拟。",
+  "cases": [
+    {
+      "name": "行内标签不断段",
+      "body": "<p>他<b>慢慢</b>走过<i>长长的</i><a href=\"https://example.org\">堤岸</a>。</p>",
+      "paragraphs": ["他慢慢走过长长的堤岸。"]
+    },
+    {
+      "name": "注音不进正文",
+      "body": "<p><ruby>山路<rp>（</rp><rt>やまみち</rt><rp>）</rp></ruby>を<ruby>登<rt>のぼ</rt></ruby>る。</p>",
+      "paragraphs": ["山路を登る。"]
+    },
+    {
+      "name": "换行留在段内",
+      "body": "<p>第一行<br/>\n  第二行</p>",
+      "paragraphs": ["第一行\n第二行"]
+    },
+    {
+      "name": "空行另起一段",
+      "body": "<div>前一节<br/><br/>后一节</div>",
+      "paragraphs": ["前一节", "后一节"]
+    },
+    {
+      "name": "源码折行",
+      "body": "<p>两个汉字之间\n  折行，English\n  words</p>",
+      "paragraphs": ["两个汉字之间折行，English words"]
+    },
+    {
+      "name": "段内空白与强调",
+      "body": "<p>one <em>two</em> three\u00a0four</p>",
+      "paragraphs": ["one two three\u00a0four"]
+    },
+    {
+      "name": "块级嵌套",
+      "body": "<div>引子<blockquote><p>引文甲</p><p>引文乙</p></blockquote>尾声</div>",
+      "paragraphs": ["引子", "引文甲", "引文乙", "尾声"]
+    },
+    {
+      "name": "列表与表格",
+      "body": "<ul><li>甲</li><li>乙</li></ul><table><tr><td>一</td><td>二</td></tr></table>",
+      "paragraphs": ["甲", "乙", "一", "二"]
+    },
+    { "name": "保留预排空格", "body": "<pre>a  b\n  c</pre>", "paragraphs": ["a  b\n  c"] },
+    {
+      "name": "脚本样式不进正文",
+      "body": "<p>正文<script>x()</script></p><style>p{}</style>",
+      "paragraphs": ["正文"]
+    },
+    {
+      "name": "语义脚注",
+      "body": "<p>灯火<a epub:type=\"noteref\" href=\"#n1\">1</a>渐远。</p><aside epub:type=\"footnote\" id=\"n1\"><p>指河上的渔灯。</p></aside>",
+      "paragraphs": ["灯火1渐远。", "指河上的渔灯。"]
+    },
+    {
+      "name": "上标脚注与返回链接",
+      "body": "<p>灯火<a id=\"r1\" href=\"#f1\"><sup>[1]</sup></a>渐远。</p><p><a id=\"f1\" href=\"#r1\"><sup>[1]</sup></a>指渔灯。</p>",
+      "paragraphs": ["灯火[1]渐远。", "[1]指渔灯。"]
+    },
+    {
+      "name": "普通站内链接保留文字",
+      "body": "<p id=\"a\">参见<a href=\"#b\">第二节</a>。</p><p id=\"b\">第二节</p>",
+      "paragraphs": ["参见第二节。", "第二节"]
+    }
+  ]
+}

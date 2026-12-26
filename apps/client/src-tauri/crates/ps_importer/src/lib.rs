@@ -2,6 +2,8 @@ mod archive;
 pub use archive::repair_epub_images;
 mod epub_notes;
 mod mobi;
+mod plain;
+mod restore;
 mod txt;
 use anyhow::{Context, Result, bail, ensure};
 use ps_db::Partition;
@@ -65,11 +67,20 @@ impl<'a> Sink<'a> {
         lines: &[String],
         comic: bool,
     ) -> Result<()> {
+        let clean = ps_reader_host::sanitize_images(html, |_| None);
+        self.insert_clean(key, title, &clean, lines, comic)
+    }
+
+    fn insert_clean(
+        &mut self,
+        key: &str,
+        title: &str,
+        clean: &str,
+        lines: &[String],
+        comic: bool,
+    ) -> Result<()> {
         ensure!(self.n < 100000);
-        let digest = format!("{:x}", Sha256::digest(html));
-        let clean = ps_reader_host::sanitize_images(html, |src| {
-            ps_reader_host::image_index(src).map(|i| format!("psimg:{i}"))
-        });
+        let digest = format!("{:x}", Sha256::digest(clean));
         self.db.execute("INSERT INTO spine_items(id,book_id,ordinal,kind,title,href,stable_chapter_key,fts_rowid,html,paragraphs_json,content_digest) VALUES(?1,?2,?3,?4,?5,?6,?6,?3+1,?7,?8,?9)",params![format!("{}-{}",self.id,self.n),self.id,self.n,if comic{"comic_page"}else{"chapter"},title,key,clean,serde_json::to_string(lines)?,digest])?;
         // Empty comic pages have a spine entry but no searchable paragraphs.
         for (paragraph, line) in lines.iter().enumerate() {
@@ -98,7 +109,7 @@ impl<'a> Sink<'a> {
     }
     fn plain(&mut self, title: &str, lines: &[String]) -> Result<()> {
         let html = Self::plain_html(lines);
-        self.chapter(&format!("ch-{}", self.n), title, &html, lines, false)
+        self.insert_clean(&format!("ch-{}", self.n), title, &html, lines, false)
     }
 }
 // Big5 and Shift-JIS byte pairs can also be legal GB18030. Prefer a clean
@@ -191,9 +202,9 @@ fn text_reader<'a>(
 }
 
 fn text_line(reader: &mut impl BufRead, buf: &mut String) -> Result<usize> {
-    buf.clear();
-    let len = reader.by_ref().take(1024 * 1024 + 1).read_line(buf)?;
-    ensure!(len <= 1024 * 1024, "line too long");
+    let mut bytes = std::mem::take(buf).into_bytes();
+    let len = plain::read_text_line(reader, &mut bytes)?;
+    *buf = String::from_utf8(bytes)?;
     Ok(len)
 }
 
@@ -202,6 +213,7 @@ fn text(
     sink: &mut Sink,
     encoding: Option<&'static encoding_rs::Encoding>,
     layout: Option<&[(usize, usize, String)]>,
+    md: bool,
 ) -> Result<Meta> {
     let mut reader = text_reader(file, encoding)?;
     if let Some(layout) = layout {
@@ -223,45 +235,14 @@ fn text(
                 .take(100)
                 .collect();
             let html = Sink::plain_html(&lines);
-            sink.chapter(key, &title, &html, &lines, false)?;
+            sink.insert_clean(key, &title, &html, &lines, false)?;
         }
         while text_line(&mut reader, &mut buf)? > 0 {
             ensure!(buf.trim().is_empty(), "TXT layout changed");
         }
         return Ok(Meta::default());
     }
-    let heading = regex::Regex::new(
-        r"(?i)^(第\s*[零〇两兩一二三四五六七八九十百千万萬0-9０-９]+\s*[部卷章节節回篇幕]|chapter\s+(?:\d+|[ivxlcdm]+\b)|序章|楔子|尾[声聲]|番外|#{1,6}\s+\S)",
-    )?;
-    let mut title = String::new();
-    let mut lines = Vec::new();
-    let mut size = 0;
-    loop {
-        let mut buf = String::new();
-        let len = text_line(&mut reader, &mut buf)?;
-        if len == 0 {
-            break;
-        }
-        let s = buf.trim();
-        if s.is_empty() {
-            continue;
-        }
-        let is_heading = s.len() < 300 && heading.is_match(s);
-        if (is_heading || size >= 1024 * 1024) && !lines.is_empty() {
-            sink.plain(&title, &lines)?;
-            lines.clear();
-            size = 0;
-        }
-        if is_heading || title.is_empty() {
-            title = s.trim_start_matches('#').trim().chars().take(100).collect();
-        }
-        lines.push(s.to_owned());
-        size += len;
-    }
-    if !lines.is_empty() {
-        sink.plain(&title, &lines)?;
-    }
-    Ok(Meta::default())
+    plain::parse(&mut reader, sink, md)
 }
 
 // Decode before committing to a candidate. A bad optional picture must not
@@ -463,6 +444,7 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
     let mut superseded = Vec::new();
     let retained = (mode == Mode::Link).then_some(path.clone());
     let mut restore_layout = None;
+    let mut prior_marks = Vec::new();
     if let Some((found, status)) = existing {
         if status != "missing" {
             // An explicit re-import can fill in an older book's missing mappings.
@@ -489,6 +471,9 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
         ensure!(ps_db::safe_key(&found));
         id = found;
         superseded = managed_paths(&tx, &p.dir, &id)?;
+        if matches!(format.as_str(), "EPUB" | "MOBI" | "AZW3" | "MD") {
+            prior_marks = restore::before_rebuild(&tx, &id)?;
+        }
         if format == "TXT" {
             let layout = txt::chapter_layout(&tx, &id)?;
             if !layout.is_empty() {
@@ -532,14 +517,16 @@ pub fn import(p: &mut Partition, path: &Path, mode: Mode) -> Result<String> {
                 &mut sink,
                 txt::encoding(saved.as_deref().unwrap_or("auto"))?,
                 restore_layout.as_deref(),
+                false,
             )?
         }
-        "TXT" | "MD" => text(file, &mut sink, None, None)?,
+        "TXT" | "MD" => text(file, &mut sink, None, None, format == "MD")?,
         "MOBI" | "AZW3" => mobi::parse(file, &mut sink)?,
         "EPUB" => archive::parse(file, &mut sink, archive::Import::Epub)?,
         _ => archive::parse(file, &mut sink, archive::Import::Pages)?,
     };
     ensure!(sink.n > 0, "no chapters");
+    restore::reanchor(&tx, &id, prior_marks)?;
     if meta.cover.is_none() {
         for ext in ["jpg", "jpeg", "png", "webp", "gif"] {
             let candidate = path.with_extension(ext);

@@ -267,9 +267,7 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
             let end = if i == count {
                 text.len()
             } else {
-                text.iter()
-                    .rposition(|b| *b == b'>')
-                    .map_or(text.len(), |p| p + 1)
+                boundary(&text)
             };
             let cap = body_decoder
                 .max_utf8_buffer_length(end)
@@ -280,17 +278,48 @@ pub(super) fn parse(f: &mut File, sink: &mut Sink) -> Result<Meta> {
                 matches!(result, encoding_rs::CoderResult::InputEmpty),
                 "mobi decode truncated"
             );
-            let plain = ammonia_text(&html)?;
-            sink.chapter(&format!("part-{i}"), &meta.title, &html, &[plain], false)?;
+            chapters(sink, &format!("part-{i}"), &meta.title, &html)?;
             text.drain(..end);
         }
     }
     Ok(meta)
 }
-fn ammonia_text(html: &str) -> Result<String> {
-    Ok(regex::Regex::new("<[^>]*>")?
-        .replace_all(&ps_reader_host::sanitize(html), " ")
-        .into_owned())
+/// 优先在分页符、其次在段落结尾处切开，避免一段话落进两章。
+fn boundary(text: &[u8]) -> usize {
+    let rfind = |tag: &[u8]| {
+        text.windows(tag.len())
+            .rposition(|w| w.eq_ignore_ascii_case(tag))
+            .filter(|p| *p > 0)
+    };
+    rfind(b"<mbp:pagebreak")
+        .or_else(|| rfind(b"</p>").map(|p| p + 4))
+        .or_else(|| text.iter().rposition(|b| *b == b'>').map(|p| p + 1))
+        .unwrap_or(text.len())
+}
+/// Preserve the original record key for the first section.
+fn chapters(sink: &mut Sink, key: &str, book: &str, html: &str) -> Result<()> {
+    let breaks = regex::Regex::new(r"(?i)</?mbp:pagebreak[^>]*>")?;
+    let head = regex::Regex::new(r"(?is)<head\b.*?</head\s*>")?;
+    let mut n = 0;
+    for part in breaks.split(&head.replace_all(html, "")) {
+        let clean = ps_reader_host::sanitize(part);
+        let lines = ps_reader_host::illustrated_lines(&clean)
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect::<Vec<_>>();
+        if lines.is_empty() {
+            continue;
+        }
+        let title = archive::text::opening(&lines).unwrap_or_else(|| book.to_owned());
+        let key = if n == 0 {
+            key.to_owned()
+        } else {
+            format!("{key}-{n}")
+        };
+        sink.insert_clean(&key, &title, &clean, &lines, false)?;
+        n += 1;
+    }
+    Ok(())
 }
 #[test]
 fn palm_backreference() {

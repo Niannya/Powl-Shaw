@@ -3074,6 +3074,7 @@ version = "0.1.0"
 dependencies = [
  "ammonia",
  "anyhow",
+ "ego-tree",
  "scraper",
  "uuid",
 ]
