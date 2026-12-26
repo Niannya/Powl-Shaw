@@ -28,16 +28,7 @@ pub(crate) fn url(token: &str, key: &str) -> String {
     };
     format!("{prefix}/v3/{token}/{key}")
 }
-fn page(file: &File, name: &str) -> Result<Resource> {
-    let mut archive = zip::ZipArchive::new(file)?;
-    let mut bytes = Vec::new();
-    archive
-        .by_name(name)?
-        .take((32 << 20) + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 32 << 20);
-    checked_image(bytes)
-}
+mod zip_cache;
 const MAX_IMAGE_PIXELS: u64 = 25_000_000;
 
 fn pixels(width: u32, height: u32) -> Result<u64> {
@@ -194,7 +185,12 @@ fn checked_image(bytes: Vec<u8>) -> Result<Resource> {
     })
 }
 
-fn open_archive(_app: &AppHandle, dir: &Path, uri: &str, copy: bool) -> Result<File> {
+fn open_archive(
+    #[cfg(target_os = "android")] _app: &AppHandle,
+    dir: &Path,
+    uri: &str,
+    copy: bool,
+) -> Result<File> {
     #[cfg(target_os = "android")]
     if uri.starts_with("content://") {
         return crate::native::descriptor(_app, uri, "r");
@@ -205,14 +201,6 @@ fn open_archive(_app: &AppHandle, dir: &Path, uri: &str, copy: bool) -> Result<F
         PathBuf::from(uri)
     };
     Ok(File::open(path)?)
-}
-fn archive_image(p: &Partition, book: &str, name: String, app: &AppHandle) -> Result<Loader> {
-    let (uri,copy)=p.db.query_row("SELECT uri,storage_mode='copy' FROM file_bindings JOIN local_books ON book_id=id WHERE book_id=? AND file_bindings.status='ready'",[book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?)))?;
-    let dir = p.dir.clone();
-    let _app = app.clone();
-    Ok(Box::new(move || {
-        page(&open_archive(&_app, &dir, &uri, copy)?, &name)
-    }))
 }
 // The IPC consumer owns the HTML. Do not mirror the whole book into a second
 // ReaderHost session: only the lazily loaded image URLs reference that host.
@@ -455,12 +443,19 @@ impl Client {
              WHERE b.id=? AND b.format IN ('EPUB','FIXED_EPUB') AND f.status='ready' AND EXISTS(
                SELECT 1 FROM spine_items WHERE book_id=b.id AND instr(html,'<img')>0 AND instr(html,'psimg:')=0)",
             [book],|r|Ok((r.get::<_,String>(0)?,r.get::<_,bool>(1)?))).optional()?
-            && let Ok(mut archive)=open_archive(app,&p.dir,&uri,copy){
+            && let Ok(mut archive)=open_archive(#[cfg(target_os="android")] app,&p.dir,&uri,copy){
             // A missing or replaced linked file must not block cached text.
             let _=ps_importer::repair_epub_images(p,book,&mut archive);
         }
 
         let mut pages: HashMap<String, Loader> = HashMap::new();
+        let mut source = None;
+        let mut archive_image = |name| -> Result<Loader> {
+            if source.is_none() {
+                source = Some(zip_cache::Archive::for_book(p, book, app)?);
+            }
+            Ok(source.as_ref().expect("bound archive").loader(name))
+        };
         let mut st=p.db.prepare("SELECT ordinal,coalesce(stable_chapter_key,href),coalesce(title,''),coalesce(html,''),coalesce(paragraphs_json,'[]'),kind,href,id FROM spine_items WHERE book_id=?1 AND (?2 IS NULL OR ordinal=?2) ORDER BY ordinal")?;
         let mut rows = st.query(params![book, chapter_index])?;
         while let Some(row) = rows.next()? {
@@ -471,7 +466,7 @@ impl Client {
             let mut assets = BTreeSet::new();
             let opaque = format!("item{index}");
             if row.get_ref(5)?.as_str()? == "comic_page" {
-                pages.insert(opaque, archive_image(p, book, row.get(6)?, app)?);
+                pages.insert(opaque, archive_image(row.get(6)?)?);
             } else {
                 let spine = row.get::<_, String>(7)?;
 
@@ -482,10 +477,7 @@ impl Client {
                 })? {
                     let (n, name) = item?;
                     assets.insert(n);
-                    pages.insert(
-                        format!("image{index}_{n}"),
-                        archive_image(p, book, name, app)?,
-                    );
+                    pages.insert(format!("image{index}_{n}"), archive_image(name)?);
                 }
                 let mut images=p.db.prepare("SELECT relative_path,CAST(origin AS INTEGER) FROM assets WHERE book_id=? AND canonical_chapter_slug=? AND kind='illustration' AND state='ready' ORDER BY origin")?;
                 for asset in images.query_map(params![book, spine], |r| {
