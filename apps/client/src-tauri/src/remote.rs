@@ -12,6 +12,9 @@ use std::sync::atomic::Ordering::SeqCst;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
+mod refresh;
+pub(crate) use refresh::refresh_later;
+
 type BookIds = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug)]
@@ -240,7 +243,7 @@ pub(crate) fn lock_readable<'a>(
         .lock()
         .map_err(|_| anyhow::anyhow!("access unavailable"))?;
     ensure!(
-        !gate.denied(id) && !gate.denied(reference),
+        !gate.closed && !gate.denied(id) && !gate.denied(reference),
         "book unavailable"
     );
     Ok(gate)
@@ -254,6 +257,12 @@ struct Block {
 
 #[derive(Default)]
 pub struct ReadingAccess {
+    closed: bool,
+    refresh: refresh::Queue,
+    writes: Arc<std::sync::Mutex<()>>,
+    sockets: HashMap<u64, std::net::TcpStream>,
+    next_socket: u64,
+    retry_waiter: Option<std::thread::Thread>,
     revisions: HashMap<String, u64>,
     blocked: HashMap<String, Block>,
     denial_retry: HashMap<String, u64>,
@@ -280,7 +289,7 @@ impl ReadingAccess {
     }
 
     fn begin_retry(&mut self, epoch: u64) -> bool {
-        if self.retry_epoch.is_some_and(|prior| prior >= epoch) {
+        if self.closed || self.retry_epoch.is_some_and(|prior| prior >= epoch) {
             return false;
         }
         self.retry_epoch = Some(epoch);
@@ -288,7 +297,8 @@ impl ReadingAccess {
     }
 
     pub(crate) fn denied(&self, id: &str) -> bool {
-        self.blocked.contains_key(id)
+        self.closed
+            || self.blocked.contains_key(id)
             || self
                 .blocked
                 .values()
@@ -296,11 +306,12 @@ impl ReadingAccess {
     }
 
     fn accepts(&self, key: &str, revision: u64, live: bool) -> bool {
-        self.revisions.get(key).is_none_or(|&prior| {
-            revision > prior
-                || (revision == prior
-                    && !(live && self.blocked.get(key).is_some_and(|b| b.taken_down)))
-        })
+        !self.closed
+            && self.revisions.get(key).is_none_or(|&prior| {
+                revision > prior
+                    || (revision == prior
+                        && !(live && self.blocked.get(key).is_some_and(|b| b.taken_down)))
+            })
     }
 
     fn block(&mut self, ids: &BookIds, key: &str, revision: u64, taken_down: bool) -> Result<()> {
@@ -471,12 +482,44 @@ impl Client {
     fn scope(&self) -> Option<&str> {
         self.account.as_ref()?.scope.strip_prefix("acct:")
     }
+    pub(crate) fn cached_session(&self) -> Result<V> {
+        let Some(account) = self.account.as_ref() else {
+            return Ok(V::Null);
+        };
+        let value = get(account, "session", V::Null)?;
+        Ok(
+            if value["authenticated"] == true
+                && value["accountScope"].as_str() == self.scope()
+                && self.scope().is_some()
+            {
+                value
+            } else {
+                V::Null
+            },
+        )
+    }
     pub(crate) fn api(&self) -> Result<ApiClient> {
         let bearer = match self.scope() {
             Some(s) => self.vault.get(&format!("device_token_{s}"))?,
             None => None,
         };
+        self.check_scope()?;
         client(bearer)
+    }
+    fn check_scope(&self) -> Result<()> {
+        ensure!(!self.reconciler.lock().unwrap().closed, "session changed");
+        Ok(())
+    }
+    fn current<T>(&self, app: &AppHandle, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        app.state::<State>().active(&self.reconciler, f)
+    }
+    fn expire_current(&self, app: &AppHandle) -> Result<()> {
+        self.current(app, |live| {
+            let scope = live.scope().map(str::to_owned);
+            live.end_session(app)?;
+            let _ = app.emit_to("main", "ps-session-ended", scope);
+            Ok(())
+        })
     }
     fn clear_logout_marker(&self, scope: &str) -> Result<()> {
         self.personal.db.execute(
@@ -508,8 +551,7 @@ impl Client {
 
     fn end_session(&mut self, app: &AppHandle) -> Result<()> {
         let Some(scope) = self.scope().map(str::to_owned) else {
-            self.verified = false;
-            return Ok(());
+            return self.deactivate();
         };
         // Persist the intent before clearing the active partition. A vault
         // failure cannot revive the account or turn local logout into an error.
@@ -540,7 +582,12 @@ impl Client {
     }
     fn deactivate(&mut self) -> Result<()> {
         self.verified = false;
-        self.epoch.fetch_add(1, SeqCst);
+        {
+            let mut old = self.reconciler.lock().unwrap();
+            old.closed = true;
+            old.retire(&self.epoch);
+        }
+        self.epoch = Arc::default();
         for (_, t) in self.sessions.drain() {
             self.host.close(&t)
         }
@@ -576,6 +623,7 @@ impl Client {
         set(&self.personal, "scope", &json!(scope))
     }
     fn profile(&self, profile: &V) -> Result<V> {
+        self.check_scope()?;
         let p = self.account.as_ref().context("login")?;
         let mut v = get(p, "session", json!({}))?;
         let scope = self.scope().context("scope")?;
@@ -610,8 +658,16 @@ impl Client {
         set(p, "session", &v)?;
         Ok(v)
     }
-    pub fn refresh_subscription(&mut self, app: &AppHandle) {
-        if self.reconcile(app).is_err() {
+    fn refresh_subscription(&mut self, app: &AppHandle) {
+        if let Err(error) = self.reconcile(app) {
+            if error
+                .downcast_ref::<reqwest::Error>()
+                .and_then(|e| e.status())
+                .is_some_and(|s| s.as_u16() == 401)
+            {
+                let _ = self.expire_current(app);
+                return;
+            }
             // A failed status request must not cancel a working subscription.
             self.schedule_retry(app);
         }
@@ -624,8 +680,8 @@ impl Client {
             std::thread::spawn(move || retry(&app, &active, epoch));
         }
     }
-    // State.client serializes foreground callbacks and auth_get_session. Re-read
-    // expiry inside that critical section and debounce a failed renewal as well.
+    // A foreground check can overlap session verification. Debounce renewals
+    // at the account boundary and commit their results only to the issuing session.
     pub fn foreground(&mut self, app: &AppHandle) {
         if self.renew_foreground(app).is_ok() {
             self.refresh_subscription(app);
@@ -668,10 +724,17 @@ impl Client {
         match result {
             Ok(grant) => {
                 ensure!(self.scope() == Some(text(&grant, "opaqueAccountScope")?));
-                set(p, "device_expires_at", &json!(text(&grant, "expiresAt")?))?;
+                self.current(app, |live| {
+                    set(
+                        live.account.as_ref().context("login")?,
+                        "device_expires_at",
+                        &json!(text(&grant, "expiresAt")?),
+                    )
+                })?;
             }
             Err(e) if session_denied(&e) => {
-                self.end_session(app)?;
+                self.expire_current(app)?;
+                return Err(e);
             }
             // No token or offline state is removed on timeout, 5xx or a malformed response.
             Err(_) => {}
@@ -703,6 +766,7 @@ impl Client {
     ) -> Result<()> {
         let eligible = {
             let mut gate = self.reconciler.lock().unwrap();
+            ensure!(!gate.closed, "session changed");
             if gate.revisions.get(key) != Some(&revision)
                 || gate.blocked.get(key).is_some_and(|block| block.taken_down)
             {
@@ -780,11 +844,14 @@ impl Client {
                 revision,
             )?;
         }
+        // Local progress writes also take the SQLite writer before the
+        // access guard. Never wait for another writer while holding the gate.
+        let tx =
+            rusqlite::Transaction::new_unchecked(&p.db, rusqlite::TransactionBehavior::Immediate)?;
         let mut gate = self.reconciler.lock().unwrap();
         if !gate.accepts(key, revision, true) || gate.purging.contains(key) {
             anyhow::bail!("book status changed");
         }
-        let tx = p.db.unchecked_transaction()?;
         if p.book_revisions(key)?
             .is_some_and(|v| v.remote_revision > revision)
         {
@@ -846,6 +913,7 @@ impl Client {
                         let key = &batch[0].book_ref;
                         let revision = batch[0].revision;
                         let mut gate = self.reconciler.lock().unwrap();
+                        ensure!(!gate.closed, "session changed");
                         let first = !gate.blocked.contains_key(key);
                         let retry = gate.denial_retry(key, revision);
                         if first {
@@ -867,7 +935,11 @@ impl Client {
             }
             grants.push(status.subscription);
         }
-        self.epoch.fetch_add(1, SeqCst);
+        {
+            let mut gate = self.reconciler.lock().unwrap();
+            ensure!(!gate.closed, "session changed");
+            gate.retire(&self.epoch);
+        }
         for grant in grants {
             self.subscribe(app, grant, ids.clone());
         }
@@ -888,7 +960,8 @@ impl Client {
         std::thread::spawn(move || {
             use tungstenite::{Error, Message};
             let _ = (|| -> Result<()> {
-                let mut socket = connect_subscription(grant)?;
+                let _handle = refresh::Handle::start(&reconciler, &active, epoch)?;
+                let mut socket = connect_subscription(grant, _handle.clone())?;
                 let mut received = Instant::now();
                 let mut pinged = false;
                 while active.load(SeqCst) == epoch {
@@ -948,21 +1021,13 @@ impl Client {
                             key.to_owned(),
                             event.revision,
                         );
-                        std::thread::spawn(move || {
-                            if let Ok(mut client) = app.state::<State>().client.lock()
-                                && let Some(c) = client.as_mut()
-                                && Arc::ptr_eq(&c.reconciler, &account_gate)
-                            {
-                                let pending = c
-                                    .reconciler
-                                    .lock()
-                                    .unwrap()
-                                    .restore_pending(&restore_key, restore_revision);
-                                if pending {
-                                    c.refresh_subscription(&app);
-                                }
-                            }
-                        });
+                        let pending = account_gate
+                            .lock()
+                            .unwrap()
+                            .restore_pending(&restore_key, restore_revision);
+                        if pending {
+                            refresh_later(&app, &account_gate, true);
+                        }
                     }
                 }
                 Ok(())
@@ -977,7 +1042,7 @@ impl Client {
 type Subscription =
     tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
-fn connect_subscription(grant: Grant) -> Result<Subscription> {
+fn connect_subscription(grant: Grant, handle: Arc<refresh::Handle>) -> Result<Subscription> {
     use std::net::{TcpStream, ToSocketAddrs};
     use tungstenite::{client::IntoClientRequest, protocol::WebSocketConfig};
     const CONNECT: Duration = Duration::from_secs(10);
@@ -1007,6 +1072,7 @@ fn connect_subscription(grant: Grant) -> Result<Subscription> {
                     }
                 }
                 let tcp = tcp.context("websocket connect")?;
+                handle.track(&tcp)?;
                 tcp.set_read_timeout(Some(CONNECT))?;
                 tcp.set_write_timeout(Some(CONNECT))?;
                 let config = WebSocketConfig::default()
@@ -1024,13 +1090,21 @@ fn connect_subscription(grant: Grant) -> Result<Subscription> {
 fn retry(app: &AppHandle, active: &std::sync::atomic::AtomicU64, epoch: u64) {
     let mut delay = 1;
     while active.load(SeqCst) == epoch {
-        std::thread::sleep(std::time::Duration::from_secs(delay));
-        if let Ok(mut g) = app.state::<State>().client.lock()
-            && active.load(SeqCst) == epoch
-            && let Some(c) = g.as_mut()
+        let Ok(session) = app.state::<State>().local(|c| Ok(c.reconciler.clone())) else {
+            return;
+        };
         {
-            let _ = c.reconcile(app);
+            let mut gate = session.lock().unwrap();
+            if gate.closed || active.load(SeqCst) != epoch {
+                return;
+            }
+            gate.retry_waiter = Some(std::thread::current());
         }
+        std::thread::park_timeout(Duration::from_secs(delay));
+        if active.load(SeqCst) != epoch {
+            return;
+        }
+        refresh_later(app, &session, true);
         delay = (delay * 2).min(60);
     }
 }
@@ -1078,7 +1152,13 @@ fn co_reading_html(ch: &V) -> Result<String> {
         },
     ))
 }
-fn profile_update(c: &Client, api: &ApiClient, patch: &V, submission: uuid::Uuid) -> Result<V> {
+fn profile_update(
+    c: &Client,
+    api: &ApiClient,
+    patch: &V,
+    submission: uuid::Uuid,
+    app: &AppHandle,
+) -> Result<V> {
     let mut p = request(api, "GET", "profile/get", json!({}))?;
     let mut body = json!({"expectedRevision":p["revision"]});
     if let Some(name) = patch.get("displayName") {
@@ -1115,7 +1195,7 @@ fn profile_update(c: &Client, api: &ApiClient, patch: &V, submission: uuid::Uuid
                 .send()?,
         )?;
     }
-    c.profile(&p)
+    c.current(app, |live| live.profile(&p))
 }
 struct CoverVariant {
     width: u32,
@@ -1215,6 +1295,7 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     let reading = c.account.as_ref().context("account")?.dir.join("reading");
     let mut size = 0;
     loop {
+        c.check_scope()?;
         let manifest = request(
             api,
             "POST",
@@ -1224,6 +1305,7 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
         ensure!(manifest["bookRef"] == reference && manifest["contentRevision"] == revision);
         cover = cover.or_else(|| manifest["coverMediaRef"].as_str().map(str::to_owned));
         for item in manifest["items"].as_array().context("manifest")? {
+            c.check_scope()?;
             let ch = request(
                 api,
                 "POST",
@@ -1310,7 +1392,10 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     }
     ensure!(live.can_read, "book unavailable");
     ensure!(live.book_ref == reference && live.revision == revision && live.enrolled == Some(true));
-    c.close_book(reference);
+    c.current(app, |live| {
+        live.close_book(reference);
+        Ok(())
+    })?;
     let p = c.account.as_mut().context("account")?;
     ps_db::normalize_legacy_reading_refs(&p.db)?;
     let tx = p.db.transaction()?;
@@ -1383,7 +1468,7 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     if let Some(queue) = &c.reconciler.lock().unwrap().cleanup {
         let _ = queue.send(Cleanup::Sweep);
     }
-    c.refresh_subscription(app);
+    refresh_later(app, &c.reconciler, true);
     retained?;
     crate::reading_sync::schedule(c, Some(reference));
     Ok(V::Null)
@@ -1816,8 +1901,41 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
         }
         return Ok(V::Null);
     }
+
+    // Serialize account writes that carry a revision or retry id. Reads,
+    // logout and local commands stay independent of this queue.
+    let writes = c.reconciler.lock().unwrap().writes.clone();
+    let _writer = if a.get("operationId").is_some()
+        || matches!(
+            name,
+            "reading_download_offline" | "auth_login" | "auth_register" | "auth_change_password"
+        ) {
+        Some(
+            writes
+                .lock()
+                .map_err(|_| anyhow::anyhow!("writer unavailable"))?,
+        )
+    } else {
+        None
+    };
+    c.check_scope()?;
+    let value = execute_remote(c, name, a, app)?;
+    if !matches!(
+        name,
+        "auth_login" | "auth_register" | "auth_change_password" | "auth_reset_password"
+    ) && !(name == "auth_get_session" && value.is_null())
+    {
+        c.check_scope()?;
+    }
+    Ok(value)
+}
+
+fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> {
     if name == "auth_get_session" {
-        let _ = c.retry_logouts();
+        c.current(app, |live| {
+            let _ = live.retry_logouts();
+            Ok(())
+        })?;
         c.renew_foreground(app)?;
         let Some(scope) = c.scope() else {
             return Ok(V::Null);
@@ -1827,31 +1945,22 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
             .get(&format!("device_token_{scope}"))?
             .filter(|s| !s.is_empty())
         else {
-            c.end_session(app)?;
+            c.expire_current(app)?;
             return Ok(V::Null);
         };
         return match session_profile(&client(Some(bearer))?) {
-            Ok(profile) => c.profile(&profile),
+            Ok(profile) => c.current(app, |live| live.profile(&profile)),
             Err(e) if session_denied(&e) => {
-                c.end_session(app)?;
+                c.expire_current(app)?;
                 Ok(V::Null)
             }
-            Err(e) if session_transient(&e) => {
-                let saved = get(c.account.as_ref().context("account")?, "session", V::Null)?;
-                Ok(
-                    if saved["authenticated"] == true && saved["accountScope"] == scope {
-                        saved
-                    } else {
-                        V::Null
-                    },
-                )
-            }
+            Err(e) if session_transient(&e) => c.cached_session(),
             Err(e) => Err(e),
         };
     }
     if name == "reading_list_lobby" {
         // Also runs on a foreground network reconnect with no focus transition.
-        c.refresh_subscription(app);
+        refresh_later(app, &c.reconciler, false);
     }
     let api = c.api()?;
     let i = &a["input"];
@@ -1948,26 +2057,31 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
                 }
                 Err(e) => {
                     if session_denied(&e) && c.scope() == Some(scope) {
-                        c.end_session(app)?;
+                        c.expire_current(app)?;
                     }
                     return Err(e);
                 }
             };
-            c.vault.set(&format!("device_token_{scope}"), token)?;
-            c.clear_logout_marker(scope)?;
-            c.activate(scope)?;
-            set(
-                c.account.as_ref().context("account")?,
-                "device_expires_at",
-                &grant["expiresAt"],
-            )?;
-            set(
-                c.account.as_ref().unwrap(),
-                "session",
-                &json!({"username":username}),
-            )?;
-            let session = c.profile(&profile)?;
-            c.refresh_subscription(app);
+            // The credential and active partition must switch together. A late
+            // response from an older sign-in cannot reactivate that account.
+            let session = c.current(app, |c| {
+                c.vault.set(&format!("device_token_{scope}"), token)?;
+                c.clear_logout_marker(scope)?;
+                c.activate(scope)?;
+                set(
+                    c.account.as_ref().context("account")?,
+                    "device_expires_at",
+                    &grant["expiresAt"],
+                )?;
+                set(
+                    c.account.as_ref().unwrap(),
+                    "session",
+                    &json!({"username":username}),
+                )?;
+                let session = c.profile(&profile)?;
+                refresh_later(app, &c.reconciler, true);
+                Ok(session)
+            })?;
             return Ok(if name == "auth_change_password" {
                 V::Null
             } else {
@@ -1983,10 +2097,11 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
             post("session/revoke", json!({"sessionRef":a["sessionId"]}))?;
             return Ok(V::Null);
         }
-        "profile_update" => return profile_update(c, &api, &a["patch"], submission),
+        "profile_update" => return profile_update(c, &api, &a["patch"], submission, app),
         "reading_list_lobby" => {
             let cached = uid.map(|p| p.books()).transpose()?.unwrap_or_default();
             for b in items("reading/lobby", json!({}))? {
+                c.check_scope()?;
                 let key = text(&b, "bookRef")?;
                 set(&c.personal, &format!("slug:{key}"), &b["bookSlug"])?;
                 let local = cached

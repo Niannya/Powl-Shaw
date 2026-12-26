@@ -105,10 +105,11 @@ impl Client {
         let legacy=c.personal.db.query_row("SELECT json_extract(value_json,'$.accountScope') FROM golden_kv WHERE key='state_v1' AND json_valid(value_json)",[],|r|r.get::<_,Option<String>>(0)).optional()?.flatten();
         if let Some(scope) = get(&c.personal, "scope", json!(legacy))?.as_str()
             && ps_db::safe_key(scope)
-            && c.vault.get(&format!("device_token_{scope}"))?.is_some()
+            && c.vault
+                .get(&format!("device_token_{scope}"))?
+                .is_some_and(|token| !token.is_empty())
         {
             c.activate(scope)?;
-            c.foreground(app);
         }
         Ok(c)
     }
@@ -223,24 +224,8 @@ impl Client {
             "library_get_book_journey" => self.book_journey(book, &a["cursor"]),
             "wishlist_list" => self.wishlist(None),
             "wishlist_set" => self.wishlist(Some(&a["input"])),
-            "library_list_shelf" => {
-                #[cfg(desktop)]
-                {
-                    let roots = self
-                        .personal
-                        .db
-                        .prepare("SELECT uri FROM watch_roots")?
-                        .query_map([], |r| r.get::<_, String>(0))?
-                        .collect::<rusqlite::Result<Vec<_>>>()?;
-                    for root in roots {
-                        let path = std::path::Path::new(&root);
-                        if path.is_dir() && !path.is_symlink() {
-                            let _ = ps_importer::scan(&mut self.personal, path);
-                        }
-                    }
-                }
-                self.shelf(None)
-            }
+            "auth_get_cached_session" => self.cached_session(),
+            "library_list_shelf" => self.shelf(None),
             "library_list_groups" => Ok(json!(p.groups()?)),
             "library_create_group" => {
                 let key = id();
@@ -380,7 +365,7 @@ impl Client {
             "library_list_watch_roots" | "library_remove_watch_root" => reader::roots(p, a),
             "reader_load_chapters" => {
                 if self.part(book)?.scope != "device" {
-                    self.refresh_subscription(app);
+                    remote::refresh_later(app, &self.reconciler, false);
                 }
                 let index: Option<u64> = serde_json::from_value(a["chapterIndex"].clone())?;
                 self.chapters(book, app, index)

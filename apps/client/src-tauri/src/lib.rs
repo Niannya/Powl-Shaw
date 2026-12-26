@@ -4,6 +4,7 @@ mod native;
 mod reader;
 mod reading_sync;
 mod remote;
+mod runtime;
 mod sync;
 use ps_reader_host::ReaderHost;
 use serde_json::Value;
@@ -17,6 +18,8 @@ use tauri::{
 struct State {
     client: Mutex<Option<commands::Client>>,
     backups: Mutex<sync::BackupSession>,
+    imports: Mutex<()>,
+    sync: Mutex<()>,
     host: Arc<ReaderHost>,
 }
 
@@ -40,7 +43,7 @@ async fn dispatch(
         "fonts_import_custom" => 44 << 20,
         _ => 8 << 20,
     };
-    if webview.label() != "main" || args.to_string().len() > limit {
+    if webview.label() != "main" || !runtime::fits_request(args, limit) {
         return Err("invalid_input".into());
     }
     let app = webview.app_handle().clone();
@@ -60,12 +63,7 @@ async fn dispatch(
                     .ok_or_else(|| anyhow::anyhow!("enabled"))?,
             );
         }
-        let state = app.state::<State>();
-        let mut guard = state.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
-        if guard.is_none() {
-            *guard = Some(commands::Client::open(&app, state.host.clone())?);
-        }
-        guard.as_mut().unwrap().execute(name, &args, &app)
+        app.state::<State>().execute(name, &args, &app)
     })
     .await
     .map_err(|_| "task_failed")?
@@ -159,26 +157,12 @@ pub fn run() {
             });
         })
         .setup(|app| {
-            let app = app.handle().clone();
-            tauri::async_runtime::spawn_blocking(move || {
-                let state = app.state::<State>();
-                let mut guard = state.client.lock().unwrap();
-                if guard.is_none() {
-                    *guard = commands::Client::open(&app, state.host.clone()).ok();
-                }
-            });
+            runtime::foreground(app.handle());
             Ok(())
         })
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Focused(true)) {
-                let app = window.app_handle().clone();
-                tauri::async_runtime::spawn_blocking(move || {
-                    if let Ok(mut g) = app.state::<State>().client.lock()
-                        && let Some(c) = g.as_mut()
-                    {
-                        c.foreground(&app);
-                    }
-                });
+                runtime::foreground(window.app_handle());
             }
         })
         .run(tauri::generate_context!())

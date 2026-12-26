@@ -261,6 +261,34 @@ pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
 }
 
 impl Partition {
+    /// A worker may attach to an initialized partition without running
+    /// migration or pending file cleanup on every network request.
+    pub fn attach(dir: &Path, scope: &str) -> Result<Self> {
+        use rusqlite::OpenFlags;
+        let file = if scope == "device" {
+            "library.sqlite"
+        } else {
+            "account.sqlite"
+        };
+        let db = Connection::open_with_flags(
+            dir.join(file),
+            OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        db.execute_batch(BUSY_TIMEOUT)?;
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
+        ensure!(
+            db.query_row(
+                "SELECT scope FROM partition_identity WHERE singleton=1",
+                [],
+                |r| r.get::<_, String>(0)
+            )? == scope
+        );
+        Ok(Self {
+            db,
+            dir: dir.to_path_buf(),
+            scope: scope.to_owned(),
+        })
+    }
     pub fn open(dir: &Path, scope: &str) -> Result<Self> {
         let personal = scope == "device";
         for sub in if personal {

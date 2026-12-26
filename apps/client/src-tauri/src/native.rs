@@ -13,6 +13,7 @@ use tauri_plugin_dialog::DialogExt;
 #[cfg(not(target_os = "android"))]
 pub type Vault = ps_keystore::native::SystemStore;
 #[cfg(target_os = "android")]
+#[derive(Clone)]
 pub struct Vault(AppHandle);
 
 #[cfg(mobile)]

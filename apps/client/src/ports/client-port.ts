@@ -180,6 +180,7 @@ export interface ClientPort {
   openSystemDictionary(term: string): Promise<boolean>;
 
   // Auth, devices & profile (100% native API)
+  getCachedSession(): Promise<UserSession | null>;
   getSession(): Promise<UserSession | null>;
   loginNative(input: { identifier: string; password: string }): Promise<UserSession>;
   registerNative(input: {
@@ -1348,6 +1349,9 @@ function createZeroDemoWebAdapter(): ClientPort {
       return false;
     },
 
+    async getCachedSession() {
+      return this.getSession();
+    },
     async getSession() {
       return lsGet<UserSession | null>("session", null);
     },
@@ -1969,6 +1973,7 @@ function createTauriClientAdapter(): ClientPort {
     listBookmarks: (bookId) => tauriInvoke("reader_list_bookmarks", { bookId }),
     toggleBookmark: (input) => tauriInvoke("reader_toggle_bookmark", { input }),
     openSystemDictionary: (term) => tauriInvoke("reader_system_lookup", { term }),
+    getCachedSession: () => tauriInvoke("auth_get_cached_session"),
     getSession: () => sessionRequest ?? trackSession<UserSession | null>("auth_get_session"),
     loginNative: (input) => trackSession<UserSession>("auth_login", { input }),
     registerNative: (input) => trackSession<UserSession>("auth_register", { input }),

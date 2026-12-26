@@ -52,6 +52,7 @@
     "allow-reader-toggle-bookmark",
     "allow-reader-system-lookup",
     "allow-auth-get-session",
+    "allow-auth-get-cached-session",
     "allow-auth-login",
     "allow-auth-register",
     "allow-auth-change-password",

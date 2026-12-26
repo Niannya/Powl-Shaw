@@ -863,7 +863,7 @@ struct Job {
 impl Job {
     fn run(self) -> Result<()> {
         ensure!(self.access.current());
-        let p = Partition::open(&self.dir, &self.scope)?;
+        let p = Partition::attach(&self.dir, &self.scope)?;
         let key = if let Some(key) = self.preferred {
             key
         } else {

@@ -46,6 +46,7 @@ commands!(
     reader_toggle_bookmark("input"),
     reader_system_lookup("term"),
     auth_get_session(),
+    auth_get_cached_session(),
     auth_login("input"),
     auth_register("input"),
     auth_change_password("input"),

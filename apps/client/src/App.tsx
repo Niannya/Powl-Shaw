@@ -897,7 +897,7 @@ export function App() {
   }, [refreshOnlineFeeds, refreshPartition]);
 
   const verifySession = useCallback(
-    async (reload: boolean): Promise<UserSession | null> => {
+    async (reload: boolean, localReady = false): Promise<UserSession | null> => {
       if (changingSession.current) return null;
       const request = ++sessionRequest.current;
       try {
@@ -908,6 +908,7 @@ export function App() {
         const changed = applySession(user);
         if (expired) notify("登录已失效，请重新登录", "error");
         if (firstResolution || changed || reload) refreshAccount();
+        else if (localReady) void refreshOnlineFeeds();
         return user;
       } catch (error) {
         if (request !== sessionRequest.current) return null;
@@ -931,8 +932,48 @@ export function App() {
         return null;
       }
     },
-    [applySession, notify, port, refreshAccount],
+    [applySession, notify, port, refreshAccount, refreshOnlineFeeds],
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let disposed = false;
+    const subscription = import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("ps-session-ended", ({ payload }) => {
+          if (
+            disposed ||
+            changingSession.current ||
+            payload !== currentSession.current?.accountScope
+          )
+            return;
+          const gen = accountGeneration.current;
+          void port
+            .getCachedSession()
+            .then((cached) => {
+              if (
+                disposed ||
+                changingSession.current ||
+                gen !== accountGeneration.current ||
+                cached?.authenticated
+              )
+                return;
+              ++sessionRequest.current;
+              applySession(null, true);
+              notify("登录已失效，请重新登录", "error");
+              refreshAccount();
+            })
+            .catch(() => {
+              if (!disposed) void verifySession(false);
+            });
+        }),
+      )
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      void subscription.then((off) => off?.());
+    };
+  }, [applySession, notify, port, refreshAccount, verifySession]);
 
   const onCheckSession = useCallback(() => verifySession(false), [verifySession]);
 
@@ -1030,10 +1071,31 @@ export function App() {
     if (appLockLoaded !== "ready" || isAppLocked || started.current) return;
     started.current = true;
     void refreshAllLocal(true);
-    void verifySession(true);
+    // The vault and the active partition are already checked on open. Start
+    // offline reading immediately while the server refreshes the account.
+    const expected = sessionRequest.current;
+    void port
+      .getCachedSession()
+      .catch(() => null)
+      .then((cached) => {
+        if (changingSession.current || sessionRequest.current !== expected) return;
+        applySession(cached);
+        void refreshPartition();
+        void verifySession(false, true);
+      });
     void startCloud();
     void checkUpdate(false).catch(() => {});
-  }, [appLockLoaded, isAppLocked, checkUpdate, refreshAllLocal, startCloud, verifySession]);
+  }, [
+    appLockLoaded,
+    isAppLocked,
+    checkUpdate,
+    refreshAllLocal,
+    startCloud,
+    verifySession,
+    applySession,
+    port,
+    refreshPartition,
+  ]);
 
   useEffect(() => {
     const onOnline = () => {
