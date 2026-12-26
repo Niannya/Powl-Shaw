@@ -98,6 +98,7 @@
     "allow-storage-get-usage",
     "allow-storage-clear-cache",
     "allow-applock-get-config",
+    "allow-applock-set-state",
     "allow-applock-save-config",
     "allow-applock-verify-pin",
     "allow-app-check-update",

@@ -595,14 +595,21 @@ function Storage({
 function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSaveAppLock">) {
   const biometricSupported = appLock.biometricSupported === true;
   const [pin, setPin] = useState("");
+  const [current, setCurrent] = useState("");
   const { run, busy, status } = useProfileAction();
   async function save(patch: Partial<AppLockConfig>, newPin?: string) {
     const ok = await run(
       "正在保存…",
       newPin ? "解锁密码已保存" : "隐私设置已更新",
-      "未能保存设置，请重试。",
-      () =>
-        onSaveAppLock(
+      appLock.enabled && (newPin || patch.enabled === false)
+        ? "请核对当前解锁密码后重试。"
+        : "未能保存设置，请重试。",
+      async () => {
+        if (appLock.enabled && (newPin || patch.enabled === false)) {
+          if (!(await getClientPort().verifyAppLockPin(current))) throw new Error("当前密码不正确");
+          setCurrent("");
+        }
+        return onSaveAppLock(
           {
             ...appLock,
             ...patch,
@@ -610,12 +617,26 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
               biometricSupported && (patch.biometricEnabled ?? appLock.biometricEnabled),
           },
           newPin,
-        ),
+        );
+      },
     );
     if (ok && newPin) setPin("");
   }
   return (
     <fieldset className="profile-stack" disabled={busy}>
+      {appLock.enabled && (
+        <label className="profile-field">
+          当前解锁密码（更换密码或关闭应用锁时填写）
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            maxLength={32}
+            value={current}
+            onChange={(e) => setCurrent(e.currentTarget.value.replace(/\D/g, ""))}
+          />
+        </label>
+      )}
       <ProfileSwitch
         label="启用应用锁"
         disabled={!appLock.hasPin}
@@ -648,6 +669,22 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
         </button>
       </form>
       {status}
+      {appLock.enabled && (
+        <div className="profile-stack">
+          <p>闲置后自动锁定</p>
+          <Choices
+            label="闲置后自动锁定"
+            options={[
+              ["60", "1 分钟"],
+              ["300", "5 分钟"],
+              ["900", "15 分钟"],
+              ["1800", "30 分钟"],
+            ]}
+            value={String(appLock.idleLockSeconds)}
+            onChange={(v) => void save({ idleLockSeconds: Number(v) })}
+          />
+        </div>
+      )}
       <ProfileSwitch
         label="生物识别解锁"
         hint={

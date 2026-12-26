@@ -1,6 +1,7 @@
 mod commands;
 mod media;
 mod native;
+mod privacy;
 mod reader;
 mod reading_sync;
 mod remote;
@@ -18,6 +19,7 @@ use tauri::{
 struct State {
     client: Mutex<Option<commands::Client>>,
     backups: Mutex<sync::BackupSession>,
+    privacy: Mutex<privacy::Access>,
     imports: Mutex<()>,
     sync: Mutex<()>,
     host: Arc<ReaderHost>,
@@ -68,6 +70,10 @@ async fn dispatch(
     .await
     .map_err(|_| "task_failed")?
     .map_err(|e| {
+        if e.is::<privacy::Locked>() {
+            return "app_locked".into();
+        }
+        #[cfg(debug_assertions)]
         eprintln!("[powlshaw:{name}] {e:#}");
         if matches!(
             name,
@@ -128,12 +134,16 @@ pub fn run() {
     );
     register(builder)
         .register_asynchronous_uri_scheme_protocol("psreader", |ctx, request, responder| {
-            let host = ctx.app_handle().state::<State>().host.clone();
+            let app = ctx.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
+                let state = app.state::<State>();
+                let resource = || state.privacy.lock().ok()?.resource_epoch();
                 let result = {
                     let mut response = tauri::http::Response::builder();
                     if request.method() == "GET"
-                        && let Ok(r) = host.handle(&request.uri().to_string())
+                        && let Some(epoch) = resource()
+                        && let Ok(r) = state.host.handle(&request.uri().to_string())
+                        && resource() == Some(epoch)
                     {
                         for (k, v) in r.headers {
                             response = response.header(k, v)

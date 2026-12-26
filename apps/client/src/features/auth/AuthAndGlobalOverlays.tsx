@@ -394,36 +394,21 @@ export function PrivacyLockCurtain({
           >
             输入应用锁 PIN
           </label>
-          <div className="relative">
-            <div
-              className="pointer-events-none flex h-[50px] items-center justify-center gap-3 rounded-[12px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)]"
-              aria-hidden="true"
-            >
-              {Array.from({ length: 6 }, (_, index) => (
-                <span
-                  key={index}
-                  className={`h-2.5 w-2.5 rounded-full border border-[var(--ink-muted)] ${
-                    index < pin.length ? "bg-[var(--ink-primary)]" : "bg-transparent"
-                  }`}
-                />
-              ))}
-            </div>
-            <input
-              id="privacy-pin"
-              type="password"
-              inputMode="numeric"
-              maxLength={6}
-              value={pin}
-              onChange={(e) => {
-                setPin(e.target.value.replace(/\D/g, ""));
-                setError(false);
-                setBiometricMessage("");
-              }}
-              aria-label="输入应用锁 PIN"
-              className="absolute inset-0 h-full w-full cursor-text opacity-0"
-              autoFocus
-            />
-          </div>
+          <input
+            id="privacy-pin"
+            type="password"
+            inputMode="numeric"
+            autoComplete="current-password"
+            maxLength={32}
+            value={pin}
+            onChange={(e) => {
+              setPin(e.target.value.replace(/\D/g, ""));
+              setError(false);
+              setBiometricMessage("");
+            }}
+            className="h-[50px] w-full rounded-[12px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3 text-center text-lg tracking-[.32em]"
+            autoFocus
+          />
           {error ? (
             <span
               className="ps-ui-label text-[12px] text-[var(--accent-vermilion-ink)]"

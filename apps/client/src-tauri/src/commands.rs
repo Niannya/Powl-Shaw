@@ -412,8 +412,12 @@ impl Client {
             "applock_save_config" => {
                 let mut config = lock_config(&a["config"]);
                 let old = self.vault.get("lock_pin")?;
-                if old.is_some() && get(p, "lock", defaults("lock"))?["enabled"] == true {
-                    ensure!(self.verified);
+                let changing_pin = a["newPin"].is_string();
+                if old.is_some()
+                    && get(p, "lock", defaults("lock"))?["enabled"] == true
+                    && (changing_pin || config["enabled"] != true)
+                {
+                    ensure!(self.verified, "verify current PIN");
                 }
                 if let Some(pin) = a["newPin"].as_str() {
                     self.vault.set("lock_pin", &ps_keystore::hash_pin(pin)?)?;

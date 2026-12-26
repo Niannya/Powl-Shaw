@@ -388,6 +388,19 @@ export function App() {
   const [importingNote, setImportingNote] = useState<string | null>(null);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [isAppLocked, setIsAppLocked] = useState(false);
+  const lockEvents = useRef(Promise.resolve());
+  const changeLockState = useCallback(
+    (state: "hidden" | "visible" | "idle") => {
+      lockEvents.current = lockEvents.current
+        .then(async () => {
+          if (await port.setAppLockState(state)) setIsAppLocked(true);
+        })
+        .catch(() => {
+          setIsAppLocked(true);
+        });
+    },
+    [port],
+  );
   const loadAppLock = useCallback(async () => {
     const generation = ++appLockSaveRef.current.readGeneration;
     setAppLockLoaded("pending");
@@ -561,6 +574,8 @@ export function App() {
     mq.addEventListener("change", onMq);
 
     const onVis = () => {
+      if (appLock.enabled && appLock.hasPin)
+        changeLockState(document.visibilityState === "hidden" ? "hidden" : "visible");
       if (document.visibilityState === "hidden" && appLock.privacyMaskOnBackground) {
         setBackgroundMaskActive(true);
       } else if (document.visibilityState === "visible") {
@@ -573,7 +588,7 @@ export function App() {
       mq.removeEventListener("change", onMq);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [appLock.privacyMaskOnBackground]);
+  }, [appLock.privacyMaskOnBackground, appLock.enabled, appLock.hasPin, changeLockState]);
 
   useEffect(() => {
     const { enabled, hasPin, idleLockSeconds } = appLock;
@@ -584,8 +599,10 @@ export function App() {
     const check = () => {
       window.clearTimeout(timer);
       const remaining = deadline - Date.now();
-      if (remaining <= 0) setIsAppLocked(true);
-      else timer = window.setTimeout(check, remaining);
+      if (remaining <= 0) {
+        setIsAppLocked(true);
+        changeLockState("idle");
+      } else timer = window.setTimeout(check, remaining);
     };
     const activity = () => {
       if (Date.now() >= deadline) check();
@@ -601,7 +618,7 @@ export function App() {
       for (const name of events) window.removeEventListener(name, activity, true);
       document.removeEventListener("visibilitychange", check);
     };
-  }, [appLock.enabled, appLock.hasPin, appLock.idleLockSeconds, isAppLocked]);
+  }, [appLock.enabled, appLock.hasPin, appLock.idleLockSeconds, isAppLocked, changeLockState]);
 
   const refreshShelf = useCallback(
     () =>
@@ -2359,8 +2376,14 @@ export function App() {
           <PrivacyLockCurtain
             locked={isAppLocked}
             privacyMaskOnly={!isAppLocked && backgroundMaskActive}
-            onVerifyPin={(pin) => port.verifyAppLockPin(pin)}
-            onUnlocked={() => setIsAppLocked(false)}
+            onVerifyPin={async (pin) => {
+              await lockEvents.current;
+              return port.verifyAppLockPin(pin);
+            }}
+            onUnlocked={() => {
+              setIsAppLocked(false);
+              if (started.current) void verifySession(true);
+            }}
           />
         </Suspense>
       )}

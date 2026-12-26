@@ -288,6 +288,7 @@ export interface ClientPort {
   getAppLockConfig(): Promise<AppLockConfig>;
   saveAppLockConfig(config: AppLockConfig, newPin?: string): Promise<AppLockConfig>;
   verifyAppLockPin(pin: string): Promise<boolean>;
+  setAppLockState(state: "hidden" | "visible" | "idle"): Promise<boolean>;
   checkForAppUpdate(fresh?: boolean): Promise<AppUpdateInfo>;
   openExternalUrl(url: string): Promise<void>;
 }
@@ -843,6 +844,24 @@ function previewWishes(input?: Parameters<ClientPort["setWish"]>[0]): readonly W
   return visible;
 }
 
+async function previewPin(pin: string, priorSalt?: string): Promise<string> {
+  const salt = priorSalt
+    ? Uint8Array.from(atob(priorSalt), (ch) => ch.charCodeAt(0))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(pin), "PBKDF2", false, [
+    "deriveBits",
+  ]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", iterations: 600000, salt },
+    key,
+    256,
+  );
+  return [
+    "pbkdf2-v1",
+    btoa(String.fromCharCode(...salt)),
+    btoa(String.fromCharCode(...new Uint8Array(bits))),
+  ].join(":");
+}
 function createZeroDemoWebAdapter(): ClientPort {
   const pendingTxtReloads = new Map<string, symbol>();
   const chaptersStore = new Map<
@@ -1686,16 +1705,34 @@ function createZeroDemoWebAdapter(): ClientPort {
         biometricEnabled: false,
       };
       if (newPin) {
-        const pin = String(newPin.length) + ":" + btoa(newPin);
+        const pin = await previewPin(newPin);
         lsSetPairStrict("applock_pin_hash", pin, "applock", next);
       } else {
         lsSetStrict("applock", next);
       }
       return next;
     },
+    async setAppLockState(state) {
+      return state === "idle";
+    },
     async verifyAppLockPin(pin) {
+      if (!/^[0-9]{4,32}$/.test(pin)) return false;
       const stored = lsGet<string>("applock_pin_hash", "");
-      return stored === String(pin.length) + ":" + btoa(pin);
+      if (stored.startsWith("pbkdf2-v1:")) {
+        const salt = stored.split(":")[1];
+        return !!salt && stored === (await previewPin(pin, salt));
+      }
+      // Retire legacy reversible preview records only after a successful unlock.
+      if (stored !== String(pin.length) + ":" + btoa(pin)) return false;
+      if (globalThis.crypto?.subtle) {
+        try {
+          const upgraded = await previewPin(pin);
+          if (lsGet("applock_pin_hash", "") === stored) lsSetStrict("applock_pin_hash", upgraded);
+        } catch {
+          /* Keep the last usable record on a storage failure. */
+        }
+      }
+      return true;
     },
     async checkForAppUpdate(fresh = false) {
       if (isStaticLoopbackPreview()) return emptyAppUpdateInfo();
@@ -2040,6 +2077,7 @@ function createTauriClientAdapter(): ClientPort {
     getAppLockConfig: () => tauriInvoke("applock_get_config"),
     saveAppLockConfig: (config, newPin) => tauriInvoke("applock_save_config", { config, newPin }),
     verifyAppLockPin: (pin) => tauriInvoke("applock_verify_pin", { pin }),
+    setAppLockState: (state) => tauriInvoke("applock_set_state", { state }),
     checkForAppUpdate: (fresh) => tauriInvoke("app_check_update", { fresh }),
     openExternalUrl: (url) => tauriInvoke("app_open_external_url", { url }),
   };

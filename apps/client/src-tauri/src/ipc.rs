@@ -92,6 +92,7 @@ commands!(
     storage_get_usage(),
     storage_clear_cache(),
     applock_get_config(),
+    applock_set_state("state"),
     applock_save_config("config", "newPin"),
     applock_verify_pin("pin"),
     app_check_update("fresh"),

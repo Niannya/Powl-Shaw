@@ -103,7 +103,10 @@ impl State {
     fn init(&self, app: &AppHandle) -> Result<()> {
         let mut guard = self.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
         if guard.is_none() {
-            *guard = Some(Client::open(app, self.host.clone())?);
+            let c = Client::open(app, self.host.clone())?;
+            let config = crate::commands::get(&c.personal, "lock", Value::Null)?;
+            self.privacy.lock().unwrap().configure(&config, true);
+            *guard = Some(c);
         }
         Ok(())
     }
@@ -115,6 +118,26 @@ impl State {
 
     pub fn execute(&self, name: &str, args: &Value, app: &AppHandle) -> Result<Value> {
         self.init(app)?;
+        if name == "applock_set_state" {
+            let mut access = self.privacy.lock().unwrap();
+            let now = std::time::Instant::now();
+            return Ok(Value::Bool(match args["state"].as_str() {
+                Some("hidden") => access.background(true, now),
+                Some("visible") => access.background(false, now),
+                Some("idle") => access.lock_now(),
+                _ => anyhow::bail!("invalid app state"),
+            }));
+        }
+        let epoch = self.privacy.lock().unwrap().begin(name)?;
+        let mut result = self.run_command(name, args, app)?;
+        self.privacy
+            .lock()
+            .unwrap()
+            .finish(name, epoch, &mut result)?;
+        Ok(result)
+    }
+
+    fn run_command(&self, name: &str, args: &Value, app: &AppHandle) -> Result<Value> {
         match lane(name) {
             Lane::Local => self.local(|c| c.execute(name, args, app)),
             Lane::Remote => self.run_remote(|worker| remote::execute(worker, name, args, app)),
