@@ -1,3 +1,4 @@
+import { useLocalChoice } from "@/lib/use-local-choice";
 import {
   lazy,
   Suspense,
@@ -149,6 +150,9 @@ export function UnifiedReaderView(props: UnifiedReaderViewProps) {
   return <ReaderSession key={book.id} reader={props} />;
 }
 
+const COMIC_DIRECTIONS = ["rtl", "ltr", "strip"] as const;
+const RESUME_CUE = ["on", "off"] as const;
+
 type Overlay =
   | SidePanel
   | "typography"
@@ -254,7 +258,10 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
   );
   const [position, setPosition] = useState<ReaderPosition>(
     () =>
-      opening.position ?? {
+      (opening.position && {
+        ...opening.position,
+        ...(reader.initialLocation?.resumed && { resumed: true }),
+      }) ?? {
         chapterIndex: book.currentChapterIndex,
       },
   );
@@ -336,7 +343,12 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
     root?.addEventListener("fullscreenchange", exit);
     return () => root?.removeEventListener("fullscreenchange", exit);
   }, [reader.onUpdatePrefs, prefs.immersiveHideStatusBar]);
-  const [direction, setDirection] = useState<ComicDirection>("rtl");
+  const [direction, setDirection] = useLocalChoice<ComicDirection>(
+    `ps_v3_comic_direction_${book.id}`,
+    COMIC_DIRECTIONS,
+    "rtl",
+  );
+  const [resumeCue, setResumeCue] = useLocalChoice("ps_v3_resume_cue", RESUME_CUE, "on");
   const layout = useComicLayout(comic ? chapters : emptyPages, ordinal, direction);
   const [hud, setHud] = useState(false);
   const [overallPercent, setOverallPercent] = useState(0);
@@ -674,7 +686,10 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
         {...inputs}
         className="reader-stage"
         data-jump-target={
-          (position.paragraphIndex !== undefined && position.paragraphIndex >= 0) || undefined
+          (!position.resumed &&
+            position.paragraphIndex !== undefined &&
+            position.paragraphIndex >= 0) ||
+          undefined
         }
         ref={stage}
         tabIndex={-1}
@@ -720,6 +735,7 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             key={chapter.key}
             reader={controls}
             readingFocusEnabled={readingFocusEnabled}
+            resumeCue={resumeCue === "on"}
             onOpenFootnote={openFootnote}
             chapter={chapter}
             ordinal={ordinal}
@@ -852,6 +868,8 @@ function ReaderSession({ reader }: { reader: UnifiedReaderViewProps }) {
             activeFont={activeFont}
             readingFocusEnabled={readingFocusEnabled}
             onReadingFocusChange={setReadingFocusEnabled}
+            resumeCue={resumeCue === "on"}
+            onResumeCueChange={(value) => setResumeCue(value ? "on" : "off")}
             direction={comic ? direction : null}
             comicDisplay={layout.display}
             setDirection={(value) => {

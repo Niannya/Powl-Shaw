@@ -12,6 +12,8 @@ export type OpenTarget = {
   readonly startUtf16?: number;
   readonly status?: string;
   readonly matchTerm?: string;
+  /** 打开书时自动回到的位置，不是读者点的跳转。 */
+  readonly resumed?: boolean;
 };
 
 type Options = {

@@ -10,6 +10,8 @@ export interface ReaderPosition {
   scrollOffset?: number;
   followStrip?: boolean;
   atEnd?: boolean;
+  /** 打开书时自动回到的位置；只轻提示那一句，不当作跳转来标整段。 */
+  resumed?: boolean;
 }
 
 export type ReaderLocation = {
@@ -22,6 +24,7 @@ export type ReaderLocation = {
   readonly matchTerm?: string;
   readonly spans?: readonly MarkSpan[];
   readonly status?: string;
+  readonly resumed?: boolean;
 };
 
 type Chapter = { index: number; key: string };

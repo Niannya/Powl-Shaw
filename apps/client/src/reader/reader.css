@@ -132,7 +132,7 @@ html:has(.ps-reader-root) {
   height: 100%;
   margin: 0;
 }
-.reader-track h1 {
+.reader-track :is(h1, h2, h3, h4, h5, h6) {
   font-family: inherit;
   font-weight: 500;
   font-size: 1.4em;

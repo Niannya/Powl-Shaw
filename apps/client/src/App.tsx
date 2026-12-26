@@ -1230,6 +1230,7 @@ export function App() {
           ...(point.chapterKey && { chapterKey: point.chapterKey }),
           paragraphIndex: point.paragraphIndex,
           startUtf16: point.offsetUtf16,
+          resumed: true,
         };
       }
       const chapterIndex = target?.chapterIndex ?? book.currentChapterIndex;
