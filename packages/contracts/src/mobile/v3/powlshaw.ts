@@ -48,12 +48,13 @@ const post = z.strictObject({
   revision,
   summary: z.string().optional(),
   replyCount: z.int().nonnegative().optional(),
+  lastReplyAt: timestamp.nullable().optional(),
   pinned: z.boolean().optional(),
   categoryLabel: z.string().optional(),
   sanitizedHtml: z.string(),
   bodyMarkdown: z.string(),
   prefixTag: z.string().nullable().optional(),
-  folioType: z.enum(["official_work", "personal_collection"]).optional(),
+  folioType: z.enum(["official_work", "personal_work", "personal_collection"]).optional(),
   workSlug: ref.optional(),
   quoteText: z.string().optional(),
   sourceWork: salonSourceWork.nullable().optional(),
@@ -66,6 +67,7 @@ const post = z.strictObject({
   viewerLiked: z.boolean(),
 });
 export const powlshawSalonListInput = page.extend({
+  sort: z.enum(["recent", "reply"]).optional(),
   kind: salonKind.optional(),
   month: z
     .string()

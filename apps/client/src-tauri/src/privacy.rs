@@ -16,6 +16,7 @@ impl std::error::Error for Locked {}
 
 #[derive(Default)]
 pub struct Access {
+    initialized: bool,
     enabled: bool,
     locked: bool,
     idle: Duration,
@@ -24,11 +25,16 @@ pub struct Access {
 }
 impl Access {
     pub fn configure(&mut self, config: &Value, cold: bool) {
+        self.initialized = true;
         self.enabled = config["enabled"] == true && config["hasPin"] == true;
         self.idle = Duration::from_secs(config["idleLockSeconds"].as_u64().unwrap_or(300));
         if !self.enabled || cold {
             self.locked = self.enabled;
         }
+    }
+
+    pub fn initialized(&self) -> bool {
+        self.initialized
     }
 
     fn expire(&mut self, now: Instant) {
@@ -62,15 +68,21 @@ impl Access {
     }
 
     pub fn resource_epoch(&mut self) -> Option<u64> {
-        (!self.locked()).then_some(self.epoch)
+        (self.initialized && !self.locked()).then_some(self.epoch)
     }
 
     pub fn locked(&mut self) -> bool {
+        if !self.initialized {
+            return true;
+        }
         self.expire(Instant::now());
         self.locked
     }
 
     pub fn begin(&mut self, name: &str) -> Result<u64> {
+        if !self.initialized {
+            return Err(Locked.into());
+        }
         if self.locked()
             && !matches!(
                 name,
@@ -120,6 +132,11 @@ mod tests {
             true,
         );
         a
+    }
+
+    #[test]
+    fn cold_start_without_configuration_fails_closed() {
+        assert!(Access::default().begin("library_list_shelf").is_err());
     }
     fn unlock(a: &mut Access) -> Result<()> {
         let epoch = a.begin("applock_verify_pin")?;

@@ -54,14 +54,19 @@ export function WishDrawer({
   );
 
   return (
-    <WarmDrawer open={open} title="想读" onClose={onClose} maxHeightClass="max-h-[84dvh]">
+    <WarmDrawer
+      open={open}
+      title="想读"
+      onClose={onClose}
+      maxHeightClass="max-h-[84dvh] [--ps-radius-drawer:18px]"
+    >
       {resolvedItems.length === 0 ? (
         <div className="flex min-h-36 flex-col items-center justify-center gap-2 px-4 py-10 text-center">
           <p className="ps-display-title m-0 text-[16px] text-[var(--ink-primary)]">
             还没有想读的内容
           </p>
           <p className="ps-ui-label m-0 text-[12px] text-[var(--ink-muted)]">
-            在共读、书友圈书单或展厅中加入后，会显示在这里。
+            可在共读、书友圈书单或展厅中添加想读内容。
           </p>
         </div>
       ) : (
@@ -74,30 +79,30 @@ export function WishDrawer({
                 <span className="min-w-0 flex-1 text-left text-[14px] text-[var(--ink-primary)]">
                   <span className="block truncate">{item.title}</span>
                   {item.availabilityLabel ? (
-                    <span className="ps-ui-label mt-0.5 block text-[11px] text-[var(--ink-muted)]">
+                    <span className="ps-ui-label mt-0.5 block text-[12px] text-[var(--ink-muted)]">
                       {item.availabilityLabel}
                     </span>
                   ) : null}
                 </span>
-                <span className="ps-ui-label shrink-0 rounded-full bg-[var(--bg-whisper)] px-2 py-1 text-[11px] text-[var(--ink-muted)]">
+                <span className="ps-ui-label shrink-0 rounded-[12px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-2 py-1 text-[12px] text-[var(--ink-muted)]">
                   {sourceLabel}
                 </span>
               </>
             );
 
             return (
-              <div key={item.key} className="flex min-h-[60px] items-center gap-2 py-2">
+              <div key={item.key} className="flex min-h-[56px] items-center gap-2 py-2">
                 {item.isAvailable ? (
                   <button
                     type="button"
-                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-[10px] border-0 bg-transparent px-2 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                    className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-[5px] bg-transparent px-0 text-left hover:bg-[var(--bg-whisper)]"
                     onClick={() => onOpenSource(record)}
                   >
                     {titleContent}
                   </button>
                 ) : (
                   <div
-                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-[10px] px-2"
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-3 px-0 text-left text-[var(--ink-muted)]"
                     aria-label={`${item.title}，暂时无法查看`}
                   >
                     {titleContent}
@@ -106,7 +111,7 @@ export function WishDrawer({
                 <button
                   type="button"
                   aria-label={`移除${item.title}`}
-                  className="ps-ui-label inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-1 rounded-[10px] border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
+                  className="ps-ui-label inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[5px] border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
                   onClick={() => void Promise.resolve(onRemoveWish(record)).catch(() => undefined)}
                 >
                   <Icon name="trash" size={15} />

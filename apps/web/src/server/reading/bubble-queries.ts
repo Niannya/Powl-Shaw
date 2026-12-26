@@ -8,12 +8,16 @@
  * (`paragraph_index = -1`) are ordinary rows of the same list, flagged as
  * `isChapterNote` so the drawer can pin them into the dedicated slot.
  *
- * Reads are batched — every bubble, every reaction and every set of replies for
- * the whole chapter arrive in a fixed number of statements, never one per row —
- * and `user_id` never leaves this module: ownership is reduced to `isMine`.
+ * Mobile selects a flat chronological window first. Web and work lists
+ * keep their existing chapter order. Both paths batch hydration and expose
+ * only ownership flags and opaque per-book reader keys.
  */
 import { createHmac } from "node:crypto";
-import { CHAPTER_NOTE_PARAGRAPH_INDEX, type MarginBubbleViewDto } from "@powlshaw/contracts";
+import {
+  CHAPTER_NOTE_PARAGRAPH_INDEX,
+  type MarginBubbleViewDto,
+  type MobileV3Request,
+} from "@powlshaw/contracts";
 
 import { loadPublicBadgesForRows, type PublicAccountBadge } from "../auth/public-badges.ts";
 import type { LibsqlClient } from "../db/index.ts";
@@ -154,12 +158,109 @@ export async function listWorkMarginBubbles(
   return result.ok ? [...result.bubbles] : [];
 }
 
+export function readingReaderKey(bookId: string, userId: string): string {
+  const secret =
+    process.env.INTERNAL_REWRITE_SECRET ||
+    (process.env.NODE_ENV !== "production" ? "development-only" : null);
+  if (!secret) throw new Error("Missing INTERNAL_REWRITE_SECRET");
+  return createHmac("sha256", secret)
+    .update(JSON.stringify(["reading-filter", bookId, userId]))
+    .digest("base64url")
+    .slice(0, 22);
+}
+
+interface BubbleWindow {
+  rootIds: string[];
+  reactionIds: string[];
+  replyIds: string[];
+}
+
+export async function listMarginBubblePage(
+  client: Reader,
+  actorId: string,
+  query: MobileV3Request<"GET reading/bubbles">,
+) {
+  const { bookSlug, chapterIndex, readerRef, cursor, limit = 40 } = query;
+  const target = (
+    await client.execute({
+      sql: `SELECT b.id AS book_id, ch.id AS chapter_id, ${readingLiveSql} AS live,
+        ${readingInteractionSql()} AS enrolled
+      FROM reading_books b JOIN users viewer ON viewer.id=?
+      LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
+      LEFT JOIN reading_chapters ch ON ch.book_id=b.id AND ch.chapter_index=?
+      WHERE b.slug=? LIMIT 1`,
+      args: [actorId, chapterIndex, bookSlug],
+    })
+  ).rows[0];
+  if (!target) return failure("not_found", 404);
+  if (!target["live"]) return failure("taken_down", 404);
+  if (!target["enrolled"]) return failure("not_enrolled", 403);
+  if (!target["chapter_id"]) return failure("not_found", 404);
+  const chapterId = s(target["chapter_id"]);
+  const bookId = s(target["book_id"]);
+  const empty = { ok: true as const, chapterId, bubbles: [], entries: [], nextCursor: null };
+  const roots = `FROM margin_bubbles m ${READABLE_BUBBLES}`;
+  const replies = `${roots} JOIN margin_bubble_replies r ON r.bubble_id=m.id`;
+  const gate = [actorId, chapterId, actorId];
+  let authorId: string | undefined;
+  if (readerRef) {
+    // Resolve only distinct visible participants, including reply-only readers.
+    // The HMAC cannot be inverted or compared with a raw account ID from the client.
+    const participants = await client.execute({
+      sql: `SELECT m.user_id ${roots} WHERE ${BUBBLE_VISIBILITY}
+            UNION SELECT r.user_id ${replies} WHERE ${BUBBLE_VISIBILITY}`,
+      args: [...gate, ...gate],
+    });
+    authorId = participants.rows
+      .map((row) => s(row["user_id"]))
+      .find((id) => readingReaderKey(bookId, id) === readerRef);
+    if (!authorId) return empty;
+  }
+  const where = (alias: "m" | "r") => `WHERE ${BUBBLE_VISIBILITY}
+    ${authorId ? `AND ${alias}.user_id=?` : ""}
+    ${cursor ? `AND (${alias}.created_at,${alias}.id) > (?,?)` : ""}`;
+  const args = [
+    ...gate,
+    ...(authorId ? [authorId] : []),
+    ...(cursor ? [cursor.sortKey, cursor.id] : []),
+  ];
+  const page = await client.execute({
+    sql: `SELECT m.id AS id, m.id AS root_id, m.created_at AS created_at, m.user_id AS user_id ${roots} ${where("m")}
+          UNION ALL
+          SELECT r.id, r.bubble_id, r.created_at, r.user_id ${replies} ${where("r")}
+          ORDER BY created_at, id LIMIT ?`,
+    args: [...args, ...args, limit + 1],
+  });
+  if (!page.rows.length) return empty;
+  const rows = page.rows.slice(0, limit);
+  const entries = rows.map((row) => ({
+    bubbleRef: s(row["id"]),
+    readerRef: readingReaderKey(bookId, s(row["user_id"])),
+    createdAt: s(row["created_at"]),
+  }));
+  const last = entries.at(-1);
+  // Reply-only pages need the parent's anchor but not its reactions or sibling replies.
+  const result = await loadTargetBubbles(client, actorId, "book_chapter", chapterId, bookId, {
+    rootIds: [...new Set(rows.map((row) => s(row["root_id"])))],
+    reactionIds: rows.filter((row) => row["id"] === row["root_id"]).map((row) => s(row["id"])),
+    replyIds: rows.filter((row) => row["id"] !== row["root_id"]).map((row) => s(row["id"])),
+  });
+  return {
+    ...result,
+    chapterId,
+    entries,
+    nextCursor:
+      page.rows.length > limit && last ? { id: last.bubbleRef, sortKey: last.createdAt } : null,
+  };
+}
+
 async function loadTargetBubbles(
   client: Reader,
   actorId: string | null,
   targetType: "work" | "work_chapter" | "book_chapter",
   targetId: string,
   bookId?: string,
+  window?: BubbleWindow,
 ): Promise<BubbleListSuccess> {
   const bookChapter = targetType === "book_chapter";
   const readableBubbles = bookChapter
@@ -185,9 +286,13 @@ async function loadTargetBubbles(
                    a.id AS author_id
               FROM margin_bubbles m ${readableBubbles}
               LEFT JOIN authors a ON a.id = m.author_id
-             WHERE ${visibility}
-             ORDER BY ${order}, m.created_at ASC, m.id ASC`,
-        args: bookChapter ? [...gateArgs, CHAPTER_NOTE_PARAGRAPH_INDEX] : gateArgs,
+WHERE ${visibility} ${window ? "AND m.id IN (SELECT value FROM json_each(?))" : ""}
+              ORDER BY ${order}, m.created_at ASC, m.id ASC`,
+        args: [
+          ...gateArgs,
+          ...(window ? [JSON.stringify(window.rootIds)] : []),
+          ...(bookChapter ? [CHAPTER_NOTE_PARAGRAPH_INDEX] : []),
+        ],
       },
       {
         sql: `SELECT r.bubble_id, r.user_id,
@@ -199,9 +304,9 @@ async function loadTargetBubbles(
               FROM margin_bubbles m ${readableBubbles}
               JOIN margin_bubble_reactions r ON r.bubble_id = m.id
               LEFT JOIN users u ON u.id = r.user_id
-             WHERE ${visibility}
-             ORDER BY r.created_at ASC, r.id ASC`,
-        args: gateArgs,
+WHERE ${visibility} ${window ? "AND r.bubble_id IN (SELECT value FROM json_each(?))" : ""}
+              ORDER BY r.created_at ASC, r.id ASC`,
+        args: window ? [...gateArgs, JSON.stringify(window.reactionIds)] : gateArgs,
       },
       {
         sql: `SELECT r.id, r.bubble_id, r.parent_reply_id, r.user_id, r.display_name, r.content_text, r.created_at,
@@ -209,9 +314,9 @@ async function loadTargetBubbles(
               FROM margin_bubbles m ${readableBubbles}
               JOIN margin_bubble_replies r ON r.bubble_id = m.id
               LEFT JOIN authors a ON a.id = r.author_id
-             WHERE ${visibility}
-             ORDER BY r.created_at ASC, r.id ASC`,
-        args: gateArgs,
+WHERE ${visibility} ${window ? "AND r.id IN (SELECT value FROM json_each(?))" : ""}
+              ORDER BY r.created_at ASC, r.id ASC`,
+        args: window ? [...gateArgs, JSON.stringify(window.replyIds)] : gateArgs,
       },
     ],
     "read",
@@ -302,10 +407,6 @@ async function loadTargetBubbles(
     return badge === undefined ? entry : { ...entry, publicProfile: badge };
   };
 
-  const secret =
-    process.env.INTERNAL_REWRITE_SECRET ||
-    (process.env.NODE_ENV !== "production" ? "development-only" : null);
-  if (bookId && !secret) throw new Error("Missing INTERNAL_REWRITE_SECRET");
   const views = bubbles.map((bubble) => {
     const own = reactionsByBubble.get(bubble.id) ?? [];
     const cleverNames = own
@@ -326,14 +427,7 @@ async function loadTargetBubbles(
     const bubbleBadge = shareableBubbleIds.has(bubble.id) ? badges.get(bubble.id) : undefined;
     return {
       bubbleRef: bubble.id,
-      ...(bookId && secret
-        ? {
-            readerKey: createHmac("sha256", secret)
-              .update(JSON.stringify(["reading-filter", bookId, bubble.user_id]))
-              .digest("base64url")
-              .slice(0, 22),
-          }
-        : {}),
+      ...(bookId ? { readerKey: readingReaderKey(bookId, bubble.user_id) } : {}),
       displayName:
         bubble.author_id === null && bubbleBadge ? bubbleBadge.nickname : bubble.display_name,
       authorSlug: bubble.author_slug,

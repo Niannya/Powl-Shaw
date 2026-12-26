@@ -13,6 +13,9 @@ const copyPatterns = [
   /\b(?:PKCE|BYOS|Outbox|policy_mask|FOLIOS|THREADS|IPC|API|SDK|DTO|JWT|OAuth2?)\b/gi,
   /\b(?:DevTools|debug|TODO|FIXME|WIP|mock|stub|demo)\b/gi,
   /零网页|零演示|100%\s*原生|实色净纸/g,
+  /官方精选|让第一本书|离线写下的随笔|精选书单/g,
+  /DAWN\s+SUN-BIRD/gi,
+  /暂不支持/g,
   /调试|联调|开发(?:模式|专用|中)|占位(?:符|文案|页面)|(?:模拟|演示)数据|假数据|待接入/g,
 ];
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -37,14 +40,29 @@ function inspect(file, line, text, visible = true) {
   }
 }
 
-function isCopy(node) {
+function isCopy(node, value) {
+  // A call's identifier may itself be a concatenation or an interpolated event name.
+  // Stop at the argument boundary so payloads and callback bodies are still audited.
+  while (
+    ts.isParenthesizedExpression(node.parent) ||
+    ts.isAsExpression(node.parent) ||
+    ts.isTemplateSpan(node.parent) ||
+    ts.isTemplateExpression(node.parent) ||
+    (ts.isBinaryExpression(node.parent) &&
+      node.parent.operatorToken.kind === ts.SyntaxKind.PlusToken)
+  ) {
+    node = node.parent;
+  }
   const attr = ts.findAncestor(
     node,
     (n) => ts.isJsxAttribute(n) || ts.isJsxElement(n) || ts.isFunctionLike(n),
   );
-  if (attr && ts.isJsxAttribute(attr)) {
-    return !/^(?:className|id|key|href|src|type|name|role|data-.*)$/.test(attr.name.getText());
-  }
+  if (
+    attr &&
+    ts.isJsxAttribute(attr) &&
+    /^(?:className|id|key|href|src|type|name|role|data-.*)$/.test(attr.name.getText())
+  )
+    return false;
   const parent = node.parent;
   if (
     ts.isPropertyAssignment(parent) &&
@@ -59,36 +77,112 @@ function isCopy(node) {
     )
   )
     return false;
-  // A fetch URL can be a template whose first token contains /api/.
-  const argument = ts.isTemplateHead(node) ? parent : node;
-  const call = argument.parent;
-  if (
-    ts.isCallExpression(call) &&
-    call.arguments[0] === argument &&
-    /^(?:import|require|fetch|tauriInvoke|lsGet|lsSet|console\.\w+|localStorage\.\w+)$/.test(
-      call.expression.getText(),
+  if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
+    const callee = parent.expression.getText();
+    if (/(?:^|\.)emitTo$/.test(callee) && parent.arguments?.[1] === node) return false;
+    if (
+      parent.arguments?.[0] === node &&
+      /^(?:import|require|fetch|lsGet|lsSet|console\.\w+|localStorage\.\w+|(?:[\w$.]+\.)?(?:tauriInvoke|invoke|listen|once|emit|emitTo|addEventListener|removeEventListener|CustomEvent|Event))$/.test(
+        callee,
+      )
     )
-  )
-    return false;
-  return true;
+      return false;
+  }
+  return !/^(?:https?:\/\/|\/[a-z0-9/_-]+$)/i.test(value);
+}
+
+function literalText(node) {
+  if (ts.isJsxText(node) || (ts.isStringLiteral(node) && ts.isJsxAttribute(node.parent))) {
+    // TypeScript leaves numeric character references intact in JSX.
+    return node.text.replace(/&#(x[\da-f]+|\d+);/gi, (_, digits) => {
+      const point = Number(/^x/i.test(digits) ? "0" + digits : digits);
+      return point <= 0x10ffff ? String.fromCodePoint(point) : "\uFFFD";
+    });
+  }
+  if (ts.isStringLiteralLike(node)) return node.text;
+  if (ts.isParenthesizedExpression(node) || ts.isAsExpression(node))
+    return literalText(node.expression);
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const left = literalText(node.left);
+    const right = literalText(node.right);
+    if (left !== undefined && right !== undefined) return left + right;
+  }
+  if (ts.isTemplateExpression(node)) {
+    let value = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = literalText(span.expression);
+      if (part === undefined) return;
+      value += part + span.literal.text;
+    }
+    return value;
+  }
 }
 
 function scanSource(file, source) {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
+  const lineOf = (node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
+
+  // Join only contiguous rendered text. A dynamic value or a new block ends the run.
+  function visitChildren(children) {
+    let text = "";
+    let line;
+    function flush() {
+      if (text) inspect(file, line, text);
+      text = "";
+    }
+    function append(child) {
+      if (ts.isJsxFragment(child)) return child.children.forEach(append);
+      if (
+        ts.isJsxElement(child) &&
+        /^(?:span|b|i|em|strong|small|mark|u)$/.test(child.openingElement.tagName.getText())
+      ) {
+        visit(child.openingElement);
+        return child.children.forEach(append);
+      }
+      if (ts.isJsxExpression(child) && !child.expression) return; // JSX comment
+      const part = literalText(ts.isJsxExpression(child) ? child.expression : child);
+      if (part === undefined) {
+        flush();
+        visit(child);
+      } else {
+        if (!text) line = lineOf(child);
+        text += ts.isJsxText(child) ? part.replace(/[ \t]*\r?\n\s*/g, "") : part;
+      }
+    }
+    children.forEach(append);
+    flush();
+  }
+
   function visit(node) {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node) || ts.isTypeNode(node)) return;
-    const jsx = ts.isJsxText(node);
-    if (jsx || ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node)) {
-      const line = tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1;
-      let value = jsx ? node.text.trimStart() : node.text;
-      // The TypeScript AST leaves numeric character references intact in JSX.
-      if (jsx || ts.isJsxAttribute(node.parent)) {
-        value = value.replace(/&#(x[\da-f]+|\d+);/gi, (_, digits) => {
-          const point = Number(/^x/i.test(digits) ? "0" + digits : digits);
-          return point <= 0x10ffff ? String.fromCodePoint(point) : "\uFFFD";
-        });
+    if (ts.isJsxElement(node) || ts.isJsxFragment(node)) {
+      if (ts.isJsxElement(node)) visit(node.openingElement);
+      return visitChildren(node.children);
+    }
+    const value = literalText(node);
+    if (value !== undefined) {
+      inspect(file, lineOf(node), value, isCopy(node, value));
+      return;
+    }
+    if (ts.isTemplateExpression(node)) {
+      // A dynamic substitution separates runs, but static substitutions on
+      // either side still form contiguous copy.
+      let text = node.head.text;
+      let line = lineOf(node);
+      for (const span of node.templateSpans) {
+        const part = literalText(span.expression);
+        if (part === undefined) {
+          inspect(file, line, text, isCopy(node, text));
+          visit(span.expression);
+          text = "";
+          line = lineOf(span.literal);
+        } else {
+          text += part;
+        }
+        text += span.literal.text;
       }
-      inspect(file, line, value, jsx || isCopy(node));
+      inspect(file, line, text, isCopy(node, text));
+      return;
     }
     ts.forEachChild(node, visit);
   }

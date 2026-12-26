@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import {
   Icon,
-  OfflineBanner,
   SlidingSegmentedControl,
   TopProgressThread,
   WarmDrawer,
@@ -20,7 +19,7 @@ import type {
 import { CoReadingLobby } from "./CoReadingLobby";
 import { CircleFeedView, type CircleFilter } from "./CircleFeedView";
 import { CircleComposers } from "./CircleComposers";
-import { control, pill, selected, usePendingAction } from "./CommunityControls";
+import { control, RetryBanner, usePendingAction } from "./CommunityControls";
 
 export interface CoReadingViewProps {
   readonly isLoading?: boolean;
@@ -28,12 +27,22 @@ export interface CoReadingViewProps {
   readonly session?: UserSession | null;
   readonly onCheckSession?: () => Promise<UserSession | null>;
   readonly isOffline: boolean;
+  /** A scoped result supersedes the combined refresh error, including on initial load. */
+  readonly listIssues?: Readonly<Partial<Record<Section, keyof typeof listReasons>>>;
   readonly lobbyBooks: readonly CoReadingBookSummary[];
   readonly shelfBooks: readonly ShelfBook[];
   readonly circleFeed: readonly CircleFeedEntry[];
   readonly circleHasMore?: boolean;
   readonly onLoadOlderCircle?: () => Promise<void>;
   readonly onSavePng?: (filename: string, base64Png: string) => Promise<boolean | PngSaveResult>;
+  readonly onSharePng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly shared: boolean }>;
+  readonly onCopyPng?: (
+    filename: string,
+    base64Png: string,
+  ) => Promise<{ readonly copied: boolean }>;
   readonly onOpenWishDrawer?: () => void;
   readonly wishCount?: number;
   readonly onRequireLogin: () => void;
@@ -72,6 +81,15 @@ const sections = [
 ] as const;
 type Section = (typeof sections)[number]["value"];
 
+const listReasons = {
+  stale: "内容未更新",
+  offline: "当前离线",
+  timeout: "连接主站超时",
+  maintenance: "主站维护中",
+  unreachable: "无法连接主站",
+  expired: "登录已过期",
+} as const;
+
 function useLobbyRefresh({
   lobbyBooks,
   circleFeed,
@@ -81,7 +99,7 @@ function useLobbyRefresh({
   const refresh = usePendingAction();
   const [message, setMessage] = useState("");
   const before = useRef<string | null>(null);
-  // Read the committed lists, including updates batched with a slow request's resolution.
+  // Read committed lists, including updates batched with a slow request's resolution.
   useEffect(() => {
     if (refresh.pending || isLoading || before.current === null) return;
     if (!refresh.error) {
@@ -94,7 +112,7 @@ function useLobbyRefresh({
     before.current = null;
   }, [refresh.pending, refresh.error, isLoading, lobbyBooks, circleFeed]);
 
-  function reload() {
+  function request() {
     if (refresh.pending || isLoading) return;
     setMessage("");
     before.current = JSON.stringify([lobbyBooks, circleFeed]);
@@ -104,88 +122,75 @@ function useLobbyRefresh({
         new Promise((resolve) => window.setTimeout(resolve, 450)),
       ]);
       if (result.status === "rejected") throw result.reason;
-    }, "网络异常，已保留本地内容 · 重试");
+    }, "共读刷新失败");
   }
-  return { pending: refresh.pending, error: refresh.error, message, reload };
+  return {
+    pending: refresh.pending || !!isLoading,
+    error: refresh.error,
+    message,
+    reload: request,
+  };
 }
 
-function RefreshNotice({ error, message, reload }: ReturnType<typeof useLobbyRefresh>) {
+function RefreshNotice({ message }: { message: string }) {
   const [visible, setVisible] = useState(true);
   useEffect(() => {
-    const timer = window.setTimeout(() => setVisible(false), error ? 8000 : message ? 2200 : 4000);
+    const timer = window.setTimeout(() => setVisible(false), 2200);
     return () => window.clearTimeout(timer);
-  }, [message, error]);
+  }, [message]);
   if (!visible) return null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-[calc(var(--ps-safe-top)+74px)] z-30 flex justify-center px-3">
-      {error ? (
-        <div role="alert">
-          <button
-            type="button"
-            className={
-              pill + " " + selected + " pointer-events-auto shadow-[var(--ps-shadow-float)]"
-            }
-            onClick={reload}
-          >
-            {error}
-          </button>
-        </div>
-      ) : message ? (
-        <span
-          role="status"
-          className="ps-ui-label rounded-full border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-4 py-2 text-[13px] shadow-[var(--ps-shadow-float)]"
-        >
-          {message}
-        </span>
-      ) : (
-        <OfflineBanner />
-      )}
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+12px)] z-30 flex justify-center px-3">
+      <span
+        role="status"
+        className="ps-ui-label rounded-[5px] bg-[var(--bg-sheet)] px-4 py-2 text-[13px] shadow-[var(--ps-shadow-float)]"
+      >
+        {message}
+      </span>
     </div>
   );
 }
 
 export function CoReadingView(props: CoReadingViewProps) {
-  const { initialComposerQuote, onClearInitialComposerQuote, isLoggedIn, isOffline, isLoading } =
-    props;
+  const { initialComposerQuote, onClearInitialComposerQuote, isLoggedIn, isOffline } = props;
   const [section, setSection] = useState<Section>(initialComposerQuote ? "circle" : "room");
   const [filter, setFilter] = useState<CircleFilter>("all");
+  const filterScrollLeft = useRef(0);
+  const sectionScrollTop = useRef<Record<Section, number>>({ room: 0, circle: 0 });
+  const activeSection = useRef<Section>(section);
   const [publishMode, setMode] = useState<PublishMode | null>(null);
   const mode = isLoggedIn ? publishMode : null;
+  function changeSection(next: Section) {
+    if (next === section) return;
+    sectionScrollTop.current[section] = window.scrollY;
+    setSection(next);
+  }
   function openComposer(next: PublishMode) {
     if (!isLoggedIn) return props.onRequireLogin();
     setMode(next);
   }
-  const positions = useRef({ room: 0, circle: 0 });
-  const current = useRef(section);
-  const changeSection = useCallback((next: Section) => {
-    if (next === current.current) return;
-    positions.current[current.current] = window.scrollY;
-    setSection(next);
-  }, []);
-  useLayoutEffect(() => {
-    if (section === current.current) return;
-    current.current = section;
-    window.scrollTo({ top: positions.current[section], behavior: "instant" });
-  }, [section]);
   // Mount the handoff dialog after the app registers the new tab's back handler.
   const acceptHandoff = useEffectEvent(() => {
-    if (!isLoggedIn) onClearInitialComposerQuote?.();
+    changeSection("circle");
     openComposer("handoff");
   });
   useEffect(() => {
     if (!isLoggedIn) setMode(null);
-    if (initialComposerQuote) {
-      changeSection("circle");
-      acceptHandoff();
-    }
-  }, [initialComposerQuote, changeSection, isLoggedIn]);
+    if (initialComposerQuote) acceptHandoff();
+  }, [initialComposerQuote, isLoggedIn]);
+
+  useLayoutEffect(() => {
+    if (activeSection.current === section) return;
+    activeSection.current = section;
+    window.scrollTo({ top: sectionScrollTop.current[section], behavior: "instant" });
+  }, [section]);
 
   const refresh = useLobbyRefresh(props);
-  const refreshing = refresh.pending || !!isLoading;
-  const [firstLoad, setFirstLoad] = useState(!!isLoading);
-  useEffect(() => {
-    if (!isLoading) setFirstLoad(false);
-  }, [isLoading]);
+  const refreshing = refresh.pending;
+  const issue = isOffline ? "offline" : props.listIssues?.[section];
+  const reason = issue ? listReasons[issue] : props.listIssues ? "" : refresh.error;
+  const hasContent = section === "room" ? props.lobbyBooks.length > 0 : props.circleFeed.length > 0;
+  const failed = Boolean(reason);
 
   function closeComposer() {
     setMode(null);
@@ -194,51 +199,33 @@ export function CoReadingView(props: CoReadingViewProps) {
   useBackHandler(mode === "choose", closeComposer);
   return (
     <div className="mx-auto w-full min-w-0 max-w-[980px] px-4 pt-3 pb-8 sm:px-7">
-      <div className="sticky top-[var(--ps-safe-top)] z-20 mb-4 bg-[var(--bg-page)]">
+      <div className="@container sticky top-[var(--ps-safe-top)] z-20 mb-3 bg-[var(--bg-page)]">
         <TopProgressThread active={refreshing} />
-        <header className="-mx-2 grid min-h-[58px] grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1 sm:mx-0 sm:grid-cols-[1fr_auto_1fr] sm:gap-0">
-          <div className="flex min-w-0 items-center pl-2 sm:pl-0">
-            <div className="shrink-0">
-              <h1 className="ps-display-title m-0 text-[24px] leading-snug">共读</h1>
-              {isOffline && (
-                <span className="ps-ui-label block text-[var(--ink-secondary)]">离线</span>
-              )}
-            </div>
-          </div>
-          <div className="mx-auto w-[clamp(104px,100%,180px)] sm:w-[180px]">
+        <header className="grid h-[56px] grid-cols-[minmax(0,1fr)_auto_minmax(88px,1fr)] items-center border-0!">
+          <h1 className="ps-display-title m-0 text-[22px] leading-none whitespace-nowrap">共读</h1>
+          <div className="w-[clamp(104px,100cqi_-_176px,140px)] sm:w-[176px]">
             <SlidingSegmentedControl
+              variant="flat"
               options={sections}
               value={section}
               onChange={changeSection}
               ariaLabel="共读分区"
             />
           </div>
-          <div className="flex min-w-0 items-center justify-end sm:gap-1">
+          <div className="flex items-center justify-end">
             {props.onOpenWishDrawer && (
               <button
                 type="button"
                 aria-haspopup="dialog"
-                className="ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 cursor-pointer flex-col items-center justify-center rounded-[10px] border-0 bg-transparent p-0 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] sm:flex-row sm:gap-1 sm:px-2"
+                className="ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1 rounded-[5px] border-0 bg-transparent p-0 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)]"
                 onClick={() => props.onOpenWishDrawer?.()}
               >
                 想读
                 {props.wishCount != null && props.wishCount > 0 && (
-                  <span className="ps-tabular text-[12px]">{props.wishCount}</span>
+                  <span className="ps-tabular sr-only max-w-11 truncate text-[12px] @min-[400px]:not-sr-only">
+                    {props.wishCount}
+                  </span>
                 )}
-              </button>
-            )}
-            {section === "circle" && (
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                aria-label="发布"
-                className={
-                  pill + " " + selected + " ps-pressable min-w-11 justify-center sm:gap-1.5"
-                }
-                onClick={() => openComposer("choose")}
-              >
-                <Icon name="plus" size={16} />
-                <span className="hidden sm:inline">发布</span>
               </button>
             )}
             <button
@@ -246,7 +233,7 @@ export function CoReadingView(props: CoReadingViewProps) {
               aria-label={section === "room" ? "刷新共读大厅" : "刷新书友圈"}
               aria-busy={refreshing}
               disabled={refreshing}
-              className={control}
+              className={control + " w-11 rounded-[5px]!"}
               onClick={refresh.reload}
             >
               <Icon name="refresh" size={18} className={refreshing ? "ps-spin-smooth" : ""} />
@@ -254,19 +241,32 @@ export function CoReadingView(props: CoReadingViewProps) {
           </div>
         </header>
       </div>
-      {!refreshing && (refresh.error || refresh.message || isOffline) && (
-        <RefreshNotice key={refresh.error || refresh.message || "offline"} {...refresh} />
-      )}
-      <div key={section} className="ps-tab-fade">
+      {reason ? (
+        <RetryBanner
+          message={hasContent ? reason + "，显示上次内容" : reason}
+          onRetry={refresh.reload}
+          pending={refreshing}
+        />
+      ) : !refreshing && refresh.message ? (
+        <RefreshNotice key={refresh.message} message={refresh.message} />
+      ) : null}
+      <div key={section} className="ps-tab-fade w-full min-w-0">
         {section === "room" ? (
-          <CoReadingLobby view={props} refresh={refresh.reload} loading={firstLoad && refreshing} />
+          <CoReadingLobby
+            view={props}
+            refresh={refresh.reload}
+            loading={refreshing}
+            failed={failed}
+          />
         ) : (
           <CircleFeedView
             view={props}
-            loading={firstLoad && refreshing}
+            loading={refreshing}
+            failed={failed}
             filter={filter}
+            filterScrollLeft={filterScrollLeft}
             onFilter={setFilter}
-            onCompose={() => openComposer("excerpt")}
+            onCompose={openComposer}
           />
         )}
       </div>

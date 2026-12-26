@@ -31,7 +31,15 @@ type TextPart = MarkSpan & { text: string };
 function partOf(span: MarkSpan, paragraphs: Paragraphs): TextPart | null {
   const { paragraphIndex, startUtf16, endUtf16 } = span;
   const para = paragraphs.get(paragraphIndex);
-  if (!para || startUtf16 >= endUtf16 || !isGraphemeRange(para.text, startUtf16, endUtf16))
+  if (
+    !para ||
+    !Number.isSafeInteger(startUtf16) ||
+    !Number.isSafeInteger(endUtf16) ||
+    startUtf16 < 0 ||
+    endUtf16 > para.text.length ||
+    startUtf16 >= endUtf16 ||
+    !isGraphemeRange(para.text, startUtf16, endUtf16)
+  )
     return null;
   return { paragraphIndex, startUtf16, endUtf16, text: para.text.slice(startUtf16, endUtf16) };
 }
@@ -123,6 +131,25 @@ export function verifiedSpans(
     return null;
 
   return parts;
+}
+
+/** Manual [黑幕] is a live UI state. Check every participating paragraph. */
+export function readerSpansRevealed(
+  root: HTMLElement,
+  chapter: Pick<ReaderChapter, "paragraphs">,
+  location: Pick<MarkSpan, "paragraphIndex"> & { spans?: readonly MarkSpan[] | undefined },
+) {
+  const indexes = location.spans?.length
+    ? location.spans.map((span) => span.paragraphIndex)
+    : [location.paragraphIndex];
+  const lines = new Map(chapter.paragraphs.map((paragraph) => [paragraph.index, paragraph]));
+  return indexes.every((index) => {
+    const paragraph = lines.get(index);
+    if (!paragraph) return false;
+    if (!paragraph.hasHeimu) return true;
+    const source = root.querySelector<HTMLElement>(`[data-para-index="${index}"]`);
+    return source?.closest<HTMLElement>(".ps-heimu")?.dataset.revealed === "true";
+  });
 }
 
 export type PaintedMark = ReaderHighlightMark & { readonly original?: ReaderHighlightMark };

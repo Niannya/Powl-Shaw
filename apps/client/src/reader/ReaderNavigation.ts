@@ -5,6 +5,7 @@ import {
   useRef,
   type PointerEvent as ReactPointerEvent,
   type MouseEvent,
+  type WheelEvent,
 } from "react";
 import { readingPoint, readingPercent } from "./reading-progress";
 import type { ReaderChapter } from "@/ports/types";
@@ -60,7 +61,9 @@ export function useReadingProgress(
     if (seconds >= 10) accrued.current -= seconds * 1000;
     const live = next === ordinal && !target ? viewport?.current : null;
     const position = target ?? live?.snapshot();
-    const fraction = live?.fraction() ?? (target?.atEnd || !viewport?.current ? 1 : 0);
+    const fraction =
+      live?.fraction() ??
+      (target?.landing === "chapter-end" || target?.atEnd || !viewport?.current ? 1 : 0);
     const finished =
       !!completed &&
       completed.index === chapter.index &&
@@ -137,6 +140,37 @@ interface InputOptions extends ReaderScope {
 const interactive =
   'button, a, input, select, textarea, [role=button], [data-reader-interactive], [contenteditable]:not([contenteditable="false"])';
 const modal = 'dialog[open], [aria-modal="true"]';
+const turnKeys = new Set(["ArrowLeft", "ArrowRight", "PageUp", "PageDown", " "]);
+const readerBoundary =
+  ".reader-frame, .reader-stage, .ps-work-frame, .ps-work-canvas, .ps-reader-root";
+
+function ownsScroll(target: Element | null) {
+  if (
+    target?.closest(
+      ".reader-pinned-pane, .reader-pane-scroll, .inline-note-host, .inline-note-popover",
+    )
+  )
+    return true;
+  // A nested scroller keeps its keys even at the beginning or end of its range.
+  for (let el = target; el && el !== document.body; el = el.parentElement) {
+    if (el.matches(readerBoundary)) break;
+    const { overflowX, overflowY } = getComputedStyle(el);
+    if (
+      ((overflowY === "auto" || overflowY === "scroll") && el.scrollHeight > el.clientHeight) ||
+      ((overflowX === "auto" || overflowX === "scroll") && el.scrollWidth > el.clientWidth)
+    )
+      return true;
+  }
+  return false;
+}
+
+function turnBlocked(target: Element | null) {
+  return (
+    window.getSelection()?.isCollapsed === false ||
+    !!target?.closest(interactive) ||
+    ownsScroll(target)
+  );
+}
 
 export function readerKeyBlocked(event: KeyboardEvent, ownerDialog: ReaderScope["ownerDialog"]) {
   if (
@@ -147,6 +181,13 @@ export function readerKeyBlocked(event: KeyboardEvent, ownerDialog: ReaderScope[
   )
     return true;
   const target = event.target instanceof Element ? event.target : null;
+  if (
+    turnKeys.has(event.key) &&
+    (event.altKey ||
+      turnBlocked(target) ||
+      (target !== document.activeElement && ownsScroll(document.activeElement)))
+  )
+    return true;
   if (!ownerDialog) return !!(target?.closest(modal) || document.querySelector(modal));
   const owner = ownerDialog.current;
   if (!owner?.open || document.activeElement?.closest(modal) !== owner) return true;
@@ -216,7 +257,7 @@ export function useReaderInputs(options: InputOptions) {
       }
     };
     const volumeKey = (event: Event) => {
-      if (blocked) return;
+      if (blocked || turnBlocked(document.activeElement)) return;
       const detail = (event as CustomEvent).detail;
       const key = detail?.direction ?? detail?.key ?? detail;
       if (key === "up" || key === "volumeUp" || key === "previous" || key === -1) turn(-1);
@@ -235,7 +276,15 @@ export function useReaderInputs(options: InputOptions) {
     pointer.current = null;
     e.currentTarget.style.removeProperty("--reader-drag");
     e.currentTarget.removeAttribute("data-dragging");
-    if (!active || !drag.locked || cancel) return;
+    if (
+      !active ||
+      !drag.locked ||
+      cancel ||
+      blocked ||
+      e.altKey ||
+      window.getSelection()?.isCollapsed === false
+    )
+      return;
     suppressClick.current = performance.now() + 150;
     const dx = e.clientX - drag.x,
       velocity = Math.abs(dx) / Math.max(16, performance.now() - drag.time);
@@ -246,6 +295,12 @@ export function useReaderInputs(options: InputOptions) {
       turn(dx > 0 === rtl ? 1 : -1);
   }
   return {
+    onWheelCapture(e: WheelEvent<HTMLDivElement>) {
+      // Keep the frame's wheel-to-page handler out of nested scroll gestures.
+      // Leave the browser's native scrolling and zooming intact.
+      if (e.altKey || turnBlocked(e.target instanceof Element ? e.target : null))
+        e.stopPropagation();
+    },
     onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
       if (
         !active ||
@@ -254,8 +309,8 @@ export function useReaderInputs(options: InputOptions) {
         e.button !== 0 ||
         !e.isPrimary ||
         e.pointerType === "mouse" ||
-        (e.target as Element).closest(interactive) ||
-        window.getSelection()?.toString()
+        e.altKey ||
+        turnBlocked(e.target instanceof Element ? e.target : null)
       )
         return;
       pointer.current = {
@@ -289,10 +344,10 @@ export function useReaderInputs(options: InputOptions) {
     onPointerCancel: (e: ReactPointerEvent<HTMLDivElement>) => end(e, true),
     onPointerUp: (e: ReactPointerEvent<HTMLDivElement>) => end(e, false),
     onClick(e: MouseEvent<HTMLDivElement>) {
-      if (!active) return;
+      if (!active || e.altKey) return;
       if (performance.now() < suppressClick.current || (e.target as Element).closest(interactive))
         return;
-      if (dismissSelection() || window.getSelection()?.toString() || blocked) return;
+      if (dismissSelection() || blocked || turnBlocked(e.target as Element)) return;
       const ratio = e.clientX / Math.max(1, window.innerWidth);
       if (ratio < 0.28 || ratio > 0.72) turn(oneHand || ratio < 0.28 === rtl ? 1 : -1);
       else toggle();

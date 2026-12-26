@@ -37,6 +37,23 @@ CREATE TABLE IF NOT EXISTS migration_receipts(
 ) STRICT;
 CREATE TABLE IF NOT EXISTS quarantine(book_id TEXT PRIMARY KEY,reason TEXT NOT NULL,payload TEXT) STRICT;
 CREATE TABLE IF NOT EXISTS pending_unlinks(book_id TEXT,relative_path TEXT,PRIMARY KEY(book_id,relative_path)) STRICT;
+
+-- Cover the child lookups used by CASCADE and SET NULL. The existing shelf
+-- key starts with shelf_id and the pinned marks index omits unpinned rows.
+CREATE INDEX IF NOT EXISTS idx_assets_book ON assets(book_id);
+CREATE INDEX IF NOT EXISTS idx_shelf_books_book ON shelf_books(book_id);
+CREATE INDEX IF NOT EXISTS idx_reading_sessions_book ON reading_sessions(book_id);
+CREATE INDEX IF NOT EXISTS idx_marks_book ON marks(book_id);
+CREATE INDEX IF NOT EXISTS idx_drafts_book ON drafts(book_id);
+CREATE INDEX IF NOT EXISTS idx_bookmarks_book ON bookmarks(book_id);
+CREATE INDEX IF NOT EXISTS idx_spine_asset ON spine_items(asset_id) WHERE asset_id IS NOT NULL;
+
+-- Detaching preferences and checking for a surviving file owner also run
+-- during removal. The preferences primary key starts with scope_key.
+CREATE INDEX IF NOT EXISTS idx_book_preferences ON preferences(target_id) WHERE target_kind='book';
+CREATE INDEX IF NOT EXISTS idx_assets_path ON assets(relative_path);
+CREATE INDEX IF NOT EXISTS idx_cover_variants_path ON cover_variants(relative_path);
+
 -- Independent of local_books so a failed unlink or checkpoint can be retried
 -- even after the book and all of its children have been deleted.
 CREATE TABLE IF NOT EXISTS denied_books(
@@ -76,7 +93,10 @@ INSERT INTO chapter_fts(chapter_fts,rank)
 SELECT 'secure-delete',1
 WHERE NOT EXISTS(SELECT 1 FROM chapter_fts_config WHERE k='secure-delete' AND v=1);
 CREATE TRIGGER IF NOT EXISTS drop_book_index AFTER DELETE ON local_books
-BEGIN DELETE FROM chapter_fts WHERE book_id=OLD.id; END;
+BEGIN
+ DELETE FROM chapter_fts WHERE rowid IN
+   (SELECT id FROM chapter_fts_content WHERE c0=OLD.id);
+END;
 PRAGMA user_version=3;
 
 CREATE TABLE IF NOT EXISTS mark_tombstones(id TEXT PRIMARY KEY,deleted_at INTEGER NOT NULL) STRICT;

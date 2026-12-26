@@ -121,3 +121,215 @@ fn palm_and_huff_import() -> Result<()> {
     }
     Ok(())
 }
+
+fn uncompressed(records: &[&[u8]], encoding: u32, encrypted: bool) -> Vec<u8> {
+    let count = records.len() + 1;
+    let mut file = vec![0; 78 + count * 8];
+    file[60..68].copy_from_slice(b"BOOKMOBI");
+    file[77] = count as u8;
+    let mut header = vec![0; 244];
+    header[1] = 1;
+    header[9] = records.len() as u8;
+    header[13] = u8::from(encrypted);
+    header[16..20].copy_from_slice(b"MOBI");
+    set32(&mut header, 20, 228);
+    set32(&mut header, 28, encoding);
+    set32(&mut header, 4, records.iter().map(|r| r.len() as u32).sum());
+    for (i, data) in std::iter::once(header.as_slice())
+        .chain(records.iter().copied())
+        .enumerate()
+    {
+        let offset = file.len() as u32;
+        set32(&mut file, 78 + 8 * i, offset);
+        file.extend_from_slice(data);
+    }
+    file.extend_from_slice(&[0; 8]);
+    file
+}
+
+#[test]
+fn image_only_kindle_books_reopen_referenced_records_without_exth() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let mut first = Cursor::new(Vec::new());
+    let mut last = Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(16, 24).write_to(&mut first, image::ImageFormat::Png)?;
+    image::DynamicImage::new_rgb8(20, 30).write_to(&mut last, image::ImageFormat::Jpeg)?;
+    let make_book = |body: &[u8], encrypted: bool| {
+        let records: [&[u8]; 4] = [body, first.get_ref(), b"not an image", last.get_ref()];
+        let mut file = uncompressed(&records, 65001, encrypted);
+        file.truncate(file.len() - 8);
+        let header = 78 + 8 * (1 + records.len());
+        file[header + 9] = 1;
+        set32(&mut file, header + 4, body.len() as u32);
+        set32(&mut file, header + 108, 2);
+        file
+    };
+    for ext in ["mobi", "azw3"] {
+        let path = root.path().join(format!("pages.{ext}"));
+        let body = format!(
+            "<html><head><title>{ext}</title></head><body>
+            <img recindex='0'><img recindex='999999999999999999999'><img recindex='99'>
+            <img recindex='2'><IMG RECINDEX='00003'/><mbp:pagebreak/><img recindex=1>
+            </body></html>"
+        );
+        std::fs::write(&path, make_book(body.as_bytes(), false))?;
+        let id = import(&mut p, &path, Mode::Link)?;
+        let book = p.books()?.into_iter().find(|b| b.id == id).unwrap();
+        assert_eq!(book.format, ext.to_ascii_uppercase());
+        assert_eq!(book.total_chapters, 2);
+        assert!(book.cover_url.is_some());
+        let keys =
+            p.db.prepare(
+                "SELECT href FROM spine_items WHERE book_id=? AND kind='comic_page'
+             AND paragraphs_json='[]' ORDER BY ordinal",
+            )?
+            .query_map([&id], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(keys.len(), 2);
+        let mut file = std::fs::File::open(&path)?;
+        assert_eq!(
+            &ps_importer::read_mobi_image(&mut file, &keys[0])?,
+            last.get_ref()
+        );
+        assert_eq!(
+            &ps_importer::read_mobi_image(&mut file, &keys[1])?,
+            first.get_ref()
+        );
+        for invalid in [
+            "",
+            "mobi-image:1",
+            "mobi-image:3",
+            "mobi-image:99",
+            "page.png",
+        ] {
+            assert!(ps_importer::read_mobi_image(&mut file, invalid).is_err());
+        }
+        drop(file);
+        std::fs::write(&path, make_book(body.as_bytes(), true))?;
+        assert!(ps_importer::read_mobi_image(&mut std::fs::File::open(&path)?, &keys[0]).is_err());
+    }
+    let path = root.path().join("mixed.mobi");
+    std::fs::write(
+        &path,
+        make_book(b"<img recindex='1'><p>Text only</p>", false),
+    )?;
+    let id = import(&mut p, &path, Mode::Copy)?;
+    assert_eq!(
+        p.db.query_row(
+            "SELECT group_concat(kind) FROM spine_items WHERE book_id=?",
+            [&id],
+            |r| r.get::<_, String>(0),
+        )?,
+        "chapter"
+    );
+    std::fs::write(&path, make_book(b"<img recindex='2'>", false))?;
+    assert!(import(&mut p, &path, Mode::Link).is_err());
+    // Image-only markup can run past a decode window without a closing block.
+    let split = format!("{}<img recindex=1/>", " ".repeat(1024 * 1024 - 9));
+    std::fs::write(&path, make_book(split.as_bytes(), false))?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    let kind: String =
+        p.db.query_row("SELECT kind FROM spine_items WHERE book_id=?", [&id], |r| {
+            r.get(0)
+        })?;
+    assert_eq!(kind, "comic_page");
+    Ok(())
+}
+
+#[test]
+fn kindle_headings_pagebreaks_and_inline_text() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("renamed.txt");
+    let html = "<h1>First</h1><p>你好<em>世界</em>！</p><p>Two<br>Three</p><script>bad()</script><mbp:pagebreak/><div>Four &amp; five</div><h2>Last</h2><li>六</li>";
+    let (a, b) = html.as_bytes().split_at(html.find('你').unwrap() + 1);
+    std::fs::write(&path, uncompressed(&[a, b], 65001, false))?;
+    let id = import(&mut p, &path, Mode::Link)?;
+    let mut query = p.db.prepare(
+        "SELECT title,paragraphs_json FROM spine_items WHERE book_id=? ORDER BY ordinal",
+    )?;
+    let mut rows = query.query([&id])?;
+    for (title, lines) in [
+        ("First", vec!["First", "你好世界！", "Two", "Three"]),
+        ("Four & five", vec!["Four & five"]),
+        ("Last", vec!["Last", "六"]),
+    ] {
+        let row = rows.next()?.unwrap();
+        assert_eq!(row.get::<_, String>(0)?, title);
+        assert_eq!(
+            serde_json::from_str::<Vec<String>>(&row.get::<_, String>(1)?)?,
+            lines
+        );
+    }
+    assert!(rows.next()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn kindle_long_run_splits_at_unicode_boundaries() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("long.mobi");
+    let text = "文".repeat(25_000);
+    std::fs::write(&path, uncompressed(&[text.as_bytes()], 65001, false))?;
+    let book = import(&mut p, &path, Mode::Copy)?;
+    let lines =
+        p.db.prepare("SELECT body FROM chapter_fts WHERE book_id=? ORDER BY ordinal")?
+            .query_map([book], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert_eq!(lines.len(), 2);
+    assert!(lines.iter().all(|line| line.len() <= 64 * 1024));
+    assert_eq!(lines.concat(), text);
+    Ok(())
+}
+
+#[test]
+fn short_text_length_keeps_multibyte_content_before_padding() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("padding.mobi");
+    let html = "<p>第一段</p><p>第二段</p>";
+    let mut bytes = uncompressed(&[html.as_bytes()], 65001, false);
+    let header = u32::from_be_bytes(bytes[78..82].try_into()?) as usize;
+    set32(&mut bytes, header + 4, html.chars().count() as u32);
+    std::fs::write(&path, bytes)?;
+    let book = import(&mut p, &path, Mode::Link)?;
+    let lines: String = p.db.query_row(
+        "SELECT paragraphs_json FROM spine_items WHERE book_id=?",
+        [&book],
+        |r| r.get(0),
+    )?;
+    assert_eq!(
+        serde_json::from_str::<Vec<String>>(&lines)?,
+        ["第一段", "第二段"]
+    );
+    Ok(())
+}
+
+#[test]
+fn kindle_legacy_encodings_and_drm() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut p = Partition::open(&root.path().join("personal"), "device")?;
+    let path = root.path().join("legacy.azw3");
+    for (id, enc, text) in [
+        (1252, encoding_rs::WINDOWS_1252, "Café — tea"),
+        (0, encoding_rs::GB18030, "第一章 中文"),
+    ] {
+        let bytes = enc.encode(text).0;
+        std::fs::write(&path, uncompressed(&[&bytes], id, false))?;
+        let book = import(&mut p, &path, Mode::Copy)?;
+        let line: String = p.db.query_row(
+            "SELECT body FROM chapter_fts WHERE book_id=?",
+            [&book],
+            |r| r.get(0),
+        )?;
+        assert_eq!(line, text);
+    }
+    std::fs::write(&path, uncompressed(&[b"text"], 65001, true))?;
+    assert_eq!(
+        import(&mut p, &path, Mode::Link).unwrap_err().to_string(),
+        "import_drm_protected"
+    );
+    Ok(())
+}

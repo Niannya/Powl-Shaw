@@ -1,6 +1,9 @@
 use crate::{State, commands::*, reader};
 use anyhow::{Context, Result, ensure};
-use ps_api_client::{ApiClient, Grant, Revision};
+use ps_api_client::{
+    ApiClient, DEFAULT_BASE_URL, Grant, HttpFailure, Revision, checked_response,
+    network_error_code, normalize_base_url, read_json, send_get_with_retry,
+};
 use ps_db::Partition;
 use ps_keystore::KeyStore;
 use rusqlite::{OptionalExtension, params};
@@ -18,7 +21,7 @@ pub(crate) use refresh::refresh_later;
 type BookIds = HashMap<String, (String, Option<String>)>;
 
 #[derive(Debug)]
-pub struct ApiError(String);
+pub struct ApiError(pub(crate) String);
 impl std::fmt::Display for ApiError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(&self.0)
@@ -27,6 +30,9 @@ impl std::fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 fn session_denied(error: &anyhow::Error) -> bool {
+    if let Some(failure) = error.downcast_ref::<HttpFailure>() {
+        return !failure.rate_limited() && matches!(failure.status.as_u16(), 401 | 403);
+    }
     error.downcast_ref::<ApiError>().is_some_and(|e| {
         matches!(
             e.0.as_str(),
@@ -36,6 +42,16 @@ fn session_denied(error: &anyhow::Error) -> bool {
 }
 
 fn session_transient(error: &anyhow::Error) -> bool {
+    if let Some(failure) = error.downcast_ref::<HttpFailure>() {
+        return failure.rate_limited()
+            || failure.status.is_server_error()
+            || failure.status.as_u16() == 408
+            || (failure.status.is_success()
+                && matches!(
+                    failure.code.as_str(),
+                    "timeout" | "network_error" | "unavailable" | "internal_error"
+                ));
+    }
     error.downcast_ref::<reqwest::Error>().is_some_and(|e| {
         e.status()
             .is_none_or(|s| s.is_server_error() || matches!(s.as_u16(), 408 | 429))
@@ -43,55 +59,95 @@ fn session_transient(error: &anyhow::Error) -> bool {
         || error.downcast_ref::<ApiError>().is_some_and(|e| {
             matches!(
                 e.0.split(':').next(),
-                Some("unavailable" | "internal_error" | "rate_limited")
+                Some(
+                    "unavailable" | "internal_error" | "rate_limited" | "network_error" | "timeout"
+                )
             )
         })
 }
 
 fn device_metadata() -> V {
-    json!({"deviceLabel":format!("破晓 {}",std::env::consts::OS),"devicePlatform":std::env::consts::OS,"appVersion":env!("CARGO_PKG_VERSION")})
+    json!({"deviceLabel":format!("PowlShaw {}",std::env::consts::OS),"devicePlatform":std::env::consts::OS,"appVersion":env!("CARGO_PKG_VERSION")})
 }
 
-fn client(bearer: Option<String>) -> Result<ApiClient> {
-    ApiClient::with_client_version(bearer, env!("CARGO_PKG_VERSION"))
+fn client(bearer: Option<String>, origin: &str) -> Result<ApiClient> {
+    ApiClient::with_base_url(bearer, env!("CARGO_PKG_VERSION"), origin)
+}
+
+fn validated_origin(value: &str) -> Result<String> {
+    normalize_base_url(value).map_err(|_| ApiError("invalid_base_url".into()).into())
+}
+
+/// Read the personal API origin, validating persisted input on every use.
+pub fn get_api_origin(c: &Client) -> Result<String> {
+    let stored = get(&c.personal, "api_origin", V::Null)?;
+    match stored {
+        V::Null => Ok(DEFAULT_BASE_URL.into()),
+        V::String(origin) => validated_origin(&origin),
+        _ => Err(ApiError("invalid_base_url".into()).into()),
+    }
+}
+
+/// Persist a validated HTTPS origin. Passing None restores the default.
+pub fn set_api_origin(c: &Client, base_url: Option<&str>) -> Result<String> {
+    let origin = validated_origin(base_url.unwrap_or(DEFAULT_BASE_URL))?;
+    set(&c.personal, "api_origin", &json!(origin))?;
+    Ok(origin)
+}
+
+/// Probe a candidate without saving it or reading the account's device credential.
+/// With no candidate, probe the currently configured origin.
+pub fn probe_api_origin(c: &Client, base_url: Option<&str>) -> Result<V> {
+    let origin = match base_url {
+        Some(input) => validated_origin(input)?,
+        None => get_api_origin(c)?,
+    };
+    Ok(client(None, &origin)?.probe_connection())
 }
 
 fn session_profile(api: &ApiClient) -> Result<V> {
-    let reply = api
+    let request = api
         .request("GET", "/api/mobile/profile/get")?
-        .header("X-PowlShaw-Client-Api", "v3")
-        .send()?;
-    session_response(reply)
+        .header("X-PowlShaw-Client-Api", "v3");
+    send_get_with_retry(request, session_response)
 }
 
 fn session_response(reply: reqwest::blocking::Response) -> Result<V> {
-    // A gateway may return an empty or non-JSON error page.
-    match reply.status().as_u16() {
-        401 | 403 => Err(ApiError("unauthorized".into()).into()),
-        408 | 429 | 500..=599 => Err(ApiError("unavailable".into()).into()),
-        _ => response(reply.error_for_status()?),
-    }
+    response(reply)
 }
 
-fn response(r: reqwest::blocking::Response) -> Result<V> {
-    let mut buf = vec![];
-    r.take((32 << 20) + 1).read_to_end(&mut buf)?;
-    ensure!(buf.len() <= 32 << 20);
-    let mut v: V = serde_json::from_slice(&buf)?;
-    ensure!(v["version"] == "v3");
-    if v["ok"] != true {
-        let code = v["error"]["code"]
-            .as_str()
-            .filter(|s| s.len() < 64 && s.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'))
-            .unwrap_or("request_failed");
-        if code == "rate_limited"
-            && let Some(sec) = v["error"]["retryAfterSec"].as_u64()
-        {
-            return Err(ApiError(format!("rate_limited:{sec}")).into());
-        }
-        return Err(ApiError(code.into()).into());
+// Keep the structured status for retry/session decisions and expose only a
+// stable public code through the existing IPC error adapter.
+fn public_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<ApiError>() {
+        return error;
     }
-    Ok(v["data"].take())
+    if let Some(failure) = error.downcast_ref::<HttpFailure>() {
+        let code = failure.to_string();
+        return error.context(ApiError(code));
+    }
+    if let Some(code) = network_error_code(&error) {
+        return error.context(ApiError(code.into()));
+    }
+    if let Some(io) = error.downcast_ref::<std::io::Error>() {
+        let timeout = io.kind() == std::io::ErrorKind::TimedOut
+            || io
+                .get_ref()
+                .and_then(|source| source.downcast_ref::<reqwest::Error>())
+                .is_some_and(reqwest::Error::is_timeout);
+        return error.context(ApiError(
+            if timeout { "timeout" } else { "network_error" }.into(),
+        ));
+    }
+    error
+}
+
+pub(crate) fn response(r: reqwest::blocking::Response) -> Result<V> {
+    let mut body = read_json(r, 32 << 20).map_err(public_error)?;
+    if body["version"] != "v3" || body["ok"] != true {
+        return Err(ApiError("request_failed".into()).into());
+    }
+    Ok(body["data"].take())
 }
 
 fn app_platform() -> &'static str {
@@ -110,30 +166,65 @@ fn app_platform() -> &'static str {
 }
 
 fn semver_tuple(value: &str) -> Option<[u64; 3]> {
-    let mut parts = value.split('.').map(|part| part.parse::<u64>().ok());
-    Some([parts.next()??, parts.next()??, parts.next()??])
+    let mut parts = value.split('.');
+    let mut result = [0; 3];
+    for n in &mut result {
+        let part = parts.next()?;
+        if (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *n = part.parse().ok()?;
+        if *n > 9_007_199_254_740_991 {
+            return None;
+        }
+    }
+    parts.next().is_none().then_some(result)
 }
 
-fn app_update(api: &ApiClient, fresh: bool) -> Result<V> {
-    let mut request = api
-        .request("GET", "/api/app/version")?
-        .query(&[("platform", app_platform())]);
-    if fresh {
-        request = request.query(&[("fresh", "1")]);
-    }
-    let payload: V = request.send()?.error_for_status()?.json()?;
-    let current = env!("CARGO_PKG_VERSION").to_owned();
-    let latest = payload["latestVersion"].as_str().unwrap_or(&current);
-    let has_update = semver_tuple(latest)
-        .zip(semver_tuple(&current))
-        .is_some_and(|(a, b)| a > b);
+fn app_update(origin: &str, fresh: bool) -> V {
+    let load = || -> Result<V> {
+        let mut request = client(None, origin)?
+            .request("GET", "/api/app/version")?
+            .query(&[("platform", app_platform())]);
+        if fresh {
+            request = request.query(&[("fresh", "1")]);
+        }
+        send_get_with_retry(request, |reply| read_json(reply, 1 << 20))
+    };
+    update_info(&load().unwrap_or_default(), env!("CARGO_PKG_VERSION"))
+}
+
+fn update_info(payload: &V, current: &str) -> V {
+    let latest = payload["latestVersion"].as_str().unwrap_or_default();
+    let comparison = semver_tuple(latest).zip(semver_tuple(current));
+    let trusted = payload["unavailable"] != true
+        && payload["status"] != "unavailable"
+        && matches!(payload["source"].as_str(), Some("github" | "atom"))
+        && payload["tagName"] == format!("app-v{latest}")
+        && payload["title"]
+            .as_str()
+            .is_some_and(|s| !s.trim().is_empty())
+        && payload["releaseUrl"]
+            .as_str()
+            .and_then(|s| reqwest::Url::parse(s).ok())
+            .is_some_and(|url| url.scheme() == "https" && url.host_str().is_some())
+        && (payload["publishedAt"].is_null() || payload["publishedAt"].is_string())
+        && payload["notesSummary"]
+            .as_array()
+            .is_some_and(|items| items.iter().all(V::is_string));
+    let Some((latest_version, installed)) = comparison.filter(|_| trusted) else {
+        return json!({"status":"unavailable","currentVersion":current,"latestVersion":"",
+            "hasUpdate":false,"title":"","tagName":"","notesSummary":[],
+            "releaseUrl":null,"publishedAt":null,"downloadUrl":null});
+    };
+    let has_update = latest_version > installed;
     let candidate = match app_platform() {
-        "android" => payload["androidApkUrl"]
+        "android" => payload["directAndroidApkUrl"]
             .as_str()
-            .or(payload["directAndroidApkUrl"].as_str()),
-        "ios" => payload["iosIpaUrl"]
+            .or(payload["androidApkUrl"].as_str()),
+        "ios" => payload["directIosIpaUrl"]
             .as_str()
-            .or(payload["directIosIpaUrl"].as_str()),
+            .or(payload["iosIpaUrl"].as_str()),
         _ => None,
     };
     let download_url = candidate.map(|url| {
@@ -143,7 +234,8 @@ fn app_update(api: &ApiClient, fresh: bool) -> Result<V> {
             url.to_owned()
         }
     });
-    Ok(json!({
+    json!({
+        "status": if has_update { "available" } else { "current" },
         "currentVersion": current,
         "latestVersion": latest,
         "hasUpdate": has_update,
@@ -153,7 +245,7 @@ fn app_update(api: &ApiClient, fresh: bool) -> Result<V> {
         "publishedAt": payload["publishedAt"],
         "downloadUrl": download_url,
         "releaseUrl": payload["releaseUrl"]
-    }))
+    })
 }
 fn submission_id(args: &V) -> Result<uuid::Uuid> {
     let operation_id: Option<String> = args
@@ -198,7 +290,7 @@ fn request(api: &ApiClient, method: &str, path: &str, args: V) -> Result<V> {
     let req = api
         .request(method, &format!("/api/mobile/{path}"))?
         .header("X-PowlShaw-Client-Api", "v3");
-    let req = if method == "GET" {
+    if method == "GET" {
         let mut req = req;
         for (k, v) in args.as_object().context("query")? {
             if !v.is_null() && v != "" {
@@ -210,16 +302,18 @@ fn request(api: &ApiClient, method: &str, path: &str, args: V) -> Result<V> {
                 )]);
             }
         }
-        req
-    } else {
-        ensure!(path == "reading/book" || args["operationId"].is_string());
+        return send_get_with_retry(req, response);
+    }
+    ensure!(path == "reading/book" || args["operationId"].is_string());
+    response(
         req.json(&args)
-    };
-    response(req.send()?)
+            .send()
+            .map_err(reqwest::Error::without_url)?,
+    )
 }
 fn list(api: &ApiClient, path: &str, query: V) -> Result<Vec<V>> {
     let (rows, more) = first_pages(100, query, |query| request(api, "GET", path, query))?;
-    ensure!(!more, "page limit");
+    ensure!(more.is_null(), "page limit");
     Ok(rows)
 }
 /// Community timelines grow without bound. Read only the pages on screen, and
@@ -228,18 +322,105 @@ fn first_pages(
     pages: u64,
     mut query: V,
     mut fetch: impl FnMut(V) -> Result<V>,
-) -> Result<(Vec<V>, bool)> {
+) -> Result<(Vec<V>, V)> {
     let mut rows = Vec::new();
+    let mut seen = HashSet::new();
     query["limit"] = json!(100);
+    let mut next = V::Null;
     for _ in 0..pages.clamp(1, 100) {
-        let mut page = fetch(query.clone())?;
-        rows.append(page["items"].as_array_mut().context("page")?);
-        if page["nextCursor"].is_null() {
-            return Ok((rows, false));
+        if !query["cursor"].is_null() {
+            seen.insert(query["cursor"].to_string());
         }
-        query["cursor"] = page["nextCursor"].take();
+        let mut page = fetch(query.clone())?;
+        let items = page["items"].as_array_mut().context("page")?;
+        ensure!(items.len() <= 100, "page limit");
+        rows.append(items);
+        next = page["nextCursor"].take();
+        if next.is_null() {
+            break;
+        }
+        ensure!(next.is_object(), "invalid cursor");
+        ensure!(!seen.contains(&next.to_string()), "repeated cursor");
+        query["cursor"] = next.clone();
     }
-    Ok((rows, true))
+    Ok((rows, next))
+}
+
+fn valid_timeline_cursor(cursor: &V) -> bool {
+    let field = |s: &str| (1..=256).contains(&s.chars().count());
+    cursor.is_null()
+        || (cursor.as_object().is_some_and(|obj| obj.len() == 2)
+            && cursor["id"].as_str().is_some_and(field)
+            && (cursor["sortKey"].as_str().is_some_and(field)
+                || cursor["sortKey"]
+                    .as_i64()
+                    .is_some_and(|n| n.unsigned_abs() <= 9_007_199_254_740_991)))
+}
+
+fn timeline(args: &V, mut query: V, mut fetch: impl FnMut(V) -> Result<V>) -> Result<(Vec<V>, V)> {
+    // Explicit null is the first page of the cursor protocol. Only legacy
+    // callers omitting the field altogether may request a bounded prefix.
+    let pages = if let Some(cursor) = args.get("cursor") {
+        query["cursor"] = cursor.clone();
+        1
+    } else {
+        args["pages"].as_u64().unwrap_or(1)
+    };
+    ensure!(valid_timeline_cursor(&query["cursor"]), "invalid cursor");
+    first_pages(pages, query, |q| {
+        let page = fetch(q)?;
+        ensure!(valid_timeline_cursor(&page["nextCursor"]), "invalid cursor");
+        Ok(page)
+    })
+}
+
+fn circle_query(args: &V) -> V {
+    let kind = match args["filter"].as_str() {
+        Some("coreading") => Some("bubble"),
+        Some(kind @ ("excerpt" | "list")) => Some(kind),
+        _ => None,
+    };
+    json!({"kind": kind})
+}
+
+fn merge_lobby(public: Vec<V>, members: Vec<V>) -> Result<Vec<V>> {
+    let mut rows: Vec<V> = Vec::new();
+    let mut index: HashMap<String, usize> = HashMap::new();
+    let mut withdrawn = HashSet::new();
+    for (is_member, books) in [(false, public), (true, members)] {
+        for mut book in books {
+            let key = text(&book, "bookRef")?.to_owned();
+            if book["status"] == "taken_down" {
+                withdrawn.insert(key);
+                continue;
+            }
+            if is_member && book["enrolled"] != true {
+                continue;
+            }
+            if let Some(&i) = index.get(&key) {
+                let prior: &mut V = &mut rows[i];
+                let enrolled = prior["enrolled"] == true || book["enrolled"] == true;
+                prior
+                    .as_object_mut()
+                    .context("book")?
+                    .extend(book.as_object().context("book")?.clone());
+                prior["enrolled"] = json!(enrolled);
+            } else {
+                // Legacy shelf summaries omit softDeleted. An enrolled book
+                // absent from the complete public lobby is member-only.
+                if !book["softDeleted"].is_boolean() {
+                    book["softDeleted"] = json!(is_member);
+                }
+                index.insert(key, rows.len());
+                rows.push(book);
+            }
+        }
+    }
+    rows.retain(|b| {
+        !withdrawn.contains(b["bookRef"].as_str().unwrap_or_default())
+            && (b["softDeleted"] != true || b["enrolled"] == true)
+    });
+    Ok(rows)
 }
 
 pub(crate) type SharedAccess = Arc<std::sync::Mutex<ReadingAccess>>;
@@ -268,6 +449,9 @@ struct Block {
 
 #[derive(Default)]
 pub struct ReadingAccess {
+    scope: Option<String>,
+    downloads: HashMap<String, ActiveDownload>,
+    status_retry_at: Option<Instant>,
     closed: bool,
     refresh: refresh::Queue,
     writes: Arc<std::sync::Mutex<()>>,
@@ -287,6 +471,7 @@ pub struct ReadingAccess {
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Cleanup {
     Purge(String),
+    Discard(uuid::Uuid),
     Sweep,
 }
 
@@ -316,6 +501,16 @@ impl ReadingAccess {
                 .any(|b| b.alias.0 == id || b.alias.1.as_deref() == Some(id))
     }
 
+    pub(crate) fn check_revision(&self, scope: &str, key: &str, revision: u64) -> Result<()> {
+        ensure!(
+            self.scope.as_deref().is_none_or(|bound| bound == scope)
+                && self.accepts(key, revision, true)
+                && !self.purging.contains(key),
+            "book status changed"
+        );
+        Ok(())
+    }
+
     fn accepts(&self, key: &str, revision: u64, live: bool) -> bool {
         !self.closed
             && self.revisions.get(key).is_none_or(|&prior| {
@@ -332,6 +527,12 @@ impl ReadingAccess {
         if prior != Some(revision) || taken_down {
             self.denial_retry.remove(key);
             self.restore_hints.remove(key);
+        }
+        if let Some(active) = self.downloads.remove(key) {
+            self.cleanup
+                .as_ref()
+                .context("cleanup worker")?
+                .send(Cleanup::Discard(active.batch))?;
         }
         if taken_down && self.purging.insert(key.into()) {
             self.cleanup
@@ -380,10 +581,15 @@ fn start_cleanup(owner: &SharedAccess, p: &Partition) -> Result<()> {
         .name("reading-cleanup".into())
         .spawn(move || {
             process_cleanup(work, |job| {
-                let part = Partition::open(&dir, &scope)?;
                 match job {
-                    Cleanup::Sweep => part.finish_cleanup()?,
+                    Cleanup::Discard(batch) => {
+                        let part = Partition::attach(&dir, &scope)?;
+                        discard_download(&part, *batch)?;
+                        part.finish_cleanup()?;
+                    }
+                    Cleanup::Sweep => Partition::open(&dir, &scope)?.finish_cleanup()?,
                     Cleanup::Purge(key) => {
+                        let part = Partition::open(&dir, &scope)?;
                         // open() already removed the book and verified the checkpoint.
                         part.db.execute(
                             "UPDATE denied_books SET reason='purged'
@@ -398,8 +604,28 @@ fn start_cleanup(owner: &SharedAccess, p: &Partition) -> Result<()> {
                 Ok(())
             });
         })?;
-    owner.lock().unwrap().cleanup = Some(tx);
+    // A crash may leave a batch registered before the install transaction.
+    // Queue recovery before exposing this account to new download workers.
+    for entry in std::fs::read_dir(&p.dir)? {
+        let name = entry?.file_name();
+        if let Some(batch) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix(STAGE_MARKER))
+            .and_then(|s| uuid::Uuid::parse_str(s).ok())
+        {
+            tx.send(Cleanup::Discard(batch))?;
+        }
+    }
+    let mut gate = owner.lock().unwrap();
+    gate.scope = Some(p.scope.clone());
+    gate.cleanup = Some(tx);
     Ok(())
+}
+
+pub(crate) fn queue_cleanup_sweep(owner: &SharedAccess) {
+    if let Some(queue) = &owner.lock().unwrap().cleanup {
+        let _ = queue.send(Cleanup::Sweep);
+    }
 }
 
 fn process_cleanup(
@@ -465,9 +691,18 @@ fn status_refs(p: &Partition, access: &SharedAccess) -> Result<(BookIds, Vec<Rev
             .or_insert((item.book_ref, item.slug));
     }
     let gate = access.lock().unwrap();
+    for (key, active) in &gate.downloads {
+        let alias = ids
+            .entry(key.clone())
+            .or_insert_with(|| (key.clone(), None));
+        alias.1 = Some(active.slug.clone());
+        versions.entry(key.clone()).or_insert(active.revision);
+    }
     for (key, block) in &gate.blocked {
         ids.insert(key.clone(), block.alias.clone());
     }
+    versions.extend(gate.revisions.clone());
+    drop(gate);
     let refs = ids
         .keys()
         .filter(|key| {
@@ -477,11 +712,9 @@ fn status_refs(p: &Partition, access: &SharedAccess) -> Result<(BookIds, Vec<Rev
         })
         .map(|key| Revision {
             book_ref: key.clone(),
-            revision: gate
-                .revisions
+            revision: versions
                 .get(key)
                 .copied()
-                .or_else(|| versions.get(key).copied())
                 .unwrap_or(0)
                 .min(9_007_199_254_740_991),
         })
@@ -511,11 +744,14 @@ impl Client {
     }
     pub(crate) fn api(&self) -> Result<ApiClient> {
         let bearer = match self.scope() {
-            Some(s) => self.vault.get(&format!("device_token_{s}"))?,
+            Some(s) => self
+                .vault
+                .get(&format!("device_token_{s}"))
+                .context("vault_error")?,
             None => None,
         };
         self.check_scope()?;
-        client(bearer)
+        client(bearer, &get_api_origin(self)?)
     }
     fn check_scope(&self) -> Result<()> {
         ensure!(!self.reconciler.lock().unwrap().closed, "session changed");
@@ -542,7 +778,9 @@ impl Client {
 
     fn remove_logged_out_device(&mut self, scope: &str) -> Result<()> {
         ensure!(ps_db::safe_key(scope) && self.scope() != Some(scope));
-        self.vault.remove(&format!("device_token_{scope}"))?;
+        self.vault
+            .remove(&format!("device_token_{scope}"))
+            .context("vault_error")?;
         self.clear_logout_marker(scope)
     }
 
@@ -596,7 +834,15 @@ impl Client {
         {
             let mut old = self.reconciler.lock().unwrap();
             old.closed = true;
+            if let Some(queue) = old.cleanup.clone() {
+                for (_, active) in old.downloads.drain() {
+                    let _ = queue.send(Cleanup::Discard(active.batch));
+                }
+            }
+            let sockets = std::mem::take(&mut old.sockets);
             old.retire(&self.epoch);
+            drop(old);
+            shutdown_sockets(sockets);
         }
         self.epoch = Arc::default();
         for (_, t) in self.sessions.drain() {
@@ -672,9 +918,8 @@ impl Client {
     fn refresh_subscription(&mut self, app: &AppHandle) {
         if let Err(error) = self.reconcile(app) {
             if error
-                .downcast_ref::<reqwest::Error>()
-                .and_then(|e| e.status())
-                .is_some_and(|s| s.as_u16() == 401)
+                .downcast_ref::<HttpFailure>()
+                .is_some_and(|e| !e.rate_limited() && e.status.as_u16() == 401)
             {
                 let _ = self.expire_current(app);
                 return;
@@ -748,6 +993,14 @@ impl Client {
                 return Err(e);
             }
             // No token or offline state is removed on timeout, 5xx or a malformed response.
+            Err(e)
+                if e.downcast_ref::<HttpFailure>()
+                    .is_some_and(HttpFailure::rate_limited) =>
+            {
+                self.defer_status(&e);
+                self.schedule_retry(app);
+                return Err(e);
+            }
             Err(_) => {}
         }
         Ok(())
@@ -766,6 +1019,43 @@ impl Client {
     pub(crate) fn ensure_readable(&self, p: &Partition, key: &str) -> Result<()> {
         ensure!(!self.denied(p, key)?, "book unavailable");
         Ok(())
+    }
+
+    fn defer_status(&self, error: &anyhow::Error) {
+        if let Some(failure) = error
+            .downcast_ref::<HttpFailure>()
+            .filter(|e| e.rate_limited())
+        {
+            let until =
+                Instant::now() + Duration::from_secs(failure.retry_after_sec.unwrap_or(60).max(1));
+            let mut gate = self.reconciler.lock().unwrap();
+            gate.status_retry_at = gate.status_retry_at.max(Some(until));
+        }
+    }
+
+    fn reading_status(
+        &self,
+        api: &ApiClient,
+        refs: &[Revision],
+    ) -> Result<ps_api_client::StatusBatch> {
+        {
+            let gate = self.reconciler.lock().unwrap();
+            ensure!(!gate.closed, "session changed");
+            if let Some(until) = gate.status_retry_at.filter(|t| *t > Instant::now()) {
+                return Err(HttpFailure {
+                    status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+                    code: "rate_limited".into(),
+                    retry_after_sec: Some(
+                        until
+                            .saturating_duration_since(Instant::now())
+                            .as_secs()
+                            .max(1),
+                    ),
+                }
+                .into());
+            }
+        }
+        api.status(refs).inspect_err(|e| self.defer_status(e))
     }
 
     fn persist_denial(
@@ -819,33 +1109,38 @@ impl Client {
         &self,
         app: &AppHandle,
         ids: &BookIds,
+        generation: u64,
         state: &ps_api_client::BookState,
     ) -> Result<()> {
         let p = self.account.as_ref().context("account")?;
         let key = state.book_ref.as_str();
         let revision = state.revision;
         let taken_down = state.status == "taken_down";
-        {
+        let notify = {
             let mut gate = self.reconciler.lock().unwrap();
-            if !gate.accepts(key, revision, !taken_down) {
-                anyhow::bail!("stale book status");
+            ensure!(
+                gate.scope.as_deref() == Some(p.scope.as_str())
+                    && self.epoch.load(SeqCst) == generation
+                    && gate.accepts(key, revision, !taken_down),
+                "stale book status"
+            );
+            let duplicate = gate.revisions.get(key) == Some(&revision)
+                && gate
+                    .blocked
+                    .get(key)
+                    .is_some_and(|block| block.taken_down == taken_down);
+            let notify = !state.can_read && !duplicate;
+            if notify {
+                self.host.revoke_book_immediately(key);
+                gate.block(ids, key, revision, taken_down)?;
             }
-            if !state.can_read {
-                let duplicate = gate.revisions.get(key) == Some(&revision)
-                    && gate
-                        .blocked
-                        .get(key)
-                        .is_some_and(|block| block.taken_down == taken_down);
-                if !duplicate {
-                    self.host.revoke_book_immediately(key);
-                    gate.block(ids, key, revision, taken_down)?;
-                    invalidate(app, ids, key, &state.status);
-                }
-                if taken_down {
-                    return Ok(());
-                }
-            }
-            ensure!(!gate.purging.contains(key), "book purge pending");
+            notify
+        };
+        if notify {
+            invalidate(app, ids, key, &state.status);
+        }
+        if taken_down {
+            return Ok(());
         }
         if !state.can_read {
             self.persist_denial(
@@ -859,10 +1154,6 @@ impl Client {
         // access guard. Never wait for another writer while holding the gate.
         let tx =
             rusqlite::Transaction::new_unchecked(&p.db, rusqlite::TransactionBehavior::Immediate)?;
-        let mut gate = self.reconciler.lock().unwrap();
-        if !gate.accepts(key, revision, true) || gate.purging.contains(key) {
-            anyhow::bail!("book status changed");
-        }
         if p.book_revisions(key)?
             .is_some_and(|v| v.remote_revision > revision)
         {
@@ -882,6 +1173,9 @@ impl Client {
             p.clear_denied_book(key)?;
             ensure!(!p.is_book_denied(key)?, "book unavailable");
         }
+        let mut gate = self.reconciler.lock().unwrap();
+        gate.check_revision(&p.scope, key, revision)?;
+        ensure!(self.epoch.load(SeqCst) == generation, "session changed");
         tx.commit()?;
         gate.revisions.insert(key.to_owned(), revision);
         if state.can_read {
@@ -889,6 +1183,7 @@ impl Client {
             gate.restore_hints.remove(key);
             let restored = gate.blocked.remove(key).is_some() || was_denied;
             self.host.authorize_after_reconciliation(key);
+            drop(gate);
             if restored {
                 invalidate(app, ids, key, "restored");
             }
@@ -900,6 +1195,7 @@ impl Client {
         let Some(p) = &self.account else {
             return Ok(());
         };
+        let generation = self.epoch.load(SeqCst);
         let api = self.api()?;
         let (ids, refs) = status_refs(p, &self.reconciler)?;
         let ids = Arc::new(ids);
@@ -909,13 +1205,12 @@ impl Client {
         // Bisect just input/not-found failures, never fan out a network outage.
         let mut batches: Vec<_> = refs.chunks(100).collect();
         while let Some(batch) = batches.pop() {
-            let status = match api.status(batch) {
+            let status = match self.reading_status(&api, batch) {
                 Ok(status) => status,
                 Err(error)
-                    if error
-                        .downcast_ref::<reqwest::Error>()
-                        .and_then(reqwest::Error::status)
-                        .is_some_and(|s| matches!(s.as_u16(), 400 | 404 | 422)) =>
+                    if error.downcast_ref::<HttpFailure>().is_some_and(|e| {
+                        !e.rate_limited() && matches!(e.status.as_u16(), 400 | 404 | 422)
+                    }) =>
                 {
                     if batch.len() > 1 {
                         let (a, b) = batch.split_at(batch.len() / 2);
@@ -924,15 +1219,21 @@ impl Client {
                         let key = &batch[0].book_ref;
                         let revision = batch[0].revision;
                         let mut gate = self.reconciler.lock().unwrap();
-                        ensure!(!gate.closed, "session changed");
+                        ensure!(
+                            self.epoch.load(SeqCst) == generation
+                                && gate.accepts(key, revision, true),
+                            "stale book status"
+                        );
                         let first = !gate.blocked.contains_key(key);
                         let retry = gate.denial_retry(key, revision);
                         if first {
                             self.host.revoke_book_immediately(key);
                             gate.block(&ids, key, revision, false)?;
-                            invalidate(app, &ids, key, "access_denied");
                         }
                         drop(gate);
+                        if first {
+                            invalidate(app, &ids, key, "access_denied");
+                        }
                         if first || retry {
                             pending = pending.and(self.persist_denial(p, key, None, revision));
                         }
@@ -941,15 +1242,32 @@ impl Client {
                 }
                 Err(e) => return Err(e),
             };
-            for state in status.books {
-                pending = pending.and(self.apply_status(app, &ids, &state));
+            // A different book's SQLite busy timeout cannot delay an already
+            // received takedown from this batch.
+            for state in status
+                .books
+                .iter()
+                .filter(|s| s.status == "taken_down")
+                .chain(status.books.iter().filter(|s| s.status != "taken_down"))
+            {
+                pending = pending.and(self.apply_status(app, &ids, generation, state));
             }
             grants.push(status.subscription);
         }
         {
             let mut gate = self.reconciler.lock().unwrap();
-            ensure!(!gate.closed, "session changed");
+            ensure!(
+                !gate.closed && self.epoch.load(SeqCst) == generation,
+                "session changed"
+            );
+            ensure!(
+                gate.downloads.keys().all(|key| ids.contains_key(key)),
+                "download started during refresh"
+            );
+            let sockets = std::mem::take(&mut gate.sockets);
             gate.retire(&self.epoch);
+            drop(gate);
+            shutdown_sockets(sockets);
         }
         for grant in grants {
             self.subscribe(app, grant, ids.clone());
@@ -1009,17 +1327,17 @@ impl Client {
                     if active.load(SeqCst) != epoch {
                         break;
                     }
-                    if gate
-                        .revisions
-                        .get(key)
-                        .is_some_and(|&prior| prior >= event.revision)
+                    let withdrawn = event.status == ps_api_client::EventStatus::TakenDown;
+                    if !gate.accepts(key, event.revision, !withdrawn)
+                        || (gate.revisions.get(key) == Some(&event.revision)
+                            && (!withdrawn || gate.blocked.get(key).is_some_and(|b| b.taken_down)))
                     {
                         continue;
                     }
                     host.revoke_book_immediately(key);
-                    let withdrawn = event.status == ps_api_client::EventStatus::TakenDown;
                     gate.block(&ids, key, event.revision, withdrawn)?;
                     if withdrawn {
+                        drop(gate);
                         invalidate(&app, &ids, key, "taken_down");
                     } else {
                         // A restore frame is only a hint. Keep the book blocked until
@@ -1098,20 +1416,31 @@ fn connect_subscription(grant: Grant, handle: Arc<refresh::Handle>) -> Result<Su
     recv.recv_timeout(CONNECT)?
 }
 
+fn shutdown_sockets(sockets: HashMap<u64, std::net::TcpStream>) {
+    for stream in sockets.into_values() {
+        let _ = stream.shutdown(std::net::Shutdown::Both);
+    }
+}
+
 fn retry(app: &AppHandle, active: &std::sync::atomic::AtomicU64, epoch: u64) {
     let mut delay = 1;
     while active.load(SeqCst) == epoch {
         let Ok(session) = app.state::<State>().local(|c| Ok(c.reconciler.clone())) else {
             return;
         };
-        {
+        let wait = {
             let mut gate = session.lock().unwrap();
             if gate.closed || active.load(SeqCst) != epoch {
                 return;
             }
             gate.retry_waiter = Some(std::thread::current());
-        }
-        std::thread::park_timeout(Duration::from_secs(delay));
+            let cooldown = gate
+                .status_retry_at
+                .map(|t| t.saturating_duration_since(Instant::now()))
+                .unwrap_or_default();
+            Duration::from_secs(delay).max(cooldown)
+        };
+        std::thread::park_timeout(wait);
         if active.load(SeqCst) != epoch {
             return;
         }
@@ -1208,6 +1537,164 @@ fn profile_update(
     }
     c.current(app, |live| live.profile(&p))
 }
+
+// One durable marker per account/book/batch. Every file is discoverable by
+// prefix even if the process dies between file creation and the next write.
+// Never register a live batch in pending_unlinks: unrelated sweeps drain it.
+const STAGE_MARKER: &str = ".ps-download-";
+
+struct ActiveDownload {
+    batch: uuid::Uuid,
+    revision: u64,
+    slug: String,
+}
+
+struct DownloadStage {
+    owner: SharedAccess,
+    scope: String,
+    book: String,
+    revision: u64,
+    batch: uuid::Uuid,
+    marker: std::path::PathBuf,
+    prefix: String,
+}
+
+impl DownloadStage {
+    fn begin(
+        p: &Partition,
+        owner: &SharedAccess,
+        book: &str,
+        slug: &str,
+        revision: u64,
+    ) -> Result<Self> {
+        let batch = uuid::Uuid::new_v4();
+        let stage = Self {
+            owner: owner.clone(),
+            scope: p.scope.clone(),
+            book: book.into(),
+            revision,
+            batch,
+            marker: p.dir.join(format!("{STAGE_MARKER}{batch}")),
+            prefix: format!("ps-{batch}-"),
+        };
+        ensure!(!p.is_book_denied(book)?, "book unavailable");
+        use std::io::Write;
+        let mut marker = std::fs::File::create_new(&stage.marker)?;
+        marker.write_all(book.as_bytes())?;
+        marker.sync_all()?;
+        drop(marker);
+        let register = || -> Result<()> {
+            let mut gate = lock_readable(owner, book, book)?;
+            gate.check_revision(&p.scope, book, revision)?;
+            ensure!(!gate.downloads.contains_key(book), "download pending");
+            gate.downloads.insert(
+                book.into(),
+                ActiveDownload {
+                    batch,
+                    revision,
+                    slug: slug.into(),
+                },
+            );
+            Ok(())
+        };
+        if let Err(error) = register() {
+            let _ = std::fs::remove_file(&stage.marker);
+            return Err(error);
+        }
+        Ok(stage)
+    }
+
+    fn validate(&self, gate: &ReadingAccess) -> Result<()> {
+        gate.check_revision(&self.scope, &self.book, self.revision)?;
+        ensure!(
+            !gate.denied(&self.book)
+                && gate.downloads.get(&self.book).is_some_and(
+                    |active| active.batch == self.batch && active.revision == self.revision
+                ),
+            "download cancelled"
+        );
+        Ok(())
+    }
+
+    fn check(&self) -> Result<()> {
+        self.validate(&self.owner.lock().unwrap())
+    }
+
+    // Do not hold a gate over a blocking read. A cancellation also queues
+    // independent cleanup of every earlier file while this read is in flight.
+    fn copy(
+        &self,
+        mut input: impl Read,
+        mut output: impl std::io::Write,
+        limit: usize,
+    ) -> Result<usize> {
+        let mut buf = [0; 32 << 10];
+        let mut total = 0;
+        loop {
+            self.check()?;
+            let n = input.read(&mut buf)?;
+            self.check()?;
+            if n == 0 {
+                return Ok(total);
+            }
+            total += n;
+            ensure!(total <= limit, "media too large");
+            output.write_all(&buf[..n])?;
+        }
+    }
+}
+
+impl Drop for DownloadStage {
+    fn drop(&mut self) {
+        let Ok(mut gate) = self.owner.lock() else {
+            return;
+        };
+        if gate
+            .downloads
+            .get(&self.book)
+            .is_some_and(|active| active.batch == self.batch)
+        {
+            gate.downloads.remove(&self.book);
+            if let Some(queue) = &gate.cleanup {
+                let _ = queue.send(Cleanup::Discard(self.batch));
+            }
+        }
+    }
+}
+
+fn discard_download(p: &Partition, batch: uuid::Uuid) -> Result<()> {
+    let marker = p.dir.join(format!("{STAGE_MARKER}{batch}"));
+    let book = match std::fs::read_to_string(&marker) {
+        Ok(book) => book,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.into()),
+    };
+    let prefix = format!("ps-{batch}-");
+    let tx = rusqlite::Transaction::new_unchecked(&p.db, rusqlite::TransactionBehavior::Immediate)?;
+    for sub in ["reading", "covers"] {
+        for entry in std::fs::read_dir(p.dir.join(sub))? {
+            let entry = entry?;
+            let name = entry.file_name();
+            if let Some(name) = name.to_str().filter(|s| s.starts_with(&prefix))
+                && entry.file_type()?.is_file()
+            {
+                let relative = format!("{sub}/{name}");
+                tx.execute(
+                    "INSERT OR IGNORE INTO pending_unlinks(book_id,relative_path)
+                    SELECT ?1,?2 WHERE NOT EXISTS (SELECT 1 FROM assets WHERE relative_path=?2)
+                    AND NOT EXISTS (SELECT 1 FROM cover_variants WHERE relative_path=?2)",
+                    params![book, relative],
+                )?;
+            }
+        }
+    }
+    // Crashes after COMMIT are recovered by Partition::open. It checks both
+    // reference tables again before actually removing any file.
+    tx.commit()?;
+    std::fs::remove_file(marker)?;
+    Ok(())
+}
+
 struct CoverVariant {
     width: u32,
     height: u32,
@@ -1217,7 +1704,7 @@ struct CoverVariant {
 }
 
 impl CoverVariant {
-    fn from_png(dir: &std::path::Path, width: u32, bytes: &[u8]) -> Result<Self> {
+    fn from_png(dir: &std::path::Path, prefix: &str, width: u32, bytes: &[u8]) -> Result<Self> {
         use std::io::Write;
         ensure!(
             bytes.len() >= 33
@@ -1227,7 +1714,10 @@ impl CoverVariant {
         ensure!(u32::from_be_bytes(bytes[16..20].try_into()?) == width);
         let height = u32::from_be_bytes(bytes[20..24].try_into()?);
         ensure!((1..=8192).contains(&height));
-        let mut file = tempfile::Builder::new().suffix(".png").tempfile_in(dir)?;
+        let mut file = tempfile::Builder::new()
+            .prefix(prefix)
+            .suffix(".png")
+            .tempfile_in(dir)?;
         file.write_all(bytes)?;
         Ok(Self {
             width,
@@ -1265,31 +1755,34 @@ impl CoverVariant {
 
 fn download_covers(
     api: &ApiClient,
+    stage: &DownloadStage,
     dir: &std::path::Path,
     slug: &str,
     media: &str,
 ) -> Result<Vec<CoverVariant>> {
     let mut variants = Vec::new();
     for width in [240u32, 480] {
-        let response = api
-            .request("GET", "/api/mobile/reading/media")?
-            .query(&[
-                ("bookSlug", slug),
-                ("mediaRef", media),
-                ("kind", "thumbnail"),
-                ("width", &width.to_string()),
-            ])
-            .send()?;
-        // Older servers reject thumbnail parameters. Keep the downloaded illustration as a fallback.
-        if response.status() == reqwest::StatusCode::BAD_REQUEST {
+        stage.check()?;
+        let request = api.request("GET", "/api/mobile/reading/media")?.query(&[
+            ("bookSlug", slug),
+            ("mediaRef", media),
+            ("kind", "thumbnail"),
+            ("width", &width.to_string()),
+        ]);
+        let Some(bytes) = send_get_with_retry(request, |response| {
+            // Older servers reject thumbnail parameters.
+            if response.status() == reqwest::StatusCode::BAD_REQUEST {
+                return Ok(None);
+            }
+            let mut bytes = Vec::new();
+            stage.copy(checked_response(response)?, &mut bytes, 8 << 20)?;
+            Ok(Some(bytes))
+        })?
+        else {
             return Ok(Vec::new());
-        }
-        let mut bytes = Vec::new();
-        response
-            .error_for_status()?
-            .take((8 << 20) + 1)
-            .read_to_end(&mut bytes)?;
-        variants.push(CoverVariant::from_png(dir, width, &bytes)?);
+        };
+        variants.push(CoverVariant::from_png(dir, &stage.prefix, width, &bytes)?);
+        stage.check()?;
     }
     Ok(variants)
 }
@@ -1303,26 +1796,49 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     let mut images = vec![];
     let mut cover = info["coverMediaRef"].as_str().map(str::to_owned);
     let mut first_image = None;
-    let reading = c.account.as_ref().context("account")?.dir.join("reading");
+    let account = c.account.as_ref().context("account")?;
+    let ids = Arc::new(BookIds::from([(
+        reference.to_owned(),
+        (reference.to_owned(), Some(slug.to_owned())),
+    )]));
+    let revisions = [Revision {
+        book_ref: reference.into(),
+        revision,
+    }];
+    // A first download has no local_books row and no subscription yet. Get
+    // its grant before streaming content, then recheck before installing.
+    let generation = c.epoch.load(SeqCst);
+    let initial = c.reading_status(api, &revisions)?;
+    let state = initial.books.first().context("book status")?;
+    c.apply_status(app, &ids, generation, state)?;
+    ensure!(
+        state.can_read && state.enrolled == Some(true) && state.revision == revision,
+        "book unavailable"
+    );
+    let stage = DownloadStage::begin(account, &c.reconciler, reference, slug, revision)?;
+    c.subscribe(app, initial.subscription, ids.clone());
+    let reading = account.dir.join("reading");
     let mut size = 0;
     loop {
-        c.check_scope()?;
+        stage.check()?;
         let manifest = request(
             api,
             "POST",
             "reading/book",
             json!({"kind":"manifest","bookSlug":slug,"cursor":cursor,"limit":100}),
         )?;
+        stage.check()?;
         ensure!(manifest["bookRef"] == reference && manifest["contentRevision"] == revision);
         cover = cover.or_else(|| manifest["coverMediaRef"].as_str().map(str::to_owned));
         for item in manifest["items"].as_array().context("manifest")? {
-            c.check_scope()?;
+            stage.check()?;
             let ch = request(
                 api,
                 "POST",
                 "reading/book",
                 json!({"kind":"chapter","bookSlug":slug,"chapterIndex":item["chapterIndex"],"contentRevision":revision}),
             )?;
+            stage.check()?;
             ensure!(ch["bookRef"] == reference && ch["contentRevision"] == revision);
             cover = cover.or_else(|| ch["coverMediaRef"].as_str().map(str::to_owned));
             let html = co_reading_html(&ch)?;
@@ -1332,28 +1848,32 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
                 .iter()
                 .enumerate()
             {
-                let response = api
-                    .request("GET", "/api/mobile/reading/media")?
-                    .query(&[
-                        ("bookSlug", slug),
-                        ("mediaRef", media.as_str().context("ref")?),
-                    ])
-                    .send()?
-                    .error_for_status()?;
-                let mime = response
-                    .headers()
-                    .get("content-type")
-                    .and_then(|v| v.to_str().ok())
-                    .and_then(|v| v.split(';').next())
-                    .context("mime")?
-                    .to_owned();
-                ensure!(matches!(
-                    mime.as_str(),
-                    "image/png" | "image/gif" | "image/jpeg" | "image/webp"
-                ));
-                let mut file = tempfile::NamedTempFile::new_in(&reading)?;
-                let len = std::io::copy(&mut response.take((32 << 20) + 1), &mut file)? as usize;
-                ensure!(len <= 32 << 20);
+                stage.check()?;
+                let request = api.request("GET", "/api/mobile/reading/media")?.query(&[
+                    ("bookSlug", slug),
+                    ("mediaRef", media.as_str().context("ref")?),
+                ]);
+                let (mime, file, len) = send_get_with_retry(request, |response| {
+                    let response = checked_response(response)?;
+                    stage.check()?;
+                    let mime = response
+                        .headers()
+                        .get("content-type")
+                        .and_then(|v| v.to_str().ok())
+                        .and_then(|v| v.split(';').next())
+                        .context("mime")?
+                        .to_owned();
+                    ensure!(matches!(
+                        mime.as_str(),
+                        "image/png" | "image/gif" | "image/jpeg" | "image/webp"
+                    ));
+                    // A partial download is dropped before retrying from byte zero.
+                    let mut file = tempfile::Builder::new()
+                        .prefix(&stage.prefix)
+                        .tempfile_in(&reading)?;
+                    let len = stage.copy(response, &mut file, 32 << 20)?;
+                    Ok((mime, file, len))
+                })?;
                 size += len;
                 ensure!(size <= ps_importer::MAX as usize);
                 if first_image.is_none() {
@@ -1383,37 +1903,38 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
     );
     let variants = if let Some(media) = cover.or(first_image) {
         let dir = c.account.as_ref().context("account")?.dir.join("covers");
-        download_covers(api, &dir, slug, &media)?
+        download_covers(api, &stage, &dir, slug, &media)?
     } else {
         Vec::new()
     };
     // Authorize after every body and derivative has arrived, before switching the local revision.
-    let status = api.status(&[Revision {
-        book_ref: reference.into(),
-        revision,
-    }])?;
+    stage.check()?;
+    let generation = c.epoch.load(SeqCst);
+    let status = c.reading_status(api, &revisions)?;
     let live = status.books.first().context("book status")?;
-    let ids = Arc::new(BookIds::from([(
-        reference.to_owned(),
-        (reference.to_owned(), Some(slug.to_owned())),
-    )]));
-    if let Err(error) = c.apply_status(app, &ids, live) {
+    if let Err(error) = c.apply_status(app, &ids, generation, live) {
         c.schedule_retry(app);
         return Err(error);
     }
     ensure!(live.can_read, "book unavailable");
     ensure!(live.book_ref == reference && live.revision == revision && live.enrolled == Some(true));
+    stage.check()?;
     c.current(app, |live| {
         live.close_book(reference);
         Ok(())
     })?;
     let p = c.account.as_mut().context("account")?;
     ps_db::normalize_legacy_reading_refs(&p.db)?;
-    let tx = p.db.transaction()?;
+    let tx = rusqlite::Transaction::new_unchecked(&p.db, rusqlite::TransactionBehavior::Immediate)?;
+    ensure!(!p.is_book_denied(reference)?, "book unavailable");
     ensure!(!tx.query_row("SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND (source_kind<>'reading_book' OR remote_revision>?))",params![reference,revision],|r|r.get::<_,bool>(0))?,"book status changed");
     tx.execute("INSERT INTO local_books(id,source_kind,remote_ref,stable_identity,title,author,format,content_revision,remote_revision,created_at,slug,enrolled,status,file_size_bytes) VALUES(?1,'reading_book',?1,?2,?3,?4,'COREADING',?5,?5,unixepoch()*1000,?6,1,?7,?8) ON CONFLICT(id) DO UPDATE SET remote_ref=excluded.remote_ref,remote_revision=excluded.remote_revision,title=excluded.title,author=excluded.author,slug=excluded.slug,enrolled=1,status=excluded.status,availability='ready',content_revision=excluded.content_revision,file_size_bytes=excluded.file_size_bytes",params![reference,format!("reading:{slug}"),text(&info,"title")?,text(&info,"author")?,revision,slug,live.status,size])?;
     tx.execute("DELETE FROM spine_items WHERE book_id=?", [reference])?;
-    tx.execute("DELETE FROM chapter_fts WHERE book_id=?", [reference])?;
+    tx.execute(
+        "DELETE FROM chapter_fts WHERE rowid IN
+           (SELECT id FROM chapter_fts_content WHERE c0=?)",
+        [reference],
+    )?;
     tx.execute(
         "UPDATE local_books SET description=?,cover_asset_id=NULL WHERE id=?",
         params![info["description"].as_str(), reference],
@@ -1428,6 +1949,7 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
         variant.save(&tx, reference)?;
     }
     for (spine, index, mime, len, path) in &images {
+        stage.check()?;
         let name = path.file_name().and_then(|s| s.to_str()).context("media")?;
         tx.execute("INSERT INTO assets(id,book_id,kind,relative_path,size,digest,mime,state,canonical_chapter_slug,origin) VALUES(?,?,'illustration',?,?,?,?,'ready',?,?)",
             params![id(),reference,format!("reading/{name}"),len,format!("{:x}",<sha2::Sha256 as sha2::Digest>::digest(std::fs::read(path)?)),mime,spine,format!("{index:08}")])?;
@@ -1441,6 +1963,7 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
         )?;
     }
     for (index, (title, html)) in chapters.into_iter().enumerate() {
+        stage.check()?;
         let lines = if html.contains("psimg:") {
             ps_reader_host::illustrated_lines(&html)
                 .into_iter()
@@ -1452,40 +1975,67 @@ fn download(c: &mut Client, api: &ApiClient, slug: &str, app: &AppHandle) -> Res
         tx.execute("INSERT INTO spine_items(id,book_id,ordinal,kind,title,href,stable_chapter_key,fts_rowid,html,paragraphs_json) VALUES(?1,?2,?3,'chapter',?4,?1,?1,?3+1,?5,?6)",params![format!("{reference}-{index}"),reference,index,title,html,serde_json::to_string(&lines)?])?;
         ps_db::index_chapter(&tx, reference, index, &lines)?;
     }
+    // Disarm TempPath before commit. The marker owns these files until the
+    // install commits, so an error here cannot unlink a committed asset.
+    for path in variants
+        .into_iter()
+        .map(|v| v.path)
+        .chain(images.into_iter().map(|image| image.4))
     {
-        // The generated installed_revision changes atomically with the spine.
+        stage.check()?;
+        path.keep()?;
+    }
+    {
         let mut gate = c.reconciler.lock().unwrap();
-        ensure!(
-            gate.accepts(reference, revision, true)
-                && !gate.denied(reference)
-                && !gate.purging.contains(reference),
-            "book status changed"
-        );
+        stage.validate(&gate)?;
+        ensure!(c.epoch.load(SeqCst) == generation, "session changed");
         tx.commit()?;
+        gate.downloads.remove(reference);
         gate.revisions.insert(reference.into(), revision);
         c.host.authorize_after_reconciliation(reference);
     }
     // local_books is the durable startup queue. Use the grant immediately,
     // before any fallible file cleanup or the second authenticated status read.
     c.subscribe(app, status.subscription, ids);
-    let mut retained = Ok(());
-    for path in variants
-        .into_iter()
-        .map(|v| v.path)
-        .chain(images.into_iter().map(|image| image.4))
+    if std::fs::remove_file(&stage.marker).is_err()
+        && let Some(queue) = &c.reconciler.lock().unwrap().cleanup
     {
-        retained = retained.and(path.keep().map(|_| ()));
+        let _ = queue.send(Cleanup::Discard(stage.batch));
     }
-    if let Some(queue) = &c.reconciler.lock().unwrap().cleanup {
-        let _ = queue.send(Cleanup::Sweep);
-    }
+    queue_cleanup_sweep(&c.reconciler);
     refresh_later(app, &c.reconciler, true);
-    retained?;
     crate::reading_sync::schedule(c, Some(reference));
     Ok(V::Null)
 }
 fn bubble(b: &V, book: &str, index: u64) -> V {
-    json!({"id":b["bubbleRef"],"bookId":book,"chapterIndex":index,"paragraphIndex":b["paragraphIndex"],"quoteText":b["quoteExact"],"quotePrefix":b["quotePrefix"],"quoteSuffix":b["quoteSuffix"],"charOffsetStart":b["charOffsetStart"],"charOffsetEnd":b["charOffsetEnd"],"body":b["noteText"],"authorName":b["displayName"],"authorAvatarUrl":public_image(&b["authorAvatarUrl"]),"isMine":b["isMine"].as_bool().unwrap_or(false),"authorFilterKey":b["readerRef"],"visibility":if b["visibility"]=="private_self"{"private_self"}else{"public"},"likeCount":b.get("likeCount").unwrap_or(&b["agreeCount"]),"viewerLiked":b["viewerLiked"].as_bool().unwrap_or(false),"createdAt":b["createdAt"],"replies":[]})
+    let revision = b["revision"].as_u64();
+    let is_withdrawn_placeholder = revision == Some(2) || b["noteText"] == "[批注已撤回]";
+    let mut row = json!({
+        "id": b["bubbleRef"],
+        "bookId": book,
+        "chapterIndex": index,
+        "paragraphIndex": b["paragraphIndex"],
+        "quoteText": b["quoteExact"],
+        "quotePrefix": b["quotePrefix"],
+        "quoteSuffix": b["quoteSuffix"],
+        "charOffsetStart": b["charOffsetStart"],
+        "charOffsetEnd": b["charOffsetEnd"],
+        "body": b["noteText"],
+        "isWithdrawnPlaceholder": is_withdrawn_placeholder,
+        "authorName": b["displayName"],
+        "authorAvatarUrl": public_image(&b["authorAvatarUrl"]),
+        "isMine": b["isMine"].as_bool().unwrap_or(false),
+        "authorFilterKey": b["readerRef"],
+        "visibility": if b["visibility"] == "private_self" { "private_self" } else { "public" },
+        "likeCount": b.get("likeCount").unwrap_or(&b["agreeCount"]),
+        "viewerLiked": b["viewerLiked"].as_bool().unwrap_or(false),
+        "createdAt": b["createdAt"],
+        "replies": []
+    });
+    if let Some(revision) = revision {
+        row["revision"] = json!(revision);
+    }
+    row
 }
 
 fn bubble_input(input: &V, slug: &str, index: u64) -> Result<V> {
@@ -1569,6 +2119,283 @@ fn essay(e: &V, book: &str) -> V {
     );
     json!({"id":e["essayRef"],"bookId":book,"title":e["title"],"authorSlug":e["authorSlug"],"revision":e["revision"],"visibility":e["visibility"],"authorName":e.get("authorName").unwrap_or(&e["authorSlug"]),"authorAvatarUrl":public_image(&e["authorAvatarUrl"]),"excerpt":e["excerpt"].as_str().map(str::to_owned).unwrap_or_else(||body.chars().take(100).collect::<String>()),"body":body,"blocks":blocks,"hasSpoilerWarning":e["hasSpoilerWarning"],"quoteCountChars":e.get("quoteCountChars").unwrap_or(&e["quotedOriginalWordsCount"]),"updatedAt":e["updatedAt"]})
 }
+
+fn salon_list_query(a: &V) -> V {
+    // Older servers reject the sort parameter. Recent is already the default.
+    let mut query = json!({"kind":a["kind"],"month":a["month"],"cursor":a["cursor"]});
+    if a["sort"].as_str() == Some("reply") {
+        query["sort"] = json!("reply");
+    }
+    query
+}
+
+// Cache whole, successfully paginated views only. No generic URL-to-file cache:
+// the list endpoint itself can return member data, rich text and viewer state.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PublicList {
+    Lobby,
+    Salon,
+    Bulletins,
+    Editions,
+    Works,
+}
+
+const SNAPSHOT_MAX_BYTES: usize = 1 << 20;
+const SNAPSHOT_MAX_AGE_MS: i64 = 14 * 24 * 60 * 60 * 1000;
+
+impl PublicList {
+    fn key(self, origin: &str, args: &V) -> (String, String) {
+        use sha2::{Digest, Sha256};
+        let (name, query, slots) = match self {
+            Self::Lobby => ("lobby", V::Null, 1),
+            Self::Bulletins => ("bulletins", V::Null, 1),
+            Self::Editions => ("editions", V::Null, 1),
+            Self::Works => ("works", json!([args["editionSlug"], args["query"]]), 8),
+            Self::Salon => {
+                let pages = if args.get("cursor").is_some() {
+                    1
+                } else {
+                    args["pages"].as_u64().unwrap_or(1).clamp(1, 100)
+                };
+                ("salon", json!([salon_list_query(args), pages]), 16)
+            }
+        };
+        // Fixed slots cap the directory at 27 MiB. The full digest prevents a
+        // collision, changed filter or mirror switch from replaying the wrong list.
+        let hash = Sha256::digest(json!([1, origin, name, query]).to_string());
+        (
+            format!("{name}-{}.json", hash[0] % slots),
+            format!("{hash:x}"),
+        )
+    }
+
+    fn public_row(row: &V) -> bool {
+        row["status"] != "taken_down"
+            && row["softDeleted"] != true
+            && row["isPublic"] != false
+            && row["visibility"]
+                .as_str()
+                .is_none_or(|v| matches!(v, "public" | "published"))
+    }
+
+    fn project(self, row: &V) -> Option<V> {
+        if !Self::public_row(row) {
+            return None;
+        }
+        let (id, fields): (&str, &[&str]) = match self {
+            Self::Lobby => {
+                if !matches!(
+                    row["status"].as_str(),
+                    Some("recruiting" | "active" | "concluded")
+                ) {
+                    return None;
+                }
+                (
+                    "bookRef",
+                    &[
+                        "bookSlug",
+                        "editionNo",
+                        "title",
+                        "author",
+                        "description",
+                        "coverUrl",
+                        "coverAspectRatio",
+                        "status",
+                        "enrolledCount",
+                        "bubbleCount",
+                        "essayCount",
+                        "chapterCount",
+                    ],
+                )
+            }
+            Self::Salon => {
+                if row["isPublic"] != true
+                    || row["visibility"] != "public"
+                    || row["sourceWorkPublic"] == false
+                    || row["sourceWork"]["isPublic"] == false
+                {
+                    return None;
+                }
+                (
+                    "postRef",
+                    &[
+                        "kind",
+                        "title",
+                        "summary",
+                        "author",
+                        "authorAvatarUrl",
+                        "categoryLabel",
+                        "prefixTag",
+                        "folioType",
+                        "workSlug",
+                        "visibility",
+                        "isPublic",
+                        "publishedMonth",
+                        "likeCount",
+                        "replyCount",
+                        "pinned",
+                        "createdAt",
+                        "lastReplyAt",
+                    ],
+                )
+            }
+            Self::Bulletins => ("bulletinRef", &["title", "pinned", "publishedAt"]),
+            Self::Editions => (
+                "id",
+                &[
+                    "slug",
+                    "title",
+                    "editionNumber",
+                    "kind",
+                    "theme",
+                    "workCount",
+                ],
+            ),
+            Self::Works => (
+                "id",
+                &[
+                    "slug",
+                    "editionSlug",
+                    "ordinal",
+                    "title",
+                    "penName",
+                    "trackLabel",
+                    "wordCount",
+                ],
+            ),
+        };
+        let mut result = json!({});
+        result[id] = json!(nonblank(&row[id])?);
+        for &field in fields {
+            if let Some(value) = row.get(field)
+                && !(value.is_array() || value.is_object())
+            {
+                result[field] = value.clone();
+            }
+        }
+        if self == Self::Bulletins {
+            result["bodyMarkdown"] = json!(
+                row["bodyMarkdown"]
+                    .as_str()?
+                    .chars()
+                    .take(90)
+                    .collect::<String>()
+            );
+        }
+        Some(result)
+    }
+}
+
+struct ListSnapshot {
+    view: PublicList,
+    path: std::path::PathBuf,
+    key: String,
+}
+
+impl ListSnapshot {
+    fn new(personal: &std::path::Path, view: PublicList, origin: &str, args: &V) -> Self {
+        let (filename, key) = view.key(origin, args);
+        Self {
+            view,
+            path: personal.join("net-cache").join(filename),
+            key,
+        }
+    }
+
+    fn save(&self, rows: &[V], cursor: &V, at: i64) -> Result<()> {
+        let dir = self.path.parent().context("cache directory")?;
+        std::fs::create_dir_all(dir)?;
+        ensure!(dir.symlink_metadata()?.is_dir());
+        let items: Vec<_> = rows
+            .iter()
+            .filter_map(|row| self.view.project(row))
+            .collect();
+        // A cursor can identify a private post. Retain it only for all-public pages.
+        let next = if self.view == PublicList::Salon
+            && items.len() == rows.len()
+            && valid_timeline_cursor(cursor)
+        {
+            cursor
+        } else {
+            &V::Null
+        };
+        let bytes = serde_json::to_vec(&json!({
+            "key":self.key, "cachedAt":at, "items":items, "nextCursor":next
+        }))?;
+        if bytes.len() > SNAPSHOT_MAX_BYTES {
+            // Superseded snapshots must not outlive a successful oversized refresh.
+            let _ = std::fs::remove_file(&self.path);
+            return Ok(());
+        }
+        let mut temp = tempfile::NamedTempFile::new_in(dir)?;
+        std::io::Write::write_all(&mut temp, &bytes)?;
+        temp.persist(&self.path)?;
+        Ok(())
+    }
+
+    fn load(&self, now: i64) -> Option<(Vec<V>, V, i64)> {
+        if !self.path.parent()?.symlink_metadata().ok()?.is_dir()
+            || !self.path.symlink_metadata().ok()?.is_file()
+        {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        std::fs::File::open(&self.path)
+            .ok()?
+            .take((SNAPSHOT_MAX_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .ok()?;
+        if bytes.len() > SNAPSHOT_MAX_BYTES {
+            return None;
+        }
+        let mut data: V = serde_json::from_slice(&bytes).ok()?;
+        let at = data["cachedAt"].as_i64()?;
+        let cursor = data.get_mut("nextCursor")?.take();
+        if data["key"].as_str()? != self.key
+            || !(0..=SNAPSHOT_MAX_AGE_MS).contains(&now.checked_sub(at)?)
+            || !valid_timeline_cursor(&cursor)
+            || (self.view != PublicList::Salon && !cursor.is_null())
+        {
+            return None;
+        }
+        let rows = data["items"].as_array_mut()?;
+        if !rows
+            .iter()
+            .all(|row| self.view.project(row).as_ref() == Some(row))
+        {
+            return None;
+        }
+        Some((std::mem::take(rows), cursor, at))
+    }
+
+    fn refresh(&self, fetch: impl FnOnce() -> Result<(Vec<V>, V)>) -> Result<(Vec<V>, V, V)> {
+        let result = fetch();
+        let now = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+        match result {
+            Ok((rows, cursor)) => {
+                // A read-only or full disk must not discard a successful response.
+                let _ = self.save(&rows, &cursor, now);
+                Ok((rows, cursor, json!({"stale":false,"cachedAt":now})))
+            }
+            Err(error) => {
+                let Some(reason @ ("timeout" | "dns" | "network_error" | "unavailable")) =
+                    network_error_code(&error)
+                else {
+                    return Err(error);
+                };
+                let Some((rows, cursor, at)) = self.load(now) else {
+                    return Err(error.context(ApiError(reason.into())));
+                };
+                Ok((
+                    rows,
+                    cursor,
+                    json!({"stale":true,"cachedAt":at,"reason":reason}),
+                ))
+            }
+        }
+    }
+}
+
 // Fetch additional reply pages only for an opened post. The list endpoint
 // never fans out. Preserve the continuation for unusually long discussions.
 const SALON_REPLY_PAGES: usize = 10;
@@ -1654,7 +2481,7 @@ fn salon(v: &V) -> V {
         .chars()
         .take(120)
         .collect::<String>();
-    json!({"id": v["postRef"], "kind": v["kind"], "title": v["title"].as_str().unwrap_or(""), "summary": summary, "body": body, "sanitizedHtml": v["sanitizedHtml"], "authorName": v["author"], "authorAvatarUrl": public_image(&v["authorAvatarUrl"]), "categoryLabel": category, "prefixTag": v["prefixTag"], "folioType": v["folioType"], "workSlug": v["workSlug"], "quoteText": v["quoteText"], "sourceWork": v["sourceWork"], "linkedWorks": v["linkedWorks"], "visibility": v["visibility"], "isPublic": v["isPublic"], "sourceWorkPublic": v["sourceWorkPublic"].as_bool().or_else(|| v["sourceWork"]["isPublic"].as_bool()), "publishedMonth": v["publishedMonth"], "likeCount": v["likeCount"].as_u64().unwrap_or(0), "viewerLiked": v["viewerLiked"].as_bool().unwrap_or(false), "replyCount": v["replyCount"].as_u64().unwrap_or(replies.len() as u64), "pinned": v["pinned"].as_bool().unwrap_or(false), "createdAt": v["createdAt"], "replies": replies, "repliesNextCursor": v["replies"]["nextCursor"]})
+    json!({"id": v["postRef"], "kind": v["kind"], "title": v["title"].as_str().unwrap_or(""), "summary": summary, "body": body, "sanitizedHtml": v["sanitizedHtml"], "authorName": v["author"], "authorAvatarUrl": public_image(&v["authorAvatarUrl"]), "categoryLabel": category, "prefixTag": v["prefixTag"], "folioType": v["folioType"], "workSlug": v["workSlug"], "quoteText": v["quoteText"], "sourceWork": v["sourceWork"], "linkedWorks": v["linkedWorks"], "visibility": v["visibility"], "isPublic": v["isPublic"], "sourceWorkPublic": v["sourceWorkPublic"].as_bool().or_else(|| v["sourceWork"]["isPublic"].as_bool()), "publishedMonth": v["publishedMonth"], "likeCount": v["likeCount"].as_u64().unwrap_or(0), "viewerLiked": v["viewerLiked"].as_bool().unwrap_or(false), "replyCount": v["replyCount"].as_u64().unwrap_or(replies.len() as u64), "pinned": v["pinned"].as_bool().unwrap_or(false), "createdAt": v["createdAt"], "lastReplyAt": v["lastReplyAt"], "replies": replies, "repliesNextCursor": v["replies"]["nextCursor"]})
 }
 fn sanitize_editorial_html(raw: &str) -> String {
     let mut marked = raw.to_owned();
@@ -1864,6 +2691,19 @@ fn share_progress(input: &V, mask: u64) -> Result<Option<f64>> {
     Ok(Some(percent / 100.0))
 }
 
+fn circle_last_reply(v: &V) -> Option<&str> {
+    // feedInteractions returns the newest replies in ascending timestamp order.
+    v["lastReplyAt"]
+        .as_str()
+        .or_else(|| v["replies"].as_array()?.last()?["createdAt"].as_str())
+}
+
+fn circle_activity(v: &V) -> &str {
+    circle_last_reply(v)
+        .or_else(|| v["createdAt"].as_str())
+        .unwrap_or_default()
+}
+
 fn feed(v: &V) -> V {
     let e = &v["excerpt"];
     let l = &v["list"];
@@ -1873,6 +2713,7 @@ fn feed(v: &V) -> V {
         v["entityRef"].as_str().unwrap_or_default()
     );
     let mut item = json!({"id":entry_id,"authorName":v["author"],"authorAvatarUrl":public_image(&v["authorAvatarUrl"]),"bookCoverUrl":public_image(&v["bookCoverUrl"]),"createdAt":v["createdAt"],"likeCount":v["likeCount"].as_u64().unwrap_or(0),"viewerLiked":v["viewerLiked"].as_bool().unwrap_or(false),"replyCount":v["replyCount"].as_u64().unwrap_or(0),"replies":v["replies"].as_array().cloned().unwrap_or_default()});
+    item["lastReplyAt"] = json!(circle_last_reply(v));
     if let Some(replies) = item["replies"].as_array_mut() {
         for reply in replies {
             reply["authorAvatarUrl"] = public_image(&reply["authorAvatarUrl"]);
@@ -1930,7 +2771,7 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
         None
     };
     c.check_scope()?;
-    let value = execute_remote(c, name, a, app)?;
+    let mut value = execute_remote(c, name, a, app).map_err(public_error)?;
     if !matches!(
         name,
         "auth_login" | "auth_register" | "auth_change_password" | "auth_reset_password"
@@ -1938,28 +2779,72 @@ pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> 
     {
         c.check_scope()?;
     }
+    // Existing list ports consume bare arrays. New callers can opt into the
+    // envelope; legacy screens can subscribe without changing their data type.
+    if matches!(
+        name,
+        "reading_list_lobby"
+            | "powlshaw_list_bulletins"
+            | "powlshaw_list_library_editions"
+            | "powlshaw_list_library_works"
+    ) && a["withCache"] != true
+    {
+        let _ = app.emit_to(
+            "main",
+            "ps-list-cache",
+            json!({"command":name,"_cache":value["_cache"]}),
+        );
+        return Ok(value["items"].take());
+    }
     Ok(value)
 }
 
 fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> {
+    match name {
+        "get_api_origin" => return Ok(json!({"baseUrl":get_api_origin(c)?})),
+        "set_api_origin" | "probe_api_origin" => {
+            let input = match &a["baseUrl"] {
+                V::Null => None,
+                V::String(value) => Some(value.as_str()),
+                _ => return Err(ApiError("invalid_base_url".into()).into()),
+            };
+            if name == "probe_api_origin" {
+                return probe_api_origin(c, input);
+            }
+            return Ok(json!({"baseUrl":set_api_origin(c, input)?}));
+        }
+        _ => {}
+    }
+    if name == "app_check_update" {
+        return Ok(app_update(
+            &get_api_origin(c)?,
+            a["fresh"].as_bool().unwrap_or(false),
+        ));
+    }
     if name == "auth_get_session" {
         c.current(app, |live| {
             let _ = live.retry_logouts();
             Ok(())
         })?;
-        c.renew_foreground(app)?;
+        if let Err(error) = c.renew_foreground(app) {
+            if session_transient(&error) {
+                return c.cached_session();
+            }
+            return Err(error);
+        }
         let Some(scope) = c.scope() else {
             return Ok(V::Null);
         };
         let Some(bearer) = c
             .vault
-            .get(&format!("device_token_{scope}"))?
+            .get(&format!("device_token_{scope}"))
+            .context("vault_error")?
             .filter(|s| !s.is_empty())
         else {
             c.expire_current(app)?;
             return Ok(V::Null);
         };
-        return match session_profile(&client(Some(bearer))?) {
+        return match session_profile(&client(Some(bearer), &get_api_origin(c)?)?) {
             Ok(profile) => c.current(app, |live| live.profile(&profile)),
             Err(e) if session_denied(&e) => {
                 c.expire_current(app)?;
@@ -2021,12 +2906,12 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
     let post = |path: &str, body: V| write(&api, "POST", path, body, submission);
     let fetch = |path: &str, body: V| request(&api, "GET", path, body);
     let items = |path: &str, q: V| list(&api, path, q);
-    let pages = a["pages"].as_u64().unwrap_or(1);
-    let mut more = false;
+    let snapshot = |view| ListSnapshot::new(&c.personal.dir, view, api.base_url(), a);
+    let mut cache = V::Null;
+    let mut next_cursor = V::Null;
     let mut result = vec![];
     let mut feed_book_refs: Vec<Option<String>> = Vec::new();
     match name {
-        "app_check_update" => return app_update(&api, a["fresh"].as_bool().unwrap_or(false)),
         "app_open_external_url" => return crate::native::open_external_url(app, text(a, "url")?),
         "auth_login" | "auth_register" | "auth_change_password" | "auth_reset_password" => {
             let username = i["username"]
@@ -2063,7 +2948,7 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             ensure!(ps_db::safe_key(scope));
             let token = text(&grant, "token")?;
             ensure!(!token.is_empty());
-            let profile = match session_profile(&client(Some(token.to_owned()))?) {
+            let profile = match session_profile(&client(Some(token.to_owned()), api.base_url())?) {
                 Ok(profile) => profile,
                 Err(e) if session_transient(&e) => {
                     json!({"nickname":username, "username":username})
@@ -2078,7 +2963,9 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             // The credential and active partition must switch together. A late
             // response from an older sign-in cannot reactivate that account.
             let session = c.current(app, |c| {
-                c.vault.set(&format!("device_token_{scope}"), token)?;
+                c.vault
+                    .set(&format!("device_token_{scope}"), token)
+                    .context("vault_error")?;
                 c.clear_logout_marker(scope)?;
                 c.activate(scope)?;
                 set(
@@ -2113,14 +3000,80 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
         "profile_update" => return profile_update(c, &api, &a["patch"], submission, app),
         "reading_list_lobby" => {
             let cached = uid.map(|p| p.books()).transpose()?.unwrap_or_default();
-            for b in items("reading/lobby", json!({}))? {
+            // Store the public lobby before joining the account-only shelf. A
+            // stale lobby still passes through the live denial checks below.
+            let (public, _, metadata) = snapshot(PublicList::Lobby)
+                .refresh(|| Ok((items("reading/lobby", json!({}))?, V::Null)))?;
+            cache = metadata;
+            let mut members = Vec::new();
+            if uid.is_some() && cache["stale"] == false {
+                match first_pages(100, json!({"kind":"shelf"}), |q| {
+                    c.check_scope()?;
+                    request(&api, "POST", "reading/book", q)
+                }) {
+                    Ok((rows, cursor)) => {
+                        ensure!(cursor.is_null(), "shelf page limit");
+                        members = rows;
+                    }
+                    Err(error) => {
+                        let Some(reason @ ("timeout" | "network_error" | "dns" | "unavailable")) =
+                            network_error_code(&error)
+                        else {
+                            return Err(error);
+                        };
+                        cache["stale"] = json!(true);
+                        cache["reason"] = json!(reason);
+                    }
+                }
+            }
+            for mut b in merge_lobby(public, members)? {
                 c.check_scope()?;
-                let key = text(&b, "bookRef")?;
-                set(&c.personal, &format!("slug:{key}"), &b["bookSlug"])?;
+                let key = text(&b, "bookRef")?.to_owned();
+                if cache["stale"] == false {
+                    set(&c.personal, &format!("slug:{key}"), &b["bookSlug"])?;
+                }
                 let local = cached
                     .iter()
-                    .find(|v| v.co_reading_book_id.as_deref() == Some(key) || v.id == key);
-                result.push(json!({"id":key,"slug":b["bookSlug"],"editionNo":b["editionNo"],"title":b["title"],"author":b["author"],"description":b["description"],"coverUrl":public_image(&b["coverUrl"]),"coverAspectRatio":lobby_cover_ratio(&b, local),"status":if b["status"]=="concluded"{"concluded"}else{"active"},"enrolled":b["enrolled"],"enrolledCount":b["enrolledCount"],"bubbleCount":b["bubbleCount"],"essayCount":b["essayCount"],"totalChapters":b["chapterCount"],"viewerCompletedChapters":local.map_or(0,|v|v.completed_chapter_keys.len()),"viewerCurrentChapter":local.map_or(0,|v|v.current_chapter_index),"offlineCached":local.is_some_and(|v|v.offline_ready)}))
+                    .find(|v| v.co_reading_book_id.as_deref() == Some(key.as_str()) || v.id == key);
+                if !b["enrolled"].is_boolean() {
+                    b["enrolled"] = json!(local.is_some());
+                }
+                result.push(json!({"id":key,"slug":b["bookSlug"],"editionNo":b["editionNo"],"title":b["title"],"author":b["author"],"description":b["description"],"coverUrl":public_image(&b["coverUrl"]),"coverAspectRatio":lobby_cover_ratio(&b, local),"status":if b["status"]=="concluded"{"concluded"}else{"active"},"softDeleted":b["softDeleted"],"enrolled":b["enrolled"],"enrolledCount":b["enrolledCount"],"bubbleCount":b["bubbleCount"],"essayCount":b["essayCount"],"totalChapters":b["chapterCount"],"viewerCompletedChapters":local.map_or(0,|v|v.completed_chapter_keys.len()),"viewerCurrentChapter":local.map_or(0,|v|v.current_chapter_index),"offlineCached":local.is_some_and(|v|v.offline_ready)}))
+            }
+            if let Some(p) = uid {
+                let mut denied = HashSet::new();
+                for entry in p.list_denied_books()? {
+                    if matches!(entry.reason.as_str(), "taken_down" | "purged") {
+                        denied.insert(entry.book_ref);
+                        denied.extend(entry.slug);
+                    }
+                }
+                let mut stmt = p.db.prepare("SELECT coalesce(remote_ref,id),slug FROM local_books WHERE status='taken_down'")?;
+                for row in stmt.query_map([], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
+                })? {
+                    let (key, slug) = row?;
+                    denied.insert(key);
+                    denied.extend(slug);
+                }
+                let gate = c.reconciler.lock().unwrap();
+                ensure!(!gate.closed, "session changed");
+                for (key, block) in &gate.blocked {
+                    if block.taken_down
+                        || gate.purging.contains(key)
+                        || gate.restore_hints.contains_key(key)
+                    {
+                        denied.insert(key.clone());
+                        denied.insert(block.alias.0.clone());
+                        denied.extend(block.alias.1.clone());
+                    }
+                }
+                drop(gate);
+                result.retain(|b| {
+                    !["id", "slug"]
+                        .iter()
+                        .any(|field| b[*field].as_str().is_some_and(|v| denied.contains(v)))
+                });
             }
         }
         "reading_enroll" => {
@@ -2173,6 +3126,7 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             let mut row = bubble_input(i, &slug, index)?;
             let data = post("reading/bubbles/create", row.clone())?;
             row["bubbleRef"] = data["id"].clone();
+            row["revision"] = data["revision"].clone();
             row["displayName"] = user["displayName"].clone();
             row["authorAvatarUrl"] = user["avatarUrl"].clone();
             row["isMine"] = json!(true);
@@ -2303,14 +3257,13 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             return Ok(essay(&saved, book));
         }
         "circle_list_feed" => {
-            let kind = match a["filter"].as_str() {
-                Some("coreading") => json!("bubble"),
-                Some("excerpt" | "list") => a["filter"].clone(),
-                _ => V::Null,
-            };
-            let (rows, older) =
-                first_pages(pages, json!({"kind":kind}), |q| fetch("circle/feed", q))?;
-            more = older;
+            let (mut rows, cursor) = timeline(a, circle_query(a), |q| fetch("circle/feed", q))?;
+            // circle/feed accepts only kind and pagination. Keep its opaque
+            // continuation; apply the requested reply ordering within these rows.
+            if a["sort"] == "reply" {
+                rows.sort_by(|a, b| circle_activity(b).cmp(circle_activity(a)));
+            }
+            next_cursor = cursor;
             for row in rows {
                 let mut item = feed(&row);
                 if let Some(p) = uid {
@@ -2388,16 +3341,19 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             return Ok(V::Null);
         }
         "powlshaw_list_bulletins" => {
-            for b in items("powlshaw/bulletins", json!({}))? {
+            let (rows, _, metadata) = snapshot(PublicList::Bulletins)
+                .refresh(|| Ok((items("powlshaw/bulletins", json!({}))?, V::Null)))?;
+            cache = metadata;
+            for b in rows {
                 result.push(json!({"id":b["bulletinRef"],"title":b["title"],"summary":text(&b,"bodyMarkdown")?.chars().take(90).collect::<String>(),"body":b["bodyMarkdown"],"pinned":b["pinned"],"publishedAt":b["publishedAt"]}))
             }
         }
         "powlshaw_list_salon" => {
-            let (rows, older) =
-                first_pages(pages, json!({"kind":a["kind"],"month":a["month"]}), |q| {
-                    fetch("powlshaw/salon/list", q)
-                })?;
-            more = older;
+            let (rows, cursor, metadata) = snapshot(PublicList::Salon).refresh(|| {
+                timeline(a, salon_list_query(a), |q| fetch("powlshaw/salon/list", q))
+            })?;
+            cache = metadata;
+            next_cursor = cursor;
             for b in rows {
                 let mut item = salon(&b);
                 if let Some(p) = uid {
@@ -2447,25 +3403,37 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             return Ok(V::Null);
         }
         "powlshaw_list_library_editions" | "powlshaw_list_library_works" => {
-            if name.ends_with("editions") {
-                let first = fetch("powlshaw/library/catalog", json!({"limit":1}))?;
-                if first["editions"].is_array() {
-                    return Ok(first["editions"].clone());
-                }
-            }
-            let catalog = items(
-                "powlshaw/library/catalog",
-                json!({"eventSlug":a["editionSlug"],"query":a["query"]}),
-            )?;
-            if name.ends_with("editions") {
-                result = library_editions(&catalog);
+            let view = if name.ends_with("editions") {
+                PublicList::Editions
             } else {
-                result = catalog
-                    .iter()
-                    .enumerate()
-                    .map(|(idx, w)| work(w, &a["editionSlug"], Some(idx)))
-                    .collect()
-            }
+                PublicList::Works
+            };
+            let (rows, _, metadata) = snapshot(view).refresh(|| {
+                if view == PublicList::Editions {
+                    let mut first = fetch("powlshaw/library/catalog", json!({"limit":1}))?;
+                    if let Some(editions) = first["editions"].as_array_mut() {
+                        return Ok((std::mem::take(editions), V::Null));
+                    }
+                }
+                let mut catalog = items(
+                    "powlshaw/library/catalog",
+                    json!({"eventSlug":a["editionSlug"],"query":a["query"]}),
+                )?;
+                // Check visibility before the UI projection drops those fields.
+                catalog.retain(PublicList::public_row);
+                let rows = if view == PublicList::Editions {
+                    library_editions(&catalog)
+                } else {
+                    catalog
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, w)| work(w, &a["editionSlug"], Some(idx)))
+                        .collect()
+                };
+                Ok((rows, V::Null))
+            })?;
+            result = rows;
+            cache = metadata;
         }
         "powlshaw_load_library_work" => {
             let mut query = json!({"slug":a["workSlug"]});
@@ -2561,17 +3529,23 @@ fn execute_remote(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<
             let reference = bubble_reference.as_deref().unwrap_or(book);
             ensure!(!denied.contains(book) && !gate.denied(book) && !gate.denied(reference));
         }
-        return Ok(if name == "circle_list_feed" {
-            json!({"items":result,"hasMore":more})
-        } else {
-            V::Array(result)
-        });
+        drop(gate);
     }
     if book_content && let Some(p) = uid {
         c.ensure_readable(p, book)?;
     }
-    if matches!(name, "circle_list_feed" | "powlshaw_list_salon") {
-        return Ok(json!({"items":result,"hasMore":more}));
+    if !cache.is_null() {
+        let mut page = json!({"items":result,"_cache":cache});
+        if name == "powlshaw_list_salon" {
+            page["hasMore"] = json!(!next_cursor.is_null());
+            page["nextCursor"] = next_cursor;
+        }
+        return Ok(page);
+    }
+    if name == "circle_list_feed" {
+        return Ok(
+            json!({"items":result,"hasMore":!next_cursor.is_null(),"nextCursor":next_cursor}),
+        );
     }
     Ok(V::Array(result))
 }
@@ -2581,21 +3555,322 @@ mod mapping_tests {
     use super::*;
 
     #[test]
+    fn public_snapshots_strip_content_and_viewer_state() {
+        let row = json!({"bookRef":"book", "bookSlug":"slug", "status":"recruiting",
+            "enrolled":true, "title":"Title", "chapters":[{}], "bodyMarkdown":"private"});
+        assert_eq!(
+            PublicList::Lobby.project(&row),
+            Some(json!({
+                "bookRef":"book","bookSlug":"slug","status":"recruiting","title":"Title"
+            }))
+        );
+        for row in [
+            json!({"bookRef":"book","status":"taken_down"}),
+            json!({"bookRef":"book","status":"active","softDeleted":true}),
+        ] {
+            assert!(PublicList::Lobby.project(&row).is_none());
+        }
+        let mut post = json!({"postRef":"post","isPublic":true,"visibility":"public",
+            "summary":"preview","bodyMarkdown":"body","viewerLiked":true,"replies":{}});
+        assert_eq!(
+            PublicList::Salon.project(&post),
+            Some(json!({
+                "postRef":"post","isPublic":true,"visibility":"public","summary":"preview"
+            }))
+        );
+        post["visibility"] = json!("members_only");
+        assert!(PublicList::Salon.project(&post).is_none());
+    }
+
+    #[test]
+    fn snapshots_match_origin_query_and_expiry_and_never_mask_denials() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let make = |origin: &str, args: V| {
+            ListSnapshot::new(root.path(), PublicList::Salon, origin, &args)
+        };
+        let snapshot = make(DEFAULT_BASE_URL, json!({}));
+        assert_eq!(
+            snapshot.key,
+            make(DEFAULT_BASE_URL, json!({"sort":"recent"})).key
+        );
+        assert_ne!(
+            snapshot.key,
+            make(DEFAULT_BASE_URL, json!({"sort":"reply"})).key
+        );
+        assert_ne!(snapshot.key, make("https://example.org", json!({})).key);
+        let offline = || Err(std::io::Error::from(std::io::ErrorKind::TimedOut).into());
+        assert_eq!(
+            snapshot.refresh(offline).unwrap_err().to_string(),
+            "timeout"
+        );
+        let (_, _, fresh) = snapshot.refresh(|| {
+            Ok((
+                vec![json!({
+                    "postRef":"post","visibility":"public","isPublic":true,"summary":"preview"
+                })],
+                V::Null,
+            ))
+        })?;
+        assert_eq!(fresh["stale"], false);
+        let at = fresh["cachedAt"].as_i64().unwrap();
+        assert!(snapshot.load(at - 1).is_none());
+        assert!(snapshot.load(at + SNAPSHOT_MAX_AGE_MS).is_some());
+        assert!(snapshot.load(at + SNAPSHOT_MAX_AGE_MS + 1).is_none());
+        let (rows, _, stale) = snapshot.refresh(offline)?;
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            stale,
+            json!({"stale":true, "cachedAt":at, "reason":"timeout"})
+        );
+        for status in [401, 403, 404, 408, 429] {
+            let error = snapshot
+                .refresh(|| {
+                    Err(HttpFailure {
+                        status: reqwest::StatusCode::from_u16(status)?,
+                        code: "unavailable".into(),
+                        retry_after_sec: None,
+                    }
+                    .into())
+                })
+                .unwrap_err();
+            assert!(error.is::<HttpFailure>());
+        }
+        std::fs::write(&snapshot.path, b"{")?;
+        assert!(snapshot.load(at).is_none());
+        Ok(())
+    }
+
+    fn response_data(status: reqwest::StatusCode, bytes: &[u8], header: Option<&str>) -> Result<V> {
+        let mut builder = tauri::http::Response::builder().status(status);
+        if let Some(value) = header {
+            builder = builder.header(reqwest::header::RETRY_AFTER, value);
+        }
+        response(builder.body(bytes.to_vec())?.into())
+    }
+
+    #[test]
+    fn version_projection_requires_a_live_well_formed_release() {
+        let release = |version: &str| {
+            json!({
+                "source":"github","tagName":format!("app-v{version}"),"latestVersion":version,
+                "title":"Release","notesSummary":[],"releaseUrl":"https://powlshaw.com/"
+            })
+        };
+        let current = "3.1.9";
+        for (latest, status) in [
+            ("3.1.10", "available"),
+            ("3.2.0", "available"),
+            ("3.1.9", "current"),
+            ("3.0.99", "current"),
+            ("2.99.99", "current"),
+            ("3.1.10.0", "unavailable"),
+            ("3.1", "unavailable"),
+            ("3.1.09", "unavailable"),
+            ("3.1.9-rc", "unavailable"),
+            ("3.+2.0", "unavailable"),
+            ("3.1.9007199254740992", "unavailable"),
+        ] {
+            let dto = update_info(&release(latest), current);
+            assert_eq!(dto["status"], status);
+            assert_eq!(dto["hasUpdate"], status == "available");
+        }
+        let mut fallback = release(current);
+        fallback["source"] = json!("fallback");
+        let mut unavailable = release(current);
+        unavailable["unavailable"] = json!(true);
+        assert_eq!(update_info(&unavailable, current)["status"], "unavailable");
+        unavailable["unavailable"] = json!(false);
+        unavailable["status"] = json!("unavailable");
+        assert_eq!(update_info(&unavailable, current)["status"], "unavailable");
+        for bad in [V::Null, fallback, json!({"latestVersion":current})] {
+            assert_eq!(update_info(&bad, current)["status"], "unavailable");
+        }
+    }
+
+    #[test]
+    fn member_shelf_keeps_undownloaded_books_and_excludes_withdrawals() -> Result<()> {
+        let public = vec![
+            json!({"bookRef":"one","enrolled":false,"title":"One"}),
+            json!({"bookRef":"gone","enrolled":true}),
+            json!({"bookRef":"late","status":"concluded","enrolled":false}),
+        ];
+        let members = vec![
+            json!({"bookRef":"one","enrolled":true,"softDeleted":false}),
+            json!({"bookRef":"two","enrolled":true,"softDeleted":true}),
+            json!({"bookRef":"two","enrolled":true}),
+            json!({"bookRef":"legacy","enrolled":true}),
+            json!({"bookRef":"gone","status":"taken_down"}),
+            json!({"bookRef":"private","softDeleted":true,"enrolled":false}),
+        ];
+        let books = merge_lobby(public, members)?;
+        assert_eq!(books.len(), 4);
+        assert_eq!(books[0]["title"], "One");
+        assert_eq!(books[0]["enrolled"], true);
+        assert_eq!(books[0]["softDeleted"], false);
+        assert_eq!(books[1]["status"], "concluded");
+        assert_eq!(books[2]["bookRef"], "two");
+        assert_eq!(books[3]["bookRef"], "legacy");
+        assert!(
+            books[2..]
+                .iter()
+                .all(|b| b["softDeleted"] == true && b["enrolled"] == true)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn timelines_request_only_the_explicit_cursor_and_preserve_categories() -> Result<()> {
+        for (filter, wire, dto) in [
+            ("coreading", "bubble", "coreading_bubble"),
+            ("excerpt", "excerpt", "local_excerpt"),
+            ("list", "list", "book_list"),
+        ] {
+            assert_eq!(circle_query(&json!({"filter":filter}))["kind"], wire);
+            assert_eq!(feed(&json!({"kind":wire,"entityRef":"x"}))["kind"], dto);
+        }
+        assert!(circle_query(&json!({"filter":"all"}))["kind"].is_null());
+        let replied = json!({"kind":"excerpt","createdAt":"2026-01-01T00:00:00Z",
+            "replies":[{"createdAt":"2026-01-02T00:00:00Z"},{"createdAt":"2026-01-03T00:00:00Z"}]});
+        assert_eq!(feed(&replied)["lastReplyAt"], "2026-01-03T00:00:00Z");
+        assert_eq!(circle_activity(&replied), "2026-01-03T00:00:00Z");
+        for invalid in [
+            json!({"id":"a"}),
+            json!({"sortKey":true,"id":"a"}),
+            json!({"sortKey":1,"id":""}),
+        ] {
+            assert!(timeline(&json!({"cursor":invalid}), json!({}), |_| unreachable!()).is_err());
+            assert!(
+                timeline(&json!({}), json!({}), |_| Ok(
+                    json!({"items":[],"nextCursor":invalid})
+                ))
+                .is_err()
+            );
+        }
+        let later = json!({"sortKey":"later","id":"b"});
+        for cursor in [V::Null, json!({"sortKey":7,"id":"a"})] {
+            let args = json!({"cursor":cursor,"pages":99,"sort":"reply","filter":"coreading"});
+            for query in [circle_query(&args), salon_list_query(&args)] {
+                let mut calls = 0;
+                let (_, next) = timeline(&args, query, |q| {
+                    assert_eq!(q["cursor"], cursor);
+                    calls += 1;
+                    Ok(json!({"items":[],"nextCursor":later}))
+                })?;
+                assert_eq!(calls, 1);
+                assert_eq!(next, later);
+            }
+        }
+        assert!(
+            first_pages(100, json!({}), |_| Ok(
+                json!({"items":[],"nextCursor":later})
+            ))
+            .is_err()
+        );
+        let row = json!({"lastReplyAt":"2026-12-21T15:00:00Z"});
+        assert_eq!(salon(&row)["lastReplyAt"], row["lastReplyAt"]);
+        Ok(())
+    }
+
+    #[test]
+    fn cancelled_batch_and_restart_sweep_only_unreferenced_files() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let p = Partition::open(root.path(), "acct:user")?;
+        let owner = SharedAccess::default();
+        let (tx, rx) = std::sync::mpsc::channel();
+        owner.lock().unwrap().cleanup = Some(tx);
+        let stage = DownloadStage::begin(&p, &owner, "book", "book-slug", 7)?;
+        let sibling = DownloadStage::begin(&p, &owner, "other", "other-slug", 7)?;
+        let abandoned = format!("reading/{}x", stage.prefix);
+        let cover = format!("covers/{}y.png", stage.prefix);
+        let other = format!("reading/{}z", sibling.prefix);
+        for path in [&abandoned, &cover, &other] {
+            std::fs::write(p.dir.join(path), b"asset")?;
+        }
+        p.db.execute("INSERT INTO local_books(id,stable_identity,source_kind,title,format,created_at,enrolled) VALUES('b','reading:b','reading_book','B','COREADING',1,1)",[])?;
+        p.db.execute(
+            "INSERT INTO cover_variants(book_id,width,height,relative_path) VALUES('b',240,120,?)",
+            [&cover],
+        )?;
+        let (ids, refs) = status_refs(&p, &owner)?;
+        assert_eq!(ids["book"].1.as_deref(), Some("book-slug"));
+        assert!(refs.iter().any(|r| r.book_ref == "book" && r.revision == 7));
+        owner.lock().unwrap().block(&ids, "book", 7, true)?;
+        assert!(owner.lock().unwrap().denied("book-slug"));
+        assert!(stage.check().is_err());
+        assert!(sibling.check().is_ok());
+        assert!(matches!(rx.try_recv(),Ok(Cleanup::Discard(id)) if id == stage.batch));
+        assert!(matches!(rx.try_recv(),Ok(Cleanup::Purge(key)) if key=="book"));
+        discard_download(&p, stage.batch)?;
+        assert!(!stage.marker.exists());
+        drop(p);
+        let reopened = Partition::open(root.path(), "acct:user")?;
+        assert!(!reopened.dir.join(abandoned).exists());
+        assert!(reopened.dir.join(cover).exists());
+        assert!(reopened.dir.join(other).exists());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_gateway_body_keeps_status_and_bounded_delay() {
+        let status = reqwest::StatusCode::TOO_MANY_REQUESTS;
+        let err = response_data(status, &vec![b'x'; 70 << 10], Some("7200")).unwrap_err();
+        let failure = err.downcast_ref::<HttpFailure>().unwrap();
+        assert_eq!(failure.status, status);
+        assert_eq!(
+            err.downcast_ref::<reqwest::Error>()
+                .and_then(reqwest::Error::status),
+            Some(status)
+        );
+        assert_eq!(failure.retry_after_sec, Some(3600));
+        assert!(!session_denied(&err));
+        assert!(session_transient(&err));
+    }
+
+    #[test]
     fn timelines_stop_at_the_requested_page_and_report_older_rows() -> Result<()> {
         let mut seen = vec![];
         let mut serve = |query: V| {
-            let page = query["cursor"].as_u64().unwrap_or(0);
+            let page = query["cursor"]["sortKey"].as_u64().unwrap_or(0);
             seen.push(page);
-            let next = (page < 2).then_some(page + 1);
+            let next = (page < 2).then(|| json!({"sortKey":page + 1, "id":"a"}));
             Ok(json!({"items":[page],"nextCursor":next}))
         };
         assert_eq!(
             first_pages(1, json!({}), &mut serve)?,
-            (vec![json!(0)], true)
+            (vec![json!(0)], json!({"sortKey":1,"id":"a"}))
         );
         let (rows, more) = first_pages(3, json!({}), &mut serve)?;
-        assert_eq!((rows.len(), more), (3, false));
+        assert_eq!((rows.len(), more), (3, V::Null));
         assert_eq!(seen, [0, 0, 1, 2]);
+        Ok(())
+    }
+
+    #[test]
+    fn salon_pagination_keeps_filters_and_advances_the_cursor() -> Result<()> {
+        for (sort, expected) in [("recent", None), ("reply", Some(json!("reply")))] {
+            let args = json!({"kind":"note","month":"2026-12","sort":sort,"cursor":{"id":"a"}});
+            let mut cursors = vec![];
+            let (_, more) = first_pages(2, salon_list_query(&args), |query| {
+                assert_eq!(query["kind"], "note");
+                assert_eq!(query["month"], "2026-12");
+                assert_eq!(query.get("sort"), expected.as_ref());
+                cursors.push(query["cursor"]["id"].clone());
+                let next = (cursors.len() == 1).then(|| json!({"id":"b"}));
+                Ok(json!({"items":[],"nextCursor":next}))
+            })?;
+            assert_eq!(cursors, [json!("a"), json!("b")]);
+            assert!(more.is_null());
+        }
+        for args in [
+            json!({}),
+            json!({"sort":null}),
+            json!({"sort":"other"}),
+            json!({"sort":"Reply"}),
+            json!({"sort":"reply "}),
+            json!({"sort":["reply"]}),
+        ] {
+            assert!(salon_list_query(&args).get("sort").is_none());
+        }
         Ok(())
     }
 
@@ -2612,6 +3887,45 @@ mod mapping_tests {
         );
         assert!(essay_revision(&json!({"revision":14,"input":{"revision":17}})).is_err());
         assert!(essay_revision(&json!({"revision":-1})).is_err());
+        Ok(())
+    }
+
+    #[test]
+    #[cfg(desktop)]
+    fn committed_account_delete_queues_a_sweep_only_for_a_busy_checkpoint() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let library = ps_db::Library::open(dir.path(), "reader")?;
+        let mut c = Client {
+            personal: library.personal,
+            account: Some(library.account),
+            vault: ps_keystore::native::SystemStore,
+            root: dir.path().to_owned(),
+            host: Default::default(),
+            sessions: Default::default(),
+            reconciler: Default::default(),
+            epoch: Default::default(),
+            verified: false,
+        };
+        let (tx, rx) = std::sync::mpsc::channel();
+        c.reconciler.lock().unwrap().cleanup = Some(tx);
+        let p = c.account.as_ref().unwrap();
+        p.db.execute_batch(
+            "PRAGMA busy_timeout=0;
+             INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at,enrolled)
+             VALUES('a','reading_book','a','A','COREADING',1,1),
+                   ('b','reading_book','b','B','COREADING',1,1);
+             CREATE TEMP TRIGGER stop_delete BEFORE DELETE ON local_books WHEN OLD.id='b'
+             BEGIN SELECT RAISE(ABORT,'blocked deletion'); END;",
+        )?;
+        let reader = rusqlite::Connection::open(p.dir.join("account.sqlite"))?;
+        reader.execute_batch("BEGIN; SELECT id FROM local_books;")?;
+        c.remove_library_book("a")?;
+        assert!(matches!(rx.try_recv(), Ok(Cleanup::Sweep)));
+        assert!(Client::book_reference(c.account.as_ref().unwrap(), "a")?.is_none());
+        reader.execute_batch("ROLLBACK")?;
+        assert!(c.remove_library_book("b").is_err());
+        assert!(c.part("b").is_ok());
+        assert!(rx.try_recv().is_err());
         Ok(())
     }
 
@@ -2688,6 +4002,87 @@ mod mapping_tests {
     }
 
     #[test]
+    fn login_preserves_api_codes_and_handles_gateway_errors() {
+        use reqwest::StatusCode;
+        for (status, code) in [
+            (StatusCode::UNAUTHORIZED, "invalid_credentials"),
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+        ] {
+            let body = json!({"version":"v3", "ok":false, "error":{"code":code}});
+            let err = response_data(status, body.to_string().as_bytes(), None).unwrap_err();
+            assert_eq!(err.downcast_ref::<ApiError>().unwrap().to_string(), code);
+        }
+        let err = response_data(StatusCode::BAD_GATEWAY, b"", None).unwrap_err();
+        assert_eq!(err.to_string(), "internal_error");
+        let body = br#"{"version":"v3","ok":true,"data":{}}"#;
+        let err = response_data(StatusCode::REQUEST_TIMEOUT, body, None).unwrap_err();
+        assert_eq!(err.to_string(), "timeout");
+    }
+
+    #[test]
+    fn gateway_429_preserves_rate_limit_and_retry_after_seconds() -> Result<()> {
+        let status = reqwest::StatusCode::TOO_MANY_REQUESTS;
+        let huge = "9".repeat(8192);
+        for body in [
+            b"".as_slice(),
+            b"<html>Too many requests</html>",
+            br#"{"version":"v3","ok":false,"error":{}}"#,
+            br#"{"version":"v3","ok":false,"error":{"code":"rate_limited"}}"#,
+        ] {
+            for (header, expected) in [
+                (None, "rate_limited"),
+                (Some(" 42 "), "rate_limited:42"),
+                (Some("0"), "rate_limited:0"),
+                (Some("0007"), "rate_limited:7"),
+                (Some("18446744073709551615"), "rate_limited:3600"),
+                (Some("18446744073709551616"), "rate_limited"),
+                (Some(huge.as_str()), "rate_limited"),
+                (Some("+1"), "rate_limited"),
+                (Some("-1"), "rate_limited"),
+                (Some("1.5"), "rate_limited"),
+                (Some("Wed, 21 Oct 2015 07:28:00 GMT"), "rate_limited"),
+            ] {
+                let mut reply = tauri::http::Response::builder().status(status);
+                if let Some(value) = header {
+                    reply = reply.header(reqwest::header::RETRY_AFTER, value);
+                }
+                let error = session_response(reply.body(body)?.into()).unwrap_err();
+                assert_eq!(error.to_string(), expected);
+                assert!(session_transient(&error));
+                assert!(!session_denied(&error));
+            }
+        }
+        for code in ["rate_limited", "invalid_input", "unauthorized"] {
+            let body = json!({"version":"v3","ok":false,"error":{"code":code,"retryAfterSec":7}});
+            let error = response_data(status, body.to_string().as_bytes(), Some("42")).unwrap_err();
+            assert_eq!(error.to_string(), "rate_limited:7");
+            let details = error.downcast_ref::<HttpFailure>().unwrap();
+            assert_eq!(details.status, status);
+            assert_eq!(details.code, code);
+            assert_eq!(details.retry_after_sec, Some(7));
+            assert!(!session_denied(&error));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn session_denial_requires_an_auth_status_even_with_a_conflicting_429_body() -> Result<()> {
+        for status in [401, 403, 429] {
+            let reply = tauri::http::Response::builder()
+                .status(status)
+                .header(reqwest::header::RETRY_AFTER, "12")
+                .body(r#"{"version":"v3","ok":false,"error":{"code":"unauthorized"}}"#)?;
+            let error = session_response(reply.into()).unwrap_err();
+            if status == 429 {
+                assert_eq!(error.to_string(), "rate_limited:12");
+            }
+            assert_eq!(session_denied(&error), status != 429);
+            assert_eq!(session_transient(&error), status == 429);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn profile_denial_and_transient_errors_are_disjoint() {
         for code in [
             "unauthorized",
@@ -2699,7 +4094,13 @@ mod mapping_tests {
             assert!(session_denied(&error));
             assert!(!session_transient(&error));
         }
-        for code in ["unavailable", "internal_error", "rate_limited:30"] {
+        for code in [
+            "unavailable",
+            "internal_error",
+            "rate_limited:30",
+            "network_error",
+            "timeout",
+        ] {
             let error = ApiError(code.into()).into();
             assert!(session_transient(&error));
             assert!(!session_denied(&error));
@@ -2779,6 +4180,23 @@ mod mapping_tests {
     }
 
     #[test]
+    fn bubble_preserves_revision_and_recognizes_withdrawn_placeholders() {
+        for (revision, note, withdrawn) in [
+            (1, "正常批注", false),
+            (2, "正常批注", true),
+            (1, "[批注已撤回]", true),
+        ] {
+            let row = bubble(&json!({"revision":revision,"noteText":note}), "b", 0);
+            assert_eq!(row["revision"], revision);
+            assert_eq!(row["isWithdrawnPlaceholder"], withdrawn);
+            assert!(row.get("is_withdrawn_placeholder").is_none());
+        }
+        let legacy = bubble(&json!({"noteText":"[批注已撤回]"}), "b", 0);
+        assert_eq!(legacy["isWithdrawnPlaceholder"], true);
+        assert!(legacy.get("revision").is_none());
+    }
+
+    #[test]
     fn bubble_anchor_uses_utf16_and_preserves_chapter_notes() -> Result<()> {
         let mut input = json!({"paragraphIndex":1,"quoteText":"𠮷字","quotePrefix":"甲",
             "quoteSuffix":"乙","charOffsetStart":5,"charOffsetEnd":8,"visibility":"private_self"});
@@ -2836,7 +4254,7 @@ mod mapping_tests {
             bytes.extend(width.to_be_bytes());
             bytes.extend((width / 2).to_be_bytes());
             bytes.resize(33, 0);
-            let variant = CoverVariant::from_png(&p.dir.join("covers"), width, &bytes)?;
+            let variant = CoverVariant::from_png(&p.dir.join("covers"), "test-", width, &bytes)?;
             variant.save(&tx, "b")?;
             variants.push(variant.path.keep()?);
         }

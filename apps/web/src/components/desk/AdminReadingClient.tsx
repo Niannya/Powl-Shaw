@@ -4,6 +4,7 @@ import { useExtraCopy, useSiteCopy } from "@/lib/ui/site-copy-context";
 import type { SiteCopyCatalog } from "@powlshaw/contracts";
 import { useEffect, useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import Image from "next/image";
 import type { ReadingScheduleWeekDto } from "@powlshaw/contracts";
 import { DeskAdminShell } from "@/components/desk/DeskAdminShell";
 import {
@@ -39,6 +40,9 @@ export interface AdminReadingBookItem {
   readonly copyrightNote: string;
   readonly deletedAt: string | null;
   readonly takenDownAt: string | null;
+  readonly coverUrl?: string | null;
+  readonly hasCover?: boolean;
+  readonly coverVersion?: string;
   readonly totalChapters: number;
   readonly enrolledMemberCount: number;
   readonly totalSharedBubblesCount: number;
@@ -122,6 +126,13 @@ function normalizeBooksPayload(raw: unknown): AdminReadingBookItem[] {
       copyrightNote: String(record["copyrightNote"] ?? ""),
       deletedAt: typeof record["deletedAt"] === "string" ? record["deletedAt"] : null,
       takenDownAt: typeof record["takenDownAt"] === "string" ? record["takenDownAt"] : null,
+      ...(typeof record["coverUrl"] === "string" || record["coverUrl"] === null
+        ? { coverUrl: record["coverUrl"] }
+        : {}),
+      ...(typeof record["hasCover"] === "boolean" ? { hasCover: record["hasCover"] } : {}),
+      ...(typeof record["coverVersion"] === "string"
+        ? { coverVersion: record["coverVersion"] }
+        : {}),
       totalChapters: Number(record["totalChapters"] ?? 0),
       enrolledMemberCount: Number(record["enrolledMemberCount"] ?? 0),
       totalSharedBubblesCount: Number(record["totalSharedBubblesCount"] ?? 0),
@@ -249,6 +260,240 @@ function formatCopyrightBasisLabel(basis: CopyrightBasis, p5Copy: P5Copy): strin
   }
 }
 
+function isBookTakenDown(book: AdminReadingBookItem): boolean {
+  return book.status === "taken_down" || book.takenDownAt !== null;
+}
+
+function canUploadToBook(book: AdminReadingBookItem): boolean {
+  return !isBookTakenDown(book) && book.deletedAt === null;
+}
+
+// Same file limit as the admin cover route, excluding multipart overhead.
+const MAX_READING_COVER_BYTES = 8 * 1024 * 1024;
+
+type CoverPreview =
+  | { status: "loading" }
+  | { status: "ready"; coverUrl: string }
+  | { status: "missing" }
+  | { status: "error" };
+
+function ReadingCoverEditor({ book }: { book: AdminReadingBookItem }) {
+  const catalog = useSiteCopy();
+  const p2Copy = useExtraCopy("p2");
+  const p5Copy = useExtraCopy("p5");
+  const router = useRouter();
+  const hintId = useId();
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const canUpload = canUploadToBook(book);
+  // Older admin lists omit cover metadata. Public 404s can mean restricted
+  // access, so leave the idempotent admin removal available in that case.
+  const [hasCover, setHasCover] = useState(
+    book.hasCover ??
+      (!canUpload || book.coverUrl === undefined ? undefined : Boolean(book.coverUrl)),
+  );
+  const publicPath = `/api/media/reading-covers/${encodeURIComponent(book.slug)}`;
+  const [previewUrl, setPreviewUrl] = useState(
+    book.coverVersion
+      ? `${publicPath}?v=${encodeURIComponent(book.coverVersion)}`
+      : book.coverUrl || publicPath,
+  );
+  const [cover, setCover] = useState<CoverPreview>(
+    canUpload && hasCover !== false ? { status: "loading" } : { status: "missing" },
+  );
+  const [busy, setBusy] = useState<"uploading" | "removing" | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+
+  // Keep the same effect alive from the GET through display of its blob.
+  const mediaPreviewActive =
+    (cover.status === "loading" && !busy) ||
+    (cover.status === "ready" && cover.coverUrl.startsWith("blob:"));
+
+  useEffect(() => {
+    if (!canUpload || !mediaPreviewActive) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let objectUrl: string | undefined;
+    async function loadCover() {
+      if (signal.aborted) return;
+      try {
+        const response = await fetch(previewUrl, {
+          method: "GET",
+          cache: "no-store",
+          signal,
+        });
+        if (signal.aborted) return;
+        if (!response.ok) {
+          setCover({ status: response.status === 404 && !hasCover ? "missing" : "error" });
+          return;
+        }
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        objectUrl = URL.createObjectURL(blob);
+        setCover({ status: "ready", coverUrl: objectUrl });
+      } catch {
+        if (!signal.aborted) setCover({ status: "error" });
+      }
+    }
+    // Strict Mode can clean up the first mount before its request starts.
+    queueMicrotask(() => void loadCover());
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [canUpload, hasCover, mediaPreviewActive, previewUrl]);
+
+  async function updateCover(file: File | null) {
+    if (busy || (file && !canUpload)) return;
+    if (file && file.size === 0) {
+      setFeedback({ variant: "error", message: "封面文件为空，请重新选择。" });
+      return;
+    }
+    if (file && file.size > MAX_READING_COVER_BYTES) {
+      setFeedback({ variant: "error", message: "封面文件不能超过 8 MiB。" });
+      return;
+    }
+    setBusy(file ? "uploading" : "removing");
+    setFeedback(null);
+    try {
+      let body: FormData | null = null;
+      if (file) {
+        body = new FormData();
+        body.set("file", file);
+      }
+      const response = await fetch(`/api/admin/reading/${encodeURIComponent(book.slug)}/cover`, {
+        method: file ? "POST" : "DELETE",
+        body,
+      });
+      const payload = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        error?: string;
+        coverUrl?: string;
+      };
+      if (!response.ok || !payload.ok) {
+        setFeedback({
+          variant: "error",
+          message: resolveApiErrorMessage(catalog, p2Copy, p5Copy, response.status, payload.error),
+        });
+        return;
+      }
+      setHasCover(file !== null);
+      if (!file) {
+        setCover({ status: "missing" });
+      } else if (typeof payload.coverUrl === "string" && payload.coverUrl) {
+        setPreviewUrl(payload.coverUrl);
+        setCover({ status: "ready", coverUrl: payload.coverUrl });
+      } else {
+        setCover({ status: "error" });
+        return;
+      }
+      setFeedback({ variant: "success", message: file ? "封面已保存。" : "封面已移除。" });
+      router.refresh();
+    } catch {
+      setFeedback({ variant: "error", message: p2Copy.auth.errorNetwork });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-4 border-t border-[var(--border-hair)] pt-4 sm:flex-row sm:items-start">
+      <div
+        aria-live="polite"
+        aria-busy={cover.status === "loading"}
+        className="flex h-[180px] w-[120px] shrink-0 flex-col items-center justify-center overflow-hidden border border-[var(--border-hair)] bg-[var(--bg-sheet)] font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+      >
+        {cover.status === "ready" ? (
+          <Image
+            key={cover.coverUrl}
+            src={cover.coverUrl}
+            alt={`${book.title}封面`}
+            width={120}
+            height={180}
+            unoptimized
+            className="h-full w-full object-contain"
+            // next/image reassigns src on mount when given onError.
+            onErrorCapture={() => setCover({ status: "error" })}
+          />
+        ) : cover.status === "error" ? (
+          <>
+            <span>封面加载失败</span>
+            <PaperButton
+              type="button"
+              variant="secondary"
+              disabled={busy !== null}
+              onClick={() => setCover({ status: "loading" })}
+            >
+              {catalog.errors.retryAction}
+            </PaperButton>
+          </>
+        ) : cover.status === "missing" ? (
+          hasCover === false || (canUpload && !hasCover) ? (
+            "暂无封面"
+          ) : (
+            "封面无法预览"
+          )
+        ) : (
+          "封面加载中…"
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col gap-2">
+        <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-primary)]">
+          共读封面
+        </span>
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif"
+          hidden
+          disabled={busy !== null || !canUpload}
+          onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void updateCover(file);
+          }}
+        />
+        <div className="flex flex-wrap gap-2">
+          <PaperButton
+            type="button"
+            variant="secondary"
+            aria-describedby={hintId}
+            busy={busy === "uploading"}
+            busyLabel="上传中…"
+            disabled={busy !== null || !canUpload}
+            onClick={() => fileInputRef.current?.click()}
+          >
+            上传/更换封面
+          </PaperButton>
+          {hasCover !== false ? (
+            <PaperButton
+              type="button"
+              variant="secondary"
+              aria-describedby={hintId}
+              busy={busy === "removing"}
+              busyLabel="移除中…"
+              disabled={busy !== null}
+              onClick={() => void updateCover(null)}
+            >
+              移除封面
+            </PaperButton>
+          ) : null}
+        </div>
+        <span
+          id={hintId}
+          className="font-[family-name:var(--font-ui)] text-[12px] font-medium leading-[1.6] text-[var(--ink-muted)]"
+        >
+          {canUpload
+            ? "支持 PNG、JPEG、WebP 或 GIF，文件不超过 8 MiB。封面操作即时生效。"
+            : "书目已下架，无法上传或更换封面。"}
+        </span>
+        {feedback ? (
+          <StatusNotice variant={feedback.variant}>{feedback.message}</StatusNotice>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadingClientProps>) {
   const catalog = useSiteCopy();
   const formCopy = useExtraCopy("forms");
@@ -323,14 +568,11 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     };
   }, []);
 
-  const uploadableBooks = books.filter(
-    (item) => item.status !== "taken_down" && item.deletedAt === null,
-  );
+  const uploadableBooks = books.filter(canUploadToBook);
   const selectedBook = books.find((item) => item.id === selectedBookId) ?? null;
+  const editingBook = books.find((item) => item.slug === editingSlug);
   const uploadableSelectedBook =
-    selectedBook && selectedBook.status !== "taken_down" && selectedBook.deletedAt === null
-      ? selectedBook
-      : null;
+    selectedBook && canUploadToBook(selectedBook) ? selectedBook : null;
 
   const refreshBooksFromApi = async (): Promise<AdminReadingBookItem[] | null> => {
     const response = await fetch("/api/admin/reading", { cache: "no-store" });
@@ -342,7 +584,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
       setSelectedBookId((prev) => {
         if (!prev) return null;
         const stillUploadable = normalized.find(
-          (item) => item.id === prev && item.status !== "taken_down" && item.deletedAt === null,
+          (item) => item.id === prev && canUploadToBook(item),
         );
         return stillUploadable ? prev : null;
       });
@@ -485,7 +727,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
     setCopyrightBasisInput(book.copyrightBasis);
     setCopyrightNoteInput(book.copyrightNote);
     setScheduleRows(toScheduleDrafts(book.scheduleWeeks, nextRowKey));
-    setSelectedBookId(book.status !== "taken_down" ? book.id : null);
+    setSelectedBookId(canUploadToBook(book) ? book.id : null);
     setTargetSelectTouched(false);
     setSubTab(targetTab);
     setFeedback(null);
@@ -795,6 +1037,13 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               : (updatedBook?.totalChapters ?? targetBook.totalChapters);
 
           if (mountedRef.current) {
+            // A re-import can replace the cover without changing the slug or chapter count.
+            const version = updatedBook?.coverVersion ?? jobId;
+            setBooks((prev) =>
+              prev.map((item) =>
+                item.id === targetBook.id ? { ...item, coverVersion: version } : item,
+              ),
+            );
             setSelectedFile(null);
             if (fileInputRef.current) {
               fileInputRef.current.value = "";
@@ -989,7 +1238,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
         </IndexTab>
       </div>
 
-      <section className="border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-5 shadow-[var(--shadow-sheet-subtle)] sm:p-6">
+      <section className="min-w-0 border border-[var(--border-hair)] border-t-2 border-t-[var(--accent-vermilion)] bg-[var(--bg-sheet)] p-3 shadow-[var(--shadow-sheet-subtle)] sm:p-5 lg:p-6">
         {feedback ? (
           <StatusNotice variant={feedback.variant} className="mb-6">
             {feedback.message}
@@ -1015,11 +1264,15 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
               ) : (
                 <ul className="m-0 divide-y divide-[var(--border-hair)] p-0 list-none">
                   {books.map((book) => {
-                    const isTakenDown = book.status === "taken_down";
+                    const isTakenDown = isBookTakenDown(book);
                     const isSelected = selectedBookId === book.id;
                     const statusLabel = book.deletedAt
                       ? p5Copy.adminReading.deleted
-                      : formatStatusLabel(catalog, p5Copy, book.status);
+                      : formatStatusLabel(
+                          catalog,
+                          p5Copy,
+                          isTakenDown ? "taken_down" : book.status,
+                        );
                     const copyrightLabel = formatCopyrightBasisLabel(book.copyrightBasis, p5Copy);
 
                     return (
@@ -1169,7 +1422,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
 
             <form
               onSubmit={(event) => void handleSaveBook(event)}
-              className="mt-5 space-y-5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-5"
+              className="mt-5 min-w-0 space-y-5 border border-[var(--border-hair)] bg-[var(--bg-whisper)] p-3 sm:p-4 lg:p-5"
             >
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
                 <HairlineInput
@@ -1193,7 +1446,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 />
               </div>
 
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 <HairlineInput
                   label={p5Copy.adminReading.bookAuthorLabel}
                   required
@@ -1255,6 +1508,22 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                 onChange={(e) => setIntroInput(e.target.value)}
               />
 
+              {editingBook ? (
+                <ReadingCoverEditor
+                  key={JSON.stringify([
+                    editingBook.id,
+                    editingBook.slug,
+                    editingBook.status,
+                    editingBook.takenDownAt,
+                    editingBook.deletedAt,
+                    editingBook.coverUrl,
+                    editingBook.hasCover,
+                    editingBook.coverVersion,
+                  ])}
+                  book={editingBook}
+                />
+              ) : null}
+
               {/* Dynamic weekly schedule rows */}
               <div className="border-t border-[var(--border-hair)] pt-4">
                 <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
@@ -1271,9 +1540,10 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                     {scheduleRows.map((row) => (
                       <li
                         key={row.rowKey}
-                        className="grid grid-cols-1 gap-3 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-3 sm:grid-cols-[5.5rem_1fr_7.5rem_12.5rem_auto] sm:items-end"
+                        className="grid min-w-0 grid-cols-1 gap-3 border border-[var(--border-hair)] bg-[var(--bg-sheet)] p-3 sm:grid-cols-2 sm:items-end xl:grid-cols-[5.5rem_minmax(0,1fr)_7.5rem_16rem_auto]"
                       >
                         <HairlineInput
+                          containerClassName="min-w-0"
                           label="周次"
                           type="number"
                           required
@@ -1285,6 +1555,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           className="font-[family-name:var(--font-mono)]"
                         />
                         <HairlineInput
+                          containerClassName="min-w-0"
                           label="本周领读主题"
                           placeholder={p5Copy.adminReading.scheduleWeekLabelPlaceholder}
                           value={row.label}
@@ -1293,6 +1564,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           }
                         />
                         <HairlineInput
+                          containerClassName="min-w-0"
                           label={p5Copy.adminReading.scheduleTargetChapterLabel}
                           type="number"
                           required
@@ -1306,6 +1578,8 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           className="font-[family-name:var(--font-mono)]"
                         />
                         <HairlineInput
+                          containerClassName="min-w-0"
+                          className="min-w-0 max-w-full"
                           type="datetime-local"
                           step="1"
                           label={p5Copy.adminReading.due}
@@ -1318,7 +1592,7 @@ export function AdminReadingClient({ actor, initialBooks }: Readonly<AdminReadin
                           type="button"
                           aria-label={p3Copy.adminP3.bulletinDeleteAction}
                           onClick={() => handleRemoveScheduleRow(row.rowKey)}
-                          className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center border border-[var(--border-control)] bg-transparent text-[var(--ink-primary)] transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                          className="inline-flex min-h-[44px] min-w-[44px] cursor-pointer items-center justify-center justify-self-end border border-[var(--border-control)] bg-transparent text-[var(--ink-primary)] transition-colors duration-[120ms] ease-[var(--ease-editorial)] hover:border-[var(--ink-primary)] hover:bg-[var(--bg-whisper)] sm:col-span-2 xl:col-span-1"
                         >
                           <Icon name="x" size={14} />
                         </button>

@@ -1,6 +1,6 @@
 {
-  "productName": "破晓",
-  "version": "3.0.2",
+  "productName": "PowlShaw",
+  "version": "3.0.3",
   "identifier": "com.powlshaw.app",
   "build": {
     "frontendDist": "../dist",
@@ -9,7 +9,7 @@
   "app": {
     "windows": [
       {
-        "title": "破晓",
+        "title": "PowlShaw",
         "width": 1200,
         "height": 800,
         "decorations": true,

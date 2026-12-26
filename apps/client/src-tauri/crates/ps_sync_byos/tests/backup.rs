@@ -1,6 +1,8 @@
 use anyhow::Result;
 use ps_db::Partition;
-use ps_sync_byos::{Journal, restore_library};
+use ps_sync_byos::{
+    Journal, Segment, import_notes, preview_library, restore_library, restore_reviewed,
+};
 
 #[test]
 fn personal_archive_rebuilds_fts_without_moving_progress() -> Result<()> {
@@ -64,10 +66,264 @@ fn keep_both_materializes_a_readable_private_copy() -> Result<()> {
     assert_eq!(notes[0].1, "local");
     assert_ne!(notes[1].0, "m");
     assert_eq!(notes[1].1, "remote");
-    assert!(notes[1].2.contains("冲突副本"));
+    assert!(notes[1].2.contains("同步冲突副本"));
+    assert!(notes[1].2.contains("划线与笔记"));
     assert_eq!(notes[1].0, notes[1].3);
     Ok(())
 }
+
+#[test]
+fn keep_both_summarizes_conflicting_book_settings_without_json() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut local = Partition::open(&root.path().join("local"), "device")?;
+    let mut remote = Partition::open(&root.path().join("remote"), "device")?;
+    local.db.execute_batch(
+        "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+         VALUES('b','local','personal-book','山海经','TXT',1);
+         CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+         INSERT INTO client_settings VALUES('memo:b',json_quote('原备注'));",
+    )?;
+    restore_library(&mut remote, snapshot(&local)?.as_slice())?;
+    for (device, memo) in [(&local, "本机备注"), (&remote, "另一台设备的备注")] {
+        device.db.execute(
+            "UPDATE client_settings SET value=json_quote(?) WHERE key='memo:b'",
+            [memo],
+        )?;
+    }
+
+    let conflicts = restore_library(&mut local, snapshot(&remote)?.as_slice())?;
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].book_title, "山海经");
+    assert_eq!(conflicts[0].local_text, "备注：本机备注");
+    assert_eq!(conflicts[0].remote_text, "备注：另一台设备的备注");
+    Journal::open(&local.db)?.keep_both(&conflicts[0].id)?;
+    let (note, label) = local.db.query_row(
+        "SELECT note,origin_label FROM marks WHERE kind='note' AND anchor_state='detached'",
+        [],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+    )?;
+    for summary in [note, label] {
+        assert!(summary.starts_with("同步冲突副本：《山海经》的阅读设置已更新"));
+        assert!(summary.contains("另一台设备的备注"));
+        assert!(!summary.contains(['{', '}']));
+    }
+    Ok(())
+}
+
+#[test]
+fn notes_only_undo_syncs_only_the_copy_tombstone_and_can_reimport() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let mut a = Partition::open(&root.path().join("a"), "device")?;
+    let mut b = Partition::open(&root.path().join("b"), "device")?;
+    let file = root.path().join("book.txt");
+    std::fs::write(&file, "Chapter 1\n灯火依旧\nChapter 2\n第二章")?;
+    let book = ps_importer::import(&mut a, &file, ps_importer::Mode::Copy)?;
+    let dest = ps_importer::import(&mut b, &file, ps_importer::Mode::Copy)?;
+    let loc = serde_json::json!({"id":"source","bookId":book,"chapterIndex":0,"chapterKey":"ch-0",
+        "paragraphIndex":1,"startUtf16":0,"endUtf16":2,"exact":"灯火"});
+    a.db.execute(
+        "INSERT INTO marks(id,book_id,kind,locator_json,quote,note,updated_at)
+        VALUES('source',?,'highlight',?,'灯火','原笔记',1)",
+        rusqlite::params![book, loc.to_string()],
+    )?;
+    let backup = snapshot(&a)?;
+    let plan = preview_library(&b, backup.as_slice())?;
+    assert_eq!(plan.notes.matched, 1);
+    let undo = import_notes(&b, backup.as_slice(), &plan)?;
+    let copy: String = b.db.query_row(
+        "SELECT id FROM marks WHERE id=json_extract(locator_json,'$.id')
+           AND json_extract(locator_json,'$.sourceMarkId')='source'
+           AND json_extract(locator_json,'$.bookId')=? AND visibility='private_self'",
+        [&dest],
+        |r| r.get(0),
+    )?;
+    assert_ne!(copy, "source");
+    let repeated = preview_library(&b, backup.as_slice())?;
+    assert_eq!((repeated.notes.matched, repeated.notes.duplicates), (0, 1));
+    let sender = Journal::open(&b.db)?;
+    let original = Journal::open(&a.db)?;
+    sender.capture_local()?;
+    let first = Segment::new("copy", 1, 1, None, &sender.outgoing("a")?)?;
+    original.replay(&first.path, &first.bytes)?;
+    original.apply_cloud()?;
+    assert_eq!(undo.undo(&b)?, 1);
+    sender.capture_local()?;
+    let next = Segment::new("copy", 1, 2, Some(&first.digest()), &sender.outgoing("a")?)?;
+    original.replay(&next.path, &next.bytes)?;
+    original.apply_cloud()?;
+    for p in [&a, &b] {
+        assert!(p.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM mark_tombstones WHERE id=?)
+          AND NOT EXISTS(SELECT 1 FROM mark_tombstones WHERE id='source')
+          AND NOT EXISTS(SELECT 1 FROM marks WHERE id=?)",
+            rusqlite::params![copy, copy],
+            |r| r.get::<_, bool>(0)
+        )?);
+    }
+    assert!(a.db.query_row(
+        "SELECT note='原笔记' FROM marks WHERE id='source'",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    let again = preview_library(&b, backup.as_slice())?;
+    let undo = import_notes(&b, backup.as_slice(), &again)?;
+    assert_eq!(undo.count(), 1);
+    b.db.execute(
+        "UPDATE marks SET note='修改后' WHERE json_extract(locator_json,'$.sourceMarkId')='source'",
+        [],
+    )?;
+    assert_eq!(undo.undo(&b)?, 0);
+    assert_eq!(preview_library(&b, backup.as_slice())?.notes.matched, 0);
+    Ok(())
+}
+
+#[test]
+fn backup_successor_requires_a_choice_even_after_reopen_and_empty_sync() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = device(&root.path().join("a"), "原内容")?;
+    let path = root.path().join("b");
+    let mut local = Partition::open(&path, "device")?;
+    restore_library(&mut local, snapshot(&source)?.as_slice())?;
+    source.db.execute(
+        "UPDATE marks SET note='备份中的新内容',revision=revision+1",
+        [],
+    )?;
+    let bytes = snapshot(&source)?;
+    let plan = preview_library(&local, bytes.as_slice())?;
+    assert_eq!((plan.marks, plan.conflicts), (0, 1));
+    assert!(Journal::open(&local.db)?.pending_conflicts()?.is_empty());
+    let report = restore_reviewed(&mut local, bytes.as_slice(), &plan)?;
+    assert_eq!(report.conflicts.len(), 1);
+    assert_eq!(report.conflicts[0].local_text, "原内容");
+    assert_eq!(report.conflicts[0].remote_text, "备份中的新内容");
+    drop(local);
+    let local = Partition::open(&path, "device")?;
+    let journal = Journal::open(&local.db)?;
+    journal.apply_cloud()?;
+    assert!(
+        local
+            .db
+            .query_row("SELECT note='原内容' FROM marks WHERE id='m'", [], |r| r
+                .get::<_, bool>(0))?
+    );
+    assert_eq!(journal.pending_conflicts()?.len(), 1);
+    journal.resolve_mark(&report.conflicts[0].id, true)?;
+    assert!(local.db.query_row(
+        "SELECT note='备份中的新内容' FROM marks WHERE id='m'",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    Ok(())
+}
+
+#[test]
+fn retired_backup_base_does_not_fork_an_unapplied_cloud_edit() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = device(&root.path().join("a"), "原笔记")?;
+    let mut local = Partition::open(&root.path().join("b"), "device")?;
+    let old = snapshot(&source)?;
+    restore_library(&mut local, old.as_slice())?;
+    source
+        .db
+        .execute("UPDATE marks SET note='新笔记',revision=revision+1", [])?;
+    let sender = Journal::open(&source.db)?;
+    sender.capture_local()?;
+    let segment = Segment::new("sender", 1, 1, None, &sender.versions()?)?;
+    Journal::open(&local.db)?.replay(&segment.path, &segment.bytes)?;
+    let plan = preview_library(&local, old.as_slice())?;
+    assert_eq!((plan.marks, plan.conflicts), (0, 0));
+    restore_reviewed(&mut local, old.as_slice(), &plan)?;
+    let journal = Journal::open(&local.db)?;
+    assert_eq!(journal.queued()?, 0);
+    assert_eq!(journal.versions()?.len(), 1);
+    assert!(
+        local
+            .db
+            .query_row("SELECT note='原笔记' FROM marks WHERE id='m'", [], |r| r
+                .get::<_, bool>(0))?
+    );
+    journal.apply_cloud()?;
+    assert!(
+        local
+            .db
+            .query_row("SELECT note='新笔记' FROM marks WHERE id='m'", [], |r| r
+                .get::<_, bool>(0))?
+    );
+    Ok(())
+}
+
+#[test]
+fn backup_without_book_metadata_cannot_restore_settings_for_a_withdrawn_book() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = Partition::open(&root.path().join("a"), "device")?;
+    source.db.execute_batch(
+        "CREATE TABLE client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
+         INSERT INTO client_settings VALUES('hide:blocked','true');",
+    )?;
+    let mut local = Partition::open(&root.path().join("b"), "device")?;
+    local.db.execute_batch(
+        "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at,status)
+         VALUES('blocked','local','withdrawn','已下架','TXT',1,'taken_down');",
+    )?;
+    let bytes = snapshot(&source)?;
+    let plan = preview_library(&local, bytes.as_slice())?;
+    restore_reviewed(&mut local, bytes.as_slice(), &plan)?;
+    let journal = Journal::open(&local.db)?;
+    journal.apply_cloud()?;
+    assert!(
+        journal
+            .outgoing("peer")?
+            .iter()
+            .all(|op| op.table != "book_settings")
+    );
+    assert!(!local.db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM client_settings WHERE key='hide:blocked')",
+        [],
+        |r| r.get::<_, bool>(0)
+    )?);
+    Ok(())
+}
+
+#[test]
+fn skipped_locator_and_identical_branch_never_enter_projection_or_lineage() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let source = device(&root.path().join("a"), "同一条笔记")?;
+    source.db.execute(
+        "INSERT INTO preferences(target_kind,target_id,key,value_json)
+        VALUES('book','book','bookmark.locator:missing','{}')",
+        [],
+    )?;
+    let bytes = snapshot(&source)?;
+    let path = root.path().join("b");
+    let mut local = device(&path, "同一条笔记")?;
+    let plan = preview_library(&local, bytes.as_slice())?;
+    assert_eq!((plan.marks, plan.conflicts), (0, 0));
+    restore_reviewed(&mut local, bytes.as_slice(), &plan)?;
+    assert_eq!(
+        local
+            .db
+            .query_row("SELECT count(*) FROM journal_project", [], |r| r
+                .get::<_, usize>(0))?,
+        0
+    );
+    drop(local);
+    let local = Partition::open(&path, "device")?;
+    let journal = Journal::open(&local.db)?;
+    journal.apply_cloud()?;
+    assert_eq!(journal.versions()?.len(), 1);
+    let outgoing = journal.outgoing("fresh")?;
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(outgoing[0].table, "marks");
+    assert_eq!(
+        local
+            .db
+            .query_row("SELECT count(*) FROM preferences", [], |r| r
+                .get::<_, usize>(0))?,
+        0
+    );
+    Ok(())
+}
+
 #[test]
 fn two_devices_never_restore_a_deleted_mark() -> Result<()> {
     let t = tempfile::tempdir()?;

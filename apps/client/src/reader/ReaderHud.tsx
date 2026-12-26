@@ -1,5 +1,6 @@
-import { useRef, useState, type CSSProperties } from "react";
-import { Icon, type ClientIconName } from "@/components/primitives";
+import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { Icon } from "@/components/primitives";
+import type { ReaderViewport } from "./ReaderNavigation";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { ComicThumbnail } from "./ReaderComicView";
 import type { ReadingRestMinutes } from "./readingClock";
@@ -23,8 +24,90 @@ export function excerptPrefix(text: string, limit: number) {
   return text.slice(0, end);
 }
 
+const hintStorageKey = "powlshaw:reader-gesture-hint-seen";
+
+// The HUD itself mounts only after a tap. Wait for the first text canvas in
+// this lazy reader chunk, then disconnect before any further page reflows.
+function watchFirstReading() {
+  try {
+    if (localStorage.getItem(hintStorageKey)) return;
+  } catch {
+    // Storage may be unavailable. Still limit the hint to once per session.
+  }
+  const observer = new MutationObserver((records) => {
+    // A comic may have opened first. Skip unrelated updates while waiting for text.
+    for (const record of records) {
+      for (const node of record.addedNodes) {
+        if (
+          node instanceof Element &&
+          (node.matches("[data-reader-book]") || node.querySelector("[data-reader-book]"))
+        ) {
+          show();
+          return;
+        }
+      }
+    }
+  });
+  function show() {
+    const canvas = document.querySelector<HTMLElement>(
+      ".ps-reader-root .reader-canvas[data-reader-book]",
+    );
+    if (!canvas) return;
+    observer.disconnect();
+    canvas.dataset.gestureHint = "轻点中央呼出菜单 · 长按文字划线记笔记";
+    const events = new AbortController();
+    const options = { capture: true, signal: events.signal };
+    const dismiss = () => {
+      events.abort();
+      window.clearTimeout(timeout);
+      canvas.dataset.hintFading = "";
+      window.setTimeout(() => {
+        delete canvas.dataset.gestureHint;
+        delete canvas.dataset.hintFading;
+      }, 180);
+      try {
+        localStorage.setItem(hintStorageKey, "1");
+      } catch {
+        // The one-shot observer is already disconnected.
+      }
+    };
+    const timeout = window.setTimeout(dismiss, 5000);
+    document.addEventListener("pointerdown", dismiss, options);
+    document.addEventListener("keydown", dismiss, options);
+    document.addEventListener("click", dismiss, options);
+    document.addEventListener(
+      "selectionchange",
+      () => {
+        const selection = document.getSelection();
+        if (selection && !selection.isCollapsed && canvas.contains(selection.anchorNode)) dismiss();
+      },
+      options,
+    );
+  }
+  observer.observe(document.documentElement, { childList: true, subtree: true });
+  show();
+}
+
+if (typeof document !== "undefined" && typeof MutationObserver !== "undefined") watchFirstReading();
+
+export function bookmarkAtPosition(
+  { bookmarks, book }: Pick<UnifiedReaderViewProps, "bookmarks" | "book">,
+  chapterIndex: number,
+  paragraphIndex: number | undefined,
+) {
+  // Native storage maps legacy chapter bookmarks and comic pages to paragraph zero.
+  const paragraph = Math.max(0, paragraphIndex ?? 0);
+  return bookmarks.find(
+    (b) =>
+      b.bookId === book.id &&
+      b.chapterIndex === chapterIndex &&
+      (b.paragraphIndex ?? 0) === paragraph,
+  );
+}
+
 interface HudProps {
   reader: UnifiedReaderViewProps;
+  viewport: RefObject<ReaderViewport | null>;
   ordinal: number;
   comic: boolean;
   comicGroup?: (page: number) => readonly number[];
@@ -53,13 +136,18 @@ function ReaderScrubber({
   jump,
   step,
   canStep,
-}: Pick<HudProps, "reader" | "ordinal" | "comic" | "comicGroup" | "jump" | "step" | "canStep">) {
+  overallPercent,
+}: Pick<
+  HudProps,
+  "reader" | "ordinal" | "comic" | "comicGroup" | "jump" | "step" | "canStep" | "overallPercent"
+>) {
   const [preview, setPreview] = useState<number | null>(null);
   const pointer = useRef<number | null>(null);
   const { chapters } = reader;
   const last = chapters.length - 1;
   const value = Math.min(last, preview ?? ordinal);
-  const pct = last > 0 ? (100 * value) / last : 0;
+  const pct = last > 0 ? (100 * value) / last : (overallPercent ?? 0);
+  const progress = `${Math.round(pct)}%`;
   const chapter = chapters[value]!;
   const group = comic && comicGroup ? comicGroup(value) : [value];
   const pageLabel =
@@ -104,13 +192,13 @@ function ReaderScrubber({
       </button>
       <input
         type="range"
-        className="ps-range min-w-0 flex-1"
+        className="ps-range min-w-[44px] flex-1"
         min={0}
         max={last}
         value={value}
         disabled={!last}
         aria-label={comic ? "漫画进度" : "章节进度"}
-        aria-valuetext={comic ? pageLabel : chapter.title}
+        aria-valuetext={`${comic ? pageLabel : chapter.title} · ${progress}`}
         style={{ "--range-pct": `${pct}%` } as CSSProperties}
         onChange={(event) => setPreview(event.currentTarget.valueAsNumber)}
         onPointerDown={(event) => {
@@ -128,6 +216,9 @@ function ReaderScrubber({
         onBlur={() => (pointer.current === null ? commit() : cancel())}
         onPointerCancel={cancel}
       />
+      <span className="reader-scrubber-percent ps-tabular" aria-hidden="true">
+        {progress}
+      </span>
       <button
         type="button"
         className="reader-scrubber-step"
@@ -163,6 +254,22 @@ export function ReaderFilament({
   );
 }
 
+export function ReaderReturnChip({ backTitle, goBack }: Pick<HudProps, "backTitle" | "goBack">) {
+  if (backTitle === undefined) return null;
+  return (
+    <button
+      type="button"
+      className="reader-float reader-back rounded-[var(--ps-radius-float)]"
+      data-reader-interactive="true"
+      title={backTitle}
+      onClick={goBack}
+    >
+      <Icon name="arrow-left" size={15} />
+      返回原位置
+    </button>
+  );
+}
+
 export function ReaderHud(props: HudProps) {
   const {
     reader,
@@ -181,7 +288,6 @@ export function ReaderHud(props: HudProps) {
   const {
     book,
     chapters,
-    bookmarks,
     prefs,
     onUpdatePrefs,
     onToggleHideAnnotations,
@@ -191,35 +297,38 @@ export function ReaderHud(props: HudProps) {
   const chapter = chapters[ordinal]!;
   const isCoReading = book.origin === "coreading";
   const showChapterSubtitle = chapter.title.trim() !== book.title.trim();
-  const bookmarked = bookmarks.some((b) => b.chapterIndex === chapter.index);
+  const { viewport, overallPercent } = props;
+  const [paragraphIndex, setParagraphIndex] = useState<number>();
+  useLayoutEffect(() => {
+    if (!reader.bookmarks.some((b) => b.chapterIndex === chapter.index)) return;
+    setParagraphIndex(viewport.current?.snapshot().paragraphIndex);
+  }, [viewport, reader.bookmarks, chapter.index, overallPercent]);
+  const bookmarked = !!bookmarkAtPosition(reader, chapter.index, paragraphIndex);
   const toggleLabel = book.hideAnnotations ? "显示批注" : "隐藏批注";
   const quote = excerptPrefix(
     chapter.paragraphs.find((p) => !p.hasHeimu && p.text.trim())?.text ?? "",
     140,
   );
-  const actions: { icon: ClientIconName; label: string; run: () => void }[] = [
-    { icon: "file-text", label: "全书备忘", run: openMemo },
-    { icon: "book-open", label: "生成 3:4 读完藏书票", run: openFinis },
+  const actions: { label: string; run: () => void }[] = [
+    { label: "全书备忘", run: openMemo },
+    { label: "读完藏书票", run: openFinis },
   ];
-  if (book.format === "TXT") {
-    actions.push({ icon: "type", label: "文本编码", run: () => openDrawer("encoding") });
+  if (book.format === "TXT" && reader.onReloadWithEncoding) {
+    actions.push({ label: "文本编码", run: () => openDrawer("encoding") });
   }
   if (quote && !isCoReading) {
     actions.push({
-      icon: "share",
-      label: "分享摘句到书友圈",
+      label: "分享书摘到书友圈",
       run: () => onShareExcerptToCircle(quote, chapter.title),
     });
     if (onSendExcerptToSalon && reader.isLoggedIn)
       actions.push({
-        icon: "pen-line",
         label: "发到展厅随笔",
         run: () => onSendExcerptToSalon(quote),
       });
   }
   actions.push({
-    icon: "maximize",
-    label: prefs.immersiveHideStatusBar ? "退出沉浸，显示状态栏" : "全屏沉浸，隐藏状态栏",
+    label: prefs.immersiveHideStatusBar ? "显示状态栏" : "隐藏状态栏",
     run: () => onUpdatePrefs({ immersiveHideStatusBar: !prefs.immersiveHideStatusBar }),
   });
   return (
@@ -233,7 +342,7 @@ export function ReaderHud(props: HudProps) {
         />
       )}
       <header className="reader-hud reader-top ps-hud-top">
-        <button type="button" aria-label="返回书架" onClick={leave}>
+        <button type="button" className="ps-action-btn" aria-label="返回书架" onClick={leave}>
           <Icon name="arrow-left" size={20} />
         </button>
         <div className="min-w-0 flex-1 px-1 text-center">
@@ -244,7 +353,8 @@ export function ReaderHud(props: HudProps) {
         </div>
         <button
           type="button"
-          aria-label={bookmarked ? "取消本章书签" : "添加书签"}
+          className="ps-action-btn"
+          aria-label={bookmarked ? "移除书签" : "添加书签"}
           aria-pressed={bookmarked}
           onClick={bookmark}
         >
@@ -253,8 +363,10 @@ export function ReaderHud(props: HudProps) {
         {isCoReading && (
           <button
             type="button"
+            className="ps-action-btn"
             aria-label={toggleLabel}
             title={toggleLabel}
+            aria-pressed={book.hideAnnotations}
             onClick={() => onToggleHideAnnotations(!book.hideAnnotations)}
           >
             <Icon name={book.hideAnnotations ? "eye-off" : "eye"} size={19} />
@@ -263,6 +375,7 @@ export function ReaderHud(props: HudProps) {
         )}
         <button
           type="button"
+          className="ps-action-btn"
           aria-label="更多阅读选项"
           aria-expanded={menuOpen}
           onClick={() => setMenu(!menuOpen)}
@@ -270,7 +383,14 @@ export function ReaderHud(props: HudProps) {
           <Icon name="more-horizontal" size={20} />
         </button>
         {menuOpen && (
-          <div className="reader-menu reader-float">
+          <div
+            className="reader-menu reader-float"
+            style={{
+              width: "min(280px, calc(100vw - 16px))",
+              maxWidth: "calc(100vw - 16px)",
+              boxSizing: "border-box",
+            }}
+          >
             <label className="reader-rest-setting">
               休息提醒
               <select
@@ -286,16 +406,16 @@ export function ReaderHud(props: HudProps) {
                 <option value={45}>45 分钟</option>
               </select>
             </label>
-            {actions.map(({ label, icon, run }) => (
+            {actions.map(({ label, run }) => (
               <button
                 type="button"
+                className="ps-action-btn"
                 key={label}
                 onClick={() => {
                   setMenu(false);
                   run();
                 }}
               >
-                <Icon name={icon} size={16} />
                 {label}
               </button>
             ))}
@@ -307,16 +427,7 @@ export function ReaderHud(props: HudProps) {
       </header>
       <footer className="reader-hud reader-bottom ps-hud-bottom">
         <div className="relative mx-auto max-w-[760px]">
-          {backTitle !== undefined && (
-            <button
-              type="button"
-              className="reader-float reader-back"
-              title={backTitle}
-              onClick={goBack}
-            >
-              回到刚才的位置
-            </button>
-          )}
+          <ReaderReturnChip backTitle={backTitle} goBack={goBack} />
           <ReaderScrubber {...props} />
           <nav
             aria-label="阅读工具"
@@ -330,7 +441,12 @@ export function ReaderHud(props: HudProps) {
                 ["notes", isCoReading ? "笔记·批注" : "笔记", "pen-line"],
               ] as const
             ).map(([kind, label, icon]) => (
-              <button type="button" key={kind} onClick={() => openDrawer(kind)}>
+              <button
+                type="button"
+                key={kind}
+                className="ps-action-btn"
+                onClick={() => openDrawer(kind)}
+              >
                 <Icon name={icon} size={18} />
                 {label}
               </button>
@@ -359,10 +475,10 @@ export function ReadingRestBanner({
     >
       <span role="status">{message}</span>
       <div>
-        <button type="button" className="reader-action" onClick={snooze}>
+        <button type="button" className="ps-action-btn" onClick={snooze}>
           稍后提醒
         </button>
-        <button type="button" className="reader-reaction" onClick={dismiss}>
+        <button type="button" className="ps-action-btn" onClick={dismiss}>
           关闭提醒
         </button>
       </div>

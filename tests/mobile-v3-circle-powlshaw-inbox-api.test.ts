@@ -16,6 +16,11 @@ import {
   seedSalonPost,
 } from "./helpers/p2-db";
 import { hashSessionToken } from "../apps/web/src/server/auth/session";
+import * as publicBadges from "../apps/web/src/server/auth/public-badges";
+import { loadInboxPage } from "../apps/web/src/server/notifications/inbox";
+import { hashInboxRssToken, renderInboxRss } from "../apps/web/src/server/notifications/rss";
+import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../apps/web/src/server/reading/bubbles";
+import { createSalonReply, deleteSalonReply } from "../apps/web/src/server/salon/write";
 import { GET as feed } from "../apps/web/src/app/api/mobile/circle/feed/route";
 import { POST as validate } from "../apps/web/src/app/api/mobile/circle/validate/route";
 import {
@@ -78,7 +83,10 @@ beforeEach(async () => {
     await db.execute({ sql: "UPDATE sessions SET session_kind='device' WHERE id=?", args: [id] });
   }
 });
-afterEach(() => db.close());
+afterEach(() => {
+  vi.restoreAllMocks();
+  db.close();
+});
 
 async function call<I extends Id>(
   id: I,
@@ -118,6 +126,19 @@ async function ok<I extends Id>(id: I, input: Record<string, unknown> = {}, toke
 }
 
 type SuccessData<T> = T extends { ok: true; data: infer D } ? D : never;
+
+it("propagates Next prerender aborts and logs only the operation and code on real failures", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const abort = Object.assign(new Error("prerender"), { digest: "DYNAMIC_SERVER_USAGE" });
+  vi.spyOn(db, "execute")
+    .mockRejectedValueOnce(abort)
+    .mockRejectedValueOnce(new Error("internal detail"));
+  const id = "GET powlshaw/salon/list";
+  await expect(call(id, {}, "")).rejects.toBe(abort);
+  expect(log).not.toHaveBeenCalled();
+  await call(id, {}, "", 500);
+  expect(log.mock.calls).toEqual([[id, "internal_error"]]);
+});
 
 it("requires a live device and rejects mixed credentials for every private operation", async () => {
   for (const id of Object.keys(handlers) as Id[]) {
@@ -405,7 +426,7 @@ it("deduplicates excerpts, replies and desired-state reactions, including stale 
   await call("POST circle/excerpts/reply", { ...reply, operationId: "later" }, "bob", 404);
 });
 
-it("checks live D94 membership and takedowns on bubble feed and validation", async () => {
+async function seedBubbleWithInteractions(id = "m") {
   await seedReadingBook(db, {
     id: "bk",
     slug: "novel",
@@ -419,14 +440,21 @@ it("checks live D94 membership and takedowns on bubble feed and validation", asy
     "INSERT INTO reading_enrollments(id,user_id,book_id,enrolled_at,updated_at) VALUES('e','alice','bk','now','now')",
   );
   await db.execute(
-    "INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,note_text,visibility,created_at,updated_at) VALUES('m','book_chapter','ch','alice','Alice','q','note','co_reading_shared','now','now')",
+    "INSERT INTO margin_bubbles(id,target_type,target_id,user_id,display_name,quote_exact,note_text,visibility,created_at,updated_at) VALUES(?,'book_chapter','ch','alice','Alice','q','note','co_reading_shared','now','now')",
+    [id],
   );
   await db.execute(
-    "INSERT INTO margin_bubble_reactions(id,bubble_id,user_id,display_name,kind,created_at) VALUES('r','m','alice','Alice','agree','2026-01-01T00:00:00Z')",
+    "INSERT INTO margin_bubble_reactions(id,bubble_id,user_id,display_name,kind,created_at) VALUES('r',?,'alice','Alice','agree','2026-01-01T00:00:00Z')",
+    [id],
   );
   await db.execute(
-    "INSERT INTO margin_bubble_replies(id,bubble_id,user_id,display_name,content_text,created_at) VALUES('q','m','alice','Alice','hello','2026-01-01T00:00:00Z')",
+    "INSERT INTO margin_bubble_replies(id,bubble_id,user_id,display_name,content_text,created_at) VALUES('q',?,'alice','Alice','hello','2026-01-01T00:00:00Z')",
+    [id],
   );
+}
+
+it("checks live D94 membership and takedowns on bubble feed and validation", async () => {
+  await seedBubbleWithInteractions();
   const refs = [{ kind: "bubble", entityRef: "m" }];
   expect((await ok("GET circle/feed", {}, "bob")).items).toEqual([]);
   await db.execute("UPDATE reading_books SET deleted_at='now'");
@@ -442,6 +470,97 @@ it("checks live D94 membership and takedowns on bubble feed and validation", asy
   await db.execute("UPDATE reading_books SET status='taken_down'");
   expect((await ok("GET circle/feed")).items).toEqual([]);
   expect(await ok("POST circle/validate", { refs })).toEqual({ valid: [] });
+});
+
+it.each([
+  ["takedown", "UPDATE reading_books SET status='taken_down'"],
+  ["membership loss", "DELETE FROM reading_enrollments"],
+  ["private visibility", "UPDATE margin_bubbles SET visibility='private_self'"],
+  ["withdrawal", "UPDATE margin_bubbles SET note_text=?"],
+] as const)("drops the bubble and its interactions after mid-feed %s", async (reason, sql) => {
+  // A still-visible entry behind the revoked page boundary must remain reachable.
+  await ok("POST circle/excerpts", {
+    shareId: await share("kept"),
+    operationId: "kept-excerpt",
+    quoteText: "保留",
+    noteText: "",
+    visibility: "public",
+    expectedRevision: 0,
+  });
+  await seedBubbleWithInteractions("0-bubble");
+  const load = publicBadges.loadPublicAccountBadges;
+  // The reply badges load first. Revoke only after the feed author's badge has loaded.
+  const badges = vi
+    .spyOn(publicBadges, "loadPublicAccountBadges")
+    .mockImplementationOnce(load)
+    .mockImplementationOnce(async (...args) => {
+      const result = await load(...args);
+      await db.execute({
+        sql,
+        args: reason === "withdrawal" ? [WITHDRAWN_BUBBLE_PLACEHOLDER] : [],
+      });
+      return result;
+    });
+  const page = await ok("GET circle/feed", { limit: 1 });
+  expect(badges).toHaveBeenCalledTimes(2);
+  expect(page.items).toEqual([]);
+  expect(page.nextCursor).not.toBeNull();
+  expect(page.nextCursor?.id).not.toBe("0-bubble");
+  // Rejoining must not replay the boundary row, even when its ID sorts before the redacted ID.
+  if (reason === "membership loss") {
+    await db.execute(
+      "INSERT INTO reading_enrollments(id,user_id,book_id,enrolled_at,updated_at) VALUES('rejoined','alice','bk','now','now')",
+    );
+  }
+  const next = await ok("GET circle/feed", { cursor: page.nextCursor });
+  expect(next.items).toMatchObject([{ kind: "excerpt", excerpt: { quoteText: "保留" } }]);
+  expect(next.nextCursor).toBeNull();
+});
+
+it("applies D94 to mobile inbox, web inbox, counts and RSS, including former authors", async () => {
+  await seedBubbleWithInteractions();
+  await db.execute({
+    sql: "UPDATE users SET inbox_rss_token_hash=? WHERE id='alice'",
+    args: [hashInboxRssToken("fixture")],
+  });
+  await db.execute(`INSERT INTO notifications
+    (id,recipient_user_id,type,actor_display,target_type,target_id,target_url,excerpt,created_at)
+    VALUES ('notice','alice','bubble_replied','成员','bubble','m','/reading/novel','notice-text','2026-01-01T00:00:00Z')`);
+  async function check(visible: boolean) {
+    const unreadCount = Number(visible);
+    const items = visible ? [{ notificationRef: "notice" }] : [];
+    expect(await ok("GET inbox/list")).toMatchObject({ unreadCount, items });
+    expect(await ok("GET inbox/summary")).toEqual({ unreadCount });
+    expect(await loadInboxPage(db, "alice", { filter: "all" })).toMatchObject({
+      ok: true,
+      unreadCount,
+      items,
+    });
+    const rss = await renderInboxRss(db, "fixture");
+    expect(rss?.includes("notice-text")).toBe(visible);
+  }
+
+  await db.execute("UPDATE reading_books SET status='active'");
+  await check(true);
+  await db.execute("UPDATE reading_books SET deleted_at='now'");
+  await check(true);
+  await db.execute("DELETE FROM reading_enrollments");
+  await check(false);
+  await db.execute("UPDATE reading_books SET deleted_at=NULL");
+  await check(true); // Unenrolled author on a live book.
+  await db.execute("UPDATE margin_bubbles SET user_id='bob'");
+  await check(false);
+  await db.execute(
+    "UPDATE reading_books SET status='concluded',access_mode='concluded_members_readonly'",
+  );
+  await check(true);
+  await db.execute("UPDATE margin_bubbles SET user_id='alice'");
+  await db.execute("UPDATE reading_books SET status='active',taken_down_at='now'");
+  await check(false);
+  await db.execute("UPDATE reading_books SET taken_down_at=NULL,deleted_from_status='taken_down'");
+  await check(false);
+  await db.execute("UPDATE reading_books SET deleted_from_status=NULL,status='taken_down'");
+  await check(false);
 });
 
 it("paginates published bulletins starting with the pinned changelog", async () => {
@@ -535,6 +654,140 @@ it("supports guest browsing, member-only posts, folios and atomic outbox note an
     (await ok("GET powlshaw/salon/detail", { postRef, cursor: page.replies.nextCursor }, ""))
       .replies.items,
   ).toHaveLength(1);
+});
+
+it("keeps recent in publication order while reply follows real inserts and deletions", async () => {
+  await seedSalonPost(db, {
+    id: "older-post",
+    userId: "alice",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    lastActivityAt: "2026-01-01T00:00:00.000Z",
+  });
+  await seedSalonPost(db, {
+    id: "newer-post",
+    userId: "alice",
+    createdAt: "2026-02-01T00:00:00.000Z",
+    lastActivityAt: "2026-02-01T00:00:00.000Z",
+  });
+  const actor = { id: "bob", username: "bob", role: "member", status: "active" } as const;
+  const postId = "older-post";
+  const added = await createSalonReply(db, {
+    actor,
+    postId,
+    rawInput: { contentMarkdown: "Reply", parentReplyId: null },
+    now: new Date("2026-03-01T00:00:00.000Z"),
+  });
+  if (!added.ok) throw new Error(added.code);
+  const recent = await ok("GET powlshaw/salon/list", { sort: "recent" }, "");
+  expect(await ok("GET powlshaw/salon/list", {}, "")).toEqual(recent);
+  expect(recent.items).toMatchObject([
+    { postRef: "newer-post" },
+    { postRef: postId, replyCount: 1, lastReplyAt: "2026-03-01T00:00:00.000Z" },
+  ]);
+
+  const first = await ok("GET powlshaw/salon/list", { sort: "reply", limit: 1 }, "");
+  expect(first.items).toMatchObject([
+    { postRef: "older-post", lastReplyAt: "2026-03-01T00:00:00.000Z" },
+  ]);
+  expect(first.nextCursor).not.toBeNull();
+
+  const second = await ok(
+    "GET powlshaw/salon/list",
+    { sort: "reply", limit: 1, cursor: first.nextCursor },
+    "",
+  );
+  expect(second.items).toMatchObject([
+    { postRef: "newer-post", lastReplyAt: "2026-02-01T00:00:00.000Z" },
+  ]);
+  expect(second.nextCursor).toBeNull();
+  const removed = await deleteSalonReply(db, {
+    actor,
+    postId,
+    replyId: added.replyId,
+    now: new Date("2026-03-02T00:00:00.000Z"),
+  });
+  expect(removed.ok).toBe(true);
+  const restored = await ok("GET powlshaw/salon/list", { sort: "reply" }, "");
+  expect(restored.items).toMatchObject([
+    { postRef: "newer-post" },
+    { postRef: postId, replyCount: 0, lastReplyAt: "2026-01-01T00:00:00.000Z" },
+  ]);
+});
+
+it.each(["recent", "reply"])("merges filtered folios across tied %s cursors", async (sort) => {
+  const stamp = "2026-05-01T00:00:00.000Z";
+  for (const id of ["z", "a"]) {
+    await seedSalonPost(db, { id, userId: "alice", createdAt: stamp, lastActivityAt: stamp });
+  }
+  await db.execute("UPDATE salon_posts SET channel='folios'");
+  await seedWork(db, { slug: "tied", visibility: "published", initialPublishedAt: stamp });
+  await seedWork(db, {
+    slug: "other-month",
+    visibility: "published",
+    initialPublishedAt: "2026-06-01T00:00:00.000Z",
+  });
+  await seedWork(db, { slug: "hidden", visibility: "members_only", initialPublishedAt: stamp });
+  await db.execute("UPDATE works SET folio_listed=1,folio_pinned=slug<>'tied'");
+  const input = { kind: "folio", month: "2026-05", sort, limit: 1 };
+  let cursor: unknown = null;
+  for (const postRef of ["z", "work:tied", "a"]) {
+    const page = await ok("GET powlshaw/salon/list", { ...input, cursor }, "");
+    expect(page.items.map((item) => item.postRef)).toEqual([postRef]);
+    cursor = page.nextCursor;
+  }
+  expect(cursor).toBeNull();
+  await call("GET powlshaw/salon/list", { ...input, cursor: { id: "a", sortKey: 1 } }, "", 400);
+});
+
+it("keeps reply sorting and cursors stable for every Salon kind", async () => {
+  const kinds = [
+    ["note", "notes"],
+    ["thread", "threads"],
+    ["folio", "folios"],
+  ] as const;
+  const tiedAt = "2026-05-01T00:00:00.000Z";
+
+  for (const [kind, channel] of kinds) {
+    for (const id of [`${kind}-a`, `${kind}-b`, `${kind}-c`]) {
+      await seedSalonPost(db, {
+        id,
+        userId: "alice",
+        channel: channel === "folios" ? "notes" : channel,
+        createdAt: tiedAt,
+        lastActivityAt: tiedAt,
+      });
+      await db.execute({
+        sql: "UPDATE salon_posts SET channel=?, is_pinned=? WHERE id=?",
+        args: [channel, id.endsWith("-c") ? 0 : 1, id],
+      });
+    }
+    for (const [postId, replyId] of [
+      [`${kind}-a`, `${kind}-reply-a`],
+      [`${kind}-b`, `${kind}-reply-b`],
+    ] as const)
+      await db.execute({
+        sql: `INSERT INTO salon_replies
+          (id,post_id,user_id,author_id,display_name,content_html,created_at)
+          VALUES(?,?,?,?,?,?,?)`,
+        args: [replyId, postId, "bob", null, "Bob", "<p>Reply</p>", tiedAt],
+      });
+  }
+
+  for (const [kind] of kinds) {
+    const seen: string[] = [];
+    let cursor: unknown;
+    for (;;) {
+      const page = await ok(
+        "GET powlshaw/salon/list",
+        { kind, sort: "reply", limit: 1, ...(cursor ? { cursor } : {}) },
+        "",
+      );
+      seen.push(...page.items.map((item) => item.postRef));
+      if (!page.nextCursor) break;
+      cursor = page.nextCursor;
+    }
+    expect(seen).toEqual([`${kind}-b`, `${kind}-a`, `${kind}-c`]);
+  }
 });
 
 it("keeps the library public-only for all viewers, including requested chapters", async () => {

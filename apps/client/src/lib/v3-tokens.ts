@@ -1,3 +1,6 @@
+/// <reference types="vite/client" />
+
+import { preinit } from "react-dom";
 import {
   deriveEffectiveTheme as deriveContractEffectiveTheme,
   fnv1a32Utf8,
@@ -45,8 +48,8 @@ export const INTERFACE_PAPERS: readonly InterfacePaperSpec[] = [
     key: "washi",
     dayLabel: "暖白",
     nightLabel: "暖灰",
-    day: { page: "#f7f6f3", sheet: "#fefdfb", whisper: "#f2efe8", ink: "#1b1a18" },
-    night: { page: "#161412", sheet: "#221f1c", whisper: "#292521", ink: "#ebe6de" },
+    day: { page: "#f7f6f3", sheet: "#fbfaf7", whisper: "#efede7", ink: "#1b1a18" },
+    night: { page: "#121315", sheet: "#191b1e", whisper: "#222428", ink: "#eceae4" },
   },
   {
     key: "porcelain",
@@ -77,7 +80,7 @@ export const SHELL_SURFACE_RAILS: Readonly<{
 }> = {
   day: "#f3f1ec",
   night: {
-    washi: "#12110f",
+    washi: "#0e0f11",
     porcelain: "#101113",
     dawn: "#0d1116",
     gallery: "#101012",
@@ -104,11 +107,11 @@ export const DAY_READING_PAPERS: readonly ReadingPaperSpec[] = [
     key: "default",
     label: "纯白",
     sheet: "#ffffff",
-    whisper: "#f4f2ec",
+    whisper: "#f2f0e9",
     ink1: "#1b1a18",
-    ink2: "#53504a",
-    ink3: "#716d65",
-    borderControl: "#807b73",
+    ink2: "#504d47",
+    ink3: "#6b675f",
+    borderControl: "#7d7870",
     redDisplay: "#b2342c",
     redText: "#9e2a22",
     salonText: "#2b665b",
@@ -118,11 +121,11 @@ export const DAY_READING_PAPERS: readonly ReadingPaperSpec[] = [
     key: "warm",
     label: "米白",
     sheet: "#faf5ea",
-    whisper: "#f2ebdc",
+    whisper: "#f1e9da",
     ink1: "#221e17",
-    ink2: "#52493d",
-    ink3: "#6a6052",
-    borderControl: "#7a7061",
+    ink2: "#51483b",
+    ink3: "#6b5f51",
+    borderControl: "#796f60",
     redDisplay: "#ad322a",
     redText: "#992820",
     salonText: "#275e54",
@@ -135,8 +138,8 @@ export const DAY_READING_PAPERS: readonly ReadingPaperSpec[] = [
     whisper: "#e4efe7",
     ink1: "#19231d",
     ink2: "#44534a",
-    ink3: "#5b6c62",
-    borderControl: "#6e7f75",
+    ink3: "#5c6b61",
+    borderControl: "#6d7e74",
     redDisplay: "#ad322a",
     redText: "#992820",
     salonText: "#255b51",
@@ -146,11 +149,11 @@ export const DAY_READING_PAPERS: readonly ReadingPaperSpec[] = [
     key: "mist",
     label: "浅灰",
     sheet: "#f1f2f3",
-    whisper: "#e7e9eb",
+    whisper: "#e6e8ea",
     ink1: "#1c1e1e",
     ink2: "#4c5050",
-    ink3: "#636767",
-    borderControl: "#747979",
+    ink3: "#626767",
+    borderControl: "#737878",
     redDisplay: "#ad322a",
     redText: "#992820",
     salonText: "#255b51",
@@ -160,7 +163,7 @@ export const DAY_READING_PAPERS: readonly ReadingPaperSpec[] = [
     key: "sepia",
     label: "暖黄",
     sheet: "#f5eee0",
-    whisper: "#ece2cf",
+    whisper: "#ebe1cd",
     ink1: "#272017",
     ink2: "#524536",
     ink3: "#665847",
@@ -176,12 +179,12 @@ export const NIGHT_READING_PAPERS: readonly ReadingPaperSpec[] = [
   {
     key: "default",
     label: "深灰",
-    sheet: "#1c1a18",
-    whisper: "#22201d",
-    ink1: "#e4dfd6",
-    ink2: "#b8b1a5",
-    ink3: "#978f83",
-    borderControl: "#7e786e",
+    sheet: "#191b1e",
+    whisper: "#222428",
+    ink1: "#eceae4",
+    ink2: "#c2c0ba",
+    ink3: "#9b9a96",
+    borderControl: "#8d8d94",
     redDisplay: "#cc6258",
     redText: "#f09f95",
     salonText: "#82c2b5",
@@ -190,12 +193,12 @@ export const NIGHT_READING_PAPERS: readonly ReadingPaperSpec[] = [
   {
     key: "warm",
     label: "暖黑",
-    sheet: "#221e19",
-    whisper: "#29241e",
-    ink1: "#e4dbce",
-    ink2: "#baaea0",
-    ink3: "#9d9180",
-    borderControl: "#877b6b",
+    sheet: "#211e1a",
+    whisper: "#292622",
+    ink1: "#e8e2d9",
+    ink2: "#bbb4a9",
+    ink3: "#9b9388",
+    borderControl: "#8c8478",
     redDisplay: "#d1685e",
     redText: "#f2a49a",
     salonText: "#87c6b9",
@@ -206,10 +209,10 @@ export const NIGHT_READING_PAPERS: readonly ReadingPaperSpec[] = [
     label: "墨绿",
     sheet: "#1a211e",
     whisper: "#212a26",
-    ink1: "#dce5df",
-    ink2: "#aebcb3",
-    ink3: "#90a095",
-    borderControl: "#798a7f",
+    ink1: "#e0e8e2",
+    ink2: "#b1bdb4",
+    ink3: "#929f96",
+    borderControl: "#7e8c82",
     redDisplay: "#cc645a",
     redText: "#f0a096",
     salonText: "#84c5b8",
@@ -220,10 +223,10 @@ export const NIGHT_READING_PAPERS: readonly ReadingPaperSpec[] = [
     label: "深蓝",
     sheet: "#1d2024",
     whisper: "#24282e",
-    ink1: "#dce2e8",
-    ink2: "#b0b9c3",
-    ink3: "#929da9",
-    borderControl: "#7d8996",
+    ink1: "#e1e6eb",
+    ink2: "#b3bcc5",
+    ink3: "#969fa9",
+    borderControl: "#828d99",
     redDisplay: "#cc645a",
     redText: "#f0a096",
     salonText: "#84c5b8",
@@ -232,12 +235,12 @@ export const NIGHT_READING_PAPERS: readonly ReadingPaperSpec[] = [
   {
     key: "obsidian",
     label: "纯黑",
-    sheet: "#151514",
-    whisper: "#21211f",
-    ink1: "#dbd7cf",
-    ink2: "#aaa59c",
-    ink3: "#928d84",
-    borderControl: "#77736a",
+    sheet: "#151618",
+    whisper: "#212226",
+    ink1: "#e4e4e6",
+    ink2: "#adaeb4",
+    ink3: "#96979e",
+    borderControl: "#81828a",
     redDisplay: "#ca6258",
     redText: "#eea096",
     salonText: "#7fc0b3",
@@ -252,6 +255,14 @@ export interface ReadingFontPreset {
   readonly opticalScale: number;
   readonly cssFamily: string;
   readonly source: "bundled" | "system" | "custom";
+}
+
+// React shares one stylesheet link per URL, including during repeated renders.
+// Readers can resolve a saved font before the typography drawer ever mounts.
+export function ensureOptionalReadingFontsLoaded() {
+  if (typeof document === "undefined") return;
+  const href = import.meta.env?.DEV ? "/fonts-optional.css" : "./fonts-optional.css";
+  preinit(href, { as: "style" });
 }
 
 export const READING_FONT_PRESETS: readonly ReadingFontPreset[] = [
@@ -277,8 +288,10 @@ export const READING_FONT_PRESETS: readonly ReadingFontPreset[] = [
     label: "朱雀仿宋",
     sample: "微风拂过素纸，行间留白如晨光。",
     opticalScale: 1.05,
-    cssFamily:
-      '"PS-CJK-Punct-Fangsong", "Newsreader", "Zhuque Fangsong", "STFangsong", "FangSong", serif',
+    get cssFamily() {
+      ensureOptionalReadingFontsLoaded();
+      return '"PS-CJK-Punct-Fangsong", "Newsreader", "Zhuque Fangsong", "STFangsong", "FangSong", serif';
+    },
     source: "bundled",
   },
   {
@@ -286,7 +299,10 @@ export const READING_FONT_PRESETS: readonly ReadingFontPreset[] = [
     label: "霞鹜文楷",
     sample: "微风拂过素纸，行间留白如晨光。",
     opticalScale: 1.03,
-    cssFamily: '"PS-CJK-Punct-Wenkai", "LXGW WenKai", "Kaiti SC", "STKaiti", serif',
+    get cssFamily() {
+      ensureOptionalReadingFontsLoaded();
+      return '"PS-CJK-Punct-Wenkai", "LXGW WenKai", "Kaiti SC", "STKaiti", serif';
+    },
     source: "bundled",
   },
   {
@@ -341,62 +357,97 @@ export function resolveRailSurfaceHex(paper: InterfacePaper, isDark: boolean): s
   return isDark ? SHELL_SURFACE_RAILS.night[paper] : SHELL_SURFACE_RAILS.day;
 }
 
-export function resolveReadingPaperPalette(params: {
-  readonly isDark: boolean;
-  readonly dayPaper: DayReadingPaper;
-  readonly nightPaper: NightReadingPaper;
-  readonly extraDim: ExtraDimLevel;
-}): ReadingPaperSpec & { readonly grayMark: string } {
-  if (!params.isDark) {
-    const day = DAY_READING_PAPERS.find((p) => p.key === params.dayPaper) ?? DAY_READING_PAPERS[1]!;
-    return { ...day, grayMark: day.ink2 };
-  }
-  const night =
-    NIGHT_READING_PAPERS.find((p) => p.key === params.nightPaper) ?? NIGHT_READING_PAPERS[4]!;
-  if (params.extraDim === 0) {
-    return { ...night, grayMark: night.ink2 };
-  }
-  const solved = solveExtraDim(night, params.extraDim);
-  const strokeFor = (c: MarkColor) =>
-    solved.states.find((s) => s.color === c)?.stroke ?? night.ink2;
-  return {
-    ...night,
-    sheet: solved.sheet,
-    whisper:
-      params.extraDim === 45 ? "#181817" : params.extraDim === 30 ? "#1c1b19" : night.whisper,
-    ink1: solved.body,
-    ink2: solved.secondary,
-    ink3: solved.muted,
-    redDisplay: strokeFor("red"),
-    redText: solved.shared,
-    salonText: strokeFor("green"),
-    yellowMark: strokeFor("yellow"),
-    grayMark: strokeFor("gray"),
-  };
-}
+const DEFAULT_DAY_PAPER = "default";
+const DEFAULT_NIGHT_PAPER = "obsidian";
 
-export function deriveEffectiveTheme(params: {
+interface ThemeInput {
   readonly themePreference: ThemePreference;
   readonly systemTheme: "light" | "dark";
   readonly extraDim: ExtraDimLevel;
   readonly isComic?: boolean;
-}): "light" | "dark" {
+}
+
+function resolveAppearance(
+  params: ThemeInput,
+  dayPaper: DayReadingPaper = DEFAULT_DAY_PAPER,
+  nightPaper: NightReadingPaper = DEFAULT_NIGHT_PAPER,
+) {
   return deriveContractEffectiveTheme(
     {
       themePreference: params.themePreference,
-      dayPaper: "warm",
-      nightPaper: "obsidian",
+      dayPaper,
+      nightPaper,
       extraDim: params.extraDim,
       appearanceRevision: 0,
     },
     params.systemTheme,
     params.isComic ? "comic" : "text",
-  ).theme;
+  );
 }
 
-export function getReadingSurfaceCssVars(
-  palette: ReadingPaperSpec & { readonly grayMark: string },
-): Record<string, string> {
+export function deriveEffectiveTheme(params: ThemeInput): "light" | "dark" {
+  return resolveAppearance(params).theme;
+}
+
+interface ReadingPalette extends ReadingPaperSpec {
+  readonly theme: "light" | "dark";
+  readonly extraDim: ExtraDimLevel;
+  readonly greenMark: string;
+  readonly grayMark: string;
+}
+
+// Only the five built-in night papers and three nonzero levels reach the solver.
+const dimmedPalettes = new Map<string, ReadingPalette>();
+
+export function resolveReadingPaperPalette(params: {
+  readonly isDark: boolean;
+  readonly dayPaper: DayReadingPaper;
+  readonly nightPaper: NightReadingPaper;
+  readonly extraDim: ExtraDimLevel;
+}): ReadingPalette {
+  const preferred = params.isDark ? "dark" : "light";
+  const { theme, paper, extraDim } = resolveAppearance(
+    { themePreference: preferred, systemTheme: preferred, extraDim: params.extraDim },
+    params.dayPaper,
+    params.nightPaper,
+  );
+  const papers = theme === "dark" ? NIGHT_READING_PAPERS : DAY_READING_PAPERS;
+  const fallback = theme === "dark" ? DEFAULT_NIGHT_PAPER : DEFAULT_DAY_PAPER;
+  const base = papers.find((p) => p.key === paper) ?? papers.find((p) => p.key === fallback)!;
+  if (extraDim === 0) {
+    return { ...base, theme, extraDim, greenMark: base.salonText, grayMark: base.ink2 };
+  }
+
+  const key = `${base.key}:${extraDim}`;
+  const cached = dimmedPalettes.get(key);
+  if (cached) return cached;
+  const solved = solveExtraDim(base, extraDim);
+  const strokeFor = (c: MarkColor) => solved.states.find((s) => s.color === c)!.stroke;
+  // The body constraint (5.2:1 across all solved fills) also leaves room for
+  // the lighter whisper surface. The stroke constraint alone is only 3.15:1.
+  const salonText = solveExtraDim({ ...base, ink1: base.salonText }, extraDim).body;
+  const palette = {
+    ...base,
+    theme,
+    extraDim,
+    sheet: solved.sheet,
+    whisper: extraDim === 45 ? "#181817" : extraDim === 30 ? "#1c1b19" : base.whisper,
+    ink1: solved.body,
+    ink2: solved.secondary,
+    ink3: solved.muted,
+    redDisplay: strokeFor("red"),
+    redText: solved.shared,
+    salonText,
+    greenMark: strokeFor("green"),
+    yellowMark: strokeFor("yellow"),
+    grayMark: strokeFor("gray"),
+  };
+  dimmedPalettes.set(key, palette);
+  return palette;
+}
+
+export function getReadingSurfaceCssVars(palette: ReadingPalette): Record<string, string> {
+  const dark = palette.theme === "dark";
   return {
     "--bg-page": palette.sheet,
     "--bg-sheet": palette.sheet,
@@ -409,8 +460,15 @@ export function getReadingSurfaceCssVars(
     "--accent-vermilion-ink": palette.redText,
     "--zone-salon-ink": palette.salonText,
     "--ps-mark-red": palette.redDisplay,
-    "--ps-mark-green": palette.salonText,
+    "--ps-mark-green": palette.greenMark,
     "--ps-mark-yellow": palette.yellowMark,
     "--ps-mark-gray": palette.grayMark,
+    // Bind all four hues here, even when the shell follows a different OS theme.
+    "--ps-fill-red": dark ? palette.redDisplay : "#dc5b4a",
+    "--ps-fill-green": dark ? palette.greenMark : "#4fa58f",
+    "--ps-fill-yellow": dark ? palette.yellowMark : "#eaa91c",
+    "--ps-fill-gray": dark ? palette.grayMark : "#8a8375",
+    // solveExtraDim verifies strokes and text on fills up to 14%.
+    "--ps-fill-strength": palette.extraDim > 0 ? "14%" : dark ? "24%" : "36%",
   };
 }

@@ -600,5 +600,10 @@ it("keeps the contrast and static audit at zero violations", () => {
   const report = execFileSync(process.execPath, ["apps/web/scripts/verify-tokens-contrast.mjs"], {
     encoding: "utf8",
   });
-  expect(report).toContain(" 0 violations:");
-});
+  const marker = " 0 violations:";
+  expect(report).toContain(marker);
+  const summary = JSON.parse(report.slice(report.lastIndexOf(marker) + marker.length));
+  expect(summary.legacyAssertions).toBeGreaterThanOrEqual(2924);
+  expect(summary.v3.assertions).toBeGreaterThanOrEqual(928);
+  expect(summary.totalAssertions).toBe(summary.legacyAssertions + summary.v3.assertions);
+}, 20_000);

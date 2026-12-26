@@ -832,32 +832,145 @@ async function readArchiveEntries(bytes: Uint8Array): Promise<Map<string, Uint8A
   return entries;
 }
 
-export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
-  const entries = await readArchiveEntries(bytes);
+const RASTER_IMAGE_PATH = /\.(?:avif|bmp|gif|jpe?g|png|tiff?|webp)(?:[?#].*)?$/iu;
+
+function rasterEntry(
+  entries: ReadonlyMap<string, Uint8Array>,
+  path: string,
+  mediaType = "",
+): { key: string; bytes: Uint8Array } | null {
+  if (mediaType.toLowerCase().includes("svg") || /\.svgz?(?:[?#].*)?$/iu.test(path)) return null;
+  if (!mediaType.toLowerCase().startsWith("image/") && !RASTER_IMAGE_PATH.test(path)) return null;
+  return findEntry(entries, path);
+}
+
+// Ignore inert XML before interpreting any declaration as public cover permission.
+function activeMarkup(xml: string): string {
+  return xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<\?[\s\S]*?\?>/gu, "");
+}
+
+function epubPackage(entries: Map<string, Uint8Array>) {
   const container = findEntry(entries, "META-INF/container.xml")?.bytes;
   if (!container) throw new Error("EPUB is missing META-INF/container.xml");
-  const containerXml = new TextDecoder("utf-8").decode(container);
+  const containerXml = activeMarkup(new TextDecoder().decode(container));
   const rootfile = /<(?:[a-zA-Z_][\w.-]*:)?rootfile\b[^>]*>/iu.exec(containerXml)?.[0] ?? "";
   const opfPath = attrValue(rootfile, "full-path");
   if (!opfPath) throw new Error("EPUB container has no rootfile");
 
   const opfEntry = findEntry(entries, opfPath);
   if (!opfEntry) throw new Error(`EPUB rootfile not found: ${opfPath}`);
-  const opf = new TextDecoder("utf-8").decode(opfEntry.bytes);
+  const opf = activeMarkup(new TextDecoder().decode(opfEntry.bytes));
   const opfDir = dirOf(opfEntry.key);
-
   const manifest = new Map<string, ManifestItem>();
-  for (const item of opf.matchAll(/<(?:[a-zA-Z_][\w.-]*:)?item\b[^>]*>/giu)) {
+  const manifestXml =
+    /<(?:[\w.-]+:)?manifest\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?manifest\s*>/iu.exec(opf)?.[1] ?? "";
+  let ambiguous = false;
+  for (const item of manifestXml.matchAll(/<(?:[\w.-]+:)?item(?=\s)[^>]*>/giu)) {
     const id = attrValue(item[0], "id");
     const href = attrValue(item[0], "href");
     if (!id || !href) continue;
+    if (manifest.has(id)) ambiguous = true;
     manifest.set(id, {
       href: resolveHref(opfDir, href),
       mediaType: attrValue(item[0], "media-type") ?? "",
       properties: attrValue(item[0], "properties") ?? "",
     });
   }
+  return { entries, opf, opfDir, manifest, ambiguous };
+}
 
+type EpubPackage = ReturnType<typeof epubPackage>;
+
+function declaredCover({
+  entries,
+  opf,
+  opfDir,
+  manifest,
+  ambiguous,
+}: EpubPackage): Uint8Array | null {
+  if (ambiguous) return null;
+  const fromItem = (item: ManifestItem | undefined): Uint8Array | null => {
+    if (!item) return null;
+    return rasterEntry(entries, item.href, item.mediaType)?.bytes ?? null;
+  };
+
+  for (const item of manifest.values()) {
+    if (!item.properties.toLowerCase().split(/\s+/u).includes("cover-image")) continue;
+    const propertyBytes = fromItem(item);
+    if (propertyBytes) return propertyBytes;
+  }
+
+  const metadata =
+    /<(?:[\w.-]+:)?metadata\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?metadata\s*>/iu.exec(opf)?.[1] ?? "";
+  for (const meta of metadata.matchAll(/<(?:[\w.-]+:)?meta(?=\s)[^>]*>/giu)) {
+    if ((attrValue(meta[0], "name") ?? "").toLowerCase() !== "cover") continue;
+    const metaItem = manifest.get(attrValue(meta[0], "content") ?? "");
+    const metaBytes = fromItem(metaItem);
+    if (metaBytes) return metaBytes;
+  }
+
+  const mediaTypes = new Map<string, string>();
+  for (const item of manifest.values()) mediaTypes.set(item.href.toLowerCase(), item.mediaType);
+  const guideImage = (path: string) =>
+    rasterEntry(entries, path, mediaTypes.get(path.toLowerCase()));
+  const guide =
+    /<(?:[\w.-]+:)?guide\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?guide\s*>/iu.exec(opf)?.[1] ?? "";
+  const covers = [...guide.matchAll(/<(?:[\w.-]+:)?reference(?=\s)[^>]*>/giu)].filter(
+    ([tag]) => attrValue(tag, "type")?.toLowerCase() === "cover",
+  );
+  if (covers.length !== 1) return null;
+  const href = attrValue(covers[0]![0], "href");
+  if (!href) return null;
+  const referencePath = resolveHref(opfDir, href);
+  const direct = guideImage(referencePath);
+  if (direct) return direct.bytes;
+  const page = findEntry(entries, referencePath);
+  if (!page) return null;
+  const markup = activeMarkup(new TextDecoder().decode(page.bytes));
+  // A guide may point into a chapter. Only an image-only page is safe to publish.
+  const body =
+    /<(?:[\w.-]+:)?body\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?body\s*>/iu.exec(markup)?.[1] ?? markup;
+  if (textOf(body) || /<(?:[\w.-]+:)?(?:source|object|video)(?=\s|\/?>)/iu.test(body)) return null;
+  // Count tags before resolving URLs. Even a missing second image makes this ambiguous.
+  const images = body.matchAll(/<(?:[\w.-]+:)?(?:img|image)(?=\s|\/?>)[^>]*>/giu);
+  const image = images.next().value?.[0];
+  if (!image || !images.next().done || attrValue(image, "srcset") !== null) return null;
+  const sources = [
+    attrValue(image, "src"),
+    attrValue(image, "xlink:href"),
+    attrValue(image, "href"),
+  ].filter((value) => value !== null);
+  const src = sources[0];
+  if (!src || sources.length !== 1 || !isSafeUrl(src, "image")) return null;
+  return guideImage(resolveHref(dirOf(page.key), src))?.bytes ?? null;
+}
+
+export async function extractEpubCoverImage(bytes: Uint8Array): Promise<Uint8Array | null> {
+  const entries = await readArchiveEntries(bytes);
+  try {
+    return declaredCover(epubPackage(entries));
+  } catch {
+    return null;
+  }
+}
+
+export async function splitEpubWithCover(bytes: Uint8Array) {
+  const pkg = epubPackage(await readArchiveEntries(bytes));
+  const chapters = splitChapters(pkg);
+  let cover: Uint8Array | null = null;
+  try {
+    cover = declaredCover(pkg);
+  } catch {
+    // Optional cover metadata must never block a readable book.
+  }
+  return { chapters, cover };
+}
+
+export async function splitEpub(bytes: Uint8Array): Promise<EpubChapter[]> {
+  return splitChapters(epubPackage(await readArchiveEntries(bytes)));
+}
+
+function splitChapters({ entries, opf, manifest }: EpubPackage): EpubChapter[] {
   const spine =
     /<(?:[a-zA-Z_][\w.-]*:)?spine\b[^>]*>([\s\S]*?)<\/(?:[a-zA-Z_][\w.-]*:)?spine\s*>/iu.exec(
       opf,

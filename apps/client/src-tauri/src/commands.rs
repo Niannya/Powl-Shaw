@@ -55,13 +55,29 @@ pub fn prepare(p: &Partition) -> Result<()> {
     p.db.execute_batch("CREATE TABLE IF NOT EXISTS client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT")?;
     Ok(())
 }
+fn optional_origin(args: &V) -> Result<Option<&str>> {
+    match &args["origin"] {
+        V::Null => Ok(None),
+        V::String(value) => Ok((!value.is_empty()).then_some(value.as_str())),
+        _ => Err(remote::ApiError("invalid_base_url".into()).into()),
+    }
+}
+
+fn api_origin_info(origin: &str) -> V {
+    json!({
+        "origin": origin,
+        "defaultOrigin": ps_api_client::DEFAULT_BASE_URL,
+        "isCustom": origin != ps_api_client::DEFAULT_BASE_URL,
+    })
+}
+
 fn defaults(k: &str) -> V {
     match k {
         "appearance" => {
             json!({"themePreference":"system","interfacePaper":"washi","paperMist":true,"largeText":false})
         }
         "typography" => {
-            json!({"fontSizePx":18,"lineHeight":1.85,"marginPreset":"standard","fontKey":"default","usePublisherStyles":false,"dayPaper":"warm","nightPaper":"obsidian","extraDim":0,"pageTurnMode":"cover","writingDirection":"horizontal","twoColumnDesktop":true,"oneHandNextOnly":false,"showHeaderFooterMeta":true,"immersiveHideStatusBar":false,"volumeKeyTurn":false,"defaultHighlightStyle":"fill"})
+            json!({"fontSizePx":18,"lineHeight":1.85,"marginPreset":"standard","fontKey":"default","usePublisherStyles":false,"dayPaper":"default","nightPaper":"obsidian","extraDim":0,"pageTurnMode":"cover","writingDirection":"horizontal","twoColumnDesktop":true,"oneHandNextOnly":false,"showHeaderFooterMeta":true,"immersiveHideStatusBar":false,"volumeKeyTurn":false,"defaultHighlightStyle":"fill"})
         }
         _ => {
             json!({"enabled":false,"hasPin":false,"biometricEnabled":false,"biometricSupported":false,"idleLockSeconds":300,"privacyMaskOnBackground":false,"hideTitleInShortcuts":false})
@@ -85,6 +101,23 @@ fn lock_config(input: &V) -> V {
 }
 
 impl Client {
+    pub(crate) fn open_personal(app: &AppHandle, host: Arc<ReaderHost>) -> Result<Self> {
+        let (root, vault) = native::init(app)?;
+        let personal = Partition::open(&root.join("personal"), "device")?;
+        prepare(&personal)?;
+        Ok(Self {
+            personal,
+            account: None,
+            vault,
+            root,
+            host,
+            sessions: HashMap::new(),
+            reconciler: Default::default(),
+            epoch: Arc::default(),
+            verified: false,
+        })
+    }
+
     pub fn open(app: &AppHandle, host: Arc<ReaderHost>) -> Result<Self> {
         let (root, vault) = native::init(app)?;
         let personal = Partition::open(&root.join("personal"), "device")?;
@@ -106,7 +139,8 @@ impl Client {
         if let Some(scope) = get(&c.personal, "scope", json!(legacy))?.as_str()
             && ps_db::safe_key(scope)
             && c.vault
-                .get(&format!("device_token_{scope}"))?
+                .get(&format!("device_token_{scope}"))
+                .context("vault_error")?
                 .is_some_and(|token| !token.is_empty())
         {
             c.activate(scope)?;
@@ -183,6 +217,37 @@ impl Client {
         }
         Ok(result)
     }
+    pub(super) fn remove_library_book(&mut self, b: &str) -> Result<()> {
+        let personal = self.part(b)?.scope == "device";
+        self.close_book(b);
+        let p = if personal {
+            &mut self.personal
+        } else {
+            self.account.as_mut().context("session")?
+        };
+        match p.delete_book(b) {
+            Err(error) if !personal && error.is::<ps_db::WalCheckpointBusy>() => {
+                // The account deletion committed. Retry only the cleanup.
+                remote::queue_cleanup_sweep(&self.reconciler);
+                Ok(())
+            }
+            result => result,
+        }
+    }
+
+    fn local_book_exists(&self, id: &str) -> Result<bool> {
+        for partition in self.parts() {
+            if partition.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM local_books WHERE id=?)",
+                [id],
+                |row| row.get::<_, bool>(0),
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     pub fn execute(&mut self, name: &str, a: &V, app: &AppHandle) -> Result<V> {
         let p = &self.personal;
         let book = a["bookId"].as_str().unwrap_or("");
@@ -198,12 +263,38 @@ impl Client {
         match name {
             "notes_export_markdown" => {
                 let name = format!("powlshaw-notes-{}.md", &now()[..10]);
-                native::save_notes(app, &name, text(a, "markdown")?)
+                let markdown = text(a, "markdown")?;
+                let book_id = a.get("bookId").and_then(|value| value.as_str());
+                let scope_key = a.get("scopeKey").and_then(|value| value.as_str());
+                let saved = if book_id.is_none() && scope_key.is_none() {
+                    native::save_notes(app, &name, markdown)
+                } else {
+                    native::save_notes_with_context(
+                        app,
+                        &name,
+                        markdown,
+                        Some(self),
+                        book_id,
+                        scope_key,
+                    )
+                };
+                match saved {
+                    Ok(V::Null) => Ok(json!({ "cancelled": true })),
+                    result => result,
+                }
             }
             "media_save_png" => native::save_png(app, text(a, "filename")?, text(a, "base64Png")?),
+            "media_share_png" => {
+                native::share_png(app, text(a, "filename")?, text(a, "base64Png")?)
+            }
+            "media_copy_png" => native::copy_png(app, text(a, "filename")?, text(a, "base64Png")?),
             "fonts_list_custom" | "fonts_import_custom" | "fonts_remove_custom" => {
                 crate::media::fonts(self, name, a)
             }
+            "fonts_import_from_path" => {
+                crate::media::fonts_import_from_path(self, text(a, "path")?)
+            }
+            "fonts_import_chunk" => crate::media::fonts_import_chunk(self, a),
             "library_import_bytes" => {
                 let ids = crate::media::import_files(&mut self.personal, &a["files"])?;
                 if ids.is_empty() {
@@ -323,17 +414,29 @@ impl Client {
                 Ok(null)
             }
             "library_remove_books" => {
+                let mut removed_book_ids = Vec::new();
+                let mut failed_book_ids = Vec::new();
                 for b in ids()? {
-                    let personal = self.part(b)?.scope == "device";
-                    self.close_book(b);
-                    let p = if personal {
-                        &mut self.personal
-                    } else {
-                        self.account.as_mut().context("session")?
-                    };
-                    p.delete_book(b)?;
+                    if !self.local_book_exists(b)? {
+                        failed_book_ids.push(b.to_owned());
+                        continue;
+                    }
+                    match self.remove_library_book(b) {
+                        Ok(()) => removed_book_ids.push(b.to_owned()),
+                        Err(_) if !self.local_book_exists(b)? => {
+                            // The database deletion may have committed before a
+                            // cleanup/checkpoint error was reported.
+                            removed_book_ids.push(b.to_owned());
+                        }
+                        Err(_) => failed_book_ids.push(b.to_owned()),
+                    }
                 }
-                Ok(null)
+                let partial = !failed_book_ids.is_empty();
+                Ok(json!({
+                    "removedBookIds": removed_book_ids,
+                    "failedBookIds": failed_book_ids,
+                    "partial": partial,
+                }))
             }
             "library_import_picker"
             | "library_import_folder"
@@ -503,6 +606,12 @@ impl Client {
                     .is_some_and(|h| ps_keystore::verify_pin(a["pin"].as_str().unwrap_or(""), &h));
                 Ok(json!(self.verified))
             }
+            "api_origin_get" => Ok(api_origin_info(&remote::get_api_origin(self)?)),
+            "api_origin_set" => {
+                let origin = remote::set_api_origin(self, optional_origin(a)?)?;
+                Ok(api_origin_info(&origin))
+            }
+            "api_origin_probe" => remote::probe_api_origin(self, optional_origin(a)?),
             n if n.starts_with("byos_")
                 || matches!(n, "backup_export_local" | "backup_import_local") =>
             {

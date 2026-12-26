@@ -1,19 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  ArictiaButton,
-  EmptyPlate,
-  Fleuron,
-  Icon,
-  LiteraryIllustration,
-  MoonWindowAvatar,
-  Stamp,
-  WarmDrawer,
-} from "@/components/primitives";
-import { INTERFACE_PAPERS } from "@/lib/v3-tokens";
+import { EmptyPlate, Icon, MoonWindowAvatar, Stamp, WarmDrawer } from "@/components/primitives";
 import { getClientPort, isTauriRuntime, nativePlatform, useBackHandler } from "@/ports/client-port";
 import type {
+  ApiConnectionProbeResult,
+  ApiOriginInfo,
   AppLockConfig,
   CustomReadingFont,
+  ByosRestoreResult,
   LocalBackupPreview,
   LocalBackupRequest,
 } from "@/ports/types";
@@ -21,8 +14,14 @@ import type {
   ProfileDashboardViewProps as Dashboard,
   ProfileUpdateInfo,
 } from "./ProfileDashboardView";
-import { canSync, connectionStatus } from "./cloudPresets";
 import { prepareAvatar } from "./avatar";
+import {
+  currentVersion,
+  newRelease,
+  settingsTitles,
+  version,
+  type SettingsPage,
+} from "./ProfileDashboardView";
 import {
   Choices,
   formatBytes,
@@ -31,165 +30,10 @@ import {
   ProfileSwitch,
   ProgressLabel,
   readerCopy,
-  SettingsGroup,
   useProfileAction,
 } from "./ProfileShared";
 
-export type SettingsPage =
-  "fonts" | "backup" | "storage" | "privacy" | "about" | "account" | "inbox";
-type Open = (page: SettingsPage | "sync") => void;
-
-function AppearanceCard({
-  appearance,
-  isDark,
-  onUpdateAppearance,
-  onOpen,
-  customFonts,
-}: Pick<Dashboard, "appearance" | "isDark" | "onUpdateAppearance" | "customFonts"> & {
-  onOpen: Open;
-}) {
-  return (
-    <SettingsGroup
-      eyebrow="01 / APPEARANCE"
-      title="外观与阅读"
-      action={
-        <Choices
-          label="显示模式"
-          value={appearance.themePreference}
-          onChange={(themePreference) => onUpdateAppearance({ themePreference })}
-          options={[
-            ["system", "跟随系统"],
-            ["light", "日间"],
-            ["dark", "夜间"],
-          ]}
-        />
-      }
-    >
-      <div className="profile-papers" role="group" aria-label="界面纸色">
-        {INTERFACE_PAPERS.map((paper) => {
-          const tone = isDark ? paper.night : paper.day;
-          const selected = appearance.interfacePaper === paper.key;
-          return (
-            <button
-              type="button"
-              key={paper.key}
-              aria-pressed={selected}
-              style={{ backgroundColor: tone.page, color: tone.ink }}
-              onClick={() => onUpdateAppearance({ interfacePaper: paper.key })}
-            >
-              <span
-                className="profile-stationery"
-                aria-hidden
-                style={{ backgroundColor: tone.sheet, borderColor: tone.whisper }}
-              >
-                <span style={{ backgroundColor: tone.whisper }} />
-                <i />
-                <i />
-              </span>
-              <span className="flex items-center justify-center gap-1">
-                {isDark ? paper.nightLabel : paper.dayLabel}
-                {selected && <Icon name="check" size={12} />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <ProfileSwitch
-        label="轻透纸雾效果"
-        hint="关闭后底栏与面板使用纯实色纸面"
-        checked={appearance.paperMist}
-        onChange={(paperMist) => onUpdateAppearance({ paperMist })}
-      />
-      <ProfileSwitch
-        label="大字书架模式"
-        hint="放大书架封面，留出更宽的间距"
-        checked={appearance.largeText}
-        onChange={(largeText) => onUpdateAppearance({ largeText })}
-      />
-      <ProfileRow
-        title="本地阅读字体"
-        hint={
-          customFonts?.length ? `已导入 ${customFonts.length} 款字体` : "导入或管理这台设备上的字体"
-        }
-        onClick={() => onOpen("fonts")}
-      />
-    </SettingsGroup>
-  );
-}
-
-function version(value: string) {
-  return "v" + value.trim().replace(/^v/i, "");
-}
-
-function currentVersion(info?: ProfileUpdateInfo | null) {
-  return "破晓 · " + version(info?.currentVersion || "3.0.2");
-}
-
-function newRelease(info?: ProfileUpdateInfo | null, ignored?: string | null) {
-  return info?.hasUpdate && info.latestVersion !== ignored ? info : null;
-}
-
-export function SettingsCards(props: Dashboard & { onOpen: Open }) {
-  const { storage, byos, appLock, onOpen } = props;
-  const release = newRelease(props.updateInfo, props.updateIgnoredVersion);
-  const used =
-    storage.localBooksBytes +
-    storage.coReadingCacheBytes +
-    storage.ftsIndexBytes +
-    storage.coverThumbnailsBytes;
-  const syncHint = byos.conflicts.length
-    ? `有 ${byos.conflicts.length} 处不同版本待处理`
-    : byos.connected
-      ? connectionStatus(byos)
-      : "使用个人云盘同步阅读进度、划线与笔记";
-  return (
-    <>
-      <AppearanceCard {...props} />
-      <SettingsGroup eyebrow="02 / SYNC & STORAGE" title="同步、备份与存储">
-        <ProfileRow
-          title="跨设备云同步"
-          hint={syncHint}
-          icon={canSync(byos) ? "cloud" : "cloud-off"}
-          onClick={() => onOpen("sync")}
-        />
-        <ProfileRow
-          title="导出本地完整备份"
-          hint="保存书架、阅读进度、笔记和统计，可包含原书"
-          icon="download"
-          onClick={() => onOpen("backup")}
-        />
-        <RestoreBackup {...props} />
-        <ProfileRow
-          title={nativePlatform() === "desktop" ? "本机存储与文件夹" : "本机存储"}
-          hint={`已用 ${formatBytes(used)} · 管理缓存`}
-          onClick={() => onOpen("storage")}
-        />
-      </SettingsGroup>
-      <SettingsGroup eyebrow="03 / PRIVACY & ABOUT" title="隐私、安全与关于">
-        <ProfileRow
-          title="隐私防窥与应用锁"
-          hint={`应用锁${appLock.enabled ? "已开启" : "未开启"} · 后台防窥${appLock.privacyMaskOnBackground ? "已开启" : "未开启"}`}
-          icon="shield"
-          onClick={() => onOpen("privacy")}
-        />
-        <ProfileRow
-          title="版本与关于"
-          hint={
-            release ? (
-              <span className="profile-pill" data-tone="update">
-                发现新版本 {version(release.latestVersion)}
-              </span>
-            ) : (
-              currentVersion(props.updateInfo)
-            )
-          }
-          icon="info"
-          onClick={() => onOpen("about")}
-        />
-      </SettingsGroup>
-    </>
-  );
-}
+export type { SettingsPage } from "./ProfileDashboardView";
 
 type UpdateProps = Pick<
   Dashboard,
@@ -234,8 +78,9 @@ function ReleaseCard({
           ))}
         </ul>
       )}
-      <ArictiaButton
-        className="mt-3 w-full"
+      <button
+        className="profile-button ps-tap-44 mt-3 min-h-12 w-full"
+        type="button"
         disabled={busy || !url || !onDownloadUpdate}
         onClick={() => {
           if (url && onDownloadUpdate)
@@ -246,7 +91,7 @@ function ReleaseCard({
       >
         <Icon name="download" size={16} />
         <span className="ml-2">下载更新</span>
-      </ArictiaButton>
+      </button>
       {(!url || !onDownloadUpdate) && (
         <p className="profile-hint mt-2">当前无法直接下载，请稍后再试。</p>
       )}
@@ -254,6 +99,153 @@ function ReleaseCard({
       <button className="profile-link mt-1 w-full" disabled={busy} onClick={onDismiss}>
         忽略此版本
       </button>
+    </section>
+  );
+}
+
+function mirrorOrigin(value: string) {
+  const address = value.trim();
+  if (!/^https:\/\/[^/\\?#@\s]+\/?$/i.test(address)) return null;
+  try {
+    return new URL(address).origin;
+  } catch {
+    return null;
+  }
+}
+
+function NetworkSettings() {
+  const [info, setInfo] = useState<ApiOriginInfo | null>(null);
+  const [draft, setDraft] = useState("");
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const { run, busy, status, clear } = useProfileAction();
+
+  function showOrigin(next: ApiOriginInfo) {
+    setInfo(next);
+    setDraft(next.origin);
+  }
+
+  useEffect(() => {
+    let current = true;
+    async function load() {
+      try {
+        const next = await getClientPort().getApiOrigin();
+        if (current) showOrigin(next);
+      } catch {
+        if (current) setFailed(true);
+      }
+    }
+    void load();
+    return () => {
+      current = false;
+    };
+  }, [attempt]);
+
+  const origin = mirrorOrigin(draft);
+  function testConnection() {
+    if (!origin) return;
+    void run<ApiConnectionProbeResult>(
+      "正在测试连接…",
+      (result) => {
+        const latency = `${result.latencyMs} ms`;
+        if (!result.ok) {
+          const reason = result.message || result.errorCode || "请检查网络和服务器地址";
+          return { state: "error", message: `连接失败（${latency}） · ${reason}` };
+        }
+        const server = result.serverVersion ? ` · 服务器版本 ${result.serverVersion}` : "";
+        return { state: "success", message: `连接成功 · ${latency}${server}` };
+      },
+      "无法连接服务器，请检查网络和镜像地址后重试。",
+      () => getClientPort().probeApiOrigin(origin),
+    );
+  }
+
+  function saveOrigin(value: string | null) {
+    void run(
+      "正在保存…",
+      value === null ? "已恢复默认服务器" : "服务器地址已保存",
+      "未能保存服务器地址，请检查地址后重试。",
+      async () => showOrigin(await getClientPort().setApiOrigin(value)),
+    );
+  }
+
+  return (
+    <section className="profile-stack border-t border-[var(--border-hair)] pt-4">
+      <h3 className="ps-display-title text-[18px]">高级 / 网络连接</h3>
+      {info ? (
+        <>
+          <p className="profile-hint break-all">
+            当前服务器{info.isCustom ? "（自定义）" : "（默认）"} {info.origin}
+          </p>
+          <label className="profile-field">
+            服务器地址
+            <input
+              type="url"
+              inputMode="url"
+              autoCapitalize="none"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={info.defaultOrigin || "https://powlshaw.com"}
+              disabled={busy}
+              value={draft}
+              aria-invalid={!origin}
+              aria-describedby="mirror-help"
+              onChange={(event) => {
+                clear();
+                setDraft(event.currentTarget.value);
+              }}
+            />
+          </label>
+          <p id="mirror-help" className="profile-hint">
+            {origin
+              ? "请只使用可信的镜像。测试连接不会更改当前服务器。"
+              : "请输入以 https:// 开头的域名，不含路径、账号或查询参数。"}
+          </p>
+          <div className="flex flex-wrap gap-2" aria-busy={busy}>
+            <button
+              type="button"
+              className="profile-button ps-tap-44"
+              disabled={busy || !origin}
+              onClick={testConnection}
+            >
+              测试连接
+            </button>
+            <button
+              type="button"
+              className="profile-button ps-tap-44"
+              disabled={busy || !origin || origin === info.origin}
+              onClick={() => origin && saveOrigin(origin)}
+            >
+              保存
+            </button>
+            <button
+              type="button"
+              className="profile-link ps-tap-44"
+              disabled={busy || (!info.isCustom && draft === info.origin)}
+              onClick={() => saveOrigin(null)}
+            >
+              恢复默认
+            </button>
+          </div>
+          {status}
+        </>
+      ) : failed ? (
+        <p role="alert">
+          无法读取当前服务器。
+          <button
+            type="button"
+            className="profile-link ps-tap-44"
+            onClick={() => {
+              setFailed(false);
+              setAttempt((count) => count + 1);
+            }}
+          >
+            重试
+          </button>
+        </p>
+      ) : (
+        <p role="status">正在读取服务器地址…</p>
+      )}
     </section>
   );
 }
@@ -273,50 +265,55 @@ function About({
   );
   async function checkNow() {
     if (!onCheckUpdate) return;
-    await check.run("正在检查…", "", "暂时无法检查更新，请稍后重试。", async () => {
-      const result = await onCheckUpdate(true);
-      if (!result) throw new Error();
-      setManual(result.latestVersion);
-    });
+    await check.run(
+      "正在检查…",
+      (result) => ({
+        state: "success",
+        message: result.hasUpdate ? `发现新版本 ${version(result.latestVersion)}` : "已是最新版本",
+      }),
+      "检查更新失败，请检查网络连接后重试。",
+      async () => {
+        const result = await onCheckUpdate(true);
+        if (!result) throw new Error();
+        setManual(result.latestVersion);
+        return result;
+      },
+    );
   }
   return (
     <div className="profile-stack">
       <div className="profile-version">
-        <LiteraryIllustration variant="library" className="mx-auto w-28" />
         <h3 className="ps-display-title text-[19px]">{currentVersion(updateInfo)}</h3>
-        <button
-          className="profile-button"
-          disabled={!onCheckUpdate || check.busy}
-          aria-busy={check.busy}
-          onClick={() => void checkNow()}
-        >
-          {check.busy ? <ProgressLabel>正在检查…</ProgressLabel> : "检查更新"}
-        </button>
-        {!onCheckUpdate && <p className="profile-hint">当前版本暂不支持手动检查更新。</p>}
+        {onCheckUpdate && (
+          <button
+            className="profile-button"
+            type="button"
+            disabled={check.busy}
+            aria-busy={check.busy}
+            onClick={() => void checkNow()}
+          >
+            {check.busy ? <ProgressLabel>正在检查…</ProgressLabel> : "检查更新"}
+          </button>
+        )}
       </div>
       {!check.busy && check.status}
-      {!check.busy && !check.status && manual && updateInfo && !updateInfo.hasUpdate && (
-        <p role="status" className="profile-status" data-state="success">
-          已是最新版本
-        </p>
-      )}
+
       {release && (
         <ReleaseCard
           key={release.latestVersion}
           info={release}
           onDownloadUpdate={onDownloadUpdate}
           onDismiss={() => {
+            check.clear();
             setManual(null);
             onIgnoreUpdateVersion?.(release.latestVersion);
           }}
         />
       )}
-      <Fleuron className="mx-auto" />
-      <p className="ps-prose text-left">
-        破晓阅读器，专注于安静阅读、共读批注与个人藏书整理。你的本地书库与笔记始终保存在本机，可自由导出或同步至个人云盘。
-      </p>
+      <p>书库和笔记保存在本机。你可以导出备份，也可以用个人云盘同步阅读进度和笔记。</p>
+      <NetworkSettings />
       <details className="profile-hint text-left">
-        <summary className="min-h-11 cursor-pointer py-3">开源许可与字体致谢</summary>
+        <summary className="min-h-[44px] cursor-pointer py-3">开源许可与字体致谢</summary>
         <p>阅读排版使用 foliate-js，遵循 MIT 许可。</p>
         <p>
           感谢思源宋体、源流明体、朱雀仿宋、霞鹜文楷、Newsreader 和 JetBrains Mono
@@ -327,12 +324,25 @@ function About({
   );
 }
 
-function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
-  const [proposal, setProposal] = useState<LocalBackupPreview>();
-  const [undo, setUndo] = useState<string>();
-  const { run, busy, status } = useProfileAction();
+function RestoreBackup({
+  onImportBackup,
+  restoreAction,
+  restoreResult,
+  setRestoreResult,
+  backupPreviewLocal,
+  restoreReviewed,
+}: Pick<Dashboard, "onImportBackup" | "backupPreviewLocal" | "restoreReviewed"> &
+  Pick<BackupState, "restoreAction" | "restoreResult" | "setRestoreResult">) {
+  const { run, busy, status } = restoreAction;
+  const [proposal, setProposal] = useState<LocalBackupPreview | undefined>(
+    () => backupPreviewLocal ?? undefined,
+  );
+  const undo = restoreResult?.undoTicket;
   const pending = useRef<(() => void) | undefined>(undefined);
   const open = useRef(false);
+  useEffect(() => {
+    if (backupPreviewLocal !== undefined) setProposal(backupPreviewLocal ?? undefined);
+  }, [backupPreviewLocal]);
   useEffect(() => {
     open.current = true;
     return () => {
@@ -340,6 +350,7 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
       pending.current?.();
     };
   }, []);
+
   function request(input: LocalBackupRequest) {
     if (!onImportBackup || busy) return;
     const send = onImportBackup;
@@ -368,25 +379,28 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
         }
         if ("cancelled" in result) return { state: "neutral", message: "已取消恢复。" };
         if ("undone" in result) {
-          setUndo(undefined);
+          setRestoreResult(null);
           return {
             state: "success",
             message: `已撤回 ${result.undone} 条笔记，保留 ${result.kept} 条后来有改动的记录。`,
           };
         }
-        setUndo(result.undoTicket);
-        if (result.undoTicket)
-          return {
-            state: "success",
-            message: `已导入 ${result.marksRestored} 条仅自己可见的笔记。离开此页前可以撤回。`,
-          };
-        const counts = `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组。`;
-        return result.booksFailed
-          ? {
-              state: "error",
-              message: counts + `另有 ${result.booksFailed} 本书未恢复，请检查原文件。`,
-            }
-          : { state: "success", message: counts };
+        setRestoreResult(result);
+        const counts = result.undoTicket
+          ? `已导入 ${result.marksRestored} 条仅自己可见的笔记。`
+          : `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组。`;
+        const failedCount = Math.max(result.booksFailed ?? 0, result.failedBookIds?.length ?? 0);
+        const conflicts = result.conflicts?.length ?? 0;
+        const failures = failedCount
+          ? `另有 ${failedCount} 本书未恢复，请检查原文件。`
+          : result.partial
+            ? "部分内容未恢复，请核对书库和备份。"
+            : "";
+        const review = conflicts ? `有 ${conflicts} 项冲突，请在「跨设备云同步」中查看。` : "";
+        return {
+          state: failures ? "error" : review ? "neutral" : "success",
+          message: counts + failures + review,
+        };
       },
       failed,
       () => {
@@ -394,17 +408,20 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
           pending.current = undefined;
           setProposal(undefined);
         }
-        if (applying) setUndo(undefined);
+        // Full restore invalidates the native undo ticket before applying.
+        // A notes-only import replaces it only after a successful commit.
+        if (applying) setRestoreResult(null);
         return send(input);
       },
     );
   }
+
   const plan = proposal?.preview;
   return (
     <>
       <ProfileRow
         title="从本地备份恢复"
-        hint={onImportBackup ? "选择文件，预览后再决定恢复范围" : "请在破晓客户端中恢复备份"}
+        hint={onImportBackup ? "选择文件，预览后再决定恢复范围" : "请在 PowlShaw 客户端中恢复备份"}
         icon="file-up"
         disabled={!onImportBackup || busy || !!plan}
         expanded={!!plan}
@@ -419,7 +436,7 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
           {plan.conflicts > 0 && <p>合并后还有 {plan.conflicts} 项冲突待处理。</p>}
           {plan.invalidBooks > 0 && <p>将跳过 {plan.invalidBooks} 本信息不完整的书。</p>}
           {plan.removed > 0 && (
-            <p role="alert">
+            <p id="backup-removal-warning" role="alert">
               合并书库将按备份中的删除记录移除本机 {plan.removed} 条记录。建议先导出本机备份。
             </p>
           )}
@@ -427,11 +444,11 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
             只导入笔记时，按原书和原文位置匹配。可导入 {plan.notes.matched} 条，重复{" "}
             {plan.notes.duplicates} 条，未匹配 {plan.notes.unmatched} 条。阅读进度保持原样。
           </p>
-          <div className="flex flex-wrap items-center justify-end gap-4">
+          <div className="flex flex-col gap-2">
             <button
               type="button"
               disabled={busy}
-              className="profile-link"
+              className="profile-link ps-tap-44 w-full justify-center"
               onClick={() => request({ action: "cancel", ticket: proposal.ticket })}
             >
               取消
@@ -439,32 +456,41 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
             {plan.notes.matched > 0 && (
               <button
                 type="button"
-                className="profile-link"
+                className="profile-link ps-tap-44 w-full justify-center"
                 disabled={busy}
                 onClick={() => request({ action: "notes", ticket: proposal.ticket })}
               >
                 只导入匹配的笔记
               </button>
             )}
-            <ArictiaButton
-              disabled={busy}
+            <button
+              type="button"
+              className="profile-button ps-tap-44 min-h-12 w-full"
+              disabled={busy || restoreReviewed === false}
+              aria-describedby={plan.removed > 0 ? "backup-removal-warning" : undefined}
               onClick={() => request({ action: "restore", ticket: proposal.ticket })}
             >
               合并书库
-            </ArictiaButton>
+            </button>
           </div>
         </div>
       )}
       {status}
       {undo && !proposal && (
-        <button
-          type="button"
-          className="profile-link"
-          disabled={busy}
-          onClick={() => request({ action: "undo", ticket: undo })}
-        >
-          撤回上次导入的笔记
-        </button>
+        <div className="profile-stack">
+          <p className="profile-hint">
+            本次使用期间可以撤回上次导入的 {restoreResult.marksRestored}{" "}
+            条笔记。再次导入、恢复书库或切换账号后将无法撤回。
+          </p>
+          <button
+            type="button"
+            className="profile-link ps-tap-44"
+            disabled={busy}
+            onClick={() => request({ action: "undo", ticket: undo })}
+          >
+            撤回上次导入的笔记
+          </button>
+        </div>
       )}
     </>
   );
@@ -472,38 +498,93 @@ function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
 
 type BackupState = {
   action: ReturnType<typeof useProfileAction>;
+  restoreAction: ReturnType<typeof useProfileAction>;
+  restoreResult: ByosRestoreResult | null;
+  setRestoreResult: (result: ByosRestoreResult | null) => void;
   originals: boolean;
   setOriginals: (value: boolean) => void;
 };
 
+// The current port normalizer drops the native omission report. Request the
+// same local command once when originals are included so its result survives.
+async function exportWithOriginals() {
+  const { invoke } = await import("@tauri-apps/api/core");
+  const result = await invoke<{
+    cancelled?: boolean;
+    filename?: string;
+    bytes?: number;
+    omittedBookFiles?: number;
+  }>("backup_export_local", { includeOriginals: true });
+  if (result?.cancelled) return { status: "cancelled" } as const;
+  if (typeof result?.filename !== "string" || typeof result.bytes !== "number")
+    throw new Error("备份未完成");
+  return {
+    status: "saved" as const,
+    filename: result.filename,
+    bytes: result.bytes,
+    omittedBookFiles: result.omittedBookFiles ?? 0,
+  };
+}
+
 function Backup({
+  books,
   onExportBackup,
   originals,
   setOriginals,
   action,
-}: Pick<Dashboard, "onExportBackup"> & BackupState) {
+}: Pick<Dashboard, "onExportBackup" | "books"> & BackupState) {
+  const linkedBooks = books.filter(
+    (book) => book.origin === "local" && book.storageMode === "link",
+  ).length;
   const { run, status, busy } = action;
   return (
     <div className="profile-stack">
-      <p>包含书架记录、阅读进度、笔记和阅读统计。</p>
+      <p>
+        导出的 .psv3
+        备份包含书架记录、阅读进度、笔记和阅读统计。换设备后，请在「从本地备份恢复」中选择这个文件。
+      </p>
       <ProfileSwitch
         label="包含原书文件"
-        hint="备份会占用更多空间"
+        hint="会核对原书文件。无法读取或已更改的文件会跳过。"
         checked={originals}
         onChange={setOriginals}
         disabled={busy}
       />
+      {originals && linkedBooks > 0 && (
+        <p className="profile-hint">
+          有 {linkedBooks} 本书关联了外部文件。请确保文件可以打开，并保留访问权限。
+        </p>
+      )}
       {status}
-      <ArictiaButton
+      <button
+        className="profile-button ps-tap-44 min-h-12"
+        type="button"
         disabled={busy}
         onClick={() =>
-          void run("正在导出备份…", "备份已导出", "导出失败，请检查存储空间后重试。", () =>
-            onExportBackup(originals),
+          void run(
+            "正在导出备份…",
+            (result) => {
+              if (result.status === "cancelled")
+                return { state: "neutral", message: "已取消导出。" };
+              const omitted =
+                "omittedBookFiles" in result && typeof result.omittedBookFiles === "number"
+                  ? result.omittedBookFiles
+                  : 0;
+              return omitted > 0
+                ? {
+                    state: "neutral",
+                    message: `备份已导出。有 ${omitted} 份原书文件未包含在内，请检查文件和访问权限后重新备份。`,
+                  }
+                : { state: "success", message: "备份已导出。" };
+            },
+            "导出失败，请检查存储空间后重试。",
+            () =>
+              originals && isTauriRuntime() ? exportWithOriginals() : onExportBackup(originals),
           )
         }
       >
         导出备份
-      </ArictiaButton>
+      </button>
     </div>
   );
 }
@@ -521,7 +602,7 @@ function Storage({
   const { run, status, busy } = useProfileAction();
   return (
     <div className="profile-stack">
-      <dl className="profile-inset">
+      <dl className="border-y border-[var(--border-hair)]">
         {(
           [
             ["本地电子书", storage.localBooksBytes],
@@ -530,7 +611,10 @@ function Storage({
             ["全文索引缓存", storage.ftsIndexBytes],
           ] as const
         ).map(([label, bytes]) => (
-          <div className="flex justify-between gap-2 py-1.5" key={label}>
+          <div
+            className="flex min-h-12 items-center justify-between gap-2 border-t border-[var(--border-hair)] py-1.5 first:border-t-0"
+            key={label}
+          >
             <dt>{label}</dt>
             <dd className="tabular-nums">{formatBytes(bytes)}</dd>
           </div>
@@ -556,7 +640,7 @@ function Storage({
           <div className="flex items-center justify-between gap-3">
             <h3 className="ps-display-title">监听文件夹</h3>
             <button
-              className="profile-link"
+              className="profile-link ps-tap-44"
               disabled={busy}
               onClick={() =>
                 void run("正在选择文件夹…", "", "无法添加文件夹，请检查访问权限。", onAddWatchRoot)
@@ -566,30 +650,36 @@ function Storage({
             </button>
           </div>
           {!watchRoots.length && (
-            <p className="profile-hint">在电脑上添加书库文件夹后，破晓会自动发现新书。</p>
+            <p className="profile-hint">在电脑上添加书库文件夹后，PowlShaw 会自动发现新书。</p>
           )}
-          {watchRoots.map((root) => (
-            <div key={root.id} className="profile-inset">
-              <p>{root.path}</p>
-              <div className="flex items-center justify-between gap-2">
-                <span className="profile-hint">
-                  {root.bookCount} 本{root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
-                </span>
-                <button
-                  className="profile-link"
-                  disabled={busy}
-                  aria-label={"停止监听 " + root.path}
-                  onClick={() =>
-                    void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
-                      onRemoveWatchRoot(root.id),
-                    )
-                  }
-                >
-                  停止监听
-                </button>
+          <div className="border-y border-[var(--border-hair)]">
+            {watchRoots.map((root) => (
+              <div
+                key={root.id}
+                className="border-t border-[var(--border-hair)] py-3 first:border-t-0"
+              >
+                <p>{root.path}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="profile-hint">
+                    {root.bookCount} 本
+                    {root.lastScannedAt && " · " + formatTime(root.lastScannedAt)}
+                  </span>
+                  <button
+                    className="profile-link ps-tap-44"
+                    disabled={busy}
+                    aria-label={"停止监听 " + root.path}
+                    onClick={() =>
+                      void run("正在移除…", "已停止监听文件夹", "移除失败，请重试。", () =>
+                        onRemoveWatchRoot(root.id),
+                      )
+                    }
+                  >
+                    停止监听
+                  </button>
+                </div>
               </div>
-            </div>
-          ))}
+            ))}
+          </div>
         </>
       )}
     </div>
@@ -649,7 +739,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
       <ProfileSwitch
         label="启用应用锁"
         disabled={!appLock.hasPin}
-        hint={appLock.hasPin ? "打开破晓时验证身份" : "先设置数字密码即可开启"}
+        hint={appLock.hasPin ? "打开 PowlShaw 时需要解锁" : "请先设置数字密码"}
         checked={appLock.enabled}
         onChange={(enabled) => void save({ enabled })}
       />
@@ -712,25 +802,23 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
           />
         </div>
       )}
+      {biometricSupported && (
+        <ProfileSwitch
+          label="生物识别解锁"
+          hint={appLock.enabled ? "使用指纹或面容解锁" : "请先启用应用锁"}
+          disabled={!appLock.enabled}
+          checked={appLock.enabled && appLock.biometricEnabled}
+          onChange={(biometricEnabled) => void save({ biometricEnabled })}
+        />
+      )}
       <ProfileSwitch
-        label="生物识别解锁"
-        hint={
-          biometricSupported
-            ? "使用设备支持的指纹或面容解锁"
-            : "当前版本暂未接入系统生物识别，请使用应用锁 PIN 码"
-        }
-        disabled={!biometricSupported || !appLock.enabled}
-        checked={biometricSupported && appLock.enabled && appLock.biometricEnabled}
-        onChange={(biometricEnabled) => void save({ biometricEnabled })}
-      />
-      <ProfileSwitch
-        label="后台防窥遮罩"
-        hint="切换应用时遮住正在阅读的内容"
+        label="在后台隐藏阅读内容"
+        hint="切换应用时，预览中不显示正文"
         checked={appLock.privacyMaskOnBackground}
         onChange={(privacyMaskOnBackground) => void save({ privacyMaskOnBackground })}
       />
       <ProfileSwitch
-        label="快捷方式隐藏书名"
+        label="在快捷方式中隐藏书名"
         checked={appLock.hideTitleInShortcuts}
         onChange={(hideTitleInShortcuts) => void save({ hideTitleInShortcuts })}
       />
@@ -741,13 +829,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
 function Inbox({ inbox, onMarkAllInboxRead }: Pick<Dashboard, "inbox" | "onMarkAllInboxRead">) {
   const { run, busy, status } = useProfileAction();
   if (!inbox.length)
-    return (
-      <EmptyPlate
-        icon="bell"
-        title="还没有消息"
-        description="共读回复、点赞和展厅消息会出现在这里。"
-      />
-    );
+    return <EmptyPlate title="暂无消息" description="这里会显示共读回复、点赞和展厅消息。" />;
   return (
     <div className="profile-stack">
       {inbox.some((item) => !item.read) && (
@@ -762,18 +844,23 @@ function Inbox({ inbox, onMarkAllInboxRead }: Pick<Dashboard, "inbox" | "onMarkA
         </button>
       )}
       {status}
-      {inbox.map((item) => (
-        <article key={item.id} className="profile-inset">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="ps-display-title text-[15px]">{item.title}</h3>
-            {!item.read && <Stamp tone="vermilion">未读</Stamp>}
-          </div>
-          <time className="profile-hint" dateTime={item.createdAt}>
-            {formatTime(item.createdAt)}
-          </time>
-          <p className="ps-prose mt-2">{item.preview}</p>
-        </article>
-      ))}
+      <div className="border-y border-[var(--border-hair)]">
+        {inbox.map((item) => (
+          <article
+            key={item.id}
+            className="border-t border-[var(--border-hair)] py-3 first:border-t-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="ps-display-title text-[15px]">{item.title}</h3>
+              {!item.read && <Stamp tone="vermilion">未读</Stamp>}
+            </div>
+            <time className="profile-hint" dateTime={item.createdAt}>
+              {formatTime(item.createdAt)}
+            </time>
+            <p className="ps-prose mt-2">{item.preview}</p>
+          </article>
+        ))}
+      </div>
     </div>
   );
 }
@@ -882,7 +969,7 @@ function Account({
           </div>
         </div>
         <label className="profile-field">
-          显示昵称
+          昵称
           <input
             required
             autoComplete="nickname"
@@ -894,9 +981,9 @@ function Account({
           个人简介
           <textarea rows={3} value={bio} onChange={(e) => setBio(e.target.value)} />
         </label>
-        <ArictiaButton type="submit" disabled={!name.trim()}>
+        <button className="profile-button ps-tap-44 min-h-12" type="submit" disabled={!name.trim()}>
           保存资料
-        </ArictiaButton>
+        </button>
       </form>
       <form
         className="profile-stack border-t border-[var(--border-hair)] pt-4"
@@ -987,29 +1074,30 @@ function Account({
   );
 }
 
-function readFont(file: File) {
-  return new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.readAsDataURL(file);
-  });
-}
+type FontActions = {
+  readonly onImportCustomFontFile?: (file: File) => Promise<CustomReadingFont | void>;
+  readonly onCustomFontsChange?: (fonts: readonly CustomReadingFont[]) => void | Promise<void>;
+};
 
 function FontManager({
   customFonts,
-  onImportCustomFont,
+  onImportCustomFontFile,
+  onCustomFontsChange,
   onRemoveCustomFont,
-}: Pick<Dashboard, "customFonts" | "onImportCustomFont" | "onRemoveCustomFont">) {
-  const [local, setLocal] = useState<readonly CustomReadingFont[]>([]);
+}: Pick<Dashboard, "customFonts" | "onRemoveCustomFont"> & FontActions) {
+  const [local, setLocal] = useState<readonly CustomReadingFont[] | null>(null);
   const [failed, setFailed] = useState(false);
   const [remove, setRemove] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const { run, busy, status } = useProfileAction();
-  const native = customFonts === undefined && isTauriRuntime();
-  const fonts = customFonts ?? local;
+  const fonts = local ?? customFonts ?? [];
+  const loading = !local && !customFonts && !failed;
+
   useEffect(() => {
-    if (!native) return;
+    if (customFonts) {
+      setLocal(null);
+      return;
+    }
     let current = true;
     void getClientPort()
       .listCustomFonts()
@@ -1024,65 +1112,88 @@ function FontManager({
     return () => {
       current = false;
     };
-  }, [native]);
+  }, [customFonts]);
 
-  async function importFile(input: File) {
-    if (input.size > 32 * 1024 * 1024) throw new Error();
-    const font = await getClientPort().importCustomFont(input.name, await readFont(input));
-    setLocal((list) => [...list, font]);
+  async function refreshFonts(imported?: CustomReadingFont | void) {
+    // The dashboard can supply summaries, but readers need the complete font records.
+    const list =
+      imported &&
+      !failed &&
+      fonts.every((font): font is CustomReadingFont => "url" in font && "fileName" in font)
+        ? [...fonts.filter((font) => font.id !== imported.id), imported]
+        : await getClientPort().listCustomFonts();
+    setLocal(list);
+    setFailed(false);
+    await onCustomFontsChange?.(list);
   }
+
+  function importFile(input: File) {
+    const valid =
+      /\.(ttf|otf|woff|woff2|ttc)$/i.test(input.name) &&
+      input.size > 0 &&
+      input.size <= 96 * 1024 * 1024;
+    void run(
+      "正在导入字体…",
+      "字体已导入",
+      valid
+        ? "字体导入失败，请检查文件是否完整后重试。"
+        : "请选择有效的字体文件，大小不能超过 96 MiB。",
+      async () => {
+        if (!valid) throw new Error();
+        const imported = onImportCustomFontFile
+          ? await onImportCustomFontFile(input)
+          : await getClientPort().importCustomFontFile(input);
+        await refreshFonts(imported);
+      },
+    );
+  }
+
   async function removeFont(id: string) {
     if (onRemoveCustomFont) await onRemoveCustomFont(id);
-    else if (native) await getClientPort().removeCustomFont(id);
-    setLocal((list) => list.filter((font) => font.id !== id));
+    else await getClientPort().removeCustomFont(id);
     setRemove(null);
+    await refreshFonts();
   }
+
   return (
     <div className="profile-stack">
-      <p className="profile-hint">支持 TTF、OTF 和 WOFF2 字体，每个文件不超过 32 MB。</p>
-      {native && !onImportCustomFont && (
-        <label className="sr-only">
-          选择字体文件
-          <input
-            type="file"
-            ref={file}
-            accept=".ttf,.otf,.woff2"
-            onChange={(e) => {
-              const input = e.target.files?.[0];
-              e.target.value = "";
-              if (input)
-                void run("正在导入…", "字体已导入", "无法导入，请检查字体格式和文件大小。", () =>
-                  importFile(input),
-                );
-            }}
-          />
-        </label>
-      )}
-      {native || onImportCustomFont ? (
-        <ArictiaButton
-          disabled={busy}
-          onClick={() => {
-            if (onImportCustomFont)
-              void run("正在导入…", "", "字体导入失败，请重试。", onImportCustomFont);
-            else file.current?.click();
-          }}
-        >
-          导入本地字体
-        </ArictiaButton>
-      ) : (
-        <p>请在破晓客户端中导入本地字体。</p>
-      )}
+      <p className="profile-hint">
+        支持 TTF、OTF、WOFF、WOFF2 和 TTC 字体，每个文件不超过 96 MiB。
+      </p>
+      <input
+        hidden
+        type="file"
+        ref={file}
+        aria-label="选择字体文件"
+        accept=".ttf,.otf,.woff,.woff2,.ttc,font/*,application/octet-stream"
+        onChange={(e) => {
+          const input = e.target.files?.[0];
+          e.target.value = "";
+          if (input) importFile(input);
+        }}
+      />
+      <button
+        className="profile-button ps-tap-44 min-h-12"
+        type="button"
+        disabled={busy || loading}
+        aria-busy={busy}
+        onClick={() => file.current?.click()}
+      >
+        导入本地字体
+      </button>
       {status}
-      {failed && <p role="alert">字体列表加载失败，请重新打开面板。</p>}
-      {!failed && !fonts.length && <p className="profile-hint">还没有导入字体</p>}
-      {fonts.map((font) => (
-        <div className="profile-inset" key={font.id}>
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <p className="ps-display-title">{font.name}</p>
-              <p className="profile-hint">{formatBytes(font.bytes)}</p>
-            </div>
-            {(onRemoveCustomFont || native) && (
+      {loading && <p role="status">正在读取字体列表…</p>}
+      {failed && <p role="alert">字体列表加载失败，请重新打开字体设置。</p>}
+      {!loading && !failed && !fonts.length && <p className="profile-hint">尚未导入字体</p>}
+      <div className="border-y border-[var(--border-hair)]">
+        {fonts.map((font) => (
+          <div className="border-t border-[var(--border-hair)] py-3 first:border-t-0" key={font.id}>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <p className="ps-display-title">{font.name}</p>
+                <p className="profile-hint">{formatBytes(font.bytes)}</p>
+              </div>
+
               <button
                 className="profile-link"
                 disabled={busy}
@@ -1090,51 +1201,55 @@ function FontManager({
               >
                 {remove === font.id ? "取消" : "移除"}
               </button>
+            </div>
+            {remove === font.id && (
+              <button
+                className="profile-button mt-2"
+                disabled={busy}
+                onClick={() =>
+                  void run("正在移除…", "字体已移除", "字体移除失败，请重试。", () =>
+                    removeFont(font.id),
+                  )
+                }
+              >
+                确认移除字体
+              </button>
             )}
           </div>
-          {remove === font.id && (
-            <button
-              className="profile-button mt-2"
-              disabled={busy}
-              onClick={() =>
-                void run("正在移除…", "字体已移除", "字体移除失败，请重试。", () =>
-                  removeFont(font.id),
-                )
-              }
-            >
-              确认移除这款字体
-            </button>
-          )}
-        </div>
-      ))}
+        ))}
+      </div>
     </div>
   );
 }
 
-const titles: Record<SettingsPage, string> = {
-  fonts: "本地阅读字体",
-  backup: "导出本地完整备份",
-  storage: "本机存储与文件夹",
-  privacy: "隐私防窥与应用锁",
-  about: "版本与关于",
-  account: "账号与资料",
-  inbox: "站内消息",
-};
 export function SettingsSheets({
   page,
   onClose,
   backup,
   ...props
-}: Dashboard & { page: SettingsPage; onClose: () => void; backup: BackupState }) {
+}: Dashboard & FontActions & { page: SettingsPage; onClose: () => void; backup: BackupState }) {
   useBackHandler(true, onClose);
   return (
-    <WarmDrawer open title={titles[page]} onClose={onClose} maxHeightClass="max-h-[90dvh]">
+    <WarmDrawer
+      open
+      title={page === "about" ? "关于 PowlShaw" : settingsTitles()[page]}
+      onClose={onClose}
+      maxHeightClass="profile-settings-drawer [--ps-radius-drawer:18px] lg:[--ps-radius-drawer:6px]"
+    >
       {page === "about" && <About {...props} />}
       {page === "account" && <Account {...props} onClose={onClose} />}
       {page === "inbox" && <Inbox {...props} />}
       {page === "privacy" && <Privacy {...props} />}
       {page === "storage" && <Storage {...props} />}
       {page === "backup" && <Backup {...props} {...backup} />}
+      {page === "restore" && (
+        <RestoreBackup
+          {...props}
+          restoreAction={backup.restoreAction}
+          restoreResult={backup.restoreResult}
+          setRestoreResult={backup.setRestoreResult}
+        />
+      )}
       {page === "fonts" && <FontManager {...props} />}
     </WarmDrawer>
   );

@@ -15,6 +15,74 @@ use tauri::{
     ipc::{InvokeBody, Request},
 };
 
+fn safe_api_code(raw: &str) -> Option<String> {
+    let mut parts = raw.split(':');
+    let code = parts.next()?;
+    if code.is_empty()
+        || code.len() > 64
+        || !code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_')
+    {
+        return None;
+    }
+    match (code, parts.next(), parts.next()) {
+        ("rate_limited", Some(seconds), None)
+            if !seconds.is_empty()
+                && seconds.len() <= 10
+                && seconds.bytes().all(|byte| byte.is_ascii_digit()) =>
+        {
+            Some(format!("{code}:{seconds}"))
+        }
+        (_, _, _) => Some(code.to_owned()),
+    }
+}
+
+fn request_error_code(name: &str, error: &anyhow::Error) -> String {
+    if error.is::<privacy::Locked>() {
+        return "app_locked".into();
+    }
+    if let Some(api) = error.downcast_ref::<remote::ApiError>() {
+        return safe_api_code(&api.0).unwrap_or_else(|| format!("{name}_failed"));
+    }
+    if matches!(
+        name,
+        "library_import_bytes"
+            | "library_import_picker"
+            | "library_import_folder"
+            | "library_relink_file"
+    ) {
+        return native::import_error_code(error).into();
+    }
+    if let Some(error) = error.downcast_ref::<reqwest::Error>() {
+        if let Some(status) = error.status() {
+            return format!("http_{}", status.as_u16());
+        }
+        if error.is_timeout() {
+            return "timeout".into();
+        }
+        return "network_error".into();
+    }
+    if error.chain().any(|cause| {
+        matches!(
+            cause.to_string().as_str(),
+            "vault_error" | "Vault unavailable. Please retry."
+        ) || cause.to_string().contains("keyring")
+            || cause.to_string().contains("credential")
+    }) {
+        return "vault_error".into();
+    }
+    format!("{name}_failed")
+}
+
+#[cfg(debug_assertions)]
+fn request_error_status(error: &anyhow::Error) -> Option<u16> {
+    error
+        .downcast_ref::<reqwest::Error>()
+        .and_then(|error| error.status())
+        .map(|status| status.as_u16())
+}
+
 #[derive(Default)]
 struct State {
     client: Mutex<Option<commands::Client>>,
@@ -22,6 +90,8 @@ struct State {
     privacy: Mutex<privacy::Access>,
     imports: Mutex<()>,
     sync: Mutex<()>,
+    drive_auth: sync::DriveAuth,
+    personal_only: Mutex<bool>,
     host: Arc<ReaderHost>,
 }
 
@@ -41,7 +111,7 @@ async fn dispatch(
         return Err("invalid_input".into());
     }
     let limit = match name {
-        "media_save_png" => 23 << 20,
+        "media_save_png" | "media_share_png" | "media_copy_png" => 23 << 20,
         "fonts_import_custom" => 44 << 20,
         _ => 8 << 20,
     };
@@ -57,50 +127,30 @@ async fn dispatch(
         if name == "back_intercept_set" {
             return native::back_intercept(&app, args["enabled"].as_bool().unwrap_or(false));
         }
-        if name == "volume_turn_set" {
-            return native::volume_turn(
-                &app,
-                args["enabled"]
-                    .as_bool()
-                    .ok_or_else(|| anyhow::anyhow!("enabled"))?,
-            );
+        if matches!(name, "volume_turn_set" | "selection_menu_set") {
+            let enabled = args["enabled"]
+                .as_bool()
+                .ok_or_else(|| anyhow::anyhow!("enabled"))?;
+            return if name == "selection_menu_set" {
+                native::selection_menu(&app, enabled)
+            } else {
+                native::volume_turn(&app, enabled)
+            };
         }
         app.state::<State>().execute(name, &args, &app)
     })
     .await
     .map_err(|_| "task_failed")?
     .map_err(|e| {
-        if e.is::<privacy::Locked>() {
-            return "app_locked".into();
-        }
+        let code = request_error_code(name, &e);
         #[cfg(debug_assertions)]
-        eprintln!("[powlshaw:{name}] {e:#}");
-        if matches!(
-            name,
-            "library_import_bytes"
-                | "library_import_picker"
-                | "library_import_folder"
-                | "library_relink_file"
-        ) {
-            return native::import_error_code(&e).into();
-        }
-        if let Some(err) = e.downcast_ref::<reqwest::Error>() {
-            if let Some(status) = err.status() {
-                return format!("http_{}", status.as_u16());
-            }
-            if err.is_timeout() {
-                return "timeout".into();
-            }
-            return "network_error".into();
-        }
-        if let Some(code) = e.downcast_ref::<remote::ApiError>() {
-            return code.to_string();
-        }
-        let msg = e.to_string();
-        if msg.contains("Vault") || msg.contains("keyring") || msg.contains("credential") {
-            return "vault_error".into();
-        }
-        format!("{name}_failed")
+        eprintln!(
+            "[powlshaw:{name}] code={code} status={}",
+            request_error_status(&e)
+                .map(|status| status.to_string())
+                .unwrap_or_else(|| "none".into())
+        );
+        code
     })
 }
 macro_rules! commands {

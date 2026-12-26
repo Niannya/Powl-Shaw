@@ -246,7 +246,8 @@ export function InlineNote({ note, triggerId, anchor, onOpen, onOpenChange }: In
       </button>
       {open && layout && (
         <aside
-          className={`inline-note-popover reader-float${layout.sheet ? " inline-note-popover--sheet" : ""}`}
+          className="inline-note-popover reader-float"
+          data-sheet={layout.sheet || undefined}
           role="dialog"
           aria-label={`脚注 · ${note.label}`}
           data-reader-interactive="true"

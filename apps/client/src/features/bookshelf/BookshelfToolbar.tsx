@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type MouseEvent } from "react";
-import { ArictiaButton, Icon } from "@/components/primitives";
+import { Icon } from "@/components/primitives";
 import { nativePlatform } from "@/ports/client-port";
 import type { ShelfGroup } from "@/ports/types";
 import {
@@ -10,6 +10,9 @@ import {
   type SortKey,
   type ViewMode,
 } from "./bookshelf-state";
+
+const TOOLBAR_ICON_CLASS =
+  "ps-focus-inset ps-pressable flex size-[44px] rounded-[5px] shrink-0 items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] active:bg-[var(--bg-whisper)]";
 
 export function ShelfFacetSelect({
   label,
@@ -28,7 +31,7 @@ export function ShelfFacetSelect({
       aria-label={label}
       value={value}
       onChange={(event) => onChange(event.target.value)}
-      className="ps-ui-label min-h-[44px] min-w-[44px] max-w-[12rem] flex-1 basis-28 truncate border-0 border-b border-[var(--border-control)] bg-[var(--bg-sheet)] px-1 text-[13px] font-medium text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
+      className="ps-ui-label min-h-[44px] min-w-[44px] max-w-[12rem] flex-1 basis-28 truncate rounded-[5px] border-0 bg-transparent px-1 text-[13px] font-medium text-[var(--ink-primary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
     >
       <option value="">全部{label}</option>
       {options.map(({ label, count }) => (
@@ -41,6 +44,8 @@ export function ShelfFacetSelect({
 }
 
 export function BookshelfToolbar({
+  empty,
+  importing,
   matchCount,
   visibleCount,
   searchOpen,
@@ -71,6 +76,8 @@ export function BookshelfToolbar({
   onMarkSelectedFinished,
   onRemoveSelected,
 }: Readonly<{
+  empty: boolean;
+  importing: boolean;
   matchCount: number;
   visibleCount: number;
   searchOpen: boolean;
@@ -156,10 +163,10 @@ export function BookshelfToolbar({
     <span
       role="status"
       aria-atomic="true"
-      className="ps-ui-label flex min-w-0 max-w-full flex-wrap items-baseline gap-x-1.5 gap-y-0.5 text-[12px] text-[var(--ink-secondary)]"
+      className="ps-ui-label flex min-w-0 max-w-full items-baseline gap-1.5 overflow-hidden whitespace-nowrap text-[12px] text-[var(--ink-secondary)]"
     >
-      <span className="truncate">{activeLabel}</span>
-      <span className="shrink-0 tabular-nums">
+      <span className="hidden truncate sm:block">{activeLabel}</span>
+      <span className="truncate tabular-nums">
         {visibleCount < matchCount
           ? `已显示 ${visibleCount} / ${matchCount} 本`
           : `${matchCount} 本`}
@@ -167,15 +174,15 @@ export function BookshelfToolbar({
     </span>
   );
 
-  if (selecting) {
+  if (!empty && selecting) {
     return (
       <>
-        <header className="mb-4 flex min-h-[52px] flex-wrap items-center justify-between gap-x-2 rounded-[14px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-4">
+        <header className="mb-4 grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={onExitSelection}
-              className="ps-touch-btn ps-ui-label shrink-0 border-0 bg-transparent px-1 text-[var(--ink-secondary)] cursor-pointer"
+              className="ps-focus-inset ps-pressable ps-ui-label min-h-[52px] min-w-[52px] shrink-0 border-0 bg-transparent px-1 text-[var(--ink-secondary)] cursor-pointer"
             >
               取消
             </button>
@@ -188,17 +195,17 @@ export function BookshelfToolbar({
             type="button"
             onClick={onSelectAllVisible}
             disabled={visibleCount === 0}
-            className="ps-ui-label min-h-[44px] shrink-0 border-0 bg-transparent px-2 text-[var(--accent-vermilion-ink)] cursor-pointer"
+            className="ps-focus-inset ps-pressable ps-ui-label min-h-[52px] min-w-[52px] shrink-0 border-0 bg-transparent px-2 text-[var(--ink-primary)] cursor-pointer"
           >
             {allVisibleSelected ? "取消全选" : `全选这 ${visibleCount} 本`}
           </button>
         </header>
-        <div className="fixed inset-x-4 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+10px)] z-40 mx-auto flex max-w-[440px] items-center justify-around rounded-2xl border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3 py-2 shadow-[var(--ps-shadow-float)] sm:bottom-6">
+        <div className="fixed inset-x-0 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom))] z-40 mx-auto flex max-w-[440px] items-center justify-around border-t border-[var(--border-hair)] bg-[var(--bg-sheet)] px-3 sm:inset-x-4 sm:bottom-6">
           <button
             type="button"
             disabled={batchBusy || selectedCount === 0}
             onClick={onAssignSelected}
-            className="ps-ui-label flex min-h-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-40"
+            className="ps-focus-inset ps-pressable ps-ui-label flex min-h-[52px] min-w-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-40"
           >
             <Icon name="folder-plus" size={17} />
             移动分组
@@ -207,7 +214,7 @@ export function BookshelfToolbar({
             type="button"
             disabled={batchBusy || selectedCount === 0}
             onClick={onMarkSelectedFinished}
-            className="ps-ui-label flex min-h-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-40"
+            className="ps-focus-inset ps-pressable ps-ui-label flex min-h-[52px] min-w-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--ink-primary)] cursor-pointer disabled:opacity-40"
           >
             <Icon name="check" size={17} />
             标记已读
@@ -216,7 +223,7 @@ export function BookshelfToolbar({
             type="button"
             disabled={batchBusy || selectedCount === 0}
             onClick={onRemoveSelected}
-            className="ps-ui-label flex min-h-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--accent-vermilion-ink)] cursor-pointer disabled:opacity-40"
+            className="ps-focus-inset ps-pressable ps-ui-label flex min-h-[52px] min-w-[52px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-3 text-[12px] text-[var(--accent-vermilion-ink)] cursor-pointer disabled:opacity-40"
           >
             <Icon name="trash" size={17} />
             移除
@@ -228,111 +235,125 @@ export function BookshelfToolbar({
 
   return (
     <>
-      <header className="mb-0 flex min-h-[58px] items-center justify-between gap-2 border-b border-[var(--border-hair)]">
+      <header
+        className="grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto] items-center gap-2"
+        style={{ borderBottomWidth: 0 }}
+      >
         <div className="min-w-0">
-          <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
-            <h1 className="ps-display-title m-0 text-[24px] leading-tight text-[var(--ink-primary)]">
+          <div className="flex items-baseline gap-2">
+            <h1 className="ps-display-title m-0 shrink-0 text-[22px] leading-none text-[var(--ink-primary)]">
               书架
             </h1>
-            {summary}
+            {!empty ? summary : null}
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            aria-label={searchOpen ? "收起书架搜索" : "搜索书架"}
-            aria-expanded={searchOpen}
-            aria-keyshortcuts="/"
-            onClick={onToggleSearch}
-            className="ps-focus-inset ps-touch-btn flex items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--ink-primary)]"
-          >
-            <Icon name="search" size={18} />
-          </button>
-          <div ref={viewMenu} className="relative flex gap-0.5">
-            <button
-              type="button"
-              aria-label="视图与排序"
-              aria-expanded={viewMenuOpen}
-              onClick={toggleView}
-              className="ps-focus-inset ps-touch-btn flex items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--ink-primary)]"
-            >
-              <Icon name={viewMode === "list" ? "list" : "grid"} size={18} />
-            </button>
-            <button
-              type="button"
-              aria-label="排序书架"
-              aria-expanded={viewMenuOpen}
-              onClick={toggleView}
-              className="ps-focus-inset ps-touch-btn flex items-center justify-center border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:text-[var(--ink-primary)]"
-            >
-              <Icon name="sort-asc" size={18} />
-            </button>
-            {viewMenuOpen ? (
-              <div className="absolute right-0 top-[50px] z-40 w-[232px] rounded-[14px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] p-3 shadow-[var(--ps-shadow-float)]">
-                <div className="ps-ui-label mb-2 text-[12px] text-[var(--ink-muted)]">显示视图</div>
-                <div className="mb-3 grid grid-cols-3 gap-1 rounded-[10px] bg-[var(--bg-whisper)] p-1">
-                  {VIEW_MODES.map((mode) => (
-                    <button
-                      key={mode}
-                      type="button"
-                      onClick={() => onViewModeChange(mode)}
-                      aria-pressed={viewMode === mode}
-                      className={`ps-ui-label min-h-[44px] rounded-[8px] border-0 text-[12px] cursor-pointer ${viewMode === mode ? "bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-sm" : "bg-transparent text-[var(--ink-muted)]"}`}
-                    >
-                      {mode === "grid" ? "网格" : mode === "large" ? "大封面" : "列表"}
-                    </button>
-                  ))}
-                </div>
-                <div className="ps-ui-label mb-1.5 text-[12px] text-[var(--ink-muted)]">
-                  排序方式
-                </div>
-                {SORT_KEYS.map((sort) => (
-                  <button
-                    key={sort}
-                    type="button"
-                    onClick={() => onSortChange(sort)}
-                    aria-pressed={sortBy === sort}
-                    className="ps-ui-label flex min-h-[44px] w-full items-center justify-between rounded-[9px] border-0 bg-transparent px-2.5 text-left text-[13px] text-[var(--ink-primary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
-                  >
-                    <span>
-                      {sort === "recent"
-                        ? "最近阅读"
-                        : sort === "added"
-                          ? "最近加入"
-                          : sort === "title"
-                            ? "书名排序"
-                            : "阅读进度"}
-                    </span>
-                    {sortBy === sort ? (
-                      <Icon name="check" size={14} className="text-[var(--accent-vermilion-ink)]" />
-                    ) : null}
-                  </button>
-                ))}
+          {!empty ? (
+            <>
+              <button
+                type="button"
+                aria-label={searchOpen ? "收起书架搜索" : "搜索书架"}
+                aria-expanded={searchOpen}
+                aria-keyshortcuts="/"
+                onClick={onToggleSearch}
+                className={TOOLBAR_ICON_CLASS}
+              >
+                <Icon name="search" size={18} />
+              </button>
+              <div ref={viewMenu} className="relative">
                 <button
                   type="button"
-                  onClick={onStartSelecting}
-                  className="ps-ui-label mt-2 flex min-h-[44px] w-full items-center gap-2 border-t border-[var(--border-hair)] bg-transparent px-2.5 pt-2.5 text-[13px] text-[var(--ink-secondary)] cursor-pointer"
+                  aria-label="视图与排序"
+                  aria-expanded={viewMenuOpen}
+                  onClick={toggleView}
+                  className={TOOLBAR_ICON_CLASS}
                 >
-                  <Icon name="check-square" size={15} />
-                  批量整理书架
+                  <Icon name="sliders" size={18} />
                 </button>
+                {viewMenuOpen ? (
+                  <div className="absolute right-0 top-[calc(100%+8px)] z-40 max-h-[clamp(44px,calc(100dvh-var(--ps-safe-top)-var(--ps-safe-bottom)-var(--ps-bottom-nav-h)-10rem),60dvh)] w-[min(232px,calc(100vw-104px))] overflow-y-auto overscroll-contain rounded-[5px] border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--ps-shadow-float)]">
+                    <div className="ps-ui-label px-3 py-2 text-[12px] text-[var(--ink-muted)]">
+                      显示视图
+                    </div>
+                    {VIEW_MODES.map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => onViewModeChange(mode)}
+                        aria-pressed={viewMode === mode}
+                        className={`ps-focus-inset ps-pressable ps-ui-label flex min-h-[44px] w-full items-center justify-between border-0 bg-transparent px-3 text-left text-[13px] cursor-pointer hover:bg-[var(--bg-whisper)] ${viewMode === mode ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"}`}
+                      >
+                        <span>
+                          {mode === "grid" ? "网格" : mode === "large" ? "大封面" : "列表"}
+                        </span>
+                        {viewMode === mode ? (
+                          <Icon
+                            name="check"
+                            size={14}
+                            className="text-[var(--accent-vermilion-ink)]"
+                          />
+                        ) : null}
+                      </button>
+                    ))}
+                    <div className="ps-ui-label mt-3 border-t border-[var(--border-hair)] px-3 py-2 text-[12px] text-[var(--ink-muted)]">
+                      排序方式
+                    </div>
+                    {SORT_KEYS.map((sort) => (
+                      <button
+                        key={sort}
+                        type="button"
+                        onClick={() => onSortChange(sort)}
+                        aria-pressed={sortBy === sort}
+                        className={`ps-focus-inset ps-pressable ps-ui-label flex min-h-[44px] w-full items-center justify-between border-0 bg-transparent px-3 text-left text-[13px] cursor-pointer hover:bg-[var(--bg-whisper)] ${sortBy === sort ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"}`}
+                      >
+                        <span>
+                          {sort === "recent"
+                            ? "最近阅读"
+                            : sort === "added"
+                              ? "最近加入"
+                              : sort === "title"
+                                ? "书名排序"
+                                : "阅读进度"}
+                        </span>
+                        {sortBy === sort ? (
+                          <Icon
+                            name="check"
+                            size={14}
+                            className="text-[var(--accent-vermilion-ink)]"
+                          />
+                        ) : null}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={onStartSelecting}
+                      className="ps-focus-inset ps-pressable ps-ui-label mt-2 flex min-h-[44px] w-full items-center gap-2 border-0 bg-transparent px-3 pt-2 text-[13px] text-[var(--ink-secondary)] cursor-pointer"
+                    >
+                      <Icon name="check-square" size={15} />
+                      批量整理书架
+                    </button>
+                  </div>
+                ) : null}
               </div>
-            ) : null}
-          </div>
+            </>
+          ) : null}
           <div ref={importMenu} className="relative">
-            <ArictiaButton
+            <button
+              type="button"
+              aria-expanded={importMenuOpen}
+              disabled={importing}
               onClick={onToggleImportMenu}
-              className="ps-ui-label min-h-[44px] min-w-[44px] shrink-0 gap-1.5 px-3.5 py-2 text-[13px]"
+              className="ps-shelf-import-btn ps-bracket-btn ps-focus-inset ps-pressable mr-[4px] flex min-h-[44px] min-w-[44px] shrink-0 cursor-pointer items-center justify-center gap-1 px-2 text-[14px] font-medium disabled:cursor-wait"
             >
-              <Icon name="plus" size={16} />
-              <span>导入</span>
-            </ArictiaButton>
+              <Icon name="plus" size={15} className="text-[var(--accent-vermilion)]" />
+              <span className="text-[var(--ink-primary)]">导入</span>
+            </button>
             {importMenuOpen ? (
-              <div className="absolute right-0 top-[48px] z-40 w-[240px] rounded-[14px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] p-1.5 shadow-[var(--ps-shadow-float)]">
+              <div className="absolute right-0 top-[calc(100%+8px)] z-40 max-h-[clamp(44px,calc(100dvh-var(--ps-safe-top)-var(--ps-safe-bottom)-var(--ps-bottom-nav-h)-10rem),60dvh)] w-[240px] overflow-y-auto overscroll-contain rounded-[5px] border border-[var(--border-hair)] bg-[var(--bg-sheet)] shadow-[var(--ps-shadow-float)]">
                 <button
                   type="button"
                   onClick={onImportCopy}
-                  className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                  className="ps-shelf-menu-item ps-focus-inset ps-pressable ps-ui-label flex min-h-[54px] w-full items-center gap-2.5 border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                 >
                   <Icon name="file-text" size={16} />
                   <span>
@@ -349,7 +370,7 @@ export function BookshelfToolbar({
                     <button
                       type="button"
                       onClick={onImportLink}
-                      className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                      className="ps-shelf-menu-item ps-focus-inset ps-pressable ps-ui-label flex min-h-[54px] w-full items-center gap-2.5 border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                     >
                       <Icon name="link" size={16} />
                       <span>
@@ -364,7 +385,7 @@ export function BookshelfToolbar({
                     <button
                       type="button"
                       onClick={onImportFolder}
-                      className="flex min-h-[54px] w-full items-center gap-2.5 rounded-[10px] border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
+                      className="ps-shelf-menu-item ps-focus-inset ps-pressable ps-ui-label flex min-h-[54px] w-full items-center gap-2.5 border-0 bg-transparent px-3 text-left cursor-pointer hover:bg-[var(--bg-whisper)]"
                     >
                       <Icon name="folder-open" size={16} />
                       <span>
@@ -384,38 +405,40 @@ export function BookshelfToolbar({
         </div>
       </header>
 
-      <div className="ps-no-scrollbar mb-4 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto overscroll-contain border-b border-[var(--border-hair)] py-0">
-        {FILTERS.map(([key, label]) => (
+      {!empty ? (
+        <div className="ps-no-scrollbar mb-4 flex snap-x snap-mandatory items-center gap-2 overflow-x-auto overscroll-contain border-b border-[var(--border-hair)] py-0">
+          {FILTERS.map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => onFilterChange(key)}
+              aria-pressed={filter === key}
+              className={`ps-focus-inset ps-ui-label inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center justify-center whitespace-nowrap border-0 border-b-2 bg-transparent px-1 text-center text-[12.5px] cursor-pointer ${filter === key ? "border-[var(--accent-vermilion)] font-medium text-[var(--ink-primary)]" : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"}`}
+            >
+              {label}
+            </button>
+          ))}
+          {groups.map((group) => (
+            <button
+              key={group.id}
+              type="button"
+              onClick={() => onFilterChange(group.id)}
+              aria-pressed={filter === group.id}
+              className={`ps-focus-inset ps-ui-label inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center justify-center whitespace-nowrap border-0 border-b-2 bg-transparent px-1 text-center text-[12.5px] cursor-pointer ${filter === group.id ? "border-[var(--accent-vermilion)] font-medium text-[var(--ink-primary)]" : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"}`}
+            >
+              {group.name}
+            </button>
+          ))}
           <button
-            key={key}
             type="button"
-            onClick={() => onFilterChange(key)}
-            aria-pressed={filter === key}
-            className={`ps-focus-inset ps-ui-label inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center justify-center whitespace-nowrap border-0 border-b-2 px-1 text-center text-[12.5px] cursor-pointer ${filter === key ? "border-[var(--accent-vermilion)] font-medium text-[var(--ink-primary)]" : "border-transparent bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"}`}
+            onClick={onOpenGroups}
+            className="ps-focus-inset ps-ui-label ml-auto inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center gap-1 whitespace-nowrap border-0 bg-transparent px-1 text-[12px] text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
           >
-            {label}
+            <Icon name="folder-plus" size={14} />
+            管理分组
           </button>
-        ))}
-        {groups.map((group) => (
-          <button
-            key={group.id}
-            type="button"
-            onClick={() => onFilterChange(group.id)}
-            aria-pressed={filter === group.id}
-            className={`ps-focus-inset ps-ui-label inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center justify-center whitespace-nowrap border-0 border-b-2 px-1 text-center text-[12.5px] cursor-pointer ${filter === group.id ? "border-[var(--accent-vermilion)] font-medium text-[var(--ink-primary)]" : "border-transparent bg-transparent text-[var(--ink-muted)] hover:text-[var(--ink-primary)]"}`}
-          >
-            {group.name}
-          </button>
-        ))}
-        <button
-          type="button"
-          onClick={onOpenGroups}
-          className="ps-focus-inset ps-ui-label ml-auto inline-flex min-h-[44px] min-w-[44px] shrink-0 snap-start items-center gap-1 whitespace-nowrap border-0 bg-transparent px-1 text-[12px] text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
-        >
-          <Icon name="folder-plus" size={14} />
-          管理分组
-        </button>
-      </div>
+        </div>
+      ) : null}
     </>
   );
 }

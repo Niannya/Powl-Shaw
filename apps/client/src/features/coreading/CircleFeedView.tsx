@@ -1,19 +1,22 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
-  ArictiaButton,
-  EmptyPlate,
-  Icon,
-  MoonWindowAvatar,
-  PaperCard,
-  Stamp,
-  WarmDrawer,
-} from "@/components/primitives";
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
+import { EmptyPlate, Icon, MoonWindowAvatar, WarmDrawer } from "@/components/primitives";
 import { WishAction } from "@/features/wishlist/WishProvider";
 import { buildBooklistWishKey, normalizeWishText } from "@/features/wishlist/wishSources";
 import { isProgressPercent, useBackHandler } from "@/ports/client-port";
-import type { CircleFeedEntry, CoReadingBookSummary } from "@/ports/types";
+import type { CircleFeedEntry, CoReadingBookSummary as CircleBook } from "@/ports/types";
 import type { ExcerptSourceAccess } from "@/reader/ExcerptAndLightbox";
 import type { CoReadingViewProps } from "./CoReadingView";
+import { shelfBookFor, useReadingAction } from "./CoReadingBook";
 import { wishOnSelection } from "./CoReadingLobby";
 import { CoReadingDetailDrawer, circleChapterIndex } from "./CoReadingDetailDrawer";
 import { bookAuthor } from "./CircleComposers";
@@ -21,11 +24,11 @@ import {
   control,
   Feedback,
   LoadingPlate,
+  readingPrimary,
+  readingTag,
+  readingWish,
   OlderEntries,
-  pill,
-  quiet,
   ReplyForm,
-  selected,
   usePendingAction,
 } from "./CommunityControls";
 
@@ -34,14 +37,13 @@ const ExcerptCardModal = lazy(async () => ({
 }));
 
 const filters = [
-  ["all", "全部动态"],
-  ["coreading_bubble", "共读批注"],
-  ["local_excerpt", "书友圈摘句"],
-  ["book_list", "精选书单"],
+  ["all", "全部"],
+  ["coreading_bubble", "批注"],
+  ["local_excerpt", "摘句"],
+  ["book_list", "书单"],
 ] as const;
 export type CircleFilter = (typeof filters)[number][0];
 
-type CircleBook = CoReadingBookSummary & { shelfOnly?: boolean };
 type BookReference = {
   title?: string | undefined;
   author?: string | undefined;
@@ -91,7 +93,6 @@ function circleCatalog(
       viewerCurrentChapter: book.currentChapterIndex,
       offlineCached: book.offlineReady,
       enrolled: true,
-      shelfOnly: true,
       status: "active",
       editionNo: "",
       enrolledCount: 0,
@@ -120,33 +121,46 @@ function circleCatalog(
 
 type BookLinks = {
   match: ReturnType<typeof circleCatalog>["match"];
-  open: (book: CircleBook, chapterIndex?: number) => void;
+  open: (book: CircleBook) => void;
 };
 
-function BookLink({
-  book,
-  chapterIndex,
-  open,
-  children,
-}: {
-  book: CircleBook | undefined;
+type BookLinkProps = {
+  view: CoReadingViewProps;
   chapterIndex?: number | undefined;
   open: BookLinks["open"];
   children: ReactNode;
-}) {
-  if (!book) return <span className="block">{children}</span>;
-  const jump = chapterIndex != null && chapterIndex < book.totalChapters && book.enrolled;
+};
+
+function BookReferenceLink({ book, ...props }: BookLinkProps & { book: CircleBook | undefined }) {
+  if (!book) return <span className="block">{props.children}</span>;
+  return <BookLink key={book.id} book={book} {...props} />;
+}
+
+function BookLink({ book, view, open, children }: BookLinkProps & { book: CircleBook }) {
+  const shelf = shelfBookFor(book, view.shelfBooks);
+  const action = useReadingAction(book, view, shelf);
+  const prompt = action.ready ? null : action.labelFor();
   return (
     <button
       type="button"
-      aria-label={
-        jump ? `阅读《${book.title}》第 ${chapterIndex + 1} 章` : `查看《${book.title}》共读详情`
-      }
-      className="ps-pressable flex min-h-11 min-w-11 w-full cursor-pointer items-center gap-2 rounded-[8px] border-0 bg-transparent p-0 text-left text-inherit hover:bg-[var(--bg-whisper)]"
-      onClick={() => open(book, jump ? chapterIndex : undefined)}
+      aria-label={`查看《${book.title}》共读详情`}
+      className="ps-pressable flex min-h-11 min-w-11 w-full cursor-pointer items-center gap-2 rounded-[5px] border-0 bg-transparent p-0 text-left text-inherit enabled:hover:bg-[var(--bg-whisper)] disabled:cursor-default"
+      onClick={() => open(book)}
     >
-      <span className="min-w-0 flex-1">{children}</span>
-      <Icon name="chevron-right" size={15} className="shrink-0 text-[var(--ink-muted)]" />
+      <span className="min-w-0 flex-1">
+        {children}
+        {prompt && (
+          <span
+            aria-live="polite"
+            className="ps-ui-label mt-1 block text-[13px] text-[var(--accent-vermilion-ink)]"
+          >
+            {prompt}
+          </span>
+        )}
+      </span>
+      {action.ready && (
+        <Icon name="chevron-right" size={15} className="shrink-0 text-[var(--ink-muted)]" />
+      )}
     </button>
   );
 }
@@ -156,16 +170,28 @@ export function CircleFeedView({
   onCompose,
   filter,
   onFilter,
+  filterScrollLeft,
   loading,
+  failed,
 }: {
   view: CoReadingViewProps;
-  onCompose: () => void;
+  onCompose: (mode: "choose" | "excerpt") => void;
   filter: CircleFilter;
   onFilter: (value: CircleFilter) => void;
+  filterScrollLeft: RefObject<number>;
   loading: boolean;
+  failed: boolean;
 }) {
-  const { onToggleCircleLike, onReplyCircleEntry } = view;
   const { lobbyBooks, shelfBooks } = view;
+  const strip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const node = strip.current;
+    if (!node) return;
+    node.scrollLeft = filterScrollLeft.current;
+    return () => {
+      filterScrollLeft.current = node.scrollLeft;
+    };
+  }, [filterScrollLeft]);
   const { withdrawn, books, match } = useMemo(
     () => circleCatalog(lobbyBooks, shelfBooks),
     [lobbyBooks, shelfBooks],
@@ -175,28 +201,31 @@ export function CircleFeedView({
   useEffect(() => {
     if (!current) setBookId(null);
   }, [current]);
-  const open: BookLinks["open"] = (book, chapterIndex) => {
-    if (chapterIndex != null && view.isLoggedIn) view.onOpenCoReadingBook(book.id, chapterIndex);
-    else setBookId(book.id);
-  };
+  const open: BookLinks["open"] = (book) => setBookId(book.id);
   const circleFeed = view.circleFeed.filter(
     (entry) => !entry.coReadingSlug || !withdrawn.has(entry.coReadingSlug),
   );
   const entries =
     filter === "all" ? circleFeed : circleFeed.filter((entry) => entry.kind === filter);
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      {(circleFeed.length > 0 || filter !== "all") && (
+    <div className="flex w-full min-w-0 flex-col">
+      <div className="flex min-w-0 items-center gap-2">
         <div
+          ref={strip}
           role="group"
           aria-label="筛选动态"
-          className="ps-no-scrollbar flex w-full flex-nowrap gap-1 overflow-x-auto whitespace-nowrap"
+          className="ps-no-scrollbar flex min-w-0 flex-1 gap-1 overflow-x-auto whitespace-nowrap sm:gap-2"
         >
           {filters.map(([key, label]) => (
             <button
               type="button"
               key={key}
-              className={pill + " " + (filter === key ? selected : quiet)}
+              className={
+                "ps-ui-label inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center rounded-[5px]! border-0 px-2 text-[13px] whitespace-nowrap sm:px-3 " +
+                (filter === key
+                  ? "bg-[var(--bg-whisper)] text-[var(--ink-primary)] underline decoration-[var(--accent-vermilion)] decoration-2 underline-offset-4"
+                  : "bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)]")
+              }
               aria-pressed={filter === key}
               onClick={() => onFilter(key)}
             >
@@ -204,25 +233,37 @@ export function CircleFeedView({
             </button>
           ))}
         </div>
-      )}
-      <div key={filter} className="ps-tab-fade flex min-w-0 flex-col gap-4">
+        <button
+          type="button"
+          aria-haspopup="dialog"
+          aria-label="发布"
+          className={control + " rounded-[5px]!"}
+          onClick={() => onCompose("choose")}
+        >
+          <Icon name="plus" size={16} />
+          发布
+        </button>
+      </div>
+      <div key={filter} className="ps-tab-fade flex min-w-0 flex-col">
         {!circleFeed.length && loading && <LoadingPlate>正在加载书友圈…</LoadingPlate>}
         {!entries.length &&
-          (!loading || circleFeed.length > 0) &&
+          ((!loading && !failed) || circleFeed.length > 0) &&
           (filter === "all" ? (
             <EmptyPlate
-              illustration="circle"
-              title="书友圈"
-              description="分享你读到的好句子、短评或书单，与同好交流阅读所见。"
+              title="书友圈暂无动态"
+              description="发布摘句、短评或书单，与书友交流阅读记录。"
               primaryAction={
-                <ArictiaButton onClick={view.isLoggedIn ? onCompose : view.onRequireLogin}>
-                  分享第一条摘句
-                </ArictiaButton>
+                <button
+                  type="button"
+                  className={readingPrimary}
+                  onClick={() => onCompose("excerpt")}
+                >
+                  分享摘句
+                </button>
               }
             />
           ) : (
             <EmptyPlate
-              illustration="circle"
               title={view.circleHasMore ? "最近没有这类动态" : "暂无这类动态"}
               description={
                 view.circleHasMore
@@ -230,21 +271,14 @@ export function CircleFeedView({
                   : "换个分类，看看书友们最近在读什么。"
               }
               primaryAction={
-                <ArictiaButton onClick={() => onFilter("all")}>查看全部动态</ArictiaButton>
+                <button type="button" className={readingPrimary} onClick={() => onFilter("all")}>
+                  查看全部动态
+                </button>
               }
             />
           ))}
         {entries.map((entry) => (
-          <FeedCard
-            key={JSON.stringify([entry.kind, entry.id, entry.coReadingSlug, !!entry.quoteText])}
-            entry={entry}
-            match={match}
-            open={open}
-            like={onToggleCircleLike}
-            reply={onReplyCircleEntry}
-            isLoggedIn={view.isLoggedIn}
-            onSavePng={view.onSavePng}
-          />
+          <FeedCard key={entry.id} entry={entry} match={match} open={open} view={view} />
         ))}
         <OlderEntries hasMore={view.circleHasMore} onLoad={view.onLoadOlderCircle} />
       </div>
@@ -264,17 +298,12 @@ function FeedCard({
   entry,
   match,
   open,
-  like,
-  reply,
-  isLoggedIn,
-  onSavePng,
+  view,
 }: BookLinks & {
   entry: CircleFeedEntry & Partial<Omit<ExcerptSourceAccess, "visibility">>;
-  like: CoReadingViewProps["onToggleCircleLike"];
-  reply: CoReadingViewProps["onReplyCircleEntry"];
-  isLoggedIn: boolean;
-  onSavePng: CoReadingViewProps["onSavePng"];
+  view: CoReadingViewProps;
 }) {
+  const { isLoggedIn, onSavePng, onSharePng, onCopyPng } = view;
   const [layer, setLayer] = useState<"reply" | "image" | null>(null);
   const close = () => setLayer(null);
   useBackHandler(layer !== null, close);
@@ -291,7 +320,7 @@ function FeedCard({
   function toggleLike() {
     setIntent(!liked);
     setAnimateLike(true);
-    void reaction.run(() => like(entry.id), "点赞状态未更新，请重试。");
+    void reaction.run(() => view.onToggleCircleLike(entry.id), "点赞状态未更新，请重试。");
   }
   const bubble = entry.kind === "coreading_bubble";
   const list = entry.kind === "book_list";
@@ -323,8 +352,23 @@ function FeedCard({
     .filter(Boolean)
     .join(" · ");
   return (
-    <PaperCard className="min-w-0 p-4 [overflow-wrap:anywhere] sm:p-5">
-      <header className="mb-3 flex items-center gap-2.5">
+    <article className="min-w-0 border-b border-[var(--border-hair)] py-5 [overflow-wrap:anywhere] last:border-b-0 sm:py-6">
+      {entry.quoteText && (
+        <blockquote className="ps-marginalia border-l-2 border-[var(--border-control)] pl-3 m-0 text-[18px] leading-[1.8] whitespace-pre-wrap text-[var(--ink-primary)] sm:text-[20px]">
+          {entry.quoteText}
+        </blockquote>
+      )}
+      {metadata && (
+        <div className="ps-ui-label mt-1 mb-3 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+          <BookReferenceLink book={book} view={view} chapterIndex={chapterIndex} open={open}>
+            {metadata}
+          </BookReferenceLink>
+        </div>
+      )}
+      {entry.listTitle && (
+        <h3 className="ps-display-title mt-0 mb-3 text-[19px]">{entry.listTitle}</h3>
+      )}
+      <header className="my-3 flex items-center gap-2.5">
         <MoonWindowAvatar src={entry.authorAvatarUrl} name={entry.authorName} size={34} />
         <div className="ps-ui-label min-w-0 flex-1 text-[14px]">
           <div className="truncate">{entry.authorName}</div>
@@ -332,45 +376,37 @@ function FeedCard({
             {entry.createdAt.slice(0, 16).replace("T", " ")}
           </time>
         </div>
-        <Stamp className="text-[12px]" tone={bubble ? "vermilion" : list ? "indigo" : "neutral"}>
-          {bubble ? "共读批注" : list ? "书单" : "摘句短评"}
-        </Stamp>
+        <span className={readingTag}>{bubble ? "共读批注" : list ? "书单" : "摘句短评"}</span>
       </header>
-      {entry.quoteText && (
-        <blockquote className="ps-marginalia mx-0 my-4 border-l-2 border-[var(--accent-vermilion)] bg-[var(--bg-whisper)] px-4 py-3 text-[16px] leading-relaxed whitespace-pre-wrap text-[var(--ink-secondary)]">
-          {entry.quoteText}
-        </blockquote>
-      )}
-      {entry.listTitle && <h3 className="ps-display-title my-2 text-[19px]">{entry.listTitle}</h3>}
       {entry.commentary && (
         <p className="ps-prose my-3 text-[15px] leading-[1.8] whitespace-pre-wrap">
           {entry.commentary}
         </p>
       )}
       {list && (
-        <ol className="my-3 grid list-none gap-2 p-0 sm:grid-cols-2">
+        <ol className="my-3 list-none divide-y divide-[var(--border-hair)] border-t border-[var(--border-hair)] p-0">
           {entry.listItems?.map((item, i) => (
-            <li
-              className="min-w-0 rounded-[10px] bg-[var(--bg-whisper)] [&>*]:px-3 [&>*]:py-2"
-              key={i}
-            >
-              <BookLink book={match(item)} open={open}>
-                <span className="ps-tabular mr-2 text-[12px] text-[var(--ink-muted)]">
-                  {String(i + 1).padStart(2, "0")}
-                </span>
-                <span className="ps-display-title text-[16px]">{item.title}</span>
-                <span className="ps-ui-label ml-2 text-[12px] text-[var(--ink-secondary)]">
-                  {item.author}
-                </span>
-                {item.recommendation && (
-                  <span className="ps-prose mt-2 block text-[14px] text-[var(--ink-secondary)]">
-                    {item.recommendation}
+            <li className="flex min-w-0 items-start gap-2 py-2" key={i}>
+              <span className="ps-tabular flex min-h-11 items-center text-[12px] text-[var(--ink-muted)]">
+                {String(i + 1).padStart(2, "0")}
+              </span>
+              <div className="flex min-h-11 min-w-0 flex-1 items-center">
+                <BookReferenceLink book={match(item)} view={view} open={open}>
+                  <span className="ps-display-title text-[16px]">{item.title}</span>
+                  <span className="ps-ui-label ml-2 text-[12px] text-[var(--ink-secondary)]">
+                    {item.author}
                   </span>
-                )}
-              </BookLink>
+                  {item.recommendation && (
+                    <span className="ps-prose mt-2 block text-[14px] text-[var(--ink-secondary)]">
+                      {item.recommendation}
+                    </span>
+                  )}
+                </BookReferenceLink>
+              </div>
               {entry.id.trim() && entry.id.trim() !== "list:" && normalizeWishText(item.title) && (
                 <div className="flex justify-end">
                   <WishAction
+                    className={readingWish}
                     item={wishOnSelection({
                       key: buildBooklistWishKey(entry.id, item.title, item.author),
                       sourceKind: "booklist",
@@ -385,14 +421,7 @@ function FeedCard({
           ))}
         </ol>
       )}
-      {metadata && (
-        <div className="ps-ui-label my-2 text-[13px] text-[var(--ink-secondary)]">
-          <BookLink book={book} chapterIndex={chapterIndex} open={open}>
-            {metadata}
-          </BookLink>
-        </div>
-      )}
-      <div className="flex items-center gap-2 border-t border-[var(--border-hair)] pt-1">
+      <div className="flex items-center gap-2 pt-1">
         <button
           type="button"
           className={control + " ps-tabular"}
@@ -434,7 +463,9 @@ function FeedCard({
         )}
       </div>
       <Feedback error={reaction.error} />
-      {layer === "reply" && <ReplyThread entry={entry} reply={reply} close={close} />}
+      {layer === "reply" && (
+        <ReplyThread entry={entry} reply={view.onReplyCircleEntry} close={close} />
+      )}
       {layer === "image" && canExcerpt && entry.quoteText && (
         <Suspense fallback={<span role="status">正在准备书摘图…</span>}>
           <ExcerptCardModal
@@ -451,10 +482,12 @@ function FeedCard({
             bookTitle={entry.bookTitle ?? ""}
             author={entry.bookAuthor ?? ""}
             {...(onSavePng ? { onSavePng } : {})}
+            {...(onSharePng ? { onSharePng } : {})}
+            {...(onCopyPng ? { onCopyPng } : {})}
           />
         </Suspense>
       )}
-    </PaperCard>
+    </article>
   );
 }
 
@@ -477,7 +510,11 @@ function ReplyThread({
     button.closest("section")?.querySelector("textarea")?.focus();
   }
   return (
-    <WarmDrawer open onClose={close} title={`回复（${entry.replyCount}）`}>
+    <WarmDrawer
+      open
+      onClose={close}
+      title={`回复（已加载 ${entry.replies.length} / 共 ${entry.replyCount}）`}
+    >
       <section className="space-y-3 [overflow-wrap:anywhere]">
         <div className="ps-ui-label text-[13px] text-[var(--ink-secondary)]">
           {entry.authorName}
@@ -486,9 +523,9 @@ function ReplyThread({
           </p>
         </div>
         {entry.replies.length ? (
-          <ol className="ml-2 list-none divide-y divide-[var(--border-hair)] border-l border-[var(--border-hair)] pl-3">
+          <ol className="list-none divide-y divide-[var(--border-hair)] border-y border-[var(--border-hair)] p-0">
             {entry.replies.map((r) => (
-              <li key={r.id} className="pb-2">
+              <li key={r.id} className="py-3">
                 <div className="ps-ui-label flex items-center gap-2 text-[13px]">
                   <span className="min-w-0 flex-1">{r.authorName}</span>
                   <time className="ps-tabular text-[12px] text-[var(--ink-muted)]">
@@ -511,7 +548,7 @@ function ReplyThread({
             ))}
           </ol>
         ) : (
-          <Feedback>还没有回复，写下第一条回应吧。</Feedback>
+          <Feedback>暂无回复</Feedback>
         )}
         <div className="ps-ui-label flex min-h-11 items-center justify-between gap-2 border-t border-[var(--border-hair)] text-[13px] text-[var(--ink-secondary)]">
           <span aria-live="polite">回复 @{target?.authorName ?? entry.authorName}</span>

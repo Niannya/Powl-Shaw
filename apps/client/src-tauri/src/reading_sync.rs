@@ -3,12 +3,11 @@
 use crate::commands::{Client, id, text};
 use crate::remote::{ReadingAccess, SharedAccess, lock_readable};
 use anyhow::{Context, Result, ensure};
-use ps_api_client::ApiClient;
+use ps_api_client::{ApiClient, HttpFailure, read_json};
 use ps_db::Partition;
 use rusqlite::{OptionalExtension, params};
 use serde_json::{Value as V, json};
 use std::{
-    io::Read,
     path::PathBuf,
     sync::{
         Arc, Mutex,
@@ -25,6 +24,7 @@ const PAGE_SIZE: usize = 100;
 
 #[derive(Debug, PartialEq)]
 struct Book {
+    scope: String,
     key: String,
     reference: String,
     slug: String,
@@ -43,12 +43,30 @@ impl Book {
                AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)
              AND enrolled=1 AND availability='ready' AND status IN ('active','recruiting','concluded')",
             params![key,p.scope], |r| Ok(Self {
-                key:key.into(),reference:r.get(0)?,slug:r.get(1)?,revision:r.get(2)?,
+                scope:p.scope.clone(),key:key.into(),reference:r.get(0)?,slug:r.get(1)?,revision:r.get(2)?,
                 created:r.get(3)?,chapters:r.get(4)?,
             }),
         )?;
         ensure!(b.chapters > 0 && !b.slug.is_empty() && b.revision >= 0);
         Ok(b)
+    }
+
+    // Finish every SQLite check before taking the live gate. With a WAL
+    // IMMEDIATE transaction the writer reservation is already ours at commit.
+    fn guard<'a>(
+        &self,
+        p: &Partition,
+        live: &'a SharedAccess,
+    ) -> Result<std::sync::MutexGuard<'a, ReadingAccess>> {
+        ensure!(
+            Book::load(p, &self.key)? == *self
+                && p.book_revisions(&self.reference)?
+                    .is_some_and(|r| r.remote_revision <= r.installed_revision),
+            "reading scope changed"
+        );
+        let gate = lock_readable(live, &self.key, &self.reference)?;
+        gate.check_revision(&self.scope, &self.reference, self.revision as u64)?;
+        Ok(gate)
     }
 
     fn verify(&self, info: &V) -> Result<()> {
@@ -182,9 +200,13 @@ fn wire(local: &V) -> V {
     value
 }
 
+fn write_transaction(p: &Partition) -> rusqlite::Result<rusqlite::Transaction<'_>> {
+    rusqlite::Transaction::new_unchecked(&p.db, rusqlite::TransactionBehavior::Immediate)
+}
+
 #[cfg(test)]
 fn save(p: &Partition, key: &str, input: &V) -> Result<()> {
-    save_with_access(p, key, input, None)
+    save_account(p, key, input, &SharedAccess::default())
 }
 
 pub(crate) fn save_account(
@@ -193,20 +215,9 @@ pub(crate) fn save_account(
     input: &V,
     access: &SharedAccess,
 ) -> Result<()> {
-    save_with_access(p, key, input, Some(access))
-}
-
-fn save_with_access(
-    p: &Partition,
-    key: &str,
-    input: &V,
-    access: Option<&SharedAccess>,
-) -> Result<()> {
     let b = Book::load(p, key)?;
-    let _gate = access
-        .map(|shared| lock_readable(shared, &b.key, &b.reference))
-        .transpose()?;
-    let tx = p.db.unchecked_transaction()?;
+    let tx = write_transaction(p)?;
+    drop(b.guard(p, access)?);
     let idx = b.chapter(p, input)?;
     let now = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
     let (old, mut far) = prior(p, key)?;
@@ -262,6 +273,7 @@ fn save_with_access(
     if seconds > 0 {
         record_time(p, &b, now / 1000, seconds as i64)?;
     }
+    let _gate = b.guard(p, access)?;
     tx.commit()?;
     Ok(())
 }
@@ -288,7 +300,7 @@ fn record_time(p: &Partition, b: &Book, end: i64, seconds: i64) -> Result<()> {
 
 #[cfg(test)]
 fn toggle(p: &Partition, key: &str, input: &V) -> Result<bool> {
-    toggle_with_access(p, key, input, None)
+    toggle_account(p, key, input, &SharedAccess::default())
 }
 
 pub(crate) fn toggle_account(
@@ -297,63 +309,66 @@ pub(crate) fn toggle_account(
     input: &V,
     access: &SharedAccess,
 ) -> Result<bool> {
-    toggle_with_access(p, key, input, Some(access))
-}
-
-fn toggle_with_access(
-    p: &Partition,
-    key: &str,
-    input: &V,
-    access: Option<&SharedAccess>,
-) -> Result<bool> {
     let b = Book::load(p, key)?;
-    let _gate = access
-        .map(|shared| lock_readable(shared, &b.key, &b.reference))
-        .transpose()?;
-    let tx = p.db.unchecked_transaction()?;
+    let tx = write_transaction(p)?;
+    drop(b.guard(p, access)?);
     let idx = b.chapter(p, input)?;
     let chapter = text(input, "chapterKey")?;
-    let excerpt = text(input, "excerpt")?;
-    // Drawer actions target a specific id even if several bookmarks share the
-    // same excerpt. Older clients and the chapter toggle can omit the id.
-    let prior = tx
-        .query_row(
-            "SELECT id FROM bookmarks WHERE book_id=? AND chapter_key=?
-            AND (?3 IS NULL OR id=?3)
-            ORDER BY (excerpt=?4) DESC,created_at DESC,id LIMIT 1",
-            params![key, chapter, input["bookmarkId"].as_str(), excerpt],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()?;
-    if input["bookmarkId"].is_string() && prior.is_none() {
-        return Ok(false);
-    }
-    let add = prior.is_none();
-    let (paragraph, offset) = if let Some(old) = prior {
-        tx.execute(
-            "DELETE FROM bookmarks WHERE id=? AND book_id=?",
-            params![old, key],
-        )?;
-        let mut fields = old.strip_prefix("rb:").unwrap_or("").split(':');
-        (
-            fields.next().and_then(|v| v.parse().ok()).unwrap_or(0),
-            fields.next().and_then(|v| v.parse().ok()).unwrap_or(0),
-        )
+    let (add, paragraph, offset) = if let Some(requested) = input.get("bookmarkId") {
+        // A stale drawer selection must not become an add or target a sibling.
+        let Some(old) = requested.as_str().filter(|id| !id.is_empty()) else {
+            return Ok(false);
+        };
+        if tx.execute(
+            "DELETE FROM bookmarks WHERE id=? AND book_id=? AND chapter_index=? AND chapter_key=?",
+            params![old, key, idx, chapter],
+        )? == 0
+        {
+            return Ok(false);
+        }
+        // Both local and imported IDs carry the original sync locator. Only
+        // pre-sync chapter bookmarks lack the prefix and represent paragraph 0.
+        let (par, off) = if let Some(encoded) = old.strip_prefix("rb:") {
+            let (par, rest) = encoded.split_once(':').context("bookmark paragraph")?;
+            let (off, suffix) = rest.split_once(':').context("bookmark offset")?;
+            ensure!(!suffix.is_empty(), "bookmark id");
+            (par.parse::<u64>()?, off.parse::<u64>()?)
+        } else {
+            (0, 0)
+        };
+        (false, par, off)
     } else {
-        let par = input["paragraphIndex"].as_u64().unwrap_or(0);
-        let off = input["offsetUtf16"].as_u64().unwrap_or(0);
+        let coordinate = |key| input.get(key).map_or(Ok(0), |_| number(input, key));
+        let par = coordinate("paragraphIndex")?;
+        let off = if !input["startUtf16"].is_null() {
+            number(input, "startUtf16")?
+        } else if !input["offsetUtf16"].is_null() {
+            number(input, "offsetUtf16")?
+        } else {
+            0
+        };
+        // The server stores one bookmark per paragraph. A repeated add is idempotent.
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE book_id=? AND chapter_index=?
+             AND (instr(id,?)=1 OR (?=0 AND instr(id,'rb:')<>1)))",
+            params![key, idx, format!("rb:{par}:"), par],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Ok(true);
+        }
         tx.execute(
-            "INSERT INTO bookmarks VALUES(?,?,?,?,?,?,unixepoch()*1000)",
+            "INSERT INTO bookmarks(id,book_id,chapter_index,chapter_key,chapter_title,excerpt,created_at)
+             VALUES(?,?,?,?,?,?,unixepoch()*1000)",
             params![
                 format!("rb:{par}:{off}:{}", id()),
                 key,
                 idx,
                 chapter,
                 text(input, "chapterTitle")?,
-                excerpt
+                text(input, "excerpt")?
             ],
         )?;
-        (par, off)
+        (true, par, off)
     };
     b.queue(
         p,
@@ -362,13 +377,14 @@ fn toggle_with_access(
         json!({"desiredState":add,"locator":locator(idx,paragraph,offset)}),
     )?;
     reset_scan(p, key)?;
+    let _gate = b.guard(p, access)?;
     tx.commit()?;
     Ok(add)
 }
 
 // A bounded time batch is frozen before any HTTP I/O.
-fn seal_time(p: &Partition, b: &Book) -> Result<()> {
-    let tx = p.db.unchecked_transaction()?;
+fn seal_time(p: &Partition, b: &Book, access: &SyncAccess) -> Result<()> {
+    let tx = write_transaction(p)?;
     ensure!(Book::load(p, &b.key)? == *b);
     if !pending(p, b, TIME, 1)?.is_empty() {
         return Ok(());
@@ -419,8 +435,7 @@ fn seal_time(p: &Partition, b: &Book) -> Result<()> {
             params![batch, session],
         )?;
     }
-    tx.commit()?;
-    Ok(())
+    access.commit(p, b, tx)
 }
 
 fn pending(p: &Partition, b: &Book, route: &str, limit: u32) -> Result<Vec<V>> {
@@ -663,14 +678,16 @@ impl SyncAccess {
 
     fn guard(&self, b: &Book) -> Result<std::sync::MutexGuard<'_, ReadingAccess>> {
         let gate = lock_readable(&self.live, &b.key, &b.reference)?;
+        gate.check_revision(&b.scope, &b.reference, b.revision as u64)?;
         ensure!(self.current(), "reading scope changed");
         Ok(gate)
     }
 
-    #[cfg(test)]
-    fn commit(&self, b: &Book, tx: rusqlite::Transaction<'_>) -> Result<()> {
-        tx.rollback()?;
-        let _gate = self.guard(b)?;
+    fn commit(&self, p: &Partition, b: &Book, tx: rusqlite::Transaction<'_>) -> Result<()> {
+        // On any rejection the transaction drops (and rolls back) after the guard.
+        let _gate = b.guard(p, &self.live)?;
+        ensure!(self.current(), "reading scope changed");
+        tx.commit()?;
         Ok(())
     }
 }
@@ -704,12 +721,7 @@ fn http(
     }
     // Recheck after serialization. Never hold the frame handler's mutex over I/O.
     drop(access.guard(b)?);
-    let response = request.send()?;
-    ensure!(response.status().is_success(), "reading request failed");
-    let mut bytes = Vec::new();
-    response.take(1_048_577).read_to_end(&mut bytes)?;
-    ensure!(bytes.len() <= 1_048_576);
-    let mut result: V = serde_json::from_slice(&bytes)?;
+    let mut result = read_json(request.send()?, 1 << 20)?;
     ensure!(result["ok"] == true);
     if path == TIME {
         return Ok(result);
@@ -792,12 +804,11 @@ fn sync_book(
     ensure_active(p, b, access)?;
     let before = request("GET", OVERVIEW, &query)?;
     {
-        let _gate = access.guard(b)?;
-        let tx = p.db.unchecked_transaction()?;
+        let tx = write_transaction(p)?;
         preflight(p, b, &before)?;
-        tx.commit()?;
+        access.commit(p, b, tx)?;
     }
-    seal_time(p, b)?;
+    seal_time(p, b, access)?;
     let mut receipts = Vec::new();
     for route in [TIME, POSITION] {
         for body in pending(p, b, route, 1)? {
@@ -811,6 +822,7 @@ fn sync_book(
         ensure_active(p, b, access)?;
         match request("POST", MARK, &body) {
             Ok(reply) => receipts.push((MARK, body, reply)),
+            Err(err) if is_rate_limited(&err) => return Err(err),
             Err(err) => {
                 bookmark_post_err = Some(err);
                 break;
@@ -820,11 +832,14 @@ fn sync_book(
     ensure_active(p, b, access)?;
     let state = bookmark_checkpoint(p, b)?;
     let page = if bookmark_post_err.is_none() {
-        Some(request(
+        match request(
             "GET",
             MARK,
             &json!({"bookSlug":b.slug,"limit":PAGE_SIZE,"cursor":state["cursor"]}),
-        ))
+        ) {
+            Err(err) if is_rate_limited(&err) => return Err(err),
+            page => Some(page),
+        }
     } else {
         None
     };
@@ -832,15 +847,14 @@ fn sync_book(
     let after = request("GET", OVERVIEW, &query)?;
     b.verify(&after)?;
     {
-        let _gate = access.guard(b)?;
-        let tx = p.db.unchecked_transaction()?;
+        let tx = write_transaction(p)?;
         for (route, body, reply) in receipts {
             ack(p, b, route, &body, &reply)?;
         }
         if let Some(snapshot) = after.get("viewerProgress").filter(|v| !v.is_null()) {
             merge(p, b, snapshot)?;
         }
-        tx.commit()?;
+        access.commit(p, b, tx)?;
     }
     // A rejected bookmark POST or broken bookmark page must not starve acknowledged time batches.
     if let Some(err) = bookmark_post_err {
@@ -848,12 +862,17 @@ fn sync_book(
     }
     if let Some(page) = page {
         let page = page?;
-        let _gate = access.guard(b)?;
-        let tx = p.db.unchecked_transaction()?;
+        let tx = write_transaction(p)?;
         import_marks(p, b, &state, &page)?;
-        tx.commit()?;
+        access.commit(p, b, tx)?;
     }
     Ok(())
+}
+
+fn is_rate_limited(error: &anyhow::Error) -> bool {
+    error
+        .downcast_ref::<HttpFailure>()
+        .is_some_and(HttpFailure::rate_limited)
 }
 
 struct Job {
@@ -926,7 +945,14 @@ pub(crate) fn schedule(c: &Client, book: Option<&str>) {
                     };
                     job
                 };
-                let delay = if job.run().is_ok() { 15 } else { 60 };
+                let delay = match job.run() {
+                    Ok(()) => 15,
+                    Err(err) => err
+                        .downcast_ref::<HttpFailure>()
+                        .and_then(|e| e.retry_after_sec)
+                        .unwrap_or(60)
+                        .max(60),
+                };
                 std::thread::sleep(Duration::from_secs(delay));
             }
         })
@@ -1027,17 +1053,70 @@ mod tests {
     }
 
     #[test]
+    fn guarded_commit_persists_only_the_current_generation() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        let access = SyncAccess::default();
+        save_account(&p, &b.key, &input(), &access.live)?;
+        seal_time(&p, &b, &access)?;
+        let batch = pending(&p, &b, TIME, 1)?;
+        for stale in [true, false] {
+            let tx = write_transaction(&p)?;
+            ack(&p, &b, TIME, &batch[0], &time_reply())?;
+            access.epoch.store(u64::from(stale), SeqCst);
+            assert_eq!(access.commit(&p, &b, tx).is_err(), stale);
+            assert_eq!(pending(&p, &b, TIME, 1)?.is_empty(), !stale);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn throttled_bookmark_stops_the_sync_and_keeps_the_outbox() -> Result<()> {
+        for operation in ["GET", "POST"] {
+            let (_dir, p, b) = fixture()?;
+            assert!(toggle(&p, &b.key, &input())?);
+            let mut limited = false;
+            let error = sync_book(&p, &b, &SyncAccess::default(), |method, path, body| {
+                assert!(!limited, "another call after a 429");
+                if method == operation && path == MARK {
+                    limited = true;
+                    return Err(HttpFailure {
+                        status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+                        code: "unauthorized".into(),
+                        retry_after_sec: Some(120),
+                    }
+                    .into());
+                }
+                respond(method, path, body)
+            })
+            .unwrap_err();
+            assert!(limited && is_rate_limited(&error));
+            assert_eq!(pending(&p, &b, MARK, 1)?.len(), 1);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn canonical_bookmark_offset_precedes_legacy_offset() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        let mut args = input();
+        args["startUtf16"] = json!(21);
+        assert!(toggle(&p, &b.key, &args)?);
+        assert_eq!(pending(&p, &b, MARK, 1)?[0]["locator"]["offsetUtf16"], 21);
+        Ok(())
+    }
+
+    #[test]
     fn local_id_denial_rolls_back_an_applied_receipt() -> Result<()> {
         let (_dir, p, b) = fixture()?;
         save(&p, &b.key, &input())?;
-        seal_time(&p, &b)?;
+        seal_time(&p, &b, &SyncAccess::default())?;
         let batch = pending(&p, &b, TIME, 1)?;
         let access = SyncAccess::default();
-        let tx = p.db.unchecked_transaction()?;
+        let tx = write_transaction(&p)?;
         ack(&p, &b, TIME, &batch[0], &time_reply())?;
         assert!(pending(&p, &b, TIME, 1)?.is_empty());
         access.live.lock().unwrap().queue_test_takedown(&b.key)?;
-        assert!(access.commit(&b, tx).is_err());
+        assert!(access.commit(&p, &b, tx).is_err());
         assert_eq!(pending(&p, &b, TIME, 1)?, batch);
         Ok(())
     }
@@ -1113,7 +1192,7 @@ mod tests {
         record_time(&p, &b, end, 3900)?;
         record_time(&p, &b, end, 3900)?;
         assert_eq!(p.progress(&b.key)?.credited_seconds, 3900);
-        seal_time(&p, &b)?;
+        seal_time(&p, &b, &SyncAccess::default())?;
         let body = pending(&p, &b, TIME, 1)?.pop().unwrap();
         assert_eq!(
             body["spans"],
@@ -1126,7 +1205,7 @@ mod tests {
             p.progress(&b.key)?.current_locator.unwrap()["paragraphIndex"],
             1
         );
-        seal_time(&p, &b)?;
+        seal_time(&p, &b, &SyncAccess::default())?;
         assert_eq!(
             pending(&p, &b, TIME, 1)?[0]["spans"],
             json!([{"startSec":end-300,"endSec":end}])
@@ -1205,6 +1284,71 @@ mod tests {
     }
 
     #[test]
+    fn account_bookmarks_require_exact_scoped_ids_and_keep_locators() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        let mut first = input();
+        first["paragraphIndex"] = json!(0);
+        assert!(toggle(&p, &b.key, &first)?);
+        assert!(toggle(&p, &b.key, &input())?);
+        let selected: String = p.db.query_row(
+            "SELECT id FROM bookmarks WHERE instr(id,'rb:2:9:')=1",
+            [],
+            |r| r.get(0),
+        )?;
+        let queued = pending(&p, &b, MARK, 10)?;
+        assert_eq!(queued.len(), 2);
+        assert!(toggle(&p, &b.key, &input())?);
+        let wrong_chapter = json!({"chapterIndex":0,"chapterKey":"key0","bookmarkId":selected});
+        assert!(!toggle(&p, &b.key, &wrong_chapter)?);
+        assert_eq!(pending(&p, &b, MARK, 10)?, queued);
+        // Both excerpts are identical. The stale input locator must not win.
+        first["bookmarkId"] = json!(selected);
+        assert!(!toggle(&p, &b.key, &first)?);
+        let after = pending(&p, &b, MARK, 10)?;
+        assert_eq!(after.len(), 2);
+        assert!(
+            after
+                .iter()
+                .any(|op| op["desiredState"] == false && op["locator"] == locator(1, 2, 9))
+        );
+        assert!(!toggle(&p, &b.key, &first)?);
+        assert_eq!(pending(&p, &b, MARK, 10)?, after);
+        let remaining: String =
+            p.db.query_row("SELECT id FROM bookmarks", [], |r| r.get(0))?;
+        assert!(remaining.starts_with("rb:0:9:"));
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))?,
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_bookmark_delete_targets_only_the_selected_chapter_mark() -> Result<()> {
+        let (_dir, p, b) = fixture()?;
+        p.db.execute_batch(
+            "INSERT INTO bookmarks(id,book_id,chapter_index,chapter_key,chapter_title,excerpt,created_at)
+             VALUES('legacy-id','local',0,'key0','A','same',1),
+                   ('rb:1:3:sibling','local',0,'key0','A','same',2);",
+        )?;
+        let remove = json!({"bookmarkId":"legacy-id","chapterIndex":0,"chapterKey":"key0",
+            "paragraphIndex":1,"offsetUtf16":3,"excerpt":"same"});
+        assert!(!toggle(&p, &b.key, &remove)?);
+        let queued = pending(&p, &b, MARK, 2)?;
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["locator"], locator(0, 0, 0));
+        assert_eq!(queued[0]["desiredState"], false);
+        assert!(!toggle(&p, &b.key, &remove)?);
+        assert_eq!(pending(&p, &b, MARK, 2)?, queued);
+        let remaining =
+            p.db.query_row("SELECT group_concat(id) FROM bookmarks", [], |r| {
+                r.get::<_, String>(0)
+            })?;
+        assert_eq!(remaining, "rb:1:3:sibling");
+        Ok(())
+    }
+
+    #[test]
     fn bookmark_pages_preserve_siblings_and_pending_deletes() -> Result<()> {
         let (_dir, p, b) = fixture()?;
         let mark = |par| {
@@ -1221,20 +1365,28 @@ mod tests {
             p.db.query_row("SELECT count(*) FROM bookmarks", [], |r| r.get::<_, i64>(0))
         };
         assert_eq!(count()?, 2);
-        assert!(!toggle(
-            &p,
-            &b.key,
-            &json!({"chapterIndex":0,"chapterKey":"key0","excerpt":"two"})
-        )?);
+        let selected = format!("rb:1:3:{}:m1", text(&state, "generation")?);
+        let removal =
+            json!({"chapterIndex":0,"chapterKey":"key0","bookmarkId":selected,"excerpt":"one"});
+        assert!(!toggle(&p, &b.key, &removal)?);
         let deletion = pending(&p, &b, MARK, 1)?.pop().unwrap();
         assert_eq!(deletion["locator"], locator(0, 1, 3));
         assert_eq!(deletion["desiredState"], false);
         import_marks(&p, &b, &state, &last)?;
         assert_eq!(count()?, 1);
         ack(&p, &b, MARK, &deletion, &json!({"bookmarked":false}))?;
+        assert!(!toggle(&p, &b.key, &removal)?);
+        assert_eq!(count()?, 1);
+        assert!(pending(&p, &b, MARK, 1)?.is_empty());
         assert!(toggle(&p, &b.key, &input())?);
         let add = pending(&p, &b, MARK, 1)?.pop().unwrap();
-        assert!(!toggle(&p, &b.key, &input())?);
+        let mut remove = input();
+        remove["bookmarkId"] = json!(p.db.query_row(
+            "SELECT id FROM bookmarks WHERE chapter_index=1",
+            [],
+            |r| r.get::<_, String>(0),
+        )?);
+        assert!(!toggle(&p, &b.key, &remove)?);
         ack(&p, &b, MARK, &add, &json!({"bookmarked":true}))?;
         assert_eq!(pending(&p, &b, MARK, 1)?[0]["desiredState"], false);
         sync_book(&p, &b, &SyncAccess::default(), respond)?;

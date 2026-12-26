@@ -127,6 +127,7 @@ export function useWishList(
     denied: Set<string>;
     stored: readonly WishItem[];
     queue: Promise<void>;
+    read: Promise<void> | null;
     loaded: boolean;
   } | null>(null);
 
@@ -141,6 +142,8 @@ export function useWishList(
     (change?: Parameters<ClientPort["setWish"]>[0]) => {
       const scope = account.current;
       if (!scope) return Promise.resolve();
+      // Only adjacent reads share a snapshot. A write or restored source starts a new batch.
+      if (!change && scope.read) return scope.read;
       const valid = () =>
         scope === account.current && scope.owner === generation.current && !changingSession.current;
       const run = async () => {
@@ -178,7 +181,11 @@ export function useWishList(
         }
       };
       const pending = scope.queue.then(run);
-      scope.queue = pending.catch(() => {});
+      scope.read = change ? null : pending;
+      const settled = () => {
+        if (scope.read === pending) scope.read = null;
+      };
+      scope.queue = pending.then(settled, settled);
       return pending;
     },
     [changingSession, generation, notify, port],
@@ -194,6 +201,7 @@ export function useWishList(
             denied: new Set(denied.current),
             stored: [],
             queue: Promise.resolve(),
+            read: null,
             loaded: false,
           }
         : null;
@@ -215,6 +223,7 @@ export function useWishList(
     const scope = account.current;
     if (!scope) return;
     for (const key of keys) scope.denied.delete(key);
+    scope.read = null;
     scope.loaded = false;
     if (!changingSession.current) void enqueue().catch(() => {});
   };

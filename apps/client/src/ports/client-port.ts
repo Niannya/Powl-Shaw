@@ -1,21 +1,30 @@
 import { verifiedSpans } from "@/reader/mark-ranges";
 import { useEffect, useRef } from "react";
 import type {
+  ApiConnectionProbeResult,
+  ApiOriginInfo,
+  AppLockState,
+  BackupPreview,
   CustomReadingFont,
+  ListCacheNotice,
+  LocalBackupExportResult,
   LocalBackupImportResult,
   LocalBackupRequest,
+  NotesExportResult,
   PngSaveResult,
   AppLockConfig,
   AppUpdateInfo,
   AppearancePrefs,
   BookJourneySummary,
   BookTypographyOverride,
-  ByosProviderKind,
+  ByosGdriveAuthStart,
+  ByosSyncConfigInput,
   ByosStatus,
   ByosConnectionTestResult,
   CircleExcerptInput,
   CircleFeedEntry,
   Timeline,
+  TimelineCursor,
   CoReadingBookSummary,
   CoReadingBubbleInput,
   CoReadingBubbleItem,
@@ -28,16 +37,16 @@ import type {
   LibraryWorkSummary,
   PowlshawBulletinItem,
   ReaderBookmark,
+  ReaderChapterWindow,
   ReadingProgress,
-  BookmarkInput,
   ReaderChapter,
-  ReaderWindow,
   ReaderWindowRequest,
   ReaderHighlightMark,
   ReaderTypographyPrefs,
   ReadingStatsSummary,
   ReloadedTxt,
   SalonPostItem,
+  SalonSortOption,
   SearchHit,
   ShelfBook,
   ShelfGroup,
@@ -63,7 +72,7 @@ export const DEFAULT_TYPOGRAPHY_PREFS: ReaderTypographyPrefs = {
   marginPreset: "standard",
   fontKey: "default",
   usePublisherStyles: false,
-  dayPaper: "warm",
+  dayPaper: "default",
   nightPaper: "obsidian",
   extraDim: 0,
   pageTurnMode: "cover",
@@ -100,9 +109,77 @@ export function supportsSystemLookup(): boolean {
   );
 }
 
+function errorNumber(value: unknown): number | undefined {
+  if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function authErrorRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : {};
+}
+
+function transportErrorCode(detail: string): string | undefined {
+  if (/offline|internet_disconnected|network is unreachable|enetunreach/i.test(detail))
+    return "offline";
+  if (/timeout|timed[ _-]?out/i.test(detail)) return "timeout";
+  if (/tls|ssl|certificate|handshake|cert_/i.test(detail)) return "tls_error";
+  if (
+    /dns|enotfound|eai_again|name_not_resolved|name resolution|unknown host|getaddrinfo/i.test(
+      detail,
+    )
+  )
+    return "dns_error";
+  if (/network|failed to fetch|econn/i.test(detail))
+    return globalThis.navigator?.onLine === false ? "offline" : "network_error";
+  return undefined;
+}
+
+function normalizeAuthError(error: unknown, command: string): Error {
+  const outer = authErrorRecord(error);
+  const nested = authErrorRecord(outer.error);
+  const message = [nested.message, outer.message, error].find((v) => typeof v === "string");
+  const explicit = nested.code ?? outer.code;
+  const raw = (typeof explicit === "string" ? explicit : (message ?? "")).trim();
+  const http = /^(?:http[\s_:-]*)?([45]\d\d)\b/i.exec(raw);
+  const status = errorNumber(outer.status) ?? errorNumber(nested.status) ?? errorNumber(http?.[1]);
+  const limit = /^(?:rate_limited|too_many_requests|(?:http_)?429):\s*(\d+)$/i.exec(raw);
+  const retryAfterSec =
+    errorNumber(nested.retryAfterSec) ??
+    errorNumber(outer.retryAfterSec) ??
+    errorNumber(limit?.[1]);
+  const publicCode = /^[a-z][a-z0-9_]{0,63}$/i.test(raw) ? raw : undefined;
+  let code = publicCode;
+  if (status && status >= 500) code = `http_${status}`;
+  else if (status === 429 || limit || raw === "too_many_requests") code = "rate_limited";
+  else if (status === 408) code = "timeout";
+  else if (status === 401 && (!explicit || http))
+    code = command === "auth_login" ? "invalid_credentials" : "unauthorized";
+  else if (status && status >= 400 && !explicit) code = `http_${status}`;
+  else if (
+    !code ||
+    code === "network_error" ||
+    code === "request_failed" ||
+    code.startsWith("auth_")
+  )
+    code = transportErrorCode(message ?? raw) ?? code;
+  code ??= "request_failed";
+  const publicMessage =
+    code === "rate_limited" && retryAfterSec !== undefined ? `rate_limited:${retryAfterSec}` : code;
+  return Object.assign(new Error(publicMessage), {
+    code: explicit && publicCode && !http ? publicCode : code,
+    ...(status !== undefined && { status }),
+    ...(retryAfterSec !== undefined && { retryAfterSec }),
+  });
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<T>(cmd, args);
+  try {
+    return await invoke<T>(cmd, args);
+  } catch (error) {
+    if (cmd.startsWith("auth_") || cmd === "profile_update") throw normalizeAuthError(error, cmd);
+    throw error;
+  }
 }
 
 export interface ImportedBookInput {
@@ -115,13 +192,35 @@ export interface ImportedBookInput {
   readonly chapters: readonly ReaderChapter[];
 }
 
+type ListCacheEvent = { kind: string } & ListCacheNotice;
+
 export interface ClientPort {
   // System chrome, predictive back & window
   applySystemChrome(state: SystemChromeState): Promise<void>;
+  setSelectionMenuSuppressed(enabled: boolean): Promise<void>;
   savePng(filename: string, base64Png: string): Promise<PngSaveResult>;
+  sharePng(
+    filename: string,
+    base64Png: string,
+    bookKey?: string,
+    scopeKey?: string,
+  ): Promise<{ readonly shared: boolean }>;
+  copyPng(
+    filename: string,
+    base64Png: string,
+    bookKey?: string,
+    scopeKey?: string,
+  ): Promise<{ readonly copied: boolean }>;
+  clearShareCacheForBook?(bookKey: string, scopeKey?: string): Promise<void>;
   listCustomFonts(): Promise<readonly CustomReadingFont[]>;
   importCustomFont(filename: string, base64Font: string): Promise<CustomReadingFont>;
+  importCustomFontFile(file: File): Promise<CustomReadingFont>;
+  importCustomFontFromPath?(path: string): Promise<CustomReadingFont>;
   removeCustomFont(id: string): Promise<void>;
+  getApiOrigin(): Promise<ApiOriginInfo>;
+  setApiOrigin(origin: string | null): Promise<ApiOriginInfo>;
+  probeApiOrigin(origin?: string | null): Promise<ApiConnectionProbeResult>;
+  subscribeListCache?(listener: (ev: ListCacheEvent) => void): () => void;
   setVolumeTurn(enabled: boolean): Promise<void>;
   resetPassword(input: {
     username: string;
@@ -173,8 +272,10 @@ export interface ClientPort {
   removeWatchRoot(id: string): Promise<void>;
 
   // Reader content, FTS5 search, progress, highlights & bookmarks
-  loadBookWindow?(bookId: string, request: ReaderWindowRequest): Promise<ReaderWindow>;
+  loadBookWindow?(bookId: string, request: ReaderWindowRequest): Promise<ReaderChapterWindow>;
   releaseBookWindow?(bookId: string, windowId: string): Promise<void>;
+  readerLoadWindow?(bookId: string, request: ReaderWindowRequest): Promise<ReaderChapterWindow>;
+  readerReleaseWindow?(bookId: string, windowId: string): Promise<void>;
   loadBookChapters(bookId: string, chapterIndex?: number): Promise<readonly ReaderChapter[]>;
   reloadTxtEncoding(bookId: string, encoding: TxtEncoding): Promise<ReloadedTxt>;
   saveReadingProgress(params: ReadingProgress & { bookId: string }): Promise<ShelfBook | null>;
@@ -188,7 +289,7 @@ export interface ClientPort {
   ): Promise<ReaderHighlightMark>;
   deleteMark(markId: string, partition?: "personal" | "account"): Promise<void>;
   listBookmarks(bookId: string): Promise<readonly ReaderBookmark[]>;
-  toggleBookmark(input: BookmarkInput & { bookId: string }): Promise<boolean>;
+  toggleBookmark(input: Omit<ReaderBookmark, "id" | "createdAt">): Promise<boolean>;
   openSystemDictionary(term: string): Promise<boolean>;
 
   // Auth, devices & profile (100% native API)
@@ -236,6 +337,8 @@ export interface ClientPort {
   listCircleFeed(
     filter: "all" | "coreading" | "excerpt" | "list",
     pages?: number,
+    sort?: SalonSortOption,
+    cursor?: TimelineCursor | null,
   ): Promise<Timeline<CircleFeedEntry>>;
   publishCircleExcerpt(input: CircleExcerptInput): Promise<CircleFeedEntry>;
   publishCircleBookList(input: {
@@ -252,6 +355,8 @@ export interface ClientPort {
     kind: "folio" | "note" | "thread",
     month?: string,
     pages?: number,
+    sort?: SalonSortOption,
+    cursor?: TimelineCursor | null,
   ): Promise<Timeline<SalonPostItem>>;
   publishSalonNote(input: {
     title: string;
@@ -259,7 +364,7 @@ export interface ClientPort {
     categoryLabel: string;
     kind?: "note" | "thread";
   }): Promise<SalonPostItem>;
-  getSalonPostDetail(postId: string, cursor?: string): Promise<SalonPostItem>;
+  getSalonPostDetail(postId: string, cursor?: string | TimelineCursor): Promise<SalonPostItem>;
   replySalonPost(postId: string, body: string, parentReplyId?: string): Promise<void>;
   listLibraryEditions(): Promise<readonly LibraryEventEdition[]>;
   listLibraryWorks(editionSlug?: string, query?: string): Promise<readonly LibraryWorkSummary[]>;
@@ -271,24 +376,19 @@ export interface ClientPort {
   markAllInboxRead(): Promise<void>;
   getReadingStats(): Promise<ReadingStatsSummary>;
   getByosStatus(): Promise<ByosStatus>;
-  configureByos(input: {
-    provider: ByosProviderKind;
-    endpointUrl?: string;
-    bucket?: string;
-    region?: string;
-    username?: string;
-    secret?: string;
-    syncBookFiles: boolean;
+  byosGdriveStartAuth(): Promise<ByosGdriveAuthStart>;
+  startGoogleDriveAuth(): Promise<ByosGdriveAuthStart>;
+  byosGdriveCancelAuth(nonce: string): Promise<void>;
+  byosGdriveTakePendingCallback(): Promise<{ url: string | null }>;
+  finishGoogleDriveAuth(input: {
+    code: string;
+    nonce: string;
+    syncBookFiles?: boolean;
     autoSyncOnLaunch?: boolean;
   }): Promise<ByosStatus>;
-  testByosConnection(input: {
-    provider: ByosProviderKind;
-    endpointUrl?: string;
-    bucket?: string;
-    region?: string;
-    username?: string;
-    secret?: string;
-  }): Promise<ByosConnectionTestResult>;
+  takePendingOAuthUrl(): Promise<string | null>;
+  configureByos(input: ByosSyncConfigInput & { syncBookFiles: boolean }): Promise<ByosStatus>;
+  testByosConnection(input: ByosSyncConfigInput): Promise<ByosConnectionTestResult>;
   triggerByosSync(): Promise<ByosStatus>;
   resolveByosConflict(
     conflictId: string,
@@ -296,15 +396,16 @@ export interface ClientPort {
   ): Promise<ByosStatus>;
   disconnectByos(): Promise<ByosStatus>;
   importLocalBackup(request: LocalBackupRequest): Promise<LocalBackupImportResult>;
-  exportLocalBackup(includeOriginals: boolean): Promise<{ filename: string; bytes: number }>;
-  /** 读者取消保存时返回 null。 */
-  exportNotesMarkdown(markdown: string): Promise<{ filename: string } | null>;
+  backupPreviewLocal(): Promise<BackupPreview | { restored: false; cancelled: true }>;
+  exportLocalBackup(includeOriginals: boolean): Promise<LocalBackupExportResult>;
+  exportNotes(markdown: string): Promise<NotesExportResult>;
+  exportNotesMarkdown(markdown: string): Promise<NotesExportResult>;
   getStorageUsage(): Promise<StorageUsageBreakdown>;
   clearCache(): Promise<StorageUsageBreakdown>;
   getAppLockConfig(): Promise<AppLockConfig>;
   saveAppLockConfig(config: AppLockConfig, newPin?: string): Promise<AppLockConfig>;
   verifyAppLockPin(pin: string): Promise<boolean>;
-  setAppLockState(state: "hidden" | "visible" | "idle"): Promise<boolean>;
+  setAppLockState(state: AppLockState): Promise<boolean>;
   checkForAppUpdate(fresh?: boolean): Promise<AppUpdateInfo>;
   openExternalUrl(url: string): Promise<void>;
 }
@@ -313,7 +414,7 @@ export interface ClientPort {
 // Local browser adapter used outside Tauri or as a fallback.
 // ============================================================================
 const LS_PREFIX = "ps_v3_";
-const CURRENT_APP_VERSION = "3.0.2";
+const CURRENT_APP_VERSION = "3.0.3";
 
 function browserPlatform(): string {
   if (typeof navigator === "undefined") return "windows";
@@ -325,17 +426,32 @@ function browserPlatform(): string {
   return "windows";
 }
 
+// Releases use a numeric major.minor.patch. Invalid metadata cannot confirm currency.
+function releaseStatus(current: string, latest: string): AppUpdateInfo["status"] {
+  const valid = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/u;
+  if (!valid.test(current) || !valid.test(latest)) return "unavailable";
+  const previous = current.split(".").map(Number);
+  const candidate = latest.split(".").map(Number);
+  if (![...previous, ...candidate].every(Number.isSafeInteger)) return "unavailable";
+  for (const [i, part] of candidate.entries()) {
+    const diff = part - previous[i]!;
+    if (diff !== 0) return diff > 0 ? "available" : "current";
+  }
+  return "current";
+}
+
 function emptyAppUpdateInfo(): AppUpdateInfo {
   return {
+    status: "unavailable",
     currentVersion: CURRENT_APP_VERSION,
-    latestVersion: CURRENT_APP_VERSION,
+    latestVersion: "",
     hasUpdate: false,
-    tagName: `app-v${CURRENT_APP_VERSION}`,
-    title: "破晓 PowlShaw",
+    tagName: "",
+    title: "",
     notesSummary: [],
     publishedAt: null,
     downloadUrl: null,
-    releaseUrl: "https://github.com/Tzimtzum414/PowlShaw/releases/latest",
+    releaseUrl: null,
   };
 }
 
@@ -595,9 +711,34 @@ function txtMark(
   };
 }
 
+function normalizeBookmark(mark: ReaderBookmark): ReaderBookmark {
+  const startUtf16 = mark.startUtf16 ?? mark.offsetUtf16 ?? 0;
+  return { ...mark, startUtf16, offsetUtf16: startUtf16 };
+}
+
 function txtBookmark(mark: ReaderBookmark, chapters: readonly ReaderChapter[]): ReaderBookmark {
   const chapter = chapters[mark.chapterIndex];
   return chapter ? { ...mark, chapterKey: chapter.key, chapterTitle: chapter.title } : mark;
+}
+
+function previewBookmarks(bookId: string): ReaderBookmark[] {
+  return lsGet<ReaderBookmark[]>("bookmarks", [])
+    .filter((mark) => mark.bookId === bookId)
+    .sort((a, b) => a.chapterIndex - b.chapterIndex)
+    .map((mark) => {
+      const position = /^rb:(\d+):(\d+):.+$/u.exec(mark.id);
+      return normalizeBookmark({
+        ...mark,
+        bookmarkId: mark.id,
+        paragraphIndex: mark.paragraphIndex ?? (position ? Number(position[1]) : 0),
+        offsetUtf16: mark.offsetUtf16 ?? (position ? Number(position[2]) : 0),
+      });
+    });
+}
+
+function bookmarkCoordinate(value = 0): number {
+  if (!Number.isSafeInteger(value) || value < 0) throw new Error("bookmark_invalid_position");
+  return value;
 }
 
 function splitPlainTextToChapters(title: string, text: string): readonly ReaderChapter[] {
@@ -699,6 +840,31 @@ function browserTextFormat(file: File): "MD" | "TXT" {
 
 async function nativeOnly(): Promise<never> {
   throw new Error("native_required");
+}
+
+function isExportCancelled(value: unknown): boolean {
+  return (
+    value !== null &&
+    typeof value === "object" &&
+    (("cancelled" in value && value.cancelled === true) ||
+      ("status" in value && value.status === "cancelled"))
+  );
+}
+
+function normalizeLocalBackupExport(value: unknown): LocalBackupExportResult {
+  if (isExportCancelled(value)) return { status: "cancelled" };
+  const result = value as { filename?: unknown; bytes?: unknown } | null;
+  if (typeof result?.filename !== "string" || typeof result.bytes !== "number")
+    throw new Error("backup_export_invalid_result");
+  return { status: "saved", filename: result.filename, bytes: result.bytes };
+}
+
+function normalizeNotesExport(value: unknown): NotesExportResult {
+  // Older versions of notes_export_markdown return null when the picker is dismissed.
+  if (value === null || isExportCancelled(value)) return { status: "cancelled" };
+  const result = value as { filename?: unknown } | undefined;
+  if (typeof result?.filename !== "string") throw new Error("notes_export_invalid_result");
+  return { status: "saved", filename: result.filename };
 }
 
 function previewAccount(): string | null {
@@ -866,6 +1032,43 @@ function previewWishes(input?: Parameters<ClientPort["setWish"]>[0]): readonly W
   return visible;
 }
 
+function validateLockConfig(config: AppLockConfig): AppLockConfig {
+  if (
+    !config ||
+    typeof config.enabled !== "boolean" ||
+    typeof config.hasPin !== "boolean" ||
+    (config.enabled && !config.hasPin) ||
+    typeof config.privacyMaskOnBackground !== "boolean" ||
+    !Number.isSafeInteger(config.idleLockSeconds) ||
+    config.idleLockSeconds < 0 ||
+    typeof config.hideTitleInShortcuts !== "boolean" ||
+    typeof config.biometricEnabled !== "boolean"
+  )
+    throw new Error("applock_unavailable");
+  return config;
+}
+
+// Unlike optional preview preferences, a damaged lock must never become a fresh install.
+function readPreviewPin(): string | null {
+  const raw = window.localStorage.getItem(LS_PREFIX + "applock_pin_hash");
+  if (raw === null) return null;
+  const value: unknown = JSON.parse(raw);
+  if (typeof value === "string") {
+    const [kind, data, digest, ...rest] = value.split(":");
+    if (data && !rest.length) {
+      if (kind === "pbkdf2-v1" && digest && atob(data).length === 16 && atob(digest).length === 32)
+        return value;
+      if (
+        digest === undefined &&
+        /^[0-9]{4,32}$/u.test(atob(data)) &&
+        String(atob(data).length) === kind
+      )
+        return value;
+    }
+  }
+  throw new Error("applock_unavailable");
+}
+
 async function previewPin(pin: string, priorSalt?: string): Promise<string> {
   const salt = priorSalt
     ? Uint8Array.from(atob(priorSalt), (ch) => ch.charCodeAt(0))
@@ -884,7 +1087,43 @@ async function previewPin(pin: string, priorSalt?: string): Promise<string> {
     btoa(String.fromCharCode(...new Uint8Array(bits))),
   ].join(":");
 }
+const MAX_FONT_BYTES = 96 * 1024 * 1024;
+const FONT_EXTENSION = /\.(?:ttf|otf|woff2?|ttc)$/i;
+
+function validateFontFile(filename: string, bytes: number) {
+  if (!FONT_EXTENSION.test(filename))
+    throw new Error("请选择 TTF、OTF、WOFF、WOFF2 或 TTC 字体文件");
+  if (!bytes || bytes > MAX_FONT_BYTES) throw new Error("字体文件不能为空或超过 96 MiB");
+}
+
+const DEFAULT_API_ORIGIN = "https://powlshaw.com";
+
+function previewOrigin(input: string | null): ApiOriginInfo {
+  const value = input?.trim() || DEFAULT_API_ORIGIN;
+  if (!/^https:\/\/[^/\\@?#%\s]+\/?$/.test(value)) throw new Error("请输入有效的 HTTPS 服务地址");
+  const { origin } = new URL(value);
+  return { origin, defaultOrigin: DEFAULT_API_ORIGIN, isCustom: origin !== DEFAULT_API_ORIGIN };
+}
+
 function createZeroDemoWebAdapter(): ClientPort {
+  let apiOrigin = previewOrigin(null);
+  const fonts = new Map<string, CustomReadingFont>();
+  async function importCustomFontFile(file: File): Promise<CustomReadingFont> {
+    validateFontFile(file.name, file.size);
+    const id = crypto.randomUUID();
+    const font = {
+      id,
+      name: file.name.replace(FONT_EXTENSION, ""),
+      family: "PowlShawCustom_" + id,
+      fileName: file.name,
+      url: URL.createObjectURL(file),
+      bytes: file.size,
+    };
+    fonts.set(id, font);
+    return font;
+  }
+
+  let hiddenAt: number | null = null;
   const pendingTxtReloads = new Map<string, symbol>();
   const chaptersStore = new Map<
     string,
@@ -911,14 +1150,52 @@ function createZeroDemoWebAdapter(): ClientPort {
   };
 
   return {
+    async setSelectionMenuSuppressed() {},
     async savePng() {
       return { saved: false };
     },
-    async listCustomFonts() {
-      return [];
+    async sharePng() {
+      return { shared: false };
     },
-    importCustomFont: nativeOnly,
-    removeCustomFont: nativeOnly,
+    async copyPng() {
+      return { copied: false };
+    },
+    async listCustomFonts() {
+      return [...fonts.values()];
+    },
+    async importCustomFont(filename, base64Font) {
+      validateFontFile(filename, Math.floor((base64Font.length * 3) / 4));
+      const binary = atob(base64Font);
+      const bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+      return importCustomFontFile(new File([bytes], filename));
+    },
+    importCustomFontFile,
+    async importCustomFontFromPath() {
+      throw new Error("请在浏览器中选择字体文件");
+    },
+    async removeCustomFont(id) {
+      const font = fonts.get(id);
+      if (font) URL.revokeObjectURL(font.url);
+      fonts.delete(id);
+    },
+    async getApiOrigin() {
+      return apiOrigin;
+    },
+    async setApiOrigin(origin) {
+      apiOrigin = previewOrigin(origin);
+      return apiOrigin;
+    },
+    async probeApiOrigin(origin) {
+      return {
+        ok: false,
+        baseUrl: previewOrigin(origin ?? apiOrigin.origin).origin,
+        latencyMs: 0,
+        errorCode: "browser_preview",
+        message: "请在客户端中测试服务器连接",
+      };
+    },
+    subscribeListCache: () => () => undefined,
     async setVolumeTurn() {},
     resetPassword: nativeOnly,
     withdrawCoReadingBubble: nativeOnly,
@@ -1218,9 +1495,7 @@ function createZeroDemoWebAdapter(): ClientPort {
       const allMarks = lsGet<ReaderHighlightMark[]>("marks", []);
       const refreshed = allMarks.map((m) => (m.bookId === bookId ? txtMark(m, chapters) : m));
       const marks = refreshed.filter((m) => m.bookId === bookId);
-      const bookmarks = lsGet<ReaderBookmark[]>("bookmarks", [])
-        .filter((b) => b.bookId === bookId)
-        .map((b) => txtBookmark(b, chapters));
+      const bookmarks = previewBookmarks(bookId).map((b) => txtBookmark(b, chapters));
       const updated = {
         ...book,
         txtEncoding: encoding,
@@ -1363,7 +1638,7 @@ function createZeroDemoWebAdapter(): ClientPort {
       lsSetStrict("marks", remaining);
     },
     async listBookmarks(bookId) {
-      const bookmarks = lsGet<ReaderBookmark[]>("bookmarks", []).filter((b) => b.bookId === bookId);
+      const bookmarks = previewBookmarks(bookId);
       if (
         !bookmarks.length ||
         !lsGet<ShelfBook[]>("books", []).some((b) => b.id === bookId && b.txtEncoding)
@@ -1374,25 +1649,38 @@ function createZeroDemoWebAdapter(): ClientPort {
       return bookmarks.map((mark) => txtBookmark(mark, chapters));
     },
     async toggleBookmark(input) {
+      const { bookId, chapterIndex, chapterKey, bookmarkId } = input;
+      if (!Number.isSafeInteger(chapterIndex) || chapterIndex < 0)
+        throw new Error("bookmark_invalid_chapter");
       const all = lsGet<ReaderBookmark[]>("bookmarks", []);
-      const existing = all.find(
-        (b) =>
-          b.bookId === input.bookId &&
-          b.chapterIndex === input.chapterIndex &&
-          (!input.bookmarkId || b.id === input.bookmarkId),
-      );
-      if (existing) {
-        lsSetStrict(
-          "bookmarks",
-          all.filter((b) => b.id !== existing.id),
-        );
+      const sameChapter = (b: ReaderBookmark) =>
+        b.bookId === bookId && b.chapterIndex === chapterIndex && b.chapterKey === chapterKey;
+      if (bookmarkId !== undefined) {
+        if (!bookmarkId) return false;
+        const index = all.findIndex((b) => b.bookId === bookId && b.id === bookmarkId);
+        if (index < 0) return false;
+        all.splice(index, 1);
+        lsSetStrict("bookmarks", all);
         return false;
       }
-      if (input.bookmarkId) return false;
-      all.unshift({
-        id: uid("bm"),
+      const paragraphIndex = bookmarkCoordinate(input.paragraphIndex);
+      const offsetUtf16 = bookmarkCoordinate(input.startUtf16 ?? input.offsetUtf16 ?? 0);
+      if (
+        all.some(
+          (b) =>
+            sameChapter(b) &&
+            (b.paragraphIndex ?? Number(/^rb:(\d+):/u.exec(b.id)?.[1] ?? 0)) === paragraphIndex,
+        )
+      )
+        return true;
+      const id = `rb:${paragraphIndex}:${offsetUtf16}:${uid("bm")}`;
+      all.push({
         ...input,
-        ...(input.offsetUtf16 !== undefined && { startUtf16: input.offsetUtf16 }),
+        id,
+        bookmarkId: id,
+        paragraphIndex,
+        offsetUtf16,
+        startUtf16: offsetUtf16,
         createdAt: new Date().toISOString(),
       });
       lsSetStrict("bookmarks", all);
@@ -1453,8 +1741,18 @@ function createZeroDemoWebAdapter(): ClientPort {
       throw new Error("请先登录破晓账号以保存书评");
     },
 
-    async listCircleFeed() {
-      return { items: lsGet<CircleFeedEntry[]>("circle_local", []), hasMore: false };
+    async listCircleFeed(filter, _pages, sort = "recent") {
+      const kinds = { coreading: "coreading_bubble", excerpt: "local_excerpt", list: "book_list" };
+      const at = (entry: CircleFeedEntry) =>
+        Date.parse(
+          sort === "reply"
+            ? (entry.lastReplyAt ?? entry.replies.at(-1)?.createdAt ?? entry.createdAt)
+            : entry.createdAt,
+        );
+      const items = lsGet<CircleFeedEntry[]>("circle_local", [])
+        .filter((entry) => filter === "all" || entry.kind === kinds[filter])
+        .sort((a, b) => at(b) - at(a));
+      return { items, hasMore: false, nextCursor: null };
     },
     async publishCircleExcerpt(submission) {
       const input = sharedExcerpt(submission);
@@ -1528,11 +1826,15 @@ function createZeroDemoWebAdapter(): ClientPort {
     async listBulletins() {
       return [];
     },
-    async listSalonPosts(kind, month) {
-      const items = lsGet<SalonPostItem[]>("salon_outbox", []).filter(
-        (p) => p.kind === kind && (!month || p.publishedMonth === month),
-      );
-      return { items, hasMore: false };
+    async listSalonPosts(kind, month, _pages, sort = "recent") {
+      const items = lsGet<SalonPostItem[]>("salon_outbox", [])
+        .filter((p) => p.kind === kind && (!month || p.publishedMonth === month))
+        .sort((a, b) => {
+          const aAt = sort === "reply" ? (a.lastReplyAt ?? a.createdAt) : a.createdAt;
+          const bAt = sort === "reply" ? (b.lastReplyAt ?? b.createdAt) : b.createdAt;
+          return Date.parse(bAt) - Date.parse(aAt);
+        });
+      return { items, hasMore: false, nextCursor: null };
     },
     async getSalonPostDetail(postId) {
       const post = lsGet<SalonPostItem[]>("salon_outbox", []).find((item) => item.id === postId);
@@ -1562,11 +1864,13 @@ function createZeroDemoWebAdapter(): ClientPort {
       return post;
     },
     async replySalonPost(postId, body, parentReplyId) {
+      const lastReplyAt = new Date().toISOString();
       const list = lsGet<SalonPostItem[]>("salon_outbox", []).map((item) =>
         item.id === postId
           ? {
               ...item,
               replyCount: item.replyCount + 1,
+              lastReplyAt,
               replies: [
                 ...item.replies,
                 {
@@ -1626,7 +1930,8 @@ function createZeroDemoWebAdapter(): ClientPort {
       };
     },
     async getByosStatus() {
-      return lsGet<ByosStatus>("byos", {
+      return {
+        available: false,
         connected: false,
         provider: null,
         endpointLabel: "",
@@ -1635,58 +1940,28 @@ function createZeroDemoWebAdapter(): ClientPort {
         lastSyncAt: null,
         pendingOps: 0,
         conflicts: [],
-      });
-    },
-    async configureByos(input) {
-      const next: ByosStatus = {
-        connected: true,
-        provider: input.provider,
-        endpointLabel: input.endpointUrl || input.bucket || input.provider.toUpperCase(),
-        syncBookFiles: input.syncBookFiles,
-        autoSyncOnLaunch: input.autoSyncOnLaunch ?? true,
-        lastSyncAt: new Date().toISOString(),
-        pendingOps: 0,
-        conflicts: [],
       };
-      lsSet("byos", next);
-      return next;
     },
-    async triggerByosSync() {
-      const current = await this.getByosStatus();
-      const next = { ...current, lastSyncAt: new Date().toISOString(), pendingOps: 0 };
-      lsSet("byos", next);
-      return next;
+    byosGdriveStartAuth: nativeOnly,
+    startGoogleDriveAuth: nativeOnly,
+    async byosGdriveCancelAuth() {},
+    async byosGdriveTakePendingCallback() {
+      return { url: null };
     },
+    finishGoogleDriveAuth: nativeOnly,
+    async takePendingOAuthUrl() {
+      return null;
+    },
+    configureByos: nativeOnly,
+    triggerByosSync: nativeOnly,
     async testByosConnection() {
       return { ok: false, message: "请在客户端中测试云盘连接", latencyMs: 0 };
     },
-    async resolveByosConflict(conflictId) {
-      const current = await this.getByosStatus();
-      const next = {
-        ...current,
-        conflicts: current.conflicts.filter((c) => c.id !== conflictId),
-      };
-      lsSet("byos", next);
-      return next;
-    },
-    async disconnectByos() {
-      const next: ByosStatus = {
-        connected: false,
-        provider: null,
-        endpointLabel: "",
-        syncBookFiles: false,
-        autoSyncOnLaunch: true,
-        lastSyncAt: null,
-        pendingOps: 0,
-        conflicts: [],
-      };
-      lsSet("byos", next);
-      return next;
-    },
-    async importLocalBackup() {
-      throw new Error("本地备份恢复需要使用原生客户端");
-    },
-    async exportNotesMarkdown(markdown) {
+    resolveByosConflict: nativeOnly,
+    disconnectByos: nativeOnly,
+    importLocalBackup: nativeOnly,
+    backupPreviewLocal: nativeOnly,
+    async exportNotes(markdown) {
       const filename = `powlshaw-notes-${new Date().toISOString().slice(0, 10)}.md`;
       const url = URL.createObjectURL(
         new Blob([markdown], { type: "text/markdown;charset=utf-8" }),
@@ -1696,28 +1971,12 @@ function createZeroDemoWebAdapter(): ClientPort {
       a.download = filename;
       a.click();
       window.setTimeout(() => URL.revokeObjectURL(url), 30000);
-      return { filename };
+      return { status: "saved", filename };
     },
-    async exportLocalBackup() {
-      const payload = JSON.stringify({
-        version: "v3",
-        exportedAt: new Date().toISOString(),
-        books: lsGet("books", []),
-        groups: lsGet("groups", []),
-        marks: await this.listMarks(),
-        bookmarks: lsGet("bookmarks", []),
-        statsDays: lsGet("stats_days", []),
-      });
-      const blob = new Blob([payload], { type: "application/json" });
-      const filename = `powlshaw-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = filename;
-      a.click();
-      URL.revokeObjectURL(url);
-      return { filename, bytes: blob.size };
+    async exportNotesMarkdown(markdown) {
+      return this.exportNotes(markdown);
     },
+    exportLocalBackup: nativeOnly,
     async getStorageUsage() {
       const books = lsGet<ShelfBook[]>("books", []);
       const localBooksBytes = books
@@ -1734,15 +1993,21 @@ function createZeroDemoWebAdapter(): ClientPort {
       return this.getStorageUsage();
     },
     async getAppLockConfig() {
-      const config = lsGet<AppLockConfig>("applock", {
-        enabled: false,
-        hasPin: false,
-        biometricEnabled: false,
-        idleLockSeconds: 300,
-        privacyMaskOnBackground: false,
-        hideTitleInShortcuts: false,
-      });
-      return { ...config, biometricSupported: false, biometricEnabled: false };
+      const raw = window.localStorage.getItem(LS_PREFIX + "applock");
+      const stored = readPreviewPin();
+      if (raw === null && stored === null)
+        return {
+          enabled: false,
+          hasPin: false,
+          biometricSupported: false,
+          biometricEnabled: false,
+          idleLockSeconds: 300,
+          privacyMaskOnBackground: false,
+          hideTitleInShortcuts: false,
+        };
+      const config = raw === null ? null : JSON.parse(raw);
+      if (!config || config.hasPin !== (stored !== null)) throw new Error("applock_unavailable");
+      return { ...validateLockConfig(config), biometricSupported: false, biometricEnabled: false };
     },
     async saveAppLockConfig(config, newPin) {
       const next = {
@@ -1751,7 +2016,11 @@ function createZeroDemoWebAdapter(): ClientPort {
         biometricSupported: false,
         biometricEnabled: false,
       };
+      validateLockConfig(next);
+      if (!newPin && next.hasPin !== (readPreviewPin() !== null))
+        throw new Error("applock_unavailable");
       if (newPin) {
+        if (!/^[0-9]{4,32}$/u.test(newPin)) throw new Error("applock_invalid_pin");
         const pin = await previewPin(newPin);
         lsSetPairStrict("applock_pin_hash", pin, "applock", next);
       } else {
@@ -1760,11 +2029,20 @@ function createZeroDemoWebAdapter(): ClientPort {
       return next;
     },
     async setAppLockState(state) {
-      return state === "idle";
+      const config = await this.getAppLockConfig();
+      if (state === "hidden") hiddenAt ??= Date.now();
+      const elapsed = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+      if (state === "visible") hiddenAt = null;
+      return (
+        config.enabled &&
+        (state === "idle" ||
+          (config.idleLockSeconds > 0 && elapsed >= config.idleLockSeconds * 1000))
+      );
     },
     async verifyAppLockPin(pin) {
       if (!/^[0-9]{4,32}$/.test(pin)) return false;
-      const stored = lsGet<string>("applock_pin_hash", "");
+      const stored = readPreviewPin();
+      if (!stored) throw new Error("applock_unavailable");
       if (stored.startsWith("pbkdf2-v1:")) {
         const salt = stored.split(":")[1];
         return !!salt && stored === (await previewPin(pin, salt));
@@ -1791,11 +2069,19 @@ function createZeroDemoWebAdapter(): ClientPort {
         });
         if (!response.ok) return emptyAppUpdateInfo();
         const payload = (await response.json()) as Record<string, unknown>;
-        const latestVersion =
-          typeof payload.latestVersion === "string" ? payload.latestVersion : CURRENT_APP_VERSION;
-        const current = CURRENT_APP_VERSION.split(".").map(Number);
-        const latest = latestVersion.split(".").map(Number);
-        const hasUpdate = latest.some((part, index) => part > (current[index] ?? 0));
+        const latestVersion = payload.latestVersion;
+        if (typeof latestVersion !== "string" || payload.unavailable === true)
+          return emptyAppUpdateInfo();
+        const status = releaseStatus(CURRENT_APP_VERSION, latestVersion);
+        if (
+          status === "unavailable" ||
+          payload.status === "unavailable" ||
+          (payload.source !== undefined &&
+            payload.source !== "github" &&
+            payload.source !== "atom") ||
+          (payload.tagName !== undefined && payload.tagName !== `app-v${latestVersion}`)
+        )
+          return emptyAppUpdateInfo();
         const platform = browserPlatform();
         const candidate =
           platform === "android"
@@ -1806,9 +2092,10 @@ function createZeroDemoWebAdapter(): ClientPort {
         return {
           currentVersion: CURRENT_APP_VERSION,
           latestVersion,
-          hasUpdate,
+          status,
+          hasUpdate: status === "available",
           tagName: typeof payload.tagName === "string" ? payload.tagName : `app-v${latestVersion}`,
-          title: typeof payload.title === "string" ? payload.title : "破晓 PowlShaw",
+          title: typeof payload.title === "string" ? payload.title : "PowlShaw",
           notesSummary: Array.isArray(payload.notesSummary)
             ? payload.notesSummary.filter((value): value is string => typeof value === "string")
             : [],
@@ -1891,20 +2178,78 @@ async function importIndividually(
   return imported;
 }
 
+async function blobBase64(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = "";
+  for (let start = 0; start < bytes.length; start += 32768) {
+    binary += String.fromCharCode(...bytes.subarray(start, start + 32768));
+  }
+  return btoa(binary);
+}
+
+async function importNativeFontFile(file: File): Promise<CustomReadingFont> {
+  const { name: filename, size: total } = file;
+  validateFontFile(filename, total);
+  if (total <= 4 * 1024 * 1024) {
+    return tauriInvoke("fonts_import_custom", { filename, base64Font: await blobBase64(file) });
+  }
+  const transferId = crypto.randomUUID();
+  const chunk = 2 * 1024 * 1024;
+  for (let offset = 0; offset < total; offset += chunk) {
+    const end = Math.min(offset + chunk, total);
+    const font = await tauriInvoke<CustomReadingFont | null>("fonts_import_chunk", {
+      filename,
+      transferId,
+      offset,
+      total,
+      base64: await blobBase64(file.slice(offset, end)),
+    });
+    if (font && end === total) return font;
+  }
+  throw new Error("字体导入未完成，请重试");
+}
+
+// Older native list responses wrap the notice and use epoch milliseconds.
+type NativeListCacheEvent =
+  | ListCacheEvent
+  | {
+      command: string;
+      _cache: (Omit<ListCacheNotice, "cachedAt"> & { cachedAt?: number | string }) | null;
+    };
+
+function subscribeListCache(listener: (ev: ListCacheEvent) => void) {
+  let active = true;
+  const subscription = import("@tauri-apps/api/event")
+    .then(({ listen }) =>
+      listen<NativeListCacheEvent>("ps-list-cache", ({ payload }) => {
+        if (!active) return;
+        if ("kind" in payload) return listener(payload);
+        if (!payload._cache) return;
+        const { cachedAt, ...notice } = payload._cache;
+        const time = typeof cachedAt === "number" ? new Date(cachedAt).toISOString() : cachedAt;
+        listener({
+          kind: payload.command,
+          ...notice,
+          ...(time !== undefined && { cachedAt: time }),
+        });
+      }),
+    )
+    .catch(() => undefined);
+  return () => {
+    if (!active) return;
+    active = false;
+    void subscription.then((unlisten) => unlisten?.());
+  };
+}
+
 async function importDroppedFiles(input: readonly File[]): Promise<readonly ShelfBook[]> {
   const chunk = 3 * 1024 * 1024;
   return importIndividually(input, async (file) => {
     const imported: ShelfBook[] = [];
     const transferId = crypto.randomUUID();
     for (let offset = 0; offset < file.size; offset += chunk) {
-      const bytes = new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer());
-      let binary = "";
-      for (let start = 0; start < bytes.length; start += 32768) {
-        binary += String.fromCharCode(...bytes.subarray(start, start + 32768));
-      }
-      const files = [
-        { filename: file.name, transferId, offset, total: file.size, base64: btoa(binary) },
-      ];
+      const base64 = await blobBase64(file.slice(offset, offset + chunk));
+      const files = [{ filename: file.name, transferId, offset, total: file.size, base64 }];
       const books: ShelfBook[] = await tauriInvoke("library_import_bytes", { files });
       imported.push(...books);
     }
@@ -1914,9 +2259,41 @@ async function importDroppedFiles(input: readonly File[]): Promise<readonly Shel
 
 function createTauriClientAdapter(): ClientPort {
   const fallback = createZeroDemoWebAdapter();
+  const byosGdriveStartAuth = (): Promise<ByosGdriveAuthStart> =>
+    tauriInvoke("byos_gdrive_start_auth");
+  const loadBookWindow = (
+    bookId: string,
+    request: ReaderWindowRequest,
+  ): Promise<ReaderChapterWindow> =>
+    tauriInvoke("reader_load_window", { bookId, request }) as Promise<ReaderChapterWindow>;
+  const releaseBookWindow = (bookId: string, windowId: string): Promise<void> =>
+    tauriInvoke("reader_release_window", { bookId, windowId }) as Promise<void>;
+  const importLocalBackup = async (
+    request: LocalBackupRequest,
+  ): Promise<LocalBackupImportResult> => {
+    const result = await tauriInvoke("backup_import_local", { request });
+    return result as LocalBackupImportResult;
+  };
+  const backupPreviewLocal = async (): Promise<
+    BackupPreview | { restored: false; cancelled: true }
+  > => {
+    const result = await importLocalBackup({ action: "preview" });
+    return result as BackupPreview | { restored: false; cancelled: true };
+  };
+  const exportNotes = async (markdown: string): Promise<NotesExportResult> => {
+    const result = await tauriInvoke("notes_export_markdown", { markdown });
+    return normalizeNotesExport(result);
+  };
+  const exportLocalBackup = async (includeOriginals: boolean): Promise<LocalBackupExportResult> => {
+    const result = await tauriInvoke("backup_export_local", { includeOriginals });
+    return normalizeLocalBackupExport(result);
+  };
+  const byosGdriveTakePendingCallback = async (): Promise<{ url: string | null }> =>
+    (await tauriInvoke("byos_gdrive_take_pending_callback")) as { url: string | null };
   let account: string | null = null;
   let authRevision = 0;
   let sessionRequest: Promise<UserSession | null> | null = null;
+  let sessionMutation: Promise<void> = Promise.resolve();
   const retries = new Map<string, string>();
   const pendingWrites = new Map<string, Promise<unknown>>();
   const typographyWrites = new Map<string, Promise<BookTypographyOverride | null>>();
@@ -1939,28 +2316,59 @@ function createTauriClientAdapter(): ClientPort {
     }
   };
 
-  async function trackSession<T extends UserSession | null>(
-    command: string,
-    args?: Record<string, unknown>,
+  function rememberAccount(session: UserSession | null) {
+    account = session?.authenticated
+      ? JSON.stringify([session.accountScope, session.userId])
+      : null;
+  }
+
+  function queueSessionMutation<T extends UserSession | void>(
+    operation: () => Promise<T>,
   ): Promise<T> {
     const revision = ++authRevision;
-    const request = tauriInvoke<T>(command, args);
-    sessionRequest = request;
+    sessionRequest = null;
+    account = null;
+    const pending = sessionMutation.then(operation);
+    sessionMutation = pending.then(
+      (session) => {
+        if (revision === authRevision && session) rememberAccount(session);
+      },
+      () => undefined,
+    );
+    return pending;
+  }
+
+  async function readCurrentSession(): Promise<UserSession | null> {
+    const revision = authRevision;
+    const checkCurrent = () => {
+      if (revision !== authRevision)
+        throw normalizeAuthError("session_superseded", "auth_get_session");
+    };
+    await sessionMutation;
+    checkCurrent();
+    let session: UserSession | null;
     try {
-      const session = await request;
-      if (revision === authRevision) {
-        account = session?.authenticated
-          ? JSON.stringify([session.accountScope, session.userId])
-          : null;
-      }
-      return session;
-    } finally {
-      if (revision === authRevision) sessionRequest = null;
+      session = await tauriInvoke("auth_get_session");
+    } catch (error) {
+      checkCurrent();
+      throw error;
     }
+    checkCurrent();
+    rememberAccount(session);
+    return session;
+  }
+
+  function readSession(): Promise<UserSession | null> {
+    if (sessionRequest) return sessionRequest;
+    const request = readCurrentSession().finally(() => {
+      if (sessionRequest === request) sessionRequest = null;
+    });
+    sessionRequest = request;
+    return request;
   }
 
   async function submit<T>(command: string, args: Record<string, unknown>): Promise<T> {
-    if (!account) await (sessionRequest ?? trackSession("auth_get_session"));
+    if (!account) await readSession();
     const owner = account;
     if (!owner) throw new Error("请先登录破晓账号");
     const payload = JSON.stringify([owner, command, args], (_, value: unknown) =>
@@ -2009,13 +2417,32 @@ function createTauriClientAdapter(): ClientPort {
 
   return {
     ...fallback,
+    setSelectionMenuSuppressed: (enabled) => tauriInvoke("selection_menu_set", { enabled }),
     savePng: (filename, base64Png) => tauriInvoke("media_save_png", { filename, base64Png }),
+    // The current Rust bridge only accepts filename and base64Png. Until it
+    // exposes scoped cache cleanup, let the reader recheck access and use
+    // its system fallback. Never downgrade a scoped image to an untagged file.
+    async sharePng(filename, base64Png, bookKey, scopeKey) {
+      if (bookKey !== undefined || scopeKey !== undefined) return { shared: false };
+      return tauriInvoke<{ shared: boolean }>("media_share_png", { filename, base64Png });
+    },
+    async copyPng(filename, base64Png, bookKey, scopeKey) {
+      if (bookKey !== undefined || scopeKey !== undefined) return { copied: false };
+      return tauriInvoke<{ copied: boolean }>("media_copy_png", { filename, base64Png });
+    },
     listCustomFonts: () => tauriInvoke("fonts_list_custom"),
     importCustomFont: (filename, base64Font) =>
       tauriInvoke("fonts_import_custom", { filename, base64Font }),
+    importCustomFontFile: importNativeFontFile,
+    importCustomFontFromPath: (path) => tauriInvoke("fonts_import_from_path", { path }),
     removeCustomFont: (id) => tauriInvoke("fonts_remove_custom", { id }),
+    getApiOrigin: () => tauriInvoke("api_origin_get"),
+    setApiOrigin: (origin) => tauriInvoke("api_origin_set", { origin }),
+    probeApiOrigin: (origin) => tauriInvoke("api_origin_probe", { origin: origin ?? null }),
+    subscribeListCache,
     setVolumeTurn: (enabled) => tauriInvoke("volume_turn_set", { enabled }),
-    resetPassword: (input) => trackSession<UserSession>("auth_reset_password", { input }),
+    resetPassword: (input) =>
+      queueSessionMutation(() => tauriInvoke("auth_reset_password", { input })),
     withdrawCoReadingBubble: (bubbleId) => tauriInvoke("reading_withdraw_bubble", { bubbleId }),
     getCoReadingEssayDetail: (essayId) => tauriInvoke("reading_get_essay_detail", { essayId }),
     importBrowserFiles: importDroppedFiles,
@@ -2055,32 +2482,37 @@ function createTauriClientAdapter(): ClientPort {
     listWatchRoots: () => tauriInvoke("library_list_watch_roots"),
     addWatchRoot: () => tauriInvoke("library_add_watch_root"),
     removeWatchRoot: (id) => tauriInvoke("library_remove_watch_root", { id }),
-    loadBookWindow: (bookId, request) => tauriInvoke("reader_load_window", { bookId, request }),
-    releaseBookWindow: (bookId, windowId) =>
-      tauriInvoke("reader_release_window", { bookId, windowId }),
+    loadBookWindow,
+    releaseBookWindow,
+    readerLoadWindow: loadBookWindow,
+    readerReleaseWindow: releaseBookWindow,
     loadBookChapters: (bookId, chapterIndex) =>
       tauriInvoke("reader_load_chapters", { bookId, chapterIndex }),
-    reloadTxtEncoding: (bookId, encoding) =>
-      tauriInvoke("reader_reload_txt_encoding", { bookId, encoding }),
+    reloadTxtEncoding: async (bookId, encoding) => {
+      const result = await tauriInvoke<ReloadedTxt>("reader_reload_txt_encoding", {
+        bookId,
+        encoding,
+      });
+      return { ...result, bookmarks: result.bookmarks.map(normalizeBookmark) };
+    },
     saveReadingProgress: (params) => tauriInvoke("reader_save_progress", { params }),
     searchFullText: (query, bookId) => tauriInvoke("reader_search_fts", { query, bookId }),
     listMarks: (bookId) => tauriInvoke("reader_list_marks", { bookId }),
     upsertMark: (mark) => tauriInvoke("reader_upsert_mark", { mark }),
     deleteMark: (markId, partition) => tauriInvoke("reader_delete_mark", { markId, partition }),
-    listBookmarks: (bookId) => tauriInvoke("reader_list_bookmarks", { bookId }),
+    listBookmarks: async (bookId) =>
+      (await tauriInvoke<ReaderBookmark[]>("reader_list_bookmarks", { bookId })).map(
+        normalizeBookmark,
+      ),
     toggleBookmark: (input) => tauriInvoke("reader_toggle_bookmark", { input }),
     openSystemDictionary: (term) => tauriInvoke("reader_system_lookup", { term }),
     getCachedSession: () => tauriInvoke("auth_get_cached_session"),
-    getSession: () => sessionRequest ?? trackSession<UserSession | null>("auth_get_session"),
-    loginNative: (input) => trackSession<UserSession>("auth_login", { input }),
-    registerNative: (input) => trackSession<UserSession>("auth_register", { input }),
-    changePassword: (input) => tauriInvoke("auth_change_password", { input }),
-    logout: () => {
-      authRevision++;
-      account = null;
-      sessionRequest = null;
-      return tauriInvoke("auth_logout");
-    },
+    getSession: readSession,
+    loginNative: (input) => queueSessionMutation(() => tauriInvoke("auth_login", { input })),
+    registerNative: (input) => queueSessionMutation(() => tauriInvoke("auth_register", { input })),
+    changePassword: (input) =>
+      queueSessionMutation(() => tauriInvoke("auth_change_password", { input })),
+    logout: () => queueSessionMutation(() => tauriInvoke("auth_logout")),
     listDevices: () => tauriInvoke("auth_list_devices"),
     revokeDevice: (sessionId) => tauriInvoke("auth_revoke_device", { sessionId }),
     updateProfile: (patch) => tauriInvoke("profile_update", { patch }),
@@ -2098,7 +2530,8 @@ function createTauriClientAdapter(): ClientPort {
       const { revision } = input;
       return submit("reading_save_essay", { input, revision });
     },
-    listCircleFeed: (filter, pages) => tauriInvoke("circle_list_feed", { filter, pages }),
+    listCircleFeed: (filter, pages, sort, cursor) =>
+      tauriInvoke("circle_list_feed", { filter, pages, sort, cursor }),
     publishCircleExcerpt: async (submission) => {
       const input = sharedExcerpt(submission);
       return submit("circle_publish_excerpt", { input });
@@ -2107,8 +2540,8 @@ function createTauriClientAdapter(): ClientPort {
     toggleCircleLike: (entryId) => submit("circle_toggle_like", { entryId }),
     replyCircleEntry: (entryId, body) => submit("circle_reply_entry", { entryId, body }),
     listBulletins: () => tauriInvoke("powlshaw_list_bulletins"),
-    listSalonPosts: (kind, month, pages) =>
-      tauriInvoke("powlshaw_list_salon", { kind, month, pages }),
+    listSalonPosts: (kind, month, pages, sort, cursor) =>
+      tauriInvoke("powlshaw_list_salon", { kind, month, pages, sort, cursor }),
     getSalonPostDetail: (postId, cursor) =>
       tauriInvoke("powlshaw_get_salon_detail", { postId, cursor }),
     publishSalonNote: (input) => submit("powlshaw_publish_salon_note", { input }),
@@ -2124,23 +2557,49 @@ function createTauriClientAdapter(): ClientPort {
     markAllInboxRead: () => tauriInvoke("inbox_mark_all_read"),
     getReadingStats: () => tauriInvoke("stats_get_summary"),
     getByosStatus: () => tauriInvoke("byos_get_status"),
+    byosGdriveStartAuth,
+    startGoogleDriveAuth: byosGdriveStartAuth,
+    byosGdriveCancelAuth: (nonce) => tauriInvoke("byos_gdrive_cancel_auth", { nonce }),
+    byosGdriveTakePendingCallback,
+    finishGoogleDriveAuth: (input) => {
+      const code = input.code;
+      const nonce = input.nonce;
+      const syncBookFiles = Boolean(input.syncBookFiles);
+      const autoSyncOnLaunch = input.autoSyncOnLaunch ?? true;
+      // prettier-ignore
+      return tauriInvoke("byos_gdrive_finish_auth", { code, nonce, syncBookFiles, autoSyncOnLaunch });
+    },
+    takePendingOAuthUrl: async () => (await byosGdriveTakePendingCallback()).url,
     configureByos: (input) => tauriInvoke("byos_configure", { input }),
     testByosConnection: (input) => tauriInvoke("byos_test_connection", { input }),
     triggerByosSync: () => tauriInvoke("byos_trigger_sync"),
     resolveByosConflict: (conflictId, resolution) =>
       tauriInvoke("byos_resolve_conflict", { conflictId, resolution }),
     disconnectByos: () => tauriInvoke("byos_disconnect"),
-    importLocalBackup: (request) => tauriInvoke("backup_import_local", { request }),
-    exportNotesMarkdown: (markdown) => tauriInvoke("notes_export_markdown", { markdown }),
-    exportLocalBackup: (includeOriginals) =>
-      tauriInvoke("backup_export_local", { includeOriginals }),
+    importLocalBackup,
+    backupPreviewLocal,
+    exportNotes,
+    exportNotesMarkdown: exportNotes,
+    exportLocalBackup,
     getStorageUsage: () => tauriInvoke("storage_get_usage"),
     clearCache: () => tauriInvoke("storage_clear_cache"),
-    getAppLockConfig: () => tauriInvoke("applock_get_config"),
+    getAppLockConfig: async () =>
+      validateLockConfig(await tauriInvoke<AppLockConfig>("applock_get_config")),
     saveAppLockConfig: (config, newPin) => tauriInvoke("applock_save_config", { config, newPin }),
     verifyAppLockPin: (pin) => tauriInvoke("applock_verify_pin", { pin }),
     setAppLockState: (state) => tauriInvoke("applock_set_state", { state }),
-    checkForAppUpdate: (fresh) => tauriInvoke("app_check_update", { fresh }),
+    async checkForAppUpdate(fresh) {
+      try {
+        const info = await tauriInvoke<AppUpdateInfo>("app_check_update", { fresh });
+        const status =
+          info.status === "unavailable"
+            ? info.status
+            : releaseStatus(info.currentVersion, info.latestVersion);
+        return { ...info, status, hasUpdate: status === "available" };
+      } catch {
+        return emptyAppUpdateInfo();
+      }
+    },
     openExternalUrl: (url) => tauriInvoke("app_open_external_url", { url }),
   };
 }

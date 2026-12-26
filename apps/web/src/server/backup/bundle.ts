@@ -10,6 +10,7 @@ import {
 } from "node:crypto";
 import { mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import { DORMANT_TABLE_NAMES } from "../../../../../packages/contracts/src/entities/table-names";
 import {
   MOBILE_TABLE_NAMES,
   TABLE_NAMES,
@@ -29,6 +30,7 @@ const CAS_KEY_PREFIX = "cas/";
 const CAS_FILE_PATTERN = /^[0-9a-f]{64}\.age$/u;
 
 const TABLE_SET = new Set<string>(TABLE_NAMES);
+const DORMANT_TABLES = new Set<string>(DORMANT_TABLE_NAMES);
 
 // Only the FTS pair shares rowids. All five WITHOUT ROWID tables, including
 // circle_book_list_items, round-trip through their declared keys alone.
@@ -235,7 +237,13 @@ export async function dumpDatabase(
   const publicAskboxIds: string[] = [];
   try {
     for (const name of TABLE_NAMES) {
-      const projection = preservesRowid(name) ? "rowid AS __rowid, *" : "*";
+      // D73 keeps these tables in the manifest without exporting dormant data.
+      if (DORMANT_TABLES.has(name)) {
+        tables.push({ name, rows: [] });
+        continue;
+      }
+      // search_documents declares rowid as its primary key. FTS5 hides it from *.
+      const projection = name === "search_documents_fts" ? "rowid, *" : "*";
       const result = await tx.execute(`SELECT ${projection} FROM ${quoteIdentifier(name)}`);
       const rows = result.rows.map((row) => {
         const encoded: Record<string, unknown> = {};
@@ -1101,13 +1109,17 @@ function validManifestTables(tables: DisasterManifest["tables"]): boolean {
   if (!Array.isArray(tables) || tables.length !== TABLE_NAMES.length) return false;
   const remaining = new Set(TABLE_SET);
   return tables.every(
-    (table) => remaining.delete(table?.name) && Number.isSafeInteger(table.rows) && table.rows >= 0,
+    (table) =>
+      remaining.delete(table?.name) &&
+      Number.isSafeInteger(table.rows) &&
+      table.rows >= 0 &&
+      (!DORMANT_TABLES.has(table.name) || table.rows === 0),
   );
 }
 
 // Check the entire inventory before even opening the target. migrate() itself
 // writes schema and triggers, including when no data is subsequently restored.
-function validateRestoreTables(dump: DatabaseDump): string[] {
+function validateAndNormalizeRestoreTables(dump: DatabaseDump): string[] {
   if (!Array.isArray(dump?.tables)) return ["missing table list in dump"];
   const errors: string[] = [];
   const seen = new Set<string>();
@@ -1125,21 +1137,28 @@ function validateRestoreTables(dump: DatabaseDump): string[] {
       errors.push(`missing rows in dump: ${table.name}`);
       continue;
     }
+    if (DORMANT_TABLES.has(table.name) && table.rows.length > 0) {
+      errors.push(`unexpected rows for dormant table in dump: ${table.name}`);
+      continue;
+    }
     if (!preservesRowid(table.name)) continue;
     const ids = new Set<number>();
     for (const row of table.rows) {
-      const id = row?.["__rowid"];
+      // Older v1 dumps used __rowid alone for FTS5 and both keys for its content table.
+      const id = row?.["rowid"] ?? row?.["__rowid"];
       if (
         typeof id !== "number" ||
         !Number.isSafeInteger(id) ||
         id <= 0 ||
         ids.has(id) ||
-        (table.name === "search_documents" ? row["rowid"] !== id : "rowid" in row)
+        ("rowid" in row && row["rowid"] !== id) ||
+        ("__rowid" in row && row["__rowid"] !== id)
       ) {
         errors.push(`invalid or duplicate rowid in dump: ${table.name}`);
         break;
       }
       ids.add(id);
+      row["rowid"] = id;
     }
   }
   for (const name of TABLE_NAMES) {
@@ -1208,7 +1227,7 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
   const dump = JSON.parse(Buffer.from(databaseBytes).toString("utf8")) as DatabaseDump;
   if (!validManifestTables(manifest.tables))
     errors.push("invalid or incomplete manifest table list");
-  errors.push(...validateRestoreTables(dump));
+  errors.push(...validateAndNormalizeRestoreTables(dump));
   if (errors.length) {
     return {
       ok: false,
@@ -1262,11 +1281,11 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
     > = savedTriggers.map((trigger) => `DROP TRIGGER IF EXISTS ${quoteIdentifier(trigger.name)}`);
 
     for (const table of dump.tables) {
-      restoreStatements.push(`DELETE FROM ${quoteIdentifier(table.name)}`);
       if (table.rows.length === 0) {
         counts[table.name] = 0;
         continue;
       }
+      restoreStatements.push(`DELETE FROM ${quoteIdentifier(table.name)}`);
       const columnSet = new Set<string>();
       for (const row of table.rows) {
         for (const column of Object.keys(row)) {
@@ -1274,19 +1293,15 @@ export async function restoreDisasterBundle(input: RestoreInput): Promise<Restor
         }
       }
       const columns = [...columnSet];
-      const needsExplicitRowid = preservesRowid(table.name) && !columnSet.has("rowid");
       const columnSql = columns.map(quoteIdentifier).join(", ");
       const placeholders = columns.map(() => "?").join(", ");
-      const sql = needsExplicitRowid
-        ? `INSERT INTO ${quoteIdentifier(table.name)}(rowid, ${columnSql}) VALUES (?, ${placeholders})`
-        : `INSERT INTO ${quoteIdentifier(table.name)}(${columnSql}) VALUES (${placeholders})`;
+      const sql = `INSERT INTO ${quoteIdentifier(table.name)}(${columnSql}) VALUES (${placeholders})`;
       for (const row of table.rows) {
         const args = columns.map((column) =>
           row[column] === undefined
             ? null
             : (decodeValue(row[column]) as string | number | bigint | Uint8Array | null),
         );
-        if (needsExplicitRowid) args.unshift(row["__rowid"] as number);
         restoreStatements.push({ sql, args });
       }
       counts[table.name] = table.rows.length;

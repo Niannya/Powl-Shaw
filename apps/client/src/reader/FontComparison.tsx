@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { DAY_READING_PAPERS, NIGHT_READING_PAPERS, type ReadingFontPreset } from "@/lib/v3-tokens";
+import { resolveReadingPaperPalette, type ReadingFontPreset } from "@/lib/v3-tokens";
 import type { ReaderTypographyPrefs } from "@/ports/types";
 
 const specimen = "雨停了。她问：“第 12 页的那句话，你还记得吗？”\n他翻回去，慢慢读了一遍。";
@@ -10,7 +10,7 @@ type Props = {
   trial: ReadingFontPreset;
   prefs: Pick<
     ReaderTypographyPrefs,
-    "dayPaper" | "nightPaper" | "fontSizePx" | "lineHeight" | "writingDirection"
+    "dayPaper" | "nightPaper" | "extraDim" | "fontSizePx" | "lineHeight" | "writingDirection"
   >;
   isDark: boolean;
   scope: "仅本书" | "全局排版";
@@ -36,9 +36,12 @@ export function FontComparison({ current, trial, prefs, isDark, scope, onApply }
   const trialText = useRef<HTMLParagraphElement>(null);
   const submitted = useRef(false);
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
-  const papers = isDark ? NIGHT_READING_PAPERS : DAY_READING_PAPERS;
-  const paperKey = isDark ? prefs.nightPaper : prefs.dayPaper;
-  const paper = papers.find((item) => item.key === paperKey) ?? papers[0];
+  const paper = resolveReadingPaperPalette({
+    isDark,
+    dayPaper: prefs.dayPaper,
+    nightPaper: prefs.nightPaper,
+    extraDim: isDark ? prefs.extraDim : 0,
+  });
   const vertical = prefs.writingDirection === "vertical-rl";
   const same =
     current?.key === trial.key ||
@@ -65,7 +68,7 @@ export function FontComparison({ current, trial, prefs, isDark, scope, onApply }
   }, [current, trial, prefs.fontSizePx]);
 
   return (
-    <div className="grid w-full min-w-0 gap-2">
+    <div className="grid w-full min-w-0 gap-2 border-y border-[var(--border-hair)] py-2">
       <span className="ps-ui-label empty:hidden" role="status">
         {status === "loading"
           ? "正在载入字体"
@@ -89,10 +92,10 @@ export function FontComparison({ current, trial, prefs, isDark, scope, onApply }
             </span>
             <p
               ref={ref}
-              className="m-0 w-full min-w-0 overflow-auto whitespace-pre-wrap p-3"
+              className="m-0 max-h-[32dvh] w-full min-w-0 overflow-auto overscroll-contain whitespace-pre-wrap rounded-[5px] p-3"
               style={{
-                backgroundColor: paper?.sheet,
-                color: paper?.ink1,
+                backgroundColor: paper.sheet,
+                color: paper.ink1,
                 fontFamily: font?.cssFamily ?? defaultFamily,
                 fontSize: opticalFontSize(prefs.fontSizePx, font),
                 lineHeight: prefs.lineHeight,

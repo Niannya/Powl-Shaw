@@ -126,7 +126,7 @@ function markdownBlock(text: string, prefix = "") {
 }
 
 export function notesMarkdown(marks: readonly ReaderHighlightMark[]) {
-  const lines = ["# 破晓读书笔记", ""];
+  const lines = ["# PowlShaw 读书笔记", ""];
   // Numeric row keys cannot collide with partitioned book keys (strings).
   const books = groupNotes(marks.filter(hasText), (mark, index) => bookKey(mark) ?? index);
   for (const book of books) {

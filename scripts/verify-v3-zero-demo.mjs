@@ -9,9 +9,10 @@
  * 3. ZERO legacy Capacitor community WebView UA (`PowlShawCommunity/2`)
  */
 import { readdir, readFile, stat } from "node:fs/promises";
-import { extname, join, relative, resolve } from "node:path";
+import { basename, extname, join, posix, relative, resolve } from "node:path";
 
-// Encoded patterns so this gate script itself never triggers naive substring scans
+// Keep the distinctive legacy fingerprints. Ordinary work titles and author
+// names alone are not evidence of seeded content.
 const FORBIDDEN_PATTERNS = [
   { name: "legacy-demo-id-1", re: new RegExp(["book", "glass", "tower"].join("_"), "i") },
   { name: "legacy-demo-id-2", re: new RegExp(["book", "anthology", "10"].join("_"), "i") },
@@ -32,6 +33,21 @@ const FORBIDDEN_PATTERNS = [
 
 const SCRIPT_EXTS = new Set([".js", ".mjs", ".cjs", ".json"]);
 const TEXT_EXTS = new Set([...SCRIPT_EXTS, ".css", ".html", ".txt", ".xml", ".svg"]);
+const SKIP_ASSET = /\.(?:woff2?|[ot]t[fc]|eot|pfa|pfb|png|jpe?g|webp|ico|gif|bmp|avif)$/i;
+
+function entryScripts(html) {
+  const scripts = [];
+  const tags = html.replace(/<!--[\s\S]*?-->/g, "").matchAll(/<script\b([^>]*)>/gi);
+  for (const [, attrs] of tags) {
+    const src = attrs.match(/\ssrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i);
+    if (!src) continue;
+    const url = (src[1] ?? src[2] ?? src[3]).trim();
+    if (/^(?:[a-z][\w+.-]*:|\/\/)/i.test(url)) continue;
+    const path = decodeURIComponent(url.split(/[?#]/, 1)[0]);
+    if (/\.[cm]?js$/i.test(path)) scripts.push(posix.normalize(path).replace(/^\//, ""));
+  }
+  return scripts;
+}
 
 function decodeUnicodeEscapes(text) {
   return text.replace(/\\u(?:([0-9a-fA-F]{4})|\{([0-9a-fA-F]+)\})/g, (escape, fixed, braced) => {
@@ -44,6 +60,7 @@ async function collectFiles(dir) {
   const out = [];
   const entries = await readdir(dir, { withFileTypes: true });
   for (const entry of entries) {
+    if (/^(?:\.env|operations$|restore-private|\.codex$)/i.test(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
       out.push(...(await collectFiles(full)));
@@ -58,32 +75,52 @@ async function scanTarget(targetPath) {
   const resolved = resolve(targetPath);
   const st = await stat(resolved);
   const files = st.isDirectory() ? await collectFiles(resolved) : [resolved];
+  const dist = st.isDirectory() && basename(resolved).toLowerCase() === "dist";
+  const scanned = new Set();
+  let entries;
   const violations = [];
-  let scannedFiles = 0;
 
   for (const file of files) {
-    const ext = extname(file).toLowerCase();
-    // Skip font binaries & images to avoid noise, scan all JS/CSS/HTML/JSON/XML/DEX/SO/EXE UTF-8 strings
-    if (ext === ".woff2" || ext === ".png" || ext === ".jpg" || ext === ".webp" || ext === ".ico") {
+    if (
+      SKIP_ASSET.test(file) ||
+      /^(?:\.DS_Store|\.gitkeep|Thumbs\.db|desktop\.ini)$/i.test(basename(file))
+    )
       continue;
-    }
+    const ext = extname(file).toLowerCase();
     const buf = await readFile(file);
-    // Binary payloads can embed UTF-8 labels alongside arbitrary non-UTF-8 bytes.
+    if (!buf.length) continue;
     const utf8 = buf.toString("utf8");
-    let alternate = TEXT_EXTS.has(ext) ? null : buf.toString("latin1");
-    if (SCRIPT_EXTS.has(ext) && utf8.includes("\\u")) {
-      alternate = decodeUnicodeEscapes(utf8);
-    }
-    scannedFiles += 1;
-    const rel = st.isDirectory() ? relative(resolved, file).replaceAll("\\", "/") : file;
-    for (const rule of FORBIDDEN_PATTERNS) {
-      if (rule.re.test(utf8) || (alternate !== null && rule.re.test(alternate))) {
-        violations.push(`[zero-demo:${rule.name}] ${rel}`);
+    if (TEXT_EXTS.has(ext) && !/\S/.test(utf8)) continue;
+    const rel = relative(resolved, file).replaceAll("\\", "/");
+    scanned.add(rel);
+    if (dist && rel === "index.html") entries = entryScripts(utf8);
+
+    const hits = new Set();
+    function inspect(text) {
+      for (const { name, re } of FORBIDDEN_PATTERNS) {
+        if (re.test(text)) hits.add(name);
       }
     }
+    inspect(utf8);
+    if (SCRIPT_EXTS.has(ext) && utf8.includes("\\u")) inspect(decodeUnicodeEscapes(utf8));
+    if (!TEXT_EXTS.has(ext)) {
+      // Native resources can begin on either byte boundary, with no BOM.
+      inspect(buf.toString("utf16le"));
+      inspect(buf.toString("utf16le", 1));
+    }
+    for (const name of hits) violations.push("[zero-demo:" + name + "] " + file);
   }
 
-  return { target: resolved, scannedFiles, violations };
+  if (!scanned.size) violations.push("[zero-demo] No scannable files in " + resolved);
+  if (dist) {
+    if (!entries?.length)
+      violations.push("[zero-demo] Missing index.html or local JS entry in " + resolved);
+    for (const entry of entries ?? []) {
+      if (!scanned.has(entry))
+        violations.push("[zero-demo] Missing or empty JS entry: " + join(resolved, entry));
+    }
+  }
+  return { scannedFiles: scanned.size, violations };
 }
 
 const targets = process.argv.slice(2);
@@ -92,9 +129,13 @@ const allViolations = [];
 let totalFiles = 0;
 
 for (const target of scanList) {
-  const res = await scanTarget(target);
-  totalFiles += res.scannedFiles;
-  allViolations.push(...res.violations);
+  try {
+    const res = await scanTarget(target);
+    totalFiles += res.scannedFiles;
+    allViolations.push(...res.violations);
+  } catch (error) {
+    allViolations.push("[zero-demo] " + target + ": " + error.message);
+  }
 }
 
 if (allViolations.length > 0) {

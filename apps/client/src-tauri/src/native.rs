@@ -20,7 +20,7 @@ pub struct Vault(AppHandle);
 pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     #[cfg(target_os = "ios")]
     tauri::ios_plugin_binding!(init_plugin_system_chrome);
-    tauri::plugin::Builder::new("system-chrome")
+    let builder = tauri::plugin::Builder::new("system-chrome")
         .js_init_script(if cfg!(target_os = "android") {
             "Object.defineProperty(window,'__PS_MOBILE_OS__',{value:'android'})"
         } else {
@@ -31,10 +31,34 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             let handle = api.register_android_plugin("com.powlshaw.app", "SystemChromePlugin")?;
             #[cfg(target_os = "ios")]
             let handle = api.register_ios_plugin(init_plugin_system_chrome)?;
+            #[cfg(target_os = "ios")]
+            app.manage(PendingOAuth::default());
             app.manage(handle);
             Ok(())
-        })
-        .build()
+        });
+    #[cfg(target_os = "ios")]
+    let builder = builder.on_event(|app, event| {
+        use tauri::Emitter;
+        if let tauri::RunEvent::Opened { urls } = event {
+            for url in urls {
+                let Some(nonce) = mobile_oauth_nonce(url) else {
+                    continue;
+                };
+                if !app
+                    .state::<crate::State>()
+                    .drive_auth
+                    .accepts_callback(&nonce)
+                {
+                    continue;
+                }
+                if let Ok(mut pending) = app.state::<PendingOAuth>().lock() {
+                    *pending = Some(url.to_string());
+                }
+                let _ = app.emit_to("main", "ps-oauth-callback", json!({"url":url.as_str()}));
+            }
+        }
+    });
+    builder.build()
 }
 #[cfg(mobile)]
 pub fn call(app: &AppHandle, method: &str, args: V) -> Result<V> {
@@ -70,6 +94,15 @@ fn legacy(_app: &AppHandle, _key: &str) -> Result<Option<String>> {
     #[cfg(desktop)]
     Ok(None)
 }
+// Refresh callbacks need an owned handle to the same platform store. They
+// already run under State.client and must never acquire that mutex again.
+pub fn vault(_app: &AppHandle) -> Vault {
+    #[cfg(target_os = "android")]
+    return Vault(_app.clone());
+    #[cfg(not(target_os = "android"))]
+    ps_keystore::native::SystemStore
+}
+
 pub fn init(app: &AppHandle) -> Result<(PathBuf, Vault)> {
     #[cfg(mobile)]
     let root = PathBuf::from(
@@ -79,10 +112,7 @@ pub fn init(app: &AppHandle) -> Result<(PathBuf, Vault)> {
     );
     #[cfg(desktop)]
     let root = app.path().app_local_data_dir()?;
-    #[cfg(target_os = "android")]
-    let mut vault = Vault(app.clone());
-    #[cfg(not(target_os = "android"))]
-    let mut vault = ps_keystore::native::SystemStore;
+    let mut vault = vault(app);
     let mut migrate = |path: PathBuf, scope: &str, keys: Vec<String>| -> Result<()> {
         if path.try_exists()? {
             ensure!(path.is_file() && !path.is_symlink());
@@ -148,6 +178,78 @@ pub fn back_intercept(app: &AppHandle, enabled: bool) -> Result<V> {
     Ok(V::Null)
 }
 
+pub fn selection_menu(app: &AppHandle, enabled: bool) -> Result<V> {
+    #[cfg(target_os = "android")]
+    call(app, "selectionMenu", json!({"enabled": enabled}))?;
+    #[cfg(not(target_os = "android"))]
+    let _ = (app, enabled);
+    Ok(V::Null)
+}
+
+#[cfg(target_os = "ios")]
+type PendingOAuth = std::sync::Mutex<Option<String>>;
+
+#[cfg(any(mobile, test))]
+pub(crate) fn mobile_oauth_nonce(url: &reqwest::Url) -> Option<String> {
+    if !url.as_str().starts_with("com.powlshaw.app://oauth/gdrive?") {
+        return None;
+    }
+    crate::sync::callback_result(url)
+        .ok()
+        .map(|(nonce, _)| nonce)
+}
+
+pub fn take_pending_oauth(app: &AppHandle, nonce: Option<&str>) -> Result<Option<String>> {
+    #[cfg(mobile)]
+    let matches = |raw: &str| {
+        reqwest::Url::parse(raw)
+            .ok()
+            .and_then(|url| mobile_oauth_nonce(&url))
+            .is_some_and(|received| nonce.is_none_or(|expected| received == expected))
+    };
+    #[cfg(target_os = "android")]
+    {
+        let result = call(app, "takePendingOAuth", json!({"nonce": nonce}))?;
+        Ok(result["url"]
+            .as_str()
+            .filter(|raw| matches(raw))
+            .map(str::to_owned))
+    }
+    #[cfg(target_os = "ios")]
+    {
+        let pending = app.state::<PendingOAuth>();
+        let mut pending = pending.lock().map_err(|_| anyhow::anyhow!("locked"))?;
+        Ok(pending.take_if(|raw| matches(raw)))
+    }
+    #[cfg(desktop)]
+    {
+        let _ = (app, nonce);
+        Ok(None)
+    }
+}
+
+const PENDING_OAUTH_KEY: &str = "byos_gdrive_pkce";
+const OAUTH_TIMEOUT_MS: i64 = 300_000;
+
+/// Return only the restart-safe public part of a pending OAuth attempt.
+/// The PKCE verifier and all tokens remain in the personal partition.
+pub(crate) fn pending_oauth_metadata(p: &ps_db::Partition) -> Result<Option<V>> {
+    let state = crate::commands::get(p, PENDING_OAUTH_KEY, V::Null)?;
+    let Some(nonce) = state["nonce"]
+        .as_str()
+        .filter(|value| !value.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let Some(created_at_ms) = state["createdAtMs"].as_i64() else {
+        return Ok(None);
+    };
+    let Some(expires_at_ms) = created_at_ms.checked_add(OAUTH_TIMEOUT_MS) else {
+        return Ok(None);
+    };
+    Ok(Some(json!({"nonce": nonce, "expiresAtMs": expires_at_ms})))
+}
+
 pub fn open_external_url(app: &AppHandle, url: &str) -> Result<V> {
     ensure!(
         url.starts_with("https://")
@@ -155,13 +257,14 @@ pub fn open_external_url(app: &AppHandle, url: &str) -> Result<V> {
                 || c.is_control()
                 || matches!(c, '\'' | '"' | '<' | '>'))
             && (url.starts_with("https://powlshaw.com/")
-                || url.starts_with("https://github.com/Tzimtzum414/PowlShaw/"))
+                || url.starts_with("https://github.com/Tzimtzum414/PowlShaw/")
+                || url.starts_with("https://accounts.google.com/o/oauth2/"))
     );
     #[cfg(not(mobile))]
     let _ = app;
     #[cfg(mobile)]
     {
-        return call(app, "openUrl", json!({"key": url}));
+        call(app, "openUrl", json!({"key": url}))
     }
     #[cfg(target_os = "windows")]
     std::process::Command::new("explorer.exe")
@@ -364,11 +467,89 @@ impl BackupFile {
     }
 }
 
+#[derive(Debug)]
+struct SaveCancelled;
+
+impl std::fmt::Display for SaveCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("save_cancelled")
+    }
+}
+
+impl std::error::Error for SaveCancelled {}
+
+fn is_save_cancelled(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<SaveCancelled>().is_some()
+        || error.chain().any(|cause| {
+            matches!(
+                cause.to_string().trim().to_ascii_lowercase().as_str(),
+                "backup export cancelled"
+                    | "backup export canceled"
+                    | "cancelled"
+                    | "canceled"
+                    | "user_cancelled"
+                    | "user_canceled"
+            )
+        })
+}
+
+fn verify_notes_export_access(
+    client: Option<&crate::commands::Client>,
+    book_id: Option<&str>,
+    scope_key: Option<&str>,
+) -> Result<()> {
+    if book_id.is_none() && scope_key.is_none() {
+        return Ok(());
+    }
+    let client = client.context("notes export context")?;
+    let active_scope = client
+        .account
+        .as_ref()
+        .map(|partition| partition.scope.as_str())
+        .unwrap_or("device");
+    if active_scope != "device" {
+        ensure!(!client.cached_session()?.is_null(), "account unavailable");
+    }
+    if let Some(scope_key) = scope_key {
+        ensure!(
+            !scope_key.trim().is_empty()
+                && (scope_key == active_scope
+                    || scope_key == active_scope.strip_prefix("acct:").unwrap_or(active_scope))
+        );
+    }
+    if let Some(book_id) = book_id {
+        let partition = client.part(book_id)?;
+        if let Some(scope_key) = scope_key {
+            ensure!(
+                scope_key == partition.scope
+                    || scope_key
+                        == partition
+                            .scope
+                            .strip_prefix("acct:")
+                            .unwrap_or(&partition.scope)
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Returns null when the reader closes the picker, so the page never claims a save.
 pub fn save_notes(app: &AppHandle, name: &str, markdown: &str) -> Result<V> {
+    save_notes_with_context(app, name, markdown, None, None, None)
+}
+
+pub fn save_notes_with_context(
+    app: &AppHandle,
+    name: &str,
+    markdown: &str,
+    client: Option<&crate::commands::Client>,
+    book_id: Option<&str>,
+    scope_key: Option<&str>,
+) -> Result<V> {
+    verify_notes_export_access(client, book_id, scope_key)?;
     match backup_file(app, name).and_then(|file| file.publish_text(markdown)) {
         Ok(()) => Ok(json!({"filename":name})),
-        Err(error) if format!("{error:#}").contains("cancelled") => Ok(V::Null),
+        Err(error) if is_save_cancelled(&error) => Ok(V::Null),
         Err(error) => Err(error),
     }
 }
@@ -381,7 +562,7 @@ pub fn backup_file(app: &AppHandle, name: &str) -> Result<BackupFile> {
             .file()
             .set_file_name(name)
             .blocking_save_file()
-            .context("cancelled")?
+            .ok_or_else(|| anyhow::Error::new(SaveCancelled))?
             .into_path()?;
         BackupFile::beside(destination)
     }
@@ -562,6 +743,13 @@ pub(crate) fn import_error_code(error: &anyhow::Error) -> &'static str {
         "import_directory_unsupported"
     } else if message.contains("import_file_too_large") {
         "import_file_too_large"
+    } else if message.contains("import_drm_protected") {
+        "import_drm_protected"
+    } else if message.contains("import_empty_file")
+        || message.contains("no chapters")
+        || message.contains("no readable pages")
+    {
+        "import_empty_file"
     } else if message.contains("permission")
         || message.contains("Permission denied")
         || error
@@ -569,8 +757,6 @@ pub(crate) fn import_error_code(error: &anyhow::Error) -> &'static str {
             .is_some_and(|e| e.kind() == std::io::ErrorKind::PermissionDenied)
     {
         "import_permission_denied"
-    } else if message.contains("import_empty_file") {
-        "import_empty_file"
     } else {
         "import_unsupported_format"
     }
@@ -636,6 +822,9 @@ pub fn pick(
         } else {
             dialog.blocking_pick_files().unwrap_or_default()
         };
+        if relink.is_some() && files.is_empty() {
+            anyhow::bail!("import_cancelled");
+        }
         for file in files {
             let mut name = String::new();
             // into_path decodes file:// URLs exactly once and preserves plain paths.
@@ -674,8 +863,14 @@ pub fn pick(
             json!({"multiple":relink.is_none(),"folder":folder,"persist":link||folder}),
         )?;
         let Some(items) = selected["files"].as_array() else {
+            if relink.is_some() {
+                anyhow::bail!("import_cancelled");
+            }
             return Ok(batch);
         };
+        if relink.is_some() && items.is_empty() {
+            anyhow::bail!("import_cancelled");
+        }
         for item in items {
             let result = (|| -> Result<String> {
                 let uri = item["uri"].as_str().context("uri")?;
@@ -690,7 +885,7 @@ pub fn pick(
                     .next()
                     .filter(|name| !name.is_empty())
                     .unwrap_or("book.bin");
-                ensure!(!name.contains(['\\', ':']), "import_unsupported_format");
+                let name = name.replace(':', "_");
                 let file = descriptor(app, uri, "r")?;
                 let tmp = tempfile::tempdir_in(&p.dir)?;
                 let path = tmp.path().join(name);
@@ -723,6 +918,36 @@ pub fn volume_turn(app: &AppHandle, enabled: bool) -> Result<V> {
     #[cfg(not(target_os = "android"))]
     let _ = (app, enabled);
     Ok(V::Null)
+}
+
+pub fn share_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> {
+    let (name, _) = crate::media::png(filename, base64_png)?;
+    #[cfg(mobile)]
+    return call(
+        app,
+        "sharePng",
+        json!({"filename": name, "base64Png": base64_png}),
+    );
+    #[cfg(desktop)]
+    {
+        let _ = (app, name);
+        Ok(json!({"shared": false}))
+    }
+}
+
+pub fn copy_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> {
+    let (name, _) = crate::media::png(filename, base64_png)?;
+    #[cfg(mobile)]
+    return call(
+        app,
+        "copyPng",
+        json!({"filename": name, "base64Png": base64_png}),
+    );
+    #[cfg(desktop)]
+    {
+        let _ = (app, name);
+        Ok(json!({"copied": false}))
+    }
 }
 
 pub fn save_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> {
@@ -782,7 +1007,20 @@ mod tests {
     use super::*;
     use std::fs;
 
-    #[cfg(desktop)]
+    #[test]
+    fn import_errors_survive_picker_wrapping() {
+        for (message, expected) in [
+            ("import_drm_protected", "import_drm_protected"),
+            ("no chapters", "import_empty_file"),
+            ("no readable pages", "import_empty_file"),
+            ("unknown type", "import_unsupported_format"),
+        ] {
+            let error = anyhow::anyhow!(message).context("picker");
+            assert_eq!(import_error_code(&error), expected);
+            assert_eq!(import_error_code(&anyhow::anyhow!(expected)), expected);
+        }
+    }
+
     #[cfg(desktop)]
     #[test]
     fn notes_text_replaces_the_target_only_when_complete() -> Result<()> {

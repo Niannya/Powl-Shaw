@@ -5,7 +5,7 @@ import type { LibsqlClient } from "../../../../../packages/db/src/client";
 import {
   decodeHtmlEntities,
   epubWordCount,
-  splitEpub,
+  splitEpubWithCover,
   type EpubChapter,
 } from "../../lib/server/epub-splitter";
 import { splitTextBook } from "../../lib/server/text-book-splitter";
@@ -18,6 +18,7 @@ import { randomMediaFileName } from "../storage/types";
 import { processImage } from "./image";
 import { claimUploadJob, failUploadJob, getUploadJob, type UploadJobRow } from "./lease";
 import { assertZipSafe, inspectZip, UploadValidationError, validateUpload } from "./validation";
+import { prepareReadingCover, replaceReadingCoverInTransaction } from "../reading/covers";
 
 export type OwnerType = "work" | "reading_book" | "private_drawer";
 
@@ -453,17 +454,40 @@ async function commitReadingBook(input: {
   }
   const guard = parseReadingUploadGuard(job.progressJson);
   await loadImportableReadingBook(deps.client, bookId, guard);
-  const chapters =
+  const { chapters, cover: extractedCover } =
     mime === "application/epub+zip"
-      ? await splitEpub(staged)
-      : splitTextBook(staged, { isMarkdown: mime === "text/markdown" });
+      ? await splitEpubWithCover(staged)
+      : { chapters: splitTextBook(staged, { isMarkdown: mime === "text/markdown" }), cover: null };
   const written: string[] = [];
   const assets: ReadingBookAsset[] = [];
   let previousStorageKeys: string[] = [];
+  let discardedCoverKey: string | null = null;
+  let pendingCover: {
+    storageKey: string;
+    sha256: string;
+    mimeType: "image/webp";
+  } | null = null;
   try {
     for (const chapter of chapters) {
       const images = await storeChapterImages(chapter, fence, bookId, deps, written, assets);
       chapter.html = rewriteImageSources(chapter.html, images);
+    }
+
+    if (extractedCover) {
+      try {
+        const coverBytes = await prepareReadingCover(extractedCover);
+        const storageKey = `reading-covers/${bookId}/${randomUUID()}.webp`;
+        const stored = await deps.storage.putObject("media", storageKey, coverBytes, {
+          contentType: "image/webp",
+          contentLength: coverBytes.byteLength,
+          cacheControl: "private, no-store",
+        });
+        written.push(storageKey);
+        pendingCover = { storageKey, sha256: stored.sha256, mimeType: "image/webp" };
+      } catch {
+        // Unsupported cover data must not block an otherwise valid book import.
+        console.warn("Reading EPUB cover processing skipped");
+      }
     }
 
     const first = assets[0];
@@ -531,6 +555,12 @@ async function commitReadingBook(input: {
             timestamp,
             timestamp,
           ],
+        });
+      }
+      if (pendingCover) {
+        discardedCoverKey = await replaceReadingCoverInTransaction(tx, bookId, job.uploaderUserId, {
+          ...pendingCover,
+          source: "auto",
         });
       }
       const chapterIds = new Map<number, string>();
@@ -609,7 +639,11 @@ async function commitReadingBook(input: {
         });
       }
       if (hasChapters) await finishBookReset(tx, bookId, timestamp);
-      await mergePendingTagsInTransaction(tx, [cacheTag.reading(bookSlug)], new Date(timestamp));
+      await mergePendingTagsInTransaction(
+        tx,
+        [cacheTag.reading(bookSlug), cacheTag.readingIndex()],
+        new Date(timestamp),
+      );
       await tx.commit();
     } catch (error) {
       await tx.rollback().catch(() => undefined);
@@ -623,6 +657,9 @@ async function commitReadingBook(input: {
         deps.storage.deleteObject("media", key).catch(() => undefined),
       ),
     );
+    if (discardedCoverKey) {
+      await deps.storage.deleteObject("media", discardedCoverKey).catch(() => undefined);
+    }
   } catch (error) {
     await Promise.all(
       written.map((key) => deps.storage.deleteObject("media", key).catch(() => undefined)),

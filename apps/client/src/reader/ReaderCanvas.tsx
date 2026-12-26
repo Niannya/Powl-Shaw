@@ -11,7 +11,6 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
-import { ReaderFilament } from "./ReaderHud";
 import { Fleuron } from "@/components/primitives";
 import { opticalFontSize, type ReadingFontPreset } from "@/lib/v3-tokens";
 import type { ReaderChapter, ReaderParagraph, ReaderHighlightMark } from "@/ports/types";
@@ -32,10 +31,18 @@ import {
   segmentInlineFootnotes,
   verifiedFootnotes,
 } from "./InlineNote";
-import { hasExplicitLineBreaks, useReadingFocus } from "./useReadingFocus";
+import { hasExplicitLineBreaks } from "./useReadingFocus";
 import { sentenceFrom } from "./last-sentence";
-import { inlineGroups, richChapter, type RichParagraph, type TextRange } from "./rich-text";
+import {
+  inlineGroups,
+  richChapter,
+  type InlineGroup,
+  type RichParagraph,
+  type TextRange,
+} from "./rich-text";
 import "./inline-reading.css";
+
+const readerTextStyle = { fontFamily: "var(--ps-reader-font)" } as const;
 
 type CanvasProps = {
   reader: UnifiedReaderViewProps;
@@ -47,6 +54,10 @@ type CanvasProps = {
   onProgress?: ((percent: number) => void) | undefined;
   viewport: Ref<ReaderViewport>;
   onPositionChange: () => void;
+  onPrefetch: (delta: -1 | 1) => boolean | Promise<boolean>;
+  chapterState?: "ready" | "deferred" | "loading" | "empty" | "failed";
+  onRetryChapter?: () => void;
+  onSelectionInvalidated?: () => void;
   onSelect: (selection: PendingSelectionState) => void;
   onImage: (src: string, alt: string) => void;
   onDiscuss: (paragraphs: number[]) => void;
@@ -58,21 +69,12 @@ type CanvasProps = {
 };
 
 /** 注音写在属性里、由样式表显示：正文的文字节点不变，划线和续读的偏移也就不变。 */
-function InlineText({
-  text,
-  start,
-  end,
-  rich,
-  cue,
-}: {
-  text: string;
-  start: number;
-  end: number;
-  rich: RichParagraph | undefined;
-  cue: TextRange | undefined;
-}) {
-  if (!rich && !cue) return text.slice(start, end);
-  return inlineGroups(start, end, rich, cue).map((group) => {
+function renderInlineText(
+  text: string,
+  groups: readonly InlineGroup[],
+  renderSlice: (start: number, end: number, content: ReactNode) => ReactNode,
+) {
+  return groups.map((group) => {
     const pieces = group.pieces.map((piece) => {
       const content = text.slice(piece.start, piece.end);
       const className = [
@@ -81,13 +83,14 @@ function InlineText({
       ]
         .join(" ")
         .trim();
-      return className ? (
-        <span key={piece.start} className={className}>
+      const styled = className ? (
+        <span key={piece.start} className={className} style={readerTextStyle}>
           {content}
         </span>
       ) : (
         content
       );
+      return renderSlice(piece.start, piece.end, styled);
     });
     const key = group.pieces[0]!.start;
     return group.ruby ? (
@@ -101,30 +104,76 @@ function InlineText({
   });
 }
 
+export function hasReadableContent(chapter: ReaderChapter) {
+  return chapter.paragraphs.some((p) => p.text.trim() || p.imageUrl);
+}
+
+const displayChapters = new WeakMap<ReaderChapter, ReaderChapter>();
+export function withDisplayParagraphs(chapter: ReaderChapter): ReaderChapter {
+  if (chapter.paragraphs.length || (!chapter.html && !chapter.imageUrl)) return chapter;
+  const existing = displayChapters.get(chapter);
+  if (existing) return existing;
+
+  // Share one paragraph list with jumps, selections and bookmarks without parsing
+  // every HTML-only chapter before the first page can paint.
+  let cached: readonly ReaderParagraph[] | undefined;
+  const display = {
+    ...chapter,
+    get paragraphs() {
+      return (cached ??= extractParagraphs(chapter));
+    },
+  };
+  displayChapters.set(chapter, display);
+  return display;
+}
+
+function extractParagraphs(chapter: ReaderChapter): readonly ReaderParagraph[] {
+  const paragraphs: ReaderParagraph[] = [];
+  if (chapter.html?.trim()) {
+    // Keep imported markup inert. Only plain text reaches the reading surface.
+    const template = document.createElement("template");
+    template.innerHTML = chapter.html;
+    const content = template.content;
+    for (const node of content.querySelectorAll("script, style, title, noscript, template")) {
+      node.remove();
+    }
+    for (const block of content.querySelectorAll(
+      "p, div, section, article, blockquote, pre, li, h1, h2, h3, h4, h5, h6, td, th, br, hr",
+    )) {
+      block.before("\n");
+      block.after("\n");
+    }
+    for (const line of (content.textContent ?? "").split(/\r?\n/)) {
+      const text = line.trim();
+      if (!text) continue;
+      const index = paragraphs.length;
+      paragraphs.push({ index, id: `${chapter.key}-html-${index}`, text });
+    }
+  }
+  if (!paragraphs.length && chapter.imageUrl) {
+    paragraphs.push({ index: 0, id: `${chapter.key}-image`, text: "", imageUrl: chapter.imageUrl });
+  }
+  return paragraphs;
+}
+
 const Paragraph = memo(function Paragraph({
   para,
   heading,
   rich,
   cue,
   marks,
-  focused,
+  jumpFocused,
   onSelect,
   onImage,
-  readingFocusEnabled,
-  onFocusParagraph,
   onOpenFootnote,
-  onFootnoteOpenChange,
 }: Pick<CanvasProps, "onSelect" | "onImage"> & {
   para: ReaderParagraph;
   heading: boolean;
   rich: RichParagraph | undefined;
   cue: TextRange | undefined;
   marks: readonly ReaderHighlightMark[];
-  focused: boolean;
-  readingFocusEnabled: boolean;
-  onFocusParagraph: (index: number) => void;
+  jumpFocused: boolean;
   onOpenFootnote?: ((note: InlineFootnote) => void) | undefined;
-  onFootnoteOpenChange: (open: boolean) => void;
 }) {
   const [revealed, setRevealed] = useState(false);
   const noteId = useId();
@@ -143,20 +192,11 @@ const Paragraph = memo(function Paragraph({
   const Line = level ? (`h${level}` as "h1") : "p";
   const image = para.imageUrl;
   const noIndent = hasExplicitLineBreaks(para);
-  const renderSliceText = (at: number, from: number, to: number) => {
+  let sliceIndex = 0;
+  const renderSliceText = (start: number, end: number, text: ReactNode) => {
+    const at = sliceIndex;
     const slice = slices[at]!;
-    const start = Math.max(from, slice.start);
-    const end = Math.min(to, slice.end);
-    const text = (
-      <InlineText
-        key={`${slice.start}-${start}-${end}`}
-        text={para.text}
-        start={start}
-        end={end}
-        rich={rich}
-        cue={cue}
-      />
-    );
+    if (end === slice.end) sliceIndex++;
     const primary = slice.primary;
     if (!primary) return text;
     const same = (other: (typeof slices)[number] | undefined) =>
@@ -183,18 +223,17 @@ const Paragraph = memo(function Paragraph({
     );
   };
   const anchored = new Set<InlineFootnote>();
-  let sliceIndex = 0;
   const sourceContent = hidden
     ? para.text
     : segments.map(({ start, end, notes }) => {
-        const parts: ReactNode[] = [];
-        while (sliceIndex < slices.length) {
-          const slice = slices[sliceIndex]!;
-          parts.push(renderSliceText(sliceIndex, start, end));
-          if (slice.end > end) break;
-          sliceIndex++;
-          if (slice.end === end) break;
-        }
+        const parts =
+          !rich && !cue && slices.length === 1
+            ? renderSliceText(start, end, para.text.slice(start, end))
+            : renderInlineText(
+                para.text,
+                inlineGroups(start, end, rich, cue, slices),
+                renderSliceText,
+              );
         const note = notes[0];
         if (!note) return parts;
         anchored.add(note);
@@ -220,13 +259,10 @@ const Paragraph = memo(function Paragraph({
   return (
     <section
       className="reader-paragraph"
-      data-focused={focused || undefined}
+      data-jump-focus={jumpFocused || undefined}
       data-no-indent={noIndent || undefined}
       data-poetry={noIndent || undefined}
       data-quoted={rich?.quoted || undefined}
-      onPointerDown={() => {
-        if (readingFocusEnabled) onFocusParagraph(para.index);
-      }}
     >
       {image && (
         <button
@@ -242,6 +278,7 @@ const Paragraph = memo(function Paragraph({
         </button>
       )}
       <Line
+        style={readerTextStyle}
         className={
           heading ? "reader-chapter-title" : level ? "reader-subhead ps-prose" : "ps-prose"
         }
@@ -276,7 +313,6 @@ const Paragraph = memo(function Paragraph({
               note={note}
               anchor={anchored.has(note) ? () => anchors.get(note.id) ?? null : undefined}
               onOpen={onOpenFootnote}
-              onOpenChange={onFootnoteOpenChange}
             />
           ))}
       </Line>
@@ -329,7 +365,7 @@ function RunningClock() {
   return <span className="ps-tabular">{time}</span>;
 }
 
-function sanitizedSelectionText(track: HTMLElement, selection: Selection | null) {
+function selectionIntersectsConcealed(track: HTMLElement, selection: Selection | null) {
   if (!selection || selection.rangeCount === 0) return null;
   const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
     selection.getRangeAt(index),
@@ -344,7 +380,14 @@ function sanitizedSelectionText(track: HTMLElement, selection: Selection | null)
       }
     }),
   );
-  if (!hasHidden) return null;
+  return hasHidden;
+}
+
+function sanitizedSelectionText(track: HTMLElement, selection: Selection | null) {
+  if (!selection || selectionIntersectsConcealed(track, selection)) return null;
+  const ranges = Array.from({ length: selection.rangeCount }, (_, index) =>
+    selection.getRangeAt(index),
+  );
   const walker = document.createTreeWalker(track, NodeFilter.SHOW_TEXT);
   const output: string[] = [];
   let paragraph: string | null = null;
@@ -398,7 +441,9 @@ function RunningHeader({
 }: Pick<CanvasProps, "reader" | "ordinal" | "chapter" | "hudVisible" | "onProgress"> &
   Pick<ReturnType<typeof useReaderLayout>, "frame" | "paged" | "vertical" | "layout">) {
   const [scrolled, setScrolled] = useState(0);
-  useLayoutEffect(() => {
+  // The frame is a later sibling, so attach after its ref and initial scroll
+  // position are committed, including when the layout never changes again.
+  useEffect(() => {
     const el = frame.current;
     if (!el || paged) return;
     const update = () => {
@@ -406,16 +451,25 @@ function RunningHeader({
       const offset = vertical ? -el.scrollLeft : el.scrollTop;
       setScrolled(extent > 0 ? Math.min(1, Math.max(0, offset / extent)) : 0);
     };
+    let pending = 0;
+    const queue = () => {
+      if (pending) return;
+      pending = requestAnimationFrame(() => {
+        pending = 0;
+        update();
+      });
+    };
     update();
-    const observer = new ResizeObserver(update);
+    const observer = new ResizeObserver(queue);
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
-    el.addEventListener("scroll", update, { passive: true });
+    el.addEventListener("scroll", queue, { passive: true });
     return () => {
       observer.disconnect();
-      el.removeEventListener("scroll", update);
+      cancelAnimationFrame(pending);
+      el.removeEventListener("scroll", queue);
     };
-  }, [frame, paged, vertical, layout]);
+  }, [frame, paged, vertical]);
   const fraction = paged ? layout.page / layout.total : scrolled;
   const overallPercent = readingPercent(
     ordinal,
@@ -434,18 +488,21 @@ function RunningHeader({
           <span className="ps-tabular">{Math.round(overallPercent)}%</span>
         </div>
       )}
-      {!paged && !hudVisible && <ReaderFilament quiet overallPercent={overallPercent} />}
     </>
   );
 }
 
 export function ReaderCanvas({
   reader,
-  chapter,
+  chapter: sourceChapter,
   ordinal,
   position,
   viewport,
   onPositionChange,
+  onPrefetch,
+  chapterState = "ready",
+  onRetryChapter,
+  onSelectionInvalidated,
   activeFont,
   hudVisible,
   onProgress,
@@ -459,8 +516,11 @@ export function ReaderCanvas({
   onOpenFootnote,
 }: CanvasProps) {
   const { prefs, book, chapters } = reader;
+  const chapter = useMemo(() => withDisplayParagraphs(sourceChapter), [sourceChapter]);
+  const readable = useMemo(() => hasReadableContent(chapter), [chapter]);
   const next = chapters[ordinal + 1];
   const isLastChapter = !next;
+  const nextTitle = next?.title?.trim();
   const bodyFont = prefs.usePublisherStyles ? "var(--font-body-serif)" : activeFont.cssFamily;
   const fontFamily =
     prefs.writingDirection === "vertical-rl" ? `"PS Vertical Punct", ${bodyFont}` : bodyFont;
@@ -468,24 +528,16 @@ export function ReaderCanvas({
     prefs.fontSizePx,
     prefs.usePublisherStyles ? 1 : activeFont.opticalScale,
   );
-  const { frame, track, paged, vertical, layout, focus } = useReaderLayout({
+  const { frame, track, paged, vertical, layout, jumpFocus } = useReaderLayout({
     prefs,
     position,
     chapter,
     viewport,
     onPositionChange,
+    onPrefetch,
     typography: `${fontFamily}:${fontSize}:${readingFocusEnabled ? "focus" : "plain"}`,
   });
   useMarkShift(track, fontFamily);
-  const [footnoteOpen, setFootnoteOpen] = useState(false);
-  const readingFocus = useReadingFocus({
-    frame,
-    track,
-    enabled: readingFocusEnabled,
-    vertical,
-    frozen: footnoteOpen,
-  });
-  const activeFocus = readingFocusEnabled ? readingFocus.activeParagraph : focus;
   const marks = useMemo(() => projectMarks(chapter, reader.marks), [chapter, reader.marks]);
   const grouped = useMemo(() => {
     const map = new Map<number, ReaderHighlightMark[]>();
@@ -526,28 +578,13 @@ export function ReaderCanvas({
           rich={rich?.get(para.index)}
           cue={cue?.index === para.index ? cue.range : undefined}
           marks={grouped.get(para.index) ?? noMarks}
-          focused={activeFocus === para.index}
+          jumpFocused={jumpFocus === para.index}
           onSelect={onSelect}
           onImage={onImage}
-          readingFocusEnabled={readingFocusEnabled}
-          onFocusParagraph={readingFocus.focusParagraph}
           onOpenFootnote={onOpenFootnote}
-          onFootnoteOpenChange={setFootnoteOpen}
         />
       )),
-    [
-      chapter.paragraphs,
-      heading,
-      rich,
-      cue,
-      grouped,
-      activeFocus,
-      onSelect,
-      onImage,
-      readingFocusEnabled,
-      readingFocus.focusParagraph,
-      onOpenFootnote,
-    ],
+    [chapter.paragraphs, heading, rich, cue, grouped, jumpFocus, onSelect, onImage, onOpenFootnote],
   );
 
   const bubbles = useMemo(
@@ -593,7 +630,20 @@ export function ReaderCanvas({
     };
   }, [chapter, marks, onSelect, track]);
 
+  useEffect(() => {
+    const element = track.current;
+    if (!element || !onSelectionInvalidated) return;
+    const observer = new MutationObserver(() => onSelectionInvalidated());
+    observer.observe(element, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-revealed"],
+    });
+    return () => observer.disconnect();
+  }, [chapter.key, onSelectionInvalidated, track]);
+
   const margin = { compact: 18, standard: 26, wide: 40 }[prefs.marginPreset];
+  const tx = Number.isFinite(layout.page * layout.stride) ? -layout.page * layout.stride : 0;
   const style = {
     "--reader-margin": `${margin}px`,
     "--reader-edge": bubbles.length && !vertical ? "44px" : "0px",
@@ -601,6 +651,31 @@ export function ReaderCanvas({
     "--ps-reader-font": fontFamily,
     fontSize,
   } as CSSProperties;
+  if (chapterState !== "ready") {
+    const message =
+      chapterState === "deferred" || chapterState === "loading"
+        ? "正在加载章节…"
+        : chapterState === "failed"
+          ? "章节加载失败"
+          : "本章无正文内容";
+    return (
+      <div className="reader-canvas grid place-items-center" style={style}>
+        <div className="reader-finis" role={chapterState === "failed" ? "alert" : "status"}>
+          <p>{message}</p>
+          {chapterState === "failed" && onRetryChapter && (
+            <button type="button" onClick={onRetryChapter}>
+              重试
+            </button>
+          )}
+          {chapterState === "empty" && next && (
+            <button type="button" onClick={onNext}>
+              前往下一章
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
   return (
     <div
       className="reader-canvas"
@@ -609,8 +684,14 @@ export function ReaderCanvas({
       style={style}
       onCopy={(event) => {
         if (!track.current) return;
+        const selection = window.getSelection();
+        if (selectionIntersectsConcealed(track.current, selection)) {
+          event.preventDefault();
+          event.clipboardData.setData("text/plain", "");
+          return;
+        }
         const text = nativeClipboardText(track.current, chapter);
-        const sanitized = sanitizedSelectionText(track.current, window.getSelection());
+        const sanitized = sanitizedSelectionText(track.current, selection);
         if (text === null && sanitized === null) return;
         event.preventDefault();
         event.clipboardData.setData("text/plain", sanitized ?? text ?? "");
@@ -635,7 +716,7 @@ export function ReaderCanvas({
         <div className="reader-measure">
           <article
             ref={track}
-            data-turn-mode={paged ? prefs.pageTurnMode : undefined}
+            data-turn-mode={paged ? (layout.animateTurn ? prefs.pageTurnMode : "none") : undefined}
             data-reading-focus={readingFocusEnabled || undefined}
             className={paged ? "reader-track ps-reader-paginated-track" : "reader-track"}
             style={{
@@ -643,19 +724,47 @@ export function ReaderCanvas({
               lineHeight: prefs.lineHeight,
               ...(paged
                 ? {
-                    transform: `translate3d(calc(${-layout.page * layout.stride}px + var(--reader-drag, 0px)), 0, 0)`,
+                    transform: `translate3d(calc(${tx}px + var(--reader-drag, 0px)), 0, 0)`,
                   }
                 : {}),
             }}
           >
-            {!heading && <h1 className="reader-chapter-title">{chapter.title || book.title}</h1>}
-            {paragraphs}
-            <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
-              <Fleuron variant={isLastChapter ? "eclipse-phases" : "cjk-rings"} />
-              <button type="button" onClick={isLastChapter ? onFinish : onNext}>
-                {isLastChapter ? "生成 3:4 读完藏书票" : `下一章 · ${next.title} →`}
-              </button>
-            </footer>
+            {!heading && (
+              <h1 className="reader-chapter-title" style={readerTextStyle}>
+                {chapter.title || book.title}
+              </h1>
+            )}
+            {readable ? (
+              <>
+                {paragraphs}
+                <footer className="reader-finis" inert={paged && layout.page + 1 < layout.total}>
+                  <Fleuron variant={isLastChapter ? "eclipse-phases" : "cjk-rings"} />
+                  <button
+                    type="button"
+                    className="flex items-center justify-center gap-2 text-center [max-inline-size:100%]"
+                    onClick={isLastChapter ? onFinish : onNext}
+                  >
+                    <span className="wrap-anywhere text-balance leading-normal">
+                      {isLastChapter
+                        ? "生成 3:4 读完藏书票"
+                        : nextTitle
+                          ? `下一章 · ${nextTitle}`
+                          : "下一章"}
+                    </span>
+                    {!isLastChapter && <span aria-hidden="true">→</span>}
+                  </button>
+                </footer>
+              </>
+            ) : (
+              <div className="reader-finis">
+                <p role="status">本章无正文内容</p>
+                {next && (
+                  <button type="button" onClick={onNext}>
+                    前往下一章
+                  </button>
+                )}
+              </div>
+            )}
           </article>
         </div>
       </div>

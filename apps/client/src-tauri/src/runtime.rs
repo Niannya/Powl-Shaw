@@ -1,6 +1,6 @@
 //! Serialize local client state, not the time spent waiting on remote services,
 //! system dialogs or file scans. Each worker uses its own WAL connection.
-use crate::{State, commands::Client, remote};
+use crate::{State, commands::Client, native, remote, sync};
 use anyhow::{Context, Result, ensure};
 use ps_db::Partition;
 use serde_json::Value;
@@ -51,8 +51,26 @@ impl Client {
 enum Lane {
     Library,
     Sync,
+    Personal,
     Remote,
     Local,
+}
+
+// These commands need the device partition and lock configuration, but never
+// need to restore an account or wait for its startup work.
+fn personal_only(name: &str) -> bool {
+    matches!(
+        name,
+        "byos_gdrive_cancel_auth"
+            | "byos_gdrive_take_pending_callback"
+            | "byos_test_connection"
+            | "fonts_import_custom"
+            | "fonts_import_from_path"
+            | "fonts_import_chunk"
+            | "api_origin_get"
+            | "api_origin_set"
+            | "api_origin_probe"
+    )
 }
 
 fn lane(name: &str) -> Lane {
@@ -67,7 +85,11 @@ fn lane(name: &str) -> Lane {
         | "media_save_png"
         | "notes_export_markdown"
         | "library_import_bytes"
+        | "fonts_import_custom"
+        | "fonts_import_from_path"
+        | "fonts_import_chunk"
         | "app_open_external_url" => Lane::Library,
+        "api_origin_get" | "api_origin_set" | "api_origin_probe" => Lane::Personal,
         "auth_logout" | "auth_get_cached_session" => Lane::Local,
         "app_check_update" => Lane::Remote,
         "backup_export_local" | "backup_import_local" => Lane::Sync,
@@ -101,15 +123,53 @@ impl State {
         })
     }
 
-    fn init(&self, app: &AppHandle) -> Result<()> {
+    fn ensure_personal(&self, app: &AppHandle) -> Result<()> {
         let mut guard = self.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
         if guard.is_none() {
-            let c = Client::open(app, self.host.clone())?;
-            let config = crate::commands::get(&c.personal, "lock", Value::Null)?;
-            self.privacy.lock().unwrap().configure(&config, true);
-            *guard = Some(c);
+            *guard = Some(Client::open_personal(app, self.host.clone())?);
+            *self
+                .personal_only
+                .lock()
+                .map_err(|_| anyhow::anyhow!("locked"))? = true;
         }
         Ok(())
+    }
+
+    fn init_privacy(&self, app: &AppHandle) -> Result<()> {
+        if !self
+            .privacy
+            .lock()
+            .map_err(|_| anyhow::anyhow!("locked"))?
+            .initialized()
+        {
+            self.ensure_personal(app)?;
+            let guard = self.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
+            let personal = &guard.as_ref().context("client unavailable")?.personal;
+            let config = crate::commands::get(personal, "lock", Value::Null)?;
+            self.privacy
+                .lock()
+                .map_err(|_| anyhow::anyhow!("locked"))?
+                .configure(&config, true);
+        }
+        Ok(())
+    }
+
+    fn init(&self, app: &AppHandle) -> Result<()> {
+        let mut guard = self.client.lock().map_err(|_| anyhow::anyhow!("locked"))?;
+        let mut personal_only = self
+            .personal_only
+            .lock()
+            .map_err(|_| anyhow::anyhow!("locked"))?;
+        if *personal_only {
+            *guard = None;
+            *personal_only = false;
+        }
+        if guard.is_none() {
+            *guard = Some(Client::open(app, self.host.clone())?);
+        }
+        drop(personal_only);
+        drop(guard);
+        self.init_privacy(app)
     }
 
     pub fn run_remote<T>(&self, f: impl FnOnce(&mut Client) -> Result<T>) -> Result<T> {
@@ -117,8 +177,37 @@ impl State {
         f(&mut worker)
     }
 
+    fn oauth_command(&self, name: &str, args: &Value, app: &AppHandle) -> Result<Value> {
+        // Access::begin has already admitted this request. Keep cancellation and
+        // callback delivery independent from the foreground client and its lanes.
+        let generation = self.drive_auth.before_lock(name, args)?;
+        self.ensure_personal(app)?;
+        self.local(|client| {
+            if let Some(generation) = generation {
+                self.drive_auth.check(generation)?;
+            }
+            let mut result = sync::execute(client, name, args, app)?;
+            if name == "byos_gdrive_take_pending_callback"
+                && let Some(metadata) = native::pending_oauth_metadata(&client.personal)?
+                && let (Some(result), Some(metadata)) =
+                    (result.as_object_mut(), metadata.as_object())
+            {
+                for (key, value) in metadata {
+                    result.insert(key.clone(), value.clone());
+                }
+            }
+            Ok(result)
+        })
+    }
+
     pub fn execute(&self, name: &str, args: &Value, app: &AppHandle) -> Result<Value> {
-        self.init(app)?;
+        // The first sensitive command must load the lock configuration before
+        // Access::begin can admit it. A failed load leaves the barrier closed.
+        if personal_only(name) {
+            self.init_privacy(app)?;
+        } else {
+            self.init(app)?;
+        }
         if name == "applock_set_state" {
             let mut access = self.privacy.lock().unwrap();
             let now = std::time::Instant::now();
@@ -150,8 +239,21 @@ impl State {
     }
 
     fn run_command(&self, name: &str, args: &Value, app: &AppHandle) -> Result<Value> {
+        if matches!(
+            name,
+            "byos_gdrive_cancel_auth" | "byos_gdrive_take_pending_callback"
+        ) {
+            return self.oauth_command(name, args, app);
+        }
+        let generation = self.drive_auth.before_lock(name, args)?;
         match lane(name) {
             Lane::Local => self.local(|c| c.execute(name, args, app)),
+            Lane::Personal => {
+                // Drop the client lock before probing. This lane also avoids
+                // queuing behind a file picker or an ongoing BYOS transfer.
+                let mut worker = self.local(|client| client.worker(false))?;
+                worker.execute(name, args, app)
+            }
             Lane::Remote => self.run_remote(|worker| remote::execute(worker, name, args, app)),
             lane => {
                 let gate = if lane == Lane::Library {
@@ -161,7 +263,16 @@ impl State {
                 };
                 let _guard = gate.lock().map_err(|_| anyhow::anyhow!("worker busy"))?;
                 let mut worker = self.local(|client| client.worker(false))?;
-                let result = worker.execute(name, args, app);
+                let result = if let Some(generation) = generation {
+                    self.drive_auth.check(generation)?;
+                    if name == "byos_gdrive_start_auth" {
+                        sync::start_auth(&worker, app, generation)
+                    } else {
+                        worker.execute(name, args, app)
+                    }
+                } else {
+                    worker.execute(name, args, app)
+                };
                 // Only the foreground client owns cover tokens after import.
                 self.local(|client| {
                     for (key, token) in worker.sessions {
@@ -237,6 +348,23 @@ mod tests {
         let length = input.to_string().len();
         assert!(fits_request(&input, length));
         assert!(!fits_request(&input, length - 1));
+    }
+    #[test]
+    fn personal_commands_skip_account_restore_and_release_the_client_lock() {
+        for (name, expected) in [
+            ("fonts_import_custom", Lane::Library),
+            ("fonts_import_from_path", Lane::Library),
+            ("fonts_import_chunk", Lane::Library),
+            ("api_origin_get", Lane::Personal),
+            ("api_origin_set", Lane::Personal),
+            ("api_origin_probe", Lane::Personal),
+            ("byos_test_connection", Lane::Sync),
+        ] {
+            assert!(personal_only(name), "{name}");
+            assert_eq!(lane(name), expected, "{name}");
+        }
+        assert!(!personal_only("auth_get_session"));
+        assert!(!personal_only("byos_trigger_sync"));
     }
     #[test]
     fn blocking_commands_use_separate_lanes() {

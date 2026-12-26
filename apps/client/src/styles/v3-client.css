@@ -2,15 +2,17 @@
 @import "@web-styles/tokens.css";
 @import "./v3-tokens.css";
 
-/* Restore V3 warm tactile radius scale in client app (without altering Web V6 0px print tokens) */
+/* Keep utility radii aligned with the client's paper and control edges. */
 @theme inline {
-  --radius-xs: 4px;
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
+  --radius: 5px;
+  --radius-xs: 0px;
+  --radius-sm: 4px;
+  --radius-md: 5px;
+  --radius-lg: 6px;
   --radius-xl: 12px;
   --radius-2xl: 16px;
-  --radius-3xl: 20px;
+  --radius-3xl: 18px;
+  --radius-4xl: initial;
   --radius-full: 9999px;
 }
 
@@ -77,9 +79,30 @@ button,
   outline-offset: 2px;
 }
 
+/* Non-interactive focus targets should not show a viewport-sized outline. */
+:where(main, section, article, aside, div)[tabindex="-1"]:not([role="button"]):not(
+    [role="link"]
+  ):not([role="tab"]):not([role="menuitem"]):not([role="option"]):not([role="listbox"]):not(
+    [role="slider"]
+  ):not([role="switch"]):not([role="checkbox"]):not([role="radio"]):focus,
+:where(main, section, article, aside, div)[tabindex="-1"]:not([role="button"]):not(
+    [role="link"]
+  ):not([role="tab"]):not([role="menuitem"]):not([role="option"]):not([role="listbox"]):not(
+    [role="slider"]
+  ):not([role="switch"]):not([role="checkbox"]):not([role="radio"]):focus-visible {
+  outline: none;
+}
+
 /* --------------------------------------------------------------------------
  * Typography Helpers (strictly respecting V6 6-tier stack, zero weight 800)
  * -------------------------------------------------------------------------- */
+/* Include the four tab headings without styling the in-reader book masthead. */
+.ps-page-header,
+.ps-tab-content :where(header:has(h1.ps-display-title):not(.ps-work-masthead)) {
+  min-height: 56px;
+  border-bottom: 1px solid var(--border-hair);
+}
+
 .ps-display-title {
   font-family: var(--font-display-serif);
   font-weight: 500;
@@ -139,8 +162,8 @@ button,
 }
 
 .ps-range::-webkit-slider-runnable-track {
-  height: 3px;
-  border-radius: 999px;
+  height: 4px;
+  border-radius: var(--ps-radius-thumb);
   background: linear-gradient(
     to right,
     var(--accent-vermilion) 0 var(--range-pct, 0%),
@@ -149,14 +172,14 @@ button,
 }
 
 .ps-range::-moz-range-track {
-  height: 3px;
-  border-radius: 999px;
+  height: 4px;
+  border-radius: var(--ps-radius-thumb);
   background: var(--border-control);
 }
 
 .ps-range::-moz-range-progress {
-  height: 3px;
-  border-radius: 999px;
+  height: 4px;
+  border-radius: var(--ps-radius-thumb);
   background: var(--accent-vermilion);
 }
 
@@ -165,26 +188,88 @@ button,
   -webkit-appearance: none;
   width: 16px;
   height: 16px;
-  margin-top: -6.5px;
+  margin-top: -6px;
   border: 3px solid var(--bg-sheet);
-  border-radius: 50%;
+  border-radius: var(--ps-radius-thumb);
   background: var(--accent-vermilion);
   box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
 }
 
 .ps-range::-moz-range-thumb {
-  width: 10px;
-  height: 10px;
+  width: 16px;
+  height: 16px;
   border: 3px solid var(--bg-sheet);
-  border-radius: 50%;
+  border-radius: var(--ps-radius-thumb);
   background: var(--accent-vermilion);
   box-shadow: 0 1px 5px color-mix(in oklab, var(--ink-primary) 26%, transparent);
 }
 
 .ps-range:focus-visible {
-  outline: 2px solid var(--border-control);
-  outline-offset: 3px;
-  border-radius: 999px;
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 4px;
+  border-radius: var(--ps-radius-control);
+}
+
+/* A restrained enter state for tabs and panes. Motion is opt-in so reduced
+   motion users receive the final state without a canceling animation. */
+@keyframes ps-tab-stage-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ps-tab-stage-enter {
+  opacity: 1;
+  transform: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ps-tab-stage-enter {
+    animation: ps-tab-stage-enter 180ms var(--ease-editorial) both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ps-tab-stage-enter {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Keep the last filter label from ending at a hard viewport edge. The fade is
+   removed while keyboard focus is inside so focus rings remain fully visible. */
+.ps-filter-fade-x {
+  --ps-filter-fade-size: 22px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scroll-padding-inline-end: var(--ps-filter-fade-size);
+  mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--ps-filter-fade-size)),
+    transparent 100%
+  );
+  mask-repeat: no-repeat;
+  mask-size: 100% 100%;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    #000 0,
+    #000 calc(100% - var(--ps-filter-fade-size)),
+    transparent 100%
+  );
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-size: 100% 100%;
+}
+
+.ps-filter-fade-x:focus-within {
+  mask-image: none;
+  -webkit-mask-image: none;
 }
 
 /* Keep scrollbars quiet in desktop shells and embedded WebViews. */
@@ -203,7 +288,7 @@ button,
 }
 
 *::-webkit-scrollbar-thumb {
-  border-radius: 999px;
+  border-radius: var(--ps-radius-control);
   background: color-mix(in oklab, var(--ink-primary) 13%, transparent);
 }
 
@@ -214,7 +299,7 @@ button,
 .ps-focus-inset:focus-visible {
   outline: 2px solid var(--ink-primary);
   outline-offset: -3px;
-  border-radius: 10px;
+  border-radius: var(--ps-radius-control);
 }
 
 @keyframes ps-shake {
@@ -231,9 +316,9 @@ button,
 }
 
 .ps-icon-stroke {
-  stroke-width: 1.5px;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  stroke-width: 1.35px;
+  stroke-linecap: square;
+  stroke-linejoin: miter;
 }
 
 /* --------------------------------------------------------------------------
@@ -241,9 +326,36 @@ button,
  * -------------------------------------------------------------------------- */
 .ps-card {
   border-radius: var(--ps-radius-card);
-  background-color: var(--bg-sheet);
-  border: 1px solid var(--ps-border-card);
+  background-color: var(--ps-surface-elevated, var(--bg-sheet));
+  border: 1px solid var(--border-hair);
   box-shadow: var(--ps-shadow-card);
+}
+
+button.ps-ui-label[aria-pressed],
+.reader-note :is(button, textarea) {
+  border-radius: var(--ps-radius-control);
+}
+
+.ps-visibility-group [aria-pressed="true"] {
+  border-bottom: 2px solid var(--accent-vermilion);
+  box-shadow: none;
+}
+
+/* Reader overlays also appear outside the shared dialog and drawer primitives. */
+:root :is(.ps-editorial-popover, .ps-passage, .ps-work-message),
+:root :is(.reader-paragraph, .reader-bubble span, .ps-work-bottom),
+.ps-dialog canvas {
+  border-radius: var(--ps-radius-card);
+}
+
+.reader-note {
+  border-radius: var(--ps-radius-drawer) var(--ps-radius-drawer) 0 0;
+}
+
+@media (min-width: 640px) {
+  .reader-note {
+    border-radius: var(--ps-radius-modal);
+  }
 }
 
 /* The production minifier drops the standard property when the prefixed one follows it. */
@@ -267,6 +379,18 @@ button,
  * Modern Web Guidance: Top-Layer <dialog> & [popover] with @starting-style
  * and WebKit/Firefox data-closing fallback + reduced-motion discipline
  * -------------------------------------------------------------------------- */
+/* Keep the library reader's stricter overscroll rule above these defaults. */
+@layer base {
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
+
+  dialog::backdrop {
+    overflow: hidden;
+    overscroll-behavior: contain;
+  }
+}
+
 dialog.ps-dialog {
   margin: auto;
   padding: 0;
@@ -275,20 +399,21 @@ dialog.ps-dialog {
   color: var(--ink-primary);
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - var(--ps-safe-top) - var(--ps-safe-bottom) - 24px);
-  overflow: hidden;
+  /* Keep the fixed notification region outside the panel's clipping and transform. */
+  overflow: visible;
   overscroll-behavior: contain;
   opacity: 0;
   transition:
-    opacity 0.22s var(--ease-editorial),
-    transform 0.22s var(--ease-editorial),
-    display 0.22s,
-    overlay 0.22s;
+    opacity 220ms var(--ease-editorial),
+    display 220ms,
+    overlay 220ms;
   transition-behavior: allow-discrete;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  dialog.ps-dialog {
+  dialog.ps-dialog > .ps-dialog-panel {
     transform: translateY(10px) scale(0.98);
+    transition: transform 220ms var(--ease-editorial);
   }
 }
 
@@ -303,26 +428,28 @@ dialog.ps-dialog[open]:where(:not([data-closing])) {
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  dialog.ps-dialog[open]:where(:not([data-closing])) {
-    transform: translateY(0) scale(1);
+  dialog.ps-dialog[open]:where(:not([data-closing])) > .ps-dialog-panel {
+    transform: none;
   }
 
   @starting-style {
-    dialog.ps-dialog[open]:where(:not([data-closing])) {
+    dialog.ps-dialog[open]:where(:not([data-closing])) > .ps-dialog-panel {
       transform: translateY(10px) scale(0.98);
     }
   }
 }
 
 dialog.ps-dialog::backdrop {
-  background-color: var(--ps-dialog-backdrop);
-  overflow: hidden;
-  overscroll-behavior: contain;
+  background-color: transparent;
   transition:
-    background-color 0.22s ease-out,
-    display 0.22s,
-    overlay 0.22s;
+    background-color 220ms ease-out,
+    display 220ms,
+    overlay 220ms;
   transition-behavior: allow-discrete;
+}
+
+dialog.ps-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: var(--ps-dialog-backdrop);
 }
 
 @starting-style {
@@ -331,14 +458,10 @@ dialog.ps-dialog::backdrop {
   }
 }
 
-dialog.ps-dialog:modal {
-  overscroll-behavior: contain;
-}
-
 /* Viewport-aware popover with @supports fallback per modern-web-guidance */
 [popover].ps-anchored-popover {
   border: 1px solid var(--ps-border-card-strong);
-  border-radius: 14px;
+  border-radius: var(--ps-radius-control);
   background-color: var(--ps-surface-mist);
   color: var(--ink-primary);
   box-shadow: var(--ps-shadow-float);
@@ -359,10 +482,21 @@ dialog.ps-dialog:modal {
 
 @media (prefers-reduced-motion: reduce) {
   dialog.ps-dialog,
+  dialog.ps-dialog > .ps-dialog-panel,
   dialog.ps-dialog::backdrop,
   .ps-animated-surface {
     transition-duration: 0ms;
   }
+}
+
+/* The panel can shrink below its own height limit on inset screens. */
+.ps-drawer,
+.ps-drawer-scroll {
+  max-height: calc(92dvh - var(--ps-safe-top) - var(--ps-safe-bottom));
+}
+
+.ps-drawer::backdrop {
+  background: transparent;
 }
 
 /* Single vertical scroll container inside drawers */
@@ -380,11 +514,10 @@ dialog.ps-dialog:modal {
     margin-block: 24px;
     margin-inline-end: 20px;
     border: 1px solid var(--ps-border-card-strong);
-    border-radius: var(--ps-radius-drawer);
+    border-radius: var(--ps-radius-modal);
   }
 
   .ps-drawer-compact {
-    align-self: center;
     height: auto;
     max-height: min(680px, calc(100dvh - 48px));
   }
@@ -473,7 +606,7 @@ dialog.ps-dialog:modal {
   justify-self: center;
 }
 
-/* Asymmetric Hardcover Book Frame (2px left spine, 6px right fore-edge) */
+/* Hardcover with a straight spine and a 4px fore-edge. */
 .ps-book-cover {
   position: relative;
   aspect-ratio: 2 / 3;
@@ -542,52 +675,181 @@ dialog.ps-dialog:modal {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 7px;
+  min-width: 44px;
   min-height: 44px;
-  padding: 10px 22px;
-  border: 1px solid var(--ink-primary);
-  border-radius: 4px;
+  padding: 8px 22px;
+  border: 0;
+  border-radius: 0px;
   background-color: var(--bg-sheet);
-  color: var(--ink-primary);
-  font-family: var(--font-ui);
+  color: var(--accent-vermilion-ink);
+  font-family: var(--font-body-serif);
   font-size: 0.875rem;
   font-weight: 500;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.16em;
   cursor: pointer;
-  transition:
-    background-color 140ms ease,
-    color 140ms ease,
-    border-color 140ms ease;
 }
 
+/* Two continuous rules intersect 6px inside their ends at all four corners. */
 .ps-arictia-btn::before,
 .ps-arictia-btn::after {
   content: "";
   position: absolute;
-  width: 6px;
-  height: 6px;
-  border-color: var(--accent-vermilion);
   pointer-events: none;
 }
 
 .ps-arictia-btn::before {
-  top: -3px;
-  left: -3px;
-  border-top: 1px solid var(--accent-vermilion);
-  border-left: 1px solid var(--accent-vermilion);
+  inset: 0 -6px;
+  border-block: 1px solid var(--accent-vermilion);
 }
 
 .ps-arictia-btn::after {
-  right: -3px;
-  bottom: -3px;
-  border-right: 1px solid var(--accent-vermilion);
-  border-bottom: 1px solid var(--accent-vermilion);
+  inset: -6px 0;
+  border-inline: 1px solid var(--accent-vermilion);
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .ps-arictia-btn:hover {
+  .ps-arictia-btn:hover:enabled {
     background-color: color-mix(in oklab, var(--accent-vermilion) 7%, var(--bg-sheet));
-    border-color: var(--accent-vermilion);
   }
+}
+
+/* Routine controls use a quiet paper edge. Keep Arictia reserved for open-stage hero actions. */
+.ps-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--ps-radius-control);
+  background: var(--bg-sheet);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.ps-action-btn[data-tone="accent"] {
+  border: 1.5px solid var(--accent-vermilion);
+  background: var(--bg-sheet);
+  color: var(--accent-vermilion-ink);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ps-action-btn:hover:enabled,
+  .ps-shelf-menu-item:hover:enabled {
+    background: var(--bg-whisper);
+  }
+}
+
+.ps-action-btn:active:enabled,
+.ps-shelf-menu-item:active:enabled {
+  background: var(--bg-whisper);
+}
+
+/* Keep the existing shelf toolbar selector as an alias for the bracket frame. */
+.ps-shelf-import-btn,
+.ps-bracket-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--ink-primary);
+  border-radius: 5px;
+  background-color: var(--bg-sheet);
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ps-shelf-import-btn > span {
+  color: inherit;
+}
+
+.ps-shelf-import-btn::before,
+.ps-bracket-btn::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: -4px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.35px solid var(--accent-vermilion);
+  border-left: 1.35px solid var(--accent-vermilion);
+  pointer-events: none;
+}
+
+.ps-shelf-import-btn::after,
+.ps-bracket-btn::after {
+  content: "";
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 7px;
+  height: 7px;
+  border-right: 1.35px solid var(--accent-vermilion);
+  border-bottom: 1.35px solid var(--accent-vermilion);
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .ps-shelf-import-btn:hover:enabled,
+  .ps-bracket-btn:hover:enabled {
+    background-color: color-mix(in oklab, var(--ink-primary) 4%, var(--bg-sheet));
+  }
+}
+
+.ps-shelf-import-btn:focus-visible,
+.ps-bracket-btn:focus-visible {
+  outline: 2px solid var(--ink-primary);
+  outline-offset: 5px;
+}
+
+.ps-shelf-import-btn:disabled,
+.ps-bracket-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+/* One opaque shelf layer with hairline-separated rows, without per-item cards. */
+.ps-shelf-menu {
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  border-radius: var(--ps-radius-control);
+  background: var(--bg-sheet);
+}
+
+.ps-shelf-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 54px;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border: 0;
+  border-top: 1px solid var(--border-hair);
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink-primary);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.45;
+  text-align: start;
+  cursor: pointer;
 }
 
 /* The shelf filter row also includes user-defined groups and the management action. */
@@ -608,7 +870,7 @@ dialog.ps-dialog:modal {
 .ps-heimu {
   background-color: var(--heimu-bg);
   color: transparent;
-  border-radius: 3px;
+  border-radius: var(--ps-radius-control);
   padding: 0 3px;
   cursor: pointer;
   transition:
@@ -654,10 +916,8 @@ dialog.ps-dialog:modal {
   grid-column: 1;
   transform: translate3d(calc(var(--ps-segment-index) * 100%), 0, 0);
   background: var(--bg-sheet);
-  border-radius: inherit;
-  box-shadow:
-    0 1px 3px color-mix(in oklab, var(--ink-primary) 10%, transparent),
-    inset 0 0 0 1px var(--ps-border-card);
+  border-radius: 1px;
+  border-bottom: 2px solid var(--accent-vermilion);
 }
 
 .ps-progress-thread {

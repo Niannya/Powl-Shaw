@@ -216,7 +216,7 @@ impl<'z> Notes<'z> {
                 continue;
             };
             let mut repaired = String::new();
-            let Ok(raw) = archive::text::xml(bytes) else {
+            let Ok(raw) = archive::page_xml(bytes) else {
                 continue;
             };
             let Ok(doc) = archive::parse_page(&raw, &mut repaired) else {
@@ -330,7 +330,7 @@ fn align(body: Node, links: &mut [Reference], lines: &[String], skip_ruby: bool)
                     bytes: byte..byte,
                     start_utf16,
                 });
-                // Plain chapters may split nested markup into separate paragraphs.
+                // Older books can have separate paragraphs for nested markup.
                 // A trigger must never extend outside its original paragraph.
                 if span.paragraph == paragraph {
                     span.bytes.end = byte + c.len_utf8();
@@ -471,29 +471,32 @@ mod tests {
             r#"<body><aside id="n">尾注</aside></body>"#,
         )?;
         let book = import(&mut p, &file, Mode::Link)?;
-        let row:(String,i64,i64,i64)=p.db.query_row(
-            "SELECT paragraphs_json,paragraph_index,start_utf16,end_utf16 FROM spine_items JOIN epub_notes ON spine_items.id=spine_id",
-            [],|r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-        assert_eq!(row, (r#"["甲 𠮷 乙"]"#.to_owned(), 0, 2, 4));
-        // Simulate a pre-upgrade book whose importer split every text node.
+        let note = |db: &rusqlite::Connection| -> rusqlite::Result<(String, usize, usize, usize)> {
+            db.query_row(
+                "SELECT paragraphs_json,paragraph_index,start_utf16,end_utf16
+                 FROM spine_items JOIN epub_notes ON spine_items.id=spine_id
+                 WHERE spine_items.book_id=? AND title='kept' AND label='𠮷' AND body_text='尾注'",
+                [&book],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+        };
         p.db.execute(
-            r#"UPDATE spine_items SET paragraphs_json='["甲","𠮷","乙"]'"#,
-            [],
+            "UPDATE spine_items SET title='kept' WHERE book_id=?",
+            [&book],
         )?;
+        let current = (r#"["甲 𠮷 乙"]"#.to_owned(), 0, 2, 4);
+        assert_eq!(note(&p.db)?, current);
         assert_eq!(p.db.execute("DELETE FROM epub_notes", [])?, 1);
-        p.db.execute("UPDATE spine_items SET title='kept'", [])?;
         assert_eq!(import(&mut p, &file, Mode::Link)?, book);
-        let line: String = p.db.query_row(
-            "SELECT paragraphs_json FROM spine_items JOIN epub_notes ON spine_items.id=spine_id
-             WHERE title='kept' AND paragraph_index=1 AND start_utf16=0 AND end_utf16=2
-               AND label='𠮷' AND body_text='尾注'",
-            [],
-            |r| r.get(0),
+        assert_eq!(note(&p.db)?, current);
+        // A pre-upgrade book keeps the original split layout and offsets.
+        assert_eq!(p.db.execute("DELETE FROM epub_notes", [])?, 1);
+        p.db.execute(
+            "UPDATE spine_items SET paragraphs_json=? WHERE book_id=?",
+            params![serde_json::to_string(&["甲", "𠮷", "乙"])?, book],
         )?;
-        assert_eq!(
-            serde_json::from_str::<Vec<String>>(&line)?,
-            ["甲", "𠮷", "乙"]
-        );
+        assert_eq!(import(&mut p, &file, Mode::Link)?, book);
+        assert_eq!(note(&p.db)?, (r#"["甲","𠮷","乙"]"#.to_owned(), 1, 0, 2));
         p.db.execute("DELETE FROM spine_items WHERE book_id=?", [&book])?;
         assert_eq!(
             p.db.query_row("SELECT count(*) FROM epub_notes", [], |r| r

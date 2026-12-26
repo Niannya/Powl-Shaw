@@ -11,6 +11,12 @@ const required = [
   "VaultArgs",
   "PickArgs",
   "BackInterceptArgs",
+  "SelectionMenuArgs",
+  "VolumeTurnArgs",
+  "TakePendingOAuthArgs",
+  "SavePngArgs",
+  "ClearShareCacheArgs",
+  "BackupArgs",
 ].map((name) => "Lcom/powlshaw/app/" + name + ";");
 required.push("Lapp/tauri/plugin/PluginManager;");
 const page = 16384;
@@ -191,9 +197,14 @@ function inspectElf(data, abi) {
   for (let i = 0; i < count; i++) {
     const p = start + i * stride;
     if (data.readUInt32LE(p) !== 1) continue;
-    const align = Number(data.readBigUInt64LE(p + 48));
+    const align = data.readBigUInt64LE(p + 48);
     check(align >= page, abi + ": PT_LOAD p_align=" + align + " < 16384");
-    loads.push(align);
+    check((align & (align - 1n)) === 0n, abi + ": invalid PT_LOAD alignment " + align);
+    check(
+      data.readBigUInt64LE(p + 8) % align === data.readBigUInt64LE(p + 16) % align,
+      abi + ": PT_LOAD offset and address disagree at alignment " + align,
+    );
+    loads.push(Number(align));
   }
   check(loads.length, abi + ": no PT_LOAD");
   return Math.min(...loads);
@@ -227,18 +238,12 @@ function verify(path) {
   errors.push(...enums.missing);
   if (missing.length) errors.push("Missing core classes: " + missing.join(", "));
   const abis = new Set(["arm64-v8a"]);
-  for (const name of files.keys()) {
+  for (const [name, file] of files) {
     const match = /^lib\/([^/]+)\/.+\.so$/.exec(name);
-    if (match) abis.add(match[1]);
-  }
-  for (const abi of abis) {
-    const name = "lib/" + abi + "/libpowlshaw_client_lib.so";
-    const file = files.get(name);
-    if (!file) {
-      errors.push("Missing " + name);
-      continue;
-    }
-    let summary = abi + " " + mb(file.size);
+    if (!match) continue;
+    const abi = match[1];
+    abis.add(abi);
+    let summary = name + " " + mb(file.size);
     if (abi === "arm64-v8a" || abi === "x86_64") {
       if (file.method !== 0) errors.push(name + " must be uncompressed");
       if (file.offset % page) errors.push(name + " ZIP offset not 16 KiB aligned: " + file.offset);
@@ -246,10 +251,14 @@ function verify(path) {
       try {
         summary += " | min PT_LOAD p_align=" + inspectElf(file.read(), abi);
       } catch (error) {
-        errors.push(error.message);
+        errors.push(name + ": " + error.message);
       }
     }
     console.log(summary);
+  }
+  for (const abi of abis) {
+    const name = "lib/" + abi + "/libpowlshaw_client_lib.so";
+    if (!files.has(name)) errors.push("Missing " + name);
   }
   if (errors.length) throw new Error(errors.join("\n"));
 }

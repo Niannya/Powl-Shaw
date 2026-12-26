@@ -1,11 +1,13 @@
-import release from "../../config/mobile-releases/3.0.2.json";
+import release from "../../config/mobile-releases/3.0.3.json";
 
 export const REPO_SLUG = "Tzimtzum414/PowlShaw";
 export const GITHUB_RELEASES_API = `https://api.github.com/repos/${REPO_SLUG}/releases?per_page=10`;
 export const GITHUB_RELEASES_ATOM = `https://github.com/${REPO_SLUG}/releases.atom`;
 export const LATEST_RELEASE_PAGE_URL = `https://github.com/${REPO_SLUG}/releases/latest`;
 const CACHE_TTL_MS = 30 * 1000;
-const TAG_TARGET_CACHE_TTL_MS = 5 * 60 * 1000;
+const PUBLIC_REFRESH_COOLDOWN_MS = 15 * 1000;
+const MISSING_TAG_CACHE_TTL_MS = 60 * 1000;
+const MAX_MISSING_TAG_CACHE_ENTRIES = 128;
 
 export const APP_TAG_RE = /^app-v(\d+\.\d+\.\d+)$/;
 export const SAFE_ASSET_FILENAME_RE = /^[A-Za-z0-9._-]+\.(?:apk|ipa)$/;
@@ -37,6 +39,7 @@ export interface TaggedAssetTarget {
 
 interface GitHubReleaseAsset {
   readonly id?: number;
+  readonly state?: string;
   readonly name?: string;
   readonly size?: number;
   readonly updated_at?: string;
@@ -161,17 +164,27 @@ const METADATA_BULLET_RE = /^(?:线上站点|应用包名|Android\s*签名状态
 const HIGHLIGHTS_HEADING_RE =
   /^#{2,4}\s*(?:核心更新亮点|更新亮点|更新内容|更新日志|主要更新|What's Changed)/i;
 
-function compareAppTagSemver(aTag: string, bTag: string): number {
-  const parse = (tag: string) =>
-    tag
-      .replace(/^app-v/, "")
+// Native update_info parses three canonical unsigned 64-bit components.
+function isUpdateTag(tag: string): boolean {
+  const version = APP_TAG_RE.exec(tag)?.[1];
+  return (
+    !!version &&
+    version
       .split(".")
-      .map((n) => Number.parseInt(n, 10) || 0);
-  const pa = parse(aTag);
-  const pb = parse(bTag);
+      .every(
+        (part) =>
+          part.length <= 20 &&
+          (part === "0" || !part.startsWith("0")) &&
+          BigInt(part) <= 18446744073709551615n,
+      )
+  );
+}
+
+function compareAppTagSemver(aTag: string, bTag: string): number {
+  const a = aTag.slice(5).split(".").map(BigInt);
+  const b = bTag.slice(5).split(".").map(BigInt);
   for (let i = 0; i < 3; i += 1) {
-    const diff = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (diff !== 0) return diff;
+    if (a[i] !== b[i]) return a[i]! > b[i]! ? 1 : -1;
   }
   return 0;
 }
@@ -279,7 +292,7 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
       );
       const tagName = linkMatch?.[2];
       const href = safeGithubReleaseUrl(linkMatch?.[1]);
-      if (!tagName || !href) continue;
+      if (!tagName || !isUpdateTag(tagName) || !href) continue;
       const titleMatch = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(entry);
       const updatedMatch = /<updated[^>]*>([\s\S]*?)<\/updated>/i.exec(entry);
       const contentMatch = /<content[^>]*>([\s\S]*?)<\/content>/i.exec(entry);
@@ -303,8 +316,9 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
       releaseUrl: best.releaseUrl,
       androidApkUrl: null,
       iosIpaUrl: null,
-      directAndroidApkUrl: buildDirectDownloadPath(best.tagName, "android"),
-      directIosIpaUrl: buildDirectDownloadPath(best.tagName, "ios"),
+      // Atom describes the release, but does not confirm either installer.
+      directAndroidApkUrl: null,
+      directIosIpaUrl: null,
       androidApkSizeBytes: null,
       iosIpaSizeBytes: null,
       publishedAt: best.publishedAt,
@@ -315,26 +329,55 @@ async function fetchLatestFromAtomFeed(): Promise<AppVersionPayload | null> {
   }
 }
 
-let cached: { readonly at: number; readonly payload: AppVersionPayload } | null = null;
-const cachedLatestTargets = new Map<string, TaggedAssetTarget>();
-const tagTargetCache = new Map<
-  string,
-  { readonly at: number; readonly target: TaggedAssetTarget }
->();
+type PlatformTargets = Readonly<Record<AppDownloadPlatform, TaggedAssetTarget | null>>;
+interface CachedTargets {
+  readonly at: number;
+  readonly assets: PlatformTargets;
+}
+interface ReleaseSnapshot {
+  readonly at: number;
+  readonly payload: AppVersionPayload;
+  readonly targets: Map<string, CachedTargets>;
+}
 
+let snapshot: ReleaseSnapshot = { at: 0, payload: FALLBACK_PAYLOAD, targets: new Map() };
 let inFlight: Promise<AppVersionPayload> | null = null;
+const pendingTags = new Map<string, Promise<PlatformTargets | undefined>>();
+const missingTagCache = new Map<string, number>();
+let lastPublicRefreshAt: number | null = null;
 
-export async function fetchLatestAppRelease(bypassCache: boolean): Promise<AppVersionPayload> {
-  if (!bypassCache && cached && Date.now() - cached.at < CACHE_TTL_MS) {
-    return cached.payload;
+export async function fetchLatestAppRelease(
+  bypassCache: boolean,
+  options: { readonly publicRefresh?: boolean } = {},
+): Promise<AppVersionPayload> {
+  if (bypassCache && options.publicRefresh) {
+    if (inFlight) return inFlight;
+    const now = Date.now();
+    if (lastPublicRefreshAt !== null && now - lastPublicRefreshAt < PUBLIC_REFRESH_COOLDOWN_MS) {
+      return snapshot.payload;
+    }
+    lastPublicRefreshAt = now;
+  }
+  if (
+    !bypassCache &&
+    snapshot.payload.source !== "fallback" &&
+    Date.now() - snapshot.at < CACHE_TTL_MS
+  ) {
+    return snapshot.payload;
   }
   if (inFlight) return inFlight;
-  const lookup = lookupRelease();
+  const lookup = lookupRelease().then((next) => {
+    // Publish the manifest and its complete asset set together, only on success.
+    if (next) {
+      snapshot = next;
+      pendingTags.clear();
+      for (const tagName of snapshot.targets.keys()) missingTagCache.delete(tagName);
+    }
+    return next?.payload ?? FALLBACK_PAYLOAD;
+  });
   inFlight = lookup;
   try {
-    const payload = await lookup;
-    if (inFlight === lookup && payload.source !== "fallback") cached = { at: Date.now(), payload };
-    return payload;
+    return await lookup;
   } finally {
     if (inFlight === lookup) inFlight = null;
   }
@@ -352,21 +395,31 @@ function githubApiHeaders(): Record<string, string> {
   return headers;
 }
 
-function pickPreferredPlatformAsset(
-  assets: readonly GitHubReleaseAsset[],
-  platform: AppDownloadPlatform,
-): GitHubReleaseAsset | undefined {
-  if (platform === "android") {
-    return (
-      assets.find(
-        (a) => typeof a.name === "string" && a.name.endsWith("-android-arm64-release.apk"),
-      ) ?? assets.find((a) => typeof a.name === "string" && a.name.endsWith(".apk"))
-    );
+function platformTargets(tag: string, item: GitHubReleaseItem): PlatformTargets {
+  let android: TaggedAssetTarget | null = null;
+  let ios: TaggedAssetTarget | null = null;
+  if (!item || item.draft || item.prerelease || !Array.isArray(item.assets))
+    return { android, ios };
+  for (const asset of item.assets) {
+    const url = safeTaggedAssetDownloadUrl(tag, asset?.browser_download_url);
+    if (!url) continue;
+    if (asset.state !== undefined && asset.state !== "uploaded") continue;
+    if (asset.size !== undefined && validAssetByteSize(asset) === null) continue;
+    const fileName = url.slice(url.lastIndexOf("/") + 1);
+    if (asset.name !== fileName) continue;
+    const target = {
+      url,
+      fileName,
+      byteSize: validAssetByteSize(asset),
+      fingerprint: buildGithubAssetFingerprint(asset),
+    };
+    if (fileName.endsWith(".ipa")) ios ??= target;
+    else if (!android || fileName.endsWith("-android-arm64-release.apk")) android = target;
   }
-  return assets.find((a) => typeof a.name === "string" && a.name.endsWith(".ipa"));
+  return { android, ios };
 }
 
-async function lookupRelease(): Promise<AppVersionPayload> {
+async function lookupRelease(): Promise<ReleaseSnapshot | null> {
   try {
     const res = await fetch(GITHUB_RELEASES_API, {
       headers: githubApiHeaders(),
@@ -383,7 +436,7 @@ async function lookupRelease(): Promise<AppVersionPayload> {
               !item.draft &&
               !item.prerelease &&
               typeof item.tag_name === "string" &&
-              APP_TAG_RE.test(item.tag_name),
+              isUpdateTag(item.tag_name),
             ),
         );
         valid.sort((a, b) => {
@@ -391,59 +444,44 @@ async function lookupRelease(): Promise<AppVersionPayload> {
           if (semverDiff !== 0) return semverDiff;
           return (b.published_at ?? "").localeCompare(a.published_at ?? "");
         });
-        const match = valid[0];
-        if (match) {
-          const assets = Array.isArray(match.assets) ? match.assets : [];
-          const apk = pickPreferredPlatformAsset(assets, "android");
-          const ipa = pickPreferredPlatformAsset(assets, "ios");
-          const androidApkUrl = safeGithubReleaseUrl(apk?.browser_download_url);
-          const iosIpaUrl = safeGithubReleaseUrl(ipa?.browser_download_url);
-          const androidVerified = safeTaggedAssetDownloadUrl(
-            match.tag_name,
-            apk?.browser_download_url,
-          );
-          if (androidVerified) {
-            cachedLatestTargets.set(`${match.tag_name}:android`, {
-              url: androidVerified,
-              fileName: androidVerified.slice(androidVerified.lastIndexOf("/") + 1),
-              byteSize: validAssetByteSize(apk),
-              fingerprint: buildGithubAssetFingerprint(apk),
-            });
-          }
-          const iosVerified = safeTaggedAssetDownloadUrl(match.tag_name, ipa?.browser_download_url);
-          if (iosVerified) {
-            cachedLatestTargets.set(`${match.tag_name}:ios`, {
-              url: iosVerified,
-              fileName: iosVerified.slice(iosVerified.lastIndexOf("/") + 1),
-              byteSize: validAssetByteSize(ipa),
-              fingerprint: buildGithubAssetFingerprint(ipa),
-            });
-          }
-          return {
+        const at = Date.now();
+        const targets = new Map<string, CachedTargets>();
+        // Record known absences as well as downloads. A withdrawn platform must
+        // not fall through to an older exact-tag fingerprint or a guessed URL.
+        for (const item of valid) {
+          targets.set(item.tag_name, { at, assets: platformTargets(item.tag_name, item) });
+        }
+        for (const match of valid) {
+          const { android, ios } = targets.get(match.tag_name)!.assets;
+          if (!android && !ios) continue;
+          const payload: AppVersionPayload = {
             latestVersion: match.tag_name.replace(/^app-v/, ""),
             tagName: match.tag_name,
             title: match.name?.trim() || `破晓 PowlShaw App ${match.tag_name}`,
             notesSummary: typeof match.body === "string" ? extractSummaryLines(match.body) : [],
             releaseUrl: safeGithubReleaseUrl(match.html_url) ?? LATEST_RELEASE_PAGE_URL,
-            androidApkUrl,
-            iosIpaUrl,
-            directAndroidApkUrl: androidApkUrl
+            androidApkUrl: android?.url ?? null,
+            iosIpaUrl: ios?.url ?? null,
+            directAndroidApkUrl: android
               ? buildDirectDownloadPath(match.tag_name, "android")
               : null,
-            directIosIpaUrl: iosIpaUrl ? buildDirectDownloadPath(match.tag_name, "ios") : null,
-            androidApkSizeBytes: validAssetByteSize(apk),
-            iosIpaSizeBytes: validAssetByteSize(ipa),
+            directIosIpaUrl: ios ? buildDirectDownloadPath(match.tag_name, "ios") : null,
+            androidApkSizeBytes: android?.byteSize ?? null,
+            iosIpaSizeBytes: ios?.byteSize ?? null,
             publishedAt: match.published_at ?? null,
             source: "github",
           };
+          return { at, payload, targets };
         }
+        return { at, payload: FALLBACK_PAYLOAD, targets };
       }
     }
   } catch {
     // Fall through to rate-limit-free public Atom feed below
   }
 
-  return (await fetchLatestFromAtomFeed()) ?? FALLBACK_PAYLOAD;
+  const payload = await fetchLatestFromAtomFeed();
+  return payload ? { at: Date.now(), payload, targets: new Map() } : null;
 }
 
 export async function resolveTaggedAssetTarget(
@@ -451,35 +489,44 @@ export async function resolveTaggedAssetTarget(
   platform: AppDownloadPlatform,
 ): Promise<TaggedAssetTarget | null> {
   if (!APP_TAG_RE.test(tagName)) return null;
-  const cacheKey = `${tagName}:${platform}`;
-
-  // Reuse recent tag target metadata to avoid exhausting unauthenticated GitHub API quota.
-  const cachedEntry = tagTargetCache.get(cacheKey);
-  if (cachedEntry && Date.now() - cachedEntry.at < TAG_TARGET_CACHE_TTL_MS) {
-    return cachedEntry.target;
+  const current = snapshot;
+  const entry = current.targets.get(tagName);
+  if (entry && Date.now() - entry.at < CACHE_TTL_MS) return entry.assets[platform];
+  const missingAt = missingTagCache.get(tagName);
+  if (missingAt !== undefined) {
+    if (Date.now() - missingAt < MISSING_TAG_CACHE_TTL_MS) return null;
+    missingTagCache.delete(tagName);
   }
 
-  // Reuse in-memory latest release cache when the requested tag matches.
-  if (cached && cached.payload.tagName === tagName) {
-    const rich = cachedLatestTargets.get(cacheKey);
-    if (rich) return rich;
-    const candidate =
-      platform === "android" ? cached.payload.androidApkUrl : cached.payload.iosIpaUrl;
-    const verified = safeTaggedAssetDownloadUrl(tagName, candidate ?? undefined);
-    if (verified) {
-      const fileName = verified.slice(verified.lastIndexOf("/") + 1);
-      return {
-        url: verified,
-        fileName,
-        byteSize:
-          platform === "android"
-            ? (cached.payload.androidApkSizeBytes ?? null)
-            : (cached.payload.iosIpaSizeBytes ?? null),
-        fingerprint: null,
-      };
-    }
+  // Both platforms belong to the same upstream response. Share the request
+  // until a new release snapshot supersedes this one.
+  const lookup = pendingTags.get(tagName) ?? lookupTaggedAssets(tagName, current);
+  pendingTags.set(tagName, lookup);
+  let assets: PlatformTargets | undefined;
+  try {
+    assets = await lookup;
+  } finally {
+    if (pendingTags.get(tagName) === lookup) pendingTags.delete(tagName);
   }
+  const newer = snapshot.targets.get(tagName);
+  if (newer && newer !== entry && Date.now() - newer.at < CACHE_TTL_MS)
+    return newer.assets[platform];
+  if (assets) return assets[platform];
 
+  const canonical = canonicalAssetFileName(tagName, platform);
+  if (!canonical) return null;
+  return {
+    url: `https://github.com/${REPO_SLUG}/releases/download/${tagName}/${canonical}`,
+    fileName: canonical,
+    byteSize: null,
+    fingerprint: null,
+  };
+}
+
+async function lookupTaggedAssets(
+  tagName: string,
+  current: ReleaseSnapshot,
+): Promise<PlatformTargets | undefined> {
   // Try exact tag lookup on GitHub Releases API to support custom asset filenames & fingerprinting.
   try {
     const tagApiUrl = `https://api.github.com/repos/${REPO_SLUG}/releases/tags/${encodeURIComponent(tagName)}`;
@@ -490,36 +537,23 @@ export async function resolveTaggedAssetTarget(
     });
     if (res.ok) {
       const item = (await res.json()) as GitHubReleaseItem;
-      if (item && !item.draft && !item.prerelease && Array.isArray(item.assets)) {
-        const asset = pickPreferredPlatformAsset(item.assets, platform);
-        const verified = safeTaggedAssetDownloadUrl(tagName, asset?.browser_download_url);
-        if (verified) {
-          const fileName = verified.slice(verified.lastIndexOf("/") + 1);
-          const resolved: TaggedAssetTarget = {
-            url: verified,
-            fileName,
-            byteSize: validAssetByteSize(asset),
-            fingerprint: buildGithubAssetFingerprint(asset),
-          };
-          tagTargetCache.set(cacheKey, { at: Date.now(), target: resolved });
-          return resolved;
-        }
-      }
-      // If GitHub API confirmed the release exists without this platform asset, do not guess.
-      if (res.status === 200) return null;
+      if (item?.tag_name !== undefined && item.tag_name !== tagName)
+        return { android: null, ios: null };
+      const assets = platformTargets(tagName, item);
+      missingTagCache.delete(tagName);
+      if (current === snapshot) current.targets.set(tagName, { at: Date.now(), assets });
+      return assets;
     } else if (res.status === 404) {
-      return null;
+      if (missingTagCache.size >= MAX_MISSING_TAG_CACHE_ENTRIES && !missingTagCache.has(tagName)) {
+        const oldest = missingTagCache.keys().next().value;
+        if (typeof oldest === "string") missingTagCache.delete(oldest);
+      }
+      missingTagCache.set(tagName, Date.now());
+      return { android: null, ios: null };
     }
   } catch {
-    // Fall back to deterministic canonical release asset URL when API is rate-limited or unreachable.
+    // Fall back to a canonical URL only when the API could not confirm availability.
   }
 
-  const canonical = canonicalAssetFileName(tagName, platform);
-  if (!canonical) return null;
-  return {
-    url: `https://github.com/${REPO_SLUG}/releases/download/${tagName}/${canonical}`,
-    fileName: canonical,
-    byteSize: null,
-    fingerprint: null,
-  };
+  return undefined;
 }

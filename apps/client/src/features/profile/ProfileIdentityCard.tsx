@@ -1,4 +1,4 @@
-import { Icon, MoonWindowAvatar, PaperCard, Stamp } from "@/components/primitives";
+import { Icon, MoonWindowAvatar } from "@/components/primitives";
 import type { ProfileDashboardViewProps } from "./ProfileDashboardView";
 
 type Props = Pick<
@@ -19,10 +19,12 @@ export function ProfileIdentityCard({
   onAccount,
 }: Props) {
   const unread = inbox.filter((item) => !item.read).length;
+  const account = session?.authenticated ? session : null;
+  const accountName = account?.displayName.trim() || account?.username.trim() || "破晓账号";
   return (
     <div>
-      <header className="mb-3 flex min-h-[52px] items-center gap-1">
-        <h1 className="ps-display-title mr-auto text-[24px]">我的</h1>
+      <header className="grid min-h-[56px] grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-1 border-b border-[var(--border-hair)]">
+        <h1 className="ps-display-title min-w-0 truncate text-[22px] leading-none">我的</h1>
         <button
           className="profile-icon"
           aria-label={isDark ? "切换到日间" : "切换到夜间"}
@@ -43,42 +45,39 @@ export function ProfileIdentityCard({
           )}
         </button>
       </header>
-      <PaperCard>
-        {session?.authenticated ? (
-          <button
-            className="profile-identity"
-            onClick={onAccount}
-            aria-label={`管理账号，${session.displayName}`}
-          >
-            <MoonWindowAvatar src={session.avatarUrl} name={session.displayName} size={52} />
-            <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-2">
-                <span className="ps-display-title truncate text-[18px]">{session.displayName}</span>
-                <Stamp tone="vermilion">破晓成员</Stamp>
-              </span>
-              <span className="profile-hint mt-1 block truncate">
-                {session.bio || session.primaryPenName || session.username}
-              </span>
-            </span>
-            <Icon name="chevron-right" size={17} className="shrink-0" />
-          </button>
+      <button
+        type="button"
+        className="profile-identity"
+        onClick={account ? onAccount : onOpenLogin}
+        aria-label={account ? `管理账号，${accountName}` : "登录或注册破晓账号"}
+      >
+        {account ? (
+          <MoonWindowAvatar guest={false} src={account.avatarUrl} name={accountName} size={52} />
         ) : (
-          <button
-            onClick={onOpenLogin}
-            className="profile-identity"
-            aria-label="登录或注册破晓账号"
-          >
-            <MoonWindowAvatar name="破" size={46} />
-            <span className="min-w-0 flex-1">
-              <span className="ps-display-title block text-[17px]">本机私人书架</span>
-              <span className="profile-hint mt-1 block text-balance">
-                登录后开启共读、书友圈与展厅
-              </span>
-            </span>
-            <span className="profile-signin">登录 / 注册</span>
-          </button>
+          <MoonWindowAvatar guest={true} name="" size={52} />
         )}
-      </PaperCard>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-baseline gap-2">
+            <span className="ps-display-title min-w-0 truncate text-[18px] leading-tight">
+              {account ? accountName : "本机书架"}
+            </span>
+            {account ? (
+              <span className="profile-hint shrink-0">破晓成员</span>
+            ) : (
+              <span className="profile-signin ml-auto inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap">
+                登录 / 注册
+                <Icon name="chevron-right" size={16} />
+              </span>
+            )}
+          </span>
+          <span className="profile-hint mt-1 block truncate">
+            {account
+              ? account.bio || account.primaryPenName || account.username
+              : "登录后可参与共读和讨论"}
+          </span>
+        </span>
+        {account && <Icon name="chevron-right" size={17} className="shrink-0" />}
+      </button>
     </div>
   );
 }

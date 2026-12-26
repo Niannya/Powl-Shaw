@@ -1,9 +1,13 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { HardcoverCover } from "./HardcoverCover";
-import { Icon, WarmDialog } from "@/components/primitives";
+import { WarmDialog } from "@/components/primitives";
 import type { ShelfBook } from "@/ports/types";
 
 const CoverCrop = lazy(() => import("./CoverCrop"));
+const fieldClass =
+  "min-h-[44px] min-w-[44px] rounded-[var(--ps-radius-control)] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] text-[var(--ink-primary)]";
+const coverButtonClass =
+  "ps-ui-label min-h-[44px] min-w-[44px] cursor-pointer self-start border border-[var(--border-control)] bg-[var(--bg-sheet)] px-3 py-2 text-[13px] text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]";
 
 export interface BookMetadataPatch {
   readonly title: string;
@@ -29,7 +33,8 @@ export function BookMetadataDialog({
       open={Boolean(book)}
       onClose={onClose}
       title="编辑书籍信息"
-      subtitle="修改只保存在书架上，不会更改原文件。"
+      subtitle="只更新书架信息，原文件不变。"
+      widthClass="w-[min(460px,calc(100vw-24px))] [&_button]:rounded-[var(--ps-radius-control)]! [&_.ps-touch-btn]:border [&_.ps-touch-btn]:border-[var(--border-control)]"
     >
       {book && <MetadataForm key={book.id} book={book} onClose={onClose} onSave={onSave} />}
     </WarmDialog>
@@ -83,7 +88,7 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
 
   return (
     <form
-      className="flex flex-col gap-4"
+      className="flex flex-col gap-5"
       onSubmit={async (event) => {
         event.preventDefault();
         if (submitting.current) return;
@@ -109,20 +114,19 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
             <HardcoverCover book={{ ...book, title, author, coverUrl: previewUrl }} size="detail" />
           </div>
         </div>
-        <div className="ps-ui-label flex min-w-0 flex-1 flex-col gap-1 text-[12px] text-[var(--ink-secondary)]">
-          <label htmlFor="bookshelf-cover-input">封面图片</label>
+        <div className="ps-ui-label flex min-w-0 flex-1 flex-col gap-2 text-[12px] text-[var(--ink-secondary)]">
           <button
             type="button"
             onClick={() => coverInputRef.current?.click()}
             disabled={saving}
-            className="ps-ui-label inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 self-start rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] px-3 py-2 text-[13px] text-[var(--ink-primary)]"
+            className={coverButtonClass}
           >
-            <Icon name="image" size={15} />
-            选择本地封面
+            选择封面图片
           </button>
           <input
             ref={coverInputRef}
             id="bookshelf-cover-input"
+            aria-label="封面图片"
             type="file"
             accept="image/jpeg,image/png,image/webp,image/avif,image/gif,image/heic,image/heif"
             hidden
@@ -141,7 +145,7 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
             type="button"
             onClick={restoreCover}
             disabled={saving}
-            className="ps-ui-label min-h-[44px] cursor-pointer border-0 bg-transparent px-1 text-left text-[12px] text-[var(--ink-secondary)] hover:text-[var(--accent-vermilion-ink)]"
+            className={coverButtonClass}
           >
             恢复原封面
           </button>
@@ -166,7 +170,7 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
           type="text"
           value={title}
           onChange={(event) => setTitle(event.target.value)}
-          className="rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] text-[var(--ink-primary)]"
+          className={fieldClass}
         />
       </label>
       <label htmlFor="bookshelf-author" className="flex flex-col gap-1.5">
@@ -177,7 +181,7 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
           type="text"
           value={author}
           onChange={(event) => setAuthor(event.target.value)}
-          className="rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] text-[var(--ink-primary)]"
+          className={fieldClass}
         />
       </label>
       <label htmlFor="bookshelf-description" className="flex flex-col gap-1.5">
@@ -188,7 +192,7 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
           value={description}
           onChange={(event) => setDescription(event.target.value)}
           rows={3}
-          className="resize-y rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] leading-relaxed text-[var(--ink-primary)]"
+          className={`${fieldClass} resize-y leading-relaxed`}
         />
       </label>
       <label htmlFor="bookshelf-memo" className="flex flex-col gap-1.5">
@@ -199,21 +203,21 @@ function MetadataForm({ book, onClose, onSave }: MetadataProps) {
           value={bookMemo}
           onChange={(event) => setBookMemo(event.target.value)}
           rows={2}
-          className="resize-y rounded-[10px] border border-[var(--ps-border-card-strong)] bg-[var(--bg-page)] px-3 py-2.5 text-[14px] leading-relaxed text-[var(--ink-primary)]"
+          className={`${fieldClass} resize-y leading-relaxed`}
         />
       </label>
-      <div className="flex justify-end gap-2 pt-1">
+      <div className="flex flex-wrap justify-end gap-2">
         <button
           type="button"
           onClick={onClose}
-          className="ps-ui-label min-h-[44px] rounded-[10px] border border-[var(--ps-border-card)] bg-transparent px-4 text-[13px] text-[var(--ink-secondary)] cursor-pointer"
+          className="ps-ui-label min-h-[44px] min-w-[44px] cursor-pointer border border-[var(--border-control)] bg-transparent px-4 text-[13px] text-[var(--ink-secondary)]"
         >
           取消
         </button>
         <button
           type="submit"
           disabled={saving}
-          className="ps-ui-label min-h-[44px] rounded-[10px] border border-[var(--ink-primary)] bg-[var(--ink-primary)] px-4 text-[13px] text-[var(--bg-sheet)] cursor-pointer"
+          className="ps-ui-label min-h-[44px] min-w-[44px] cursor-pointer border border-[var(--border-control)] bg-[var(--ink-primary)] px-4 text-[13px] text-[var(--bg-sheet)]"
         >
           {saving ? "正在保存…" : "保存修改"}
         </button>

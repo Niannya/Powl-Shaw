@@ -204,7 +204,7 @@ export function AppShell({
       {/* Left Spine Rail (`640..1023px`: 76px) / Expandable Desktop Sidebar (`>= 1024px`: 216px or 76px) */}
       <aside
         aria-label="主导航"
-        className={`hidden w-[calc(76px+var(--ps-safe-left))] shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-[var(--ps-rail-divider)] bg-[var(--ps-surface-rail)] py-4 transition-[width] duration-200 sm:sticky sm:top-0 sm:flex sm:h-dvh ${
+        className={`hidden w-[calc(76px+var(--ps-safe-left))] shrink-0 flex-col justify-between gap-4 overflow-y-auto border-r border-[var(--ps-rail-divider)] bg-[var(--ps-surface-rail)] py-4 motion-safe:transition-[width] motion-safe:duration-200 sm:sticky sm:top-0 sm:flex sm:h-dvh ${
           sidebarExpanded ? "lg:w-[calc(216px+var(--ps-safe-left))]" : ""
         }`}
         style={{
@@ -215,30 +215,26 @@ export function AppShell({
         <div className="flex shrink-0 flex-col gap-5 px-3">
           {/* Brand Header */}
           <div
-            className={`flex items-center ${
+            className={`flex min-h-[44px] items-center ${
               sidebarExpanded
-                ? "justify-center lg:justify-between lg:px-1.5"
+                ? "justify-center lg:justify-between lg:pl-1.5"
                 : "flex-col justify-center gap-2"
             }`}
           >
-            <div className="flex items-center gap-2.5">
-              <BrandMark size={26} />
+            <div className="flex items-center gap-2">
+              <BrandMark size={32} />
               {sidebarExpanded ? (
-                <div className="hidden flex-col lg:flex">
-                  <span className="ps-display-title text-[16px] leading-tight text-[var(--ink-primary)]">
-                    破晓
-                  </span>
-                  <span className="ps-latin-eyebrow text-[10px] text-[var(--ink-muted)]">
-                    POWLSHAW
-                  </span>
-                </div>
+                <span className="hidden font-[family-name:var(--font-en)] text-[20px] font-medium leading-none text-[var(--ink-primary)] lg:block">
+                  PowlShaw
+                </span>
               ) : null}
             </div>
             <button
               type="button"
               aria-label={sidebarExpanded ? "收起侧栏" : "展开侧栏"}
+              aria-expanded={sidebarExpanded}
               onClick={() => setSidebarExpanded((prev) => !prev)}
-              className="ps-touch-btn hidden shrink-0 items-center justify-center rounded-lg border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
+              className="ps-touch-btn hidden shrink-0 cursor-pointer items-center justify-center rounded-[var(--ps-radius-control)] border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-sheet)] hover:text-[var(--ink-primary)] lg:flex"
             >
               <Icon name={sidebarExpanded ? "panel-left-close" : "panel-left-open"} size={16} />
             </button>
@@ -255,7 +251,7 @@ export function AppShell({
                   type="button"
                   aria-current={active ? "page" : undefined}
                   onClick={() => onSelectTab(tab.key)}
-                  className={`group relative flex min-h-[46px] items-center border-y-0 border-r-0 border-l-2 transition-colors cursor-pointer ${
+                  className={`group relative flex min-h-[48px] min-w-[44px] items-center rounded-[2px] border-y-0 border-r-0 border-l-2 transition-colors cursor-pointer ${
                     sidebarExpanded
                       ? "flex-col justify-center gap-0.5 px-1.5 lg:flex-row lg:justify-start lg:gap-3 lg:px-3"
                       : "flex-col justify-center gap-0.5 px-1.5"
@@ -269,7 +265,7 @@ export function AppShell({
                     <Icon
                       name={tab.icon}
                       size={18}
-                      className={active ? "text-[var(--accent-vermilion-ink)]" : ""}
+                      className={active ? "text-[var(--ink-primary)]" : ""}
                     />
                     {showDot ? (
                       <span
@@ -296,7 +292,7 @@ export function AppShell({
           <button
             type="button"
             onClick={onGlobalSearch}
-            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
+            className={`ps-touch-btn flex items-center justify-center gap-2 rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
               sidebarExpanded ? "px-2 lg:hidden" : "px-2"
             }`}
             aria-label="搜索与快捷操作"
@@ -307,7 +303,7 @@ export function AppShell({
             {sidebarExpanded ? (
               <span className="ps-ui-label hidden items-center gap-2 text-[13px] lg:flex">
                 搜索
-                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                <kbd className="ps-tabular rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
                   Ctrl K
                 </kbd>
               </span>
@@ -317,7 +313,7 @@ export function AppShell({
             type="button"
             onClick={onToggleDark}
             aria-label={themeAction}
-            className={`ps-touch-btn flex items-center justify-center gap-2 border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
+            className={`ps-touch-btn flex items-center justify-center gap-2 rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer transition-colors hover:text-[var(--ink-primary)] ${
               sidebarExpanded ? "px-2 lg:justify-start lg:px-3" : "px-2"
             }`}
           >
@@ -345,7 +341,7 @@ export function AppShell({
         >
           <div className="flex items-center gap-3" data-tauri-drag-region="">
             <span className="ps-ui-label tracking-[0.14em] text-[var(--ink-muted)]">
-              破晓 · {PRIMARY_TABS.find((t) => t.key === activeTab)?.label ?? "书架"}
+              {PRIMARY_TABS.find((t) => t.key === activeTab)?.label ?? "书架"}
             </span>
           </div>
           <div className="absolute left-1/2 flex -translate-x-1/2 items-center gap-2">
@@ -353,12 +349,12 @@ export function AppShell({
               type="button"
               onClick={onGlobalSearch}
               aria-keyshortcuts="Control+k Meta+k"
-              className="ps-touch-btn group flex items-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
+              className="ps-touch-btn group flex items-center rounded-[2px] border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
             >
               <span className="ps-ui-label flex h-7 items-center gap-2 border-b border-[var(--border-hair)] px-2.5 group-hover:border-[var(--accent-vermilion)]">
                 <Icon name="search" size={13} />
                 搜索与快捷操作
-                <kbd className="ps-tabular rounded bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
+                <kbd className="ps-tabular rounded-[2px] border border-[var(--border-hair)] bg-[var(--bg-whisper)] px-1.5 py-0.5 text-[10px] text-[var(--ink-muted)]">
                   Ctrl K
                 </kbd>
               </span>
@@ -369,7 +365,7 @@ export function AppShell({
               {onQuickImport && (
                 <button
                   type="button"
-                  className="ps-touch-btn ps-ui-label mr-3 cursor-pointer border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                  className="ps-touch-btn ps-ui-label mr-3 cursor-pointer rounded-[2px] border-0 bg-transparent px-2 text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
                   onClick={onQuickImport}
                 >
                   导入书籍
@@ -379,7 +375,7 @@ export function AppShell({
                 type="button"
                 aria-label="最小化"
                 onClick={onWindowMinimize}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
               >
                 <Icon name="minus" size={14} />
               </button>
@@ -387,7 +383,7 @@ export function AppShell({
                 type="button"
                 aria-label="最大化"
                 onClick={onWindowMaximize}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)]"
               >
                 <Icon name="square" size={12} />
               </button>
@@ -395,7 +391,7 @@ export function AppShell({
                 type="button"
                 aria-label="关闭窗口"
                 onClick={onWindowClose}
-                className="ps-touch-btn flex items-center justify-center rounded-md border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--accent-vermilion)] hover:text-white"
+                className="ps-touch-btn flex items-center justify-center rounded-[2px] border-0 bg-transparent text-[var(--ink-secondary)] cursor-pointer hover:bg-[var(--bg-whisper)] hover:text-[var(--accent-vermilion-ink)]"
               >
                 <Icon name="x" size={14} />
               </button>
@@ -404,7 +400,11 @@ export function AppShell({
         </header>
 
         {/* Main Scrollable Viewport */}
-        <main className="min-w-0 flex-1 pt-[var(--ps-safe-top)] pr-[var(--ps-safe-right)] pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] pl-[var(--ps-safe-left)] sm:pb-8 sm:pl-0 lg:pt-0">
+        <main
+          key={activeTab}
+          className="ps-tab-content ps-tab-stage-enter min-w-0 flex-1 pt-[var(--ps-safe-top)] pr-[var(--ps-safe-right)] pb-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+18px)] pl-[var(--ps-safe-left)] sm:pb-8 sm:pl-0 lg:pt-0"
+          style={{ animationDuration: "160ms", animationFillMode: "backwards" }}
+        >
           {children}
         </main>
       </div>
@@ -412,7 +412,7 @@ export function AppShell({
       {/* Mobile Bottom 4-Tab Bar (`< 640px`) */}
       <nav
         aria-label="主导航"
-        className="ps-nav-mist fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-[var(--border-hair)] sm:hidden"
+        className="ps-nav-mist fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 before:pointer-events-none before:absolute before:inset-x-0 before:top-0 before:h-px before:bg-[var(--border-hair)] sm:hidden"
         style={{
           height: "calc(var(--ps-bottom-nav-h) + var(--ps-safe-bottom))",
           paddingBottom: "var(--ps-safe-bottom)",
@@ -429,32 +429,26 @@ export function AppShell({
               type="button"
               aria-current={active ? "page" : undefined}
               onClick={() => onSelectTab(tab.key)}
-              className="ps-focus-inset ps-pressable relative flex min-h-[48px] flex-col items-center justify-center gap-1 border-0 bg-transparent px-1 cursor-pointer"
+              className={`ps-focus-inset relative flex min-h-[48px] min-w-[44px] cursor-pointer flex-col items-center justify-center gap-1 border-0 bg-transparent p-0 motion-safe:transition-colors motion-safe:duration-150 ${
+                active ? "text-[var(--accent-vermilion-ink)]" : "text-[var(--ink-secondary)]"
+              }`}
             >
               {active ? (
                 <span
                   aria-hidden="true"
-                  className="absolute top-0 left-1/2 h-[2px] w-[18px] -translate-x-1/2 bg-[var(--accent-vermilion)]"
+                  className="pointer-events-none absolute inset-x-0 top-0 mx-auto h-[2px] w-6 bg-[var(--accent-vermilion)]"
                 />
               ) : null}
-              <span
-                className={`relative flex h-7 w-12 items-center justify-center transition-[color] duration-150 ${
-                  active ? "text-[var(--accent-vermilion-ink)]" : "text-[var(--ink-muted)]"
-                }`}
-              >
-                <Icon name={tab.icon} size={18} />
+              <span className="relative flex size-5 items-center justify-center">
+                <Icon name={tab.icon} size={20} />
                 {showDot ? (
                   <span
                     aria-label={`${unreadInboxCount} 条未读消息`}
-                    className="absolute top-0.5 right-2.5 h-2 w-2 rounded-full bg-[var(--accent-vermilion)]"
+                    className="absolute -top-0.5 -right-1.5 size-2 rounded-full bg-[var(--accent-vermilion)] ring-2 ring-[var(--ps-surface-nav)]"
                   />
                 ) : null}
               </span>
-              <span
-                className={`ps-ui-label text-[12px] leading-none transition-colors duration-150 ${
-                  active ? "text-[var(--ink-primary)]" : "text-[var(--ink-muted)]"
-                }`}
-              >
+              <span className="font-[family-name:var(--font-ui)] text-[12px] font-medium leading-4">
                 {tab.label}
               </span>
             </button>

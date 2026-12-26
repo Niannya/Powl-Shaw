@@ -10,6 +10,9 @@ export type OpenTarget = {
   readonly chapterKey?: string;
   readonly paragraphIndex?: number;
   readonly startUtf16?: number;
+  readonly endUtf16?: number;
+  readonly exact?: string;
+  readonly spans?: ReaderHighlightMark["spans"];
   readonly status?: string;
   readonly matchTerm?: string;
   /** 打开书时自动回到的位置，不是读者点的跳转。 */
@@ -144,6 +147,9 @@ export function useAppCommands(options: Options) {
         chapterKey: mark.chapterKey,
         paragraphIndex: mark.paragraphIndex,
         startUtf16: mark.startUtf16,
+        endUtf16: mark.endUtf16,
+        exact: mark.exact,
+        ...(mark.spans && { spans: mark.spans }),
       });
     },
     onOpenHit: (hit) => {

@@ -5,6 +5,7 @@
  * - 仅 `works.visibility = 'published'` 进入合订本，草稿 / 待审 / 封存 / 会员稿
  *   与不存在的 slug 一并进入 `skippedSlugs`（按请求顺序）；
  * - 去重保序、上限 50 篇，超出部分同样记入 `skippedSlugs`；
+ * - 多章作品只收录公开章节，无公开章节则跳过，不能回退到主表的首章副本；
  * - 仅展示已认领的署名。查询不 JOIN `users`，从数据源上隔离账号名与评议人身份；
  * - 内容归一化全部委托 `lib/server/anthology-normalizer.ts`（纯函数）。
  */
@@ -23,6 +24,7 @@ interface WorkRow {
   readonly id: string;
   readonly slug: string;
   readonly title: string;
+  readonly chapter_title: string | null;
   readonly content_html: string;
   readonly word_count: number;
   readonly layout_preset: string;
@@ -110,6 +112,32 @@ export function parseAnthologySidenotes(text: unknown): PublicWorkSidenoteDto[] 
   return notes;
 }
 
+function collectWorkContent(parts: readonly WorkRow[]) {
+  const html: string[] = [];
+  const sidenotes: PublicWorkSidenoteDto[] = [];
+  let wordCount = 0;
+  for (const part of parts) {
+    const notes = parseAnthologySidenotes(part.sidenotes_json);
+    if (typeof part.chapter_title === "string") {
+      const title = part.chapter_title
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;");
+      html.push(`<h3>${title}</h3>`);
+      // Use the printed ordinal for a unique key even if a chapter repeats a note ID.
+      for (const note of notes) {
+        const index = sidenotes.length + 1;
+        sidenotes.push({ ...note, id: `note-${index}-${note.id}`, index });
+      }
+    } else {
+      for (const note of notes) sidenotes.push(note);
+    }
+    html.push(readString(part.content_html));
+    wordCount += readInteger(part.word_count);
+  }
+  return { contentHtml: html.join("\n"), wordCount, sidenotes };
+}
+
 /**
  * 批量装载合订本 DTO。`client` 由调用方提供（Route Handler / Server Action 用
  * `getDatabase()`；测试用 `:memory:` 客户端）。
@@ -128,21 +156,31 @@ export async function loadAnthologyBundle(
 
   const placeholders = accepted.map(() => "?").join(",");
   const workResult = await client.execute({
-    sql: `SELECT id, slug, title, content_html, word_count, layout_preset,
-                 initial_published_at, sidenotes_json
-            FROM works
-           WHERE visibility = 'published'
-             AND slug IN (${placeholders})`,
+    sql: `SELECT w.id, w.slug, w.title, w.layout_preset, w.initial_published_at,
+                 c.title AS chapter_title,
+                 CASE WHEN w.structure_mode = 'single' THEN w.content_html ELSE c.content_html END AS content_html,
+                 CASE WHEN w.structure_mode = 'single' THEN w.word_count ELSE c.word_count END AS word_count,
+                 CASE WHEN w.structure_mode = 'single' THEN w.sidenotes_json ELSE c.sidenotes_json END AS sidenotes_json
+            FROM works w
+            LEFT JOIN work_chapters c ON c.work_id = w.id
+             AND w.structure_mode = 'multi_chapter' AND c.visibility = 'published'
+           WHERE w.visibility = 'published'
+             AND w.slug IN (${placeholders})
+             AND (w.structure_mode = 'single' OR c.id IS NOT NULL)
+           ORDER BY w.id, c.sort_order, c.slug`,
     args: accepted,
   });
 
-  const worksBySlug = new Map<string, WorkRow>();
+  const worksBySlug = new Map<string, [WorkRow, ...WorkRow[]]>();
   for (const row of workResult.rows) {
     const work = row as unknown as WorkRow;
-    worksBySlug.set(readString(work.slug), work);
+    const slug = readString(work.slug);
+    const parts = worksBySlug.get(slug);
+    if (parts) parts.push(work);
+    else worksBySlug.set(slug, [work]);
   }
 
-  const workIds = [...worksBySlug.values()].map((work) => readString(work.id));
+  const workIds = [...worksBySlug.values()].map(([work]) => readString(work.id));
   const creditsByWorkId = new Map<string, CreditRow[]>();
   if (workIds.length > 0) {
     const creditPlaceholders = workIds.map(() => "?").join(",");
@@ -171,20 +209,22 @@ export async function loadAnthologyBundle(
       skipped.push(slug);
       continue;
     }
-    const work = worksBySlug.get(slug);
-    if (!work) {
+    const parts = worksBySlug.get(slug);
+    if (!parts) {
       skipped.push(slug);
       continue;
     }
+    const [work] = parts;
+    const { contentHtml, wordCount, sidenotes } = collectWorkContent(parts);
     const credits = creditsByWorkId.get(readString(work.id)) ?? [];
     const credit = resolveAnthologyCredit(credits);
     const normalized = normalizeAnthologyWork({
       slug,
       title: readString(work.title),
       bylineText: credit.bylineText,
-      contentHtml: readString(work.content_html),
+      contentHtml,
       layoutPreset: readString(work.layout_preset),
-      wordCount: readInteger(work.word_count),
+      wordCount,
       initialPublishedAt: readNullableString(work.initial_published_at),
       visibility: "published",
       bylineRevealed: credit.revealed,
@@ -193,7 +233,7 @@ export async function loadAnthologyBundle(
       ...normalized,
       // The shared print normalizer substitutes a placeholder for empty text.
       bylineText: credit.bylineText,
-      sidenotes: parseAnthologySidenotes(work.sidenotes_json),
+      sidenotes,
     });
   }
 

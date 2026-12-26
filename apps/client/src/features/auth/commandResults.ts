@@ -78,7 +78,7 @@ export function createContextualCommands(
   commands.push({
     id: "change-paper",
     label: context.comic ? "漫画显示设置" : "更换阅读纸色",
-    description: context.comic ? "阅读方向与翻页" : "打开阅读排版",
+    description: context.comic ? "阅读方向与翻页" : "排版与纸色",
     keywords: context.comic
       ? ["漫画", "显示", "方向", "翻页", "排版", "纸色"]
       : ["纸色", "背景", "排版"],
@@ -93,7 +93,7 @@ export function createContextualCommands(
   commands.push({
     id: "open-home",
     label: "打开破晓",
-    keywords: ["破晓", "首页", "home"],
+    keywords: ["破晓", "powlshaw", "首页", "home"],
     ...(context.onOpenHome ? { onSelect: context.onOpenHome } : {}),
   });
   commands.push({

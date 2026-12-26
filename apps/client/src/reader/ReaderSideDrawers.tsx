@@ -2,6 +2,7 @@ import {
   createContext,
   useContext,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -11,14 +12,16 @@ import {
   type SetStateAction,
 } from "react";
 import { splitHits, type TextPlace } from "./earlier-hits";
-import { editableMark } from "./ReaderSelection";
+import { editableMark, hasPublishedReceipt, quoteIsVisible } from "./ReaderSelection";
+import { BUBBLE_BODY_MAX_LENGTH, noteCapabilities } from "./NoteQuickEditor";
 import {
   buildContentsIndex,
   chapterWindowSize,
   filterContents,
   initialChapterWindow,
 } from "./contentsIndex";
-import { WarmDialog, WarmDrawer } from "@/components/primitives";
+import { Icon, WarmDialog, WarmDrawer } from "@/components/primitives";
+import { useBackHandler } from "@/ports/client-port";
 import type { ReaderChapter, ReaderHighlightMark, SearchHit } from "@/ports/types";
 import type { UnifiedReaderViewProps } from "./UnifiedReaderView";
 import { PinnedReaderPane, type ReaderPaneMode } from "./PinnedReaderPane";
@@ -33,10 +36,30 @@ type Props = {
   close: () => void;
   jump: (location: NonNullable<UnifiedReaderViewProps["initialLocation"]>) => void;
   paneMode?: ReaderPaneMode;
+  noteEdits?: NoteEdits;
   openMemo: () => void;
+  openExcerpt: (mark: ReaderHighlightMark) => void;
 };
 type Subject = Pick<Props, "reader" | "chapter" | "jump">;
 type Bubble = UnifiedReaderViewProps["coReadingBubbles"][number];
+
+// Several notes may be open at once. Track unsaved edits without lifting
+// their text into the reader or losing it when a pane is pinned.
+export function createNoteEdits() {
+  const dirty = new Set<symbol>();
+  return {
+    register() {
+      const id = Symbol();
+      dirty.add(id);
+      return () => {
+        dirty.delete(id);
+      };
+    },
+    confirmClose: () => !dirty.size || window.confirm("笔记尚未保存，确定要放弃修改吗？"),
+  };
+}
+type NoteEdits = ReturnType<typeof createNoteEdits>;
+const NoteEditsContext = createContext<NoteEdits | undefined>(undefined);
 
 export type BubbleDraft = { readonly text: string };
 type DraftMap = ReadonlyMap<string, BubbleDraft>;
@@ -80,17 +103,31 @@ function Tabs({
   select: (second: boolean) => void;
 }) {
   return (
-    <div className="reader-choices mb-3">
-      {labels.map((label, index) => (
-        <button
-          type="button"
-          key={label}
-          aria-pressed={Number(second) === index}
-          onClick={() => select(index === 1)}
-        >
-          {label}
-        </button>
-      ))}
+    <div
+      className="mb-3 flex min-h-11 border-b border-[var(--border-hair)]"
+      role="tablist"
+      aria-label="抽屉标签"
+    >
+      {labels.map((label, index) => {
+        const selected = Number(second) === index;
+        return (
+          <button
+            type="button"
+            key={label}
+            role="tab"
+            aria-selected={selected}
+            aria-pressed={selected}
+            className={`ps-action-btn min-h-11 min-w-11 flex-1 rounded-none! border-0! border-b-2! bg-transparent! px-2! ${
+              selected
+                ? "border-b-[var(--accent-vermilion)]! text-[var(--accent-vermilion-ink)]"
+                : "border-b-transparent! text-[var(--ink-secondary)]"
+            }`}
+            onClick={() => select(index === 1)}
+          >
+            {label}
+          </button>
+        );
+      })}
     </div>
   );
 }
@@ -112,7 +149,7 @@ function Submit({
   return (
     <button
       type="button"
-      className="reader-action"
+      className="ps-action-btn"
       aria-label={label}
       disabled={busy || disabled}
       onClick={async () => {
@@ -131,18 +168,50 @@ function Submit({
   );
 }
 
+// Compute the hierarchy in book order, before filtering, reversing or paging.
+// Plain chapter lists stay flat unless there is a recognizable parent.
+function chapterDepths(chapters: readonly ReaderChapter[]) {
+  const depths = new Map<string, number>();
+  let inVolume = false;
+  let inChapter = false;
+  for (const entry of chapters) {
+    const title = entry.title.trim();
+    const volume =
+      /^(?:第[〇零一二三四五六七八九十百千万两\d０-９]+\s*[卷部编篇]|卷[〇零一二三四五六七八九十百\d]|(?:vol(?:ume)?\.?|book|part)\s+[\divxlcdm]+\b)/i.test(
+        title,
+      );
+    const section = /^第[〇零一二三四五六七八九十百千万两\d０-９]+\s*节/.test(title);
+    if (volume) {
+      inVolume = true;
+      inChapter = false;
+    } else if (!section) {
+      inChapter = true;
+    }
+    const depth = "depth" in entry ? entry.depth : undefined;
+    const level = "level" in entry ? entry.level : undefined;
+    const inferred = volume ? 0 : Number(inVolume) + Number(section && inChapter);
+    const indent =
+      typeof depth === "number" ? depth : typeof level === "number" ? level - 1 : inferred;
+    if (Number.isFinite(indent) && indent > 0)
+      depths.set(entry.key, Math.min(4, Math.trunc(indent)));
+  }
+  return depths;
+}
+
 function ChapterWindow({
   chapters,
   chapter,
   jump,
   counts,
   markers,
+  depths,
   reverse,
   filtering,
 }: Pick<Subject, "chapter" | "jump"> & {
   chapters: readonly ReaderChapter[];
   counts: ReadonlyMap<number, number>;
   markers: ReturnType<typeof buildContentsIndex>;
+  depths: ReadonlyMap<string, number>;
   reverse: boolean;
   filtering: boolean;
 }) {
@@ -164,7 +233,7 @@ function ChapterWindow({
   const earlier = start > 0 && (
     <button
       type="button"
-      className="reader-action"
+      className="ps-action-btn"
       onClick={() =>
         setWindow({ start: Math.max(0, start - chapterWindowSize), end: start, focus: start - 1 })
       }
@@ -175,7 +244,7 @@ function ChapterWindow({
   const later = end < chapters.length && (
     <button
       type="button"
-      className="reader-action"
+      className="ps-action-btn"
       onClick={() =>
         setWindow({
           start: end,
@@ -193,6 +262,7 @@ function ChapterWindow({
       {rows.map((ch, i) => {
         const here = chapter.key === ch.key;
         const count = counts.get(ch.index);
+        const read = markers.completed.has(ch.key);
         const bookmarks = markers.bookmarkCounts.get(ch.key);
         const position = reverse ? end - 1 - i : start + i;
         return (
@@ -200,33 +270,18 @@ function ChapterWindow({
             key={ch.key}
             type="button"
             ref={(focus === null ? here : position === focus) ? target : null}
-            className="reader-row reader-entry reader-toc items-center justify-between gap-2"
+            className="reader-row reader-entry reader-toc"
+            style={{ paddingInlineStart: 10 + (depths.get(ch.key) ?? 0) * 14 }}
             aria-current={here ? "location" : undefined}
             onClick={() => jump({ chapterIndex: ch.index, chapterKey: ch.key })}
           >
-            <strong className="min-w-0 break-words">
-              {ch.title}
-              {markers.completed.has(ch.key) && (
-                <span className="ps-ui-label ml-2 whitespace-nowrap text-[var(--ink-secondary)]">
-                  已读
-                </span>
-              )}
-            </strong>
-            {(bookmarks || count) && (
-              <span className="ps-ui-label flex shrink-0 flex-col items-end gap-1">
+            <span className="min-w-0">{ch.title}</span>
+            {(read || bookmarks || count) && (
+              <span className="reader-toc-meta ps-ui-label ps-tabular">
+                {read && <span>已读</span>}
                 {bookmarks && (
-                  <span className="inline-flex items-center gap-1">
-                    <svg
-                      aria-hidden="true"
-                      width="16"
-                      height="16"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.35"
-                    >
-                      <path d="M3.5 2h9v12L8 11l-4.5 3Z" />
-                    </svg>
+                  <span>
+                    <Icon name="bookmark" size={14} />
                     {bookmarks}
                     <span className="sr-only">个书签</span>
                   </span>
@@ -248,6 +303,12 @@ function Contents({ reader, chapter, jump }: Subject) {
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const [bookmarkedOnly, setBookmarkedOnly] = useState(false);
+  const [locate, setLocate] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (searching) search.current?.focus();
+  }, [searching]);
+  const depths = useMemo(() => chapterDepths(reader.chapters), [reader.chapters]);
   const markers = useMemo(
     () => buildContentsIndex(reader.book, reader.chapters, reader.bookmarks),
     [reader.book, reader.chapters, reader.bookmarks],
@@ -273,29 +334,69 @@ function Contents({ reader, chapter, jump }: Subject) {
   }, [reader.coReadingBubbles, reader.book.origin, reader.book.hideAnnotations]);
   return (
     <>
-      <Tabs
-        labels={["章节", `书签 · ${markers.bookmarks.length}`]}
-        second={bookmarks}
-        select={setBookmarks}
-      />
+      <div className="reader-toc-header">
+        <Tabs
+          labels={[`章节 · ${reader.chapters.length}`, `书签 · ${markers.bookmarks.length}`]}
+          second={bookmarks}
+          select={setBookmarks}
+        />
+        {!bookmarks && (
+          <div className="reader-toc-tools">
+            <button
+              type="button"
+              className="reader-action"
+              onClick={() => {
+                clearConditions();
+                setSearching(false);
+                setLocate((value) => value + 1);
+              }}
+            >
+              定位当前章
+            </button>
+            <button type="button" className="reader-action" onClick={() => setReverse(!reverse)}>
+              {reverse ? "正序排列" : "倒序排列"}
+            </button>
+            <button
+              className="reader-action"
+              type="button"
+              aria-expanded={searching}
+              onClick={() => {
+                if (searching) clearConditions();
+                setSearching(!searching);
+              }}
+            >
+              <Icon name="search" size={15} />
+              查找章节
+            </button>
+          </div>
+        )}
+      </div>
       {bookmarks ? (
         <>
           {!markers.bookmarks.length && <p>还没有书签</p>}
           {markers.bookmarks.map((b) => (
-            <div className="reader-row flex items-center" key={b.id}>
-              <button type="button" className="reader-entry" onClick={() => jump(b)}>
+            <div className="reader-row reader-bookmark flex items-center" key={b.id}>
+              <button
+                type="button"
+                className="reader-entry"
+                onClick={() => jump({ ...b, startUtf16: b.startUtf16 ?? b.offsetUtf16 ?? 0 })}
+              >
                 <strong>{b.chapterTitle}</strong>
-                <span>{b.excerpt}</span>
+                <span className="line-clamp-2 text-[var(--ink-secondary)]">{b.excerpt}</span>
               </button>
               <Submit
                 reader={reader}
                 label={`删除书签 · ${b.chapterTitle}`}
                 run={() =>
                   reader.onToggleBookmark({
-                    bookmarkId: b.id,
+                    bookmarkId: b.bookmarkId ?? b.id,
                     chapterIndex: b.chapterIndex,
                     chapterKey: b.chapterKey,
                     chapterTitle: b.chapterTitle,
+                    ...(b.paragraphIndex !== undefined && {
+                      paragraphIndex: b.paragraphIndex,
+                      offsetUtf16: b.startUtf16 ?? b.offsetUtf16 ?? 0,
+                    }),
                     excerpt: b.excerpt,
                   })
                 }
@@ -307,26 +408,10 @@ function Contents({ reader, chapter, jump }: Subject) {
         </>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-between gap-x-2">
-            <span>共 {reader.chapters.length} 章</span>
-            <button
-              className="reader-action min-h-11 min-w-11"
-              type="button"
-              aria-expanded={searching}
-              onClick={() => {
-                if (searching) clearConditions();
-                setSearching(!searching);
-              }}
-            >
-              查找章节
-            </button>
-            <button className="reader-action" type="button" onClick={() => setReverse(!reverse)}>
-              {reverse ? "正序排列" : "倒序排列"}
-            </button>
-          </div>
           {searching && (
             <div className="my-2" data-toc-filters="">
               <input
+                ref={search}
                 type="search"
                 className="reader-field min-h-11"
                 aria-label="输入章节名"
@@ -347,7 +432,7 @@ function Contents({ reader, chapter, jump }: Subject) {
                 <span role="status">找到 {chapters.length} 章</span>
                 <button
                   type="button"
-                  className="reader-action min-h-11 min-w-11"
+                  className="ps-action-btn min-h-11 min-w-11 border-0! bg-transparent! px-2! text-[var(--ink-secondary)]"
                   onClick={clearConditions}
                 >
                   清除条件
@@ -357,8 +442,15 @@ function Contents({ reader, chapter, jump }: Subject) {
           )}
           {chapters.length > 0 && (
             <ChapterWindow
-              key={JSON.stringify([chapter.key, chapters.length, reverse, query, bookmarkedOnly])}
-              {...{ chapters, chapter, jump, counts, markers, reverse }}
+              key={JSON.stringify([
+                chapter.key,
+                chapters.length,
+                reverse,
+                query,
+                bookmarkedOnly,
+                locate,
+              ])}
+              {...{ chapters, chapter, jump, counts, markers, depths, reverse }}
               filtering={!!query.trim() || bookmarkedOnly}
             />
           )}
@@ -406,7 +498,7 @@ function LookupHits({
             {later.map(row)}
           </>
         ) : (
-          <button type="button" className="reader-action mt-3" onClick={onShowLater}>
+          <button type="button" className="ps-action-btn mt-3" onClick={onShowLater}>
             也看后文（可能透露情节）
           </button>
         ))}
@@ -433,19 +525,28 @@ function BookSearch({
     hits: readonly SearchHit[];
     error?: boolean;
   } | null>(null);
+  // BookSearch is keyed by book. A new inline callback from the parent
+  // must not restart the debounce or duplicate an outstanding search.
+  const inFlight = useRef(new Map<string, Promise<readonly SearchHit[]>>());
+  const search = useEffectEvent((query: string) => {
+    const requests = inFlight.current;
+    const pending = requests.get(query);
+    if (pending) return pending;
+    const request = reader.onSearchBook(query).finally(() => requests.delete(query));
+    requests.set(query, request);
+    return request;
+  });
   useEffect(() => {
     if (!term) return;
     let active = true;
     const timer = window.setTimeout(
-      () => {
-        reader
-          .onSearchBook(term)
-          .then((hits) => {
-            if (active) setResult({ term, hits });
-          })
-          .catch(() => {
-            if (active) setResult({ term, hits: [], error: true });
-          });
+      async () => {
+        try {
+          const hits = await search(term);
+          if (active) setResult({ term, hits });
+        } catch {
+          if (active) setResult({ term, hits: [], error: true });
+        }
       },
       lookup ? 0 : 250,
     );
@@ -453,7 +554,7 @@ function BookSearch({
       active = false;
       window.clearTimeout(timer);
     };
-  }, [term, lookup, reader.onSearchBook]);
+  }, [term, lookup]);
   const row = (hit: SearchHit, i: number) => (
     <button
       type="button"
@@ -530,7 +631,8 @@ function BookSearch({
 }
 
 function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
-  const [draft, setDraft] = useState(reader.book.bookMemo ?? "");
+  const [initial] = useState(reader.book.bookMemo ?? "");
+  const [draft, setDraft] = useState(initial);
   const [saving, setSaving] = useState(false);
   const submitted = useRef<string | null>(null);
   useLayoutEffect(() => {
@@ -540,9 +642,11 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
   }, []);
 
   function dismiss() {
-    submitted.current = null;
+    if (submitted.current !== null) return;
+    if (draft !== initial && !window.confirm("全书备忘尚未保存，确定要放弃修改吗？")) return;
     close();
   }
+  useBackHandler(true, dismiss);
 
   async function save() {
     if (submitted.current !== null) return;
@@ -559,7 +663,7 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
     }
     if (submitted.current !== draft) return;
     reader.onNotify("全书备忘已保存", "success");
-    dismiss();
+    close();
   }
 
   return (
@@ -576,10 +680,10 @@ function Memo({ reader, close }: Pick<Props, "reader" | "close">) {
         placeholder="记录人物关系、线索或阅读随想…"
       />
       <div className="mt-3 flex justify-end gap-3">
-        <button type="button" className="reader-action" onClick={dismiss}>
+        <button type="button" className="ps-action-btn" onClick={dismiss} disabled={saving}>
           取消
         </button>
-        <button type="button" className="reader-action" onClick={save} disabled={saving}>
+        <button type="button" className="ps-action-btn" onClick={save} disabled={saving}>
           {saving ? "正在保存…" : "保存备忘"}
         </button>
       </div>
@@ -591,12 +695,33 @@ function PersonalMark({
   reader,
   mark,
   jump,
-}: {
-  reader: UnifiedReaderViewProps;
+  openExcerpt,
+}: Pick<Props, "reader" | "jump" | "openExcerpt"> & {
   mark: ReaderHighlightMark;
-  jump: Props["jump"];
 }) {
-  const [draft, setDraft] = useState<{ text: string } | null>(null);
+  const edits = useContext(NoteEditsContext);
+  const [draft, setDraft] = useState<{ text: string; initial: string } | null>(null);
+  const dirty = draft !== null && draft.text !== draft.initial;
+  useLayoutEffect(() => {
+    if (dirty) return edits?.register();
+  }, [dirty, edits]);
+  const coReading = reader.book.origin === "coreading";
+  const published = coReading && hasPublishedReceipt(mark);
+  const { limit, visibility } = noteCapabilities(coReading, !!mark.spans, mark.visibility);
+  const origin = reader.chapters.find((c) =>
+    mark.chapterKey ? c.key === mark.chapterKey : c.index === mark.chapterIndex,
+  );
+  const visible =
+    mark.bookId === reader.book.id &&
+    !reader.book.coReadingTakenDown &&
+    mark.anchorState === "attached" &&
+    !!origin &&
+    quoteIsVisible(reader.book.id, origin, mark);
+  const tooLong = (draft?.text.length ?? 0) > limit;
+  const cancel = () => {
+    if (dirty && !window.confirm("笔记尚未保存，确定要放弃修改吗？")) return;
+    setDraft(null);
+  };
   return (
     <article className="reader-row">
       <button
@@ -607,7 +732,8 @@ function PersonalMark({
           jump({ ...mark, status: mark.anchorState });
         }}
       >
-        {mark.anchorState !== "detached" && <span className="ps-marginalia">{mark.exact}</span>}
+        {visible && <span className="ps-marginalia">{mark.exact}</span>}
+        {!visible && mark.anchorState === "attached" && <span>查看原文位置</span>}
         {mark.anchorState === "needs_relocation" && (
           <span className="ps-ui-label">原文位置已变化，查看章节</span>
         )}
@@ -616,36 +742,64 @@ function PersonalMark({
       </button>
       {draft !== null ? (
         <>
+          {published && <p className="ps-ui-label">这里只修改本机笔记，已发布的批注保持原样。</p>}
           <textarea
             autoFocus
             className="reader-field"
             aria-label="编辑笔记内容"
+            aria-invalid={tooLong}
             value={draft.text}
-            onChange={(e) => setDraft({ text: e.target.value })}
+            onChange={(e) => setDraft({ ...draft, text: e.target.value })}
           />
+          {tooLong && <p role="alert">内容超过 {limit} 个字符，请缩短后再保存。</p>}
           <div className="flex justify-end gap-2">
-            <button type="button" className="reader-action" onClick={() => setDraft(null)}>
+            <button type="button" className="ps-action-btn" onClick={cancel}>
               取消
             </button>
             <Submit
               reader={reader}
+              disabled={tooLong}
               run={async () => {
+                if (tooLong) return;
                 // Preserve the original anchor, even while a different chapter is on screen.
                 const source = editableMark(mark);
-                await reader.onUpsertMark({ ...source, note: draft.text.trim() });
-                setDraft((current) => (current === draft ? null : current));
+                await reader.onUpsertMark({ ...source, visibility, note: draft.text.trim() });
+                setDraft((current) =>
+                  !current || current === draft ? null : { ...current, initial: draft.text.trim() },
+                );
+                if (coReading)
+                  reader.onNotify(
+                    published ? "已保存本机笔记，已发布的批注未修改。" : "已保存本机笔记",
+                  );
               }}
             >
-              保存笔记
+              {coReading ? "保存本机笔记" : "保存笔记"}
             </Submit>
           </div>
         </>
       ) : mark.anchorState !== "detached" ? (
-        <div className="flex justify-end gap-2">
+        <div className="flex flex-wrap justify-end gap-2">
+          {mark.anchorState === "attached" &&
+            mark.bookId === reader.book.id &&
+            mark.exact.trim() && (
+              <button
+                type="button"
+                className="ps-action-btn"
+                onClick={() => {
+                  if (origin?.paragraphs.length && !quoteIsVisible(reader.book.id, origin, mark)) {
+                    reader.onNotify("请先揭开黑幕或重新选择原文");
+                    return;
+                  }
+                  openExcerpt(mark);
+                }}
+              >
+                书摘图
+              </button>
+            )}
           <button
             type="button"
-            className="reader-action"
-            onClick={() => setDraft({ text: mark.note })}
+            className="ps-action-btn"
+            onClick={() => setDraft({ text: mark.note, initial: mark.note })}
           >
             编辑笔记
           </button>
@@ -658,7 +812,11 @@ function PersonalMark({
   );
 }
 
-function PersonalNotes({ reader, jump }: Pick<Props, "reader" | "jump">) {
+function PersonalNotes({
+  reader,
+  jump,
+  openExcerpt,
+}: Pick<Props, "reader" | "jump" | "openExcerpt">) {
   const groups = useMemo(() => {
     const byChapter = new Map<number, ReaderHighlightMark[]>();
     for (const mark of reader.marks) {
@@ -671,20 +829,22 @@ function PersonalNotes({ reader, jump }: Pick<Props, "reader" | "jump">) {
   if (!groups.length) return <p>选中正文即可划线或写笔记。</p>;
   return groups.map(([index, items]) => (
     <section key={index}>
-      <h3 className="ps-display-title mt-4">{items[0]!.chapterTitle}</h3>
+      <h3 className="reader-note-heading ps-display-title">
+        {items[0]!.chapterTitle}
+        <span className="ps-ui-label ps-tabular">{items.length} 条</span>
+      </h3>
       {items.map((mark) => (
         <PersonalMark
           key={(mark.partition ?? "legacy") + ":" + mark.id}
           reader={reader}
           jump={jump}
+          openExcerpt={openExcerpt}
           mark={mark}
         />
       ))}
     </section>
   ));
 }
-
-const maxBubbleBodyLength = 2000;
 
 function Composer({
   reader,
@@ -706,7 +866,7 @@ function Composer({
   const quoteText = text.slice(0, 180).replace(/[\uD800-\uDBFF]$/, "");
   const label = whole ? "写整章批注" : `写第 ${paragraphIndex + 1} 段批注`;
   const body = draft?.text.trim() ?? "";
-  const tooLong = body.length > maxBubbleBodyLength;
+  const tooLong = (draft?.text.length ?? 0) > BUBBLE_BODY_MAX_LENGTH;
   return (
     <div className="my-3">
       <textarea
@@ -718,13 +878,27 @@ function Composer({
         value={draft?.text ?? ""}
         onChange={(e) => write(e.target.value)}
       />
-      {tooLong && <p role="alert">批注不能超过 2000 个字符，请缩短后再发送。</p>}
+      {tooLong && (
+        <p role="alert">批注不能超过 {BUBBLE_BODY_MAX_LENGTH} 个字符，请缩短后再发送。</p>
+      )}
       <div className="flex justify-end">
         <Submit
           reader={reader}
           disabled={!body || tooLong}
           run={async () => {
             if (!body || tooLong) return;
+            if (
+              paragraph?.hasHeimu &&
+              !quoteIsVisible(reader.book.id, chapter, {
+                paragraphIndex,
+                startUtf16: 0,
+                endUtf16: text.length,
+                exact: text,
+              })
+            ) {
+              reader.onNotify("请先揭开黑幕再发送批注");
+              return;
+            }
             await reader.onCreateCoReadingBubble({
               chapterIndex: chapter.index,
               paragraphIndex,
@@ -860,7 +1034,7 @@ function ThreadActions({
           >
             取消
           </button>
-          <button type="button" className="reader-action" disabled={busy} onClick={remove}>
+          <button type="button" className="ps-action-btn" disabled={busy} onClick={remove}>
             {busy ? "正在撤回…" : "确认撤回"}
           </button>
         </div>
@@ -877,9 +1051,10 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
     bubble.id,
   );
   const [collapsed, setCollapsed] = useState(false);
-  const replyOpen = !!draft && !collapsed && bubble.visibility === "public";
+  const withdrawn = bubble.isWithdrawnPlaceholder || bubble.revision === 2;
+  const replyOpen = !withdrawn && !!draft && !collapsed && bubble.visibility === "public";
   const body = draft?.text.trim() ?? "";
-  const tooLong = body.length > maxBubbleBodyLength;
+  const tooLong = (draft?.text.length ?? 0) > BUBBLE_BODY_MAX_LENGTH;
   function jumpToLocation() {
     const { paragraphIndex, quoteText } = bubble;
     const whole = paragraphIndex === -1;
@@ -905,7 +1080,7 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
     <article className="reader-row py-3">
       <div className="flex items-center justify-between gap-2">
         <strong>{bubble.authorName}</strong>
-        <button type="button" className="reader-action" onClick={jumpToLocation}>
+        <button type="button" className="ps-action-btn" onClick={jumpToLocation}>
           {bubble.paragraphIndex === -1 ? "整章批注" : `第 ${bubble.paragraphIndex + 1} 段`}
         </button>
       </div>
@@ -920,15 +1095,17 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
           {r.authorName} · {r.body}
         </p>
       ))}
-      <ThreadActions
-        reader={reader}
-        bubble={bubble}
-        replyOpen={replyOpen}
-        toggleReply={() => {
-          if (!draft) write("");
-          setCollapsed(replyOpen);
-        }}
-      />
+      {!withdrawn && (
+        <ThreadActions
+          reader={reader}
+          bubble={bubble}
+          replyOpen={replyOpen}
+          toggleReply={() => {
+            if (!draft) write("");
+            setCollapsed(replyOpen);
+          }}
+        />
+      )}
       {replyOpen && (
         <div className="mt-2 flex items-center gap-2">
           <input
@@ -952,7 +1129,9 @@ function Thread({ reader, chapter, bubble, jump }: Subject & { bubble: Bubble })
           </Submit>
         </div>
       )}
-      {replyOpen && tooLong && <p role="alert">回复不能超过 2000 个字符，请缩短后再发送。</p>}
+      {replyOpen && tooLong && (
+        <p role="alert">回复不能超过 {BUBBLE_BODY_MAX_LENGTH} 个字符，请缩短后再发送。</p>
+      )}
     </article>
   );
 }
@@ -1019,24 +1198,37 @@ function Discussion({
   );
 }
 
-function Notes({ reader, chapter, jump, openMemo }: Subject & Pick<Props, "openMemo">) {
+function Notes({
+  reader,
+  chapter,
+  jump,
+  openMemo,
+  openExcerpt,
+}: Subject & Pick<Props, "openMemo" | "openExcerpt">) {
   const [shared, setShared] = useState(false);
+  const edits = useContext(NoteEditsContext);
   return (
     <>
       <details className="mb-3 border-b border-[var(--border-hair)]">
         <summary className="min-h-11 cursor-pointer py-3">全书备忘</summary>
         <p className="whitespace-pre-wrap">{reader.book.bookMemo || "还没有备忘"}</p>
-        <button type="button" className="reader-action mb-2" onClick={openMemo}>
+        <button type="button" className="ps-action-btn mb-2" onClick={openMemo}>
           编辑全书备忘
         </button>
       </details>
       {reader.book.origin === "coreading" && (
-        <Tabs labels={["我的笔记", "共读批注"]} second={shared} select={setShared} />
+        <Tabs
+          labels={["我的笔记", "共读批注"]}
+          second={shared}
+          select={(next) => {
+            if (next !== shared && edits?.confirmClose() !== false) setShared(next);
+          }}
+        />
       )}
       {shared ? (
         <Discussion key={chapter.key} reader={reader} chapter={chapter} jump={jump} />
       ) : (
-        <PersonalNotes reader={reader} jump={jump} />
+        <PersonalNotes reader={reader} jump={jump} openExcerpt={openExcerpt} />
       )}
     </>
   );
@@ -1054,8 +1246,11 @@ function EncodingDrawer({ reader, close }: Pick<Props, "reader" | "close">) {
   const reload = reader.onReloadWithEncoding;
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState(false);
-  async function choose(value: (typeof textEncodings)[number][0]) {
-    if (!reload || busy) return;
+  const current = reader.book.txtEncoding ?? "auto";
+  if (reader.book.format !== "TXT" || !reload) return null;
+
+  const choose = async (value: (typeof textEncodings)[number][0]) => {
+    if (busy) return;
     setBusy(value);
     setFailed(false);
     try {
@@ -1067,11 +1262,12 @@ function EncodingDrawer({ reader, close }: Pick<Props, "reader" | "close">) {
     } finally {
       setBusy("");
     }
-  }
+  };
   return (
     <WarmDrawer
       open
       title="文本编码"
+      maxHeightClass="reader-drawer max-h-[78dvh]"
       onClose={() => {
         if (!busy) close();
       }}
@@ -1080,18 +1276,23 @@ function EncodingDrawer({ reader, close }: Pick<Props, "reader" | "close">) {
     >
       <div className="reader-side">
         <p className="mb-2 text-[var(--ink-secondary)]" role="status">
-          {reload ? "文字显示异常时，可换一种编码重新打开本书。" : "当前版本暂不支持切换文本编码。"}
+          文字显示异常时，可换一种编码重新打开本书。
         </p>
         {textEncodings.map(([value, label]) => (
           <button
             className="reader-encoding"
             key={value}
             type="button"
-            disabled={!reload || !!busy}
+            aria-pressed={current === value}
+            disabled={!!busy}
             onClick={() => choose(value)}
           >
             {label}
-            {busy === value && <span role="status">正在打开…</span>}
+            {busy === value ? (
+              <span role="status">正在打开…</span>
+            ) : (
+              current === value && <Icon name="check" size={16} />
+            )}
           </button>
         ))}
         {failed && (
@@ -1127,11 +1328,19 @@ export function ReaderSideDrawers(props: Props) {
       {panel === "toc" ? (
         <Contents key={reader.book.id} {...props} />
       ) : panel === "notes" ? (
-        <Notes {...props} />
+        <NoteEditsContext value={props.noteEdits}>
+          <Notes {...props} />
+        </NoteEditsContext>
       ) : panel === "search" ? (
-        <BookSearch reader={reader} jump={jump} />
+        <BookSearch key={reader.book.id} reader={reader} jump={jump} />
       ) : "term" in panel ? (
-        <BookSearch reader={reader} jump={jump} lookup={panel.term} at={panel.at} />
+        <BookSearch
+          key={JSON.stringify([reader.book.id, panel.term])}
+          reader={reader}
+          jump={jump}
+          lookup={panel.term}
+          at={panel.at}
+        />
       ) : (
         <Discussion
           key={JSON.stringify([props.chapter.key, paragraphs])}
@@ -1146,7 +1355,7 @@ export function ReaderSideDrawers(props: Props) {
       {body}
     </PinnedReaderPane>
   ) : (
-    <WarmDrawer open title={title} onClose={close}>
+    <WarmDrawer open title={title} onClose={close} maxHeightClass="reader-drawer max-h-[78dvh]">
       {body}
     </WarmDrawer>
   );

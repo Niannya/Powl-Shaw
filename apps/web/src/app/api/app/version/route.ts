@@ -8,12 +8,13 @@ export async function GET(request?: Request): Promise<Response> {
   let fresh = false;
   if (request?.url) {
     try {
-      fresh = new URL(request.url).searchParams.get("fresh") === "1";
+      const searchParams = new URL(request.url).searchParams;
+      fresh = searchParams.get("refresh") === "1" || searchParams.get("fresh") === "1";
     } catch {
       fresh = false;
     }
   }
-  const payload = await fetchLatestAppRelease(fresh);
+  const payload = await fetchLatestAppRelease(fresh, { publicRefresh: fresh });
   return new NextResponse(JSON.stringify(payload), {
     status: 200,
     headers: {

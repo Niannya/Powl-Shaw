@@ -15,12 +15,24 @@ export const readingInteractionSql = () =>
   `(${activeSql} AND enr.id IS NOT NULL AND ${readingLiveSql})`;
 export const readingOverviewSql = () => `(${readingPublicSql()} OR ${readingInteractionSql()})`;
 export const readingEnrollmentSql = () => `(${activeSql} AND ${readingPublicSql()})`;
+const concludedReadSql = "(b.status='concluded' AND b.access_mode='concluded_members_readonly')";
 const authenticatedBodySql = `(${readingLiveSql} AND (enr.id IS NOT NULL OR
-  (b.deleted_at IS NULL AND b.status='concluded' AND b.access_mode='concluded_members_readonly')))`;
+  (b.deleted_at IS NULL AND ${concludedReadSql})))`;
 export const readingBodySql = () => `(${activeSql} AND ${authenticatedBodySql})`;
 
 // For callers that have already authenticated the viewer.
 export const READING_GATE_SQL = authenticatedBodySql;
+
+// n = notification, mb = target bubble. On soft deletion only enrollment survives.
+// The historical author exception never overrides a takedown.
+export const readingNotificationSql = () => `EXISTS (
+  SELECT 1 FROM reading_chapters ch
+  JOIN reading_books b ON b.id=ch.book_id
+  LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=n.recipient_user_id
+  WHERE ch.id=mb.target_id AND ${readingLiveSql}
+    AND (enr.id IS NOT NULL OR (b.deleted_at IS NULL AND
+      (${concludedReadSql} OR mb.user_id=n.recipient_user_id)))
+)`;
 
 export function readingLive(book: ReadingBookRow) {
   return (

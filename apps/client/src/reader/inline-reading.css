@@ -10,11 +10,13 @@
     U+FF0C, U+FF1A-FF1B, U+FF1F;
 }
 
-.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose {
+.reader-track[data-reading-focus="true"]
+  .reader-paragraph:not([data-focused], [data-page-focus], [data-jump-focus])
+  .ps-prose {
   color: var(--ink-secondary);
 }
 
-.reader-track[data-reading-focus="true"] .reader-paragraph:not([data-focused]) .ps-prose mark {
+.reader-track[data-reading-focus="true"] .reader-paragraph .ps-prose mark {
   color: var(--ink-primary);
 }
 
@@ -75,13 +77,18 @@
 
 /* 打开书时轻轻标出上次读到的那句，随后退去 */
 .reader-cue {
-  border-radius: 3px;
+  border-radius: var(--ps-radius-control);
   animation: reader-cue 2.6s ease-out both;
+}
+/* A filled mark already supplies the background. A second tint loses contrast in extra dim. */
+.reader-mark[data-style="fill"] .reader-cue {
+  animation: none;
 }
 @keyframes reader-cue {
   0%,
   45% {
-    background-color: color-mix(in oklab, var(--accent-vermilion) 20%, transparent);
+    color: var(--ink-primary);
+    background-color: color-mix(in oklab, var(--accent-vermilion) 14%, transparent);
   }
   100% {
     background-color: transparent;
@@ -126,10 +133,11 @@
   overflow: auto;
   padding: 16px;
   border: 1px solid var(--border-control);
-  border-radius: 10px;
+  border-radius: var(--ps-radius-float, 12px);
+  overscroll-behavior: contain;
   background: var(--bg-sheet);
   color: var(--ink-primary);
-  box-shadow: 0 10px 30px color-mix(in oklab, var(--ink-primary) 18%, transparent);
+  box-shadow: var(--ps-shadow-float);
   font: 500 15px/1.7 var(--font-body-serif);
 }
 
@@ -138,11 +146,42 @@
   text-indent: 0;
 }
 
-.inline-note-popover--sheet {
-  border-radius: 14px 14px 0 0;
+.reader-paragraph .inline-note-popover[data-sheet] {
+  border-radius: var(--ps-radius-drawer, 16px) var(--ps-radius-drawer, 16px) 0 0;
 }
 
+/* This text lives in the reserved folio gutter, outside the selectable track. */
+.reader-canvas[data-gesture-hint]::after {
+  content: attr(data-gesture-hint);
+  position: absolute;
+  inset: auto var(--reader-right) calc(var(--reader-bottom) + 7px) var(--reader-left);
+  margin-inline: auto;
+  width: fit-content;
+  max-width: calc(100% - var(--reader-left) - var(--reader-right) - 8px);
+  padding: 6px 12px;
+  border-radius: 9999px;
+  background: var(--bg-whisper);
+  color: var(--ink-primary);
+  font: 500 12px/1.5 var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+.reader-canvas[data-gesture-hint] .reader-folio {
+  visibility: hidden;
+}
+.reader-canvas[data-hint-fading]::after {
+  opacity: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reader-canvas[data-gesture-hint]::after {
+    transition: opacity 160ms ease-out;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
+  .reader-cue {
+    animation: none;
+  }
   .reader-track[data-reading-focus="true"] .reader-paragraph {
     transition: none;
   }

@@ -2,20 +2,58 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Icon } from "@/components/primitives";
 
 export const field =
-  "block w-full min-w-0 min-h-11 rounded-[10px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 text-base text-[var(--ink-primary)]";
+  "block w-full min-w-0 min-h-11 rounded-[2px] border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2 text-base text-[var(--ink-primary)]";
 export const control =
-  "ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-full border-0 bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] disabled:cursor-default disabled:opacity-60";
+  "ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-[2px] border-0 bg-transparent px-2 text-[13px] text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] disabled:cursor-default disabled:bg-[var(--bg-whisper)] disabled:text-[var(--ink-muted)]";
 export const pill =
-  "ps-ui-label inline-flex min-h-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-full border px-3 text-[13px] whitespace-nowrap disabled:cursor-default";
+  "ps-ui-label inline-flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-1 rounded-[2px] border border-[var(--border-hair)] px-3 text-[13px] whitespace-nowrap disabled:cursor-default";
 export const selected =
-  "border-[var(--ps-border-card-strong)] bg-[var(--bg-sheet)] text-[var(--ink-primary)] shadow-xs";
+  "border-[var(--ink-primary)] bg-[var(--bg-sheet)] text-[var(--ink-primary)]";
 export const quiet =
-  "border-transparent bg-transparent text-[var(--ink-muted)] hover:bg-[var(--bg-whisper)]";
+  "border-transparent bg-transparent text-[var(--ink-secondary)] hover:border-[var(--border-hair)] hover:bg-[var(--bg-whisper)]";
+
+// Keep these treatments local to co-reading. Other spaces share the controls above.
+export const readingPrimary =
+  "ps-ui-label ps-pressable inline-flex min-h-11 min-w-11 cursor-pointer items-center justify-center gap-1.5 rounded-[5px] border-0 bg-[var(--ink-primary)] px-4 py-2 text-[14px] text-[var(--bg-page)] disabled:cursor-default disabled:bg-[var(--bg-whisper)] disabled:text-[var(--ink-secondary)]";
+export const readingWish =
+  "ps-pressable rounded-[5px]! border-0! bg-transparent! text-[13px]! text-[var(--ink-secondary)]! hover:bg-[var(--bg-whisper)]! aria-pressed:text-[var(--accent-vermilion-ink)]!";
+export const readingTag =
+  "ps-ui-label shrink-0 rounded-full bg-[var(--bg-whisper)] px-2 py-1 text-[12px] text-[var(--ink-secondary)]";
+
+export function RetryBanner({
+  message,
+  onRetry,
+  pending = false,
+}: {
+  message: string;
+  onRetry: () => void;
+  pending?: boolean;
+}) {
+  return (
+    <div className="ps-ui-label flex min-h-11 min-w-0 items-center justify-between gap-2 text-[13px] text-[var(--ink-secondary)]">
+      <span role="status" className="min-w-0 text-pretty">
+        {message}
+      </span>
+      <button type="button" className={control} disabled={pending} onClick={onRetry}>
+        {pending ? "重试中…" : "重试"}
+      </button>
+    </div>
+  );
+}
+
+export function visibleText(value: string | null | undefined) {
+  return (value ?? "").replace(/\u0000/gu, "").trim();
+}
+
+export function hasNul(value: string | null | undefined) {
+  return (value ?? "").includes("\u0000");
+}
 
 export function usePendingAction() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const busy = useRef(false);
+  const queued = useRef<{ start: () => Promise<void>; message: string } | null>(null);
   const mounted = useRef(false);
   useEffect(() => {
     mounted.current = true;
@@ -23,20 +61,38 @@ export function usePendingAction() {
       mounted.current = false;
     };
   }, []);
-  async function run<T>(action: () => T, message: string, onSuccess?: (value: Awaited<T>) => void) {
-    if (busy.current) return;
+  async function start(job: { start: () => Promise<void>; message: string }) {
     busy.current = true;
     setError("");
     setPending(true);
     try {
-      const result = await action();
-      if (mounted.current) onSuccess?.(result);
+      await job.start();
     } catch {
-      if (mounted.current) setError(message);
+      if (mounted.current) setError(job.message);
     } finally {
       busy.current = false;
-      if (mounted.current) setPending(false);
+      if (!mounted.current) return;
+      const next = queued.current;
+      queued.current = null;
+      if (next) void start(next);
+      else setPending(false);
     }
+  }
+  function run<T>(action: () => T, message: string, onSuccess?: (value: Awaited<T>) => void) {
+    const job = {
+      message,
+      start: async () => {
+        const result = await action();
+        if (mounted.current) onSuccess?.(result);
+      },
+    };
+    if (busy.current) {
+      // Filter and sort controls can issue a newer request while the previous
+      // one is still settling. Keep only the newest intent for this control.
+      queued.current = job;
+      return;
+    }
+    void start(job);
   }
   return { pending, error, run };
 }
@@ -45,7 +101,7 @@ export function LoadingPlate({ children }: { children: ReactNode }) {
   return (
     <p
       role="status"
-      className="ps-display-title m-0 flex min-h-[220px] items-center justify-center gap-3 text-[16px] text-[var(--ink-secondary)]"
+      className="ps-display-title m-0 flex min-h-[112px] items-center justify-center gap-3 text-[16px] text-[var(--ink-secondary)] sm:min-h-[220px]"
     >
       <span aria-hidden="true" className="h-px w-6 bg-[var(--border-control)]" />
       {children}
@@ -105,14 +161,16 @@ export function ReplyForm({
 }) {
   const [draft, setDraft] = useState("");
   const { run, error, pending } = usePendingAction();
-  const body = draft.trim();
+  const body = visibleText(draft);
   const tooLong = body.length > limit;
+  const hasInvalidText = hasNul(draft);
   return (
     <form
       aria-busy={pending}
       onSubmit={(e) => {
         e.preventDefault();
-        if (body && !tooLong) void run(() => onSend(body), "回应未发送，请重试。", onSent);
+        if (body && !tooLong && !hasInvalidText)
+          void run(() => onSend(body), "回应未发送，请重试。", onSent);
       }}
     >
       <div className="flex items-end gap-2">
@@ -129,14 +187,18 @@ export function ReplyForm({
         </label>
         <button
           type="submit"
-          disabled={pending || !body || tooLong}
-          className={pill + " " + selected}
+          disabled={pending || !body || tooLong || hasInvalidText}
+          className="ps-action-btn ps-focus-inset ps-pressable inline-flex shrink-0 items-center justify-center gap-1 px-3 text-[13px] disabled:cursor-default disabled:bg-[var(--bg-whisper)] disabled:text-[var(--ink-muted)]"
         >
           <Icon name="send" size={15} />
           {pending ? "发送中…" : "发送"}
         </button>
       </div>
-      <Feedback error={tooLong ? `回应请控制在 ${limit} 字以内。` : error} />
+      <Feedback
+        error={
+          hasInvalidText ? "回应含有无效字符。" : tooLong ? `回应请控制在 ${limit} 字以内。` : error
+        }
+      />
     </form>
   );
 }

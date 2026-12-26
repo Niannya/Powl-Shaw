@@ -212,7 +212,7 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                         <h2 className="m-0 font-[family-name:var(--font-display-serif)] text-[clamp(1.65rem,3vw,2.35rem)] font-normal leading-[1.3] tracking-[0.03em] text-[var(--ink-primary)]">
                           <Link
                             href={`/reading/${encodeURIComponent(book.slug)}`}
-                            className="text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                            className="ps-tap-44 inline-flex items-center max-w-full text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
                           >
                             {book.title}
                           </Link>
@@ -339,9 +339,9 @@ export function ReadingHallClient({ books, privateContext }: Readonly<ReadingHal
                             </span>
                             <Link
                               href={`/reading/${encodeURIComponent(book.slug)}`}
-                              className="ps-work-row-title font-[family-name:var(--font-display-serif)] text-[1.12rem] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
+                              className="ps-tap-44 inline-flex items-center max-w-full font-[family-name:var(--font-display-serif)] text-[1.12rem] text-[var(--ink-primary)] no-underline hover:text-[var(--accent-vermilion-ink)]"
                             >
-                              {book.title}
+                              <span className="ps-work-row-title">{book.title}</span>
                             </Link>
                             <span className="font-[family-name:var(--font-marginalia)] text-[0.88rem] text-[var(--ink-muted)]">
                               {book.bookAuthor}

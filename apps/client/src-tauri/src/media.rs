@@ -9,10 +9,11 @@ use serde_json::{Value as V, json};
 use std::{
     collections::HashMap,
     fs::{self, File},
-    io::{Read, Write},
-    path::Path,
+    io::{self, Read, Seek, Write},
+    path::{Path, PathBuf},
     time::Duration,
 };
+use tempfile::{NamedTempFile, TempPath};
 use uuid::Uuid;
 
 fn decode(encoded: &str, limit: usize) -> Result<Vec<u8>> {
@@ -50,35 +51,175 @@ pub fn png(filename: &str, encoded: &str) -> Result<(String, Vec<u8>)> {
         .unwrap_or_default();
     Ok((format!("{}.png", clean_name(stem)), bytes))
 }
-fn font_format(ext: &str) -> Result<(&'static str, &'static [u8])> {
+const MAX_FONT_BYTES: u64 = 96 << 20;
+const TTF_MAGICS: &[[u8; 4]] = &[*b"\x00\x01\x00\x00", *b"true", *b"typ1"];
+const OTF_MAGICS: &[[u8; 4]] = &[*b"OTTO", *b"\x00\x01\x00\x00"];
+const WOFF_MAGICS: &[[u8; 4]] = &[*b"wOFF"];
+const WOFF2_MAGICS: &[[u8; 4]] = &[*b"wOF2"];
+const TTC_MAGICS: &[[u8; 4]] = &[*b"ttcf"];
+
+fn font_format(ext: &str) -> Result<(&'static str, &'static [[u8; 4]])> {
     match ext {
-        "ttf" => Ok(("font/ttf", b"\x00\x01\x00\x00")),
-        "otf" => Ok(("font/otf", b"OTTO")),
-        "woff2" => Ok(("font/woff2", b"wOF2")),
+        "ttf" => Ok(("font/ttf", TTF_MAGICS)),
+        "otf" => Ok(("font/otf", OTF_MAGICS)),
+        "woff" => Ok(("font/woff", WOFF_MAGICS)),
+        "woff2" => Ok(("font/woff2", WOFF2_MAGICS)),
+        "ttc" => Ok(("font/collection", TTC_MAGICS)),
         _ => anyhow::bail!("font format"),
     }
 }
+
+fn check_font_header(ext: &str, bytes: &[u8]) -> Result<&'static str> {
+    let (mime, signatures) = font_format(ext)?;
+    ensure!(
+        signatures.iter().any(|magic| bytes.starts_with(magic)),
+        "invalid font header"
+    );
+    Ok(mime)
+}
+
+fn font_dir(c: &Client) -> Result<PathBuf> {
+    let dir = c.personal.dir.join("fonts");
+    ensure!(c.personal.scope == "device" && c.personal.dir.symlink_metadata()?.is_dir());
+    ensure!(dir.symlink_metadata()?.is_dir());
+    Ok(dir)
+}
+
+// Read only the header when listing fonts. The loader rechecks the file at use time.
+fn open_font(path: &Path, ext: &str) -> Result<(File, u64, &'static str)> {
+    ensure!(path.symlink_metadata()?.is_file());
+    let mut file = File::open(path)?;
+    let metadata = file.metadata()?;
+    let len = metadata.len();
+    ensure!(
+        metadata.is_file() && (12..=MAX_FONT_BYTES).contains(&len),
+        "invalid font size"
+    );
+    let mut header = [0; 4];
+    file.read_exact(&mut header)?;
+    let mime = check_font_header(ext, &header)?;
+    file.rewind()?;
+    Ok((file, len, mime))
+}
+
 fn named_file(name: &str) -> Result<(String, String)> {
     let (stem, ext) = name.rsplit_once('.').context("extension")?;
     ensure!(ext.len() <= 8 && ext.bytes().all(|b| b.is_ascii_alphanumeric()));
     Ok((clean_name(stem), ext.to_ascii_lowercase()))
 }
 
+fn register_font(
+    c: &mut Client,
+    dir: &Path,
+    id: &str,
+    filename: &str,
+    staged: Option<(TempPath, u64)>,
+) -> Result<V> {
+    let (name, ext) = named_file(filename)?;
+    let path = dir.join(format!("{id}_{filename}"));
+    let source = staged
+        .as_ref()
+        .map_or(path.as_path(), |(tmp, _)| tmp.as_ref());
+    let (_, len, mime) = open_font(source, &ext)?;
+    let importing = staged.is_some();
+    if let Some((tmp, expected)) = staged {
+        ensure!(len == expected, "incomplete font");
+        tmp.persist_noclobber(&path)?;
+    }
+    let slot = format!("font:{id}");
+    let token = if let Some(t) = c.sessions.get(&slot).filter(|t| c.host.has_session(t)) {
+        t.clone()
+    } else {
+        let file_path = path.clone();
+        let loader: Loader = Box::new(move || {
+            ensure!(
+                file_path
+                    .parent()
+                    .context("font directory")?
+                    .symlink_metadata()?
+                    .is_dir()
+            );
+            let (mut file, size, _) = open_font(&file_path, &ext)?;
+            ensure!(size == len);
+            let mut bytes = vec![0; len as usize];
+            file.read_exact(&mut bytes)?;
+            check_font_header(&ext, &bytes)?;
+            Ok(Resource {
+                mime: mime.into(),
+                bytes,
+            })
+        });
+        let t = c
+            .host
+            .open_pages(&slot, HashMap::from([("font".into(), loader)]))
+            .inspect_err(|_| {
+                if importing {
+                    let _ = fs::remove_file(&path);
+                }
+            })?;
+        c.sessions.insert(slot, t.clone());
+        t
+    };
+    Ok(
+        json!({"id":id,"name":name,"family":format!("PowlShawCustom_{id}"),"fileName":filename,"url":reader::url(&token,"font"),"bytes":len}),
+    )
+}
+
+fn copy_font(c: &mut Client, name: &str, ext: &str, input: impl Read, len: u64) -> Result<V> {
+    let dir = font_dir(c)?;
+    let mut tmp = NamedTempFile::new_in(&dir)?;
+    let copied = io::copy(&mut input.take(MAX_FONT_BYTES + 1), &mut tmp)?;
+    ensure!(
+        copied == len && copied <= MAX_FONT_BYTES,
+        "font size changed"
+    );
+    tmp.as_file().sync_all()?;
+    register_font(
+        c,
+        &dir,
+        &Uuid::new_v4().simple().to_string(),
+        &format!("{name}.{ext}"),
+        Some((tmp.into_temp_path(), len)),
+    )
+}
+
+/// Import an absolute local file selected by the native picker. SAF streams use chunks.
+pub fn fonts_import_from_path(c: &mut Client, path_str: &str) -> Result<V> {
+    let path = Path::new(path_str);
+    ensure!(path.is_absolute(), "local font path required");
+    #[cfg(windows)]
+    ensure!(
+        matches!(path.components().next(), Some(std::path::Component::Prefix(p))
+        if matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    );
+    let (name, ext) = named_file(
+        path.file_name()
+            .and_then(|f| f.to_str())
+            .context("filename")?,
+    )?;
+    font_format(&ext)?;
+    let (file, len, _) = open_font(path, &ext)?;
+    copy_font(c, &name, &ext, file, len)
+}
+
 pub fn fonts(c: &mut Client, command: &str, args: &V) -> Result<V> {
-    let dir = c.personal.dir.join("fonts");
-    ensure!(!dir.is_symlink() && dir.is_dir());
-    let mut imported = None;
-    if command == "fonts_import_custom" {
-        let (name, ext) = named_file(text(args, "filename")?)?;
-        let (_, magic) = font_format(&ext)?;
-        let bytes = decode(text(args, "base64Font")?, 32 << 20)?;
-        ensure!(bytes.len() >= 12 && bytes.starts_with(magic));
-        let id = Uuid::new_v4().simple().to_string();
-        let mut tmp = tempfile::NamedTempFile::new_in(&dir)?;
-        tmp.write_all(&bytes)?;
-        tmp.as_file().sync_all()?;
-        tmp.persist_noclobber(dir.join(format!("{id}_{name}.{ext}")))?;
-        imported = Some(id);
+    match command {
+        "fonts_import_from_path" => return fonts_import_from_path(c, text(args, "path")?),
+        "fonts_import_chunk" => return fonts_import_chunk(c, args),
+        "fonts_import_custom" => {
+            let (name, ext) = named_file(text(args, "filename")?)?;
+            font_format(&ext)?;
+            let bytes = decode(text(args, "base64Font")?, MAX_FONT_BYTES as usize)?;
+            ensure!(bytes.len() >= 12, "invalid font size");
+            check_font_header(&ext, &bytes)?;
+            return copy_font(c, &name, &ext, bytes.as_slice(), bytes.len() as u64);
+        }
+        "fonts_list_custom" | "fonts_remove_custom" => {}
+        _ => anyhow::bail!("unknown font"),
+    }
+    let dir = font_dir(c)?;
+    if command == "fonts_list_custom" {
+        prune_abandoned_drops(&dir);
     }
     let mut result = vec![];
     for entry in fs::read_dir(&dir)? {
@@ -104,45 +245,9 @@ pub fn fonts(c: &mut Client, command: &str, args: &V) -> Result<V> {
             }
             continue;
         }
-        if imported.as_ref().is_some_and(|key| key != id) {
-            continue;
+        if let Ok(font) = register_font(c, &dir, id, filename, None) {
+            result.push(font);
         }
-        let Ok((name, ext)) = named_file(filename) else {
-            continue;
-        };
-        let Ok((mime, magic)) = font_format(&ext) else {
-            continue;
-        };
-        let len = entry.metadata()?.len();
-        if !(12..=32 << 20).contains(&len) {
-            continue;
-        }
-        let token = if let Some(t) = c.sessions.get(&slot) {
-            t.clone()
-        } else {
-            let path = entry.path();
-            let loader: Loader = Box::new(move || {
-                ensure!(!path.is_symlink());
-                let mut bytes = vec![];
-                File::open(&path)?
-                    .take((32 << 20) + 1)
-                    .read_to_end(&mut bytes)?;
-                ensure!(bytes.len() as u64 == len && bytes.starts_with(magic));
-                Ok(Resource {
-                    mime: mime.into(),
-                    bytes,
-                })
-            });
-            let t = c
-                .host
-                .open_pages(&slot, HashMap::from([("font".into(), loader)]))?;
-            c.sessions.insert(slot, t.clone());
-            t
-        };
-        result.push(json!({"id":id,"name":name,"family":format!("PowlShawCustom_{id}"),"fileName":filename,"url":reader::url(&token,"font"),"bytes":len}));
-    }
-    if imported.is_some() {
-        return result.pop().context("font");
     }
     ensure!(command == "fonts_list_custom", "unknown font");
     result.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
@@ -197,13 +302,13 @@ pub(crate) fn prune_abandoned_drops(root: &Path) {
     }
 }
 
-fn import_chunk(p: &mut ps_db::Partition, file: &V) -> Result<Option<String>> {
-    let offset = file["offset"].as_u64().unwrap_or(0);
-    let transfer = file["transferId"]
-        .as_str()
-        .map(Uuid::parse_str)
-        .transpose()?;
-    let dir = p.dir.join(format!(
+fn with_drop<T>(
+    root: &Path,
+    transfer: Option<Uuid>,
+    offset: u64,
+    write: impl FnOnce(&Path) -> Result<Option<T>>,
+) -> Result<Option<T>> {
+    let dir = root.join(format!(
         "drop-{}",
         transfer.unwrap_or_else(Uuid::new_v4).simple()
     ));
@@ -212,7 +317,78 @@ fn import_chunk(p: &mut ps_db::Partition, file: &V) -> Result<Option<String>> {
         fs::create_dir(&dir)?;
     }
     ensure!(dir.symlink_metadata()?.is_dir());
-    let result = (|| -> Result<Option<String>> {
+    let result = write(&dir);
+    if !matches!(result, Ok(None)) {
+        let _ = clear_drop(&dir, false);
+    }
+    result
+}
+
+fn append_chunk(path: &Path, offset: u64, bytes: &[u8]) -> Result<File> {
+    if offset != 0 {
+        ensure!(path.symlink_metadata()?.is_file());
+    }
+    let mut out = File::options()
+        .create_new(offset == 0)
+        .append(true)
+        .open(path)?;
+    ensure!(out.metadata()?.len() == offset);
+    out.write_all(bytes)?;
+    Ok(out)
+}
+
+/// Append up to 4 MiB of decoded data. Reuse the UUID, filename and total;
+/// the result is null until the final chunk publishes the font descriptor.
+pub fn fonts_import_chunk(c: &mut Client, args: &V) -> Result<V> {
+    let root = font_dir(c)?;
+    let offset = args["offset"].as_u64().context("offset")?;
+    let transfer = Uuid::parse_str(text(args, "transferId")?)?;
+    if offset == 0 {
+        prune_abandoned_drops(&root);
+    }
+    // Separate from book drops. Including the declared length in the staging
+    // name prevents a retry from silently shortening a partial upload.
+    let font = with_drop(&root, Some(transfer), offset, |dir| {
+        let (name, ext) = named_file(text(args, "filename")?)?;
+        font_format(&ext)?;
+        let total = args["total"].as_u64().context("total")?;
+        ensure!(
+            (12..=MAX_FONT_BYTES).contains(&total) && offset < total,
+            "invalid font size"
+        );
+        let bytes = decode(text(args, "base64")?, 4 << 20)?;
+        ensure!(bytes.len() as u64 <= total - offset, "invalid font chunk");
+        if offset == 0 && bytes.len() >= 4 {
+            check_font_header(&ext, &bytes)?;
+        }
+        let filename = format!("{name}.{ext}");
+        let path = dir.join(format!("{total}_{filename}"));
+        let out = append_chunk(&path, offset, &bytes)?;
+        if offset + bytes.len() as u64 != total {
+            return Ok(None);
+        }
+        out.sync_all()?;
+        drop(out);
+        let tmp = TempPath::try_from_path(path)?;
+        register_font(
+            c,
+            &root,
+            &Uuid::new_v4().simple().to_string(),
+            &filename,
+            Some((tmp, total)),
+        )
+        .map(Some)
+    })?;
+    Ok(font.unwrap_or(V::Null))
+}
+
+fn import_chunk(p: &mut ps_db::Partition, file: &V) -> Result<Option<String>> {
+    let offset = file["offset"].as_u64().unwrap_or(0);
+    let transfer = file["transferId"]
+        .as_str()
+        .map(Uuid::parse_str)
+        .transpose()?;
+    with_drop(&p.dir.clone(), transfer, offset, |dir| {
         let raw_name = text(file, "filename")?;
         let (stem, ext) = raw_name
             .rsplit_once('.')
@@ -229,16 +405,7 @@ fn import_chunk(p: &mut ps_db::Partition, file: &V) -> Result<Option<String>> {
         );
         let complete = offset + bytes.len() as u64 == total;
         ensure!(complete || transfer.is_some(), "missing transfer ID");
-        if offset != 0 {
-            ensure!(path.symlink_metadata()?.is_file());
-        }
-        let mut out = File::options()
-            .create_new(offset == 0)
-            .append(true)
-            .open(&path)?;
-        ensure!(out.metadata()?.len() == offset);
-        out.write_all(&bytes)?;
-        drop(out);
+        drop(append_chunk(&path, offset, &bytes)?);
         if complete {
             Ok(Some(ps_importer::import(
                 p,
@@ -248,11 +415,7 @@ fn import_chunk(p: &mut ps_db::Partition, file: &V) -> Result<Option<String>> {
         } else {
             Ok(None)
         }
-    })();
-    if !matches!(result, Ok(None)) {
-        let _ = clear_drop(&dir, false);
-    }
-    result
+    })
 }
 
 /// WebView drops supply bytes, never trusted filesystem paths. Chunks keep
@@ -288,6 +451,127 @@ pub fn import_files(p: &mut ps_db::Partition, files: &V) -> Result<Vec<String>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn font_signatures_match_their_extensions() -> Result<()> {
+        for (ext, magic, mime) in [
+            ("ttf", b"\x00\x01\x00\x00", "font/ttf"),
+            ("ttf", b"true", "font/ttf"),
+            ("ttf", b"typ1", "font/ttf"),
+            ("otf", b"OTTO", "font/otf"),
+            ("otf", b"\x00\x01\x00\x00", "font/otf"),
+            ("woff", b"wOFF", "font/woff"),
+            ("woff2", b"wOF2", "font/woff2"),
+            ("ttc", b"ttcf", "font/collection"),
+        ] {
+            assert_eq!(check_font_header(ext, magic)?, mime);
+            assert!(check_font_header(ext, b"bad!").is_err());
+        }
+        assert!(check_font_header("woff2", b"wOFF").is_err());
+        assert!(check_font_header("otf", b"true").is_err());
+        assert!(check_font_header("bin", b"ttcf").is_err());
+        assert_eq!(named_file("../霞鹜文楷.TTF")?.0, "霞鹜文楷");
+        Ok(())
+    }
+
+    #[cfg(desktop)]
+    fn font_client(root: &Path) -> Result<Client> {
+        Ok(Client {
+            root: root.to_owned(),
+            personal: ps_db::Partition::open(&root.join("personal"), "device")?,
+            account: None,
+            vault: ps_keystore::native::SystemStore,
+            host: Default::default(),
+            sessions: Default::default(),
+            reconciler: Default::default(),
+            epoch: Default::default(),
+            verified: false,
+        })
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn all_font_imports_survive_restart_and_keep_their_names() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut c = font_client(root.path())?;
+        let path = root.path().join("霞鹜文楷.TTF");
+        fs::write(&path, b"true12345678")?;
+        let local = fonts_import_from_path(&mut c, path.to_str().unwrap())?;
+        assert_eq!(local["name"], "霞鹜文楷");
+        assert_eq!(local["fileName"], "霞鹜文楷.ttf");
+        let web = fonts(
+            &mut c,
+            "fonts_import_custom",
+            &json!({
+                "filename": "Web.woff", "base64Font": STANDARD.encode(b"wOFF12345678")
+            }),
+        )?;
+        let mut chunk = json!({"transferId":Uuid::new_v4().to_string(), "filename":"合辑.ttc",
+            "offset":0, "total":12, "base64":STANDARD.encode(b"tt")});
+        assert!(fonts_import_chunk(&mut c, &chunk)?.is_null());
+        assert_eq!(
+            fonts(&mut c, "fonts_list_custom", &json!({}))?
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        chunk["offset"] = json!(2);
+        chunk["base64"] = json!(STANDARD.encode(b"cf12345678"));
+        let collection = fonts_import_chunk(&mut c, &chunk)?;
+        drop(c);
+
+        let mut c = font_client(root.path())?;
+        let list = fonts(&mut c, "fonts_list_custom", &json!({}))?;
+        let list = list.as_array().unwrap();
+        assert_eq!(list.len(), 3);
+        for (before, mime) in [
+            (local, "font/ttf"),
+            (web, "font/woff"),
+            (collection, "font/collection"),
+        ] {
+            let font = list.iter().find(|item| item["id"] == before["id"]).unwrap();
+            for key in ["name", "family", "fileName", "bytes"] {
+                assert_eq!(font[key], before[key]);
+            }
+            assert_eq!(font["bytes"], 12);
+            assert_ne!(font["url"], before["url"]);
+            let body = c.host.handle(font["url"].as_str().unwrap())?.body;
+            assert_eq!(body.mime, mime);
+            assert_eq!(body.bytes.len(), 12);
+        }
+        Ok(())
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn failed_font_chunks_cannot_publish_partial_files() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let mut c = font_client(root.path())?;
+        let dir = font_dir(&c)?;
+        let mut chunk = json!({"transferId":Uuid::new_v4().to_string(), "filename":"a.otf",
+            "offset":0, "total":12, "base64":STANDARD.encode(b"OTTO")});
+        assert!(fonts_import_chunk(&mut c, &chunk)?.is_null());
+        assert!(fonts_import_chunk(&mut c, &chunk).is_err());
+        assert_eq!(fs::read_dir(&dir)?.count(), 1);
+        chunk["offset"] = json!(5);
+        assert!(fonts_import_chunk(&mut c, &chunk).is_err());
+        assert_eq!(fs::read_dir(&dir)?.count(), 0);
+        chunk["offset"] = json!(0);
+        chunk["total"] = json!(MAX_FONT_BYTES + 1);
+        assert!(fonts_import_chunk(&mut c, &chunk).is_err());
+        chunk["total"] = json!(12);
+        chunk["base64"] = json!(STANDARD.encode(b"ttcf12345678"));
+        assert!(fonts_import_chunk(&mut c, &chunk).is_err());
+        assert_eq!(fs::read_dir(&dir)?.count(), 0);
+        fs::write(
+            dir.join(format!("{}_bad.otf", Uuid::new_v4().simple())),
+            b"ttcf12345678",
+        )?;
+        assert_eq!(fonts(&mut c, "fonts_list_custom", &json!({}))?, json!([]));
+        Ok(())
+    }
+
     #[test]
     fn png_header_length_and_basename() -> Result<()> {
         let valid = STANDARD.encode(b"\x89PNG\r\n\x1a\n");
@@ -328,7 +612,7 @@ mod tests {
         assert!(import_files(&mut p, &json!([file])).is_err());
         assert!(!p.dir.join(format!("drop-{}", transfer.simple())).exists());
         let mixed = json!([
-            {"filename":"bad.epub","base64":"YWJj"},
+            {"filename":"bad.epub","base64":"YmFkAGJpbg=="},
             {"filename":"book.txt","base64":"YWJjZGVm"}
         ]);
         assert_eq!(import_files(&mut p, &mixed)?.len(), 1);

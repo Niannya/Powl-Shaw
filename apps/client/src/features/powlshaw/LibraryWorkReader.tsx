@@ -8,11 +8,12 @@ import {
   type CSSProperties,
   type ComponentProps,
 } from "react";
-import { ArictiaButton, Icon, TopProgressThread } from "@/components/primitives";
+import { Icon, TopProgressThread } from "@/components/primitives";
 import {
   getReadingSurfaceCssVars,
   opticalFontSize,
   resolveReadingPaperPalette,
+  resolveShellSurfaceHex,
 } from "@/lib/v3-tokens";
 import { getClientPort, useBackHandler } from "@/ports/client-port";
 import type { LibraryWorkContent, ReaderTypographyPrefs } from "@/ports/types";
@@ -24,6 +25,7 @@ import {
   type TypographyPage,
 } from "@/reader/ReaderTypographyDrawer";
 import { readerKeyBlocked, useReaderInputs } from "@/reader/ReaderNavigation";
+import { useReaderSelectionMenu } from "@/reader/ReaderSelection";
 import "@/reader/reader.css";
 import { control, Feedback } from "../coreading/CommunityControls";
 import type { PowlshawSpaceViewProps } from "./PowlshawSpaceView";
@@ -37,7 +39,12 @@ import {
 } from "./LibraryReaderDrawers";
 import { RichEditorialHtml, EditorialMediaOverlay, type EditorialMedia } from "./RichEditorialHtml";
 import { chapterOf, readPlace, savePlace, type WorkTarget } from "./libraryHistory";
-import { useLibraryPages, usePassage, visibleExcerpt } from "./useLibraryPages";
+import {
+  excludedExcerptContent,
+  useLibraryPages,
+  usePassage,
+  visibleExcerpt,
+} from "./useLibraryPages";
 
 type Props = {
   view: PowlshawSpaceViewProps;
@@ -63,6 +70,20 @@ type RequestPlace = {
   focusFrame?: HTMLDivElement | null;
   toc?: TocAction | undefined;
 };
+
+// Check the live range before dismissing the selection. A range can cross a
+// concealed span even when both endpoints are in ordinary text.
+function canQuotePassage(frame: HTMLElement | null, text: string) {
+  const prose = frame?.querySelector(".ps-editorial-html");
+  const selection = window.getSelection();
+  if (!prose || selection?.rangeCount !== 1 || selection.toString().trim() !== text) return false;
+  const range = selection.getRangeAt(0);
+  if (!prose.contains(range.commonAncestorContainer)) return false;
+  for (const hidden of prose.querySelectorAll(excludedExcerptContent)) {
+    if (range.intersectsNode(hidden)) return false;
+  }
+  return true;
+}
 
 function useLibraryChapter({ target, view, onOpened }: Props) {
   const [request, load] = useState<RequestPlace>(() => {
@@ -220,21 +241,33 @@ function LibraryReaderSession(props: Props) {
   } = useLibraryChapter(props);
   const dialog = useRef<HTMLDialogElement>(null);
   const surface = useRef<HTMLDivElement>(null);
-  const [localPrefs, setLocalPrefs] = useState(view.readerPrefs);
+  // Paper belongs to this open Library reader. Never rewrite the user's saved reader paper.
+  const [localPrefs, setLocalPrefs] = useState<ReaderTypographyPrefs>(() => ({
+    ...view.readerPrefs,
+    dayPaper: "default",
+  }));
   const [localDark, setLocalDark] = useState(view.isDark);
-  const prefs = view.onUpdateReaderPrefs ? view.readerPrefs : localPrefs;
+  const prefs = view.onUpdateReaderPrefs
+    ? {
+        ...view.readerPrefs,
+        dayPaper: localPrefs.dayPaper,
+        nightPaper: localPrefs.nightPaper,
+        extraDim: localPrefs.extraDim,
+      }
+    : localPrefs;
   const dark = view.onToggleDark ? view.isDark : localDark;
   const [panel, setPanel] = useState<LibraryPanel | null>(null);
   const [origin, setOrigin] = useState<TocOrigin | null>(null);
   const [typePage, setTypePage] = useState<TypographyPage>("main");
   const [media, setMedia] = useState<EditorialMedia | null>(null);
-  const [excerpt, setExcerpt] = useState("");
+  const [excerpt, setExcerpt] = useState<{ quote: string; work: LibraryWorkContent } | null>(null);
   const [notice, notify] = useState("");
   const [hud, setHud] = useState(true);
   const [fullscreen, setFullscreen] = useState(false);
   const blocked = !!(panel || media || excerpt);
   const fonts = useMemo(() => readingFonts(view.customFonts), [view.customFonts]);
   const font = fonts.find((item) => item.key === prefs.fontKey) ?? fonts[0]!;
+  const proseFamily = prefs.usePublisherStyles ? "var(--font-body-serif)" : font.cssFamily;
   const palette = resolveReadingPaperPalette({
     isDark: dark,
     dayPaper: prefs.dayPaper,
@@ -243,14 +276,14 @@ function LibraryReaderSession(props: Props) {
   });
   const vars = {
     ...getReadingSurfaceCssVars(palette),
-    "--ps-reader-font": prefs.usePublisherStyles ? "var(--font-body-serif)" : font.cssFamily,
+    "--ps-reader-font": proseFamily,
     "--leaf-size":
       opticalFontSize(prefs.fontSizePx, prefs.usePublisherStyles ? 1 : font.opticalScale) + "px",
     "--leaf-leading": prefs.lineHeight,
     "--leaf-margin": { compact: 16, standard: 26, wide: 40 }[prefs.marginPreset] + "px",
     colorScheme: dark ? "dark" : "light",
   } as CSSProperties;
-  const pages = useLibraryPages(work, initial, prefs, font.cssFamily, () => {
+  const pages = useLibraryPages(work, initial, prefs, proseFamily, () => {
     if (!arrival || !work || arrival.origin.workSlug !== work.slug) return;
     if (arrival.kind === "jump") setOrigin((saved) => saved ?? arrival.origin);
     else if (chapterOf(work) === arrival.origin.chapter)
@@ -266,8 +299,12 @@ function LibraryReaderSession(props: Props) {
   const multi = (work?.toc.length ?? 0) > 1;
 
   function update(patch: Partial<ReaderTypographyPrefs>) {
-    if (view.onUpdateReaderPrefs) view.onUpdateReaderPrefs(patch);
-    else setLocalPrefs((old) => ({ ...old, ...patch }));
+    setLocalPrefs((old) => ({ ...old, ...patch }));
+    const shared = { ...patch };
+    delete shared.dayPaper;
+    delete shared.nightPaper;
+    delete shared.extraDim;
+    if (Object.keys(shared).length) view.onUpdateReaderPrefs?.(shared);
   }
   const controls = {
     book: { title: work?.title ?? target.title, author: authors },
@@ -289,6 +326,18 @@ function LibraryReaderSession(props: Props) {
     | "onNotify"
   > & { book: Pick<TypographyReader["book"], "title" | "author"> };
 
+  const syncChrome = useEffectEvent((hex: string, icons: boolean, hide: boolean) =>
+    view.onChromeSync?.(hex, icons, hide),
+  );
+  const restoreChrome = useEffectEvent(() => {
+    let shell = resolveShellSurfaceHex(view.interfacePaper ?? "washi", view.isDark);
+    const validHex = /^#[0-9a-f]{6}$/i;
+    if (!view.interfacePaper || !validHex.test(shell)) {
+      const page = getComputedStyle(document.documentElement).getPropertyValue("--bg-page").trim();
+      if (validHex.test(page)) shell = page;
+    }
+    if (validHex.test(shell)) syncChrome(shell, !view.isDark, false);
+  });
   useLayoutEffect(() => {
     const el = dialog.current!;
     el.showModal();
@@ -298,23 +347,38 @@ function LibraryReaderSession(props: Props) {
     return () => {
       document.removeEventListener("fullscreenchange", changed);
       el.close();
+      restoreChrome();
     };
   }, []);
-  const syncChrome = useEffectEvent((hex: string, icons: boolean, hide: boolean) =>
-    view.onChromeSync?.(hex, icons, hide),
-  );
-  const restoreChrome = useEffectEvent(() => {
-    const sheet = getComputedStyle(document.documentElement).getPropertyValue("--bg-sheet").trim();
-    syncChrome(sheet || palette.sheet, !view.isDark, false);
-  });
-  useEffect(() => () => restoreChrome(), []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     // Apply the paper after a simultaneous shell theme update has settled.
-    const id = requestAnimationFrame(() =>
-      syncChrome(palette.sheet, !dark, prefs.immersiveHideStatusBar),
-    );
-    return () => cancelAnimationFrame(id);
-  }, [palette.sheet, dark, prefs.immersiveHideStatusBar]);
+    const frameId = requestAnimationFrame(() => {
+      if (dialog.current?.open) syncChrome(palette.sheet, !dark, prefs.immersiveHideStatusBar);
+    });
+    // Escape, Android back and work replacement all disconnect this layout effect.
+    return () => cancelAnimationFrame(frameId);
+  }, [palette.sheet, dark, prefs.immersiveHideStatusBar, view.interfacePaper]);
+  useReaderSelectionMenu(dialog, view.onSelectionMenuSuppressed, blocked || !work);
+  const dock = useRef<HTMLDivElement>(null);
+  const bottomDock = passage?.dock === "bottom" && !blocked;
+  useLayoutEffect(() => {
+    const el = dock.current;
+    const visual = window.visualViewport;
+    if (!bottomDock || !el || !visual) return;
+    const measure = () => {
+      const occlusion = Math.max(0, window.innerHeight - visual.height - visual.offsetTop);
+      el.style.setProperty("--ps-viewport-occlusion", `${occlusion}px`);
+    };
+    measure();
+    visual.addEventListener("resize", measure);
+    visual.addEventListener("scroll", measure);
+    window.addEventListener("resize", measure);
+    return () => {
+      visual.removeEventListener("resize", measure);
+      visual.removeEventListener("scroll", measure);
+      window.removeEventListener("resize", measure);
+    };
+  }, [bottomDock]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => notify(""), 2600);
@@ -382,7 +446,7 @@ function LibraryReaderSession(props: Props) {
   }
   function back() {
     if (media) setMedia(null);
-    else if (excerpt) setExcerpt("");
+    else if (excerpt) setExcerpt(null);
     else if (panel === "type" && typePage !== "main") setTypePage("main");
     else if (panel) openPanel(null);
     else if (dismiss()) return;
@@ -430,9 +494,18 @@ function LibraryReaderSession(props: Props) {
     dismissSelection: dismiss,
   });
   function generate() {
-    const text = passage?.text || visibleExcerpt(frame.current);
+    if (!work || busy || failure) {
+      notify("正文暂时无法制作书摘图");
+      return;
+    }
+    if (passage && !canQuotePassage(frame.current, passage.text)) {
+      dismiss();
+      notify("请重新选择可见的正文");
+      return;
+    }
+    const text = passage?.text ?? visibleExcerpt(frame.current);
     openPanel(null);
-    if (text) setExcerpt(text);
+    if (text) setExcerpt({ quote: text, work });
     else notify("请先选中一段正文");
   }
   async function copyOrLookup(text: string, lookup: boolean) {
@@ -445,7 +518,7 @@ function LibraryReaderSession(props: Props) {
         notify("已复制");
       }
     } catch {
-      notify(lookup ? "暂时无法查词" : "复制失败，请使用系统菜单");
+      notify(lookup ? "暂时无法查词" : "复制失败，请重试");
     }
   }
   async function toggleFullscreen() {
@@ -459,6 +532,7 @@ function LibraryReaderSession(props: Props) {
     }
   }
   const pct = Math.round(ratio * 100);
+  const scrubValue = Math.round(ratio * 1000);
   const shown = (hud || !work) && !passage && !blocked;
   const actions = [
     { key: "toc", label: "目录", icon: "list" },
@@ -469,6 +543,7 @@ function LibraryReaderSession(props: Props) {
   return (
     <dialog
       ref={dialog}
+      data-ps-library-reader="true"
       aria-label={target.title}
       data-reading-surface="true"
       className="ps-library-dialog ps-reader-root"
@@ -478,7 +553,10 @@ function LibraryReaderSession(props: Props) {
         back();
       }}
     >
-      <div className="ps-library-surface" ref={surface}>
+      <div
+        className="ps-library-surface motion-safe:animate-[ps-panel-enter_180ms_ease-out]"
+        ref={surface}
+      >
         {!!view.customFonts?.length && <ReaderFontFaces fonts={view.customFonts} />}
         <div className="ps-work-loading">
           <TopProgressThread active={busy} />
@@ -495,7 +573,7 @@ function LibraryReaderSession(props: Props) {
               style={{ "--leaf-gap": pages.gap + "px" } as CSSProperties}
             >
               <div
-                className="ps-work-frame"
+                className="ps-work-frame pointer-coarse:bottom-[calc(var(--ps-safe-bottom)+64px)]!"
                 ref={frame}
                 onScroll={pages.onScroll}
                 onWheel={(event) => pages.onWheel(event, turn)}
@@ -527,56 +605,30 @@ function LibraryReaderSession(props: Props) {
             )}
           </>
         )}
-        <div className="ps-work-hud" data-visible={shown} inert={!shown}>
-          <header className="ps-work-top">
+        <div
+          className="ps-work-hud [&_button]:rounded-[var(--ps-radius-control)]!"
+          data-visible={shown}
+          inert={!shown}
+        >
+          <header className="ps-work-top gap-2">
             <button type="button" className={control} onClick={onClose} aria-label="返回">
               <Icon name="arrow-left" size={19} />
-              <span>返回</span>
             </button>
             <span className="ps-ui-label min-w-0 flex-1 truncate text-center">{title}</span>
             {work && (
-              <>
-                {(multi || origin) && (
-                  <button
-                    type="button"
-                    className={control}
-                    aria-label="目录"
-                    onClick={() => openPanel("toc")}
-                  >
-                    <Icon name="list" size={18} />
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={control + " relative"}
-                  aria-label="边注与关联"
-                  onClick={() => openPanel("related")}
-                >
-                  <Icon name="message-circle" size={18} />
-                  {count > 0 && <span className="ps-work-count">{count > 99 ? "99+" : count}</span>}
-                </button>
-                <button
-                  type="button"
-                  className={control}
-                  aria-label="排版"
-                  onClick={() => openPanel("type")}
-                >
-                  <Icon name="type" size={18} />
-                </button>
-                <button
-                  type="button"
-                  className={control}
-                  aria-label="更多"
-                  onClick={() => openPanel("more")}
-                >
-                  <Icon name="more-horizontal" size={19} />
-                </button>
-              </>
+              <button
+                type="button"
+                className={control}
+                aria-label="更多"
+                onClick={() => openPanel("more")}
+              >
+                <Icon name="more-horizontal" size={19} />
+              </button>
             )}
           </header>
           {work && (
-            <footer className="ps-work-bottom">
-              <div className="flex items-center gap-2">
+            <footer className="ps-work-bottom max-w-none! rounded-none! shadow-none!">
+              <div className="mx-auto flex min-h-11 max-w-[760px] items-center gap-2">
                 {multi && (
                   <button
                     className={control}
@@ -589,16 +641,16 @@ function LibraryReaderSession(props: Props) {
                 )}
                 <input
                   type="range"
-                  className="ps-range min-w-0 flex-1"
+                  className="ps-range min-w-[44px] flex-1"
                   aria-label="阅读进度"
-                  style={{ "--range-pct": pct + "%" } as CSSProperties}
+                  style={{ "--range-pct": scrubValue / 10 + "%" } as CSSProperties}
                   min={0}
                   max={1000}
-                  value={Math.round(ratio * 1000)}
+                  value={scrubValue}
                   aria-valuetext={pct + "%"}
                   onChange={(e) => pages.seek(e.currentTarget.valueAsNumber / 1000)}
                 />
-                <span className="ps-tabular text-[12px]">{pct}%</span>
+                <span className="ps-ui-label ps-tabular w-[5ch] shrink-0 text-right">{pct}%</span>
                 {multi && (
                   <button
                     className={control}
@@ -610,18 +662,25 @@ function LibraryReaderSession(props: Props) {
                   </button>
                 )}
               </div>
-              <div className="flex justify-around">
+              <div className="mx-auto flex max-w-[760px]">
                 {actions.map((action) =>
                   action.key === "toc" && !work.toc.length && !origin ? null : (
                     <button
                       type="button"
                       key={action.key}
-                      className="ps-ui-label ps-pressable"
+                      className="ps-ui-label ps-pressable flex-1"
                       onClick={() =>
                         action.key === "excerpt" ? generate() : openPanel(action.key)
                       }
                     >
-                      <Icon name={action.icon} size={18} />
+                      <span className="relative">
+                        <Icon name={action.icon} size={18} />
+                        {action.key === "related" && count > 0 && (
+                          <span className="ps-work-count translate-x-full">
+                            {count > 99 ? "99+" : count}
+                          </span>
+                        )}
+                      </span>
                       {action.label}
                     </button>
                   ),
@@ -631,14 +690,16 @@ function LibraryReaderSession(props: Props) {
           )}
         </div>
         {!work && busy && (
-          <div className="ps-work-message">
+          <div className="ps-work-message rounded-[2px]!">
             <Feedback>正在打开作品…</Feedback>
           </div>
         )}
         {failure && (
-          <div className="ps-work-message">
+          <div className="ps-work-message rounded-[2px]!">
             <Feedback error={failure} />
-            <ArictiaButton onClick={retry}>重试</ArictiaButton>
+            <button type="button" className="ps-action-btn" onClick={retry}>
+              重试
+            </button>
             {work && (
               <button type="button" className={control} onClick={clearError}>
                 继续阅读
@@ -648,18 +709,29 @@ function LibraryReaderSession(props: Props) {
         )}
         {passage && !blocked && (
           <div
-            className="ps-passage ps-ui-label"
-            style={{
-              top: passage.y,
-              left: "clamp(min(140px, 50%), " + passage.x + "px, max(50%, 100% - 140px))",
-            }}
-            onPointerDown={(e) => e.preventDefault()}
+            ref={dock}
+            role="group"
+            aria-label="选中文字操作"
+            data-dock={passage.dock}
+            className="ps-passage ps-ui-label touch-manipulation data-[dock=bottom]:inset-x-3 data-[dock=bottom]:w-auto! data-[dock=bottom]:transform-none!"
+            style={
+              passage.dock === "float"
+                ? {
+                    top: passage.y,
+                    left: "clamp(min(140px, 50%), " + passage.x + "px, max(50%, 100% - 140px))",
+                  }
+                : {
+                    bottom:
+                      "calc(max(var(--ps-safe-bottom, 0px), var(--ps-ime-bottom, 0px), var(--ps-viewport-occlusion, 0px)) + 12px)",
+                  }
+            }
+            onMouseDown={(event) => event.preventDefault()}
           >
             <button type="button" onClick={() => void copyOrLookup(passage.text, false)}>
               复制
             </button>
             <button type="button" onClick={generate}>
-              生成破晓书摘图
+              生成书摘图
             </button>
             {view.onOpenSystemLookup && (
               <button type="button" onClick={() => void copyOrLookup(passage.text, true)}>
@@ -713,16 +785,24 @@ function LibraryReaderSession(props: Props) {
         {work && excerpt && (
           <ExcerptCardModal
             open
-            onClose={() => setExcerpt("")}
-            quote={excerpt}
+            onClose={() => setExcerpt(null)}
+            quote={excerpt.quote}
+            source={{
+              // The library endpoint returns published works to the public audience.
+              visibility: "public",
+              available: !busy && !failure && work === excerpt.work && work.slug === target.slug,
+              canShareNote: false,
+            }}
             bookTitle={work.title}
             author={authors}
             {...(current ? { chapterTitle: current } : {})}
             {...(view.onSavePng ? { onSavePng: view.onSavePng } : {})}
+            {...(view.onSharePng ? { onSharePng: view.onSharePng } : {})}
+            {...(view.onCopyPng ? { onCopyPng: view.onCopyPng } : {})}
           />
         )}
         {notice && (
-          <div className="ps-work-message ps-ui-label" role="status">
+          <div className="ps-work-message ps-ui-label rounded-[2px]!" role="status">
             {notice}
           </div>
         )}

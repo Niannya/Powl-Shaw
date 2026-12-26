@@ -58,7 +58,6 @@ function textOf(node: MarkupNode): string {
 
 function readFlow(root: MarkupNode): Flow {
   const flow: Flow = { chars: "", styles: [], rubies: [], blocks: [] };
-  let rubyFrom = 0;
   const visit = (node: MarkupNode): void => {
     if (node.nodeType === 3) {
       flow.chars += (node.nodeValue ?? "").replace(/\s+/gu, "");
@@ -68,13 +67,29 @@ function readFlow(root: MarkupNode): Flow {
     const tag = node.nodeName.toLowerCase();
     if (IGNORED.has(tag)) return;
     const from = flow.chars.length;
-    if (tag === "rt" || tag === "rtc") {
-      const text = textOf(node).trim();
-      if (text && from > rubyFrom) flow.rubies.push({ from: rubyFrom, to: from, text });
-      rubyFrom = from;
+    if (tag === "rt" || tag === "rtc") return;
+    if (tag === "ruby") {
+      // 每个注音对应上一次注音之后的全部正文，不按字符或样式拆分。
+      let baseFrom = from;
+      for (const child of Array.from(node.childNodes)) {
+        const childTag = child.nodeType === 1 ? child.nodeName.toLowerCase() : "";
+        if (childTag !== "rt" && childTag !== "rtc") {
+          visit(child);
+          continue;
+        }
+        const to = flow.chars.length;
+        const text = textOf(child).trim();
+        if (text && to > baseFrom) {
+          flow.rubies.push({ from: baseFrom, to, text });
+        } else if (text && to > from) {
+          // 连续的注音层之间没有新正文，仍属于同一组。
+          const previous = flow.rubies.at(-1);
+          if (previous?.to === to) previous.text += ` ${text}`;
+        }
+        baseFrom = to;
+      }
       return;
     }
-    if (tag === "ruby") rubyFrom = from;
     for (const child of Array.from(node.childNodes)) visit(child);
     const to = flow.chars.length;
     if (to === from) return;
@@ -179,22 +194,27 @@ export interface InlinePiece extends TextRange {
 }
 export interface InlineGroup {
   readonly pieces: readonly InlinePiece[];
-  /** 注音只挂在含有注音首字的那一截上，被划线切开时不会重复。 */
+  /** 同一注音下的各片段共用一个 ruby。 */
   readonly ruby?: string;
 }
 
-/** 把 [start, end) 按样式、注音和提示范围切开；拼起来仍是原文。 */
+/** 划线、样式和提示只切分组内正文，注音范围决定分组。 */
 export function inlineGroups(
   start: number,
   end: number,
   rich: RichParagraph | undefined,
   cue: TextRange | undefined,
+  slices: readonly TextRange[] = [],
 ): readonly InlineGroup[] {
-  const ranges = [...(rich?.styles ?? []), ...(rich?.rubies ?? []), ...(cue ? [cue] : [])].filter(
-    (r) => r.start < end && r.end > start,
-  );
+  const ranges = [
+    ...(rich?.styles ?? []),
+    ...(rich?.rubies ?? []),
+    ...(cue ? [cue] : []),
+    ...slices,
+  ];
   const cuts = new Set([start, end]);
   for (const r of ranges) {
+    if (r.start >= end || r.end <= start) continue;
     if (r.start > start) cuts.add(r.start);
     if (r.end < end) cuts.add(r.end);
   }

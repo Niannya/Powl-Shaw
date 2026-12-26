@@ -94,11 +94,13 @@ export type ReaderWindowRequest =
   | { mode: "open"; chapterIndex: number; chapterKey?: string }
   | { mode: "chapter"; chapterIndex: number };
 
-export interface ReaderWindow {
+export interface ReaderChapterWindow {
   readonly toc?: readonly Pick<ReaderChapter, "index" | "title" | "key">[];
   readonly chapters?: readonly ReaderChapter[];
   readonly windowId?: string;
 }
+
+export type ReaderWindow = ReaderChapterWindow;
 
 export interface ReaderChapter {
   /** Directory entry. Resolve its body before navigating to it. */
@@ -171,13 +173,16 @@ export interface ReaderHighlightMark {
 }
 
 export interface ReaderBookmark {
-  readonly paragraphIndex?: number;
-  readonly startUtf16?: number;
   readonly id: string;
+  readonly bookmarkId?: string;
   readonly bookId: string;
   readonly chapterIndex: number;
   readonly chapterKey: string;
   readonly chapterTitle: string;
+  readonly paragraphIndex?: number;
+  readonly offsetUtf16?: number;
+  /** Bookmark output uses startUtf16 for the offset supplied as offsetUtf16. */
+  readonly startUtf16?: number;
   readonly excerpt: string;
   readonly createdAt: string;
 }
@@ -321,8 +326,12 @@ export interface CoReadingBubbleInput extends CoReadingQuoteAnchor {
   readonly visibility: "public" | "private_self";
 }
 
+export type MarginBubble = CoReadingBubbleItem;
+
 export interface CoReadingBubbleItem extends CoReadingQuoteAnchor {
   readonly isMine?: boolean;
+  readonly revision?: number;
+  readonly isWithdrawnPlaceholder?: boolean;
   readonly id: string;
   readonly bookId: string;
   readonly chapterIndex: number;
@@ -380,13 +389,29 @@ export interface CircleExcerptInput {
 }
 
 /** 只含已展开的页；hasMore 表示还有更早的内容。 */
+export interface TimelineCursor {
+  readonly sortKey: string | number;
+  readonly id: string;
+}
+
+export interface ListCacheNotice {
+  readonly stale: boolean;
+  readonly cachedAt?: string;
+  readonly reason?: string;
+}
+
 export interface Timeline<T> {
+  readonly nextCursor?: TimelineCursor | null;
   readonly items: readonly T[];
   readonly hasMore: boolean;
+  readonly cache?: ListCacheNotice;
 }
 
 export interface CircleFeedEntry {
+  readonly lastReplyAt?: string | null;
   readonly visibility?: string;
+  readonly revision?: number;
+  readonly isWithdrawnPlaceholder?: boolean;
   readonly id: string;
   readonly kind: "coreading_bubble" | "local_excerpt" | "book_list";
   readonly authorName: string;
@@ -422,7 +447,7 @@ export interface CircleFeedEntry {
 export type LocalBackupRequest =
   { action: "preview" } | { action: "cancel" | "restore" | "notes" | "undo"; ticket: string };
 
-export interface LocalBackupPreview {
+export interface BackupPreview {
   readonly restored: false;
   readonly ticket: string;
   readonly preview: {
@@ -437,18 +462,25 @@ export interface LocalBackupPreview {
   };
 }
 
+export type LocalBackupPreview = BackupPreview;
+
 export type LocalBackupImportResult =
-  | LocalBackupPreview
+  | BackupPreview
   | { restored: false; cancelled: true }
   | { restored: false; undone: number; kept: number }
-  | {
-      restored: true;
-      booksRestored: number;
-      marksRestored: number;
-      groupsRestored: number;
-      booksFailed?: number;
-      undoTicket?: string;
-    };
+  | ByosRestoreResult;
+
+export interface ByosRestoreResult {
+  readonly restored: true;
+  readonly booksRestored: number;
+  readonly marksRestored: number;
+  readonly groupsRestored: number;
+  readonly partial?: boolean;
+  readonly booksFailed?: number;
+  readonly failedBookIds?: string[];
+  readonly conflicts?: readonly SyncConflictItem[];
+  readonly undoTicket?: string;
+}
 
 export interface PowlshawBulletinItem {
   readonly id: string;
@@ -459,7 +491,10 @@ export interface PowlshawBulletinItem {
   readonly publishedAt: string;
 }
 
-export interface SalonPostItem {
+export type SalonSortOption = "recent" | "reply";
+
+export interface SalonPost {
+  readonly repliesNextCursor?: string | TimelineCursor | null;
   readonly visibility?: string;
   readonly id: string;
   readonly kind: "folio" | "note" | "thread";
@@ -491,6 +526,7 @@ export interface SalonPostItem {
   readonly viewerLiked: boolean;
   readonly entryCount?: number;
   readonly replyCount: number;
+  readonly lastReplyAt?: string | null;
   readonly pinned?: boolean;
   readonly pendingSync?: boolean;
   readonly createdAt: string;
@@ -504,7 +540,25 @@ export interface SalonPostItem {
   }[];
 }
 
+export type SalonPostItem = SalonPost;
+
+export interface ApiOriginInfo {
+  readonly origin: string;
+  readonly defaultOrigin: string;
+  readonly isCustom: boolean;
+}
+
+export interface ApiConnectionProbeResult {
+  readonly ok: boolean;
+  readonly baseUrl: string;
+  readonly latencyMs: number;
+  readonly serverVersion?: string;
+  readonly errorCode?: string;
+  readonly message: string;
+}
+
 export interface AppUpdateInfo {
+  readonly status: "available" | "current" | "unavailable";
   readonly currentVersion: string;
   readonly latestVersion: string;
   readonly hasUpdate: boolean;
@@ -513,13 +567,15 @@ export interface AppUpdateInfo {
   readonly notesSummary: readonly string[];
   readonly publishedAt: string | null;
   readonly downloadUrl: string | null;
-  readonly releaseUrl: string;
+  readonly releaseUrl: string | null;
 }
 
 export interface ByosConnectionTestResult {
   readonly ok: boolean;
-  readonly message: string;
-  readonly latencyMs: number;
+  readonly latencyMs?: number;
+  readonly detail?: string;
+  readonly errorCode?: string;
+  readonly message?: string;
 }
 
 export interface LibraryEventEdition {
@@ -628,7 +684,32 @@ export interface ReadingStatsSummary {
 
 export type ByosProviderKind = "webdav" | "s3" | "gdrive" | "onedrive";
 
+export interface ByosSyncConfigInput {
+  readonly provider: ByosProviderKind;
+  readonly endpointUrl?: string;
+  readonly bucket?: string;
+  readonly region?: string;
+  readonly username?: string;
+  readonly secret?: string;
+  readonly syncBookFiles?: boolean;
+  readonly autoSyncOnLaunch?: boolean;
+}
+
+export type LocalBackupExportResult =
+  | { readonly status: "saved"; readonly filename: string; readonly bytes: number }
+  | { readonly status: "cancelled" };
+
+export type NotesExportResult =
+  { readonly status: "saved"; readonly filename: string } | { readonly status: "cancelled" };
+
+export interface ByosGdriveAuthStart {
+  readonly started: boolean;
+  readonly nonce: string;
+  readonly expiresAtMs: number;
+}
+
 export interface ByosStatus {
+  readonly available?: boolean;
   readonly connected: boolean;
   readonly provider: ByosProviderKind | null;
   readonly endpointLabel: string;
@@ -655,6 +736,8 @@ export interface StorageUsageBreakdown {
   readonly coverThumbnailsBytes: number;
   readonly ftsIndexBytes: number;
 }
+
+export type AppLockState = "hidden" | "visible" | "idle";
 
 export interface AppLockConfig {
   readonly enabled: boolean;
@@ -694,6 +777,8 @@ export interface CustomReadingFont {
 export interface PngSaveResult {
   readonly saved: boolean;
   readonly path?: string;
+  readonly shared?: boolean;
+  readonly copied?: boolean;
 }
 
 export interface RevocationEvent {

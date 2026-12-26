@@ -53,6 +53,34 @@ describe("章节标记与正文对齐", () => {
       { start: 1, end: 2, text: "じ" },
     ]);
   });
+  it("没有新正文的连续注音层仍归同一组", () => {
+    const rich = align("<p><ruby>今日<rt>きょう</rt><rtc>today</rtc></ruby></p>", "今日")!;
+    expect(rich.get(0)!.rubies).toEqual([{ start: 0, end: 2, text: "きょう today" }]);
+  });
+  it("划线跨过两组注音时，单字各自注音，多字共用一个注音", () => {
+    const text = "漢字今日";
+    const rich = align(
+      "<p><ruby>漢<rt>かん</rt>字<rt>じ</rt></ruby><ruby>今日<rt>きょう</rt></ruby></p>",
+      text,
+    )!.get(0)!;
+    // 划线选中「字今」，在「今日」中间结束。
+    const slices = [
+      { start: 0, end: 1 },
+      { start: 1, end: 3 },
+      { start: 3, end: 4 },
+    ];
+    const groups = inlineGroups(0, text.length, rich, undefined, slices);
+    expect(
+      groups.map(({ ruby, pieces }) => ({
+        ruby,
+        base: pieces.map((p) => text.slice(p.start, p.end)),
+      })),
+    ).toEqual([
+      { ruby: "かん", base: ["漢"] },
+      { ruby: "じ", base: ["字"] },
+      { ruby: "きょう", base: ["今", "日"] },
+    ]);
+  });
   it("跨段强调拆到各段，引文逐段标出", () => {
     const rich = align("<blockquote><em><p>甲乙</p><p>丙</p></em></blockquote>", "甲乙", "丙")!;
     expect([0, 1].map((i) => rich.get(i)!.styles)).toEqual([

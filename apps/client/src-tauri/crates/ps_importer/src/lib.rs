@@ -4,10 +4,12 @@ mod epub_notes;
 mod mobi;
 mod plain;
 mod restore;
+pub use mobi::read_mobi_image;
 pub use restore::same_spans as verify_mark_spans;
 mod txt;
 use anyhow::{Context, Result, bail, ensure};
 use ps_db::Partition;
+use ps_reader_host::MAX_IMAGE_DIMENSION;
 use rusqlite::{Connection, OptionalExtension, params};
 use sha2::{Digest, Sha256};
 use std::{
@@ -26,6 +28,12 @@ pub enum Mode {
     Copy,
     Link,
 }
+
+fn has_visible_text(text: &str) -> bool {
+    text.chars()
+        .any(|c| !c.is_whitespace() && !matches!(c, '\u{200b}' | '\u{feff}' | '\u{2060}'))
+}
+
 #[derive(Default)]
 struct Meta {
     title: String,
@@ -116,7 +124,7 @@ impl<'a> Sink<'a> {
 // Big5 and Shift-JIS byte pairs can also be legal GB18030. Prefer a clean
 // decode, then use common prose, punctuation and kana to break ties. GB18030
 // remains the default for ambiguous samples (and covers GBK).
-fn prose_score(text: &str) -> i32 {
+fn prose_score(text: &str, reward_kana: bool) -> i32 {
     let mut score = 0;
     for c in text.chars().filter(|c| !c.is_ascii()) {
         score += match c {
@@ -126,7 +134,8 @@ fn prose_score(text: &str) -> i32 {
             '。' | '，' | '、' | '！' | '？' | '「' | '」' | '《' | '》' | '：' | '　' => {
                 5
             }
-            'ぁ'..='ん' | 'ァ'..='ヶ' => 4,
+            'ぁ'..='ん' | 'ァ'..='ヶ' if reward_kana => 4,
+            'ぁ'..='ん' | 'ァ'..='ヶ' => 1,
             '第' | '章' | '卷' | '回' | '節' | '节' | '幕' | '序' | '楔' | '尾' | '番' => {
                 8
             }
@@ -143,10 +152,21 @@ fn prose_score(text: &str) -> i32 {
 }
 
 fn detect_encoding(b: &[u8], complete: bool) -> &'static encoding_rs::Encoding {
-    use encoding_rs::*;
-    if let Some((enc, _)) = Encoding::for_bom(b) {
+    // Archive markup can contain long runs of tags. Keep its original probe.
+    if let Some((enc, _)) = encoding_rs::Encoding::for_bom(b) {
         return enc;
     }
+    if let Some(enc) = nul_encoding(b) {
+        return enc;
+    }
+    if valid_utf8(b, complete) {
+        return encoding_rs::UTF_8;
+    }
+    legacy_encoding(b, complete).0
+}
+
+fn nul_encoding(b: &[u8]) -> Option<&'static encoding_rs::Encoding> {
+    use encoding_rs::{UTF_16BE, UTF_16LE};
     for (offset, enc) in [(0, UTF_16BE), (1, UTF_16LE)] {
         if b.iter()
             .skip(offset)
@@ -155,14 +175,22 @@ fn detect_encoding(b: &[u8], complete: bool) -> &'static encoding_rs::Encoding {
             .count()
             > b.len() / 6
         {
-            return enc;
+            return Some(enc);
         }
     }
-    if !std::str::from_utf8(b).is_err_and(|e| complete || e.error_len().is_some()) {
-        return UTF_8;
-    }
+    None
+}
+
+fn valid_utf8(b: &[u8], complete: bool) -> bool {
+    !std::str::from_utf8(b).is_err_and(|e| complete || e.error_len().is_some())
+}
+
+fn legacy_encoding(b: &[u8], complete: bool) -> (&'static encoding_rs::Encoding, i32, bool) {
+    use encoding_rs::{BIG5, GB18030, SHIFT_JIS};
     let mut best = GB18030;
     let mut best_score = (false, i32::MIN);
+    let mut confidence = 0;
+    let mut clean = false;
     let mut sample = String::with_capacity(b.len() * 4 + 16);
     for enc in [GB18030, BIG5, SHIFT_JIS] {
         sample.clear();
@@ -170,13 +198,28 @@ fn detect_encoding(b: &[u8], complete: bool) -> &'static encoding_rs::Encoding {
         // Do not count a multibyte character cut by the sample boundary as a
         // decoding error. The full file is decoded separately from byte zero.
         let (_, _, errors) = decoder.decode_to_string(b, &mut sample, complete);
-        let score = (!errors, prose_score(&sample));
+        let score = (!errors, prose_score(&sample, true));
         if score > best_score {
             best = enc;
             best_score = score;
+            confidence = score.1;
+            clean = !errors && !sample.chars().any(txt::invalid_text_char);
+            if clean {
+                // A pair of arbitrary bytes can score as one Han character.
+                // Protect that baseline and give predominantly ASCII text
+                // extra weight only when comparing against UTF-16.
+                let pairs = b.len() / 2;
+                let ascii = sample.bytes().filter(u8::is_ascii).count();
+                let credit = if ascii * 3 >= b.len() * 2 {
+                    ascii
+                } else {
+                    ascii / 2
+                };
+                confidence = confidence.max(pairs as i32) + credit as i32;
+            }
         }
     }
-    best
+    (best, confidence, clean)
 }
 
 fn text_reader<'a>(
@@ -184,15 +227,18 @@ fn text_reader<'a>(
     encoding: Option<&'static encoding_rs::Encoding>,
 ) -> Result<impl BufRead + 'a> {
     let mut buf = [0; 65536];
+    let mut remaining = file.metadata()?.len();
     let enc = loop {
         if let Some(forced) = encoding {
             break forced;
         }
-        let n = file.read(&mut buf)?;
-        let sample = &buf[..n];
-        if n < buf.len() || !sample.is_ascii() || sample.contains(&0) {
-            break detect_encoding(sample, n < buf.len());
+        let n = remaining.min(buf.len() as u64) as usize;
+        let sample = &mut buf[..n];
+        file.read_exact(sample)?;
+        if n as u64 == remaining || !sample.is_ascii() || sample.contains(&0) {
+            break txt::detect_encoding(sample, remaining);
         }
+        remaining -= n as u64;
     };
     file.rewind()?;
     let decoder = encoding_rs_io::DecodeReaderBytesBuilder::new()
@@ -200,13 +246,6 @@ fn text_reader<'a>(
         .strip_bom(true)
         .build(file);
     Ok(BufReader::new(decoder))
-}
-
-fn text_line(reader: &mut impl BufRead, buf: &mut String) -> Result<usize> {
-    let mut bytes = std::mem::take(buf).into_bytes();
-    let len = plain::read_text_line(reader, &mut bytes)?;
-    *buf = String::from_utf8(bytes)?;
-    Ok(len)
 }
 
 fn text(
@@ -218,29 +257,14 @@ fn text(
 ) -> Result<Meta> {
     let mut reader = text_reader(file, encoding)?;
     if let Some(layout) = layout {
-        let mut buf = String::new();
+        let mut chapters = plain::TxtChapters::new(reader);
         for (index, (ordinal, count, key)) in layout.iter().enumerate() {
             ensure!(*ordinal == index && *count > 0, "invalid TXT layout");
-            let mut lines = Vec::with_capacity(*count);
-            while lines.len() < *count {
-                ensure!(text_line(&mut reader, &mut buf)? != 0, "TXT layout changed");
-                ensure!(!buf.contains('\0'), "invalid TXT encoding");
-                if !buf.trim().is_empty() {
-                    lines.push(buf.trim().to_owned());
-                }
-            }
-            let title: String = lines[0]
-                .trim_start_matches('#')
-                .trim()
-                .chars()
-                .take(100)
-                .collect();
+            let (title, lines) = chapters.chapter(*count)?;
             let html = Sink::plain_html(&lines);
             sink.insert_clean(key, &title, &html, &lines, false)?;
         }
-        while text_line(&mut reader, &mut buf)? > 0 {
-            ensure!(buf.trim().is_empty(), "TXT layout changed");
-        }
+        chapters.finish()?;
         return Ok(Meta::default());
     }
     plain::parse(&mut reader, sink, md)
@@ -248,15 +272,33 @@ fn text(
 
 // Decode before committing to a candidate. A bad optional picture must not
 // discard the book, and a plausible file signature alone isn't enough.
-fn decode_cover(bytes: Vec<u8>) -> Result<image::DynamicImage> {
+fn decode_raster(bytes: Vec<u8>) -> Result<image::DynamicImage> {
+    decode_raster_as(bytes, None)
+}
+
+fn decode_raster_as(
+    bytes: Vec<u8>,
+    declared: Option<image::ImageFormat>,
+) -> Result<image::DynamicImage> {
     use image::ImageDecoder;
-    let mut r = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let info = ps_reader_host::validate_image(&bytes)?;
+    let format =
+        image::ImageFormat::from_mime_type(info.mime).context("unsupported image codec")?;
+    ensure!(
+        declared.is_none_or(|expected| expected == format),
+        "image MIME mismatch"
+    );
+    let mut r = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(12000);
-    limits.max_image_height = Some(12000);
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
     limits.max_alloc = Some(128 << 20);
     r.limits(limits.clone());
     let mut decoder = r.into_decoder()?;
+    ensure!(
+        decoder.dimensions() == (info.width, info.height),
+        "image dimensions"
+    );
     limits.reserve(decoder.total_bytes())?;
     decoder.set_limits(limits)?;
     let orientation = decoder
@@ -264,7 +306,15 @@ fn decode_cover(bytes: Vec<u8>) -> Result<image::DynamicImage> {
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut img = image::DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
-    ensure!(img.width() > 0 && img.height() > 0 && thumbnail_height(&img, 480) <= 8192);
+    Ok(img)
+}
+
+fn decode_cover(bytes: Vec<u8>) -> Result<image::DynamicImage> {
+    check_cover(decode_raster(bytes)?)
+}
+
+fn check_cover(img: image::DynamicImage) -> Result<image::DynamicImage> {
+    ensure!(thumbnail_height(&img, 480) <= 8192);
     Ok(img)
 }
 
@@ -621,22 +671,14 @@ fn modified(p: &Path) -> Result<i64> {
         .try_into()?)
 }
 
-fn is_supported_format(format: &str) -> bool {
-    matches!(
-        format,
-        "EPUB" | "TXT" | "MD" | "CBZ" | "ZIP" | "MOBI" | "AZW3"
-    )
-}
-
-fn text_sniff(bytes: &[u8], complete: bool) -> bool {
+fn text_sniff(bytes: &[u8], size: u64) -> bool {
+    let complete = bytes.len() as u64 == size;
+    let enc = txt::detect_encoding(bytes, size);
     if bytes.is_empty()
-        || bytes.contains(&0)
-            && !bytes.starts_with(&[0xff, 0xfe])
-            && !bytes.starts_with(&[0xfe, 0xff])
+        || bytes.contains(&0) && enc != encoding_rs::UTF_16LE && enc != encoding_rs::UTF_16BE
     {
         return false;
     }
-    let enc = detect_encoding(bytes, complete);
     let mut decoded = String::with_capacity(bytes.len() * 4 + 16);
     let (_, _, errors) = enc
         .new_decoder()
@@ -653,49 +695,55 @@ fn text_sniff(bytes: &[u8], complete: bool) -> bool {
 }
 
 fn sniff_format(file: &mut File, extension: &str) -> Result<String> {
-    if is_supported_format(extension) && !matches!(extension, "BIN" | "DAT") {
-        return Ok(extension.to_owned());
-    }
     file.rewind()?;
-    let mut bytes = vec![0; 1024 * 1024];
-    let n = file.read(&mut bytes)?;
-    bytes.truncate(n);
+    let size = file.metadata()?.len();
+    let mut bytes = vec![0; size.min(1024 * 1024) as usize];
+    file.read_exact(&mut bytes)?;
     ensure!(!bytes.is_empty(), "import_empty_file");
     if bytes.starts_with(b"PK\x03\x04") || bytes.starts_with(b"PK\x05\x06") {
         file.rewind()?;
         let mut archive = zip::ZipArchive::new(file)?;
+        ensure!(archive.len() <= archive::MAX_ENTRIES);
         let mut has_images = false;
-        let mut has_container = false;
-        let mut is_epub = false;
-        for index in 0..archive.len() {
-            let entry = archive.by_index(index)?;
-            let name = entry.name().replace('\\', "/").to_ascii_lowercase();
-            if name == "meta-inf/container.xml" {
-                has_container = true;
+        let mut has_package = false;
+        let mut mimetype = None;
+        for key in archive.file_names() {
+            let name = archive::strip_prefix(key)
+                .replace('\\', "/")
+                .to_ascii_lowercase();
+            if name == "meta-inf/container.xml" || archive::root_opf(&name) {
+                has_package = true;
+                break;
             }
             if name == "mimetype" {
-                let mut value = String::new();
-                entry.take(128).read_to_string(&mut value).ok();
-                is_epub = value.trim() == "application/epub+zip";
+                mimetype = Some(key.to_owned());
             }
             if archive::raster(&name) {
                 has_images = true;
             }
         }
-        return Ok(if is_epub || has_container {
-            "EPUB"
-        } else if has_images {
-            "CBZ"
-        } else {
-            "ZIP"
+        let mut mime = Vec::new();
+        if !has_package && let Some(key) = mimetype {
+            archive.by_name(&key)?.take(128).read_to_end(&mut mime)?;
         }
-        .into());
+        return Ok(
+            if has_package || mime.trim_ascii() == b"application/epub+zip" {
+                "EPUB"
+            } else if has_images && extension != "ZIP" {
+                "CBZ"
+            } else {
+                "ZIP"
+            }
+            .into(),
+        );
     }
     if bytes.len() >= 68 && &bytes[60..68] == b"BOOKMOBI" {
         return Ok(if extension == "AZW3" { "AZW3" } else { "MOBI" }.into());
     }
+    // Check both binary formats before trusting a text extension. A damaged
+    // byte in a labelled text file can still be corrected on manual reload.
     ensure!(
-        text_sniff(&bytes, n < 1024 * 1024),
+        matches!(extension, "TXT" | "MD") || text_sniff(&bytes, size),
         "import_unsupported_format"
     );
     Ok(if extension == "MD" { "MD" } else { "TXT" }.into())

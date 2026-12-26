@@ -177,7 +177,7 @@ fn rebuild_book(
     );
     Ok(())
 }
-const TABLES: &[&str] = &[
+pub(super) const TABLES: &[&str] = &[
     "local_books",
     "shelves",
     "shelf_books",
@@ -218,6 +218,18 @@ fn writer(db: &Connection) -> Result<String> {
     )?)
 }
 
+fn detached_summary(db: &Connection, op: &Operation) -> Result<String> {
+    let title = book_title(db, op)?.unwrap_or_else(|| "未命名书籍".to_owned());
+    let summary = conflict_summary(op);
+    Ok(match op.table.as_str() {
+        "shelves" | "shelf_books" => format!("同步冲突副本：{summary}"),
+        "book_settings" | "preferences" => {
+            format!("同步冲突副本：《{title}》的阅读设置已更新，{summary}")
+        }
+        "marks" => format!("同步冲突副本：《{title}》的划线与笔记"),
+        _ => format!("同步冲突副本：《{title}》{summary}"),
+    })
+}
 fn remember(db: &Connection, op: &Operation) -> Result<()> {
     let entity = op.key()?;
     db.prepare_cached("INSERT OR REPLACE INTO journal_applied SELECT entity,hash FROM journal_ops WHERE id=? AND live=1")?.execute([&op.operation_id])?;
@@ -231,12 +243,11 @@ fn remember(db: &Connection, op: &Operation) -> Result<()> {
 }
 
 fn enqueue(db: &Connection, op: Operation) -> Result<()> {
-    merge(db, op.clone())?;
+    merge_version(db, op.clone(), true)?;
     db.prepare_cached(
         "INSERT OR IGNORE INTO journal_outbox SELECT id FROM journal_ops WHERE id=? AND live=1",
     )?
     .execute([&op.operation_id])?;
-    remember(db, &op)?;
     // This local row already represents the version just enqueued.
     db.prepare_cached("DELETE FROM journal_project WHERE entity=?")?
         .execute([op.key()?])?;
@@ -303,13 +314,15 @@ fn setting_key(row: &Value) -> Result<String> {
 }
 
 // Never enumerate account settings, credentials, grants, or cloud checkpoints.
-fn capture_settings(db: &Connection, writer: &str) -> Result<()> {
-    if !db.table_exists(None, "client_settings")? {
-        return Ok(());
-    }
-    let mut st = db.prepare(
-        "SELECT key,value FROM client_settings WHERE key GLOB 'memo:?*' OR key GLOB 'hide:?*'",
-    )?;
+fn capture_settings(db: &Connection, writer: &str, full: bool) -> Result<()> {
+    let mut st = db.prepare_cached(if full {
+        "SELECT key,value FROM client_settings WHERE key GLOB 'memo:?*'
+         UNION ALL SELECT key,value FROM client_settings WHERE key GLOB 'hide:?*'"
+    } else {
+        "SELECT key,value FROM client_settings WHERE key IN (
+           SELECT (CASE json_extract(entity,'$[3]') WHEN 'memo' THEN 'memo:' ELSE 'hide:' END)
+                   || json_extract(entity,'$[2]') FROM journal_changes WHERE source='book_settings')"
+    })?;
     let mut rows = st.query([])?;
     while let Some(r) = rows.next()? {
         let name: String = r.get(0)?;
@@ -333,7 +346,7 @@ fn capture_settings(db: &Connection, writer: &str) -> Result<()> {
 
 pub(super) fn capture(db: &Connection) -> Result<()> {
     let writer = writer(db)?;
-    let full = changes::install(db)?;
+    let full = changes::needs_full_capture(db)?;
     for record in db
         .prepare(&format!(
             "SELECT id,deleted_at FROM mark_tombstones{}",
@@ -352,7 +365,7 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
     }
     for &table in TABLES {
         if table == "book_settings" {
-            capture_settings(db, &writer)?;
+            capture_settings(db, &writer, full)?;
             continue;
         }
         let cols = columns(db, table)?;
@@ -370,13 +383,25 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
     }
     // A missing row is a deletion only if this device previously materialized
     // that key. In particular, a newly downloaded put is never a local delete.
-    for (table, condition) in [
-        ("bookmarks", "id=json_extract(o.data,'$.row.id')"),
+    for (table, source, condition) in [
         (
+            "bookmarks",
+            "bookmarks",
+            "id=json_extract(o.data,'$.row.id')",
+        ),
+        (
+            "book_settings",
+            "client_settings",
+            "key=(CASE json_extract(o.data,'$.row.key') WHEN 'memo' THEN 'memo:' ELSE 'hide:' END)
+                 || json_extract(o.data,'$.row.book_id')",
+        ),
+        (
+            "reading_progress",
             "reading_progress",
             "book_id=json_extract(o.data,'$.row.book_id')",
         ),
         (
+            "chapter_completions",
             "chapter_completions",
             "book_id=json_extract(o.data,'$.row.book_id') AND reading_round=json_extract(o.data,'$.row.reading_round') AND chapter_key=json_extract(o.data,'$.row.chapter_key')",
         ),
@@ -390,7 +415,7 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
             .prepare(&format!(
                 "SELECT o.data FROM journal_applied a JOIN journal_ops o ON o.hash=a.hash
        WHERE json_extract(o.data,'$.table')=?1 {changed} AND json_extract(o.data,'$.op')='put'
-       AND NOT EXISTS(SELECT 1 FROM {table} WHERE {condition})"
+       AND NOT EXISTS(SELECT 1 FROM {source} WHERE {condition})"
             ))?
             .query_map([table], |r| r.get::<_, String>(0))?
             .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -404,6 +429,9 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
         }
     }
     db.execute("DELETE FROM journal_changes", [])?;
+    if full {
+        db.execute("INSERT INTO journal_capture VALUES(1)", [])?;
+    }
     Ok(())
 }
 
@@ -453,7 +481,12 @@ fn current(db: &Connection, op: &Operation, cols: &[String]) -> Result<Option<Va
 
 fn apply(db: &Connection, op: &Operation, cols: &[String], exists: bool) -> Result<()> {
     let table = &op.table;
-    if op.deleted() {
+    if table == "book_settings" && op.deleted() {
+        db.execute(
+            "DELETE FROM client_settings WHERE key=?",
+            [setting_key(&op.row)?],
+        )?;
+    } else if op.deleted() {
         ensure!(matches!(
             table.as_str(),
             "bookmarks" | "reading_progress" | "chapter_completions" | "marks"
@@ -498,22 +531,53 @@ fn apply(db: &Connection, op: &Operation, cols: &[String], exists: bool) -> Resu
     Ok(())
 }
 
-pub(super) fn restore_rows(db: &Connection, review: Option<&mut BackupReview>) -> Result<()> {
-    materialize(db, false, review)
+pub(super) fn restore_rows(
+    db: &Connection,
+    mut review: Option<&mut BackupReview>,
+    collect: bool,
+) -> Result<()> {
+    // Bookmarks must be projected before deciding whether a locator is valid.
+    for &table in TABLES {
+        review::merge_table(db, table, review.as_deref_mut())?;
+        if table == "marks"
+            && let Some(stats) = review.as_deref_mut()
+        {
+            stats.review_notes(db, collect)?;
+        }
+        materialize_table(db, table, false, review.as_deref_mut())?;
+    }
+    Ok(())
 }
 
-fn materialize(db: &Connection, cloud: bool, mut review: Option<&mut BackupReview>) -> Result<()> {
-    db.execute_batch("CREATE TABLE IF NOT EXISTS client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT")?;
-    for &table in TABLES {
-        let cols = columns(db, table)?;
-        let batch = if cloud {
-            "AND o.entity IN (SELECT entity FROM journal_project)"
-        } else {
-            "AND o.id IN (SELECT id FROM restore_batch)"
-        };
-        // On a third device a conflict can arrive before either version
-        // has been applied. Seed one visible side without resolving it.
-        let mut st=db.prepare(&format!(
+fn locator_available(db: &Connection, op: &Operation) -> Result<bool> {
+    if op.table == "preferences"
+        && op.row["target_kind"] == "book"
+        && let Some(id) = op.row["key"]
+            .as_str()
+            .and_then(|k| k.strip_prefix("bookmark.locator:"))
+    {
+        return Ok(db
+            .prepare_cached("SELECT EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND book_id=?)")?
+            .query_row(params![id, op.book_id()], |r| r.get(0))?);
+    }
+    Ok(true)
+}
+
+fn materialize_table(
+    db: &Connection,
+    table: &str,
+    cloud: bool,
+    mut review: Option<&mut BackupReview>,
+) -> Result<()> {
+    let cols = columns(db, table)?;
+    let batch = if cloud {
+        "AND o.entity IN (SELECT entity FROM journal_project)"
+    } else {
+        "AND o.id IN (SELECT id FROM restore_batch)"
+    };
+    // On a third device a conflict can arrive before either version
+    // has been applied. Seed one visible side without resolving it.
+    let mut st=db.prepare(&format!(
             "SELECT o.data FROM journal_ops o WHERE o.live=1 {batch}
              AND json_extract(o.data,'$.vault_id')='personal-backup' AND json_extract(o.data,'$.table')=?
              AND (NOT EXISTS(SELECT 1 FROM journal_ops other JOIN journal_conflicts c ON c.id=other.id WHERE other.entity=o.entity)
@@ -521,48 +585,37 @@ fn materialize(db: &Connection, cloud: bool, mut review: Option<&mut BackupRevie
                     AND o.rowid=(SELECT x.rowid FROM journal_ops x WHERE x.entity=o.entity AND x.live=1
                         ORDER BY json_extract(x.data,'$.op')='delete' DESC,x.rowid LIMIT 1)))
              ORDER BY o.rowid"))?;
-        let mut rows = st.query([table])?;
-        while let Some(r) = rows.next()? {
-            let op: Operation = serde_json::from_str(&r.get::<_, String>(0)?)?;
-            if table == "preferences"
-                && op.row["target_kind"] == "book"
-                && let Some(id) = op.row["key"]
-                    .as_str()
-                    .and_then(|k| k.strip_prefix("bookmark.locator:"))
-                && !db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE id=? AND book_id=?)",
-                    params![id, op.book_id()],
-                    |r| r.get::<_, bool>(0),
-                )?
-            {
-                // A bookmark tombstone also retires its optional locator.
-                continue;
-            }
-            let local = current(db, &op, &cols)?;
-            let previous = applied(db, &op.key()?)?;
-            if local.as_ref() == Some(&op.row) || (op.deleted() && local.is_none()) {
-                if previous.is_none_or(|(v, _)| v.operation_id != op.operation_id) {
-                    remember(db, &op)?;
-                }
-                continue;
-            }
-            // Backup imports are additive. Cloud replacements/deletions
-            // require the exact value captured in this write transaction.
-            if !cloud && local.is_some() && !op.deleted() {
-                continue;
-            }
-            if let Some(row) = &local {
-                ensure!(
-                    previous.is_some_and(|(old, _)| old.row == *row),
-                    "uncaptured edit"
-                );
-            }
-            if let Some(stats) = review.as_deref_mut() {
-                stats.visit(&op, local.as_ref())?;
-            }
-            apply(db, &op, &cols, local.is_some())?;
-            remember(db, &op)?;
+    let mut rows = st.query([table])?;
+    while let Some(r) = rows.next()? {
+        let op: Operation = serde_json::from_str(&r.get::<_, String>(0)?)?;
+        if !locator_available(db, &op)? {
+            // A bookmark tombstone also retires its optional locator.
+            continue;
         }
+        let local = current(db, &op, &cols)?;
+        let previous = applied(db, &op.key()?)?;
+        if local.as_ref() == Some(&op.row) || (op.deleted() && local.is_none()) {
+            if previous.is_none_or(|(v, _)| v.operation_id != op.operation_id) {
+                remember(db, &op)?;
+            }
+            continue;
+        }
+        // Differing backup values must already be held for review.
+        ensure!(
+            cloud || local.is_none() || op.deleted(),
+            "unreviewed backup replacement"
+        );
+        if let Some(row) = &local {
+            ensure!(
+                previous.is_some_and(|(old, _)| old.row == *row),
+                "uncaptured edit"
+            );
+        }
+        if let Some(stats) = review.as_deref_mut() {
+            stats.visit(&op, local.as_ref())?;
+        }
+        apply(db, &op, &cols, local.is_some())?;
+        remember(db, &op)?;
     }
     Ok(())
 }
@@ -599,7 +652,9 @@ impl Journal<'_> {
         let tx = self.0.unchecked_transaction()?;
         // Include edits made after staging the upload or during download.
         capture(&tx)?;
-        materialize(&tx, true, None)?;
+        for &table in TABLES {
+            materialize_table(&tx, table, true, None)?;
+        }
         // This transaction captured every local edit before applying received
         // rows. The resulting trigger entries are echoes of that same snapshot.
         tx.execute("DELETE FROM journal_project", [])?;
@@ -617,71 +672,91 @@ impl Journal<'_> {
     }
 
     fn resolve(&self, conflict_id: &str, keep_remote: bool, both: bool) -> Result<()> {
-        let tx = self.0.unchecked_transaction()?;
-        let entity=tx.query_row("SELECT o.entity FROM journal_ops o JOIN journal_conflicts c ON o.id=c.id WHERE o.live=1 AND o.id=?",[conflict_id],|r|r.get::<_,String>(0))?;
-        let versions = live_versions(&tx, &entity)?;
-        let (remote, _) = versions
-            .iter()
-            .find(|(v, _)| v.operation_id == conflict_id)
+        let tx =
+            rusqlite::Transaction::new_unchecked(self.0, rusqlite::TransactionBehavior::Immediate)?;
+        changes::ensure_schema(&tx)?;
+        let (entity, remote_id, seen) = tx
+            .query_row(
+                "SELECT o.entity,o.id,json_extract(c.data,'$.view')
+             FROM journal_ops o JOIN journal_conflicts c ON o.id=c.id
+             WHERE o.live=1 AND json_extract(c.data,'$.id')=?",
+                [conflict_id],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, Option<String>>(2)?,
+                    ))
+                },
+            )
+            .optional()?
             .context("expired conflict")?;
+        let versions = live_versions(&tx, &entity)?;
+        let other = versions
+            .iter()
+            .find(|(v, _)| v.operation_id == remote_id)
+            .context("expired conflict")?;
+        let remote = &other.0;
         ensure!(remote.vault_id == "personal-backup");
         let cols = columns(&tx, &remote.table)?;
         let local = current(&tx, remote, &cols)?;
         let baseline = applied(&tx, &entity)?;
-        let (displayed, displayed_hash) = displayed_local(&versions, baseline.as_ref())?;
-        ensure!(
-            displayed.operation_id != remote.operation_id,
-            "expired conflict"
-        );
-        let mut chosen = remote.clone();
+        let shown = displayed_local(&versions, baseline.as_ref())?;
+        let displayed = &shown.0;
+        ensure!(!same_value(displayed, remote), "expired conflict");
         let writer = writer(&tx)?;
-        if keep_remote {
-            apply(&tx, remote, &cols, local.is_some())?;
-        } else if both
-            && let Some((previous, hash)) = &baseline
-            && hash != displayed_hash
+        let previous = &baseline.as_ref().unwrap_or(shown).0;
+        let expected = (!previous.deleted()).then_some(&previous.row);
+        let changed = local.as_ref() != expected;
+        if changed
+            || seen.is_some_and(|view| view != conflict_view(shown, other, baseline.as_ref()))
         {
-            // The row may still be the common ancestor of both displayed edits.
-            let expected = (!previous.deleted()).then_some(&previous.row);
-            if local.as_ref() != expected {
-                // Make the independent edit visible for a fresh decision. Do
-                // not join the displayed branches using a stale selection.
-                capture(&tx)?;
-                refresh_conflicts(&tx, &entity)?;
-                tx.commit()?;
-                anyhow::bail!("local edit changed the conflict");
+            // Capture just this key. A resolution on an upgraded device must
+            // not consume the initial full scan or overwrite another edit.
+            if changed {
+                let deleted = local.is_none();
+                let row = if let Some(row) = local {
+                    row
+                } else {
+                    ensure!(
+                        matches!(
+                            remote.table.as_str(),
+                            "bookmarks"
+                                | "reading_progress"
+                                | "chapter_completions"
+                                | "book_settings"
+                        ) || (remote.table == "marks"
+                            && tx.query_row(
+                                "SELECT EXISTS(SELECT 1 FROM mark_tombstones WHERE id=?)",
+                                [field(&remote.row, "id")],
+                                |r| r.get::<_, bool>(0)
+                            )?),
+                        "missing local row"
+                    );
+                    let mut key = json!({});
+                    for name in remote.key_fields()? {
+                        key[*name] = remote.row[*name].clone();
+                    }
+                    key
+                };
+                snapshot_row(&tx, &writer, &remote.table, row, deleted)?;
             }
-            apply(&tx, displayed, &cols, local.is_some())?;
-            chosen = displayed.clone();
-        } else if let Some(row) = local {
-            chosen.row = row;
-            chosen.op = "put".into();
-        } else {
-            ensure!(
-                matches!(
-                    remote.table.as_str(),
-                    "bookmarks" | "reading_progress" | "chapter_completions"
-                ),
-                "missing local row"
-            );
-            chosen.op = "delete".into();
-            chosen.row = json!({});
-            for key in remote.key_fields()? {
-                chosen.row[*key] = remote.row[*key].clone();
-            }
+            refresh_conflicts(&tx, &entity)?;
+            tx.commit()?;
+            anyhow::bail!("本机内容已更改，请重新确认冲突");
+        }
+        let chosen = if keep_remote { remote } else { displayed };
+        if !same_value(chosen, previous) {
+            apply(&tx, chosen, &cols, local.is_some())?;
         }
         if both && !remote.deleted() {
             let other = remote.clone();
             let id = format!("conflict_{}", digest(&other.operation_id));
-            let label = format!(
-                "同步冲突副本 · {} · {}",
-                other.table,
-                other.row["id"].as_str().unwrap_or(conflict_id)
-            );
+            let summary = detached_summary(&tx, &other)?;
             if other.table == "marks" {
                 let mut copy = other.row;
                 copy["id"] = json!(id);
-                copy["origin_label"] = json!(label);
+                copy["origin_label"] = json!(&summary);
                 copy["visibility"] = json!("private_self");
                 copy["owned"] = json!(1);
                 copy["state"] = json!("active");
@@ -699,14 +774,22 @@ impl Journal<'_> {
                 );
             } else {
                 // Singleton keys (preferences, progress, etc.) cannot have a
-                // second active value. Preserve the full version as a private note.
-                tx.execute("INSERT INTO marks(id,kind,anchor_state,note,origin_label,updated_at) VALUES(?,'note','detached',?,?,unixepoch()*1000)",params![id,other.row.to_string(),label])?;
+                // second active value. Save a readable summary as a private note.
+                tx.execute("INSERT INTO marks(id,kind,anchor_state,note,origin_label,updated_at) VALUES(?,'note','detached',?,?,unixepoch()*1000)",params![id,&summary,&summary])?;
             }
             let copy = read_copy(&tx, &id)?;
             enqueue(&tx, descendant(copy, &writer, &[])?)?;
         }
-        // The resolution joins every currently live branch.
-        let resolution = descendant(chosen, &writer, &versions)?;
+        let parents = versions
+            .iter()
+            .filter(|(version, _)| {
+                version.operation_id == displayed.operation_id
+                    || version.operation_id == remote.operation_id
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        ensure!(parents.len() == 2, "missing resolution parent");
+        let resolution = descendant(chosen.clone(), &writer, &parents)?;
         enqueue(&tx, resolution)?;
         tx.commit()?;
         Ok(())

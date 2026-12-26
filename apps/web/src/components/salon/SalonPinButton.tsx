@@ -52,19 +52,26 @@ export function SalonPinButton({
   };
 
   return (
-    <button
-      type="button"
-      disabled={busy}
-      aria-pressed={isPinned}
-      onClick={() => void handleToggle()}
-      className={`inline-flex cursor-pointer items-center border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] disabled:opacity-50 [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:px-1 ${
-        isPinned
-          ? "text-[var(--zone-accent-ink)] hover:underline"
-          : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
-      } ${className}`}
-      title={failed ? c.pinFail : undefined}
-    >
-      {busy ? "…" : isPinned ? c.unpinAction : c.pinAction}
-    </button>
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        aria-pressed={isPinned}
+        onClick={() => void handleToggle()}
+        className={`ps-tap-44 inline-flex cursor-pointer items-center justify-center border-0 bg-transparent p-0 font-[family-name:var(--font-ui)] text-[12px] font-medium transition-colors duration-[120ms] disabled:opacity-50 [@media(pointer:coarse)]:px-1 ${
+          isPinned
+            ? "text-[var(--zone-accent-ink)] hover:underline"
+            : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+        } ${className}`}
+      >
+        {busy ? "…" : isPinned ? c.unpinAction : c.pinAction}
+      </button>
+      <span
+        role="status"
+        className="font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--accent-vermilion-ink)] empty:sr-only"
+      >
+        {failed ? c.pinFail : null}
+      </span>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import {
-  ArictiaButton,
+  EmptyPlate,
   Fleuron,
   Icon,
   MoonWindowAvatar,
@@ -17,16 +17,31 @@ import type {
   CoReadingMatrixRow,
   ShelfBook,
 } from "@/ports/types";
-import { CoReadingCover, BookActions } from "./CoReadingBook";
+import {
+  BookActions,
+  BookMetadata,
+  CoReadingCover,
+  readingPosition,
+  shelfBookFor,
+  useReadingAction,
+} from "./CoReadingBook";
 import type { CoReadingViewProps } from "./CoReadingView";
-import { control, Feedback, field, pill, selected, usePendingAction } from "./CommunityControls";
+import {
+  control,
+  Feedback,
+  field,
+  pill,
+  RetryBanner,
+  selected,
+  usePendingAction,
+} from "./CommunityControls";
 import { EssayBody, parseEssayBlocks, type EssayBlock } from "./EssayBody";
 
 type ChapterInfo = { title: string; bubbleCount?: number } & (
   | { index: number } // Local reader spine
   | { chapterIndex: number } // One-based reading overview
 );
-type DetailBook = CoReadingBookSummary & { chapters?: readonly ChapterInfo[]; shelfOnly?: boolean };
+type DetailBook = CoReadingBookSummary & { chapters?: readonly ChapterInfo[] };
 type DetailProps = { book: DetailBook; view: CoReadingViewProps; onClose: () => void };
 // The native essay projection includes the author and optimistic concurrency fields.
 type Essay = CoReadingEssayItem & {
@@ -98,15 +113,19 @@ function useDetailRequest<T>(load: () => Promise<T>, enabled = true) {
       if (id === requestId.current) setResult({ state: "failed" });
     }
   });
-  const loading = enabled && result.state === "loading";
   useEffect(() => {
-    if (!loading) return;
+    if (!enabled) {
+      requestId.current++;
+      setResult({ state: "loading" });
+      return;
+    }
     const id = ++requestId.current;
+    setResult({ state: "loading" });
     void openBookDetail(id);
     return () => {
       requestId.current++;
     };
-  }, [attempt, loading]);
+  }, [attempt, enabled]);
   return {
     result,
     reload: () => {
@@ -129,24 +148,12 @@ function RequestStatus({
   return state === "loading" ? (
     <Feedback>正在加载{name}…</Feedback>
   ) : (
-    <div className="flex items-center justify-between gap-2">
-      <Feedback error={name + "加载失败。"} />
-      <button type="button" className={control} onClick={reload}>
-        <Icon name="refresh" size={14} />
-        重试
-      </button>
-    </div>
+    <RetryBanner message={name + "加载失败"} onRetry={reload} />
   );
 }
 
 export function CoReadingDetailDrawer({ book, view, onClose }: DetailProps) {
-  const shelf = view.shelfBooks.find(
-    (item) =>
-      item.origin === "coreading" &&
-      (item.coReadingBookId === book.id ||
-        item.id === book.id ||
-        (book.slug && item.coReadingSlug === book.slug)),
-  );
+  const shelf = shelfBookFor(book, view.shelfBooks);
   if (book.status === "taken_down" || shelf?.coReadingTakenDown) return null;
   return (
     <BookDetail
@@ -180,12 +187,18 @@ function BookDetail({
   );
   const view =
     session.result.state === "ready" ? { ...appView, session: session.result.data } : appView;
-  const matrix = useDetailRequest(() => view.onLoadMatrix(book.id));
-  const list = useDetailRequest(() => view.onLoadEssays(book.id));
+  const matrixEnabled =
+    section === "matrix" &&
+    view.isLoggedIn &&
+    view.session?.authenticated !== false &&
+    book.enrolled;
+  const matrix = useDetailRequest(() => view.onLoadMatrix(book.id), matrixEnabled);
+  const list = useDetailRequest(() => view.onLoadEssays(book.id), section === "essays");
   // Keep only chapter labels while the drawer is open. Switching tabs should
   // not transfer the full offline book again.
   const metadata = book.chapters?.length ? book.chapters : shelf?.chapters;
-  const localId = view.isLoggedIn && shelf?.offlineReady && !metadata?.length ? shelf.id : null;
+  const localId =
+    view.isLoggedIn && book.enrolled && shelf?.offlineReady && !metadata?.length ? shelf.id : null;
   const local = useDetailRequest(
     async () => {
       if (!localId) return [];
@@ -201,9 +214,11 @@ function BookDetail({
     list.result.state === "ready"
       ? [...saved, ...list.result.data.filter((e) => !saved.some((s) => s.id === e.id))]
       : saved;
-  const mine = essays.find((item) => ownsEssay(item, view));
+  const ownershipKnown = !checkSession || session.result.state === "ready";
+  const mine = ownershipKnown ? essays.find((item) => ownsEssay(item, view)) : undefined;
   function compose() {
     if (!view.isLoggedIn) return view.onRequireLogin();
+    if (!ownershipKnown) return;
     setOverlay({ mode: "compose", essay: mine ?? null });
   }
   const closeChild = () => setOverlay(null);
@@ -219,6 +234,7 @@ function BookDetail({
         <div className="space-y-4 pb-2">
           <SlidingSegmentedControl
             ariaLabel="共读详情"
+            variant="flat"
             options={
               [
                 { value: "overview", label: "简介" },
@@ -238,24 +254,27 @@ function BookDetail({
                 setSection(value);
             }}
           />
+          {(section === "overview" || section === "contents") && (
+            <p className="ps-ui-label my-0 text-[13px] leading-relaxed text-[var(--ink-secondary)]">
+              默认显示他人批注，可在阅读页按书隐藏。
+            </p>
+          )}
           <div key={section} className="ps-tab-fade space-y-4">
             {section === "overview" && (
               <>
                 <div className="@container">
-                  <div className="grid grid-cols-[auto_1fr] items-center gap-x-4 gap-y-2">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2 [overflow-wrap:anywhere]">
                     <div className="@min-[336px]:row-span-2">
                       <CoReadingCover book={book} eager />
                     </div>
                     <div className="min-w-0">
-                      <h3 className="ps-display-title m-0 text-[20px] leading-snug">
-                        {book.title}
-                      </h3>
                       <p className="ps-ui-label my-1 text-[13px] text-[var(--ink-secondary)]">
                         {book.author}
                       </p>
+                      <BookMetadata book={book} shelf={shelf} />
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5 @max-[336px]:col-span-full">
-                      <BookActions book={book} view={view} />
+                      <BookActions book={book} shelf={shelf} view={view} onBeforeOpen={onClose} />
                     </div>
                   </div>
                 </div>
@@ -263,22 +282,6 @@ function BookDetail({
                   <p className="ps-prose whitespace-pre-wrap text-[15px] leading-[1.85] text-[var(--ink-secondary)]">
                     {book.description}
                   </p>
-                )}
-                {!book.shelfOnly && (
-                  <dl className="grid grid-cols-3 divide-x divide-[var(--border-hair)] border-y border-[var(--border-hair)] py-4 text-center">
-                    {(
-                      [
-                        ["共读书友", book.enrolledCount],
-                        ["同读批注", book.bubbleCount],
-                        ["全书章节", book.totalChapters],
-                      ] as const
-                    ).map(([name, value]) => (
-                      <div key={name} className="flex flex-col-reverse gap-1">
-                        <dt className="ps-ui-label text-[12px] text-[var(--ink-muted)]">{name}</dt>
-                        <dd className="ps-tabular m-0 text-[20px]">{value}</dd>
-                      </div>
-                    ))}
-                  </dl>
                 )}
               </>
             )}
@@ -290,22 +293,27 @@ function BookDetail({
                 chapters={localId && local.result.state === "ready" ? local.result.data : metadata}
                 book={book}
                 shelf={shelf}
-                matrix={matrix.result}
+                matrix={
+                  view.isLoggedIn && view.session?.authenticated !== false && book.enrolled
+                    ? matrix.result
+                    : { state: "loading" }
+                }
                 view={view}
-                onOpen={(chapterIndex) => {
-                  if (!view.isLoggedIn) return view.onRequireLogin();
-                  if (shelf?.offlineReady) onClose();
-                  view.onOpenCoReadingBook(book.id, chapterIndex);
-                }}
+                onClose={onClose}
               />
             )}
-            {section === "matrix" && (
-              <RequestStatus state={matrix.result.state} name="共读进度" reload={matrix.reload} />
-            )}
+            {section === "matrix" &&
+              (matrixEnabled ? (
+                <RequestStatus state={matrix.result.state} name="共读进度" reload={matrix.reload} />
+              ) : (
+                <Feedback>
+                  {!view.isLoggedIn ? "登录后可查看共读进度。" : "报名后可查看共读进度。"}
+                </Feedback>
+              ))}
             {section === "essays" && (
               <RequestStatus state={list.result.state} name="长评" reload={list.reload} />
             )}
-            {section === "matrix" && matrix.result.state === "ready" && (
+            {section === "matrix" && matrixEnabled && matrix.result.state === "ready" && (
               <ProgressMatrix rows={matrix.result.data} total={book.totalChapters} />
             )}
             {section === "essays" && (
@@ -321,10 +329,7 @@ function BookDetail({
                   type="button"
                   className={pill + " " + selected + " w-full"}
                   onClick={compose}
-                  disabled={
-                    (checkSession && session.result.state !== "ready") ||
-                    (view.isLoggedIn && list.result.state === "loading")
-                  }
+                  disabled={!ownershipKnown || (view.isLoggedIn && list.result.state === "loading")}
                 >
                   <Icon name="pen-line" size={16} />
                   {mine ? "编辑我的长评" : "写长评"}
@@ -335,9 +340,7 @@ function BookDetail({
                     共 {essays.length} 篇长评
                   </p>
                 )}
-                {list.result.state === "ready" && !essays.length && (
-                  <Feedback>还没有长评，来写下你的读后感吧。</Feedback>
-                )}
+                {list.result.state === "ready" && !essays.length && <EmptyPlate title="暂无长评" />}
                 {essays.map((essay) => (
                   <button
                     type="button"
@@ -398,15 +401,17 @@ function ChapterList({
   shelf,
   matrix,
   view,
-  onOpen,
+  onClose,
 }: {
   book: DetailBook;
   shelf: ShelfBook | undefined;
   chapters: readonly ChapterInfo[] | undefined;
   matrix: Result<readonly CoReadingMatrixRow[]>;
   view: CoReadingViewProps;
-  onOpen: (index: number) => void;
+  onClose: () => void;
 }) {
+  const action = useReadingAction(book, view, shelf, onClose);
+  const { currentChapterIndex, started } = readingPosition(book, shelf);
   const byIndex = new Map(
     chapters?.map((chapter) => [
       "index" in chapter ? chapter.index : chapter.chapterIndex - 1,
@@ -434,28 +439,26 @@ function ChapterList({
       }
     }
   }
-  if (!total) return <Feedback>还没有章节。</Feedback>;
+  if (!total) return <EmptyPlate title="暂无章节" />;
   return (
     <section aria-label="目录与批注">
-      {!shelf?.offlineReady && (
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <BookActions book={book} view={view} />
-        </div>
-      )}
       <ol className="m-0 list-none divide-y divide-[var(--border-hair)] p-0">
         {Array.from({ length: total }, (_, index) => {
           const chapter = byIndex.get(index);
-          const here = shelf?.currentChapterIndex === index;
-          const current = here && !!(shelf.lastOpenedAt || shelf.progressPercent);
-          const title = chapter?.title || (here && shelf.currentChapterTitle);
+          const here = currentChapterIndex === index;
+          const current = here && started;
+          const title = chapter?.title || (here && shelf?.currentChapterTitle);
           const count = readers.get(index)?.size ?? 0;
           return (
             <li key={index}>
               <button
                 type="button"
-                onClick={() => onOpen(index)}
+                disabled={action.disabled}
+                onClick={() => {
+                  action.activate(index);
+                }}
                 aria-current={current ? "location" : undefined}
-                className="ps-pressable flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-1 py-3 text-left text-[var(--ink-primary)] hover:bg-[var(--bg-whisper)]"
+                className="ps-pressable flex min-h-11 w-full cursor-pointer items-center gap-3 border-0 bg-transparent px-1 py-3 text-left text-[var(--ink-primary)] enabled:hover:bg-[var(--bg-whisper)] disabled:cursor-default"
               >
                 {title && (
                   <span className="ps-tabular text-[13px] text-[var(--ink-muted)]">
@@ -476,9 +479,20 @@ function ChapterList({
                       shared.has(index) && <span>书友圈有 {shared.get(index)?.size} 条批注</span>
                     )}
                     {matrix.state === "ready" && <span>{count} 人共读</span>}
+                    {!action.ready && (
+                      <span aria-live="polite" className="text-[var(--accent-vermilion-ink)]">
+                        {action.labelFor(index)}
+                      </span>
+                    )}
                   </span>
                 </span>
-                <Icon name="chevron-right" size={15} className="shrink-0 text-[var(--ink-muted)]" />
+                {action.ready && (
+                  <Icon
+                    name="chevron-right"
+                    size={15}
+                    className="shrink-0 text-[var(--ink-muted)]"
+                  />
+                )}
               </button>
             </li>
           );
@@ -519,7 +533,11 @@ function ProgressMatrix({ rows, total }: { rows: readonly CoReadingMatrixRow[]; 
     }
     return [...grouped.values()];
   }, [rows, total]);
-  if (!readers.length || !total) return <Feedback>还没有共读进度。</Feedback>;
+  if (!readers.length || !total) return <EmptyPlate title="暂无共读进度" />;
+  const readCell =
+    "border-b-2 border-[var(--ink-secondary)] bg-[var(--bg-whisper)] text-[var(--ink-primary)]";
+  const unreadCell = "border border-[var(--border-control)] text-[var(--ink-secondary)]";
+  const currentOutline = "outline-2 outline-offset-1 outline-[var(--accent-vermilion)]";
   return (
     <section>
       <div className="flex items-center justify-between">
@@ -547,18 +565,15 @@ function ProgressMatrix({ rows, total }: { rows: readonly CoReadingMatrixRow[]; 
       </div>
       <div className="ps-ui-label flex justify-center gap-4 text-[12px] text-[var(--ink-secondary)]">
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-3 rounded-[3px] bg-[var(--ink-primary)]" />
+          <span aria-hidden="true" className={`size-3 rounded-[2px] ${readCell}`} />
           已读
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span
-            aria-hidden="true"
-            className="size-3 rounded-[3px] border-2 border-[var(--accent-vermilion)]"
-          />
-          在读
+          <span aria-hidden="true" className={`size-3 rounded-[2px] ${currentOutline}`} />
+          当前章节
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <span aria-hidden="true" className="size-3 rounded-[3px] bg-[var(--bg-whisper)]" />
+          <span aria-hidden="true" className={`size-3 rounded-[2px] ${unreadCell}`} />
           未读
         </span>
       </div>
@@ -588,11 +603,9 @@ function ProgressMatrix({ rows, total }: { rows: readonly CoReadingMatrixRow[]; 
                   aria-label={label}
                   role="img"
                   className={
-                    "ps-tabular flex h-7 items-center justify-center rounded-[4px] text-[12px] " +
-                    (completed
-                      ? "bg-[var(--ink-primary)] text-[var(--bg-sheet)]"
-                      : "bg-[var(--bg-whisper)] text-[var(--ink-secondary)]") +
-                    (current ? " outline-2 outline-offset-1 outline-[var(--accent-vermilion)]" : "")
+                    "ps-tabular flex h-7 items-center justify-center rounded-[2px] text-[12px] " +
+                    (completed ? readCell : unreadCell) +
+                    (current ? ` ${currentOutline}` : "")
                   }
                 >
                   {i + 1}
@@ -670,6 +683,9 @@ type EssayFocusSnapshot = {
   fieldScrollTop: number;
   viewportScrollTop: number;
 };
+
+const essayModeControl =
+  control + " border-b-2 border-transparent aria-pressed:border-b-[var(--ink-primary)]";
 
 // D94 reads this exact key and account map. Keep all quotation in quote or
 // in >-prefixed body lines, never a second copy of the structured blocks.
@@ -913,7 +929,7 @@ function EssayComposer({ book, view, essay, onClose, onSaved }: EssayEditorProps
         <div className="flex gap-2" role="group" aria-label="长评视图">
           <button
             type="button"
-            className={control + " min-h-11"}
+            className={essayModeControl}
             aria-pressed={mode === "edit"}
             disabled={pending || !!stale || discardPrompt}
             onClick={returnToEdit}
@@ -922,7 +938,7 @@ function EssayComposer({ book, view, essay, onClose, onSaved }: EssayEditorProps
           </button>
           <button
             type="button"
-            className={control + " min-h-11"}
+            className={essayModeControl}
             aria-pressed={mode === "preview"}
             disabled={pending || !!stale || discardPrompt}
             onClick={showPreview}
@@ -1072,9 +1088,13 @@ function EssayComposer({ book, view, essay, onClose, onSaved }: EssayEditorProps
                   <button type="button" className={control} onClick={close}>
                     关闭
                   </button>
-                  <ArictiaButton type="submit" disabled={!valid || pending}>
+                  <button
+                    type="submit"
+                    className="ps-action-btn ps-focus-inset ps-pressable disabled:cursor-default! disabled:bg-[var(--bg-whisper)]! disabled:text-[var(--ink-muted)]!"
+                    disabled={!valid || pending}
+                  >
                     {pending ? "发布中…" : essay ? "发布修改" : "发布长评"}
-                  </ArictiaButton>
+                  </button>
                 </div>
               </fieldset>
             </form>

@@ -1,4 +1,12 @@
-import { useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
+import {
+  useCallback,
+  useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import { clusterAnnotationDots } from "@powlshaw/reader-core";
 import type { CoReadingBubbleItem, ReaderChapter, ReaderTypographyPrefs } from "@/ports/types";
 import type { ReaderPosition, ReaderViewport } from "./ReaderNavigation";
@@ -10,6 +18,12 @@ import {
 } from "./readerAnchor";
 
 export const columnGap = 56;
+function jumpParagraph(position: ReaderPosition) {
+  if (position.resumed || position.landing || position.atEnd) return;
+  if (position.paragraphIndex !== undefined && position.paragraphIndex >= 0)
+    return position.paragraphIndex;
+}
+
 type LayoutOptions = {
   prefs: ReaderTypographyPrefs;
   position: ReaderPosition;
@@ -17,6 +31,7 @@ type LayoutOptions = {
   viewport: Ref<ReaderViewport>;
   typography: string;
   onPositionChange: () => void;
+  onPrefetch: (delta: -1 | 1) => boolean | Promise<boolean>;
 };
 
 export function useReaderLayout({
@@ -26,19 +41,51 @@ export function useReaderLayout({
   viewport,
   typography,
   onPositionChange,
+  onPrefetch,
 }: LayoutOptions) {
+  const prefetch = useEffectEvent(onPrefetch);
   const frame = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLElement>(null);
   const vertical = prefs.writingDirection === "vertical-rl";
   const paged = !vertical && prefs.pageTurnMode !== "scroll";
-  const [layout, setLayout] = useState({ spread: false, page: 0, total: 1, stride: 0, leaves: 1 });
+  const [layout, setLayout] = useState({
+    spread: false,
+    page: 0,
+    total: 1,
+    stride: 0,
+    leaves: 1,
+    animateTurn: false,
+  });
+  // Several inputs can arrive before React commits the track transform.
+  // Advance from the last accepted page and only capture text from a committed page.
+  const latestLayout = useRef(layout);
+  const renderedLayout = useRef(layout);
+  const applyLayout = useCallback((next: typeof layout) => {
+    latestLayout.current = next;
+    setLayout(next);
+  }, []);
+  useLayoutEffect(() => {
+    renderedLayout.current = layout;
+  }, [layout]);
   const anchor = useRef<ReaderPosition | null>(position);
+  const direction = useRef<-1 | 1>(1);
+  const pendingPrefetch = useRef(new Set<-1 | 1>());
+  const residentPrefetch = useRef(new Set<-1 | 1>());
+  const prefetchChapter = useRef<string | number>(chapter.index);
+  const lastCaptured = useRef<ReaderPosition | null>(null);
   const releaseAnchor = useRef<(() => void) | null>(null);
-  const [focus, setFocus] = useState<number | undefined>(position.paragraphIndex);
+  const [jumpFocus, setJumpFocus] = useState<number>();
 
   useLayoutEffect(() => {
+    const chapterIdentity = position.chapterKey ?? position.chapterIndex;
+    if (prefetchChapter.current !== chapterIdentity) {
+      pendingPrefetch.current.clear();
+      residentPrefetch.current.clear();
+      prefetchChapter.current = chapterIdentity;
+    }
     anchor.current = position;
-    setFocus(position.paragraphIndex);
+    direction.current = position.landing === "chapter-end" || position.atEnd ? -1 : 1;
+    setJumpFocus(jumpParagraph(position));
   }, [position]);
 
   useLayoutEffect(() => {
@@ -48,24 +95,73 @@ export function useReaderLayout({
     let scrollTimer: number | undefined;
     let scrollLeft = el.scrollLeft,
       scrollTop = el.scrollTop;
+    let landingTimer: number | undefined;
+    // Use the measured page, never the initial one-page placeholder. Scroll
+    // readers reach this check at rest, off the fling's hot path.
+    const warmNeighbor = () => {
+      const delta = direction.current;
+      const { page, total, stride } = latestLayout.current;
+      if (!stride || pendingPrefetch.current.has(delta) || residentPrefetch.current.has(delta))
+        return;
+      if (paged) {
+        const remaining = delta === 1 ? total - page - 1 : page;
+        if (remaining > 2 && (total - remaining) / total < 0.85) return;
+      } else {
+        const extent = vertical
+          ? el.scrollWidth - el.clientWidth
+          : el.scrollHeight - el.clientHeight;
+        const offset = vertical ? -el.scrollLeft : el.scrollTop;
+        if (extent > 0 && (delta === 1 ? offset : extent - offset) / extent < 0.85) return;
+      }
+      const result = prefetch(delta);
+      if (!result) return;
+      pendingPrefetch.current.add(delta);
+      void Promise.resolve(result)
+        .then((ready) => {
+          pendingPrefetch.current.delete(delta);
+          if (ready) residentPrefetch.current.add(delta);
+        })
+        .catch(() => pendingPrefetch.current.delete(delta));
+    };
     const remember = () => {
       // Keep the same character through resize bursts and late font loads. Never
       // replace an explicit jump with the first line of an intermediate page.
-      if (anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0)
+      if (
+        anchor.current?.landing ||
+        anchor.current?.atEnd ||
+        (anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0)
+      )
         return;
+      if (paged && latestLayout.current !== renderedLayout.current) {
+        queueCapture();
+        return;
+      }
       if (paged && article.getAnimations?.().some((animation) => animation.playState === "running"))
         return;
-      const captured = captureReadingAnchor(el, chapter);
-      if (captured) anchor.current = captured;
+      const captured = captureReadingAnchor(
+        el,
+        chapter,
+        undefined,
+        lastCaptured.current ?? undefined,
+      );
+      if (captured) {
+        anchor.current = captured;
+        lastCaptured.current = captured;
+      }
     };
     const queueCapture = () => {
       if (!pending)
         pending = requestAnimationFrame(() => {
           pending = 0;
           remember();
+          warmNeighbor();
         });
     };
+    const visibility = visibleParagraphs(el, queueCapture);
     const release = () => {
+      window.clearTimeout(landingTimer);
+      landingTimer = undefined;
+      setJumpFocus(undefined);
       anchor.current = null;
       onPositionChange();
       queueCapture();
@@ -75,9 +171,12 @@ export function useReaderLayout({
       // Translated pages never navigate by scrolling. A tap, selection or
       // wheel at the boundary is not a change of reading position either.
       if (paged || (el.scrollLeft === scrollLeft && el.scrollTop === scrollTop)) return;
+      direction.current =
+        (vertical ? scrollLeft - el.scrollLeft : el.scrollTop - scrollTop) > 0 ? 1 : -1;
       scrollLeft = el.scrollLeft;
       scrollTop = el.scrollTop;
       // Range measurement belongs at scroll rest, not on every frame of a fling.
+      setJumpFocus(undefined);
       anchor.current = null;
       onPositionChange();
       cancelAnimationFrame(pending);
@@ -99,7 +198,8 @@ export function useReaderLayout({
         !vertical &&
         canUseReaderSpread(el.clientWidth, prefs.twoColumnDesktop, vertical, overflow);
       if (spread) el.dataset.spread = "true";
-      const stride = article.getBoundingClientRect().width + columnGap;
+      const { width } = article.getBoundingClientRect();
+      const stride = (Number.isFinite(width) && width > 0 ? width : el.clientWidth) + columnGap;
       const total = paged
         ? Math.max(1, Math.ceil((article.scrollWidth + columnGap - 2) / stride))
         : 1;
@@ -112,23 +212,54 @@ export function useReaderLayout({
             ? 2
             : total;
       const target = anchor.current;
-      const requested = target
-        ? placeReaderPosition(el, target, paged ? { track: article, stride } : undefined)
-        : undefined;
+      let requested: number | undefined;
+      if (target?.landing === "chapter-end" || target?.atEnd) {
+        // Keep the end request alive through late images and font metrics. Once
+        // the geometry has been quiet for a short interval, replace it with a
+        // character anchor so later reflows still preserve the landing.
+        requested = total - 1;
+        if (!paged) {
+          if (vertical) el.scrollLeft = -Math.max(0, el.scrollWidth - el.clientWidth);
+          else el.scrollTop = Math.max(0, el.scrollHeight - el.clientHeight);
+        }
+        window.clearTimeout(landingTimer);
+        landingTimer = window.setTimeout(() => {
+          landingTimer = undefined;
+          const current = anchor.current;
+          if (!current?.landing && !current?.atEnd) return;
+          const captured = captureReadingAnchor(
+            el,
+            chapter,
+            paged && track.current
+              ? {
+                  track: article,
+                  page: latestLayout.current.page,
+                  stride: latestLayout.current.stride,
+                }
+              : undefined,
+            lastCaptured.current ?? undefined,
+          );
+          anchor.current = captured;
+          if (captured) lastCaptured.current = captured;
+          queueCapture();
+        }, 180);
+      } else if (target) {
+        requested = placeReaderPosition(el, target, paged ? { track: article, stride } : undefined);
+      }
       scrollLeft = el.scrollLeft;
       scrollTop = el.scrollTop;
-      setLayout((old) => {
-        const page = Math.max(0, Math.min(total - 1, requested ?? old.page));
-        if (
-          old.spread === spread &&
-          old.total === total &&
-          old.leaves === leaves &&
-          old.page === page &&
-          old.stride === stride
-        )
-          return old;
-        return { spread, total, page, stride, leaves };
-      });
+      const old = latestLayout.current;
+      const targetPage = requested ?? old.page;
+      const page = Number.isFinite(targetPage) ? Math.max(0, Math.min(total - 1, targetPage)) : 0;
+      if (
+        old.spread !== spread ||
+        old.total !== total ||
+        old.leaves !== leaves ||
+        old.page !== page ||
+        old.stride !== stride ||
+        old.animateTurn
+      )
+        applyLayout({ spread, total, page, stride, leaves, animateTurn: false });
       queueCapture();
     };
     const unbind = bindReaderFrame(
@@ -141,36 +272,49 @@ export function useReaderLayout({
         )
           return false;
         anchor.current = target;
-        setFocus(target.paragraphIndex);
+        setJumpFocus(jumpParagraph(target));
         measure();
         return true;
       },
       remember,
     );
+    let measureFrame = 0;
+    const queueMeasure = () => {
+      if (measureFrame) return;
+      measureFrame = requestAnimationFrame(() => {
+        measureFrame = 0;
+        measure();
+      });
+    };
     measure();
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(queueMeasure);
     observer.observe(el);
-    article.addEventListener("load", measure, true);
+    article.addEventListener("load", queueMeasure, true);
     article.addEventListener("transitionend", queueCapture);
     article.addEventListener("transitioncancel", queueCapture);
-    document.fonts?.addEventListener("loadingdone", measure);
-    window.addEventListener("resize", measure);
+    document.fonts?.addEventListener("loadingdone", queueMeasure);
+    window.addEventListener("resize", queueMeasure);
     el.addEventListener("scroll", scrolled);
     el.addEventListener("scrollend", queueCapture);
     return () => {
       unbind();
+      visibility.disconnect();
+      releaseAnchor.current = null;
       window.clearTimeout(scrollTimer);
+      window.clearTimeout(landingTimer);
       cancelAnimationFrame(pending);
+      cancelAnimationFrame(measureFrame);
       observer.disconnect();
-      article.removeEventListener("load", measure, true);
+      article.removeEventListener("load", queueMeasure, true);
       article.removeEventListener("transitionend", queueCapture);
       article.removeEventListener("transitioncancel", queueCapture);
-      document.fonts?.removeEventListener("loadingdone", measure);
-      window.removeEventListener("resize", measure);
+      document.fonts?.removeEventListener("loadingdone", queueMeasure);
+      window.removeEventListener("resize", queueMeasure);
       el.removeEventListener("scroll", scrolled);
       el.removeEventListener("scrollend", queueCapture);
     };
   }, [
+    applyLayout,
     chapter,
     position,
     paged,
@@ -190,8 +334,12 @@ export function useReaderLayout({
     () => ({
       snapshot() {
         const el = frame.current!;
+        const current = latestLayout.current;
         const point =
-          anchor.current?.paragraphIndex !== undefined && anchor.current.paragraphIndex >= 0
+          !anchor.current?.landing &&
+          !anchor.current?.atEnd &&
+          anchor.current?.paragraphIndex !== undefined &&
+          anchor.current.paragraphIndex >= 0
             ? anchor.current
             : captureReadingAnchor(
                 el,
@@ -199,20 +347,22 @@ export function useReaderLayout({
                 paged && track.current
                   ? {
                       track: track.current,
-                      page: layout.page,
-                      stride: layout.stride,
+                      page: current.page,
+                      stride: current.stride,
                     }
                   : undefined,
+                anchor.current ?? lastCaptured.current ?? undefined,
               );
         return {
-          ...(paged
-            ? { page: layout.page }
-            : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
           ...point,
+          // A restored character may carry a page or offset from an older layout.
+          ...(paged
+            ? { page: current.page }
+            : { scrollOffset: vertical ? el.scrollLeft : el.scrollTop }),
         };
       },
       fraction() {
-        if (paged) return layout.page / layout.total;
+        if (paged) return latestLayout.current.page / latestLayout.current.total;
         const el = frame.current;
         if (!el) return 0;
         const extent = vertical
@@ -222,32 +372,79 @@ export function useReaderLayout({
       },
       turn(delta) {
         if (paged) {
-          const next = layout.page + delta;
-          if (next < 0 || next >= layout.total) return false;
+          const current = latestLayout.current;
+          const next = current.page + delta;
+          if (next < 0 || next >= current.total) return false;
+          direction.current = delta;
           releaseAnchor.current?.();
-          setFocus(undefined);
-          setLayout({ ...layout, page: next });
+          applyLayout({ ...current, page: next, animateTurn: true });
           return true;
         }
         const el = frame.current!;
+        if (!el.clientWidth || !el.clientHeight) return false;
         const size = vertical ? el.clientWidth : el.clientHeight;
+        if (!Number.isFinite(size) || size <= 0) return false;
         const current = vertical ? -el.scrollLeft : el.scrollTop;
         const limit = (vertical ? el.scrollWidth : el.scrollHeight) - size;
         if (delta === 1 ? current >= limit - 1 : current <= 1) return false;
+        direction.current = delta;
         releaseAnchor.current?.();
-        setFocus(undefined);
         if (vertical) el.scrollLeft -= delta * size * 0.9;
         else el.scrollTop += delta * size * 0.9;
         return true;
       },
     }),
-    [chapter, layout, paged, vertical],
+    [applyLayout, chapter, paged, vertical],
   );
-  return { frame, track, vertical, paged, layout, focus };
+  return { frame, track, vertical, paged, layout, jumpFocus };
 }
 
 type FrameRef = ReturnType<typeof useReaderLayout>["frame"];
 type Cluster = ReturnType<typeof clusterAnnotationDots>[number];
+
+// Index the mounted chapter once. IntersectionObserver follows both scrolling
+// and translated columns, including the clipping box inside a wide frame.
+export function visibleParagraphs(
+  frame: HTMLElement,
+  queue: () => void,
+  counts?: ReadonlyMap<number, number>,
+) {
+  const visible = new Set<HTMLElement>();
+  let disposed = false;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (disposed) return;
+      for (const entry of entries) {
+        const node = entry.target as HTMLElement;
+        const source = node.matches("[data-para-index]")
+          ? node
+          : node.querySelector<HTMLElement>("[data-para-index]");
+        if (entry.isIntersecting) {
+          visible.add(node);
+          source?.setAttribute("data-ps-visible", "true");
+        } else {
+          visible.delete(node);
+          source?.removeAttribute("data-ps-visible");
+        }
+      }
+      queue();
+    },
+    { root: frame },
+  );
+  for (const node of frame.querySelectorAll<HTMLElement>(
+    counts ? "[data-para-index]" : ".reader-paragraph",
+  )) {
+    if (!counts || counts.has(Number(node.dataset.paraIndex))) observer.observe(node);
+  }
+  return {
+    visible,
+    disconnect() {
+      disposed = true;
+      observer.disconnect();
+      visible.clear();
+    },
+  };
+}
 
 export function useMarginBubbles(
   frame: FrameRef,
@@ -257,6 +454,7 @@ export function useMarginBubbles(
   paged = false,
 ) {
   const [clusters, setClusters] = useState<Cluster[]>([]);
+  const refresh = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     const el = frame.current!;
     const counts = new Map<number, number>();
@@ -268,12 +466,14 @@ export function useMarginBubbles(
       setClusters([]);
       return;
     }
-    const anchors = Array.from(counts, ([paragraphIndex, count]) => ({
-      paragraphIndex,
-      count,
-      element: el.querySelector<HTMLElement>(`[data-para-index="${paragraphIndex}"]`),
-    }));
+    let raf = 0;
+    const queue = () => {
+      if (!raf) raf = requestAnimationFrame(place);
+    };
+    refresh.current = queue;
+    const anchors = visibleParagraphs(el, queue, counts);
     function place() {
+      raf = 0;
       const box = el.getBoundingClientRect();
       const measure = el.firstElementChild!.getBoundingClientRect();
       const clip = paged
@@ -285,8 +485,9 @@ export function useMarginBubbles(
           }
         : box;
       const dots = [];
-      for (const { paragraphIndex, count, element } of anchors) {
-        if (!element) continue;
+      for (const element of anchors.visible) {
+        const paragraphIndex = Number(element.dataset.paraIndex);
+        const count = counts.get(paragraphIndex)!;
         const rect = Array.from(element.getClientRects()).find(
           (r) =>
             r.bottom > clip.top &&
@@ -295,7 +496,7 @@ export function useMarginBubbles(
             r.left < clip.right - 1,
         );
         if (!rect) continue;
-        const left = layout.spread && rect.left < box.left + box.width / 2;
+        const left = el.dataset.spread === "true" && rect.left < box.left + box.width / 2;
         const x = vertical
           ? Math.min(box.right - 22, Math.max(box.left + 22, rect.right - 14))
           : left
@@ -306,21 +507,20 @@ export function useMarginBubbles(
           : Math.max(box.top + 22, Math.min(box.bottom - 22, rect.top + 16));
         dots.push({ x, y, paragraphIndex, column: left ? 0 : 1, count });
       }
-      setClusters(clusterAnnotationDots(dots));
+      // Nodes re-enter the set in reverse order when scrolling backwards.
+      dots.sort((a, b) => a.paragraphIndex - b.paragraphIndex);
+      const next = clusterAnnotationDots(dots);
+      setClusters((current) => (!current.length && !next.length ? current : next));
     }
-    let raf = 0;
-    const queue = () => {
-      cancelAnimationFrame(raf);
-      raf = requestAnimationFrame(place);
-    };
-    place();
     const observer = new ResizeObserver(queue);
     observer.observe(el);
-    el.addEventListener("scroll", queue);
+    el.addEventListener("scroll", queue, { passive: true });
     el.addEventListener("load", queue, true);
     el.addEventListener("transitionend", queue);
     document.fonts?.addEventListener("loadingdone", queue);
     return () => {
+      refresh.current = null;
+      anchors.disconnect();
       observer.disconnect();
       cancelAnimationFrame(raf);
       el.removeEventListener("scroll", queue);
@@ -328,6 +528,8 @@ export function useMarginBubbles(
       el.removeEventListener("transitionend", queue);
       document.fonts?.removeEventListener("loadingdone", queue);
     };
-  }, [frame, bubbles, layout, vertical, paged]);
+  }, [frame, bubbles, vertical, paged]);
+  // A fragment spanning several pages may remain intersecting after a turn.
+  useLayoutEffect(() => refresh.current?.(), [layout]);
   return clusters;
 }

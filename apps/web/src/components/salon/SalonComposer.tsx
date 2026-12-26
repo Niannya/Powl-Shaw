@@ -139,6 +139,8 @@ export function SalonComposer({
   const p6 = useExtraCopy("p6").salon;
   const publishLabel = channel === "notes" ? salon.publishNoteAction : p6.submitThreadAction;
 
+  const titleId = useId();
+  const bodyId = useId();
   const inlineListboxId = useId();
   const toolbarListboxId = useId();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -172,6 +174,7 @@ export function SalonComposer({
   const [toolbarQuery, setToolbarQuery] = useState("");
   const [toolbarFetch, setToolbarFetch] = useState<MentionFetchState>(EMPTY_MENTION_FETCH);
   const [toolbarActiveIndex, setToolbarActiveIndex] = useState(-1);
+  const [composing, setComposing] = useState<"inline" | "toolbar" | null>(null);
 
   const needsDraftLoad = Boolean(isLoggedIn && editPostId && initialBody.length === 0);
   const loadingDraft = Boolean(needsDraftLoad && editPostId && draftState?.postId !== editPostId);
@@ -183,6 +186,7 @@ export function SalonComposer({
 
   const inlineMentionKey = inlineMention ? `${inlineMention.start}:${inlineMention.query}` : null;
   const inlineOpen =
+    composing !== "inline" &&
     inlineMention !== null &&
     Array.from(inlineMention.query.trim()).length >= 2 &&
     inlineMentionKey !== null &&
@@ -192,8 +196,9 @@ export function SalonComposer({
   const inlineLoading = inlineMatchesQuery && inlineFetch.loading;
   const inlineSearched = inlineMatchesQuery && inlineFetch.searched;
   const inlineResults = inlineMatchesQuery ? inlineFetch.hits : [];
+  const inlineOptionId = (index: number) => `${inlineListboxId}-option-${index}`;
 
-  const trimmedToolbarQuery = toolbarQuery.trim();
+  const trimmedToolbarQuery = composing === "toolbar" ? "" : toolbarQuery.trim();
   const toolbarMatchesQuery =
     toolbarMentionOpen &&
     trimmedToolbarQuery.length > 0 &&
@@ -201,6 +206,20 @@ export function SalonComposer({
   const toolbarLoading = toolbarMatchesQuery && toolbarFetch.loading;
   const toolbarSearched = toolbarMatchesQuery && toolbarFetch.searched;
   const toolbarResults = toolbarMatchesQuery ? toolbarFetch.hits : [];
+  const toolbarOptionId = (index: number) => `${toolbarListboxId}-option-${index}`;
+
+  const inlineActiveId = inlineResults[inlineActiveIndex]
+    ? inlineOptionId(inlineActiveIndex)
+    : undefined;
+  const toolbarActiveId = toolbarResults[toolbarActiveIndex]
+    ? toolbarOptionId(toolbarActiveIndex)
+    : undefined;
+  useEffect(() => {
+    const activeId = inlineActiveId ?? toolbarActiveId;
+    if (activeId) {
+      document.getElementById(activeId)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    }
+  }, [inlineActiveId, toolbarActiveId]);
 
   useEffect(() => {
     if (!needsDraftLoad || !editPostId) {
@@ -257,11 +276,12 @@ export function SalonComposer({
       setInlineFetch({ query, loading: true, searched: false, hits: [] });
       void fetchWorkMentionHits(query, controller.signal)
         .then((hits) => {
+          if (controller.signal.aborted) return;
           setInlineFetch({ query, loading: false, searched: true, hits });
           setInlineActiveIndex(hits.length > 0 ? 0 : -1);
         })
-        .catch((err: unknown) => {
-          if (err instanceof DOMException && err.name === "AbortError") return;
+        .catch(() => {
+          if (controller.signal.aborted) return;
           setInlineFetch({ query, loading: false, searched: true, hits: [] });
           setInlineActiveIndex(-1);
         });
@@ -285,11 +305,12 @@ export function SalonComposer({
       setToolbarFetch({ query, loading: true, searched: false, hits: [] });
       void fetchWorkMentionHits(query, controller.signal)
         .then((hits) => {
+          if (controller.signal.aborted) return;
           setToolbarFetch({ query, loading: false, searched: true, hits });
           setToolbarActiveIndex(hits.length > 0 ? 0 : -1);
         })
-        .catch((err: unknown) => {
-          if (err instanceof DOMException && err.name === "AbortError") return;
+        .catch(() => {
+          if (controller.signal.aborted) return;
           setToolbarFetch({ query, loading: false, searched: true, hits: [] });
           setToolbarActiveIndex(-1);
         });
@@ -431,6 +452,7 @@ export function SalonComposer({
   }
 
   const handleTextareaKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (composing === "inline" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (!inlineOpen) return;
 
     if (event.key === "ArrowDown" && inlineResults.length > 0) {
@@ -455,6 +477,7 @@ export function SalonComposer({
   };
 
   const handleToolbarSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (composing === "toolbar" || event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "ArrowDown" && toolbarResults.length > 0) {
       event.preventDefault();
       setToolbarActiveIndex((prev) => (prev + 1) % toolbarResults.length);
@@ -599,10 +622,14 @@ export function SalonComposer({
 
       {channel === "threads" ? (
         <div className="mb-3.5">
-          <label className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
+          <label
+            htmlFor={titleId}
+            className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+          >
             标题
           </label>
           <input
+            id={titleId}
             type="text"
             value={title}
             disabled={isFormDisabled}
@@ -619,11 +646,17 @@ export function SalonComposer({
       ) : null}
 
       <div className="relative">
-        {channel === "threads" ? (
-          <label className="mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]">
-            正文
-          </label>
-        ) : null}
+        <label
+          id={`${bodyId}-label`}
+          htmlFor={bodyId}
+          className={
+            channel === "threads"
+              ? "mb-1.5 block font-[family-name:var(--font-ui)] text-[12px] font-medium text-[var(--ink-secondary)]"
+              : "sr-only"
+          }
+        >
+          正文
+        </label>
 
         {/* Editorial Toolbar: @ Work Mention, /heimu Blackout & Notes Soft Count */}
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
@@ -679,15 +712,26 @@ export function SalonComposer({
                 ref={mentionSearchInputRef}
                 type="search"
                 value={toolbarQuery}
+                onCompositionStart={() => setComposing("toolbar")}
+                onCompositionEnd={() => setComposing(null)}
+                onBlur={() => {
+                  setComposing(null);
+                  setToolbarQuery("");
+                  setToolbarFetch(EMPTY_MENTION_FETCH);
+                  setToolbarActiveIndex(-1);
+                }}
                 onChange={(e) => {
                   setToolbarQuery(e.target.value);
                   setToolbarActiveIndex(-1);
                 }}
                 onKeyDown={handleToolbarSearchKeyDown}
                 placeholder={p6.mentionSearchPlaceholder}
+                role="combobox"
                 aria-label="关联作品"
+                aria-expanded={toolbarResults.length > 0}
                 aria-autocomplete="list"
-                aria-controls={toolbarListboxId}
+                aria-controls={toolbarResults.length > 0 ? toolbarListboxId : undefined}
+                aria-activedescendant={toolbarActiveId}
                 className="min-h-[34px] min-w-0 flex-1 border-0 border-b border-[var(--border-control)] bg-transparent px-1 font-[family-name:var(--font-body-serif)] text-[0.9rem] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] max-sm:text-[16px] [@media(pointer:coarse)]:min-h-[44px]"
               />
               <button
@@ -713,16 +757,20 @@ export function SalonComposer({
                 id={toolbarListboxId}
                 role="listbox"
                 aria-label="关联作品"
-                className="mt-2 divide-y divide-[var(--border-hair)] border-t border-[var(--border-hair)]"
+                className="mt-2 max-h-[40dvh] overflow-y-auto divide-y divide-[var(--border-hair)] border-t border-[var(--border-hair)]"
               >
                 {toolbarResults.map((work, idx) => {
                   const active = idx === toolbarActiveIndex;
                   return (
                     <button
                       key={`${work.href}:${idx}`}
+                      id={toolbarOptionId(idx)}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={active}
+                      onPointerDown={(e) => e.preventDefault()}
+                      onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setToolbarActiveIndex(idx)}
                       onClick={() => handleSelectToolbarWork(work)}
                       className={`flex min-h-[36px] w-full cursor-pointer items-baseline justify-between gap-3 border-0 px-2 py-1.5 text-left transition-colors duration-[120ms] [@media(pointer:coarse)]:min-h-[44px] ${
@@ -747,55 +795,82 @@ export function SalonComposer({
           </div>
         ) : null}
 
-        <textarea
-          ref={textareaRef}
-          value={body}
-          disabled={isFormDisabled}
-          onChange={(e) => {
-            const nextVal = e.target.value;
-            const cursor = e.target.selectionStart;
-            lastSelectionRef.current = {
-              start: cursor ?? nextVal.length,
-              end: e.target.selectionEnd ?? cursor ?? nextVal.length,
-            };
-            setBody(nextVal);
-            setSuccessMessage(null);
-            syncTextareaMention(nextVal, cursor);
-          }}
-          onClick={(e) => {
-            const target = e.currentTarget;
-            lastSelectionRef.current = {
-              start: target.selectionStart ?? target.value.length,
-              end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
-            };
-            syncTextareaMention(target.value, target.selectionStart);
-          }}
-          onKeyUp={(e) => {
-            if (
-              e.key === "Escape" ||
-              (inlineOpen && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter"))
-            ) {
-              return;
-            }
-            const target = e.currentTarget;
-            lastSelectionRef.current = {
-              start: target.selectionStart ?? target.value.length,
-              end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
-            };
-            syncTextareaMention(target.value, target.selectionStart);
-          }}
-          onKeyDown={handleTextareaKeyDown}
-          rows={channel === "notes" ? 3 : 6}
-          maxLength={channel === "notes" ? 4000 : 20000}
-          required
-          aria-controls={inlineOpen ? inlineListboxId : undefined}
-          placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
-          className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] ${
-            channel === "notes"
-              ? "font-[family-name:var(--font-marginalia)]"
-              : "font-[family-name:var(--font-body-serif)]"
-          }`}
-        />
+        {/* Keep the native multiline textbox role and focus on the textarea. */}
+        <div
+          role="combobox"
+          aria-labelledby={`${bodyId}-label`}
+          aria-expanded={inlineResults.length > 0}
+          aria-controls={inlineResults.length > 0 ? inlineListboxId : undefined}
+        >
+          <textarea
+            id={bodyId}
+            ref={textareaRef}
+            value={body}
+            disabled={isFormDisabled}
+            onCompositionStart={() => setComposing("inline")}
+            onCompositionEnd={(e) => {
+              setComposing(null);
+              syncTextareaMention(e.currentTarget.value, e.currentTarget.selectionStart);
+            }}
+            onBlur={() => {
+              setComposing(null);
+              setInlineMention(null);
+              setInlineDismissedKey(null);
+              setInlineFetch(EMPTY_MENTION_FETCH);
+              setInlineActiveIndex(-1);
+            }}
+            onChange={(e) => {
+              const nextVal = e.target.value;
+              const cursor = e.target.selectionStart;
+              lastSelectionRef.current = {
+                start: cursor ?? nextVal.length,
+                end: e.target.selectionEnd ?? cursor ?? nextVal.length,
+              };
+              setBody(nextVal);
+              setSuccessMessage(null);
+              syncTextareaMention(nextVal, cursor);
+            }}
+            onClick={(e) => {
+              const target = e.currentTarget;
+              lastSelectionRef.current = {
+                start: target.selectionStart ?? target.value.length,
+                end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
+              };
+              syncTextareaMention(target.value, target.selectionStart);
+            }}
+            onKeyUp={(e) => {
+              if (
+                composing === "inline" ||
+                e.nativeEvent.isComposing ||
+                e.keyCode === 229 ||
+                e.key === "Escape" ||
+                (inlineOpen && (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "Enter"))
+              ) {
+                return;
+              }
+              const target = e.currentTarget;
+              lastSelectionRef.current = {
+                start: target.selectionStart ?? target.value.length,
+                end: target.selectionEnd ?? target.selectionStart ?? target.value.length,
+              };
+              syncTextareaMention(target.value, target.selectionStart);
+            }}
+            onKeyDown={handleTextareaKeyDown}
+            rows={channel === "notes" ? 3 : 6}
+            maxLength={channel === "notes" ? 4000 : 20000}
+            required
+            aria-haspopup="listbox"
+            aria-autocomplete="list"
+            aria-controls={inlineResults.length > 0 ? inlineListboxId : undefined}
+            aria-activedescendant={inlineActiveId}
+            placeholder={channel === "notes" ? salon.newNotePlaceholder : p6.threadBodyPlaceholder}
+            className={`w-full resize-y border border-[var(--border-control)] bg-[var(--bg-page)] px-3 py-2.5 text-[0.95rem] leading-[1.82] text-[var(--ink-primary)] focus:border-[var(--zone-accent)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--border-control)] disabled:cursor-not-allowed disabled:opacity-60 max-sm:text-[16px] ${
+              channel === "notes"
+                ? "font-[family-name:var(--font-marginalia)]"
+                : "font-[family-name:var(--font-body-serif)]"
+            }`}
+          />
+        </div>
 
         {/* Inline `@关键词` Autocomplete Dropdown */}
         {inlineOpen ? (
@@ -811,6 +886,8 @@ export function SalonComposer({
               <button
                 type="button"
                 aria-label={p6.mentionCloseAria}
+                tabIndex={-1}
+                onPointerDown={(e) => e.preventDefault()}
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setInlineDismissedKey(inlineMentionKey)}
                 className="inline-flex min-h-[28px] min-w-[28px] cursor-pointer items-center justify-center border-0 bg-transparent p-0 text-[var(--ink-muted)] hover:text-[var(--ink-primary)] [@media(pointer:coarse)]:min-h-[44px] [@media(pointer:coarse)]:min-w-[44px]"
@@ -824,16 +901,19 @@ export function SalonComposer({
                 id={inlineListboxId}
                 role="listbox"
                 aria-label="关联作品"
-                className="divide-y divide-[var(--border-hair)]"
+                className="max-h-[40dvh] overflow-y-auto divide-y divide-[var(--border-hair)]"
               >
                 {inlineResults.map((work, idx) => {
                   const active = idx === inlineActiveIndex;
                   return (
                     <button
                       key={`${work.href}:${idx}`}
+                      id={inlineOptionId(idx)}
                       type="button"
                       role="option"
+                      tabIndex={-1}
                       aria-selected={active}
+                      onPointerDown={(e) => e.preventDefault()}
                       onMouseDown={(e) => e.preventDefault()}
                       onMouseEnter={() => setInlineActiveIndex(idx)}
                       onClick={() => handleSelectInlineWork(work)}

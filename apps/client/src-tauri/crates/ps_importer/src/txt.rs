@@ -1,6 +1,6 @@
-use crate::{MAX, Sink, text_line, text_reader};
+use crate::{MAX, Sink, text_reader};
 use anyhow::{Context, Result, bail, ensure};
-use encoding_rs::{BIG5, CoderResult, Encoding, GB18030, SHIFT_JIS, UTF_8};
+use encoding_rs::{BIG5, CoderResult, Encoding, GB18030, SHIFT_JIS, UTF_8, UTF_16BE, UTF_16LE};
 use ps_db::Partition;
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
@@ -8,13 +8,168 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs::File,
-    io::{Read, Seek, Write},
+    io::{BufRead, Read, Seek, Write},
 };
+
+pub(super) struct TextLine {
+    pub text: String,
+    pub len: usize,
+    pub continuation: bool,
+    pub more: bool,
+}
+
+impl TextLine {
+    // A byte limit is not a paragraph boundary. Only trim the outside edges.
+    pub fn trimmed(&self) -> &str {
+        let s = if self.continuation {
+            &self.text[..]
+        } else {
+            self.text.trim_start()
+        };
+        if self.more { s } else { s.trim_end() }
+    }
+}
+
+// Import, restore and manual re-decoding must agree on line boundaries.
+pub(super) struct TextLines<R> {
+    reader: R,
+    pending: Vec<u8>,
+}
+
+impl<R: BufRead> TextLines<R> {
+    pub fn new(reader: R) -> Self {
+        Self {
+            reader,
+            pending: Vec::new(),
+        }
+    }
+
+    pub fn next(&mut self) -> Result<Option<TextLine>> {
+        const MAX_LINE: usize = 4 * 1024 * 1024;
+        let mut bytes = std::mem::take(&mut self.pending);
+        let continuation = !bytes.is_empty();
+        let mut terminator = 0;
+        loop {
+            let buf = self.reader.fill_buf()?;
+            if buf.is_empty() {
+                if bytes.is_empty() {
+                    return Ok(None);
+                }
+                break;
+            }
+            // Probe one byte beyond the limit to distinguish an exact fit (including
+            // CRLF straddling buffers) from a continuation of the same physical line.
+            let probe = &buf[..buf.len().min(MAX_LINE + 1 - bytes.len())];
+            if let Some(pos) = probe.iter().position(|&b| matches!(b, b'\r' | b'\n')) {
+                let cr = probe[pos] == b'\r';
+                bytes.extend_from_slice(&probe[..pos]);
+                self.reader.consume(pos + 1);
+                terminator = 1;
+                if cr && self.reader.fill_buf()?.first() == Some(&b'\n') {
+                    self.reader.consume(1);
+                    terminator += 1;
+                }
+                break;
+            }
+            let len = probe.len();
+            bytes.extend_from_slice(probe);
+            self.reader.consume(len);
+            if bytes.len() > MAX_LINE {
+                let mut end = MAX_LINE;
+                while end > 0 && bytes[end] & 0xc0 == 0x80 {
+                    end -= 1;
+                }
+                ensure!(end > 0, "invalid TXT encoding");
+                self.pending = bytes.split_off(end);
+                break;
+            }
+        }
+        let len = bytes.len() + terminator;
+        Ok(Some(TextLine {
+            text: String::from_utf8(bytes)?,
+            len,
+            continuation,
+            more: !self.pending.is_empty(),
+        }))
+    }
+}
+
+pub(super) fn invalid_text_char(c: char) -> bool {
+    (c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+        || matches!(
+            c,
+            '\u{fffd}'..='\u{ffff}' | '\u{e000}'..='\u{f8ff}' | '\u{f0000}'..='\u{10ffff}'
+        )
+}
+
+// Arbitrary byte pairs often form legal UTF-16. Require predominantly CJK
+// text before letting common words, kana and punctuation influence the result.
+fn cjk_prose_score(text: &str, clean_legacy: bool) -> i32 {
+    let mut cjk = 0;
+    let mut visible = 0;
+    for c in text.chars().filter(|c| !c.is_whitespace()) {
+        visible += 1;
+        if matches!(c, 'ぁ'..='ヿ' | '\u{3400}'..='\u{9fff}' | '\u{20000}'..='\u{323af}') {
+            cjk += 1;
+        }
+    }
+    if cjk >= 3 && cjk * 3 >= visible * 2 {
+        // ASCII '0' beside another byte looks like U+30xx kana. That alone
+        // should never overturn a clean legacy reading of a mixed title.
+        crate::prose_score(text, !clean_legacy)
+    } else {
+        0
+    }
+}
+
+pub(super) fn detect_encoding(bytes: &[u8], size: u64) -> &'static Encoding {
+    if let Some((enc, _)) = Encoding::for_bom(bytes) {
+        return enc;
+    }
+    let complete = bytes.len() as u64 == size;
+    let utf8 = crate::valid_utf8(bytes, complete);
+    if utf8 && !bytes.contains(&0) {
+        return UTF_8;
+    }
+    let (fallback, legacy_score, clean_legacy) = if utf8 {
+        (UTF_8, 0, false)
+    } else {
+        crate::legacy_encoding(bytes, complete)
+    };
+    let mut candidates = [(UTF_16LE, 0), (UTF_16BE, 0)];
+    if size.is_multiple_of(2) && bytes.len().is_multiple_of(2) {
+        let nul = crate::nul_encoding(bytes);
+        let mut sample = String::with_capacity(bytes.len() * 2);
+        for (enc, score) in &mut candidates {
+            sample.clear();
+            // A high surrogate at the probe boundary can still have a partner.
+            let mut decoder = enc.new_decoder_without_bom_handling();
+            let (_, _, errors) = decoder.decode_to_string(bytes, &mut sample, complete);
+            if errors || sample.chars().any(invalid_text_char) {
+                continue;
+            }
+            if nul == Some(*enc) {
+                return enc;
+            }
+            *score = cjk_prose_score(&sample, clean_legacy);
+        }
+    }
+    // Leave short or ambiguous samples with the existing detector. A win
+    // must beat both the opposite byte order and the best legacy decoding.
+    candidates.sort_unstable_by_key(|&(_, score)| score);
+    let [(_, runner_up), (enc, score)] = candidates;
+    if score - runner_up.max(legacy_score) >= 3.max(score / 5) {
+        return enc;
+    }
+    fallback
+}
 
 pub(super) fn encoding(label: &str) -> Result<Option<&'static Encoding>> {
     Ok(match label {
         "auto" => None,
         "utf-8" => Some(UTF_8),
+        "utf-16le" => Some(UTF_16LE),
+        "utf-16be" => Some(UTF_16BE),
         "gb18030" => Some(GB18030),
         "big5" => Some(BIG5),
         "shift_jis" => Some(SHIFT_JIS),
@@ -46,9 +201,13 @@ fn snapshot(
             // choice must not silently overwrite a good book with decoding errors.
             let mut remaining = bytes;
             loop {
-                let (result, used, _, errors) =
+                let (result, used, written, errors) =
                     decoder.decode_to_utf8(remaining, &mut output, n == 0);
                 ensure!(!errors, "invalid TXT encoding");
+                if forced == Some(UTF_16LE) || forced == Some(UTF_16BE) {
+                    let text = std::str::from_utf8(&output[..written])?;
+                    ensure!(!text.chars().any(invalid_text_char), "invalid TXT encoding");
+                }
                 if result == CoderResult::InputEmpty {
                     break;
                 }
@@ -209,7 +368,7 @@ pub fn reload_txt_encoding<T>(
         open_link(&uri)?
     };
     let mut file = snapshot(p, source, &identity, forced)?;
-    let mut reader = text_reader(&mut file, forced)?;
+    let mut chapters = crate::plain::TxtChapters::new(text_reader(&mut file, forced)?);
     let layout = chapter_layout(&tx, book)?;
     ensure!(!layout.is_empty());
     let mut groups = marks(&tx, book, layout.len())?;
@@ -218,23 +377,9 @@ pub fn reload_txt_encoding<T>(
     tx.execute("DELETE FROM chapter_fts WHERE book_id=?", [book])?;
     let mut index_line =
         tx.prepare("INSERT INTO chapter_fts(book_id,ordinal,paragraph,body) VALUES(?,?,?,?)")?;
-    let mut buf = String::new();
     for (index, (ordinal, count, key)) in layout.into_iter().enumerate() {
         ensure!(ordinal == index && count > 0);
-        let mut lines = Vec::new();
-        while lines.len() < count {
-            ensure!(text_line(&mut reader, &mut buf)? != 0, "TXT layout changed");
-            ensure!(!buf.contains('\0'), "invalid TXT encoding");
-            if !buf.trim().is_empty() {
-                lines.push(buf.trim().to_owned());
-            }
-        }
-        let title: String = lines[0]
-            .trim_start_matches('#')
-            .trim()
-            .chars()
-            .take(100)
-            .collect();
+        let (title, lines) = chapters.chapter(count)?;
         let html = Sink::plain_html(&lines);
         let digest = format!("{:x}", Sha256::digest(&html));
         let clean = ps_reader_host::sanitize(&html);
@@ -281,9 +426,7 @@ pub fn reload_txt_encoding<T>(
         }
     }
     drop(index_line);
-    while text_line(&mut reader, &mut buf)? > 0 {
-        ensure!(buf.trim().is_empty(), "TXT layout changed");
-    }
+    chapters.finish()?;
     tx.execute(
         "UPDATE local_books SET txt_encoding=?, content_revision=content_revision+1 WHERE id=?",
         params![label, book],

@@ -110,7 +110,13 @@ export function PinnedReaderPane({
           <div ref={mount} className="reader-pane-scroll" />
         </aside>
       ) : !blocked ? (
-        <WarmDrawer open title={title} onClose={close} headerRight={toggle}>
+        <WarmDrawer
+          open
+          title={title}
+          onClose={close}
+          headerRight={toggle}
+          maxHeightClass="reader-drawer max-h-[78dvh]"
+        >
           <div ref={mount} />
         </WarmDrawer>
       ) : null}

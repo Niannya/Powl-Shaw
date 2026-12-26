@@ -2,20 +2,33 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { deflateRawSync } from "node:zlib";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { cacheTag } from "@powlshaw/contracts";
 import type { DatabaseHandle } from "../packages/db/src/index.js";
 import type { SessionActor } from "../apps/web/src/server/auth/session";
 import {
   epubWordCount,
+  extractEpubCoverImage,
   sanitizeEpubHtml,
   splitEpub,
 } from "../apps/web/src/lib/server/epub-splitter";
 import { LocalStorageProvider } from "../apps/web/src/server/storage/local-storage";
+import {
+  clearReadingBookCover,
+  resolveReadingBookCover,
+  saveReadingBookCover,
+} from "../apps/web/src/server/reading/covers";
 import { authorizeUploadTarget } from "../apps/web/src/server/uploads/authorize";
 import { createUploadJob } from "../apps/web/src/server/uploads/jobs";
 import { processUploadJob } from "../apps/web/src/server/uploads/pipeline";
 import { detectMime } from "../apps/web/src/server/uploads/validation";
-import { createP2Database, P2_NOW, seedReadingBook, seedUser } from "./helpers/p2-db";
+import {
+  createP2Database,
+  P2_NOW,
+  readSiteSetting,
+  seedReadingBook,
+  seedUser,
+} from "./helpers/p2-db";
 
 const ADMIN_ID = "u-admin";
 const ACTOR: SessionActor = {
@@ -110,7 +123,9 @@ function pseudoRandomBytes(length: number): Uint8Array {
 
 function buildEpub(input: {
   chapters: Array<{ id: string; href: string; body: string }>;
-  images?: Array<{ href: string; data: Uint8Array }>;
+  images?: Array<{ id?: string; href: string; data: Uint8Array; properties?: string }>;
+  metaCoverId?: string;
+  guideCoverHref?: string;
   nav?: { href: string; body: string };
   extras?: ZipEntry[];
   compression?: "stored" | "deflate";
@@ -147,17 +162,25 @@ function buildEpub(input: {
     entries.push({ name: `OEBPS/${input.nav.href}`, data: enc(input.nav.body) });
   }
   for (const [index, image] of (input.images ?? []).entries()) {
-    manifest.push(`<item id="img${index}" href="${image.href}" media-type="image/png"/>`);
+    manifest.push(
+      `<item id="${image.id ?? `img${index}`}" href="${image.href}" media-type="image/png" properties="${image.properties ?? ""}"/>`,
+    );
     entries.push({ name: `OEBPS/${image.href}`, data: image.data });
   }
+  const metadata = input.metaCoverId
+    ? `<metadata><meta name="cover" content="${input.metaCoverId}"/></metadata>`
+    : "";
+  const guide = input.guideCoverHref
+    ? `<guide><reference type="cover" href="${input.guideCoverHref}"/></guide>`
+    : "";
   entries.push({
     name: "OEBPS/content.opf",
     data: enc(
-      '<?xml version="1.0"?><package><manifest>' +
+      `<?xml version="1.0"?><package>${metadata}<manifest>` +
         manifest.join("") +
         "</manifest><spine>" +
         spine.join("") +
-        "</spine></package>",
+        `</spine>${guide}</package>`,
     ),
   });
   entries.push(...(input.extras ?? []));
@@ -180,6 +203,79 @@ function twoChapterEpub(compression: "stored" | "deflate" = "stored"): Uint8Arra
     images: [{ href: "pic.png", data: pngBytes() }],
   });
 }
+
+describe("EPUB cover extraction", () => {
+  it("does not expose an illustration or an unlisted raster as a cover", async () => {
+    expect(await extractEpubCoverImage(twoChapterEpub())).toBeNull();
+    const epub = buildEpub({
+      chapters: [],
+      images: [
+        { href: "discovery.jpg", data: pngBytes() },
+        { href: "cover/ch01.jpg", data: pngBytes() },
+      ],
+      extras: [{ name: "OEBPS/unlisted.jpg", data: pngBytes() }],
+    });
+    expect(await extractEpubCoverImage(epub)).toBeNull();
+  });
+
+  it.each([
+    { href: "chapter-12-cover-art.png" },
+    { href: "Cover.jpg" },
+    { href: "art.png", id: "cover" },
+  ])("keeps a filename or manifest ID private without a declaration ($href)", async (image) => {
+    const epub = buildEpub({
+      chapters: [{ id: "chapter", href: "chapter.xhtml", body: `<img src="${image.href}"/>` }],
+      images: [{ ...image, data: pngBytes() }],
+    });
+    expect(await extractEpubCoverImage(epub)).toBeNull();
+  });
+
+  it("accepts a single guide image but rejects multiple candidates before resolving paths", async () => {
+    const fromGuide = (body: string) =>
+      extractEpubCoverImage(
+        buildEpub({
+          chapters: [{ id: "front", href: "front.xhtml", body }],
+          guideCoverHref: "front.xhtml",
+          images: [
+            { href: "art.png", data: pngBytes() },
+            { href: "second.png", data: pngBytes() },
+          ],
+        }),
+      );
+    const single = '<img src="art.png"/>';
+    expect(await fromGuide(single)).toEqual(pngBytes());
+    expect(await fromGuide('<svg><image xlink:href="art.png"/></svg>')).toEqual(pngBytes());
+    expect(await fromGuide("<p>Chapter twelve</p>" + single)).toBeNull();
+    expect(await fromGuide('<source src="art.png"/>')).toBeNull();
+    expect(await fromGuide(single + '<img src="second.png"/>')).toBeNull();
+    expect(await fromGuide(single + '<svg:image xlink:href="missing.png"/>')).toBeNull();
+  });
+
+  it("requires a declaration and honors property, meta and extensionless guide priority", async () => {
+    const input = {
+      chapters: [{ id: "cover", href: "cover.xhtml", body: "<p>Title</p>" }],
+      images: [
+        { href: "illustration.png", data: Uint8Array.of(0) },
+        { href: "images/Cover.jpg", data: Uint8Array.of(1) },
+        { href: "images/front", data: Uint8Array.of(2) },
+        { href: "meta.png", data: Uint8Array.of(3) },
+      ],
+    };
+    const guide = { ...input, guideCoverHref: "images/front" };
+    const meta = { ...guide, metaCoverId: "img3" };
+    const property = {
+      ...meta,
+      images: [
+        ...meta.images,
+        { href: "main.png", properties: "cover-image", data: Uint8Array.of(4) },
+      ],
+    };
+    expect(await extractEpubCoverImage(buildEpub(input))).toBeNull();
+    for (const [index, fixture] of [guide, meta, property].entries()) {
+      expect(await extractEpubCoverImage(buildEpub(fixture))).toEqual(Uint8Array.of(index + 2));
+    }
+  });
+});
 
 describe("P5.1 streamed EPUB splitting", () => {
   it("streams a multi-chunk >64 KiB archive and keeps every entry", async () => {
@@ -321,6 +417,90 @@ describe("P5.1 reading book re-upload identity", () => {
     return processUploadJob(job.jobId, { client: handle.client, storage });
   }
 
+  it("stores a declared cover privately and queues book and index invalidation", async () => {
+    const bookId = await seedReadingBook(handle.client, {
+      id: "rb-p5-cover",
+      slug: "p5-cover",
+      uploadedById: ADMIN_ID,
+      status: "active",
+    });
+    const epub = buildEpub({
+      chapters: [{ id: "ch1", href: "ch1.xhtml", body: "<p>Chapter one</p>" }],
+      images: [{ href: "front.png", data: pngBytes(), properties: "cover-image" }],
+    });
+    const put = vi.spyOn(storage, "putObject");
+    try {
+      expect((await upload(bookId, epub)).status).toBe("committed");
+      expect(put).toHaveBeenCalledWith(
+        "media",
+        expect.stringMatching(/^reading-covers\/rb-p5-cover\/.+\.webp$/),
+        expect.any(Uint8Array),
+        expect.objectContaining({ cacheControl: "private, no-store" }),
+      );
+    } finally {
+      put.mockRestore();
+    }
+    expect(await readSiteSetting(handle.client, "cache.pending_tags")).toEqual(
+      expect.arrayContaining([cacheTag.reading("p5-cover"), cacheTag.readingIndex()]),
+    );
+  });
+
+  it("versions auto replacements and protects manual covers and removals during re-import", async () => {
+    const client = handle.client;
+    const bookId = await seedReadingBook(client, {
+      id: "rb-p5-guard",
+      slug: "p5-guard",
+      uploadedById: ADMIN_ID,
+      status: "active",
+    });
+    const epub = buildEpub({
+      chapters: [{ id: "c1", href: "c1.xhtml", body: "<p>One</p>" }],
+      images: [{ href: "jacket.png", data: pngBytes(), properties: "cover-image" }],
+    });
+    const setting = () => readSiteSetting(client, `reading.cover.${bookId}`);
+    const run = async () => expect((await upload(bookId, epub)).status).toBe("committed");
+    const discarded = vi.spyOn(storage, "deleteObject");
+    const originalPut = storage.putObject.bind(storage);
+    const put = vi.spyOn(storage, "putObject");
+    try {
+      await run();
+      const first = await resolveReadingBookCover(client, bookId);
+      expect(await setting()).toMatchObject({ source: "auto", version: 1 });
+      await run();
+      expect(await setting()).toMatchObject({ source: "auto", version: 2 });
+      expect(discarded).toHaveBeenCalledWith("media", first?.storageKey);
+      const manual = await saveReadingBookCover(client, storage, ADMIN_ID, bookId, pngBytes());
+      await run();
+      expect(await setting()).toMatchObject({
+        source: "manual",
+        version: 3,
+        storageKey: manual.storageKey,
+      });
+      expect(discarded).not.toHaveBeenCalledWith("media", manual.storageKey);
+      // Simulate a removal after R2 accepts the candidate but before the book write locks.
+      let rejected = "";
+      put.mockImplementation(async (...args) => {
+        const result = await originalPut(...args);
+        if (args[1].startsWith("reading-covers/")) {
+          rejected = args[1];
+          await clearReadingBookCover(client, storage, bookId);
+        }
+        return result;
+      });
+      await run();
+      put.mockRestore();
+      expect(rejected).not.toBe("");
+      expect(discarded).toHaveBeenCalledWith("media", rejected);
+      expect(discarded).toHaveBeenCalledWith("media", manual.storageKey);
+      await run();
+      expect(await setting()).toMatchObject({ source: "removed", version: 4 });
+      expect(await resolveReadingBookCover(client, bookId)).toBeNull();
+    } finally {
+      put.mockRestore();
+      discarded.mockRestore();
+    }
+  });
+
   it("keeps chapter ids and an anchored bubble across a re-upload", async () => {
     const bookId = await seedReadingBook(handle.client, {
       id: "rb-p5-reup",
@@ -330,6 +510,7 @@ describe("P5.1 reading book re-upload identity", () => {
     });
     const first = await upload(bookId, twoChapterEpub());
     expect(first.status).toBe("committed");
+    expect(await readSiteSetting(handle.client, `reading.cover.${bookId}`)).toBeNull();
 
     const before = await handle.client.execute({
       sql: "SELECT id, chapter_index FROM reading_chapters WHERE book_id = ? ORDER BY chapter_index",

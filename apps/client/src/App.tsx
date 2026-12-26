@@ -1,4 +1,5 @@
 import {
+  Component,
   lazy,
   Suspense,
   useCallback,
@@ -8,6 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
+import type { ReactNode } from "react";
 import { flushSync } from "react-dom";
 import {
   AppShell,
@@ -17,7 +19,9 @@ import {
   type PrimaryTab,
 } from "@/components/layout/AppShell";
 import { ToastViewport, type ToastItem } from "@/components/primitives";
+import type { NativeAuthModalHandle } from "@/features/auth/AuthAndGlobalOverlays";
 import { BookshelfView } from "@/features/bookshelf/BookshelfView";
+import { importFailureNotice } from "@/features/bookshelf/bookshelf-import";
 import type { CoReadingViewProps } from "@/features/coreading/CoReadingView";
 import type { PowlshawSpaceViewProps } from "@/features/powlshaw/PowlshawSpaceView";
 import type { ProfileDashboardViewProps } from "@/features/profile/ProfileDashboardView";
@@ -50,6 +54,7 @@ import type {
   CoReadingBookSummary,
   CoReadingBubbleItem,
   CustomReadingFont,
+  ListCacheNotice,
   DeviceSessionInfo,
   InboxMessage,
   LibraryEventEdition,
@@ -65,6 +70,8 @@ import type {
   ShelfBook,
   ShelfGroup,
   StorageUsageBreakdown,
+  TimelineCursor,
+  SalonSortOption,
   TxtEncoding,
   UserSession,
   WatchRootItem,
@@ -141,7 +148,138 @@ function ReaderSurfaceFallback() {
   return <div className="fixed inset-0 z-40 min-h-dvh bg-[var(--bg-page)]" aria-hidden="true" />;
 }
 
+class ReaderSurfaceErrorBoundary extends Component<
+  Readonly<{ children: ReactNode; onClose: () => void }>,
+  { error: Error | null }
+> {
+  state: { error: Error | null } = { error: null };
+
+  static getDerivedStateFromError(error: Error) {
+    return { error };
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-[var(--bg-page)] p-6 text-center text-[var(--ink-primary)]">
+          <div className="ps-card max-w-[360px] p-6">
+            <p role="alert" className="ps-ui-label text-[14px]">
+              阅读器暂时无法打开
+            </p>
+            <button
+              type="button"
+              className="ps-touch-btn ps-ui-label mt-4 min-h-[44px] rounded-[2px] border border-[var(--ink-primary)] px-4 cursor-pointer"
+              onClick={this.props.onClose}
+            >
+              返回书架
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 type SalonKind = SalonPostItem["kind"];
+type ListSection = "room" | "circle" | "salon" | "library" | "bulletins";
+
+function listFailure(error: unknown) {
+  const data = error && typeof error === "object" ? error : {};
+  const text = [
+    typeof error === "string" ? error : "",
+    "code" in data && data.code,
+    "errorCode" in data && data.errorCode,
+    "status" in data && data.status,
+    "message" in data && data.message,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  if (/expired|unauthorized|401|过期|重新登录/i.test(text))
+    return { issue: "expired", message: "登录已过期，请重新登录" } as const;
+  if (/offline|disconnected|断网|离线/i.test(text))
+    return { issue: "offline", message: "当前离线，请检查网络连接" } as const;
+  if (/timeout|timed.?out|超时/i.test(text))
+    return { issue: "timeout", message: "连接主站超时，请重试" } as const;
+  if (/dns|enotfound|resolve|域名/i.test(text))
+    return { issue: "unreachable", message: "无法解析主站域名，请检查网络设置" } as const;
+  if (/maintenance|维护/i.test(text))
+    return { issue: "maintenance", message: "主站维护中，请稍后重试" } as const;
+  if (/unavailable|50[0234]|不可用/i.test(text))
+    return { issue: "unreachable", message: "主站暂时不可用，请稍后重试" } as const;
+  return { issue: "unreachable", message: "无法连接主站，请稍后重试" } as const;
+}
+
+function listCacheNotice(value: unknown): ListCacheNotice | undefined {
+  if (
+    !value ||
+    typeof value !== "object" ||
+    !("stale" in value) ||
+    typeof value.stale !== "boolean"
+  )
+    return undefined;
+  const at = "cachedAt" in value ? value.cachedAt : undefined;
+  const date = typeof at === "number" ? new Date(at < 1e12 ? at * 1000 : at) : undefined;
+  const cachedAt =
+    date && Number.isFinite(date.getTime())
+      ? date.toISOString()
+      : typeof at === "string"
+        ? at
+        : undefined;
+  const reason =
+    value.stale && "reason" in value && value.reason
+      ? listFailure(value.reason).message
+      : undefined;
+  return { stale: value.stale, ...(cachedAt && { cachedAt }), ...(reason && { reason }) };
+}
+type CircleFilter = "all" | "coreading" | "excerpt" | "list";
+type SalonQuery = { kind: SalonKind; month: string; sort: SalonSortOption };
+type CircleQuery = { filter: CircleFilter; sort: SalonSortOption };
+
+function timeline<Q>(query: Q) {
+  return { query, pages: 1, nextCursor: null as TimelineCursor | null, generation: 0 };
+}
+
+function commitTimelinePage(
+  state: { pages: number; nextCursor: TimelineCursor | null },
+  pages: number,
+  cursor: TimelineCursor | null | undefined,
+  next: TimelineCursor | null | undefined,
+  hasMore: boolean,
+) {
+  state.pages = pages;
+  // An omitted continuation is a legacy prefix response. Null explicitly ends the list.
+  const repeated = cursor && next && cursor.id === next.id && cursor.sortKey === next.sortKey;
+  state.nextCursor = repeated ? null : (next ?? null);
+  return next === undefined ? hasMore : !!state.nextCursor;
+}
+
+function mergePage<T extends { readonly id: string }>(
+  previous: readonly T[],
+  incoming: readonly T[],
+) {
+  const items = new Map(previous.map((item) => [item.id, item]));
+  for (const item of incoming) items.set(item.id, item);
+  return [...items.values()];
+}
+
+// Share only identical reads. Replacing or clearing a slot detaches older completions.
+type PendingRead = { key: string; result: Promise<boolean> };
+function coalesce(
+  reads: Map<string, PendingRead>,
+  id: string,
+  key: string,
+  load: () => Promise<boolean>,
+) {
+  const pending = reads.get(id);
+  if (pending?.key === key) return pending.result;
+  const result = load().finally(() => {
+    if (reads.get(id)?.result === result) reads.delete(id);
+  });
+  reads.set(id, { key, result });
+  return result;
+}
+
 const ignoredVersionKey = "ps_v3_ignored_update_version";
 
 function importErrorMessage(error: unknown, fallback: string) {
@@ -164,15 +302,22 @@ function importErrorMessage(error: unknown, fallback: string) {
       return "找不到文件，请重新选择";
     case "import_duplicate":
       return "这本书已在书架中";
+    case "import_drm_protected":
+      return "书籍受 DRM 加密保护，无法导入";
     case "native_required":
-      return "请在破晓客户端中导入";
+      return "请在 PowlShaw 客户端中导入";
     default:
       return fallback;
   }
 }
 
 // Older native clients only send the local id and the server reference.
-const salonKinds = ["folio", "note", "thread"] as const;
+// Some command targets explicitly carry undefined. ReaderLocation uses an absent field.
+function readerLocation<T extends OpenTarget>(target: T | null) {
+  if (!target) return null;
+  const { spans, ...location } = target;
+  return spans ? { ...location, spans } : location;
+}
 const readingKey = (id: string) => `coreading:${id}`;
 
 // The composer stores one map of account drafts per book. Keep quote as an
@@ -230,6 +375,13 @@ const emptyStats: ReadingStatsSummary = {
   days: [],
 };
 
+const emptyLibrary: {
+  edition: string;
+  works: readonly LibraryWorkSummary[];
+  editionLoading: boolean;
+  editionError: string | null;
+} = { edition: "", works: [], editionLoading: false, editionError: null };
+
 async function requireRefresh(result: Promise<boolean>) {
   if (!(await result)) throw new Error("刷新失败，请重试");
 }
@@ -285,17 +437,20 @@ export function App() {
 
   // Domain state (STRICTLY ZERO DEMO DATA on clean install!)
   const [books, setBooks] = useState<readonly ShelfBook[]>([]);
+  const [shelfLoadState, setShelfLoadState] = useState<"loading" | "error" | "ready">("loading");
   const [groups, setGroups] = useState<readonly ShelfGroup[]>([]);
   const [marks, setMarks] = useState<readonly ReaderHighlightMark[]>([]);
   const [session, setSession] = useState<UserSession | null>(null);
   // Undefined means the native partition is still unknown. Null is a verified guest.
   const currentSession = useRef<UserSession | null | undefined>(undefined);
   const sessionRequest = useRef(0);
+  const sessionWriteInFlight = useRef(false);
   const changingSession = useRef(false);
   const [sessionIssue, setSessionIssue] = useState<"logout" | "session" | null>(null);
   const accountGeneration = useRef(0);
   const [accountVersion, setAccountVersion] = useState(0);
-  const [overlayVersion, setOverlayVersion] = useState(0);
+  // Shared with detail drawers and read guards. The shell stays keyed only by account.
+  const [revocationGeneration, setRevocationGeneration] = useState(0);
   const overlayGeneration = useRef(0);
   const deniedBooks = useRef(new Set<string>());
   const deniedLocalIds = useRef(new Set<string>());
@@ -303,6 +458,8 @@ export function App() {
     new Map<string, { aliases: Set<string>; keys: Set<string>; takenDown: boolean }>(),
   );
   const requests = useRef(new Map<string, symbol>());
+  const deviceRequests = useRef(new Map<string, symbol>());
+  const pendingReads = useRef(new Map<string, PendingRead>());
   const [devices, setDevices] = useState<readonly DeviceSessionInfo[]>([]);
   const [lobbyBooks, setLobbyBooks] = useState<readonly CoReadingBookSummary[]>([]);
   const [circleFeed, setCircleFeed] = useState<readonly CircleFeedEntry[]>([]);
@@ -322,16 +479,75 @@ export function App() {
     note: null,
     thread: null,
   });
-  const salonGeneration = useRef({ folio: 0, note: 0, thread: 0 });
-  const salonPages = useRef({ folio: 1, note: 1, thread: 1 });
+  const salonQuery = useRef(timeline<SalonQuery>({ kind: "folio", month: "", sort: "recent" }));
+  const [listCache, setListCache] = useState<Partial<Record<ListSection, ListCacheNotice>>>({});
+  const [listIssues, setListIssues] = useState<
+    Partial<Record<ListSection, ReturnType<typeof listFailure>["issue"] | "stale">>
+  >({});
+  const recordListCache = useCallback((section: ListSection, value: unknown) => {
+    const notice = listCacheNotice(value);
+    if (!notice) return;
+    setListCache((prev) => ({ ...prev, [section]: notice }));
+    setListIssues((prev) => ({
+      ...prev,
+      [section]: notice.stale
+        ? notice.reason
+          ? listFailure(notice.reason).issue
+          : "stale"
+        : undefined,
+    }));
+  }, []);
+  useEffect(
+    () =>
+      port.subscribeListCache?.((event) => {
+        if (changingSession.current) return;
+        switch (event.kind) {
+          case "reading_list_lobby":
+          case "lobby":
+          case "room":
+            recordListCache("room", event);
+            break;
+          case "circle_list_feed":
+          case "circle":
+            recordListCache("circle", event);
+            break;
+          case "powlshaw_list_salon":
+          case "salon":
+            recordListCache("salon", event);
+            break;
+          case "powlshaw_list_bulletins":
+          case "bulletins":
+            recordListCache("bulletins", event);
+            break;
+          case "powlshaw_list_library_editions":
+          case "powlshaw_list_library_works":
+          case "library":
+            recordListCache("library", event);
+            break;
+        }
+      }),
+    [port, recordListCache],
+  );
+  const circleQuery = useRef(timeline<CircleQuery>({ filter: "all", sort: "recent" }));
   const [salonHasMore, setSalonHasMore] = useState<Partial<Record<SalonKind, boolean>>>({});
-  const circlePages = useRef(1);
   const [circleHasMore, setCircleHasMore] = useState(false);
-  const libraryQuery = useRef<Parameters<typeof port.listLibraryWorks>>([]);
+  const libraryRequest = useRef({ generation: 0, requested: "" });
   const [libraryEditions, setLibraryEditions] = useState<readonly LibraryEventEdition[]>([]);
-  const [libraryWorks, setLibraryWorks] = useState<readonly LibraryWorkSummary[]>([]);
+  const [library, setLibrary] = useState(emptyLibrary);
+  const { works: libraryWorks, ...editionState } = library;
   const [inbox, setInbox] = useState<readonly InboxMessage[]>([]);
   const [stats, setStats] = useState<ReadingStatsSummary>(emptyStats);
+  const statsRead = useRef({ dirty: true, version: 0 });
+  const byosConnectionGeneration = useRef(0);
+  const syncInFlight = useRef<{
+    account: number;
+    connection: number;
+    result: Promise<void>;
+  } | null>(null);
+  const [autoSyncDraft, setAutoSyncDraft] = useState<boolean | null>(null);
+  const driveAttempt = useRef<{ nonce: string; expiresAtMs: number; finishing: boolean } | null>(
+    null,
+  );
   const [byos, setByos] = useState<ByosStatus>({
     connected: false,
     provider: null,
@@ -397,6 +613,7 @@ export function App() {
 
   // Overlays & cross-tab handoffs
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const authModalRef = useRef<NativeAuthModalHandle>(null);
   const [globalSearchOpen, setGlobalSearchOpen] = useState(false);
   const searchRequest = useRef(0);
   const searchHitBooks = useRef(new Set<string>());
@@ -404,25 +621,46 @@ export function App() {
   const [paperOpen, setPaperOpen] = useState(false);
   const [notesOpen, setNotesOpen] = useState(false);
   const [importingNote, setImportingNote] = useState<string | null>(null);
+  const importBusy = useRef(false);
+  const [importNotice, setImportNotice] = useState<string | null>(null);
   const [toasts, setToasts] = useState<readonly ToastItem[]>([]);
   const [isAppLocked, setIsAppLocked] = useState(false);
+  const [backgroundMaskActive, setBackgroundMaskActive] = useState(false);
   const lockEvents = useRef(Promise.resolve());
+  const lockEpoch = useRef(0);
+  const verifyingPin = useRef(false);
+  const verifiedEpoch = useRef<number | null>(null);
   const changeLockState = useCallback(
     (state: "hidden" | "visible" | "idle") => {
+      const epoch = ++lockEpoch.current;
+      if (state !== "idle") setBackgroundMaskActive(true);
       lockEvents.current = lockEvents.current
         .then(async () => {
-          if (await port.setAppLockState(state)) setIsAppLocked(true);
+          const locked = await port.setAppLockState(state);
+          if (typeof locked !== "boolean") throw new Error("applock_unavailable");
+          if (locked) setIsAppLocked(true);
+          if (
+            epoch === lockEpoch.current &&
+            state !== "hidden" &&
+            document.visibilityState === "visible"
+          ) {
+            setBackgroundMaskActive(false);
+          }
         })
         .catch(() => {
           setIsAppLocked(true);
+          setAppLockLoaded("error");
         });
     },
     [port],
   );
   const loadAppLock = useCallback(async () => {
+    ++lockEpoch.current;
     const generation = ++appLockSaveRef.current.readGeneration;
     setAppLockLoaded("pending");
     try {
+      await lockEvents.current;
+      await appLockSaveRef.current.chain;
       const config = await port.getAppLockConfig();
       if (generation !== appLockSaveRef.current.readGeneration) return;
       if (
@@ -434,12 +672,14 @@ export function App() {
       }
       setAppLock(config);
       setIsAppLocked(config.enabled && config.hasPin);
+      setBackgroundMaskActive(
+        document.visibilityState === "hidden" && (config.enabled || config.privacyMaskOnBackground),
+      );
       setAppLockLoaded("ready");
     } catch {
       if (generation === appLockSaveRef.current.readGeneration) setAppLockLoaded("error");
     }
   }, [port]);
-  const [backgroundMaskActive, setBackgroundMaskActive] = useState(false);
   const [circleDraftQuote, setCircleDraftQuote] = useState<{
     quote: string;
     bookTitle: string;
@@ -499,23 +739,39 @@ export function App() {
       message: string,
       fetchValue: () => Promise<T>,
       commit: (value: T) => void,
+      options?: {
+        device?: boolean;
+        section?: "room" | "circle";
+        onState?: (state: "loading" | "ready" | "error") => void;
+        retry?: () => void;
+      },
     ): Promise<boolean> {
+      const owner = options?.device ? deviceRequests.current : requests.current;
       const request = Symbol(id);
-      requests.current.set(id, request);
-      const current = () => requests.current.get(id) === request;
+      owner.set(id, request);
+      const current = () => owner.get(id) === request;
+      const section = options?.section;
+      if (section) setListIssues((prev) => ({ ...prev, [section]: undefined }));
+      options?.onState?.("loading");
       try {
         const value = await fetchValue();
         if (current()) {
           commit(value);
+          options?.onState?.("ready");
           setToasts((prev) =>
             prev.some((item) => item.id === id) ? prev.filter((item) => item.id !== id) : prev,
           );
         }
         return true;
-      } catch {
+      } catch (error) {
         if (!current()) return true;
-        offerRetry(id, message, () => {
-          if (current()) void load(id, message, fetchValue, commit);
+        options?.onState?.("error");
+        const failure = section ? listFailure(error) : undefined;
+        if (section && failure) setListIssues((prev) => ({ ...prev, [section]: failure.issue }));
+        offerRetry(id, failure?.message ?? message, () => {
+          if (!current()) return;
+          if (options?.retry) options.retry();
+          else void load(id, message, fetchValue, commit, options);
         });
         return false;
       }
@@ -563,8 +819,8 @@ export function App() {
     setActiveTab("shelf");
   });
   useBackHandler(globalSearchOpen, () => setGlobalSearchOpen(false));
-  useBackHandler(authModalOpen, () => setAuthModalOpen(false));
-  useBackHandler(appLockLoaded !== "ready" || isAppLocked, () => {});
+  useBackHandler(authModalOpen, () => authModalRef.current?.requestClose());
+  useBackHandler(appLockLoaded !== "ready" || isAppLocked || backgroundMaskActive, () => {});
 
   // Reflect theme, paper & paper-mist onto DOM + <meta name="color-scheme"> per modern-web-guidance
   useEffect(() => {
@@ -592,12 +848,12 @@ export function App() {
     mq.addEventListener("change", onMq);
 
     const onVis = () => {
-      if (appLock.enabled && appLock.hasPin)
-        changeLockState(document.visibilityState === "hidden" ? "hidden" : "visible");
-      if (document.visibilityState === "hidden" && appLock.privacyMaskOnBackground) {
-        setBackgroundMaskActive(true);
-      } else if (document.visibilityState === "visible") {
-        setBackgroundMaskActive(false);
+      const hidden = document.visibilityState === "hidden";
+      if (appLock.enabled && appLock.hasPin) {
+        // Cover the previous frame synchronously. Only the newest foreground result can uncover it.
+        flushSync(() => changeLockState(hidden ? "hidden" : "visible"));
+      } else if (appLock.privacyMaskOnBackground) {
+        flushSync(() => setBackgroundMaskActive(hidden));
       }
     };
     document.addEventListener("visibilitychange", onVis);
@@ -638,21 +894,36 @@ export function App() {
     };
   }, [appLock.enabled, appLock.hasPin, appLock.idleLockSeconds, isAppLocked, changeLockState]);
 
-  const refreshShelf = useCallback(
+  const refreshShelf = useCallback(async () => {
+    return read(
+      "shelf",
+      "书架刷新失败",
+      () => port.listShelfBooks(),
+      (items) => {
+        const visible = items.filter(
+          (book) =>
+            book.origin === "local" ||
+            (currentSession.current?.authenticated && !isWithdrawn(book, deniedBooks.current)),
+        );
+        setBooks(visible);
+      },
+      { onState: setShelfLoadState },
+    );
+  }, [port, read]);
+
+  const refreshFonts = useCallback(
     () =>
-      read(
-        "shelf",
-        "书架刷新失败",
-        () => port.listShelfBooks(),
-        (items) => {
-          const visible = items.filter(
-            (book) =>
-              book.origin === "local" ||
-              (currentSession.current?.authenticated && !isWithdrawn(book, deniedBooks.current)),
-          );
-          setBooks(visible);
-        },
-      ),
+      read("fonts", "本机字体读取失败", () => port.listCustomFonts(), setCustomFonts, {
+        device: true,
+      }),
+    [port, read],
+  );
+
+  const refreshWatchRoots = useCallback(
+    () =>
+      read("watchRoots", "文件夹列表刷新失败", () => port.listWatchRoots(), setWatchRoots, {
+        device: true,
+      }),
     [port, read],
   );
 
@@ -664,12 +935,7 @@ export function App() {
         events.listen("ps-shelf-changed", () => {
           if (disposed) return;
           void refreshShelf();
-          void port
-            .listWatchRoots()
-            .then((roots) => {
-              if (!disposed) setWatchRoots(roots);
-            })
-            .catch(() => {});
+          void refreshWatchRoots();
         }),
       )
       .catch(() => undefined);
@@ -677,10 +943,41 @@ export function App() {
       disposed = true;
       void listen.then((unlisten) => unlisten?.());
     };
-  }, [appLockLoaded, isAppLocked, port, refreshShelf]);
+  }, [appLockLoaded, isAppLocked, refreshShelf, refreshWatchRoots]);
 
   const refreshGroups = useCallback(
-    () => read("groups", "书架分组刷新失败", () => port.listShelfGroups(), setGroups),
+    () =>
+      read("groups", "书架分组刷新失败", () => port.listShelfGroups(), setGroups, { device: true }),
+    [port, read],
+  );
+
+  // A reconnect can change the cloud destination without changing the app account.
+  const captureByosOwner = useCallback(() => {
+    const account = accountGeneration.current;
+    const connection = byosConnectionGeneration.current;
+    return () =>
+      account === accountGeneration.current &&
+      connection === byosConnectionGeneration.current &&
+      !changingSession.current;
+  }, []);
+
+  const invalidateByosConnection = useCallback(() => {
+    ++byosConnectionGeneration.current;
+    requests.current.delete("cloudStatus");
+    const pending = driveAttempt.current;
+    driveAttempt.current = null;
+    setToasts((prev) => prev.filter((item) => !["sync", "cloud", "cloudStatus"].includes(item.id)));
+    if (pending) void port.byosGdriveCancelAuth(pending.nonce).catch(() => {});
+  }, [port]);
+
+  const refreshCloudStatus = useCallback(
+    () =>
+      read(
+        "cloudStatus",
+        "云盘状态读取失败",
+        () => port.getByosStatus(),
+        (value) => setByos(withSyncPreference(value)),
+      ),
     [port, read],
   );
 
@@ -704,11 +1001,49 @@ export function App() {
     );
   }, [port, read]);
 
+  // Writes during an aggregate read require one trailing read, never a stale commit.
+  const refreshStats = useCallback(
+    function refresh(): Promise<boolean> {
+      if (changingSession.current || currentSession.current === undefined)
+        return Promise.resolve(false);
+      const state = statsRead.current;
+      if (!state.dirty) return Promise.resolve(true);
+      return coalesce(pendingReads.current, "stats", "", async () => {
+        while (state === statsRead.current && !changingSession.current) {
+          const version = state.version;
+          try {
+            const value = await port.getReadingStats();
+            if (state !== statsRead.current || changingSession.current) return true;
+            if (version !== state.version) continue;
+            state.dirty = false;
+            setStats(value);
+            setToasts((items) => items.filter((item) => item.id !== "stats"));
+            return true;
+          } catch {
+            if (state !== statsRead.current || changingSession.current) return true;
+            if (version !== state.version) continue;
+            offerRetry("stats", "阅读统计刷新失败", () => {
+              if (state === statsRead.current) void refresh();
+            });
+            return false;
+          }
+        }
+        return true;
+      });
+    },
+    [offerRetry, port],
+  );
+
+  const profileVisible = useRef(false);
+  const invalidateStats = useCallback(() => {
+    ++statsRead.current.version;
+    statsRead.current.dirty = true;
+    if (profileVisible.current) void refreshStats();
+  }, [refreshStats]);
   useEffect(() => {
-    if (activeTab === "profile" && !openBookId && !isAppLocked && appLockLoaded === "ready") {
-      void read("stats", "阅读统计刷新失败", () => port.getReadingStats(), setStats);
-    }
-  }, [activeTab, openBookId, isAppLocked, appLockLoaded, read, port]);
+    profileVisible.current = activeTab === "profile" && !openBookId;
+    if (profileVisible.current) void refreshStats();
+  }, [activeTab, openBookId, refreshStats, accountVersion]);
 
   const refreshPartition = useCallback(async () => {
     if (changingSession.current) return;
@@ -717,13 +1052,14 @@ export function App() {
       await refreshShelf();
       return;
     }
+    invalidateStats();
     await Promise.all([
       refreshShelf(),
       refreshMarks(),
-      read("stats", "阅读统计刷新失败", () => port.getReadingStats(), setStats),
+      refreshStats(),
       read("storage", "存储用量刷新失败", () => port.getStorageUsage(), setStorage),
     ]);
-  }, [port, read, refreshMarks, refreshShelf]);
+  }, [port, read, refreshMarks, refreshShelf, refreshStats, invalidateStats]);
 
   const refreshAllLocal = useCallback(
     async function reloadLocal(launch = false): Promise<void> {
@@ -731,46 +1067,77 @@ export function App() {
       const results = await Promise.allSettled([
         readSetting(appearanceSaveRef.current, () => port.getAppearancePrefs(), setAppearance),
         readSetting(typographySaveRef.current, () => port.getTypographyPrefs(), setTypography),
-        port.listShelfGroups().then(setGroups),
+        Promise.all([
+          refreshWatchRoots(),
+          launch ? undefined : refreshPartition(),
+          refreshGroups(),
+        ]),
         launch
           ? undefined
-          : readSetting(appLockSaveRef.current, () => port.getAppLockConfig(), setAppLock),
-        port.listWatchRoots().then(setWatchRoots),
-        port.listCustomFonts().then(setCustomFonts),
-        launch ? undefined : refreshPartition(),
-        launch
-          ? undefined
-          : read(
-              "cloudStatus",
-              "云盘状态读取失败",
-              () => port.getByosStatus(),
-              (value) => setByos(withSyncPreference(value)),
+          : readSetting(appLockSaveRef.current, () => port.getAppLockConfig(), setAppLock).catch(
+              () => {
+                setAppLockLoaded("error");
+              },
             ),
+        refreshFonts(),
+        launch ? undefined : refreshCloudStatus(),
       ]);
       if (results.some((result) => result.status === "rejected")) {
         offerRetry("local", "部分本机设置读取失败", () => void reloadLocal(launch));
       }
     },
-    [offerRetry, port, read, refreshPartition],
+    [
+      offerRetry,
+      port,
+      refreshFonts,
+      refreshCloudStatus,
+      refreshGroups,
+      refreshPartition,
+      refreshWatchRoots,
+    ],
   );
 
-  // 刷新时保留已展开的页，点赞或回应后列表不会缩回第一页。
+  // Cursor requests fetch just the next page. Older native clients only return hasMore.
   const refreshCircle = useCallback(
-    (pages = circlePages.current) => {
+    function refresh(
+      older = false,
+      filter = circleQuery.current.query.filter,
+      sort = circleQuery.current.query.sort,
+    ): Promise<boolean> {
       if (!currentSession.current?.authenticated || changingSession.current)
         return Promise.resolve(true);
-      return read(
+      const previous = circleQuery.current.query;
+      if (previous.filter !== filter || previous.sort !== sort) {
+        circleQuery.current = timeline({ filter, sort });
+        setCircleFeed([]);
+        setCircleHasMore(false);
+        older = false;
+      }
+      const state = circleQuery.current;
+      const cursor = older ? (state.nextCursor ?? undefined) : state.pages === 1 ? null : undefined;
+      const pages = older ? state.pages + 1 : state.pages;
+      return coalesce(
+        pendingReads.current,
         "circle",
-        "书友圈刷新失败",
-        () => port.listCircleFeed("all", pages),
-        ({ items, hasMore }) => {
-          circlePages.current = pages;
-          setCircleHasMore(hasMore);
-          setCircleFeed(
-            items.filter(
-              (entry) =>
-                !entry.coReadingSlug || !deniedBooks.current.has(readingKey(entry.coReadingSlug)),
-            ),
+        JSON.stringify([filter, sort, pages, cursor]),
+        () => {
+          const generation = ++state.generation;
+          return read(
+            "circle",
+            "书友圈刷新失败",
+            () => port.listCircleFeed(filter, cursor ? 1 : pages, sort, cursor),
+            ({ items, hasMore, nextCursor }) => {
+              if (state !== circleQuery.current || generation !== state.generation) return;
+              setCircleHasMore(commitTimelinePage(state, pages, cursor, nextCursor, hasMore));
+              const visible = items.filter(
+                (entry) =>
+                  !deniedBooks.current.has(`booklist:${entry.id}`) &&
+                  (!entry.coReadingSlug ||
+                    !deniedBooks.current.has(readingKey(entry.coReadingSlug))),
+              );
+              setCircleFeed((prev) => (cursor ? mergePage(prev, visible) : visible));
+            },
+            { section: "circle", retry: () => void refresh(older, filter, sort) },
           );
         },
       );
@@ -778,72 +1145,115 @@ export function App() {
     [port, read],
   );
 
-  const refreshLobby = useCallback(async () => {
-    if (changingSession.current) return false;
-    const results = await Promise.all([
-      read(
-        "lobby",
-        "共读室刷新失败",
-        () => port.listCoReadingLobby(),
-        (items) => {
-          const denied = deniedBooks.current;
-          setLobbyBooks(
-            items.filter(
-              (book) =>
-                book.status !== "taken_down" &&
-                !denied.has(readingKey(book.id)) &&
-                !denied.has(readingKey(book.slug)),
-            ),
-          );
-        },
-      ),
-      refreshCircle(),
-    ]);
-    return results.every(Boolean);
-  }, [port, read, refreshCircle]);
+  const refreshLobby = useCallback(
+    async function reloadLobby(): Promise<boolean> {
+      if (changingSession.current) return false;
+      const results = await Promise.all([
+        coalesce(pendingReads.current, "lobby", "", () =>
+          read(
+            "lobby",
+            "共读室刷新失败",
+            () => port.listCoReadingLobby(),
+            (items) => {
+              const denied = deniedBooks.current;
+              setLobbyBooks(
+                items.filter(
+                  (book) =>
+                    book.status !== "taken_down" &&
+                    !denied.has(readingKey(book.id)) &&
+                    !denied.has(readingKey(book.slug)),
+                ),
+              );
+            },
+            { section: "room", retry: () => void reloadLobby() },
+          ),
+        ),
+        refreshCircle(),
+      ]);
+      return results.every(Boolean);
+    },
+    [port, read, refreshCircle],
+  );
 
   const refreshLibrary = useCallback(
-    () =>
-      read(
-        "works",
-        "文库作品刷新失败",
-        () => port.listLibraryWorks(...libraryQuery.current),
-        setLibraryWorks,
-      ),
-    [port, read],
+    async function load(edition = libraryRequest.current.requested) {
+      if (changingSession.current) return false;
+      libraryRequest.current.requested = edition;
+      const generation = ++libraryRequest.current.generation;
+      const current = () => generation === libraryRequest.current.generation;
+      setLibrary((prev) => ({ ...prev, editionLoading: true, editionError: null }));
+      setToasts((prev) => prev.filter((item) => item.id !== "works"));
+      try {
+        const works = await port.listLibraryWorks(edition || undefined);
+        if (!current()) return true;
+        setLibrary({ edition, works, editionLoading: false, editionError: null });
+        return true;
+      } catch {
+        if (!current()) return true;
+        const editionError = "文库作品加载失败，请重试";
+        setLibrary((prev) => ({ ...prev, editionLoading: false, editionError }));
+        offerRetry("works", editionError, () => {
+          if (current()) void load(edition);
+        });
+        return false;
+      }
+    },
+    [offerRetry, port],
   );
 
   const loadSalon = useCallback(
-    async (kind: SalonKind, refreshSpace = false, pages = salonPages.current[kind]) => {
+    async (query = salonQuery.current.query, refreshSpace = false, older = false) => {
       if (changingSession.current) return false;
-      const generation = ++salonGeneration.current[kind];
-      setSalonLoadingByKind((prev) => ({ ...prev, [kind]: true }));
-      setSalonErrorByKind((prev) => ({ ...prev, [kind]: null }));
-      const posts = port
-        .listSalonPosts(kind, undefined, pages)
-        .then(
-          ({ items, hasMore }) => {
-            if (generation === salonGeneration.current[kind]) {
-              salonPages.current[kind] = pages;
-              setSalonHasMore((prev) => ({ ...prev, [kind]: hasMore }));
-              setSalonByKind((prev) => ({ ...prev, [kind]: items }));
-            }
-            return true;
-          },
-          () => {
-            if (generation !== salonGeneration.current[kind]) return true;
-            setSalonErrorByKind((prev) => ({
+      const { kind, month, sort } = query;
+      const previous = salonQuery.current.query;
+      if (previous.kind !== kind || previous.month !== month || previous.sort !== sort) {
+        salonQuery.current = timeline(query);
+        older = false;
+        setSalonByKind((prev) => ({ ...prev, [kind]: [] }));
+        setSalonHasMore({});
+      }
+      const state = salonQuery.current;
+      const cursor = older ? (state.nextCursor ?? undefined) : state.pages === 1 ? null : undefined;
+      const pages = older ? state.pages + 1 : state.pages;
+      const posts = coalesce(
+        pendingReads.current,
+        "salon",
+        JSON.stringify([kind, month, sort, pages, cursor]),
+        async () => {
+          const generation = ++state.generation;
+          const current = () => state === salonQuery.current && generation === state.generation;
+          setSalonLoadingByKind({ folio: false, note: false, thread: false, [kind]: true });
+          setSalonErrorByKind((prev) => ({ ...prev, [kind]: null }));
+          try {
+            const page = await port.listSalonPosts(
+              kind,
+              month || undefined,
+              cursor ? 1 : pages,
+              sort,
+              cursor,
+            );
+            if (!current()) return true;
+            const { items, hasMore, nextCursor } = page;
+            if ("_cache" in page) recordListCache("salon", page._cache);
+            setSalonHasMore({
+              [kind]: commitTimelinePage(state, pages, cursor, nextCursor, hasMore),
+            });
+            setSalonByKind((prev) => ({
               ...prev,
-              [kind]: "展厅刷新失败 · 重试",
+              [kind]: cursor ? mergePage(prev[kind], items) : items,
             }));
+            return true;
+          } catch (error) {
+            if (!current()) return true;
+            const failure = listFailure(error);
+            setListIssues((prev) => ({ ...prev, salon: failure.issue }));
+            setSalonErrorByKind((prev) => ({ ...prev, [kind]: failure.message }));
             return false;
-          },
-        )
-        .finally(() => {
-          if (generation === salonGeneration.current[kind]) {
-            setSalonLoadingByKind((prev) => ({ ...prev, [kind]: false }));
+          } finally {
+            if (current()) setSalonLoadingByKind((prev) => ({ ...prev, [kind]: false }));
           }
-        });
+        },
+      );
       if (!refreshSpace) return posts;
       const results = await Promise.all([
         posts,
@@ -856,11 +1266,24 @@ export function App() {
     [port, read, refreshLibrary],
   );
 
+  // The space unmounts between tabs. Match its initial controls instead of
+  // paging the previous tab visit's hidden month or reply sort.
+  const enterSalon = useEffectEvent(() => {
+    const kind = salonDraftText ? "note" : "folio";
+    const query = salonQuery.current.query;
+    if (query.kind !== kind || query.month || query.sort !== "recent") {
+      void loadSalon({ kind, month: "", sort: "recent" });
+    }
+  });
+  useEffect(() => {
+    if (activeTab === "powlshaw") enterSalon();
+  }, [activeTab]);
+
   const refreshOnlineFeeds = useCallback(async () => {
     if (changingSession.current) return;
     await Promise.all([
       refreshLobby(),
-      loadSalon("folio", true),
+      loadSalon(undefined, true),
       currentSession.current?.authenticated
         ? read("inbox", "消息刷新失败", () => port.listInbox(), setInbox)
         : undefined,
@@ -874,10 +1297,14 @@ export function App() {
   }, [port, read]);
 
   const checkUpdate = useCallback(
-    async (fresh: boolean) => {
+    async (fresh = true) => {
       const generation = ++updateGeneration.current;
-      const info = await port.checkForAppUpdate(fresh);
+      const info: AppUpdateInfo =
+        "checkAppUpdate" in port && typeof port.checkAppUpdate === "function"
+          ? await port.checkAppUpdate(fresh)
+          : await port.checkForAppUpdate(fresh);
       if (generation === updateGeneration.current) setUpdateInfo(info);
+      if (fresh && info.status === "unavailable") throw new Error("暂时无法检查更新");
       return info;
     },
     [port],
@@ -886,6 +1313,8 @@ export function App() {
   const closeReader = useCallback(
     (keepPendingOpen = false) => {
       if (!keepPendingOpen) cancelPendingOpen();
+      syncSystemChrome(resolveShellSurfaceHex(appearance.interfacePaper, isDark), !isDark, false);
+      void port.setSelectionMenuSuppressed(false).catch(() => {});
       ++txtReloadSequence.current;
       requests.current.delete("bubbles");
       requests.current.delete("bookmarks");
@@ -901,11 +1330,18 @@ export function App() {
       setOpenBookmarks([]);
       setOpenBubbles([]);
     },
-    [cancelPendingOpen, clearBookTypography],
+    [
+      appearance.interfacePaper,
+      cancelPendingOpen,
+      clearBookTypography,
+      isDark,
+      port,
+      syncSystemChrome,
+    ],
   );
 
   const resetOverlays = useCallback(() => {
-    setOverlayVersion(++overlayGeneration.current);
+    setRevocationGeneration(++overlayGeneration.current);
     setGlobalSearchOpen(false);
     setPaperOpen(false);
     setNotesOpen(false);
@@ -928,7 +1364,11 @@ export function App() {
       if (!changed) return false;
 
       setAccountVersion(++accountGeneration.current);
+      setAutoSyncDraft(null);
+      if (previous !== undefined || driveAttempt.current) invalidateByosConnection();
       requests.current.clear();
+      pendingReads.current.clear();
+      statsRead.current = { dirty: true, version: 0 };
       resetOverlays();
       for (const [ref, denial] of denials.current) {
         if (!denial.takenDown) denials.current.delete(ref);
@@ -948,24 +1388,29 @@ export function App() {
       setInbox([]);
       setLobbyBooks([]);
       setCircleFeed([]);
-      circlePages.current = 1;
       setCircleHasMore(false);
+      circleQuery.current = timeline<CircleQuery>({ filter: "all", sort: "recent" });
       setBulletins([]);
       setLibraryEditions([]);
-      setLibraryWorks([]);
-      libraryQuery.current = [];
-      for (const kind of salonKinds) ++salonGeneration.current[kind];
+      libraryRequest.current = { generation: libraryRequest.current.generation + 1, requested: "" };
+      setLibrary(emptyLibrary);
       setSalonByKind({ folio: [], note: [], thread: [] });
-      salonPages.current = { folio: 1, note: 1, thread: 1 };
+      setListCache({});
+      setListIssues({});
+      salonQuery.current = timeline<SalonQuery>({ kind: "folio", month: "", sort: "recent" });
       setSalonHasMore({});
       setSalonLoadingByKind({ folio: false, note: false, thread: false });
       setSalonErrorByKind({ folio: null, note: null, thread: null });
       setToasts((prev) =>
-        prev.filter((item) => ["cloud", "sync", "local", "revocation"].includes(item.id)),
+        prev.filter((item) =>
+          ["cloud", "sync", "local", "revocation", "groups", "fonts", "watchRoots"].includes(
+            item.id,
+          ),
+        ),
       );
       return true;
     },
-    [closeReader, resetOverlays, resetWishAccount],
+    [closeReader, invalidateByosConnection, resetOverlays, resetWishAccount],
   );
 
   const refreshAccount = useCallback(() => {
@@ -1058,8 +1503,9 @@ export function App() {
     action: () => Promise<UserSession>,
     message: (user: UserSession) => string,
   ) {
-    if (changingSession.current) throw new Error("账号切换中，请稍后重试");
+    if (!sameView() || changingSession.current) throw new Error("账号切换中，请稍后重试");
     const request = ++sessionRequest.current;
+    sessionWriteInFlight.current = true;
     changingSession.current = true;
     try {
       const user = await action();
@@ -1068,6 +1514,7 @@ export function App() {
       notify(message(user), "success");
     } finally {
       if (request === sessionRequest.current) {
+        sessionWriteInFlight.current = false;
         changingSession.current = false;
         if (currentSession.current === undefined) void verifySession(true);
         else refreshAccount();
@@ -1076,64 +1523,85 @@ export function App() {
   }
 
   async function logout() {
+    if (!sameView() || sessionWriteInFlight.current) return;
     const request = ++sessionRequest.current;
+    sessionWriteInFlight.current = true;
     changingSession.current = true;
     // Native deactivation can succeed before secure storage cleanup fails.
     flushSync(() => applySession(null, true));
+    let inactive = false;
     try {
       await port.logout();
+      inactive = true;
     } catch {
-      setSessionIssue("logout");
+      if (request !== sessionRequest.current) return;
       // Only resume guest reads if the native partition really was closed.
-      const inactive = await port.getSession().then(
+      inactive = await port.getSession().then(
         (value) => !value?.authenticated,
         () => false,
       );
-      if (inactive && request === sessionRequest.current) {
-        changingSession.current = false;
-        refreshAccount();
+      if (request === sessionRequest.current) setSessionIssue("logout");
+    } finally {
+      if (request === sessionRequest.current) {
+        sessionWriteInFlight.current = false;
+        // Allow another logout attempt even if reads must remain suspended.
+        changingSession.current = !inactive;
+        if (inactive) refreshAccount();
       }
-      return;
     }
-    changingSession.current = false;
-    refreshAccount();
   }
 
-  const syncCloud = useCallback(async () => {
-    const generation = accountGeneration.current;
-    try {
-      const next = await port.triggerByosSync();
-      if (generation !== accountGeneration.current || changingSession.current) return;
-      requests.current.delete("cloudStatus");
-      setByos(withSyncPreference(next));
-      void refreshAllLocal();
-      notify(next.conflicts.length ? "云盘同步完成，有冲突待处理" : "云盘同步完成", "success");
-    } catch (error) {
-      if (generation !== accountGeneration.current || changingSession.current) return;
-      throw error;
-    }
-  }, [notify, port, refreshAllLocal]);
+  const syncCloud = useCallback(() => {
+    const current = captureByosOwner();
+    if (!current()) return Promise.resolve();
+    const account = accountGeneration.current;
+    const connection = byosConnectionGeneration.current;
+    const pending = syncInFlight.current;
+    if (pending?.account === account && pending.connection === connection) return pending.result;
+    const result = port
+      .triggerByosSync()
+      .then((next) => {
+        if (!current()) return;
+        requests.current.delete("cloudStatus");
+        setByos(withSyncPreference(next));
+        void refreshAllLocal();
+        notify(next.conflicts.length ? "云盘同步完成，有冲突待处理" : "云盘同步完成", "success");
+      })
+      .catch((error: unknown) => {
+        if (current()) throw error;
+      })
+      .finally(() => {
+        if (syncInFlight.current?.result === result) syncInFlight.current = null;
+      });
+    syncInFlight.current = { account, connection, result };
+    return result;
+  }, [captureByosOwner, notify, port, refreshAllLocal]);
 
   const startCloud = useCallback(
     async function start() {
+      const current = captureByosOwner();
+      const retry = () => {
+        if (current()) void start();
+      };
       try {
         const cloud = withSyncPreference(await port.getByosStatus());
+        if (!current()) return;
         setByos(cloud);
         if (!cloud.connected || !cloud.autoSyncOnLaunch) return;
         if (!navigator.onLine) {
-          offerRetry("sync", "当前离线，云盘尚未同步", () => void start());
+          offerRetry("sync", "当前离线，云盘尚未同步", retry);
           return;
         }
         try {
           await syncCloud();
         } catch {
-          offerRetry("sync", "云盘自动同步失败", () => void start());
+          if (current()) offerRetry("sync", "云盘自动同步失败", retry);
         }
       } catch {
-        offerRetry("cloud", "云盘状态读取失败", () => void start());
+        if (current()) offerRetry("cloud", "云盘状态读取失败", retry);
       }
     },
-    [offerRetry, port, syncCloud],
+    [captureByosOwner, offerRetry, port, syncCloud],
   );
 
   const lockRequested = useRef(false);
@@ -1151,6 +1619,7 @@ export function App() {
     // The vault and the active partition are already checked on open. Start
     // offline reading immediately while the server refreshes the account.
     const expected = sessionRequest.current;
+    const connection = byosConnectionGeneration.current;
     void port
       .getCachedSession()
       .catch(() => null)
@@ -1158,9 +1627,10 @@ export function App() {
         if (changingSession.current || sessionRequest.current !== expected) return;
         applySession(cached);
         void refreshPartition();
-        void verifySession(false, true);
+        void verifySession(false, true).then(() => {
+          if (connection === byosConnectionGeneration.current) void startCloud();
+        });
       });
-    void startCloud();
     void checkUpdate(false).catch(() => {});
   }, [
     appLockLoaded,
@@ -1179,8 +1649,7 @@ export function App() {
       setIsOffline(false);
       if (!started.current) return;
       // The lobby command also restarts native withdrawal reconciliation.
-      refreshAccount();
-      void verifySession(false);
+      void verifySession(true);
     };
     const onOffline = () => setIsOffline(true);
     const onFocus = () => {
@@ -1194,7 +1663,7 @@ export function App() {
       window.removeEventListener("offline", onOffline);
       window.removeEventListener("focus", onFocus);
     };
-  }, [refreshAccount, verifySession]);
+  }, [verifySession]);
 
   const refreshBubbles = useCallback(
     async (book: ShelfBook, chapterIndex?: number) => {
@@ -1224,7 +1693,7 @@ export function App() {
     async (book: ShelfBook, target?: OpenTarget) => {
       if (appLockLoaded !== "ready" || isAppLocked || backgroundMaskActive) return;
       if (accountGeneration.current !== accountVersion || changingSession.current) return;
-      if (book.origin === "coreading" && overlayGeneration.current !== overlayVersion) return;
+      if (book.origin === "coreading" && overlayGeneration.current !== revocationGeneration) return;
       if (book.origin === "coreading" && !currentSession.current?.authenticated) return;
       if (isWithdrawn(book, deniedBooks.current)) {
         notify("该共读书目已下架");
@@ -1294,7 +1763,7 @@ export function App() {
       backgroundMaskActive,
       loadBookTypography,
       notify,
-      overlayVersion,
+      revocationGeneration,
       port,
       refreshBookmarks,
       refreshBubbles,
@@ -1362,14 +1831,27 @@ export function App() {
   const handleRevocation = useEffectEvent((payload: RevocationEvent) => {
     // Only native reconciliation can confirm a restore. It may no longer have
     // the local id or slug once the original shelf rows have been purged.
-    const ref = payload.bookRef || payload.bookId;
-    if (!ref) return;
+    const eventKey = payload.bookRef || payload.bookId;
+    if (!eventKey) return;
+    // A restore can arrive under the remote ref after the local shelf row is gone.
+    const ref = denials.current.has(eventKey)
+      ? eventKey
+      : ([...denials.current].find(
+          ([, denial]) => denial.aliases.has(eventKey) || denial.aliases.has(payload.bookId),
+        )?.[0] ?? eventKey);
     const previous = denials.current.get(ref);
     const aliases = new Set(previous?.aliases);
     const learn = (...ids: (string | null | undefined)[]) => {
       for (const id of ids) if (id) aliases.add(id);
     };
     learn(payload.bookId, payload.bookRef, payload.bookSlug);
+    // A local id can be the only identifier in the event. Resolve it to the
+    // remote key before looking up the lobby slug used by circle entries.
+    for (const book of books) {
+      if (book.origin === "coreading" && aliases.has(book.id)) {
+        learn(book.coReadingBookId, book.coReadingSlug);
+      }
+    }
     for (const book of lobbyBooks) {
       if (aliases.has(book.id) || aliases.has(book.slug)) learn(book.id, book.slug);
     }
@@ -1391,10 +1873,11 @@ export function App() {
       for (const key of denied) deniedBooks.current.delete(key);
       for (const id of aliases) deniedLocalIds.current.delete(id);
       wishes.restore(denied);
+      for (const id of ["lobby", "circle", "salon"]) pendingReads.current.delete(id);
       if (started.current && !changingSession.current) {
         void refreshPartition();
         void refreshLobby();
-        for (const kind of salonKinds) void loadSalon(kind);
+        void loadSalon();
       }
       return;
     }
@@ -1409,11 +1892,13 @@ export function App() {
       for (const id of aliases) deniedLocalIds.current.add(id);
     }
     for (const id of ["shelf", "marks", "lobby", "circle"]) requests.current.delete(id);
-    for (const kind of salonKinds) ++salonGeneration.current[kind];
+    for (const id of ["lobby", "circle", "salon"]) pendingReads.current.delete(id);
+    ++salonQuery.current.generation;
+    ++circleQuery.current.generation;
     flushSync(() => {
       // Invalidate cached search results and outstanding community reads. Only an
       // account reset may remount the shell or discard unrelated local drafts.
-      setOverlayVersion(++overlayGeneration.current);
+      setRevocationGeneration(++overlayGeneration.current);
       if (globalSearchOpen && [...aliases].some((id) => searchHitBooks.current.has(id))) {
         searchHitBooks.current.clear();
         setSearchVersion((version) => version + 1);
@@ -1456,11 +1941,20 @@ export function App() {
       setCircleFeed((prev) =>
         prev.filter(
           (entry) =>
+            !(takenDown && entry.kind === "coreading_bubble" && !entry.coReadingSlug) &&
             !denied.has(`booklist:${entry.id}`) &&
             (!entry.coReadingSlug || !denied.has(readingKey(entry.coReadingSlug))),
         ),
       );
     });
+    if (takenDown && port.clearShareCacheForBook) {
+      const scope = currentSession.current?.accountScope;
+      for (const id of aliases) {
+        void port.clearShareCacheForBook(id, scope ?? undefined).catch(() => {
+          // Older native builds do not expose the optional cache command.
+        });
+      }
+    }
     if (takenDown && !clearEssayQuotes(aliases)) {
       // A temporarily unavailable storage area should not require the reader
       // to catch a toast. Never retry against a later authorization.
@@ -1474,7 +1968,7 @@ export function App() {
       void refreshShelf();
       void refreshMarks();
       void refreshLobby();
-      for (const kind of salonKinds) void loadSalon(kind);
+      void loadSalon();
     }
   });
 
@@ -1482,19 +1976,28 @@ export function App() {
     if (!isTauriRuntime()) return;
     let disposed = false;
     const subscription = import("@tauri-apps/api/event")
-      .then(({ listen }) =>
-        listen<RevocationEvent>("ps-revocation", ({ payload }) => {
+      .then(async ({ listen }) => {
+        const unlistenRevocation = await listen<RevocationEvent>("ps-revocation", ({ payload }) => {
           if (!disposed) handleRevocation(payload);
-        }),
-      )
+        });
+        const unlistenOAuth = await listen<unknown>("ps-oauth-callback", ({ payload }) => {
+          if (!disposed) {
+            window.dispatchEvent(new CustomEvent("ps-oauth-callback", { detail: payload }));
+          }
+        });
+        return () => {
+          unlistenRevocation();
+          unlistenOAuth();
+        };
+      })
       .catch(() => {
         if (!disposed)
           offerRetry("revocation", "共读下架提醒连接失败", () => setListenerVersion((v) => v + 1));
-        return undefined;
+        return () => {};
       });
     return () => {
       disposed = true;
-      void subscription.then((unlisten) => unlisten?.());
+      void subscription.then((cleanup) => cleanup());
     };
   }, [listenerVersion, offerRetry]);
 
@@ -1567,10 +2070,152 @@ export function App() {
     return result;
   }
 
+  const sharePng = useCallback(
+    (filename: string, base64Png: string, bookKey?: string, scopeKey?: string) =>
+      port.sharePng(filename, base64Png, bookKey, scopeKey),
+    [port],
+  );
+  const copyPng = useCallback(
+    (filename: string, base64Png: string, bookKey?: string, scopeKey?: string) =>
+      port.copyPng(filename, base64Png, bookKey, scopeKey),
+    [port],
+  );
+  const setSelectionMenuSuppressed = useCallback(
+    (suppressed: boolean) => {
+      void port.setSelectionMenuSuppressed(suppressed).catch(() => {});
+    },
+    [port],
+  );
+  const commitByosConnection = useCallback(
+    (next: ByosStatus, autoSyncOnLaunch = next.autoSyncOnLaunch ?? true) => {
+      if (!next.connected) throw new Error("云盘连接未完成");
+      invalidateByosConnection();
+      setAutoSyncDraft(null);
+      setByos({ ...next, autoSyncOnLaunch });
+      try {
+        localStorage.setItem(autoSyncKey, String(autoSyncOnLaunch));
+      } catch {
+        notify("云盘已连接，启动同步偏好未能保存", "error");
+      }
+    },
+    [invalidateByosConnection, notify],
+  );
+  const onStartGoogleDriveAuth = useCallback(async () => {
+    if (accountVersion !== accountGeneration.current || changingSession.current)
+      throw new Error("账号切换中，请稍后重试");
+    invalidateByosConnection();
+    const current = captureByosOwner();
+    const { started, nonce, expiresAtMs } = await port.startGoogleDriveAuth();
+    if (
+      !started ||
+      !nonce ||
+      !Number.isFinite(expiresAtMs) ||
+      expiresAtMs <= Date.now() ||
+      !current()
+    ) {
+      if (nonce) await port.byosGdriveCancelAuth(nonce);
+      throw new Error("gdrive_invalid_state");
+    }
+    driveAttempt.current = { nonce, expiresAtMs, finishing: false };
+    return { started, nonce, expiresAtMs };
+  }, [accountVersion, captureByosOwner, invalidateByosConnection, port]);
+  const onCancelGoogleDriveAuth = useCallback(
+    async (nonce: string) => {
+      if (driveAttempt.current?.nonce === nonce) {
+        driveAttempt.current = null;
+        setAutoSyncDraft(null);
+        invalidateByosConnection();
+      }
+      await port.byosGdriveCancelAuth(nonce);
+    },
+    [invalidateByosConnection, port],
+  );
+  const onFinishGoogleDriveAuth = useCallback(
+    async (input: Parameters<typeof port.finishGoogleDriveAuth>[0]) => {
+      const attempt = driveAttempt.current;
+      const current = captureByosOwner();
+      if (!current() || !attempt || attempt.nonce !== input.nonce || attempt.finishing)
+        throw new Error("gdrive_invalid_state");
+      if (attempt.expiresAtMs <= Date.now()) {
+        await onCancelGoogleDriveAuth(attempt.nonce);
+        throw new Error("gdrive_invalid_state");
+      }
+      attempt.finishing = true;
+      try {
+        const next = await port.finishGoogleDriveAuth(input);
+        if (
+          !current() ||
+          driveAttempt.current !== attempt ||
+          attempt.expiresAtMs <= Date.now() ||
+          next.provider !== "gdrive"
+        )
+          throw new Error("gdrive_invalid_state");
+        driveAttempt.current = null;
+        commitByosConnection(next, input.autoSyncOnLaunch);
+        if (next.conflicts.length) {
+          notify("Google Drive 已连接，请先处理同步冲突");
+          return;
+        }
+      } finally {
+        if (driveAttempt.current === attempt) driveAttempt.current = null;
+      }
+
+      // The launch preference only affects future launches. A failed first sync
+      // can be retried without repeating a successful authorization.
+      const connected = captureByosOwner();
+      const initialSync = async () => {
+        if (!connected()) return;
+        try {
+          await syncCloud();
+        } catch {
+          if (connected())
+            offerRetry("sync", "Google Drive 已连接，首次同步失败", () => void initialSync());
+        }
+      };
+      await initialSync();
+    },
+    [
+      captureByosOwner,
+      commitByosConnection,
+      notify,
+      offerRetry,
+      onCancelGoogleDriveAuth,
+      port,
+      syncCloud,
+    ],
+  );
+  const onTakePendingOAuthUrl = useCallback(() => port.takePendingOAuthUrl(), [port]);
+
+  const apiOriginActions = useMemo(
+    () => ({
+      getApiOrigin: () => port.getApiOrigin(),
+      setApiOrigin: (origin: string | null) => port.setApiOrigin(origin),
+      probeApiOrigin: (origin?: string | null) => port.probeApiOrigin(origin),
+    }),
+    [port],
+  );
+
+  async function onCustomFontsChange(fonts?: readonly CustomReadingFont[]) {
+    if (!fonts) {
+      await refreshFonts();
+      return;
+    }
+    deviceRequests.current.delete("fonts");
+    setCustomFonts(fonts);
+  }
+
+  async function importCustomFontFile(file: File) {
+    const font = await port.importCustomFontFile(file);
+    // ReaderFontFaces in both reader shells follows this list, including the first import.
+    deviceRequests.current.delete("fonts");
+    setCustomFonts((prev) => [...prev.filter((entry) => entry.id !== font.id), font]);
+    notify(`已导入字体「${font.name}」`, "success");
+  }
+
   async function importCustomFont() {
     const input = document.createElement("input");
     input.type = "file";
-    input.accept = ".ttf,.otf,.woff2";
+    input.accept = ".ttf,.otf,.woff,.woff2,.ttc,font/*,application/octet-stream";
     input.hidden = true;
     document.body.append(input);
     try {
@@ -1579,20 +2224,7 @@ export function App() {
         input.oncancel = () => resolve(null);
         input.click();
       });
-      if (!file) return;
-      if (!file.size || file.size > 32 * 1024 * 1024 || !/\.(ttf|otf|woff2)$/i.test(file.name)) {
-        notify("请选择不超过 32 MB 的有效字体文件", "error");
-        return;
-      }
-      const base64 = await new Promise<string>((resolve, reject) => {
-        const fileReader = new FileReader();
-        fileReader.onload = () => resolve(String(fileReader.result).split(",")[1] ?? "");
-        fileReader.onerror = fileReader.onabort = () => reject(fileReader.error);
-        fileReader.readAsDataURL(file);
-      });
-      const font = await port.importCustomFont(file.name, base64);
-      setCustomFonts(await port.listCustomFonts());
-      notify(`已导入字体「${font.name}」`, "success");
+      if (file) await importCustomFontFile(file);
     } finally {
       input.remove();
     }
@@ -1600,17 +2232,22 @@ export function App() {
 
   async function removeCustomFont(id: string) {
     await port.removeCustomFont(id);
+    deviceRequests.current.delete("fonts");
+    setCustomFonts((prev) => prev.filter((font) => font.id !== id));
     if (typography.fontKey === id) updateReaderPrefs({ fontKey: DEFAULT_TYPOGRAPHY_PREFS.fontKey });
-    setCustomFonts(await port.listCustomFonts());
     notify("字体已移除", "success");
   }
 
   async function importBooks(message: string, action: () => Promise<readonly ShelfBook[]>) {
-    if (importingNote) return;
+    if (importBusy.current) return;
+    importBusy.current = true;
+    setImportNotice(null);
     setImportingNote(message);
     let reported = false;
-    const stop = onImportFailures(() => {
+    const stop = onImportFailures((report) => {
+      if (!report.failures.length) return;
       reported = true;
+      setImportNotice(importFailureNotice(report));
     });
     try {
       const imported = await action();
@@ -1620,9 +2257,10 @@ export function App() {
     } catch (error) {
       // A dropped batch may have completed earlier files before the first error.
       void refreshShelf().catch(() => {});
-      if (!reported) notify(importErrorMessage(error, "导入失败，请检查文件后重试"), "error");
+      if (!reported) setImportNotice(importErrorMessage(error, "导入失败，请检查文件后重试"));
     } finally {
       stop();
+      importBusy.current = false;
       setImportingNote(null);
     }
   }
@@ -1632,30 +2270,97 @@ export function App() {
 
   const readingTools = {
     customFonts,
+    onCustomFontsChange,
+    onImportCustomFontFile: importCustomFontFile,
     onImportCustomFont: importCustomFont,
     onRemoveCustomFont: removeCustomFont,
     onSavePng: savePng,
+    onSharePng: sharePng,
+    onCopyPng: copyPng,
+    onSelectionMenuSuppressed: setSelectionMenuSuppressed,
   };
 
   const sameView = () => accountVersion === accountGeneration.current;
-  const sameOverlay = () => sameView() && overlayVersion === overlayGeneration.current;
+  const sameOverlay = () => sameView() && revocationGeneration === overlayGeneration.current;
+  const currentAccount = (generation: number) =>
+    generation === accountGeneration.current && !changingSession.current;
   async function commitCircle(action: () => Promise<unknown>, message?: string) {
     await action();
     if (!sameOverlay()) return;
     if (message) notify(message, "success");
+    pendingReads.current.delete("circle");
     void refreshCircle();
   }
 
-  async function downloadCoReading(bookId: string) {
-    await port.downloadCoReadingOffline(bookId);
-    if (!sameOverlay() || deniedBooks.current.has(readingKey(bookId))) return;
-    notify("整本共读内容已离线就绪", "success");
-    void refreshPartition();
-    void refreshLobby();
+  async function onDownloadBook(bookId: string) {
+    const generation = accountGeneration.current;
+    const current = () =>
+      currentAccount(generation) && sameOverlay() && !deniedBooks.current.has(readingKey(bookId));
+    if (!current()) return;
+    try {
+      await port.downloadCoReadingOffline(bookId);
+    } catch (error) {
+      // The initiating sheet owns the retry action.
+      if (current()) throw error;
+      return;
+    }
+    if (!current()) return;
+    pendingReads.current.delete("lobby");
+    await Promise.all([refreshPartition(), refreshLobby()]);
+    if (current()) notify("整本共读内容已离线就绪", "success");
   }
+
+  async function removeBooks(bookIds: readonly string[]) {
+    const generation = accountGeneration.current;
+    if (!sameView() || changingSession.current) return;
+    const removed = new Set(bookIds);
+    const linkedIds = new Set<string>();
+    const linkedSlugs = new Set<string>();
+    for (const book of books) {
+      if (!removed.has(book.id)) continue;
+      if (book.origin === "coreading") linkedIds.add(book.id);
+      if (book.coReadingBookId) linkedIds.add(book.coReadingBookId);
+      if (book.coReadingSlug) linkedSlugs.add(book.coReadingSlug);
+    }
+    try {
+      await port.removeBooks(bookIds);
+    } catch (error) {
+      if (!currentAccount(generation)) return;
+      if (bookIds.length > 1) {
+        // Earlier files may already be gone. Keep only the remaining rows selected for retry.
+        pendingReads.current.delete("lobby");
+        await Promise.all([refreshPartition(), refreshGroups(), refreshLobby()]);
+        if (!currentAccount(generation)) return;
+      } else notify("移除书籍失败，请重试", "error");
+      // The action sheet closes on resolution and offers Retry on rejection.
+      throw error;
+    }
+    if (!currentAccount(generation)) return;
+    setBooks((prev) => prev.filter((book) => !removed.has(book.id)));
+    if (linkedIds.size || linkedSlugs.size) {
+      setLobbyBooks((prev) =>
+        prev.map((book) =>
+          linkedIds.has(book.id) || linkedSlugs.has(book.slug)
+            ? { ...book, offlineCached: false }
+            : book,
+        ),
+      );
+    }
+    pendingReads.current.delete("lobby");
+    await Promise.all([refreshPartition(), refreshGroups(), refreshLobby()]);
+    if (currentAccount(generation)) notify("已从书架移除（你的笔记已安全保留）");
+  }
+
+  const clearExtraDim = useCallback(() => {
+    if (!typography.extraDim) return;
+    const next: ReaderTypographyPrefs = { ...typography, extraDim: 0 };
+    setTypography(next);
+    queueTypographySave(next);
+  }, [typography, queueTypographySave]);
 
   const toggleDarkQuick = useCallback(() => {
     const target = isDark ? "light" : "dark";
+    if (target === "light") clearExtraDim();
     const nextPref = target === systemTheme ? "system" : target;
     const next = {
       ...appearance,
@@ -1663,7 +2368,7 @@ export function App() {
     };
     setAppearance(next);
     queueAppearanceSave(next);
-  }, [appearance, isDark, queueAppearanceSave, systemTheme]);
+  }, [appearance, isDark, queueAppearanceSave, systemTheme, clearExtraDim]);
 
   const privateScreen = appLockLoaded !== "ready" || isAppLocked || backgroundMaskActive;
   const canOpenSearch = () =>
@@ -1774,16 +2479,22 @@ export function App() {
       setNotesOpen(true);
     },
   });
+  async function refreshAfterMarkWrite() {
+    if (!sameView() || changingSession.current) return;
+    invalidateStats();
+    await Promise.all([refreshMarks(), refreshCloudStatus()]);
+  }
+
   const noteActions: Pick<ProfileDashboardViewProps, "onUpdateMark" | "onDeleteMark"> = {
     onUpdateMark: async (mark, patch) => {
       if (!sameView() || changingSession.current) return;
       await port.upsertMark({ ...mark, ...patch });
-      if (sameView()) await refreshMarks();
+      await refreshAfterMarkWrite();
     },
     onDeleteMark: async (markId, partition) => {
       if (!sameView() || changingSession.current) return;
       await port.deleteMark(markId, partition);
-      if (sameView()) await refreshMarks();
+      await refreshAfterMarkWrite();
     },
   };
 
@@ -1794,10 +2505,25 @@ export function App() {
     return result;
   }
 
-  const community: CoReadingViewProps = {
+  const communityListIssues: CoReadingViewProps["listIssues"] = {
+    ...(listIssues.room ? { room: listIssues.room } : {}),
+    ...(listIssues.circle ? { circle: listIssues.circle } : {}),
+  };
+  const spaceListCache: NonNullable<PowlshawSpaceViewProps["listCache"]> = {
+    ...(listCache.salon ? { salon: listCache.salon } : {}),
+    ...(listCache.library ? { library: listCache.library } : {}),
+    ...(listCache.bulletins ? { bulletins: listCache.bulletins } : {}),
+  };
+  const community: CoReadingViewProps & {
+    revocationGeneration: number;
+    onCircleQueryChange: (filter: CircleFilter, sort?: SalonSortOption) => Promise<void>;
+  } = {
+    listIssues: communityListIssues,
+    revocationGeneration,
+    onCircleQueryChange: (filter, sort) => requireRefresh(refreshCircle(false, filter, sort)),
     session,
     onCheckSession,
-    onSavePng: savePng,
+    ...readingTools,
     onOpenWishDrawer: showWishes,
     wishCount: wishes.items.length,
     isLoggedIn: Boolean(session?.authenticated),
@@ -1806,7 +2532,7 @@ export function App() {
     shelfBooks: books,
     circleFeed,
     circleHasMore,
-    onLoadOlderCircle: () => requireRefresh(refreshCircle(circlePages.current + 1)),
+    onLoadOlderCircle: () => requireRefresh(refreshCircle(true)),
     onRequireLogin: () => setAuthModalOpen(true),
     onRefreshLobby: () => requireRefresh(refreshLobby()),
     onEnrollBook: async (bookId) => {
@@ -1814,6 +2540,7 @@ export function App() {
       if (!sameOverlay() || deniedBooks.current.has(readingKey(bookId))) return;
       notify("报名成功", "success");
       void refreshPartition();
+      pendingReads.current.delete("lobby");
       void refreshLobby();
     },
     onOpenCoReadingBook: (coId, initialChapterIndex) => {
@@ -1828,11 +2555,11 @@ export function App() {
         );
       else notify("请先下载离线内容后打开");
     },
-    onDownloadOffline: downloadCoReading,
+    onDownloadOffline: onDownloadBook,
     onLoadMatrix: (bookId) => readCommunity(() => port.listCoReadingMatrix(bookId)),
     onLoadEssays: (bookId) => readCommunity(() => port.listCoReadingEssays(bookId)),
     onLoadEssayDetail: (essayId) => readCommunity(() => port.getCoReadingEssayDetail(essayId)),
-    onSaveEssay: (input) => port.saveCoReadingEssay(input),
+    onSaveEssay: (input) => readCommunity(() => port.saveCoReadingEssay(input)),
     onPublishExcerpt: (input) =>
       commitCircle(() => port.publishCircleExcerpt(input), "已发布至书友圈"),
     onPublishBookList: (input) =>
@@ -1844,19 +2571,42 @@ export function App() {
     onClearInitialComposerQuote: () => setCircleDraftQuote(null),
   };
 
+  const selectSalon = (
+    kind: SalonKind,
+    month?: string,
+    sort?: SalonSortOption,
+    refreshSpace = false,
+  ) => {
+    const previous = salonQuery.current.query;
+    return requireRefresh(
+      loadSalon(
+        {
+          kind,
+          month: month ?? (previous.kind === kind ? previous.month : ""),
+          sort: sort ?? previous.sort,
+        },
+        refreshSpace,
+      ),
+    );
+  };
   const space: PowlshawSpaceViewProps = {
+    listCache: spaceListCache,
+    revocationGeneration,
+    onRetryEdition: () => requireRefresh(refreshLibrary()),
     isDeniedWork: () => !sameView() || changingSession.current,
     isLoggedIn: Boolean(session?.authenticated),
     isOffline,
     isDark,
+    interfacePaper: appearance.interfacePaper,
     readerPrefs: typography,
     bulletins,
     salonByKind,
     salonLoadingByKind,
     salonErrorByKind,
-    onLoadSalonDetail: async (postId) => {
-      const post = await port.getSalonPostDetail(postId);
-      if (!sameOverlay() || !post || post.id !== postId) return null;
+    onLoadSalonDetail: async (postId, cursor) => {
+      if (!sameOverlay() || changingSession.current) return null;
+      const post = await port.getSalonPostDetail(postId, cursor);
+      if (!sameOverlay() || changingSession.current || !post || post.id !== postId) return null;
       const linkedWorks = post.linkedWorks;
       if (post.kind === "folio" && linkedWorks) {
         setSalonByKind((prev) => ({
@@ -1871,11 +2621,17 @@ export function App() {
     onToggleSalonLike: (postId) => port.toggleSalonLike(postId),
     libraryEditions,
     libraryWorks,
+    ...editionState,
     onRequireLogin: () => setAuthModalOpen(true),
-    onSelectSalonKind: (kind) => requireRefresh(loadSalon(kind)),
+    onSelectSalonKind: selectSalon,
+    onSortChange: (kind, sort) => selectSalon(kind, undefined, sort),
     salonHasMore,
-    onLoadOlderSalon: (kind) =>
-      requireRefresh(loadSalon(kind, false, salonPages.current[kind] + 1)),
+    onLoadOlderSalon: (kind, sort) => {
+      const query = salonQuery.current.query;
+      // A load-more callback from an earlier render must not reverse a newer selection.
+      if (query.kind !== kind || (sort && sort !== query.sort)) return Promise.resolve();
+      return requireRefresh(loadSalon(query, false, true));
+    },
     onPublishSalonNote: async (input) => {
       const kind = input.kind ?? "note";
       const created = await port.publishSalonNote({ ...input, kind });
@@ -1884,7 +2640,16 @@ export function App() {
         notify("尚未发布。请联网后在支持发布的客户端手动发布。");
         return false as const;
       }
-      ++salonGeneration.current[kind];
+      const activeQuery = salonQuery.current.query;
+      if (activeQuery.kind === kind) {
+        ++salonQuery.current.generation;
+        pendingReads.current.delete("salon");
+        if (activeQuery.month || activeQuery.sort === "reply") {
+          void loadSalon();
+          notify(kind === "thread" ? "讨论已发布" : "随笔已发布", "success");
+          return;
+        }
+      }
       setSalonLoadingByKind((prev) => ({ ...prev, [kind]: false }));
       setSalonErrorByKind((prev) => ({ ...prev, [kind]: null }));
       setSalonByKind((prev) => ({
@@ -1898,10 +2663,9 @@ export function App() {
       if (!sameView()) return;
       notify("回应已发送", "success");
     },
-    onSelectLibraryEdition: async (...args) => {
-      if (!sameView()) return;
-      libraryQuery.current = args;
-      await requireRefresh(refreshLibrary());
+    onSelectEdition: async (slug) => {
+      if (!sameView() || changingSession.current) return;
+      await requireRefresh(refreshLibrary(slug));
     },
     onLoadLibraryWork: async (slug, chapterSlug) => {
       if (!sameView() || changingSession.current) throw new Error("暂时无法查看");
@@ -1916,15 +2680,15 @@ export function App() {
       ? { onOpenSystemLookup: (term: string) => port.openSystemDictionary(term) }
       : {}),
     ...readingTools,
-    onRefresh: (kind = "folio") => requireRefresh(loadSalon(kind, true)),
+    onRefresh: (kind, month, sort) => selectSalon(kind, month, sort, true),
     initialNoteDraft: salonDraftText,
     onClearInitialNoteDraft: () => setSalonDraftText(null),
   };
 
   const readerProps: UnifiedReaderViewProps | null = activeBook
     ? {
-        initialLocation: openTarget,
-        jumpRequest,
+        initialLocation: readerLocation(openTarget),
+        jumpRequest: readerLocation(jumpRequest),
         bookTypographyOverride: bookType.bookTypographyOverride,
         onUpdateBookTypography: bookType.patchBookTypography,
         bookTypographyError: bookType.bookTypographyError,
@@ -1963,7 +2727,17 @@ export function App() {
         onToggleDark: toggleDarkQuick,
         onUpdatePrefs: updateReaderPrefs,
         onToggleHideAnnotations: async (hide) => {
-          await port.setBookHideAnnotations(activeBook.id, hide);
+          const generation = accountGeneration.current;
+          const current = () =>
+            currentAccount(generation) && !isWithdrawn(activeBook, deniedBooks.current);
+          if (!sameView() || !current()) return;
+          try {
+            await port.setBookHideAnnotations(activeBook.id, hide);
+          } catch {
+            if (current()) notify("批注显示设置保存失败，请重试", "error");
+            return;
+          }
+          if (!current()) return;
           setBooks((prev) =>
             prev.map((b) => (b.id === activeBook.id ? { ...b, hideAnnotations: hide } : b)),
           );
@@ -1979,6 +2753,7 @@ export function App() {
             write: async (progress) => {
               const saved = await port.saveReadingProgress({ bookId: id, ...progress });
               if (!current()) return;
+              invalidateStats();
               setToasts((items) =>
                 items.some((item) => item.id === messageId)
                   ? items.filter((item) => item.id !== messageId)
@@ -1998,14 +2773,12 @@ export function App() {
           });
         },
         onUpsertMark: async (mark) => {
+          if (!sameView() || changingSession.current) throw new Error("暂时无法保存");
           const saved = await port.upsertMark(mark);
-          if (sameView()) await refreshMarks();
+          await refreshAfterMarkWrite();
           return saved;
         },
-        onDeleteMark: async (markId, partition) => {
-          await port.deleteMark(markId, partition);
-          if (sameView()) await refreshMarks();
-        },
+        onDeleteMark: noteActions.onDeleteMark,
         onToggleBookmark: async (input) => {
           const current = reader.current;
           const added = await port.toggleBookmark({
@@ -2146,10 +2919,14 @@ export function App() {
             {activeTab === "shelf" ? (
               <BookshelfView
                 books={books}
+                shelfLoadState={shelfLoadState}
+                onRetryShelf={refreshShelf}
                 groups={groups}
                 isOffline={isOffline}
                 largeText={appearance.largeText}
                 importingNote={importingNote}
+                importNotice={importNotice}
+                onDismissImportNotice={() => setImportNotice(null)}
                 onOpenBook={(b) => void openBook(b)}
                 onOpenBookAtLocation={openAtLocation}
                 onLoadBookJourney={async (bookId, cursor) => {
@@ -2206,11 +2983,7 @@ export function App() {
                   await refreshPartition();
                   notify("已重置阅读进度");
                 }}
-                onRemoveBooks={async (bookIds) => {
-                  await port.removeBooks(bookIds);
-                  await Promise.all([refreshPartition(), refreshGroups()]);
-                  notify("已从书架移除（你的笔记已安全保留）");
-                }}
+                onRemoveBooks={removeBooks}
                 onRelinkFile={async (bookId) => {
                   try {
                     if (await port.relinkBookFile(bookId)) {
@@ -2221,7 +2994,7 @@ export function App() {
                     notify(importErrorMessage(error, "无法重新关联，请检查文件后重试"), "error");
                   }
                 }}
-                onDownloadCoReading={downloadCoReading}
+                onDownloadCoReading={onDownloadBook}
                 onOpenGlobalSearch={openSearch}
                 onGoCoReading={() => selectTab("coreading")}
                 onGoByosRestore={() => selectTab("profile")}
@@ -2247,6 +3020,7 @@ export function App() {
               </>
             ) : (
               <LazyProfileDashboardView
+                {...apiOriginActions}
                 session={session}
                 isDark={isDark}
                 appearance={appearance}
@@ -2255,12 +3029,17 @@ export function App() {
                 marks={marks}
                 inbox={inbox}
                 byos={byos}
+                onStartGoogleDriveAuth={onStartGoogleDriveAuth}
+                onCancelGoogleDriveAuth={onCancelGoogleDriveAuth}
+                onFinishGoogleDriveAuth={onFinishGoogleDriveAuth}
+                onTakePendingOAuthUrl={onTakePendingOAuthUrl}
                 storage={storage}
                 appLock={appLock}
                 watchRoots={watchRoots}
                 devices={devices}
                 onToggleDark={toggleDarkQuick}
                 onUpdateAppearance={(patch) => {
+                  if (patch.themePreference === "light") clearExtraDim();
                   const next = { ...appearance, ...patch };
                   setAppearance(next);
                   queueAppearanceSave(next);
@@ -2293,43 +3072,59 @@ export function App() {
                 {...noteActions}
                 onOpenBookAtLocation={openAtLocation}
                 onConfigureByos={async (input) => {
-                  const autoSyncOnLaunch = input.autoSyncOnLaunch ?? byos.autoSyncOnLaunch ?? true;
+                  if (!sameView() || changingSession.current) return;
+                  invalidateByosConnection();
+                  const current = captureByosOwner();
+                  const autoSyncOnLaunch =
+                    input.autoSyncOnLaunch ?? autoSyncDraft ?? byos.autoSyncOnLaunch ?? true;
                   const next = await port.configureByos({
                     ...input,
                     autoSyncOnLaunch,
                   });
-                  requests.current.delete("cloudStatus");
-                  setByos(next);
+                  if (current()) commitByosConnection(next, autoSyncOnLaunch);
                 }}
-                autoSyncOnLaunch={byos.autoSyncOnLaunch ?? true}
+                autoSyncOnLaunch={autoSyncDraft ?? byos.autoSyncOnLaunch ?? true}
                 onToggleAutoSync={(enabled) => {
+                  if (!sameView() || changingSession.current) return;
+                  if (!byos.connected || driveAttempt.current) {
+                    setAutoSyncDraft(enabled);
+                    return;
+                  }
                   localStorage.setItem(autoSyncKey, String(enabled));
                   setByos((prev) => ({ ...prev, autoSyncOnLaunch: enabled }));
                 }}
                 onTestByosConnection={(input) => port.testByosConnection(input)}
                 onTriggerByosSync={syncCloud}
                 onResolveConflict={async (id, res) => {
+                  if (!sameView() || changingSession.current) return;
+                  const current = captureByosOwner();
                   const next = await port.resolveByosConflict(id, res);
+                  if (!current()) return;
                   requests.current.delete("cloudStatus");
                   setByos(withSyncPreference(next));
                   notify("冲突已处理", "success");
                   void refreshPartition();
                 }}
                 onDisconnectByos={async () => {
+                  if (!sameView() || changingSession.current) return;
+                  invalidateByosConnection();
+                  const current = captureByosOwner();
                   const next = await port.disconnectByos();
-                  requests.current.delete("cloudStatus");
+                  if (!current()) return;
+                  invalidateByosConnection();
+                  setAutoSyncDraft(null);
                   setByos(withSyncPreference(next));
                   notify("已断开云盘连接");
                 }}
-                onExportBackup={async (inc) => {
-                  const out = await port.exportLocalBackup(inc);
-                  notify(`已导出 ${out.filename}`, "success");
-                }}
+                onExportBackup={(inc) => port.exportLocalBackup(inc)}
                 {...(isTauriRuntime()
                   ? {
                       onImportBackup: async (request) => {
+                        const generation = accountGeneration.current;
+                        if (!sameView() || changingSession.current)
+                          throw new Error("暂时无法恢复备份");
                         const result = await port.importLocalBackup(request);
-                        if (result.restored || "undone" in result) {
+                        if ((result.restored || "undone" in result) && currentAccount(generation)) {
                           await refreshAllLocal();
                         }
                         return result;
@@ -2367,13 +3162,13 @@ export function App() {
                   if (added) {
                     if (added.failedCount)
                       notify(`已添加文件夹，有 ${added.failedCount} 个文件未导入`, "neutral");
-                    setWatchRoots(await port.listWatchRoots());
+                    await refreshWatchRoots();
                     await Promise.all([refreshPartition(), refreshGroups()]);
                   }
                 }}
                 onRemoveWatchRoot={async (id) => {
                   await port.removeWatchRoot(id);
-                  setWatchRoots(await port.listWatchRoots());
+                  await refreshWatchRoots();
                 }}
                 onNotify={notify}
               />
@@ -2402,7 +3197,9 @@ export function App() {
       {/* Unified Immersive Reader Overlay */}
       {readerProps ? (
         <Suspense fallback={<ReaderSurfaceFallback />}>
-          <LazyUnifiedReaderView key={openTarget?.key} {...readerProps} />
+          <ReaderSurfaceErrorBoundary key={openTarget?.key} onClose={closeReader}>
+            <LazyUnifiedReaderView {...readerProps} />
+          </ReaderSurfaceErrorBoundary>
         </Suspense>
       ) : null}
 
@@ -2432,6 +3229,8 @@ export function App() {
               isDark={isDark}
               onNotify={notify}
               savePng={savePng}
+              onSharePng={sharePng}
+              onCopyPng={copyPng}
               onClose={() => setNotesOpen(false)}
             />
           </Suspense>
@@ -2440,6 +3239,8 @@ export function App() {
         {authModalOpen && !privateScreen && (
           <Suspense fallback={null}>
             <NativeAuthModal
+              onProbeConnection={apiOriginActions.probeApiOrigin}
+              ref={authModalRef}
               open={authModalOpen}
               onClose={() => setAuthModalOpen(false)}
               onLogin={(input) =>
@@ -2506,13 +3307,36 @@ export function App() {
           }
         >
           <PrivacyLockCurtain
-            locked={isAppLocked}
-            privacyMaskOnly={!isAppLocked && backgroundMaskActive}
+            key={backgroundMaskActive ? "veil" : "pin"}
+            locked={isAppLocked && !backgroundMaskActive}
+            privacyMaskOnly={backgroundMaskActive}
             onVerifyPin={async (pin) => {
-              await lockEvents.current;
-              return port.verifyAppLockPin(pin);
+              if (verifyingPin.current || document.visibilityState !== "visible") return false;
+              const epoch = lockEpoch.current;
+              verifyingPin.current = true;
+              verifiedEpoch.current = null;
+              try {
+                await lockEvents.current;
+                if (epoch !== lockEpoch.current) return false;
+                const valid = await port.verifyAppLockPin(pin);
+                if (epoch !== lockEpoch.current || !valid || document.visibilityState !== "visible")
+                  return false;
+                verifiedEpoch.current = epoch;
+                return true;
+              } catch {
+                if (epoch === lockEpoch.current) setAppLockLoaded("error");
+                return false;
+              } finally {
+                verifyingPin.current = false;
+              }
             }}
             onUnlocked={() => {
+              if (
+                verifiedEpoch.current !== lockEpoch.current ||
+                document.visibilityState !== "visible"
+              )
+                return;
+              verifiedEpoch.current = null;
               setIsAppLocked(false);
               if (started.current) void verifySession(true);
             }}

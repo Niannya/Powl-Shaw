@@ -205,10 +205,14 @@ export function useLibraryPages(
   return { frame, article, ratio, getRatio, pages, layout, seek, step, onScroll, onWheel, gap };
 }
 
+type Passage =
+  { text: string; dock: "bottom" } | { text: string; dock: "float"; x: number; y: number };
+
 export function usePassage(frame: React.RefObject<HTMLElement | null>, blocked: boolean) {
-  const [passage, setPassage] = useState<{ text: string; x: number; y: number } | null>(null);
+  const [passage, setPassage] = useState<Passage | null>(null);
   useEffect(() => {
     if (blocked) return;
+    const coarse = typeof window !== "undefined" ? window.matchMedia?.("(pointer: coarse)") : null;
     const update = () => {
       const selection = window.getSelection();
       const text = selection?.toString().trim();
@@ -230,16 +234,22 @@ export function usePassage(frame: React.RefObject<HTMLElement | null>, blocked: 
         setPassage(null);
         return;
       }
+      if (coarse?.matches) {
+        setPassage({ text, dock: "bottom" });
+        return;
+      }
       const y =
         rect.top > top + 60 ? rect.top - 56 : Math.min(window.innerHeight - 72, rect.bottom + 8);
-      setPassage({ text, x: rect.left + rect.width / 2, y });
+      setPassage({ text, dock: "float", x: rect.left + rect.width / 2, y });
     };
     const el = frame.current;
     document.addEventListener("selectionchange", update);
+    coarse?.addEventListener?.("change", update);
     el?.addEventListener("scroll", update);
     window.addEventListener("resize", update);
     return () => {
       document.removeEventListener("selectionchange", update);
+      coarse?.removeEventListener?.("change", update);
       el?.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
     };
@@ -253,33 +263,74 @@ export function usePassage(frame: React.RefObject<HTMLElement | null>, blocked: 
   return { passage, dismiss };
 }
 
-// Find text on the current leaf, skipping concealed passages and navigation.
+export const excludedExcerptContent = [
+  "button",
+  "rt",
+  "footer",
+  ".ps-work-finis",
+  "[hidden]",
+  '[aria-hidden="true"]',
+  '.ps-heimu:not([data-revealed="true"])',
+  '[role="button"]:not(.ps-heimu[data-revealed="true"])',
+].join(",");
+
+// A text node may span several columns or pages. Test line fragments, then subdivide
+// only ranges crossing a viewport edge. This also works with vertical writing.
 export function visibleExcerpt(frame: HTMLElement | null) {
-  if (!frame) return "";
-  const root = frame.querySelector(".ps-editorial-html");
-  if (!root) return "";
-  const viewport = frame.getBoundingClientRect();
+  const root = frame?.querySelector(".ps-editorial-html");
+  if (!frame || !root) return "";
+  const bounds = frame.getBoundingClientRect();
+  const viewport = window.visualViewport;
+  const left = Math.max(bounds.left, viewport?.offsetLeft ?? 0);
+  const top = Math.max(bounds.top, viewport?.offsetTop ?? 0);
+  const right = Math.min(
+    bounds.right,
+    viewport ? viewport.offsetLeft + viewport.width : window.innerWidth,
+  );
+  const bottom = Math.min(
+    bounds.bottom,
+    viewport ? viewport.offsetTop + viewport.height : window.innerHeight,
+  );
+  if (right <= left || bottom <= top) return "";
+
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const range = document.createRange();
-  let quote = "";
-  while (walker.nextNode() && quote.length < 180) {
-    const node = walker.currentNode;
-    if (
-      !node.textContent?.trim() ||
-      node.parentElement?.closest('button,rt,.ps-heimu[data-revealed="false"]')
-    )
-      continue;
-    range.selectNodeContents(node);
-    const bounds = range.getBoundingClientRect();
-    if (
-      bounds.bottom <= viewport.top ||
-      bounds.top >= viewport.bottom ||
-      bounds.right <= viewport.left ||
-      bounds.left >= viewport.right
-    )
-      continue;
-    if (quote && node.previousSibling === null) quote += "\n";
-    quote += node.textContent.trim();
+  const limit = 180;
+  const quote: string[] = [];
+  function append(node: Text, start: number, end: number) {
+    if (quote.length >= limit || end <= start) return;
+    range.setStart(node, start);
+    range.setEnd(node, end);
+    const rects = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0);
+    if (!rects.some((r) => r.bottom > top && r.top < bottom && r.right > left && r.left < right))
+      return;
+    const inside = rects.every(
+      (r) => r.top >= top && r.bottom <= bottom && r.left >= left && r.right <= right,
+    );
+    if (!inside && end - start > 1) {
+      let mid = (start + end) >>> 1;
+      // Do not split a UTF-16 surrogate pair.
+      if (/[\uDC00-\uDFFF]/.test(node.data[mid]!)) mid++;
+      if (mid < end) {
+        append(node, start, mid);
+        append(node, mid, end);
+        return;
+      }
+    }
+    for (const char of node.data.slice(start, end)) {
+      if (quote.length === limit) break;
+      quote.push(char);
+    }
   }
-  return [...quote].slice(0, 180).join("");
+
+  while (quote.length < limit && walker.nextNode()) {
+    const node = walker.currentNode as Text;
+    const parent = node.parentElement;
+    if (!parent || !node.data.trim() || parent.closest(excludedExcerptContent)) continue;
+    if (getComputedStyle(parent).visibility !== "visible") continue;
+    const before = quote.length;
+    append(node, 0, node.length);
+    if (before && quote.length > before && !node.previousSibling) quote.splice(before, 0, "\n");
+  }
+  return quote.slice(0, limit).join("").trim();
 }

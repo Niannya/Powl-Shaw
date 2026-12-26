@@ -228,7 +228,7 @@ describe("reading notes", () => {
     const first = mark({ ...intro, paragraphIndex: 1, exact: "> 引文\n<script>" });
     expect(notesMarkdown([later, second, first])).toBe(
       [
-        "# 破晓读书笔记",
+        "# PowlShaw 读书笔记",
         "## 《甲 \\# 乙》 · A&amp;B",
         "### 序章",
         "> &gt; 引文  \n> &lt;script&gt;",
@@ -249,7 +249,7 @@ describe("reading notes", () => {
       suffix: "不可导出的后文",
     });
     expect(notesMarkdown([retained])).toBe(
-      "# 破晓读书笔记\n\n## 原书已移除\n\n### 序章\n\n**我的笔记**\n\n&gt; 私人笔记\n",
+      "# PowlShaw 读书笔记\n\n## 原书已移除\n\n### 序章\n\n**我的笔记**\n\n&gt; 私人笔记\n",
     );
   });
 });

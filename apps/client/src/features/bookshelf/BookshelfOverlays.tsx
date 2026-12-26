@@ -1,9 +1,20 @@
-import { BookActionSheet } from "./BookActionSheet";
-import { BookDetailSheet } from "./BookDetailSheet";
+import { lazy } from "react";
 import type { BookJourneyActions } from "./BookJourney";
-import { BookMetadataDialog, type BookMetadataPatch } from "./BookMetadataDialog";
-import { GroupManagerDialog } from "./GroupManagerDialog";
+import type { BookMetadataPatch } from "./BookMetadataDialog";
 import type { ShelfBook, ShelfGroup } from "@/ports/types";
+
+const BookActionSheet = lazy(() =>
+  import("./BookActionSheet").then((module) => ({ default: module.BookActionSheet })),
+);
+const BookDetailSheet = lazy(() =>
+  import("./BookDetailSheet").then((module) => ({ default: module.BookDetailSheet })),
+);
+const BookMetadataDialog = lazy(() =>
+  import("./BookMetadataDialog").then((module) => ({ default: module.BookMetadataDialog })),
+);
+const GroupManagerDialog = lazy(() =>
+  import("./GroupManagerDialog").then((module) => ({ default: module.GroupManagerDialog })),
+);
 
 export function BookshelfOverlays({
   activeMenuBook,
@@ -27,6 +38,7 @@ export function BookshelfOverlays({
   onToggleFinished,
   onResetProgress,
   onRemove,
+  removeBusy,
   onSaveMetadata,
   onCreateGroup,
   onDeleteGroup,
@@ -52,69 +64,58 @@ export function BookshelfOverlays({
     onToggleFinished: (book: ShelfBook) => Promise<void>;
     onResetProgress: (book: ShelfBook) => Promise<void>;
     onRemove: (book: ShelfBook) => Promise<void>;
+    removeBusy: boolean;
     onSaveMetadata: (book: ShelfBook, patch: BookMetadataPatch) => Promise<void>;
     onCreateGroup: (name: string) => Promise<void>;
     onDeleteGroup: (id: string) => Promise<void>;
     onAssignGroup: (bookIds: readonly string[], groupId: string | null) => Promise<void>;
   }>) {
-  return (
-    <>
+  const actionsFor = (book: ShelfBook) => ({
+    book,
+    onEditMetadata,
+    onManageGroups,
+    onDownload: () => onDownload(book),
+    onRelink: () => onRelink(book),
+    onToggleFinished: () => onToggleFinished(book),
+    onResetProgress: () => onResetProgress(book),
+    onRemove: () => onRemove(book),
+    removeBusy,
+  });
+
+  if (activeMenuBook) {
+    return (
       <BookActionSheet
-        book={activeMenuBook}
-        open={Boolean(activeMenuBook)}
+        {...actionsFor(activeMenuBook)}
+        open
         onClose={onCloseActions}
         onOpenDetail={onOpenDetail}
-        onEditMetadata={onEditMetadata}
-        onManageGroups={onManageGroups}
-        onDownload={async () => {
-          if (activeMenuBook) await onDownload(activeMenuBook);
-        }}
-        onRelink={async () => {
-          if (activeMenuBook) await onRelink(activeMenuBook);
-        }}
-        onToggleFinished={async () => {
-          if (activeMenuBook) await onToggleFinished(activeMenuBook);
-        }}
-        onResetProgress={async () => {
-          if (activeMenuBook) await onResetProgress(activeMenuBook);
-        }}
-        onRemove={async () => {
-          if (activeMenuBook) await onRemove(activeMenuBook);
-        }}
       />
+    );
+  }
+  if (detailBook) {
+    return (
       <BookDetailSheet
-        book={detailBook}
+        {...actionsFor(detailBook)}
         onClose={onCloseDetail}
         onOpenBook={onOpenBook}
         onOpenBookAtLocation={onOpenBookAtLocation}
         onLoadBookJourney={onLoadBookJourney}
-        onEditMetadata={onEditMetadata}
-        onManageGroups={onManageGroups}
-        onDownload={async () => {
-          if (detailBook) await onDownload(detailBook);
-        }}
-        onRelink={async () => {
-          if (detailBook) await onRelink(detailBook);
-        }}
-        onToggleFinished={async () => {
-          if (detailBook) await onToggleFinished(detailBook);
-        }}
-        onResetProgress={async () => {
-          if (detailBook) await onResetProgress(detailBook);
-        }}
-        onRemove={async () => {
-          if (detailBook) await onRemove(detailBook);
-        }}
       />
+    );
+  }
+  if (editBook) {
+    return (
       <BookMetadataDialog
         book={editBook}
         onClose={onCloseEdit}
-        onSave={async (patch) => {
-          if (editBook) await onSaveMetadata(editBook, patch);
-        }}
+        onSave={(patch) => onSaveMetadata(editBook, patch)}
       />
+    );
+  }
+  if (groupDialogOpen) {
+    return (
       <GroupManagerDialog
-        open={groupDialogOpen}
+        open
         groups={groups}
         selectedIds={groupTargetIds}
         onClose={onCloseGroups}
@@ -122,6 +123,7 @@ export function BookshelfOverlays({
         onDeleteGroup={onDeleteGroup}
         onAssignGroup={onAssignGroup}
       />
-    </>
-  );
+    );
+  }
+  return null;
 }

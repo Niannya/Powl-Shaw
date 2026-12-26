@@ -257,6 +257,14 @@ const examples: Record<MobileV3EndpointId, readonly [unknown, unknown]> = {
 };
 
 describe("B0 mobile registry", () => {
+  it("preserves omitted Salon sort and accepts only recent or reply", () => {
+    const { input } = MOBILE_V3_ENDPOINTS.find((entry) => entry.id === "GET powlshaw/salon/list")!;
+    expect(input.parse({})).toStrictEqual({});
+    for (const sort of ["recent", "reply"]) expect(input.parse({ sort })).toEqual({ sort });
+    for (const sort of ["", "popular", "REPLY", null, 1])
+      expect(input.safeParse({ sort }).success).toBe(false);
+  });
+
   it("freezes exactly 45 primary paths / 48 operations plus logout", () => {
     const primary = MOBILE_V3_ENDPOINTS.filter((e) => e.path !== "/api/mobile/session/logout");
     expect(Object.isFrozen(MOBILE_V3_ENDPOINTS)).toBe(true);

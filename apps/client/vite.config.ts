@@ -1,11 +1,11 @@
-import { existsSync, createReadStream } from "node:fs";
-import { cp, mkdir } from "node:fs/promises";
-import { dirname, extname, join, resolve } from "node:path";
+import { existsSync, createReadStream, statSync } from "node:fs";
+import { cp } from "node:fs/promises";
+import { basename, dirname, extname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
-import { powlshawFontCssPlugin } from "./vite-plugins/fontCss";
+import { powlshawFontCssPlugin } from "./vite-plugins/fontCss.ts";
 
 const clientRoot = dirname(fileURLToPath(import.meta.url));
 const repoRoot = resolve(clientRoot, "..", "..");
@@ -21,6 +21,11 @@ const FONT_MIME: Record<string, string> = {
 function powlshawBundledFontsPlugin(): Plugin {
   return {
     name: "powlshaw-v3-bundled-fonts",
+    buildStart() {
+      if (!statSync(webFontsDir, { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(`Missing source fonts directory: ${webFontsDir}`);
+      }
+    },
     configureServer(server) {
       server.middlewares.use("/fonts", (req, res, next) => {
         const cleanUrl = (req.url ?? "/").split("?")[0] ?? "/";
@@ -40,12 +45,14 @@ function powlshawBundledFontsPlugin(): Plugin {
         createReadStream(filePath).pipe(res);
       });
     },
-    async closeBundle() {
-      const outFontsDir = resolve(clientRoot, "dist", "fonts");
-      if (existsSync(webFontsDir)) {
-        await mkdir(outFontsDir, { recursive: true });
-        await cp(webFontsDir, outFontsDir, { recursive: true, force: true });
-      }
+    async writeBundle(output) {
+      const outFontsDir = resolve(output.dir ?? resolve(clientRoot, "dist"), "fonts");
+      await cp(webFontsDir, outFontsDir, {
+        recursive: true,
+        force: true,
+        // Only the server's Open Graph renderer uses this subset.
+        filter: (source) => basename(source) !== "og-display-subset.ttf",
+      });
     },
   };
 }

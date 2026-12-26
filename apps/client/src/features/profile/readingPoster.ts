@@ -1,9 +1,9 @@
 import { duration, twoDigits, type ReadingArchive } from "./readingArchive";
 
 export const templates = [
-  ["washi", "素纸刊页"],
-  ["inkstone", "墨砚夜读"],
-  ["seasonal", "季节藏书笺"],
+  ["washi", "素白"],
+  ["inkstone", "墨黑"],
+  ["seasonal", "暖纸"],
 ] as const;
 export type Template = (typeof templates)[number][0];
 const weekdays = ["一", "二", "三", "四", "五", "六", "日"];
@@ -220,5 +220,5 @@ export function drawPoster(
   }
   rect(64, 1034, 712, 1, line);
   text("POWLSHAW    ·    EST. 2017", 64, 1072, 19, ink, "left", latin);
-  text("破晓   /   阅读报告", 776, 1072, 19, accent, "right", ui);
+  text("PowlShaw · 阅读报告", 776, 1072, 19, accent, "right", ui);
 }

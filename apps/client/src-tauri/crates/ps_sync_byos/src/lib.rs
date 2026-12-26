@@ -1,7 +1,10 @@
 mod changes;
+#[path = "gdrive.rs"]
+pub mod drive;
 mod library;
 mod transport;
 use anyhow::{Context, Result, ensure};
+pub use drive::{DriveAccountInfo, GoogleDriveRemote};
 use library::review::Restoring;
 pub use library::review::{
     BackupReview, NoteUndo, import_notes, preview_library, restore_reviewed,
@@ -18,6 +21,50 @@ use std::{
     path::Path,
 };
 pub use transport::*;
+
+/// Successful WebDAV/S3 probe. IPC serializes the elapsed time as latencyMs.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestResult {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub detail: &'static str,
+}
+
+/// Safe, serializable probe failure. Never includes the endpoint, a credential,
+/// a server response body or raw transport diagnostics.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectionTestError {
+    pub ok: bool,
+    pub latency_ms: u64,
+    pub error_code: &'static str,
+    pub detail: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<u16>,
+}
+
+impl std::fmt::Display for ConnectionTestError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.error_code, self.detail)?;
+        if let Some(status) = self.status {
+            write!(f, " (HTTP {status})")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ConnectionTestError {}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum DestinationKind {
+    WebDav,
+    S3,
+    #[serde(rename = "gdrive")]
+    GoogleDrive,
+}
+
 pub const MAX_SEGMENT: usize = 256 * 1024;
 // Bound both raw PSV3 and ZIP-wrapped backups, including non-seekable providers.
 pub const MAX_BACKUP_INPUT: u64 = 2 << 30;
@@ -138,8 +185,8 @@ impl Operation {
                 let key = self.row["key"].as_str().context("book setting")?;
                 ensure!(
                     match key {
-                        "memo" => self.row["value"].is_string(),
-                        "hide_annotations" => self.row["value"].is_boolean(),
+                        "memo" => self.deleted() || self.row["value"].is_string(),
+                        "hide_annotations" => self.deleted() || self.row["value"].is_boolean(),
                         _ => false,
                     },
                     "invalid book setting"
@@ -242,34 +289,120 @@ fn conflict_label(table: &str) -> &'static str {
     }
 }
 
-// These strings are for display only. Resolution reads the original journal operations.
-fn conflict_summary(table: &str, row: &Value) -> String {
-    if table == "marks" {
-        return ["note", "exact", "quote"]
-            .iter()
-            .find_map(|key| row.get(*key).and_then(Value::as_str))
-            .unwrap_or("划线或笔记内容发生变化")
-            .to_owned();
+// Only human-facing text and numeric positions may enter summaries. Never
+// fall back to dumping an unknown locator, setting key or serialized row.
+fn snippet(value: &Value) -> Option<String> {
+    let raw = value.as_str()?.trim();
+    if raw.is_empty() || raw.contains(['{', '}', '[', ']']) || valid_digest(raw) {
+        return None;
     }
-    if !row["deleted_at"].is_null() {
-        return "此记录已删除".to_owned();
+    let lower = raw.to_ascii_lowercase();
+    if lower
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| {
+            library::TABLES.contains(&word)
+                || matches!(
+                    word,
+                    "client_settings" | "journal_ops" | "select" | "insert" | "update" | "delete"
+                )
+        })
+    {
+        return None;
     }
-    match table {
-        "bookmarks" => "书签位置发生变化",
-        "shelves" => "书架分组信息发生变化",
-        "shelf_books" => "书籍所属分组发生变化",
-        "reading_progress" => "阅读位置发生变化",
-        "chapter_completions" => "章节完成状态发生变化",
-        "reading_sessions" => "阅读时长发生变化",
-        "book_settings" => "书籍设置已变更",
-        "preferences" => "阅读设置发生变化",
-        "book_metadata_overrides" => "书籍信息发生变化",
-        "local_books" | "books" => "书架中的书籍信息发生变化",
-        _ => "阅读记录发生变化",
+    let mut chars = raw.chars().filter(|c| !c.is_control());
+    let mut text = chars.by_ref().take(80).collect::<String>();
+    if chars.next().is_some() {
+        text.push('…');
     }
-    .to_owned()
+    (!text.is_empty()).then_some(text)
 }
 
+fn book_title(db: &Connection, op: &Operation) -> Result<Option<String>> {
+    if op.table == "local_books" {
+        return Ok(snippet(&op.row["title"]));
+    }
+    let book = op.book_id();
+    if book.is_empty() || !db.table_exists(None, "local_books")? {
+        return Ok(None);
+    }
+    let title = db
+        .prepare_cached("SELECT title FROM local_books WHERE id=? AND status!='taken_down' AND availability!='quarantine'")?
+        .query_row([book], |r| r.get::<_, String>(0))
+        .optional()?;
+    Ok(title.and_then(|title| snippet(&Value::String(title))))
+}
+
+fn position(row: &Value) -> String {
+    let loc = ["current_locator", "locator_json", "value_json"]
+        .iter()
+        .find_map(|k| {
+            row[*k]
+                .as_str()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        })
+        .unwrap_or(Value::Null);
+    let mut parts = Vec::new();
+    if let Some(ch) = row["chapter_index"]
+        .as_u64()
+        .or_else(|| loc["chapterIndex"].as_u64())
+        .or_else(|| loc["chapter"].as_u64())
+    {
+        parts.push(format!("第{}章", ch.saturating_add(1)));
+    }
+    if let Some(para) = loc["paragraphIndex"].as_u64() {
+        parts.push(format!("第{}段", para.saturating_add(1)));
+    }
+    parts.join("，")
+}
+
+fn conflict_summary(op: &Operation) -> String {
+    let row = &op.row;
+    if op.deleted() || !row["deleted_at"].is_null() {
+        return format!("{}已删除", conflict_label(&op.table));
+    }
+    let at = position(row);
+    match op.table.as_str() {
+        "marks" => {
+            let text = ["note", "exact", "quote"]
+                .iter()
+                .find_map(|key| snippet(&row[*key]))
+                .unwrap_or_else(|| "划线或笔记已更新".into());
+            if at.is_empty() {
+                text
+            } else {
+                format!("{at}，{text}")
+            }
+        }
+        "book_settings" if row["key"] == "memo" => {
+            if row["value"] == "" {
+                "备注已清空".into()
+            } else {
+                snippet(&row["value"])
+                    .map(|s| format!("备注：{s}"))
+                    .unwrap_or_else(|| "备注已更新".into())
+            }
+        }
+        "book_settings" if row["value"] == true => "隐藏批注".into(),
+        "book_settings" => "显示批注".into(),
+        "reading_sessions" => row["credited_seconds"]
+            .as_u64()
+            .map(|n| format!("阅读时长 {n} 秒"))
+            .unwrap_or_else(|| "阅读时长已更新".into()),
+        "shelves" => snippet(&row["name"])
+            .map(|name| format!("书架分组：{name}"))
+            .unwrap_or_else(|| "书架分组已更新".into()),
+        "local_books" | "book_metadata_overrides" => snippet(&row["title"])
+            .map(|s| format!("书名：《{s}》"))
+            .unwrap_or_else(|| "书籍信息已更新".into()),
+        "preferences" if row["key"] == "fontSize" => row["value_json"]
+            .as_str()
+            .and_then(|s| s.parse::<u32>().ok())
+            .map(|n| format!("字号 {n}"))
+            .unwrap_or_else(|| "字号已更新".into()),
+        table if !at.is_empty() => format!("{}：{at}", conflict_label(table)),
+        table => format!("{}已更新", conflict_label(table)),
+    }
+}
 pub struct Journal<'a>(&'a Connection);
 impl<'a> Journal<'a> {
     pub fn open(db: &'a Connection) -> Result<Self> {
@@ -345,8 +478,10 @@ INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
             .collect()
     }
     pub fn forget_conflict(&self, id: &str) -> Result<()> {
-        self.0
-            .execute("DELETE FROM journal_conflicts WHERE id=?", [id])?;
+        self.0.execute(
+            "DELETE FROM journal_conflicts WHERE json_extract(data,'$.id')=?",
+            [id],
+        )?;
         Ok(())
     }
     /// Stamp a local value against what was actually materialized. A downloaded
@@ -364,6 +499,8 @@ INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
                     .into_iter()
                     .filter(|(v, _)| v.writer == writer)
                     .collect();
+                // Standalone journals can infer a unique prior tip only.
+                ensure!(parents.len() <= 1, "ambiguous writer branch");
             }
         }
         if parents.iter().any(|(v, _)| same_value(v, &op)) {
@@ -555,7 +692,23 @@ fn displayed_local<'a>(versions: &'a [Version], baseline: Option<&Version>) -> R
         .context("missing local version")
 }
 
+// The conflict list refers to a pair of heads and the materialized base.
+// Keep the first id compatible with older clients. Rotate it if the same
+// remote head is presented against a different local choice.
+fn conflict_view(local: &Version, remote: &Version, baseline: Option<&Version>) -> String {
+    digest(format!(
+        "{}:{}:{}",
+        local.1,
+        remote.1,
+        baseline.unwrap_or(local).1
+    ))
+}
+
 fn refresh_conflicts(db: &Connection, entity: &str) -> Result<()> {
+    let previous = db.prepare_cached(
+        "SELECT c.id,c.data FROM journal_conflicts c JOIN journal_ops o ON o.id=c.id WHERE o.entity=?"
+    )?.query_map([entity], |r| Ok((r.get::<_,String>(0)?, r.get::<_,String>(1)?)))?
+        .collect::<rusqlite::Result<std::collections::HashMap<_,_>>>()?;
     db.execute(
         "DELETE FROM journal_conflicts WHERE id IN (SELECT id FROM journal_ops WHERE entity=?)",
         [entity],
@@ -564,36 +717,50 @@ fn refresh_conflicts(db: &Connection, entity: &str) -> Result<()> {
     if versions.len() < 2 {
         return Ok(());
     }
-    let (local, _) = displayed_local(&versions, applied(db, entity)?.as_ref())?;
-    for (remote, _) in &versions {
+    let baseline = applied(db, entity)?;
+    let displayed = displayed_local(&versions, baseline.as_ref())?;
+    let local = &displayed.0;
+    for other in &versions {
+        let remote = &other.0;
         if same_value(local, remote) {
             continue;
         }
-        let summary = |v: &Operation| {
-            if v.deleted() {
-                "该记录已被移除".to_owned()
+        let view = conflict_view(displayed, other, baseline.as_ref());
+        let id = if let Some(old) = previous.get(&remote.operation_id) {
+            let saved: Value = serde_json::from_str(old)?;
+            if saved["view"] == view {
+                field(&saved, "id")
             } else {
-                conflict_summary(&v.table, &v.row)
+                view.clone()
             }
+        } else {
+            remote.operation_id.clone()
         };
         let item = SyncConflictItem {
-            id: remote.operation_id.clone(),
+            id,
             entity_label: conflict_label(&remote.table).into(),
-            book_title: field(&remote.row, "title"),
-            local_text: summary(local),
-            remote_text: summary(remote),
+            book_title: book_title(db, remote)?
+                .or(book_title(db, local)?)
+                .unwrap_or_default(),
+            local_text: conflict_summary(local),
+            remote_text: conflict_summary(remote),
             local_updated_at: field(&local.row, "updated_at"),
             remote_updated_at: field(&remote.row, "updated_at"),
         };
+        let mut data = serde_json::to_value(item)?;
+        data["view"] = json!(view);
         db.execute(
             "INSERT INTO journal_conflicts VALUES(?,?)",
-            params![item.id, serde_json::to_string(&item)?],
+            params![remote.operation_id, data.to_string()],
         )?;
     }
     Ok(())
 }
-
 fn merge(db: &Connection, op: Operation) -> Result<()> {
+    merge_version(db, op, false)
+}
+
+fn merge_version(db: &Connection, op: Operation, local: bool) -> Result<()> {
     let entity = op.key()?;
     let data = serde_json::to_string(&op)?;
     let hash = digest(data.as_bytes());
@@ -656,7 +823,7 @@ fn merge(db: &Connection, op: Operation) -> Result<()> {
     }
     // Every edge retires its parent even if its child has already been
     // superseded. Thus a late intermediate ancestor closes a chain in either
-    // order. Never compare generation counters belonging to different writers.
+    // order. Even a single writer can have multiple concurrent branches.
     let first = !db
         .prepare_cached("SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=?)")?
         .query_row([&entity], |r| r.get::<_, bool>(0))?;
@@ -673,23 +840,23 @@ fn merge(db: &Connection, op: Operation) -> Result<()> {
     } else if retired_mark {
         live = false;
     } else if !first {
-        let dominated=db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=?1 AND (
-                (?2<>'' AND json_extract(data,'$.writer')=?2 AND json_extract(data,'$.generation')>?3)
-                OR (EXISTS(SELECT 1 FROM json_each(data,'$.parents') WHERE value=?4)
-                    AND (?5=0 OR json_extract(data,'$.generation')>?3))))",
-            params![entity,op.writer,op.generation,hash,op.deleted()], |r| r.get::<_,bool>(0))?;
-        live &= !dominated;
-        db.execute(
-            "UPDATE journal_ops SET live=0 WHERE entity=?1 AND live=1 AND (
-                (?2<>'' AND json_extract(data,'$.writer')=?2 AND json_extract(data,'$.generation')<?3)
-                OR (hash IN (SELECT value FROM json_each(?4,'$.parents'))
-                    AND (json_extract(data,'$.op')!='delete' OR json_extract(data,'$.generation')<?3)))",
-            params![entity,op.writer,op.generation,data])?;
+        live &= !db
+            .prepare_cached(
+                "SELECT EXISTS(SELECT 1 FROM journal_ops o, json_each(o.data,'$.parents') p
+             WHERE o.entity=?1 AND p.value=?2)",
+            )?
+            .query_row(params![entity, hash], |r| r.get::<_, bool>(0))?;
+        db.prepare_cached(
+            "UPDATE journal_ops SET live=0 WHERE entity=?1 AND live=1
+             AND hash IN (SELECT value FROM json_each(?2,'$.parents'))",
+        )?
+        .execute(params![entity, data])?;
     }
     db.prepare_cached("INSERT INTO journal_ops VALUES(?,?,?,?,?)")?
         .execute(params![op.operation_id, hash, entity, data, live])?;
-    if personal_mark && permanent_delete {
+    // Publish the materialized head before recomputing conflict choices.
+    // A temporary switch to the remote side could invalidate the wrong id.
+    if (personal_mark && permanent_delete) || (local && live) {
         db.execute(
             "INSERT OR REPLACE INTO journal_applied VALUES(?,?)",
             params![entity, hash],
@@ -833,7 +1000,8 @@ impl Journal<'_> {
         let mut budget = BackupBudget::new();
         let personal = tx.table_exists(None, "partition_identity")?;
         tx.execute_batch("CREATE TEMP TABLE IF NOT EXISTS restore_batch(id TEXT PRIMARY KEY);
-            CREATE TEMP TABLE IF NOT EXISTS restore_input(data TEXT NOT NULL);
+            CREATE TEMP TABLE IF NOT EXISTS restore_input(kind TEXT,entity TEXT,data TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS restore_entity ON restore_input(kind,entity);
             CREATE TEMP TABLE IF NOT EXISTS restore_invalid(id TEXT PRIMARY KEY,identity TEXT NOT NULL);
             DELETE FROM restore_batch; DELETE FROM restore_input; DELETE FROM restore_invalid;")?;
         loop {
@@ -861,10 +1029,11 @@ impl Journal<'_> {
                 )?;
                 continue;
             }
-            tx.execute(
-                "INSERT INTO restore_input VALUES(?)",
-                [serde_json::to_string(&op)?],
-            )?;
+            if personal && op.vault_id != "personal-backup" {
+                continue;
+            }
+            tx.prepare_cached("INSERT INTO restore_input VALUES(?,?,?)")?
+                .execute(params![op.table, op.key()?, serde_json::to_string(&op)?])?;
         }
         let mut files = Vec::new();
         loop {
@@ -903,45 +1072,22 @@ impl Journal<'_> {
         );
         // Validate the entire envelope before any book import. A corrupt
         // metadata row excludes its dependent records regardless of file order.
-        {
+        if personal {
+            library::restore_rows(
+                &tx,
+                inspect.then_some(&mut review),
+                matches!(mode, Restoring::Notes(_, _)),
+            )?;
+        } else {
             let mut st = tx.prepare("SELECT data FROM restore_input ORDER BY rowid")?;
             let mut rows = st.query([])?;
             while let Some(row) = rows.next()? {
-                let op: Operation = serde_json::from_str(&row.get::<_, String>(0)?)?;
-                if personal
-                    && tx.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM restore_invalid WHERE id=?)",
-                        [op.book_id()],
-                        |r| r.get::<_, bool>(0),
-                    )?
-                {
-                    continue;
-                }
-                tx.execute(
-                    "INSERT OR IGNORE INTO restore_batch VALUES(?)",
-                    [&op.operation_id],
-                )?;
-                if inspect
-                    && personal
-                    && op.table == "marks"
-                    && op.vault_id == "personal-backup"
-                    && op.deleted()
-                {
-                    review.visit_mark_deletion(&tx, op)?;
-                } else {
-                    merge(&tx, op)?;
-                }
+                merge(&tx, serde_json::from_str(&row.get::<_, String>(0)?)?)?;
             }
         }
         tx.execute("DELETE FROM restore_input", [])?;
-        if personal {
-            if inspect {
-                review.review_notes(&tx, matches!(mode, Restoring::Notes(_, _)))?;
-            }
-            library::restore_rows(&tx, inspect.then_some(&mut review))?;
-        }
         if inspect {
-            review.conflicts = Journal(&tx).pending_conflicts()?.len();
+            review.record_conflicts(&tx)?;
             review.invalid_books =
                 tx.query_row("SELECT count(*) FROM restore_invalid", [], |r| r.get(0))?;
             match mode {
@@ -1188,11 +1334,18 @@ mod tests {
             let remote = Segment::new("b", 1, 1, None, &peer.versions()?)?;
             let conflict = local.replay(&remote.path, &remote.bytes)?.remove(0);
             a.db.execute("UPDATE marks SET note='edited'", [])?;
-            if choice == "keep_both" {
-                local.keep_both(&conflict.id)?
-            } else {
-                local.resolve_mark(&conflict.id, choice == "keep_remote")?
-            }
+            let resolve = |id: &str| {
+                if choice == "keep_both" {
+                    local.keep_both(id)
+                } else {
+                    local.resolve_mark(id, choice == "keep_remote")
+                }
+            };
+            assert!(resolve(&conflict.id).is_err());
+            let refreshed = local.pending_conflicts()?.remove(0);
+            assert_eq!(refreshed.local_text, "edited");
+            assert_ne!(refreshed.id, conflict.id);
+            resolve(&refreshed.id)?;
             let pending = local.outgoing("dest")?;
             assert!(pending.iter().any(|v| v.parents.len() == 2));
             let segment = Segment::new("a", 1, 1, None, &pending)?;

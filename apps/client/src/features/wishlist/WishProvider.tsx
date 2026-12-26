@@ -40,10 +40,6 @@ export interface WishProviderProps {
 
 const WishContext = createContext<WishContextValue | null>(null);
 
-function hasWish(items: readonly WishRecord[], key: string): boolean {
-  return items.some((item) => item.key === key);
-}
-
 export function WishProvider({
   items,
   isLoggedIn,
@@ -59,6 +55,8 @@ export function WishProvider({
 
   const baseItems = useMemo(() => dedupeWishRecords(items), [items]);
 
+  const baseKeys = useMemo(() => new Set(baseItems.map(({ key }) => key)), [baseItems]);
+
   // Keep an optimistic value until the controlled list confirms it. This also
   // lets a parent refresh its account partition asynchronously after a write.
   useEffect(() => {
@@ -66,7 +64,7 @@ export function WishProvider({
       let changed = false;
       const next: Record<string, WishOverride> = {};
       for (const [key, override] of Object.entries(current)) {
-        if (override.committed && hasWish(baseItems, key) === override.wished) {
+        if (override.committed && baseKeys.has(key) === override.wished) {
           changed = true;
           continue;
         }
@@ -74,7 +72,7 @@ export function WishProvider({
       }
       return changed ? next : current;
     });
-  }, [baseItems, overrides]);
+  }, [baseKeys, overrides]);
 
   useEffect(() => {
     if (loginStateRef.current !== isLoggedIn || !isLoggedIn) {
@@ -96,7 +94,11 @@ export function WishProvider({
     return sortWishRecords([...byKey.values()]);
   }, [baseItems, isLoggedIn, overrides]);
 
-  const isWished = useCallback((key: string) => hasWish(effectiveItems, key), [effectiveItems]);
+  const effectiveKeys = useMemo(
+    () => new Set(effectiveItems.map(({ key }) => key)),
+    [effectiveItems],
+  );
+  const isWished = useCallback((key: string) => effectiveKeys.has(key), [effectiveKeys]);
 
   const toggleWish = useCallback(
     async (item: WishRecord, requestedWished?: boolean) => {
@@ -190,7 +192,7 @@ export function WishAction({ item, className = "", disabled = false }: WishActio
       aria-busy={pending}
       aria-label={label}
       disabled={disabled || pending}
-      className={`ps-ui-label inline-flex min-h-11 min-w-11 items-center justify-center rounded-[10px] border px-3 py-2 text-[12px] text-[var(--ink-primary)] cursor-pointer ${
+      className={`ps-ui-label inline-flex min-h-11 min-w-11 items-center justify-center rounded-[var(--ps-radius-control)] border px-3 py-2 text-[12px] text-[var(--ink-primary)] cursor-pointer ${
         wished
           ? "border-[var(--accent-vermilion)] bg-[var(--bg-whisper)]"
           : "border-[var(--ps-border-card)] bg-transparent"

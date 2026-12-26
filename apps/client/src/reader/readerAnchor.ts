@@ -8,6 +8,7 @@ export interface ReaderPosition {
   viewportRatio?: number;
   page?: number;
   scrollOffset?: number;
+  landing?: "chapter-end";
   followStrip?: boolean;
   atEnd?: boolean;
   /** 打开书时自动回到的位置；只轻提示那一句，不当作跳转来标整段。 */
@@ -26,6 +27,31 @@ export type ReaderLocation = {
   readonly status?: string;
   readonly resumed?: boolean;
 };
+
+/** A persisted note locator. Every field is part of the identity of the quote. */
+export interface ReaderNoteLocation {
+  readonly chapterKey: string;
+  readonly paragraphIndex: number;
+  readonly startUtf16: number;
+  readonly endUtf16: number;
+  readonly exact: string;
+  readonly spans?: readonly MarkSpan[];
+}
+
+type ReaderNoteLocationInput = Omit<ReaderNoteLocation, "spans"> & {
+  readonly spans?: readonly MarkSpan[];
+};
+
+export function buildReaderNoteLocation(input: ReaderNoteLocationInput): ReaderNoteLocation {
+  return {
+    chapterKey: input.chapterKey,
+    paragraphIndex: input.paragraphIndex,
+    startUtf16: input.startUtf16,
+    endUtf16: input.endUtf16,
+    exact: input.exact,
+    ...(input.spans?.length ? { spans: input.spans.map((span) => ({ ...span })) } : {}),
+  };
+}
 
 type Chapter = { index: number; key: string };
 type NoteChapter = Chapter & {
@@ -72,6 +98,40 @@ function matchesParagraph(mark: Mark, chapter: NoteChapter) {
     (endUtf16 === undefined || endUtf16 === startUtf16 + exact.length) &&
     text.startsWith(exact, startUtf16)
   );
+}
+
+/** Re-check a saved locator against the hydrated chapter before using it. */
+export function validateReaderNoteLocation(
+  location: ReaderNoteLocation,
+  chapter: NoteChapter,
+): ReaderNoteLocation | null {
+  const lines = new Map(chapter.paragraphs?.map((paragraph) => [paragraph.index, paragraph]));
+  if (location.spans) {
+    const parts = verifiedSpans(location, lines);
+    if (!parts) return null;
+    const first = parts[0]!;
+    const last = parts.at(-1)!;
+    return buildReaderNoteLocation({
+      ...location,
+      paragraphIndex: first.paragraphIndex,
+      startUtf16: first.startUtf16,
+      endUtf16: last.endUtf16,
+      exact: parts.map((part) => part.text).join("\n"),
+      spans: location.spans,
+    });
+  }
+  const paragraph = lines.get(location.paragraphIndex);
+  if (
+    !paragraph ||
+    !Number.isSafeInteger(location.startUtf16) ||
+    !Number.isSafeInteger(location.endUtf16) ||
+    location.startUtf16 < 0 ||
+    location.endUtf16 <= location.startUtf16 ||
+    location.endUtf16 > paragraph.text.length ||
+    paragraph.text.slice(location.startUtf16, location.endUtf16) !== location.exact
+  )
+    return null;
+  return buildReaderNoteLocation(location);
 }
 
 /** Resolve only within the book selected by ID. Titles are never identifiers. */
@@ -154,10 +214,27 @@ function firstCharacter(source: HTMLElement, box: Clip) {
   return null;
 }
 
+function orderedCandidates(container: HTMLElement, previous?: ReaderPosition) {
+  const visible = Array.from(
+    container.querySelectorAll<HTMLElement>("[data-para-index][data-ps-visible='true']"),
+  ).sort((a, b) => Number(a.dataset.paraIndex) - Number(b.dataset.paraIndex));
+  if (visible.length) return visible;
+  const all = Array.from(container.querySelectorAll<HTMLElement>("[data-para-index]")).filter(
+    (source) => Number.isInteger(Number(source.dataset.paraIndex)),
+  );
+  if (all.length <= 8 || previous?.paragraphIndex === undefined) return all;
+  const nearest = all.findIndex(
+    (source) => Number(source.dataset.paraIndex) >= previous.paragraphIndex!,
+  );
+  const center = nearest < 0 ? all.length - 1 : nearest;
+  return all.slice(Math.max(0, center - 4), Math.min(all.length, center + 5));
+}
+
 export function captureReadingAnchor(
   container: HTMLElement,
   chapter: Chapter | { chapterIndex: number; chapterKey: string },
   pagination?: { track: HTMLElement; page: number; stride: number },
+  previous?: ReaderPosition,
 ): ReadingAnchor | null {
   const vertical = container.dataset.mode === "vertical";
   // A centered paged track can be narrower than the frame. Its measure clips adjacent pages.
@@ -171,7 +248,7 @@ export function captureReadingAnchor(
     : left;
   const box = { left: x, right: x + width, top, bottom: top + height, width, height };
   if (!box.width || !box.height) return null;
-  for (const source of container.querySelectorAll<HTMLElement>("[data-para-index]")) {
+  for (const source of orderedCandidates(container, previous)) {
     const paragraphIndex = Number(source.dataset.paraIndex);
     if (!Number.isInteger(paragraphIndex) || paragraphIndex < 0 || !source.dataset.paraIndex)
       continue;
@@ -308,22 +385,46 @@ export function resolveLocation(
     startUtf16 = 0,
     matchTerm,
   } = location;
+  let targetChapterIndex = chapterIndex;
+  let targetChapterKey = chapterKey;
+  let targetParagraphIndex = paragraphIndex;
+  let targetStartUtf16 = startUtf16;
+  let targetEndUtf16 = location.endUtf16;
   let exact = location.exact;
   if (location.spans) {
     const chapter =
       (chapterKey && chapters.find((c) => c.key === chapterKey)) ||
       chapters.find((c) => c.index === chapterIndex);
-    const parts = verifiedSpans(location, new Map(chapter?.paragraphs?.map((p) => [p.index, p])));
-    exact = parts?.[0]?.text ?? "";
+    if (!chapter) return { kind: "detached", position: null };
+    const parts = verifiedSpans(
+      { ...location, exact: location.exact ?? "" },
+      new Map(chapter.paragraphs?.map((p) => [p.index, p])),
+    );
+    if (!parts) {
+      return {
+        kind: "chapter",
+        position: { chapterKey: chapter.key, chapterIndex: chapter.index },
+        notice: "原文位置已变化",
+      };
+    }
+    const first = parts[0]!;
+    targetChapterIndex = chapter.index;
+    targetChapterKey = chapter.key;
+    targetParagraphIndex = first.paragraphIndex;
+    targetStartUtf16 = first.startUtf16;
+    targetEndUtf16 = first.endUtf16;
+    exact = first.text;
+    // The jump target is the first participating span. The complete location
+    // has already been checked above, so no later span can be stale here.
   }
   const anchor = resolveNoteJumpTarget(
     {
-      chapterIndex,
-      chapterKey,
-      paragraphIndex,
-      startUtf16,
+      chapterIndex: targetChapterIndex,
+      chapterKey: targetChapterKey,
+      paragraphIndex: targetParagraphIndex,
+      startUtf16: targetStartUtf16,
       ...(exact !== undefined && { exact }),
-      ...(location.endUtf16 !== undefined && { endUtf16: location.endUtf16 }),
+      ...(targetEndUtf16 !== undefined && { endUtf16: targetEndUtf16 }),
       anchorState: status === "detached" || status === "needs_relocation" ? status : "attached",
     },
     chapters,
@@ -331,7 +432,7 @@ export function resolveLocation(
   if (!matchTerm || anchor.kind !== "sentence") return anchor;
   const text = chapters
     .find((c) => c.index === anchor.position.chapterIndex)
-    ?.paragraphs?.find((p) => p.index === paragraphIndex)?.text;
+    ?.paragraphs?.find((p) => p.index === targetParagraphIndex)?.text;
   const pattern = new RegExp(matchTerm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "iu");
   const offset = text === undefined ? undefined : pattern.exec(text)?.index;
   return offset === undefined

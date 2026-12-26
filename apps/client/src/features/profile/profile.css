@@ -6,20 +6,37 @@
 .profile-section {
   padding-bottom: 5px;
 }
+.ps-card.profile-identity-card {
+  border-radius: 2px;
+}
 .ps-card.profile-archive {
   border-top: 1.5px solid var(--accent-vermilion);
-  border-radius: 0;
+  border-radius: var(--ps-radius-card);
   box-shadow: none;
 }
 .profile-settings-group {
   padding-block: 18px 0;
   border-top: 1px solid var(--border-hair);
 }
+.profile-settings-drawer {
+  max-height: calc(90dvh - var(--ps-safe-top, 0px) - var(--ps-safe-bottom, 0px));
+}
+.profile-settings-drawer > .ps-drawer-scroll {
+  max-height: calc(90dvh - var(--ps-safe-top, 0px) - var(--ps-safe-bottom, 0px));
+  min-height: 0;
+}
+.profile-stack .ps-tap-44 {
+  min-height: 44px;
+  min-width: 44px;
+}
 .profile-settings-group .profile-heading {
   padding-block: 0 16px;
 }
 .profile-settings-group .profile-heading .ps-display-title {
   font-size: 18px;
+}
+.profile-settings-group .profile-row .profile-hint {
+  white-space: normal;
 }
 .profile-settings-group .profile-status {
   background: transparent;
@@ -32,21 +49,16 @@
   gap: 4px 10px;
   padding-block: 2px 14px;
 }
-.profile-heading .ps-latin-eyebrow {
-  font:
-    500 11.5px/1.2 "Newsreader",
-    var(--font-en);
-  letter-spacing: 0.085em;
-  white-space: nowrap;
-}
 .profile-heading .ps-display-title {
   font: 500 16px/1.45 var(--font-display-serif);
-  margin-top: 5px;
+  margin: 0;
 }
 .profile-identity,
 .profile-row {
   display: flex;
   width: 100%;
+  min-width: 44px;
+  min-height: 44px;
   align-items: center;
   gap: 10px;
   color: var(--ink-primary);
@@ -65,7 +77,6 @@
 .profile-section .profile-row:first-child {
   border: 0;
 }
-.profile-row:enabled:hover,
 .profile-row[aria-expanded="true"] {
   color: var(--accent-vermilion-ink);
 }
@@ -74,16 +85,13 @@
   color: var(--ink-secondary);
 }
 .profile-signin {
-  flex-shrink: 0;
-  border: 1px solid var(--border-control);
-  padding: 7px 12px;
+  min-width: 0;
   color: var(--ink-primary);
   font: 500 12px/1.4 var(--font-ui);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
-.profile-identity:is(:hover, :focus-visible) .profile-signin {
+.profile-identity:focus-visible .profile-signin {
   color: var(--accent-vermilion-ink);
-  border-color: currentColor;
 }
 .profile-hint {
   color: var(--ink-secondary);
@@ -102,28 +110,44 @@
   cursor: pointer;
   font: 500 13px/1.45 var(--font-ui);
   color: var(--ink-primary);
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .profile-icon {
-  border-radius: 50%;
+  border-radius: var(--ps-radius-control);
 }
 .profile-link {
   font-size: 12.5px;
   color: var(--accent-vermilion-ink);
 }
-.profile-link:hover,
-.profile-current:hover {
-  text-decoration: underline;
-  text-underline-offset: 4px;
-}
 .profile-button {
   border: 1px solid var(--border-control);
-  border-radius: 9px;
+  border-radius: var(--ps-radius-control);
+  background-color: transparent;
   padding: 8px 14px;
 }
-.profile-icon:hover,
-.profile-button:hover {
+.profile-button[data-tone="accent"] {
+  min-height: 48px;
+  border: 1.5px solid var(--accent-vermilion);
+  color: var(--accent-vermilion-ink);
+}
+.profile-button:enabled:active {
   background-color: var(--bg-whisper);
+}
+@media (hover: hover) and (pointer: fine) {
+  .profile-row:enabled:hover,
+  .profile-identity:hover .profile-signin {
+    color: var(--accent-vermilion-ink);
+  }
+  .profile-link:hover,
+  .profile-current:hover {
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  .profile-icon:hover,
+  .profile-button:enabled:hover {
+    background-color: var(--bg-whisper);
+  }
 }
 .profile-badge {
   position: absolute;
@@ -133,7 +157,7 @@
   padding-inline: 4px;
   background-color: var(--accent-vermilion-ink);
   color: var(--bg-sheet);
-  border-radius: 12px;
+  border-radius: 2px;
   font: 500 12px/19px var(--font-ui);
 }
 .profile-stack {
@@ -169,10 +193,17 @@
 .profile-inset {
   border: 1px solid var(--ps-border-card);
   background-color: var(--bg-page);
-  border-radius: 12px;
+  border-radius: 2px;
   padding: 13px;
   font: 400 14px/1.65 var(--font-ui);
   overflow-wrap: anywhere;
+}
+.profile-note-row {
+  border: 0;
+  background: transparent;
+  padding-inline: 0;
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 14rem;
 }
 .profile-inset .profile-note-match {
   background: transparent;
@@ -188,10 +219,10 @@
 }
 .profile-field :is(input, textarea, select) {
   width: 100%;
-  min-width: 0;
+  min-width: 44px;
   min-height: 44px;
   border: 1px solid var(--border-control);
-  border-radius: 9px;
+  border-radius: var(--ps-radius-control);
   background: var(--bg-page);
   color: var(--ink-primary);
   font-weight: 400;
@@ -217,7 +248,7 @@
   cursor: pointer;
   color: var(--ink-secondary);
   font: 500 12px/1.4 var(--font-ui);
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   isolation: isolate;
 }
 .profile-heading .profile-choices button {
@@ -229,11 +260,13 @@
   position: absolute;
   inset: 6px 1px;
   z-index: -1;
-  border-radius: 8px;
+  border-radius: 2px;
 }
-.profile-choices button:hover::before,
-.profile-colors button:hover::before {
-  background: var(--bg-whisper);
+@media (hover: hover) and (pointer: fine) {
+  .profile-choices button:hover::before,
+  .profile-colors button:hover::before {
+    background: var(--bg-whisper);
+  }
 }
 .profile-choices button[aria-pressed="true"],
 .profile-colors button[aria-pressed="true"] {
@@ -249,48 +282,7 @@
   align-items: center;
   justify-content: center;
   gap: 4px;
-}
-
-/* Keep the full button as the switch target, with a finer track inside it. */
-.profile-switch > button[role="switch"] {
-  min-width: 48px;
-  width: 48px;
-  height: 44px;
-  border: none;
-  background: transparent;
-  padding: 0 5px;
-}
-.profile-switch > button::before {
-  content: "";
-  position: absolute;
-  inset: 9px 1px;
-  /* The shared switch centers its track with translate; this inset already does. */
-  translate: none;
-  border-radius: 18px;
-  border: 1px solid var(--border-control);
-  background: var(--bg-whisper);
-  transition: background-color 180ms ease;
-}
-.profile-switch > button[aria-checked="true"]::before {
-  border-color: var(--accent-vermilion-ink);
-  background: var(--accent-vermilion-ink);
-}
-.profile-switch > button > span {
-  position: relative;
-  height: 18px;
-  width: 18px;
-  background: var(--ink-secondary);
-  border: 0;
-}
-/* The shared switch already moves the knob with translate. */
-.profile-switch > button[aria-checked="true"] > span {
-  background: var(--bg-sheet);
-}
-@media (prefers-reduced-motion: reduce) {
-  .profile-switch > button::before,
-  .profile-switch > button > span {
-    transition: none;
-  }
+  padding-inline: 4px;
 }
 
 .profile-papers {
@@ -299,59 +291,24 @@
   gap: 8px;
   margin-bottom: 14px;
 }
-.profile-papers button {
+.profile-stationery {
+  box-sizing: border-box;
   min-block-size: 44px;
   min-inline-size: 44px;
-  border: 1px solid var(--ps-border-card-strong);
-  border-radius: 10px;
-  padding: 9px 7px 7px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--ps-radius-control);
+  padding: 9px 7px 8px;
+  overflow: visible;
   font: 500 12px/1.4 var(--font-ui);
   cursor: pointer;
 }
-.profile-papers button[aria-pressed="true"] {
-  outline: 1.5px solid var(--accent-vermilion);
-  outline-offset: 1px;
+.profile-stationery[aria-pressed="true"] {
+  border-color: var(--accent-vermilion);
+  box-shadow: inset 0 -2px 0 var(--accent-vermilion);
 }
-.profile-papers button:focus-visible {
+.profile-stationery:focus-visible {
   outline: 2px solid var(--ink-primary);
   outline-offset: 3px;
-}
-.profile-stationery {
-  display: flex;
-  position: relative;
-  flex-direction: column;
-  justify-content: center;
-  gap: 5px;
-  max-width: 95px;
-  margin: 0 auto 7px;
-  border-radius: 2px;
-  border: 2px solid;
-  padding: 8px 15%;
-  height: 49px;
-  box-shadow: 0 2px 4px color-mix(in oklab, currentColor 6%, transparent);
-}
-.profile-stationery::before {
-  content: "";
-  position: absolute;
-  right: 12%;
-  top: 15%;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent-vermilion);
-}
-.profile-stationery span {
-  width: 58%;
-  height: 3px;
-  border-top: 1px solid color-mix(in oklab, currentColor 60%, transparent);
-}
-.profile-stationery i {
-  height: 1px;
-  background: currentColor;
-  opacity: 0.42;
-}
-.profile-stationery i:last-child {
-  width: 73%;
 }
 
 .profile-period {
@@ -373,14 +330,14 @@
   inset: auto 7px 5px;
   background: transparent;
   border: 0;
-  border-radius: 0;
 }
-:is(.profile-heading, .profile-period)
-  .profile-choices
-  button:is(:hover, [aria-pressed="true"])::before {
-  background: transparent;
-  border: 0;
-  border-bottom: 1px solid var(--accent-vermilion-ink);
+:is(.profile-heading, .profile-period) .profile-choices button[aria-pressed="true"]::before {
+  border-bottom: 2px solid var(--accent-vermilion-ink);
+}
+@media (hover: hover) and (pointer: fine) {
+  :is(.profile-heading, .profile-period) .profile-choices button:hover::before {
+    border-bottom: 2px solid var(--accent-vermilion-ink);
+  }
 }
 .profile-metrics {
   display: grid;
@@ -406,6 +363,7 @@
     var(--font-mono),
     monospace;
   font-variant-numeric: tabular-nums;
+  font-feature-settings: "zero" 0;
   overflow-wrap: anywhere;
 }
 .profile-metrics dd > span {
@@ -418,6 +376,7 @@
 }
 .profile-day-detail {
   border-top: 1px solid var(--border-hair);
+  border-radius: 2px;
   padding-block: 12px 2px;
   margin-top: 10px;
   font: 500 14px/1.5 var(--font-ui);
@@ -443,23 +402,24 @@
   width: 32px;
   height: 48px;
   object-fit: cover;
-  border-radius: var(--ps-radius-book-spine) var(--ps-radius-book-edge) var(--ps-radius-book-edge)
-    var(--ps-radius-book-spine);
+  border-radius: 2px;
 }
 .profile-day-finished {
   padding: 1px 6px;
-  border-radius: 4px;
+  border-radius: 2px;
   background: var(--bg-whisper);
   color: var(--ink-secondary);
   font: 500 12px/1.5 var(--font-ui);
 }
 .profile-calendar {
   display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(44px, 1fr));
+  overflow-x: auto;
   text-align: center;
   font: 400 12.5px/1 var(--font-ui);
   font-variant-numeric: tabular-nums;
   margin-inline: -4px;
+  border-radius: var(--ps-radius-card);
 }
 .profile-calendar > span {
   font-weight: 500;
@@ -469,9 +429,12 @@
 .profile-calendar button {
   display: grid;
   place-items: center;
-  height: 44px;
+  min-height: 44px;
   cursor: pointer;
   color: var(--ink-muted);
+}
+.profile-calendar button:focus-visible {
+  outline-offset: -2px;
 }
 .profile-calendar button > span {
   display: grid;
@@ -479,16 +442,17 @@
   position: relative;
   width: min(34px, 92%);
   aspect-ratio: 1;
-  border-radius: 10px;
+  border-radius: 2px;
   border: 1.5px solid transparent;
 }
-.profile-calendar button:hover [data-tier="0"] {
-  background-color: var(--bg-whisper);
+@media (hover: hover) and (pointer: fine) {
+  .profile-calendar button:hover [data-tier="0"] {
+    background-color: var(--bg-whisper);
+  }
 }
 .profile-calendar button [data-tier]:not([data-tier="0"]) {
   color: var(--ink-primary);
   font-weight: 600;
-  border-radius: 9px 11px 8px 10px;
 }
 .profile-calendar [data-tier="1"] {
   background: var(--ps-cal-tier1);
@@ -504,7 +468,7 @@
   bottom: 3px;
   width: 3px;
   height: 3px;
-  border-radius: 50%;
+  border-radius: 1px;
   background: var(--accent-vermilion-ink);
 }
 .profile-calendar [data-tier="3"] i {
@@ -535,13 +499,12 @@
 .profile-breakdown .profile-hint {
   margin-left: auto;
 }
-.profile-cloud-status,
 .profile-release,
 .profile-version {
   border: 1px solid var(--ps-border-card);
-  border-radius: 14px;
+  border-radius: 2px;
   padding: 16px;
-  background: var(--bg-sheet);
+  background: transparent;
 }
 .profile-cloud-status,
 .profile-version {
@@ -552,7 +515,6 @@
 .profile-version {
   align-items: center;
   gap: 12px;
-  background: var(--bg-page);
 }
 .profile-version .profile-button {
   min-width: 132px;
@@ -563,13 +525,16 @@
 .profile-release li::marker {
   color: var(--accent-vermilion-ink);
 }
+.profile-bar,
+.profile-pill {
+  border-radius: 2px;
+}
 .profile-pill {
   display: inline-flex;
   align-items: center;
   align-self: flex-start;
   gap: 5px;
   padding: 4px 10px;
-  border-radius: 14px;
   background: color-mix(in oklab, var(--accent-vermilion) 8%, var(--bg-sheet));
   color: var(--accent-vermilion-ink);
   font: 500 12px/1.5 var(--font-ui);
@@ -600,18 +565,20 @@
   text-align: left;
   cursor: pointer;
   border: 1px solid var(--ps-border-card-strong);
-  border-radius: 12px;
+  border-radius: var(--ps-radius-control);
   font: 500 13px/1.45 var(--font-ui);
   color: var(--ink-primary);
-  background: var(--bg-sheet);
+  background: transparent;
   text-wrap: balance;
 }
-.profile-presets button:hover {
-  background: var(--bg-whisper);
+@media (hover: hover) and (pointer: fine) {
+  .profile-presets button:hover {
+    background: var(--bg-whisper);
+  }
 }
 .profile-presets button[aria-pressed="true"] {
   border-color: var(--accent-vermilion);
-  background: color-mix(in oklab, var(--accent-vermilion) 6%, var(--bg-sheet));
+  background: color-mix(in oklab, var(--accent-vermilion) 6%, var(--bg-page));
 }
 .profile-presets .profile-hint {
   display: flex;
@@ -648,14 +615,14 @@
 }
 .profile-form-actions button {
   padding-inline: 8px;
-  min-width: 0;
+  min-width: 44px;
 }
 .profile-spinner {
   width: 14px;
   height: 14px;
   border: 1.5px solid currentColor;
   border-inline-end-color: transparent;
-  border-radius: 50%;
+  border-radius: 2px;
 }
 @media (prefers-reduced-motion: no-preference) {
   .profile-spinner {
@@ -692,13 +659,6 @@
   }
 }
 @container (max-width: 310px) {
-  .profile-signin {
-    padding-inline: 7px;
-  }
-  .profile-heading .ps-latin-eyebrow {
-    font-size: 10.5px;
-    letter-spacing: 0.045em;
-  }
   .profile-heading .profile-choices button {
     padding-inline: 4px;
   }

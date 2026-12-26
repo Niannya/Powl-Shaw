@@ -1,21 +1,175 @@
-import { useId, useMemo, useState } from "react";
+import { lazy, Suspense, useId, useMemo, useState } from "react";
 import { Icon, PaperCard } from "@/components/primitives";
 import { isTauriRuntime } from "@/ports/client-port";
 import type { ProfileDashboardViewProps } from "./ProfileDashboardView";
-import { ProfileRow, SectionHeading } from "./ProfileShared";
-import {
-  ReadingReportModal,
-  ArchiveControls,
-  ArchiveSummary,
-  ArchiveBreakdown,
-} from "./ReadingReportModal";
+import { Choices, ProfileRow, SectionHeading } from "./ProfileShared";
 import {
   booksForDay,
   buildArchive,
+  duration,
   localMonth,
+  stepPeriod,
   type ArchivePeriod,
   type ReadingArchive,
 } from "./readingArchive";
+
+const ReadingReportModal = lazy(() =>
+  import("./ReadingReportModal").then(({ ReadingReportModal }) => ({
+    default: ReadingReportModal,
+  })),
+);
+
+export interface Controls {
+  archive: ReadingArchive;
+  onPeriod: (next: ArchivePeriod) => void;
+}
+
+export function ArchiveControls({ archive, onPeriod }: Controls) {
+  const { period } = archive;
+  const unit = period.scope === "month" ? "月" : "年";
+  return (
+    <div className="profile-period">
+      <Choices
+        label="统计时段"
+        options={[
+          ["month", "月"],
+          ["year", "年"],
+          ["all", "全部"],
+        ]}
+        value={period.scope}
+        onChange={(scope) => onPeriod({ ...period, scope })}
+      />
+      {period.scope === "all" ? (
+        <button className="profile-link" onClick={() => onPeriod(localMonth())}>
+          返回本月
+        </button>
+      ) : (
+        <div className="flex items-center">
+          <button
+            type="button"
+            className="profile-icon"
+            aria-label={unit === "月" ? "上个月" : "上一年"}
+            disabled={period.year <= 1000 && (unit === "年" || period.month === 1)}
+            onClick={() => onPeriod(stepPeriod(period, -1))}
+          >
+            <Icon name="chevron-left" size={15} />
+          </button>
+          <button
+            type="button"
+            className="profile-current"
+            aria-live="polite"
+            title="返回本月"
+            onClick={() => onPeriod(localMonth())}
+          >
+            {archive.title}
+          </button>
+          <button
+            type="button"
+            className="profile-icon"
+            aria-label={unit === "月" ? "下个月" : "下一年"}
+            disabled={period.year >= 9999 && (unit === "年" || period.month === 12)}
+            onClick={() => onPeriod(stepPeriod(period, 1))}
+          >
+            <Icon name="chevron-right" size={15} />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const metricNumberStyle = {
+  fontFamily: "var(--font-ui)",
+  fontVariantNumeric: "tabular-nums",
+  fontFeatureSettings: '"zero" 0',
+};
+
+export function ArchiveSummary({ archive }: { archive: ReadingArchive }) {
+  const { minutes, activeDays, ranking } = archive;
+  const allTime = archive.period.scope === "all";
+  return (
+    <dl
+      className="profile-metrics border-y border-[var(--border-hair)]"
+      style={allTime ? { gridTemplateColumns: "repeat(3, minmax(0, 1fr))" } : undefined}
+    >
+      <div>
+        <dt>阅读时长</dt>
+        <dd style={metricNumberStyle}>
+          {minutes >= 60 && (
+            <span className="whitespace-nowrap">
+              {Math.floor(minutes / 60)}
+              <small style={{ fontFamily: "var(--font-ui)" }}>时</small>
+            </span>
+          )}
+          <span className="whitespace-nowrap">
+            {minutes % 60}
+            <small style={{ fontFamily: "var(--font-ui)" }}>分</small>
+          </span>
+        </dd>
+      </div>
+      <div>
+        <dt>阅读天数</dt>
+        <dd style={metricNumberStyle}>
+          <span className="whitespace-nowrap">
+            {activeDays}
+            <small style={{ fontFamily: "var(--font-ui)" }}>天</small>
+          </span>
+        </dd>
+      </div>
+      {!allTime && (
+        <div>
+          <dt title="按有阅读记录的天数计算">日均时长</dt>
+          <dd style={metricNumberStyle}>
+            <span className="whitespace-nowrap">
+              {activeDays ? Math.round(minutes / activeDays) : 0}
+              <small style={{ fontFamily: "var(--font-ui)" }}>分</small>
+            </span>
+          </dd>
+        </div>
+      )}
+      <div>
+        <dt>读过的书</dt>
+        <dd style={metricNumberStyle}>
+          <span className="whitespace-nowrap">
+            {ranking.length}
+            <small style={{ fontFamily: "var(--font-ui)" }}>本</small>
+          </span>
+        </dd>
+      </div>
+    </dl>
+  );
+}
+
+export function ArchiveBreakdown({ archive, onPeriod }: Controls) {
+  const { period } = archive;
+  const annual = period.scope === "year";
+  const records = annual ? archive.months : archive.years;
+  if (!records.length) return <p className="profile-hint py-3 text-center">还没有阅读记录</p>;
+  return (
+    <div className="profile-breakdown">
+      {records.map((item) => (
+        <button
+          key={item.number}
+          onClick={() =>
+            onPeriod(
+              annual
+                ? { ...period, scope: "month", month: item.number }
+                : { ...period, scope: "year", year: item.number },
+            )
+          }
+        >
+          <span>
+            {item.number} {annual ? "月" : "年"}
+          </span>
+          <span className="profile-hint">
+            {item.days} 天 · {duration(item.minutes)}
+          </span>
+          <Icon name="chevron-right" size={13} />
+        </button>
+      ))}
+    </div>
+  );
+}
 
 type Props = Pick<ProfileDashboardViewProps, "stats" | "books" | "marks" | "onNotify"> & {
   onNotes: () => void;
@@ -65,12 +219,19 @@ function DayBooks({ stats, books, date }: CalendarData & { date: string }) {
           aria-controls={listId}
           onClick={() => setExpanded(!expanded)}
         >
-          {expanded ? "收起" : `另有 ${remaining} 本`}
+          {expanded ? "收起" : `展开其余 ${remaining} 本`}
         </button>
       )}
     </>
   );
 }
+
+const todayStyle = {
+  borderRadius: "5px",
+  border: "2px solid var(--accent-vermilion-ink)",
+  color: "var(--ink-primary)",
+  fontWeight: 600,
+};
 
 function MonthGrid({ archive, stats, books }: CalendarData & { archive: ReadingArchive }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -99,7 +260,7 @@ function MonthGrid({ archive, stats, books }: CalendarData & { archive: ReadingA
               aria-expanded={selected === cell.day}
               onClick={() => setSelected(selected === cell.day ? null : cell.day)}
             >
-              <span data-tier={cell.tier}>
+              <span data-tier={cell.tier} style={isToday ? todayStyle : undefined}>
                 {cell.day}
                 {cell.tier >= 2 && <i aria-hidden />}
               </span>
@@ -121,7 +282,7 @@ function MonthGrid({ archive, stats, books }: CalendarData & { archive: ReadingA
             <DayBooks key={detail.date} date={detail.date} stats={stats} books={books} />
           ) : (
             <p className="profile-hint mt-1" role="status">
-              {detail.minutes ? "当天没有记录书名" : "这一天还没有阅读记录"}
+              {detail.minutes ? "当天未记录书名" : "当天没有阅读记录"}
             </p>
           )}
         </div>
@@ -137,9 +298,8 @@ export function ReadingCalendarCard({ stats, books, marks, onNotes, savePng, onN
   const controls = { archive, onPeriod: setPeriod };
   return (
     <>
-      <PaperCard className="profile-section profile-archive">
+      <PaperCard className="profile-section profile-archive rounded-[var(--ps-radius-card)]! border-t-[1px]! border-t-[var(--border-hair)]! bg-transparent!">
         <SectionHeading
-          eyebrow={`READING ARCHIVE · ${archive.key.replace("-", ".") || "ALL"}`}
           title="阅读记录"
           action={
             <button className="profile-link" onClick={() => setReport(true)}>
@@ -161,18 +321,26 @@ export function ReadingCalendarCard({ stats, books, marks, onNotes, savePng, onN
         <div className="mt-3 border-t border-[var(--border-hair)]">
           <ProfileRow
             title="全部笔记与书摘"
-            hint={marks[0]?.note || marks[0]?.exact || "在正文中长按选字，留下划线和想法"}
+            hint={marks[0]?.note || marks[0]?.exact || "长按选中文字，即可划线或写笔记"}
             onClick={onNotes}
           />
         </div>
       </PaperCard>
       {report && (
-        <ReadingReportModal
-          {...controls}
-          savePng={savePng}
-          onNotify={onNotify}
-          onClose={() => setReport(false)}
-        />
+        <Suspense
+          fallback={
+            <p role="status" className="profile-hint">
+              正在打开阅读报告…
+            </p>
+          }
+        >
+          <ReadingReportModal
+            {...controls}
+            savePng={savePng}
+            onNotify={onNotify}
+            onClose={() => setReport(false)}
+          />
+        </Suspense>
       )}
     </>
   );

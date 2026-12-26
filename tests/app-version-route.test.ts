@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/server", async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
@@ -8,10 +8,30 @@ vi.mock("next/server", async (importOriginal) => {
   };
 });
 
+function asset(tag: string, name: string, id: number) {
+  return {
+    name,
+    id,
+    size: id * 100,
+    browser_download_url: `https://github.com/Tzimtzum414/PowlShaw/releases/download/${tag}/${name}`,
+  };
+}
+
+function androidRelease(tag: string, id = 1) {
+  return { tag_name: tag, assets: [asset(tag, "release.apk", id)] };
+}
+
 describe("GET /api/app/version", () => {
+  beforeEach(() => {
+    // A depleted one-shot mock must never fall through to the real network.
+    vi.stubGlobal("fetch", async () => {
+      throw new Error("Unexpected upstream request");
+    });
+  });
+
   afterEach(() => {
-    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.resetModules();
   });
 
@@ -121,9 +141,7 @@ describe("GET /api/app/version", () => {
   it("shares concurrent automatic checks but manual refresh retrieves the latest version", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockImplementation(async () =>
-        Response.json([{ tag_name: "app-v0.2.5", name: "App", body: "", assets: [] }]),
-      );
+      .mockImplementation(async () => Response.json([androidRelease("app-v0.2.5")]));
     const { GET } = await import("../apps/web/src/app/api/app/version/route");
     await Promise.all(Array.from({ length: 20 }, () => GET()));
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -135,7 +153,7 @@ describe("GET /api/app/version", () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1000);
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(Response.json([{ tag_name: "app-v0.2.6" }]))
+      .mockResolvedValueOnce(Response.json([androidRelease("app-v0.2.6")]))
       .mockRejectedValue(new Error("offline"));
     const { GET } = await import("../apps/web/src/app/api/app/version/route");
     expect(await (await GET()).json()).toMatchObject({ source: "github" });
@@ -143,9 +161,132 @@ describe("GET /api/app/version", () => {
     const failed = await GET();
     expect(await failed.json()).toMatchObject({ source: "fallback" });
     expect(failed.headers.get("cache-control")).toContain("no-store");
-    fetchMock.mockResolvedValueOnce(Response.json([{ tag_name: "app-v0.2.7" }]));
+    fetchMock.mockResolvedValueOnce(Response.json([androidRelease("app-v0.2.7")]));
     expect(await (await GET()).json()).toMatchObject({ source: "github", latestVersion: "0.2.7" });
     expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("selects the highest numeric tag with a verified platform download", async () => {
+    const tag = "app-v0.2.10";
+    const newer = "app-v0.2.11";
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      Response.json([
+        androidRelease("app-v01.0.0"),
+        androidRelease("app-v18446744073709551616.0.0"),
+        {
+          tag_name: "app-v0.2.12",
+          assets: [
+            { ...asset("app-v0.2.12", "pending.apk", 20), state: "starter" },
+            { ...asset("app-v0.2.12", "empty.ipa", 21), size: 0 },
+          ],
+        },
+        {
+          tag_name: newer,
+          assets: [
+            asset(tag, "wrong-tag.apk", 10),
+            { ...asset(newer, "wrong-platform.ipa", 11), name: "release.apk" },
+          ],
+        },
+        androidRelease("app-v0.2.9"),
+        {
+          tag_name: tag,
+          assets: [asset(newer, "broken-android-arm64-release.apk", 3), asset(tag, "valid.apk", 4)],
+        },
+      ]),
+    );
+    const { fetchLatestAppRelease } = await import("../apps/web/src/lib/server/app-release");
+    expect(await fetchLatestAppRelease(false)).toMatchObject({
+      tagName: tag,
+      androidApkSizeBytes: 400,
+      directIosIpaUrl: null,
+    });
+  });
+
+  it("replaces exact-tag and latest fingerprints, including removed platforms", async () => {
+    const tag = "app-v0.2.8";
+    const old = androidRelease(tag);
+    old.assets.push(asset(tag, "old.ipa", 2));
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(old))
+      .mockResolvedValueOnce(Response.json([old]))
+      .mockResolvedValueOnce(Response.json([androidRelease(tag, 3)]))
+      .mockResolvedValueOnce(Response.json([{ tag_name: tag, assets: [] }]));
+    const { fetchLatestAppRelease, resolveTaggedAssetTarget } =
+      await import("../apps/web/src/lib/server/app-release");
+    expect((await resolveTaggedAssetTarget(tag, "android"))?.fingerprint).toBe("gh1-s100");
+    await fetchLatestAppRelease(false);
+    expect((await resolveTaggedAssetTarget(tag, "ios"))?.fingerprint).toBe("gh2-s200");
+    expect(await fetchLatestAppRelease(true)).toMatchObject({
+      androidApkSizeBytes: 300,
+      iosIpaUrl: null,
+      directIosIpaUrl: null,
+    });
+    expect(await resolveTaggedAssetTarget(tag, "ios")).toBeNull();
+    expect((await resolveTaggedAssetTarget(tag, "android"))?.fingerprint).toBe("gh3-s300");
+    expect((await fetchLatestAppRelease(true)).source).toBe("fallback");
+    expect(await resolveTaggedAssetTarget(tag, "android")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
+
+  it("shares a simultaneous exact lookup across platforms, including missing installers", async () => {
+    const tag = "app-v0.2.8";
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json(androidRelease(tag)));
+    const { resolveTaggedAssetTarget } = await import("../apps/web/src/lib/server/app-release");
+    const [android, ios] = await Promise.all([
+      resolveTaggedAssetTarget(tag, "android"),
+      resolveTaggedAssetTarget(tag, "ios"),
+    ]);
+    expect(android?.fingerprint).toBe("gh1-s100");
+    expect(ios).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not publish a late exact-tag response over a newer list snapshot", async () => {
+    const tag = "app-v0.2.8";
+    let finish!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => {
+      finish = resolve;
+    });
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockReturnValueOnce(pending)
+      .mockResolvedValueOnce(Response.json([androidRelease(tag, 2)]));
+    const { fetchLatestAppRelease, resolveTaggedAssetTarget } =
+      await import("../apps/web/src/lib/server/app-release");
+    const old = resolveTaggedAssetTarget(tag, "android");
+    await fetchLatestAppRelease(true);
+    finish(Response.json(androidRelease(tag)));
+    expect((await old)?.fingerprint).toBe("gh2-s200");
+    expect((await resolveTaggedAssetTarget(tag, "android"))?.fingerprint).toBe("gh2-s200");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("expires latest and exact tag targets after the same 30 seconds", async () => {
+    const tag = "app-v0.2.8";
+    const now = vi.spyOn(Date, "now").mockReturnValue(1000);
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(Response.json([androidRelease(tag)]))
+      .mockResolvedValueOnce(Response.json(androidRelease(tag, 2)))
+      .mockResolvedValueOnce(Response.json(androidRelease(tag, 3)));
+    const { fetchLatestAppRelease, resolveTaggedAssetTarget } =
+      await import("../apps/web/src/lib/server/app-release");
+    await fetchLatestAppRelease(false);
+    for (const [time, id] of [
+      [30999, 1],
+      [31000, 2],
+      [60999, 2],
+      [61000, 3],
+    ] as const) {
+      now.mockReturnValue(time);
+      expect((await resolveTaggedAssetTarget(tag, "android"))?.fingerprint).toBe(
+        `gh${id}-s${id}00`,
+      );
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   it.each(["fallback", "github"] as const)(
@@ -198,10 +339,10 @@ describe("GET /api/app/version", () => {
     const json = (await response.json()) as Record<string, unknown>;
     expect(json["source"]).toBe("fallback");
     expect(json["latestVersion"]).toBe(clientPkg.version);
-    expect(json["latestVersion"]).toBe("3.0.2");
-    expect(json["notesSummary"]).toEqual(
-      expect.arrayContaining([expect.stringContaining("光学字体")]),
-    );
+    expect(json["latestVersion"]).toBe("3.0.3");
+    expect(json["tagName"]).toBe("app-v3.0.3");
+    const release = (await import("../apps/web/src/config/mobile-releases/3.0.3.json")).default;
+    expect(json["notesSummary"]).toEqual(release.highlights);
     expect(json["releaseUrl"]).toBe("https://github.com/Tzimtzum414/PowlShaw/releases/latest");
   });
 

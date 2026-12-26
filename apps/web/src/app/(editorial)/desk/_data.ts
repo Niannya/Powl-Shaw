@@ -682,7 +682,7 @@ export async function loadAdminConsoleData(
       SELECT 1 FROM work_authors wa
       JOIN authors a ON a.id = wa.author_id
       LEFT JOIN users u ON u.id = a.claimed_by_user_id
-      WHERE wa.work_id = w.id AND wa.is_revealed = 1
+      WHERE wa.work_id = w.id
         AND (instr(lower(a.display_name),lower(?)) > 0 OR instr(lower(COALESCE(u.username,'')),lower(?)) > 0)
     ))`;
   const [claimCount, workCount] = await Promise.all([
@@ -744,10 +744,7 @@ export async function loadAdminConsoleData(
         ? { rows: [] }
         : client.execute({
             sql: `SELECT w.id, w.slug, w.title, w.visibility,
-                         COALESCE(w.content_updated_at, w.created_at) AS updated_at,
-                         CASE WHEN EXISTS (
-                           SELECT 1 FROM work_authors wa WHERE wa.work_id = w.id AND wa.is_revealed = 0
-                         ) THEN 0 ELSE 1 END AS all_revealed
+                         COALESCE(w.content_updated_at, w.created_at) AS updated_at
               FROM works w
              WHERE ${workScope} AND ${matches}
              ORDER BY COALESCE(w.content_updated_at, w.created_at) DESC, w.id DESC
@@ -885,14 +882,14 @@ export async function loadAdminConsoleData(
     })),
     works: worksRes.rows.map((row) => {
       const id = str(row, "id");
-      const allRevealed = num(row, "all_revealed") === 1;
+      const visibility = str(row, "visibility") as WorkVisibility;
       return {
         id,
         slug: str(row, "slug"),
         title: str(row, "title"),
-        visibility: str(row, "visibility") as WorkVisibility,
+        visibility,
         updatedAt: str(row, "updated_at"),
-        canEdit: allRevealed,
+        canEdit: moderation && (visibility === "published" || visibility === "members_only"),
         credits: creditsByWork.get(id) ?? [],
       };
     }),

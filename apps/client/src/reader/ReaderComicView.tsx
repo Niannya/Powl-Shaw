@@ -6,7 +6,9 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type Ref,
+  type SyntheticEvent,
 } from "react";
 import { layoutComicPages } from "@powlshaw/reader-core";
 import type { ReaderChapter } from "@/ports/types";
@@ -99,9 +101,11 @@ export function useComicLayout(
   const [pan, setPan] = useState({ up: false, down: false });
   const sizes = useRef(new Map<ReaderChapter, ComicSize>());
   const [spreadSizes, setSpreadSizes] = useState(() => new WeakMap<ReaderChapter, ComicSize>());
+  const [consumed, setConsumed] = useState<ReadonlySet<number>>(() => new Set());
   const publish = useRef(0);
   useLayoutEffect(() => {
     sizes.current.clear();
+    setConsumed(new Set());
   }, [pages]);
   useLayoutEffect(() => {
     // Reuse dimensions learned in strip/single mode before painting the first spread.
@@ -129,9 +133,18 @@ export function useComicLayout(
     () => (pages[ordinal] ? groupFor(ordinal) : []),
     [pages, ordinal, groupFor],
   );
+  const consume = useCallback((indexes: readonly number[]) => {
+    setConsumed((current) => {
+      const next = new Set(current);
+      for (const index of indexes) if (index >= 0) next.add(index);
+      return next.size === current.size ? current : next;
+    });
+  }, []);
+  useLayoutEffect(() => consume(visible), [consume, visible]);
   // A late wide image may split the adjacent pair. Keep the nearest original page.
   const prev = Math.min(...visible) - 1;
   const next = Math.max(...visible) + 1;
+  const completionPercent = !pages.length ? 0 : Math.min(100, (consumed.size * 100) / pages.length);
   return {
     display: { mode, setMode, fit, setFit, single },
     fitWidth,
@@ -139,6 +152,9 @@ export function useComicLayout(
     setPan,
     groupFor,
     visible,
+    consumed,
+    consume,
+    completionPercent,
     prev: pages[prev] ? prev : undefined,
     next: pages[next] ? next : undefined,
     measure: (i: number, img: HTMLImageElement) => {
@@ -158,6 +174,178 @@ export function useComicLayout(
       });
     },
   };
+}
+
+function ComicPageImage({
+  page,
+  index,
+  slot,
+  count,
+  strip,
+  fitWidth,
+  eager,
+  onLoad,
+  onFailed,
+}: {
+  page: ReaderChapter;
+  index: number;
+  slot: number;
+  count: number;
+  strip: boolean;
+  fitWidth: boolean;
+  eager: boolean;
+  onLoad: (event: SyntheticEvent<HTMLImageElement>) => void;
+  onFailed: () => void;
+}) {
+  const src = asset(page);
+  const [status, setStatus] = useState<"loading" | "ready" | "failed" | "skipped">("loading");
+  const [attempt, setAttempt] = useState(0);
+  if (!src || status === "skipped") {
+    return (
+      <div
+        className="grid place-items-center"
+        data-comic-page={index}
+        style={{
+          position: "relative",
+          minHeight: strip || fitWidth ? "50dvh" : undefined,
+          width: strip || fitWidth ? "100%" : count === 2 ? "50%" : "100%",
+          height: strip || fitWidth ? undefined : "100%",
+          backgroundColor: "var(--bg-page)",
+          color: "var(--ink-primary)",
+        }}
+      >
+        <span role="status">{src ? "此页已跳过" : `第 ${index + 1} 页暂无图片`}</span>
+      </div>
+    );
+  }
+  const imageStyle: CSSProperties =
+    strip || fitWidth
+      ? {
+          display: "block",
+          width: "100%",
+          height: "auto",
+          aspectRatio: `auto ${page.imageWidth || 2}/${page.imageHeight || 3}`,
+        }
+      : {
+          display: "block",
+          width: "100%",
+          height: "100%",
+          objectFit: "contain",
+          objectPosition: count === 1 ? "center" : slot === 0 ? "right center" : "left center",
+        };
+  return (
+    <div
+      data-comic-page={index}
+      style={{
+        position: "relative",
+        display: "grid",
+        placeItems: "center",
+        width: strip || fitWidth ? "100%" : count === 2 ? "50%" : "100%",
+        height: strip || fitWidth ? undefined : "100%",
+        aspectRatio:
+          strip || fitWidth ? `auto ${page.imageWidth || 2}/${page.imageHeight || 3}` : undefined,
+        backgroundColor: "var(--bg-page)",
+        color: "var(--ink-primary)",
+      }}
+    >
+      <img
+        key={`${page.key}-${attempt}`}
+        src={src}
+        alt={page.title || `第 ${index + 1} 页`}
+        draggable={false}
+        decoding="async"
+        loading={strip && !eager ? "lazy" : "eager"}
+        width={page.imageWidth}
+        height={page.imageHeight}
+        style={imageStyle}
+        onLoad={(event) => {
+          setStatus("ready");
+          onLoad(event);
+        }}
+        onError={() => {
+          setStatus("failed");
+          onFailed();
+        }}
+      />
+      {status === "loading" && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="absolute inset-0 grid place-items-center p-3 text-center text-xs"
+          style={{
+            backgroundColor: "color-mix(in oklab, var(--bg-page) 96%, transparent)",
+            color: "var(--ink-secondary)",
+          }}
+        >
+          正在加载图片…
+        </div>
+      )}
+      {status === "failed" && (
+        <div
+          className="absolute inset-0 grid place-items-center p-3 text-center"
+          style={{
+            backgroundColor: "var(--bg-sheet)",
+            color: "var(--ink-primary)",
+          }}
+        >
+          <div>
+            <p role="alert">图片加载失败</p>
+            <div className="mt-2 flex flex-wrap justify-center gap-2">
+              <button
+                type="button"
+                className="reader-action"
+                onClick={() => {
+                  setStatus("loading");
+                  setAttempt((value) => value + 1);
+                }}
+              >
+                重试
+              </button>
+              <button type="button" className="reader-action" onClick={() => setStatus("skipped")}>
+                跳过此页
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function decodePreloadedImage(image: HTMLImageElement) {
+  if (typeof image.decode !== "function") return;
+  void image.decode().catch(() => undefined);
+}
+
+function useComicPreload(pages: readonly ReaderChapter[], indices: readonly number[]) {
+  const cache = useRef(new Map<string, HTMLImageElement>());
+  useEffect(() => {
+    const wanted = new Set<string>();
+    for (const index of indices) {
+      const src = asset(pages[index]!);
+      if (!src) continue;
+      wanted.add(src);
+      if (cache.current.has(src)) continue;
+      const image = new Image();
+      image.decoding = "async";
+      image.loading = "eager";
+      image.src = src;
+      cache.current.set(src, image);
+      decodePreloadedImage(image);
+    }
+    for (const [src, image] of cache.current) {
+      if (wanted.has(src)) continue;
+      image.src = "";
+      cache.current.delete(src);
+    }
+  }, [indices, pages]);
+  useEffect(
+    () => () => {
+      for (const image of cache.current.values()) image.src = "";
+      cache.current.clear();
+    },
+    [pages],
+  );
 }
 
 function canPan(el: HTMLDivElement, delta: -1 | 1) {
@@ -203,7 +391,7 @@ function trackComicPosition(
   function capture(startPage?: number) {
     page = startPage ?? singlePage ?? stripPage(el);
     const item = el.children[strip ? page : 0];
-    const next = item instanceof HTMLImageElement ? item : null;
+    const next = item?.querySelector<HTMLImageElement>("img") ?? null;
     if (image !== next) {
       if (image) observer.unobserve(image);
       image = next;
@@ -309,8 +497,8 @@ function trackComicPosition(
 
   observer.observe(el);
   capture();
-  el.addEventListener("scroll", onScroll);
-  el.addEventListener("pointerdown", startDrag);
+  el.addEventListener("scroll", onScroll, { passive: true });
+  el.addEventListener("pointerdown", startDrag, { passive: true });
   window.addEventListener("pointerup", endDrag);
   window.addEventListener("pointercancel", endDrag);
   return {
@@ -369,6 +557,14 @@ export function ReaderComicView({
   const session = useRef<ReturnType<typeof trackComicPosition> | null>(null);
   const visible = useRef(onVisible);
   const singlePage = strip ? null : ordinal;
+  const preloadIndices = useMemo(() => {
+    const candidates = strip ? [ordinal - 1, ordinal + 1] : [layout.prev, layout.next];
+    return candidates.filter(
+      (index): index is number =>
+        typeof index === "number" && Number.isInteger(index) && index >= 0 && index < pages.length,
+    );
+  }, [layout.next, layout.prev, layout.visible, ordinal, pages.length, strip]);
+  useComicPreload(pages, preloadIndices);
   useLayoutEffect(() => {
     visible.current = onVisible;
   }, [onVisible]);
@@ -427,36 +623,21 @@ export function ReaderComicView({
       data-manual-anchor={strip || undefined}
     >
       {indices.map((i, slot) => {
-        const page = pages[i]!,
-          src = asset(page);
-        if (!src)
-          return (
-            <div className="grid min-h-[50dvh] place-items-center" key={page.key}>
-              第 {i + 1} 页暂无图片
-            </div>
-          );
         return (
-          <img
-            key={page.key}
-            src={src}
-            alt={page.title || `第 ${i + 1} 页`}
-            draggable={false}
-            loading={strip && Math.abs(i - ordinal) > 1 ? "lazy" : "eager"}
-            width={page.imageWidth}
-            height={page.imageHeight}
+          <ComicPageImage
+            key={`${pages[i]!.key}:${asset(pages[i]!) ?? "missing"}`}
+            page={pages[i]!}
+            index={i}
+            slot={slot}
+            count={indices.length}
+            strip={strip}
+            fitWidth={fitWidth}
+            eager={!strip || Math.abs(i - ordinal) <= 1}
             onLoad={(e) => {
               layout.measure(i, e.currentTarget);
               session.current?.loaded(i);
             }}
-            style={
-              strip || fitWidth
-                ? { aspectRatio: `auto ${page.imageWidth || 2}/${page.imageHeight || 3}` }
-                : {
-                    width: indices.length === 2 ? "50%" : "100%",
-                    objectPosition:
-                      indices.length === 1 ? "center" : slot === 0 ? "right center" : "left center",
-                  }
-            }
+            onFailed={() => session.current?.loaded(i)}
           />
         );
       })}

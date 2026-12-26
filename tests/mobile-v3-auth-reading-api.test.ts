@@ -1,8 +1,17 @@
 import sharp from "../apps/web/node_modules/sharp";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { MOBILE_V3_ENDPOINTS, readingOverviewOutput } from "@powlshaw/contracts";
-import { createP2Database, seedUser, seedInviteCode, seedReadingBook } from "./helpers/p2-db";
+import { cacheTag, MOBILE_V3_ENDPOINTS, readingOverviewOutput } from "@powlshaw/contracts";
+import {
+  createP2Database,
+  readSiteSetting,
+  seedInviteCode,
+  seedReadingBook,
+  seedSiteSetting,
+  seedUser,
+} from "./helpers/p2-db";
 import { issuePasswordResetCode } from "../apps/web/src/server/auth/identity";
+import { createSession } from "../apps/web/src/server/auth/session-store";
+import { resolveReadingBookCover } from "../apps/web/src/server/reading/covers";
 import { searchReadingBook } from "../apps/web/src/server/reading/search";
 import {
   setReadingDeleted,
@@ -11,11 +20,18 @@ import {
 } from "../apps/web/src/server/reading/admin";
 import { verifyPush, verifySubscription } from "../apps/revocation-hub/src/token";
 import { setStorageProvider, type StorageProvider } from "../apps/web/src/server/storage";
+import { GET as getCover } from "../apps/web/src/app/api/media/reading-covers/[slug]/route";
+import {
+  DELETE as deleteCover,
+  POST as uploadCover,
+} from "../apps/web/src/app/api/admin/reading/[slug]/cover/route";
 import { POST as postauthLogin } from "../apps/web/src/app/api/mobile/auth/login/route";
 import { POST as postauthRegister } from "../apps/web/src/app/api/mobile/auth/register/route";
 import { POST as postauthChangePassword } from "../apps/web/src/app/api/mobile/auth/change-password/route";
 import { POST as postauthResetPassword } from "../apps/web/src/app/api/mobile/auth/reset-password/route";
+import { POST as validateCircle } from "../apps/web/src/app/api/mobile/circle/validate/route";
 import { GET as getreadingLobby } from "../apps/web/src/app/api/mobile/reading/lobby/route";
+import { GET as getCatalog } from "../apps/web/src/app/api/mobile/powlshaw/library/catalog/route";
 import { GET as getreadingOverview } from "../apps/web/src/app/api/mobile/reading/overview/route";
 import { GET as getreadingEssays } from "../apps/web/src/app/api/mobile/reading/essays/route";
 import { GET as getreadingEssaysDetail } from "../apps/web/src/app/api/mobile/reading/essays/detail/route";
@@ -278,6 +294,260 @@ const bubble = {
   noteText: "整章批注",
   visibility: "co_reading_shared",
 };
+const jsonLimit = 5 * 1024 * 1024 + 16 * 1024;
+
+function postCircleJson(body: BodyInit, contentLength?: number) {
+  const headers = new Headers({
+    authorization: "Bearer " + token,
+    "content-type": "application/json",
+    "X-PowlShaw-Client-Api": "v3",
+  });
+  if (contentLength !== undefined) headers.set("content-length", String(contentLength));
+  const init = { method: "POST", headers, body, duplex: "half" } as const;
+  return validateCircle(new Request("https://powlshaw.com/api/mobile/circle/validate", init));
+}
+
+it("allows JSON up to the byte limit and rejects an oversized declaration before parsing", async () => {
+  const json = JSON.stringify({ refs: [] });
+  expect((await postCircleJson(json.padEnd(jsonLimit), jsonLimit)).status).toBe(200);
+  const oversized = await postCircleJson(json, jsonLimit + 1);
+  expect(oversized.status).toBe(413);
+  expect(await oversized.json()).toMatchObject({ error: { code: "payload_too_large" } });
+  const malformed = await postCircleJson("{");
+  expect(malformed.status).toBe(400);
+  expect(await malformed.json()).toMatchObject({ error: { code: "invalid_input" } });
+});
+
+it.each([undefined, 1])(
+  "cancels oversized JSON mid-stream with declared length %s",
+  async (length) => {
+    // The final space crosses the byte limit while the decoded string is still shorter.
+    const atLimit = new Uint8Array(jsonLimit).fill(32);
+    atLimit.set(new TextEncoder().encode('{"refs":[{"kind":"list","entityRef":"书"}]}'));
+    let pulls = 0;
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulls++;
+          if (pulls === 1) controller.enqueue(atLimit);
+          else if (pulls === 2) controller.enqueue(Uint8Array.of(32));
+          else controller.close();
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    const response = await postCircleJson(body, length);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: "payload_too_large" } });
+    expect(pulls).toBe(2);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  },
+);
+
+it("logs only the endpoint and error code on an unexpected mobile catalog failure", async () => {
+  const url = "https://powlshaw.com/api/mobile/powlshaw/library/catalog";
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const execute = vi.spyOn(db, "execute");
+  try {
+    expect((await getCatalog(new Request(url + "?limit=invalid"))).status).toBe(400);
+    expect(log).not.toHaveBeenCalled();
+    execute.mockRejectedValueOnce(new Error("untrusted database detail"));
+    expect((await getCatalog(new Request(url))).status).toBe(500);
+    expect(log.mock.calls).toEqual([["GET powlshaw/library/catalog", "internal_error"]]);
+  } finally {
+    execute.mockRestore();
+    log.mockRestore();
+  }
+});
+
+it("does not echo unexpected errors in mobile reading logs or responses", async () => {
+  const sentinel = "SENTINEL_PRIVATE_DATABASE_DETAIL";
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const execute = vi.spyOn(db, "execute").mockRejectedValueOnce(new Error(sentinel));
+  try {
+    const error = await api("GET reading/lobby", {}, "", 500);
+    expect(error.code).toBe("internal_error");
+    expect(JSON.stringify(error)).not.toContain(sentinel);
+    expect(log.mock.calls).toEqual([["GET reading/lobby", "internal_error"]]);
+  } finally {
+    execute.mockRestore();
+    log.mockRestore();
+  }
+});
+
+const coverSetting = {
+  storageKey: "reading-covers/bk/front.webp",
+  mimeType: "image/webp",
+  sha256: "a".repeat(64),
+  updatedAt: "2026-01-01T00:00:00Z",
+};
+const coverContext = { params: Promise.resolve({ slug: "dawn" }) };
+const readCover = () =>
+  getCover(new Request("https://powlshaw.com/api/media/reading-covers/dawn"), coverContext);
+
+it("serves private, no-store covers and blocks a takedown during the storage read", async () => {
+  await seedSiteSetting(db, "reading.cover.bk", coverSetting);
+  const bytes = Uint8Array.of(1, 2, 3);
+  const getObject = vi.fn(async () => bytes);
+  setStorageProvider({ getObject } as unknown as StorageProvider);
+  const live = await readCover();
+  expect(live.status).toBe(200);
+  expect(live.headers.get("cache-control")).toContain("private, no-store");
+  expect(live.headers.get("x-content-type-options")).toBe("nosniff");
+  expect(new Uint8Array(await live.arrayBuffer())).toEqual(bytes);
+  expect(getObject).toHaveBeenCalledWith("media", coverSetting.storageKey);
+
+  getObject.mockImplementationOnce(async () => {
+    await db.execute("UPDATE reading_books SET status='taken_down'");
+    return bytes;
+  });
+  const withdrawn = await readCover();
+  expect(withdrawn.status).toBe(404);
+  expect(withdrawn.headers.get("cache-control")).toContain("private, no-store");
+  expect((await readCover()).status).toBe(404);
+  expect(getObject).toHaveBeenCalledTimes(2);
+});
+
+it("rejects unsafe cover settings before storage and discards replaced covers in flight", async () => {
+  const getObject = vi.fn(async () => Uint8Array.of(1));
+  setStorageProvider({ getObject } as unknown as StorageProvider);
+  for (const invalid of [
+    { storageKey: "books/bk/chapter.png" },
+    { storageKey: "reading-covers/other/front.webp" },
+    { mimeType: "image/svg+xml" },
+    { sha256: "z".repeat(64) },
+    { sha256: "a".repeat(12) },
+  ]) {
+    await seedSiteSetting(db, "reading.cover.bk", { ...coverSetting, ...invalid });
+    expect((await readCover()).status).toBe(404);
+  }
+  expect(getObject).not.toHaveBeenCalled();
+  for (const replacement of [
+    { sha256: "a".repeat(63) + "b" },
+    { mimeType: "image/jpeg" },
+    { storageKey: "reading-covers/bk/replacement.webp" },
+  ]) {
+    await seedSiteSetting(db, "reading.cover.bk", coverSetting);
+    getObject.mockImplementationOnce(async () => {
+      await seedSiteSetting(db, "reading.cover.bk", { ...coverSetting, ...replacement });
+      return Uint8Array.of(1);
+    });
+    expect((await readCover()).status).toBe(404);
+  }
+  expect(getObject).toHaveBeenCalledTimes(3);
+});
+
+it("bounds declared and streamed multipart cover sizes before storage", async () => {
+  const session = await createSession(db, "admin");
+  const putObject = vi.fn();
+  setStorageProvider({ putObject } as unknown as StorageProvider);
+  const oversize = 8 * 1024 * 1024 + 16 * 1024 + 1;
+  for (const declared of [oversize, 1, undefined]) {
+    const cancel = vi.fn();
+    const pull = vi.fn((controller: ReadableStreamDefaultController<Uint8Array>) => {
+      controller.enqueue(new Uint8Array(oversize));
+      if (pull.mock.calls.length > 1) controller.close();
+    });
+    const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
+    const headers = new Headers({
+      cookie: `ps_session=${session.token}`,
+      "content-type": "multipart/form-data; boundary=cover",
+    });
+    if (declared !== undefined) headers.set("content-length", String(declared));
+    const init = { method: "POST", headers, body, duplex: "half" } as const;
+    const result = await uploadCover(
+      new Request("https://powlshaw.com/api/admin/reading/dawn/cover", init),
+      coverContext,
+    );
+    expect(result.status).toBe(413);
+    expect(pull).toHaveBeenCalledTimes(declared === oversize ? 0 : 1);
+    if (declared !== oversize) expect(cancel).toHaveBeenCalledOnce();
+    expect(body.locked).toBe(false);
+  }
+  expect(putObject).not.toHaveBeenCalled();
+});
+
+it("scopes legacy covers by book and hides public URLs on an enrolled soft-deleted book", async () => {
+  await enroll();
+  await seedSiteSetting(db, "reading.cover.bk", {
+    ...coverSetting,
+    storageKey: "reading-covers/other/front.webp",
+  });
+  expect((await api("GET reading/overview", book)).coverUrl).toBeNull();
+  await seedSiteSetting(db, "reading.cover.bk", coverSetting);
+  expect((await api("GET reading/overview", book)).coverUrl).toContain(
+    "/api/media/reading-covers/dawn",
+  );
+  await db.execute("UPDATE reading_books SET deleted_at='now' WHERE id='bk'");
+  const overview = await api("GET reading/overview", book);
+  expect(overview).toMatchObject({ softDeleted: true, enrolled: true, coverUrl: null });
+  expect(overview.chapters.items).toHaveLength(1);
+  expect((await api("POST reading/book", { kind: "shelf" })).items[0].coverUrl).toBeNull();
+});
+
+it("rechecks admin uploads at commit and allows cleanup after withdrawal", async () => {
+  const session = await createSession(db, "admin");
+  const url = "https://powlshaw.com/api/admin/reading/dawn/cover";
+  const headers = { cookie: `ps_session=${session.token}` };
+  const bytes = await sharp({
+    create: { width: 2, height: 3, channels: 3, background: "#345678" },
+  })
+    .png()
+    .toBuffer();
+  const body = new FormData();
+  body.set("file", new Blob([new Uint8Array(bytes)], { type: "image/png" }), "front.png");
+  const upload = () =>
+    uploadCover(new Request(url, { method: "POST", headers, body }), coverContext);
+  const putObject = vi.fn(async () => {});
+  const deleteObject = vi.fn(async () => {});
+  setStorageProvider({ putObject, deleteObject } as unknown as StorageProvider);
+  const saved = await upload();
+  expect(saved.status).toBe(200);
+  const cover = await resolveReadingBookCover(db, "bk");
+  expect(cover?.sha256).toMatch(/^[a-f0-9]{64}$/);
+  expect(await saved.json()).toEqual({
+    ok: true,
+    coverUrl: `/api/media/reading-covers/dawn?v=${cover?.sha256.slice(0, 12)}`,
+  });
+  expect(putObject).toHaveBeenCalledWith(
+    "media",
+    cover?.storageKey,
+    expect.any(Uint8Array),
+    expect.objectContaining({ cacheControl: "private, no-store" }),
+  );
+  expect(await readSiteSetting(db, "cache.pending_tags")).toEqual(
+    expect.arrayContaining([cacheTag.reading("dawn"), cacheTag.readingIndex()]),
+  );
+  await db.execute("DELETE FROM site_settings WHERE key='cache.pending_tags'");
+  putObject.mockImplementationOnce(async () => {
+    await db.execute("UPDATE reading_books SET deleted_at='now'");
+  });
+  expect((await upload()).status).toBe(404);
+  expect(deleteObject).toHaveBeenCalledTimes(1);
+  expect(deleteObject).not.toHaveBeenCalledWith("media", cover?.storageKey);
+  expect(await resolveReadingBookCover(db, "bk")).toEqual(cover);
+  expect(await readSiteSetting(db, "cache.pending_tags")).toBeNull();
+  expect((await readCover()).status).toBe(404);
+  expect((await upload()).status).toBe(404);
+  await db.execute("UPDATE reading_books SET deleted_at=NULL, status='taken_down'");
+  expect((await upload()).status).toBe(404);
+  expect(putObject).toHaveBeenCalledTimes(2);
+  const result = await deleteCover(new Request(url, { method: "DELETE", headers }), coverContext);
+  expect(result.status).toBe(200);
+  expect(await readSiteSetting(db, "reading.cover.bk")).toMatchObject({
+    source: "removed",
+    version: 2,
+  });
+  expect(await resolveReadingBookCover(db, "bk")).toBeNull();
+  expect(deleteObject).toHaveBeenCalledWith("media", cover?.storageKey);
+  expect(await readSiteSetting(db, "cache.pending_tags")).toEqual(
+    expect.arrayContaining([cacheTag.reading("dawn"), cacheTag.readingIndex()]),
+  );
+});
+
 it("keeps chapter images private even as covers and rechecks access after storage reads", async () => {
   const bytes = await sharp({
     create: { width: 120, height: 180, channels: 3, background: "#345678" },
@@ -438,6 +708,83 @@ it("isolates overview progress by authenticated enrollment on the same book", as
     readingSeconds: 0,
   });
   expect((await api("GET reading/overview", progressQuery)).viewerProgress.readingSeconds).toBe(91);
+});
+
+it("pages roots and replies together using timestamp ties, opaque readers and only page interactions", async () => {
+  await enroll();
+  const root = await api("POST reading/bubbles/create", bubble);
+  const other = (
+    await api(
+      "POST auth/register",
+      {
+        ...register,
+        username: "visitor",
+        initialAuthorSlug: "visitor",
+        initialDisplayName: "Visitor",
+      },
+      "",
+    )
+  ).token;
+  await api("POST reading/enroll", { ...book, operationId: "join" }, other);
+  await api("POST reading/bubbles/create", {
+    ...bubble,
+    operationId: "hidden",
+    visibility: "private_self",
+  });
+  for (const id of ["first", "second"]) {
+    await api(
+      "POST reading/bubbles/reply",
+      { bubbleRef: root.id, operationId: id, noteText: id },
+      other,
+    );
+  }
+  const time = "2026-01-01T00:00:00.000Z";
+  await db.execute({ sql: "UPDATE margin_bubbles SET created_at=?", args: [time] });
+  await db.execute({ sql: "UPDATE margin_bubble_replies SET created_at=?", args: [time] });
+  const thread = { ...book, chapterIndex: 1 };
+  const expected = (await api("GET reading/bubbles", thread, other)).items;
+  expect(expected).toHaveLength(3);
+  const refs = expected.map((item: { bubbleRef: string }) => item.bubbleRef);
+  expect(refs).toEqual([...refs].sort());
+  let cursor = null;
+  for (const item of expected) {
+    const page = await api(
+      "GET reading/bubbles",
+      { ...thread, limit: 1, ...(cursor ? { cursor } : {}) },
+      other,
+    );
+    expect(page.items).toEqual([item]);
+    expect(item).toMatchObject({ paragraphIndex: -1, rootRef: root.id, createdAt: time });
+    cursor = page.nextCursor;
+  }
+  expect(cursor).toBeNull();
+  const replies = expected.filter(
+    (item: { parentRef: string | null }) => item.parentRef === root.id,
+  );
+  expect(replies).toHaveLength(2);
+  const readerRef = replies[0].readerRef;
+  expect(readerRef).toMatch(/^[A-Za-z0-9_-]{22}$/u);
+  const batch = vi.spyOn(db, "batch");
+  try {
+    const page = await api("GET reading/bubbles", { ...thread, readerRef, limit: 1 }, other);
+    expect(page.items).toEqual([replies[0]]);
+    expect(page.nextCursor).toEqual({ sortKey: time, id: replies[0].bubbleRef });
+    const hydrating = batch.mock.calls.find(([statements]) =>
+      JSON.stringify(statements).includes("margin_bubble_reactions"),
+    )?.[0];
+    expect(hydrating).toBeDefined();
+    expect(JSON.stringify(hydrating)).toContain(replies[0].bubbleRef);
+    expect(JSON.stringify(hydrating)).not.toContain(replies[1].bubbleRef);
+    expect(
+      (await api("GET reading/bubbles", { ...thread, readerRef, cursor: page.nextCursor }, other))
+        .items,
+    ).toEqual([replies[1]]);
+    expect(
+      (await api("GET reading/bubbles", { ...thread, readerRef: "unknown" }, other)).items,
+    ).toEqual([]);
+  } finally {
+    batch.mockRestore();
+  }
 });
 
 it("enrolls late, keeps private notes isolated, supports replies and desired-state reactions", async () => {

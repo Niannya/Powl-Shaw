@@ -1,4 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
+import { unstable_rethrow } from "next/navigation";
+import { connection } from "next/server";
 import { decodeHtmlEntities } from "../../lib/server/epub-splitter";
 import {
   MOBILE_V3_ENDPOINTS,
@@ -45,7 +47,7 @@ import {
   parseCompletedIndices,
 } from "../reading/permissions";
 import { enrollReadingBook, syncReadingProgress } from "../reading/enroll";
-import { listMarginBubbles } from "../reading/bubble-queries";
+import { listMarginBubblePage, readingReaderKey } from "../reading/bubble-queries";
 import {
   createMarginBubble,
   withdrawMarginBubble,
@@ -61,6 +63,7 @@ import { mergePendingTagsInTransaction } from "../cache/pending-tags";
 import { resolveBookMedia } from "../media/access";
 import { getStorageProvider } from "../storage";
 import { issueSubscription, retryRevocations } from "../reading/revocation-push";
+import { publicCoverUrlFromSetting } from "../reading/covers";
 
 type Device = NonNullable<Awaited<ReturnType<typeof getLiveDevice>>>;
 type Row = Record<string, unknown>;
@@ -169,6 +172,8 @@ type Operation = { [K in RouteId]: { id: K; input: MobileV3Request<K> } }[RouteI
 export function routeV3(id: RouteId) {
   const endpoint = MOBILE_V3_ENDPOINTS.find((entry) => entry.id === id)!;
   return async (request: Request): Promise<Response> => {
+    // Only a NextRequest has a Next request scope. Plain Request callers run directly.
+    if (endpoint.method === "GET" && "nextUrl" in request) await connection();
     try {
       // A progress pull must not trigger getLiveDevice's periodic last_seen_at write.
       const progressPull =
@@ -231,6 +236,7 @@ export function routeV3(id: RouteId) {
         schedulePendingTagDrain();
       return output instanceof Response ? output : Response.json(output, { headers });
     } catch (error) {
+      unstable_rethrow(error);
       const e =
         error instanceof Failure
           ? error
@@ -240,12 +246,7 @@ export function routeV3(id: RouteId) {
                 error.status,
               )
             : new Failure("internal_error", 500);
-      if (e.status === 500)
-        console.error(
-          "Mobile V3 request failed",
-          id,
-          error instanceof Error ? error.name : "unknown",
-        );
+      if (e.status === 500) console.error(id, e.code);
       return Response.json(
         {
           version: "v3",
@@ -585,6 +586,7 @@ const viewerJoin = `LEFT JOIN users viewer ON viewer.id=? LEFT JOIN reading_enro
 // Shared by the lobby, manifests, feed and both checks around the object-store read.
 const summaryColumns = `b.id,b.slug,b.title,b.book_author,b.status,b.total_chapters,b.content_revision,
   b.intro_markdown,b.deleted_at,enr.id AS membership,
+  (SELECT value_json FROM site_settings WHERE key='reading.cover.'||b.id LIMIT 1) AS cover_setting_json,
   (SELECT COUNT(*) FROM reading_enrollments e WHERE e.book_id=b.id) AS enrolled_count,
   (SELECT COUNT(*) FROM reading_chapters ch JOIN margin_bubbles m ON m.target_type='book_chapter'
     AND m.target_id=ch.id WHERE ch.book_id=b.id AND m.visibility='co_reading_shared' AND m.note_text<>?) AS bubble_count,
@@ -606,7 +608,10 @@ function summary(r: Row) {
     editionNo: "NO. " + String(r.edition_no).padStart(2, "0"),
     // Chapter images have no separate grant for public cover use.
     coverMediaRef: null,
-    coverUrl: null,
+    coverUrl:
+      r.deleted_at != null
+        ? null
+        : publicCoverUrlFromSetting(String(r.slug), r.cover_setting_json, String(r.id)),
     enrolledCount: Number(r.enrolled_count),
     bubbleCount: Number(r.bubble_count),
     essayCount: Number(r.essay_count),
@@ -854,17 +859,6 @@ async function media(
   });
 }
 
-function readerRef(bookId: string, userId: string) {
-  return createHmac(
-    "sha256",
-    process.env.NODE_ENV === "production"
-      ? serverKey()
-      : process.env.INTERNAL_REWRITE_SECRET || "development-only",
-  )
-    .update(JSON.stringify(["reading-filter", bookId, userId]))
-    .digest("base64url")
-    .slice(0, 22);
-}
 async function matrix(db: Db, uid: string, input: MobileV3Request<"GET reading/matrix">) {
   const target = await findReaderBook(db, input.bookSlug, uid);
   if (!target) missing();
@@ -888,7 +882,7 @@ async function matrix(db: Db, uid: string, input: MobileV3Request<"GET reading/m
     items: result.items.map((r) => {
       const completedChapterIndices = parseCompletedIndices(String(r.completed_chapters_json));
       return {
-        readerRef: readerRef(target.id, String(r.user_id)),
+        readerRef: readingReaderKey(target.id, String(r.user_id)),
         avatarUrl: badges.get(String(r.user_id))?.avatarUrl ?? null,
         completedChapterIndices,
         totalMinutes: Math.floor(Number(r.reading_seconds) / 60),
@@ -954,13 +948,9 @@ async function sync(
 }
 
 async function bubbles(db: Db, uid: string, input: MobileV3Request<"GET reading/bubbles">) {
-  const { bubbles } = domain(await listMarginBubbles(db, uid, input));
-  const target = await one(
-    db,
-    `SELECT c.id,b.id AS book_id FROM reading_chapters c JOIN reading_books b ON b.id=c.book_id ${viewerJoin} WHERE b.slug=? AND c.chapter_index=? AND ${readingInteractionSql()}`,
-    [uid, input.bookSlug, input.chapterIndex],
+  const { bubbles, entries, chapterId, nextCursor } = domain(
+    await listMarginBubblePage(db, uid, input),
   );
-  if (!target) missing();
   const rows = new Map<
     string,
     {
@@ -1027,37 +1017,15 @@ async function bubbles(db: Db, uid: string, input: MobileV3Request<"GET reading/
         revision: 1,
       });
   }
-  // Only hydrate IDs returned by the domain's privacy-filtered projection.
-  const ids = JSON.stringify([...rows.keys()]);
-  const timestamps = await db.execute({
-    sql: `WITH visible AS (SELECT value AS id FROM json_each(?) WHERE EXISTS (
- SELECT 1 FROM reading_books b ${viewerJoin} WHERE b.id=? AND ${readingInteractionSql()}))
- SELECT m.id,m.created_at,m.user_id FROM visible v JOIN margin_bubbles m ON m.id=v.id
- UNION ALL SELECT r.id,r.created_at,r.user_id FROM visible v JOIN margin_bubble_replies r ON r.id=v.id ORDER BY 2,1`,
-    args: [ids, uid, String(target["book_id"])],
-  });
-  const items = timestamps.rows
-    .map((r) => ({
-      bubbleRef: String(r["id"]),
-      targetType: "book_chapter",
-      targetRef: target["id"],
-      readerRef: readerRef(String(target["book_id"]), String(r["user_id"])),
-      createdAt: String(r["created_at"]),
-      ...rows.get(String(r["id"])),
-    }))
-    .filter((r) => !input.readerRef || r.readerRef === input.readerRef);
-  const { cursor, limit = 40 } = input;
-  const remaining = items.filter(
-    (r) =>
-      !cursor ||
-      r.createdAt > String(cursor.sortKey) ||
-      (r.createdAt === cursor.sortKey && r.bubbleRef > cursor.id),
-  );
-  const last = remaining[limit - 1];
   return {
-    items: remaining.slice(0, limit),
-    nextCursor:
-      remaining.length > limit && last ? { id: last.bubbleRef, sortKey: last.createdAt } : null,
+    items: entries.flatMap((entry) => {
+      // A concurrent removal or loss of access may have suppressed hydration.
+      const projected = rows.get(entry.bubbleRef);
+      return projected
+        ? [{ ...entry, targetType: "book_chapter", targetRef: chapterId, ...projected }]
+        : [];
+    }),
+    nextCursor,
   };
 }
 

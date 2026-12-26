@@ -93,6 +93,18 @@ impl Library {
 const BUSY_TIMEOUT: &str = "PRAGMA busy_timeout = 3000";
 const SQLITE_BUSY_SNAPSHOT: i32 = 517;
 
+/// Cleanup committed, but the WAL still needs a truncating checkpoint.
+#[derive(Debug)]
+pub struct WalCheckpointBusy;
+
+impl std::fmt::Display for WalCheckpointBusy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("WAL checkpoint busy; cleanup must be retried")
+    }
+}
+
+impl std::error::Error for WalCheckpointBusy {}
+
 fn is_busy_snapshot(error: &anyhow::Error) -> bool {
     error.downcast_ref::<SqliteError>().is_some_and(|error| {
         matches!(
@@ -177,6 +189,25 @@ pub fn initialize(db: &Connection, scope: &str) -> Result<()> {
     }
     normalize_legacy_reading_refs(&tx)?;
     tx.execute_batch(include_str!("v3.sql"))?;
+    // Keep the schema file stable while upgrading older FTS5 content tables
+    // transactionally. The composite lookup is needed by chapter replacement
+    // and the delete trigger must use the same content-table row ids.
+    if !tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='index' AND name='idx_chapter_fts_book_ordinal')",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        tx.execute_batch(
+            "DROP INDEX IF EXISTS idx_chapter_fts_book;
+             CREATE INDEX idx_chapter_fts_book_ordinal ON chapter_fts_content(c0,c1);
+             DROP TRIGGER drop_book_index;
+             CREATE TRIGGER drop_book_index AFTER DELETE ON local_books
+             BEGIN
+               DELETE FROM chapter_fts WHERE rowid IN
+                 (SELECT id FROM chapter_fts_content WHERE c0=OLD.id);
+             END;",
+        )?;
+    }
     ensure!(
         tx.query_row(
             "SELECT v FROM chapter_fts_config WHERE k='secure-delete'",
@@ -218,8 +249,82 @@ pub struct SearchHit {
     pub match_term: String,
 }
 
+const SEARCH_LIMIT: usize = 200;
+
+#[derive(Clone, Copy, Debug, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum SearchDirection {
+    Earlier,
+    Later,
+}
+
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchCursor {
+    pub chapter_index: usize,
+    pub paragraph_index: usize,
+    pub direction: SearchDirection,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPage {
+    pub hits: Vec<SearchHit>,
+    pub has_more: bool,
+}
+
+impl SearchPage {
+    fn from_hits(mut hits: Vec<SearchHit>) -> Self {
+        let has_more = hits.len() > SEARCH_LIMIT;
+        hits.truncate(SEARCH_LIMIT);
+        Self { hits, has_more }
+    }
+}
+
 pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
     db.execute("INSERT OR IGNORE INTO pending_unlinks SELECT book_id,relative_path FROM assets WHERE book_id=?1 UNION SELECT book_id,relative_path FROM cover_variants WHERE book_id=?1",[id])?;
+    if db.table_exists(None, "client_settings")? {
+        let key = format!("memo:{id}");
+        // A corrupt setting must not block a takedown, even for invalid UTF-8.
+        let raw: Option<Vec<u8>> = db
+            .query_row(
+                "SELECT CAST(value AS BLOB) FROM client_settings WHERE key=? AND value IS NOT NULL",
+                [&key],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(raw) = raw
+            && let Ok(memo) = serde_json::from_slice::<String>(&raw)
+            && !memo.trim().is_empty()
+        {
+            // The indexed ':'..';' range covers collision ids (':' + 32 hex
+            // digits). Only a later import can save a new memo after deletion.
+            db.execute(
+                "WITH retired AS (
+                   SELECT max(deleted_at) AS last_delete FROM mark_tombstones
+                   WHERE id=?2 OR (id>=?2||':' AND id<?2||';' AND length(id)=length(?2)+33)
+                 )
+                 INSERT INTO marks(id,kind,note,anchor_state,visibility,origin_label,detached_at,updated_at)
+                 SELECT CASE WHEN last_delete IS NOT NULL OR EXISTS(SELECT 1 FROM marks WHERE id=?2)
+                             THEN ?2||':'||hex(randomblob(16)) ELSE ?2 END,
+                        'book_note',?3,'detached','private_self',b.title,unixepoch()*1000,unixepoch()*1000
+                 FROM retired LEFT JOIN local_books b ON b.id=?1
+                 WHERE (last_delete IS NULL OR b.created_at>last_delete)
+                   AND NOT EXISTS(
+                     SELECT 1 FROM marks
+                     WHERE (book_id=?1 OR id=?2 OR
+                            (id>=?2||':' AND id<?2||';' AND length(id)=length(?2)+33))
+                       AND coalesce(book_id,?1)=?1 AND owned=1 AND kind='book_note' AND note=?3
+                   )",
+                params![id, key, memo],
+            )?;
+        }
+        db.execute(
+            "DELETE FROM client_settings WHERE key IN
+             ('cover:'||?1,'hide:'||?1,'finished:'||?1,'memo:'||?1)",
+            [id],
+        )?;
+    }
     db.execute(
         "DELETE FROM marks WHERE book_id=? AND (owned=0 OR trim(coalesce(note,''))='')",
         [id],
@@ -258,6 +363,29 @@ pub fn detach_and_delete(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM quarantine WHERE book_id=?", [id])?;
     db.execute("DELETE FROM local_books WHERE id=?", [id])?;
     Ok(())
+}
+
+// Restore explicitly on both commit and rollback. Drop is a fallback for
+// unwinding or a failed first attempt. FTS5 secure-delete stays on throughout.
+struct RestoreSecureDelete<'a>(Option<&'a Connection>);
+
+impl RestoreSecureDelete<'_> {
+    fn restore(&mut self) -> Result<()> {
+        if let Some(db) = self.0 {
+            let mode: i64 = db.query_row("PRAGMA main.secure_delete=ON", [], |r| r.get(0))?;
+            ensure!(mode == 1, "failed to restore secure_delete");
+            self.0 = None;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for RestoreSecureDelete<'_> {
+    fn drop(&mut self) {
+        if let Err(error) = self.restore() {
+            eprintln!("Failed to restore SQLite secure_delete: {error}");
+        }
+    }
 }
 
 impl Partition {
@@ -336,6 +464,21 @@ impl Partition {
         Ok(p)
     }
     pub fn search(&self, book: Option<&str>, term: &str) -> Result<Vec<SearchHit>> {
+        Ok(self.search_page(book, term, None)?.hits)
+    }
+
+    /// A cursor is exclusive and relative to one book. Both directions return
+    /// the closest hits first. The last hit can be used as the next cursor.
+    pub fn search_page(
+        &self,
+        book: Option<&str>,
+        term: &str,
+        cursor: Option<SearchCursor>,
+    ) -> Result<SearchPage> {
+        ensure!(
+            cursor.is_none() || book.is_some(),
+            "search cursor requires book"
+        );
         ensure!(!term.is_empty() && term.len() <= 512);
         let short = term.chars().count() < 3;
         // Trigrams cannot narrow a one- or two-character query. Limit those
@@ -361,8 +504,10 @@ impl Partition {
                 .query_row([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)))
                 .optional()?;
             match visible {
-                None => return Ok(vec![]),
-                Some((title, true)) => return self.search_book_spine_short(id, &title, term),
+                None => return Ok(SearchPage::from_hits(Vec::new())),
+                Some((title, true)) => {
+                    return self.search_book_spine_short(id, &title, term, cursor);
+                }
                 Some((_, false)) => drop(tx), // Legacy spines can lack the paragraph cache.
             }
         }
@@ -374,43 +519,72 @@ impl Partition {
                 format!("\"{}\"", term.replace('"', "\"\"")),
             )
         };
-        let sql=format!("SELECT b.id,coalesce(o.title,b.title),f.ordinal,coalesce(s.title,''),f.paragraph,substr(body,max(1,instr(lower(body),lower(?3))-35),120)
- FROM chapter_fts f JOIN local_books b ON b.id=f.book_id JOIN spine_items s ON s.book_id=b.id AND s.ordinal=f.ordinal
- LEFT JOIN book_metadata_overrides o ON o.book_id=b.id WHERE {predicate} AND (?2 IS NULL OR b.id=?2)
- AND b.status!='taken_down' AND b.availability!='quarantine'
-                 AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
- AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book' AND b.enrolled=1
- AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id))) LIMIT 200");
-        Ok(self
+        let (comparison, order) = match cursor.map(|c| c.direction) {
+            Some(SearchDirection::Earlier) => ("<", "DESC"),
+            _ => (">", "ASC"),
+        };
+        // Only fixed SQL fragments are interpolated. Apply the cursor before
+        // the limit so a late selection can still see its nearest neighbors.
+        let sql = format!(
+            "SELECT b.id,coalesce(o.title,b.title),f.ordinal,coalesce(s.title,''),f.paragraph,
+                    substr(body,max(1,instr(lower(body),lower(?3))-35),120)
+             FROM chapter_fts f JOIN local_books b ON b.id=f.book_id
+             JOIN spine_items s ON s.book_id=b.id AND s.ordinal=f.ordinal
+             LEFT JOIN book_metadata_overrides o ON o.book_id=b.id
+             WHERE {predicate} AND (?2 IS NULL OR b.id=?2)
+             AND (?4 IS NULL OR (f.ordinal,f.paragraph) {comparison} (?4,?5))
+             AND b.status!='taken_down' AND b.availability!='quarantine'
+             AND NOT EXISTS(SELECT 1 FROM removed_from_shelf WHERE book_id=b.id)
+             AND (b.source_kind IN ('local','personal_cloud') OR (b.source_kind='reading_book'
+                  AND b.enrolled=1 AND NOT EXISTS(SELECT 1 FROM denied_local_books d WHERE d.id=b.id)))
+             ORDER BY b.id,f.ordinal {order},f.paragraph {order},f.rowid {order} LIMIT ?6"
+        );
+        let hits = self
             .db
-            .prepare(&sql)?
-            .query_map(params![query, book, term], |r| {
-                Ok(SearchHit {
-                    book_id: r.get(0)?,
-                    book_title: r.get(1)?,
-                    chapter_index: r.get(2)?,
-                    chapter_title: r.get(3)?,
-                    paragraph_index: r.get(4)?,
-                    snippet: r.get(5)?,
-                    match_term: term.into(),
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?)
+            .prepare_cached(&sql)?
+            .query_map(
+                params![
+                    query,
+                    book,
+                    term,
+                    cursor.map(|c| c.chapter_index),
+                    cursor.map(|c| c.paragraph_index),
+                    SEARCH_LIMIT + 1
+                ],
+                |r| {
+                    Ok(SearchHit {
+                        book_id: r.get(0)?,
+                        book_title: r.get(1)?,
+                        chapter_index: r.get(2)?,
+                        chapter_title: r.get(3)?,
+                        paragraph_index: r.get(4)?,
+                        snippet: r.get(5)?,
+                        match_term: term.into(),
+                    })
+                },
+            )?
+            .collect::<rusqlite::Result<_>>()?;
+        Ok(SearchPage::from_hits(hits))
     }
+
     fn search_book_spine_short(
         &self,
         book_id: &str,
         book_title: &str,
         term: &str,
-    ) -> Result<Vec<SearchHit>> {
+        cursor: Option<SearchCursor>,
+    ) -> Result<SearchPage> {
         let matcher = ShortMatcher::new(term);
-        let mut st = self.db.prepare_cached(
-            "SELECT ordinal,coalesce(title,''),paragraphs_json
-             FROM spine_items
-             WHERE book_id=?1
-             ORDER BY ordinal",
-        )?;
-        let mut rows = st.query([book_id])?;
+        let earlier = cursor.is_some_and(|c| c.direction == SearchDirection::Earlier);
+        let sql = if earlier {
+            "SELECT ordinal,coalesce(title,''),paragraphs_json FROM spine_items
+             WHERE book_id=?1 AND ordinal<=?2 ORDER BY ordinal DESC"
+        } else {
+            "SELECT ordinal,coalesce(title,''),paragraphs_json FROM spine_items
+             WHERE book_id=?1 AND ordinal>=?2 ORDER BY ordinal"
+        };
+        let mut st = self.db.prepare_cached(sql)?;
+        let mut rows = st.query(params![book_id, cursor.map_or(0, |c| c.chapter_index)])?;
         let mut hits = Vec::new();
         while let Some(r) = rows.next()? {
             let ordinal: usize = r.get(0)?;
@@ -420,7 +594,20 @@ impl Partition {
                 continue;
             }
             let paragraphs: Vec<String> = serde_json::from_str(&raw_json)?;
-            for (para_idx, body) in paragraphs.iter().enumerate() {
+            let here = cursor.filter(|c| c.chapter_index == ordinal);
+            let len = paragraphs.len();
+            let range = match here {
+                Some(c) if earlier => 0..c.paragraph_index.min(len),
+                Some(c) => c.paragraph_index.saturating_add(1).min(len)..len,
+                None => 0..len,
+            };
+            for i in 0..range.len() {
+                let para_idx = if earlier {
+                    range.end - 1 - i
+                } else {
+                    range.start + i
+                };
+                let body = &paragraphs[para_idx];
                 if let Some(byte_idx) = matcher.find(body) {
                     hits.push(SearchHit {
                         book_id: book_id.to_owned(),
@@ -431,26 +618,66 @@ impl Partition {
                         snippet: extract_snippet(body, byte_idx),
                         match_term: term.to_owned(),
                     });
-                    if hits.len() >= 200 {
-                        return Ok(hits);
+                    if hits.len() > SEARCH_LIMIT {
+                        return Ok(SearchPage::from_hits(hits));
                     }
                 }
             }
         }
-        Ok(hits)
+        Ok(SearchPage::from_hits(hits))
     }
 
     pub fn delete_book(&mut self, id: &str) -> Result<()> {
-        let tx = self.db.transaction()?;
-        let personal = self.scope=="device" && tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM local_books WHERE id=? AND source_kind IN ('local','personal_cloud'))",
-            [id],|r|r.get::<_,bool>(0))?;
-        detach_and_delete(&tx, id)?;
-        if personal {
-            tx.execute("INSERT INTO preferences(target_kind,target_id,key,value_json) VALUES('book',?,'shelf.removed','true')", [id])?;
+        let tx = self.db.unchecked_transaction()?;
+        // Quarantined imports can have incomplete fingerprints. Keep the fast
+        // personal cleanup path, but never sync a removal for that identity.
+        let sync_removal = if self.scope == "device" {
+            tx.query_row(
+                "SELECT availability!='quarantine'
+                    AND NOT EXISTS(SELECT 1 FROM quarantine WHERE book_id=?1)
+                 FROM local_books WHERE id=?1 AND source_kind IN ('local','personal_cloud')",
+                [id],
+                |r| r.get::<_, bool>(0),
+            )
+            .optional()?
+        } else {
+            None
+        };
+        let personal = sync_removal.is_some();
+        let mut restore = RestoreSecureDelete(personal.then_some(&self.db));
+        let deletion = (|| -> Result<()> {
+            if personal {
+                tx.execute_batch("PRAGMA main.secure_delete=OFF")?;
+            }
+            detach_and_delete(&tx, id)?;
+            if sync_removal == Some(true) {
+                tx.execute(
+                    "INSERT INTO preferences(target_kind,target_id,key,value_json)
+                     VALUES('book',?,'shelf.removed','true')",
+                    [id],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })();
+        if let Err(error) = restore.restore() {
+            if let Err(deletion_error) = deletion {
+                return Err(
+                    deletion_error.context(format!("secure_delete restoration failed: {error}"))
+                );
+            }
+            return Err(error);
         }
-        tx.commit()?;
-        self.finish_cleanup()
+        deletion?;
+        if !personal {
+            return self.finish_cleanup();
+        }
+        self.unlink_pending(Some(id))?;
+        // A reader may still hold a snapshot. Leave any remaining WAL frames
+        // for a later checkpoint instead of waiting for that reader.
+        self.db
+            .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |_| Ok(()))?;
+        Ok(())
     }
     pub fn denial_writer(&self) -> Result<DenialWriter> {
         ensure!(self.scope != "device");
@@ -563,10 +790,28 @@ impl Partition {
             }
         }
         ensure!(committed, "cleanup transaction did not commit");
+        self.unlink_pending(None)?;
+        let busy: i64 = self
+            .db
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+        if busy != 0 {
+            return Err(WalCheckpointBusy.into());
+        }
+        Ok(())
+    }
+
+    fn unlink_pending(&self, book_id: Option<&str>) -> Result<()> {
+        let sql = if book_id.is_some() {
+            "SELECT relative_path FROM pending_unlinks WHERE book_id=?"
+        } else {
+            "SELECT DISTINCT relative_path FROM pending_unlinks"
+        };
         let paths = self
             .db
-            .prepare("SELECT DISTINCT relative_path FROM pending_unlinks")?
-            .query_map([], |r| r.get::<_, String>(0))?
+            .prepare(sql)?
+            .query_map(rusqlite::params_from_iter(book_id), |r| {
+                r.get::<_, String>(0)
+            })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         for rel in paths {
             let relative = Path::new(&rel);
@@ -586,15 +831,26 @@ impl Partition {
                         && !dest.starts_with(self.dir.join("migration"))
                         && !path.is_dir()
                 );
-                if !self.db.query_row("SELECT EXISTS(SELECT 1 FROM assets WHERE relative_path=?1 UNION SELECT 1 FROM cover_variants WHERE relative_path=?1)",[&rel],|r|r.get::<_,bool>(0))?{fs::remove_file(path)?;}
+                let in_use: bool = self.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM assets WHERE relative_path=?1)
+                     OR EXISTS(SELECT 1 FROM cover_variants WHERE relative_path=?1)",
+                    [&rel],
+                    |r| r.get(0),
+                )?;
+                if !in_use {
+                    fs::remove_file(path)?;
+                }
             }
-            self.db
-                .execute("DELETE FROM pending_unlinks WHERE relative_path=?", [rel])?;
+            if let Some(id) = book_id {
+                self.db.execute(
+                    "DELETE FROM pending_unlinks WHERE book_id=? AND relative_path=?",
+                    [id, &rel],
+                )?;
+            } else {
+                self.db
+                    .execute("DELETE FROM pending_unlinks WHERE relative_path=?", [rel])?;
+            }
         }
-        let busy: i64 = self
-            .db
-            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
-        ensure!(busy == 0, "WAL checkpoint busy; cleanup must be retried");
         Ok(())
     }
 }
@@ -669,4 +925,88 @@ fn extract_snippet(body: &str, match_byte_idx: usize) -> String {
         .nth(34)
         .map_or(0, |(idx, _)| idx);
     body[start_byte..].chars().take(120).collect()
+}
+
+#[cfg(test)]
+mod cursor_tests {
+    use super::*;
+
+    #[test]
+    fn nearest_hits_precede_the_cap_in_both_directions() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let p = Partition::open(temp.path(), "device")?;
+        let tx = p.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO local_books(id,source_kind,stable_identity,title,format,created_at)
+             VALUES('b','local','b','Book','TXT',0)",
+            [],
+        )?;
+        let lines = vec!["match".to_owned(); SEARCH_LIMIT + 1];
+        // Deliberately insert chapters in reverse order.
+        for chapter in (0..3usize).rev() {
+            tx.execute(
+                "INSERT INTO spine_items(id,book_id,ordinal,kind,title,href,fts_rowid,paragraphs_json)
+                 VALUES(?1,'b',?2,'chapter',?1,?1,?2+1,?3)",
+                params![
+                    format!("c{chapter}"),
+                    chapter,
+                    serde_json::to_string(&lines)?
+                ],
+            )?;
+            index_chapter_fresh(&tx, "b", chapter, &lines)?;
+        }
+        tx.commit()?;
+        let cursor = |chapter_index, paragraph_index, direction| {
+            Some(SearchCursor {
+                chapter_index,
+                paragraph_index,
+                direction,
+            })
+        };
+        use SearchDirection::{Earlier, Later};
+        let before = cursor(1, 0, Earlier);
+        assert!(p.search_page(None, "match", before).is_err());
+        for term in ["m", "ma", "match"] {
+            let page = p.search_page(Some("b"), term, before)?;
+            assert!(page.has_more);
+            assert_eq!(page.hits.len(), SEARCH_LIMIT);
+            assert_eq!(page.hits[0].chapter_index, 0);
+            assert_eq!(page.hits[0].paragraph_index, SEARCH_LIMIT);
+            let last = page.hits.last().unwrap();
+            let rest = p.search_page(
+                Some("b"),
+                term,
+                cursor(last.chapter_index, last.paragraph_index, Earlier),
+            )?;
+            assert!(!rest.has_more);
+            assert_eq!(rest.hits.len(), 1);
+            assert_eq!(rest.hits[0].paragraph_index, 0);
+            let after = p.search_page(Some("b"), term, cursor(1, SEARCH_LIMIT - 1, Later))?;
+            assert!(after.has_more);
+            assert_eq!(after.hits[0].paragraph_index, SEARCH_LIMIT);
+            assert_eq!(after.hits[1].chapter_index, 2);
+            assert_eq!(after.hits[1].paragraph_index, 0);
+            let exact = p.search_page(Some("b"), term, cursor(2, 0, Later))?;
+            assert_eq!(exact.hits.len(), SEARCH_LIMIT);
+            assert!(!exact.has_more);
+            assert!(
+                p.search_page(Some("b"), term, cursor(0, 0, Earlier))?
+                    .hits
+                    .is_empty()
+            );
+        }
+        p.db.execute(
+            "UPDATE spine_items SET paragraphs_json=NULL WHERE ordinal=2",
+            [],
+        )?;
+        let legacy = p.search_page(Some("b"), "ma", before)?;
+        assert!(legacy.has_more);
+        assert_eq!(legacy.hits[0].paragraph_index, SEARCH_LIMIT);
+        p.db.execute("UPDATE local_books SET availability='quarantine'", [])?;
+        for term in ["m", "match"] {
+            let hidden = p.search_page(Some("b"), term, before)?;
+            assert!(hidden.hits.is_empty() && !hidden.has_more);
+        }
+        Ok(())
+    }
 }

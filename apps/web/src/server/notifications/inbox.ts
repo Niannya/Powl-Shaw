@@ -1,6 +1,6 @@
 import { notificationAccess } from "../askbox/policy";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../reading/bubbles.ts";
-import { READING_GATE_SQL } from "../reading/permissions.ts";
+import { readingNotificationSql } from "../reading/permissions.ts";
 /**
  * P5.4 — 03 §3.3/§4 R4 private inbox and per-author RSS token management.
  *
@@ -21,19 +21,7 @@ const INBOX_BUBBLE_ACCESS_SQL = `(
     SELECT 1 FROM margin_bubbles mb
      WHERE mb.id = n.target_id
        AND mb.note_text <> '${WITHDRAWN_BUBBLE_PLACEHOLDER}'
-       AND (
-         mb.target_type <> 'book_chapter'
-         OR EXISTS (
-           SELECT 1 FROM reading_chapters ch
-           JOIN reading_books b ON b.id = ch.book_id
-           LEFT JOIN reading_enrollments enr
-             ON enr.book_id = b.id AND enr.user_id = n.recipient_user_id
-          WHERE ch.id = mb.target_id
-            AND b.status <> 'taken_down'
-            AND b.deleted_at IS NULL
-            AND (${READING_GATE_SQL} OR (enr.id IS NULL AND mb.user_id = n.recipient_user_id))
-         )
-       )
+       AND (mb.target_type <> 'book_chapter' OR ${readingNotificationSql()})
   )
 )`;
 

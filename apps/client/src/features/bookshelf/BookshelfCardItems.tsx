@@ -4,6 +4,10 @@ import type { ShelfBook } from "@/ports/types";
 import { HardcoverCover } from "./HardcoverCover";
 import { authorIsKnown, formatBookLabel, progressLabel } from "./bookshelf-state";
 
+const BOOK_ACTION_CLASS =
+  "ps-focus-inset ps-pressable flex size-[44px] shrink-0 cursor-pointer items-center justify-center rounded-[5px] border-0 bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--bg-whisper)] hover:text-[var(--ink-primary)] active:bg-[var(--bg-whisper)]";
+const STATUS_CLASS = "ps-ui-label shrink-0 text-[12px] tabular-nums text-[var(--ink-secondary)]";
+
 function useLongPress(onLongPress: () => void, enabled: boolean) {
   const timerRef = useRef<{ timer: number; pointerId: number } | null>(null);
   const held = useRef<{ pointerId: number; released: boolean } | null>(null);
@@ -90,20 +94,6 @@ function displayAuthor(book: ShelfBook) {
   return authorIsKnown(book) ? book.author : "本地文档";
 }
 
-function hasImageCover(book: ShelfBook) {
-  return Boolean(book.coverUrl);
-}
-
-function statusLabel(book: ShelfBook) {
-  return progressLabel(book);
-}
-
-function statusClass(book: ShelfBook) {
-  return book.isFinished || !(book.progressPercent > 0)
-    ? "ps-ui-label text-[12px] font-medium text-[var(--ink-secondary)]"
-    : "ps-tabular text-[12px] text-[var(--ink-muted)]";
-}
-
 export function BookGridTile({
   book,
   selecting,
@@ -117,7 +107,7 @@ export function BookGridTile({
 
   return (
     <article
-      className="ps-book-tile group relative flex w-full max-w-full min-w-0 flex-col self-start lg:max-w-[176px]"
+      className="ps-book-tile relative flex h-full min-w-0 flex-col"
       onContextMenu={(event) => {
         event.preventDefault();
         if (!selecting) onOpenActions(book);
@@ -129,31 +119,30 @@ export function BookGridTile({
         data-shelf-book=""
         aria-pressed={selecting ? selected : undefined}
         onClick={() => (selecting ? onToggleSelect(book.id) : onOpenBook(book))}
-        className="flex w-full min-w-0 flex-col border-0 bg-transparent p-0 text-left cursor-pointer"
+        className="flex w-full min-w-0 grow flex-col border-0 bg-transparent p-0 text-left cursor-pointer"
       >
         <HardcoverCover book={book} size="grid" selecting={selecting} selected={selected} />
-        {hasImageCover(book) ? (
-          <div className="mt-2.5 flex min-w-0 flex-col gap-0.5 px-0.5">
-            <h3 className="ps-display-title m-0 line-clamp-2 min-h-[2.7em] text-[13.5px] leading-[1.35] text-[var(--ink-primary)]">
+        {book.coverUrl ? (
+          <div className="mt-2 flex w-full min-w-0 flex-col gap-1">
+            <h3 className="ps-display-title m-0 line-clamp-2 text-balance text-[14px] leading-[1.35] text-[var(--ink-primary)]">
               {book.title}
             </h3>
-            <div className="flex min-w-0 items-center justify-between gap-1 text-[12px] text-[var(--ink-muted)]">
-              <span className="ps-ui-label min-w-0 truncate text-[12px]">
-                {displayAuthor(book)} · {formatBookLabel(book)}
-              </span>
-            </div>
+            <span className="ps-ui-label line-clamp-2 hyphens-none text-balance text-[var(--ink-secondary)] [overflow-wrap:anywhere]">
+              {displayAuthor(book)}{" "}
+              <span className="whitespace-nowrap">· {formatBookLabel(book)}</span>
+            </span>
           </div>
         ) : null}
       </button>
-      <div className="mt-2 flex min-h-[44px] items-center justify-between gap-2 px-0.5">
-        <span className={statusClass(book)}>{statusLabel(book)}</span>
+      <div className="flex min-h-[44px] items-center justify-between gap-1">
+        <span className={STATUS_CLASS}>{progressLabel(book)}</span>
         {!selecting ? (
           <button
             type="button"
             aria-label={`书籍操作 ${book.title}`}
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => onOpenActions(book)}
-            className="ps-focus-inset ps-ui-label flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center gap-1 border-0 bg-transparent px-1 text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
+            className={BOOK_ACTION_CLASS}
           >
             <Icon name="more-horizontal" size={17} />
             <span className="sr-only">更多操作</span>
@@ -177,7 +166,7 @@ export function BookListRow({
 
   return (
     <article
-      className="flex min-h-[88px] items-center gap-3.5 border-b border-[var(--border-hair)] py-3"
+      className="flex min-h-[88px] items-end gap-2 border-b border-[var(--border-hair)] py-2 last:border-0"
       {...longPress}
     >
       <button
@@ -185,30 +174,32 @@ export function BookListRow({
         data-shelf-book=""
         aria-pressed={selecting ? selected : undefined}
         onClick={() => (selecting ? onToggleSelect(book.id) : onOpenBook(book))}
-        className="flex min-w-0 flex-1 items-center gap-3.5 border-0 bg-transparent p-0 text-left cursor-pointer"
+        className="flex min-w-0 flex-1 items-center gap-3 border-0 bg-transparent p-0 text-left cursor-pointer"
       >
         <div className="w-[44px] shrink-0">
           <HardcoverCover book={book} size="thumb" selected={selected} selecting={selecting} />
         </div>
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 pt-1">
           <div className="flex items-center gap-2">
-            <span className="ps-display-title truncate text-[15px] text-[var(--ink-primary)]">
+            <span className="ps-display-title line-clamp-2 min-w-0 text-balance text-[15px] leading-snug text-[var(--ink-primary)]">
               {book.title}
             </span>
             {book.origin === "coreading" ? <Stamp tone="vermilion">共读</Stamp> : null}
           </div>
-          <div className="ps-ui-label mt-0.5 truncate text-[12px] text-[var(--ink-muted)]">
+          <div className="ps-ui-label mt-1 truncate text-[12px] text-[var(--ink-secondary)]">
             {displayAuthor(book)} · {formatBookLabel(book)}
             {book.currentChapterTitle ? ` · ${book.currentChapterTitle}` : ""}
           </div>
-          <div className="mt-2 flex items-center gap-2">
-            <div className="h-[2px] flex-1 overflow-hidden rounded-full bg-[var(--bg-whisper)]">
+          <div className="flex min-h-[44px] items-center gap-2.5">
+            <div className="h-[1.5px] flex-1 overflow-hidden bg-[var(--border-hair)]">
               <div
-                className="h-full rounded-full bg-[var(--accent-vermilion)]"
-                style={{ width: `${Math.min(100, Math.max(0, book.progressPercent))}%` }}
+                className="h-full bg-[var(--accent-vermilion-ink)]"
+                style={{
+                  width: `${book.isFinished ? 100 : Math.min(100, Math.max(0, book.progressPercent))}%`,
+                }}
               />
             </div>
-            <span className={statusClass(book)}>{progressLabel(book)}</span>
+            <span className={STATUS_CLASS}>{progressLabel(book)}</span>
           </div>
         </div>
       </button>
@@ -218,9 +209,9 @@ export function BookListRow({
           aria-label={`更多操作 ${book.title}`}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={() => onOpenActions(book)}
-          className="ps-focus-inset ps-touch-btn flex shrink-0 items-center justify-center border-0 bg-transparent text-[var(--ink-muted)] cursor-pointer hover:text-[var(--ink-primary)]"
+          className={BOOK_ACTION_CLASS}
         >
-          <Icon name="more-vertical" size={17} />
+          <Icon name="more-horizontal" size={17} />
         </button>
       ) : null}
     </article>

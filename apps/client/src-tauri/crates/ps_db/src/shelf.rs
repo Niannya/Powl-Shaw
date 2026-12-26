@@ -84,6 +84,9 @@ impl Partition {
     /// Project the requested books in one consistent SQLite snapshot. The optional
     /// id list gets its own plan so a single metadata edit can use the primary key.
     pub fn books_filtered(&self, only: Option<&[String]>) -> Result<Vec<ShelfBook>> {
+        if let Some([]) = only {
+            return Ok(Vec::new());
+        }
         let personal = self.scope == "device";
         let filter = if only.is_some() {
             "b.id IN (SELECT value FROM json_each(?2)) AND"
@@ -105,7 +108,6 @@ impl Partition {
         let mut q = self.db.prepare_cached(&sql)?;
         let mut result = Vec::new();
         let mut rows = match only {
-            Some([]) => return Ok(result),
             Some(ids) => q.query(params![personal, serde_json::to_string(ids)?])?,
             None => q.query([personal])?,
         };

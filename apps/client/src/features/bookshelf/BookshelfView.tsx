@@ -1,4 +1,6 @@
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -8,15 +10,14 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { ArictiaButton, EmptyPlate, Icon, OfflineBanner } from "@/components/primitives";
-import { isTauriRuntime, onImportFailures, useBackHandler } from "@/ports/client-port";
+import { EmptyPlate, Icon, OfflineBanner } from "@/components/primitives";
+import { isTauriRuntime, useBackHandler } from "@/ports/client-port";
 import type { BookMetadataPatch } from "./BookMetadataDialog";
 import type { BookJourneySummary, ShelfBook, ShelfGroup, StorageMode } from "@/ports/types";
 import { BookGridTile, BookListRow } from "./BookshelfCardItems";
 import type { BookshelfCardItemProps } from "./BookshelfCardItems";
 import { BookshelfEmptyHero } from "./BookshelfEmptyHero";
 import { BookshelfDropOverlay } from "./BookshelfDropOverlay";
-import { BookshelfOverlays } from "./BookshelfOverlays";
 import { BookshelfToolbar, ShelfFacetSelect } from "./BookshelfToolbar";
 import { ContinueReadingBanner } from "./ContinueReadingBanner";
 import {
@@ -28,24 +29,31 @@ import {
   saveShelfPreferences,
   type ShelfPreferences,
 } from "./bookshelf-state";
-import { importFailureNotice } from "./bookshelf-import";
 
+const BookshelfOverlays = lazy(() =>
+  import("./BookshelfOverlays").then((module) => ({ default: module.BookshelfOverlays })),
+);
 const BATCH_SIZE = 60;
 const EMPTY_SEARCH = { query: "", author: "", format: "" };
 const BOOK_BUTTON = "button[data-shelf-book]";
 
 export interface BookshelfViewProps {
   readonly books: readonly ShelfBook[];
+  // The shell owns the account-filtered read. A native shelf read also scans watched folders.
+  readonly shelfLoadState?: "loading" | "error" | "ready";
+  readonly onRetryShelf?: () => void | Promise<boolean | void>;
   readonly groups: readonly ShelfGroup[];
   readonly isOffline: boolean;
   readonly largeText: boolean;
   readonly importingNote: string | null;
+  readonly importNotice?: string | null;
+  readonly onDismissImportNotice?: () => void;
   readonly onOpenBook: (book: ShelfBook) => void;
   readonly onOpenBookAtLocation?: (bookId: string, chapterIndex: number) => void;
   readonly onLoadBookJourney?: (bookId: string, cursor?: number) => Promise<BookJourneySummary>;
-  readonly onImportFiles: (files: readonly File[], mode: StorageMode) => void;
-  readonly onImportNativePicker: (mode: StorageMode) => void;
-  readonly onImportNativeFolder: () => void;
+  readonly onImportFiles: (files: readonly File[], mode: StorageMode) => void | Promise<void>;
+  readonly onImportNativePicker: (mode: StorageMode) => void | Promise<void>;
+  readonly onImportNativeFolder: () => void | Promise<void>;
   readonly onCreateGroup: (name: string) => Promise<void>;
   readonly onDeleteGroup: (groupId: string) => Promise<void>;
   readonly onAssignGroup: (bookIds: readonly string[], groupId: string | null) => Promise<void>;
@@ -65,10 +73,14 @@ export interface BookshelfViewProps {
 
 export function BookshelfView({
   books: shelfBooks,
+  shelfLoadState = "ready",
+  onRetryShelf,
   groups,
   isOffline,
   largeText,
   importingNote,
+  importNotice,
+  onDismissImportNotice,
   onOpenBook,
   onOpenBookAtLocation,
   onLoadBookJourney,
@@ -106,8 +118,12 @@ export function BookshelfView({
   const [batchBusy, setBatchBusy] = useState(false);
   const batchId = useRef(0);
   const batchLock = useRef<Promise<void> | null>(null);
-  const [activeMenuBook, setActiveMenuBook] = useState<ShelfBook | null>(null);
-  const [detailBook, setDetailBook] = useState<ShelfBook | null>(null);
+  const [bookSheet, setBookSheet] = useState<{
+    kind: "actions" | "detail";
+    book: ShelfBook;
+  } | null>(null);
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const removeLock = useRef<Promise<void> | null>(null);
   const editSequence = useRef(0);
   const [editSession, setEditSession] = useState<{ id: number; book: ShelfBook } | null>(null);
   const editBook = editSession?.book ?? null;
@@ -119,12 +135,19 @@ export function BookshelfView({
   } | null>(null);
   const groupDialogOpen = groupDialog !== null;
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
-  const [dropNotice, setDropNotice] = useState<string | null>(null);
+  const [localNotice, setDropNotice] = useState<string | null>(null);
+  const dropNotice = localNotice ?? importNotice ?? null;
+  const dismissNotice = () => {
+    if (localNotice) setDropNotice(null);
+    else onDismissImportNotice?.();
+  };
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragDepthRef = useRef(0);
 
   const books = useMemo(() => shelfBooks.filter((book) => !book.coReadingTakenDown), [shelfBooks]);
-  const openBook = activeMenuBook ?? detailBook ?? editBook;
+  // Keep the last visible books usable while a background refresh runs or fails.
+  const initialState = books.length ? "ready" : shelfLoadState;
+  const openBook = bookSheet?.book ?? editBook;
   const liveBook = openBook
     ? (books.find(
         (book) => book.id === openBook.id && book.stableIdentity === openBook.stableIdentity,
@@ -133,14 +156,15 @@ export function BookshelfView({
 
   useEffect(() => {
     if (!openBook || liveBook) return;
-    setActiveMenuBook(null);
-    setDetailBook(null);
+    setBookSheet(null);
     setEditSession(null);
   }, [liveBook, openBook]);
 
-  useEffect(() => onImportFailures((report) => setDropNotice(importFailureNotice(report))), []);
-
-  if (!isCoreFilter(filter) && !groups.some((group) => group.id === filter)) {
+  if (
+    shelfLoadState === "ready" &&
+    !isCoreFilter(filter) &&
+    !groups.some((group) => group.id === filter)
+  ) {
     setPreferences({ ...preferences, filter: "all" });
     setLimit(BATCH_SIZE);
   }
@@ -269,9 +293,8 @@ export function BookshelfView({
   useBackHandler(
     Boolean(
       dropNotice ||
-      activeMenuBook ||
+      bookSheet ||
       editBook ||
-      detailBook ||
       groupDialogOpen ||
       importMenuOpen ||
       viewMenuOpen ||
@@ -279,10 +302,9 @@ export function BookshelfView({
       selecting,
     ),
     () => {
-      if (dropNotice) setDropNotice(null);
-      else if (activeMenuBook) setActiveMenuBook(null);
+      if (dropNotice) dismissNotice();
+      else if (bookSheet) setBookSheet(null);
       else if (editBook) setEditSession(null);
-      else if (detailBook) setDetailBook(null);
       else if (groupDialogOpen) closeGroups(false);
       else if (importMenuOpen) setImportMenuOpen(false);
       else if (viewMenuOpen) setViewMenuOpen(false);
@@ -360,21 +382,56 @@ export function BookshelfView({
   };
 
   const openGroupManager = (bookIds: readonly string[] | null = null) => {
-    setActiveMenuBook(null);
-    setDetailBook(null);
+    setBookSheet(null);
     setGroupDialog({ id: ++groupSequence.current, bookIds, batch: selecting });
   };
 
   const openEditMetadata = (book: ShelfBook | null) => {
     if (!book) return;
-    setActiveMenuBook(null);
-    setDetailBook(null);
+    setBookSheet(null);
     setEditSession({ id: ++editSequence.current, book });
   };
 
-  const triggerCopyImport = () => {
+  // A late completion must not dismiss a sheet opened for a new action.
+  const closeBookSheet = () => setBookSheet((current) => (current === bookSheet ? null : current));
+
+  const retryShelf = async () => {
+    // App owns loading, errors, and retries for the same read generation.
+    if (!onRetryShelf || shelfLoadState === "loading") return;
+    try {
+      await onRetryShelf();
+    } catch {
+      // The last failed state remains visible.
+    }
+  };
+
+  const removeBook = (book: ShelfBook) => {
+    if (removeLock.current) return removeLock.current;
+    setRemoveBusy(true);
+    const operation = Promise.resolve()
+      .then(() => onRemoveBooks([book.id]))
+      .then(closeBookSheet)
+      .finally(() => {
+        removeLock.current = null;
+        setRemoveBusy(false);
+      });
+    removeLock.current = operation;
+    return operation;
+  };
+
+  const runImport = async (start: () => void | Promise<void>) => {
+    if (importingNote) return;
     setDropNotice(null);
-    if (isTauriRuntime()) onImportNativePicker("copy");
+    try {
+      await start();
+    } catch {
+      // Keep a more specific per-file report if the importer already supplied one.
+      setDropNotice((notice) => notice ?? "导入失败，请检查文件和可用空间后重试。");
+    }
+  };
+
+  const triggerCopyImport = () => {
+    if (isTauriRuntime()) void runImport(() => onImportNativePicker("copy"));
     else fileInputRef.current?.click();
   };
 
@@ -382,13 +439,14 @@ export function BookshelfView({
     event.preventDefault();
     dragDepthRef.current = 0;
     setIsDraggingFiles(false);
+    if (importingNote) return;
+    setImportMenuOpen(false);
     const files = Array.from(event.dataTransfer.files);
     if (!files.length) {
-      setDropNotice("请拖入要导入的书籍文件。");
+      setDropNotice("请拖入书籍文件。");
       return;
     }
-    setDropNotice(null);
-    onImportFiles(files, "copy");
+    void runImport(() => onImportFiles(files, "copy"));
   };
 
   const cardProps = (book: ShelfBook): BookshelfCardItemProps => ({
@@ -401,7 +459,7 @@ export function BookshelfView({
       setSelecting(true);
       setSelectedIds(new Set([pressedBook.id]));
     },
-    onOpenActions: setActiveMenuBook,
+    onOpenActions: (book) => setBookSheet({ kind: "actions", book }),
   });
 
   return (
@@ -415,11 +473,11 @@ export function BookshelfView({
       onDragEnter={(event) => {
         event.preventDefault();
         dragDepthRef.current += 1;
-        setIsDraggingFiles(true);
+        if (!importingNote) setIsDraggingFiles(true);
       }}
       onDragOver={(event) => {
         event.preventDefault();
-        event.dataTransfer.dropEffect = "copy";
+        event.dataTransfer.dropEffect = importingNote ? "none" : "copy";
       }}
       onDragLeave={(event) => {
         event.preventDefault();
@@ -438,95 +496,134 @@ export function BookshelfView({
         className="hidden"
         onChange={(event) => {
           const files = Array.from(event.target.files ?? []);
-          if (files.length > 0) onImportFiles(files, "copy");
+          if (files.length > 0) void runImport(() => onImportFiles(files, "copy"));
           event.target.value = "";
         }}
       />
 
       <BookshelfDropOverlay
+        importingNote={importingNote}
         isDraggingFiles={isDraggingFiles}
         dropNotice={dropNotice}
-        onDismiss={() => setDropNotice(null)}
+        onDismiss={dismissNotice}
       />
 
-      {books.length === 0 ? (
+      <BookshelfToolbar
+        empty={books.length === 0}
+        importing={Boolean(importingNote)}
+        matchCount={matches.length}
+        visibleCount={visibleBooks.length}
+        searchOpen={searchOpen}
+        filter={filter}
+        groups={groups}
+        selecting={selecting}
+        selectedCount={visibleSelection.size}
+        batchBusy={batchBusy || removeBusy}
+        allVisibleSelected={allVisibleSelected}
+        viewMode={viewMode}
+        sortBy={sortBy}
+        viewMenuOpen={viewMenuOpen}
+        importMenuOpen={importMenuOpen}
+        onFilterChange={(filter) => changePreferences({ filter })}
+        onOpenGroups={() => openGroupManager()}
+        onExitSelection={exitMultiSelect}
+        onSelectAllVisible={() => {
+          if (!batchLock.current) invalidateBatch();
+          setSelectedIds(
+            allVisibleSelected ? new Set() : new Set(visibleBooks.map((book) => book.id)),
+          );
+        }}
+        onToggleViewMenu={() => {
+          setViewMenuOpen((open) => !open);
+          setImportMenuOpen(false);
+        }}
+        onToggleImportMenu={() => {
+          setImportMenuOpen((open) => !open);
+          setViewMenuOpen(false);
+        }}
+        onViewModeChange={(mode) => {
+          changePreferences({ viewMode: mode });
+          setViewMenuOpen(false);
+        }}
+        onSortChange={(sort) => {
+          changePreferences({ sortBy: sort });
+          setViewMenuOpen(false);
+        }}
+        onStartSelecting={() => {
+          setSelecting(true);
+          setViewMenuOpen(false);
+        }}
+        onImportCopy={() => {
+          setImportMenuOpen(false);
+          triggerCopyImport();
+        }}
+        onImportLink={() => {
+          setImportMenuOpen(false);
+          void runImport(() => onImportNativePicker("link"));
+        }}
+        onImportFolder={() => {
+          setImportMenuOpen(false);
+          void runImport(onImportNativeFolder);
+        }}
+        onToggleSearch={() => {
+          setViewMenuOpen(false);
+          setImportMenuOpen(false);
+          if (searchOpen) closeSearch();
+          else setSearch(EMPTY_SEARCH);
+        }}
+        onAssignSelected={() => {
+          if (!batchLock.current && visibleSelection.size) openGroupManager();
+        }}
+        onMarkSelectedFinished={() =>
+          void runBatch((ids) => onMarkFinished(ids, true)).catch(() =>
+            setDropNotice("标记失败，请重试。"),
+          )
+        }
+        onRemoveSelected={() =>
+          void runBatch(onRemoveBooks).catch(() =>
+            setDropNotice("部分书籍可能未移除，请核对书架后重试。"),
+          )
+        }
+      />
+      {isOffline ? (
+        <div className="mb-3">
+          <OfflineBanner />
+        </div>
+      ) : null}
+
+      {initialState === "loading" ? (
+        <p
+          role="status"
+          className="ps-ui-label m-0 py-12 text-center text-[14px] text-[var(--ink-secondary)]"
+        >
+          正在加载书架…
+        </p>
+      ) : initialState === "error" ? (
+        <div role="alert">
+          <EmptyPlate
+            title="书架加载失败"
+            primaryAction={
+              onRetryShelf && (
+                <button
+                  type="button"
+                  className="ps-action-btn ps-focus-inset ps-pressable"
+                  onClick={retryShelf}
+                >
+                  重试
+                </button>
+              )
+            }
+          />
+        </div>
+      ) : books.length === 0 ? (
         <BookshelfEmptyHero
+          importing={Boolean(importingNote)}
           onImport={triggerCopyImport}
           onGoCoReading={onGoCoReading}
           onGoByosRestore={onGoByosRestore}
         />
       ) : (
         <>
-          <BookshelfToolbar
-            matchCount={matches.length}
-            visibleCount={visibleBooks.length}
-            searchOpen={searchOpen}
-            filter={filter}
-            groups={groups}
-            selecting={selecting}
-            selectedCount={visibleSelection.size}
-            batchBusy={batchBusy}
-            allVisibleSelected={allVisibleSelected}
-            viewMode={viewMode}
-            sortBy={sortBy}
-            viewMenuOpen={viewMenuOpen}
-            importMenuOpen={importMenuOpen}
-            onFilterChange={(filter) => changePreferences({ filter })}
-            onOpenGroups={() => openGroupManager()}
-            onExitSelection={exitMultiSelect}
-            onSelectAllVisible={() => {
-              if (!batchLock.current) invalidateBatch();
-              setSelectedIds(
-                allVisibleSelected ? new Set() : new Set(visibleBooks.map((book) => book.id)),
-              );
-            }}
-            onToggleViewMenu={() => {
-              setViewMenuOpen((open) => !open);
-              setImportMenuOpen(false);
-            }}
-            onToggleImportMenu={() => {
-              setImportMenuOpen((open) => !open);
-              setViewMenuOpen(false);
-            }}
-            onViewModeChange={(mode) => {
-              changePreferences({ viewMode: mode });
-              setViewMenuOpen(false);
-            }}
-            onSortChange={(sort) => {
-              changePreferences({ sortBy: sort });
-              setViewMenuOpen(false);
-            }}
-            onStartSelecting={() => {
-              setSelecting(true);
-              setViewMenuOpen(false);
-            }}
-            onImportCopy={() => {
-              setImportMenuOpen(false);
-              triggerCopyImport();
-            }}
-            onImportLink={() => {
-              setImportMenuOpen(false);
-              setDropNotice(null);
-              onImportNativePicker("link");
-            }}
-            onImportFolder={() => {
-              setImportMenuOpen(false);
-              setDropNotice(null);
-              onImportNativeFolder();
-            }}
-            onToggleSearch={() => {
-              setViewMenuOpen(false);
-              setImportMenuOpen(false);
-              if (searchOpen) closeSearch();
-              else setSearch(EMPTY_SEARCH);
-            }}
-            onAssignSelected={() => {
-              if (!batchLock.current && visibleSelection.size) openGroupManager();
-            }}
-            onMarkSelectedFinished={() => runBatch((ids) => onMarkFinished(ids, true))}
-            onRemoveSelected={() => runBatch(onRemoveBooks)}
-          />
-
           {searchOpen ? (
             <div className="mb-3">
               <div className="flex min-h-[44px] items-center gap-2 border-b border-[var(--border-hair)] bg-transparent px-1">
@@ -538,26 +635,26 @@ export function BookshelfView({
                   value={query}
                   onChange={(event) => changeSearch({ ...search, query: event.target.value })}
                   placeholder="筛选书名、作者或简介"
-                  className="ps-ui-label min-h-[44px] min-w-[44px] flex-1 border-0 bg-transparent text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
+                  className="ps-ui-label min-h-[44px] min-w-[44px] flex-1 rounded-[5px] border-0 bg-transparent px-1 text-[14px] text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
                   autoFocus
                 />
                 <button
                   type="button"
                   aria-label="收起搜索"
                   onClick={closeSearch}
-                  className="ps-focus-inset ps-touch-btn ps-ui-label border-0 bg-transparent text-[12px] text-[var(--ink-secondary)] cursor-pointer"
+                  className="ps-focus-inset ps-touch-btn ps-ui-label min-h-[44px] min-w-[44px] rounded-[5px] border-0 bg-transparent text-[12px] text-[var(--ink-secondary)] cursor-pointer"
                 >
                   收起
                 </button>
                 <button
                   type="button"
                   onClick={onOpenGlobalSearch}
-                  className="ps-focus-inset ps-ui-label min-h-[44px] shrink-0 border-0 border-b border-[var(--accent-vermilion)] bg-transparent px-1.5 text-[12px] text-[var(--ink-primary)] cursor-pointer"
+                  className="ps-focus-inset ps-ui-label min-h-[44px] min-w-[44px] shrink-0 rounded-[5px] border-0 bg-transparent px-1.5 text-[12px] text-[var(--accent-vermilion-ink)] cursor-pointer"
                 >
                   全库搜索
                 </button>
               </div>
-              <div className="flex flex-wrap gap-x-3">
+              <div className="-mx-1 flex min-w-0 flex-nowrap gap-x-3 overflow-x-auto overscroll-x-contain p-1 empty:hidden [&>select]:shrink-0 [&>select]:basis-auto">
                 <ShelfFacetSelect
                   label="作者"
                   options={authors}
@@ -573,18 +670,7 @@ export function BookshelfView({
               </div>
             </div>
           ) : null}
-          {isOffline ? (
-            <div className="mb-3">
-              <OfflineBanner />
-            </div>
-          ) : null}
-          {importingNote ? (
-            <div className="mb-3 flex min-h-[44px] items-center gap-2.5 rounded-[12px] border border-[var(--ps-border-card)] bg-[var(--bg-sheet)] px-3.5 text-[13px] text-[var(--ink-secondary)]">
-              <span className="motion-safe:animate-pulse h-2 w-2 rounded-full bg-[var(--accent-vermilion)]" />
-              <span className="ps-ui-label">{importingNote}</span>
-            </div>
-          ) : null}
-          {!selecting && continueBook ? (
+          {!selecting && !searchOpen && continueBook ? (
             <ContinueReadingBanner
               book={continueBook}
               recentBooks={recentBooks}
@@ -597,12 +683,12 @@ export function BookshelfView({
               icon={filter === "coreading" ? "users" : "search"}
               title="没有符合条件的书"
               description={
-                hasSearchConditions
-                  ? "试试其他关键词、作者或格式。"
-                  : "清除筛选后，可以查看书架上的全部藏书。"
+                hasSearchConditions ? "试试其他关键词、作者或格式。" : "清除筛选即可查看全部书籍。"
               }
               primaryAction={
-                <ArictiaButton
+                <button
+                  type="button"
+                  className="ps-action-btn ps-focus-inset ps-pressable"
                   onClick={() => {
                     if (hasSearchConditions) {
                       changeSearch(EMPTY_SEARCH);
@@ -613,14 +699,14 @@ export function BookshelfView({
                     closeSearch();
                   }}
                 >
-                  {hasSearchConditions ? "清除搜索条件" : "清除筛选"}
-                </ArictiaButton>
+                  {hasSearchConditions ? "清除搜索" : "清除筛选"}
+                </button>
               }
             />
           ) : (
             <div
               ref={cardsRef}
-              className={viewMode === "list" ? "flex flex-col gap-2.5" : "ps-shelf-grid"}
+              className={viewMode === "list" ? "flex flex-col" : "ps-shelf-grid"}
               data-density={viewMode === "large" ? "large" : "normal"}
               data-large-text={largeText ? "true" : "false"}
             >
@@ -642,79 +728,78 @@ export function BookshelfView({
                 setLimit((current) => current + BATCH_SIZE);
               }}
             >
-              显示更多（余 {matches.length - visibleBooks.length} 本）
+              显示更多（剩余 {matches.length - visibleBooks.length} 本）
             </button>
           ) : null}
         </>
       )}
 
-      <BookshelfOverlays
-        activeMenuBook={activeMenuBook && liveBook}
-        detailBook={detailBook && liveBook}
-        editBook={editBook && liveBook}
-        groupDialogOpen={groupDialogOpen}
-        groupTargetIds={groupTargetIds}
-        groups={groups}
-        onCloseActions={() => setActiveMenuBook(null)}
-        onCloseDetail={() => setDetailBook(null)}
-        onCloseEdit={() => setEditSession(null)}
-        onCloseGroups={() => closeGroups(true)}
-        onOpenBook={(book) => {
-          setDetailBook(null);
-          onOpenBook(book);
-        }}
-        onOpenBookAtLocation={onOpenBookAtLocation}
-        onLoadBookJourney={onLoadBookJourney}
-        onOpenDetail={() => {
-          setDetailBook(activeMenuBook);
-          setActiveMenuBook(null);
-        }}
-        onEditMetadata={() => openEditMetadata(activeMenuBook ?? detailBook)}
-        onManageGroups={() => {
-          const book = activeMenuBook ?? detailBook;
-          if (book) openGroupManager([book.id]);
-        }}
-        onDownload={async (book) => {
-          setActiveMenuBook(null);
-          setDetailBook(null);
-          await onDownloadCoReading(book.coReadingBookId ?? book.id);
-        }}
-        onRelink={async (book) => {
-          setActiveMenuBook(null);
-          setDetailBook(null);
-          await onRelinkFile(book.id);
-        }}
-        onToggleFinished={async (book) => {
-          setActiveMenuBook(null);
-          setDetailBook(null);
-          await onMarkFinished([book.id], !book.isFinished);
-        }}
-        onResetProgress={async (book) => {
-          setActiveMenuBook(null);
-          setDetailBook(null);
-          await onResetProgress(book.id);
-        }}
-        onRemove={async (book) => {
-          setActiveMenuBook(null);
-          setDetailBook(null);
-          await onRemoveBooks([book.id]);
-        }}
-        onSaveMetadata={async (book, { coverDataUrl, ...metadata }) => {
-          const saved = await onUpdateMetadata(book.id, {
-            ...metadata,
-            ...(coverDataUrl !== undefined && { coverUrl: coverDataUrl }),
-          });
-          if (saved !== false)
-            setEditSession((current) => (current?.id === editSession?.id ? null : current));
-        }}
-        onCreateGroup={onCreateGroup}
-        onDeleteGroup={onDeleteGroup}
-        onAssignGroup={(ids, groupId) => {
-          if (!groupDialog?.batch) return onAssignGroup(ids, groupId);
-          if (groupDialog.id !== groupSequence.current) return Promise.resolve();
-          return runBatch((targets) => onAssignGroup(targets, groupId));
-        }}
-      />
+      {liveBook || groupDialogOpen ? (
+        <Suspense fallback={null}>
+          <BookshelfOverlays
+            activeMenuBook={bookSheet?.kind === "actions" ? liveBook : null}
+            detailBook={bookSheet?.kind === "detail" ? liveBook : null}
+            editBook={editBook && liveBook}
+            groupDialogOpen={groupDialogOpen}
+            groupTargetIds={groupTargetIds}
+            groups={groups}
+            onCloseActions={closeBookSheet}
+            onCloseDetail={closeBookSheet}
+            onCloseEdit={() => setEditSession(null)}
+            onCloseGroups={() => closeGroups(true)}
+            onOpenBook={(book) => {
+              closeBookSheet();
+              onOpenBook(book);
+            }}
+            onOpenBookAtLocation={onOpenBookAtLocation}
+            onLoadBookJourney={onLoadBookJourney}
+            onOpenDetail={() => {
+              if (liveBook) setBookSheet({ kind: "detail", book: liveBook });
+            }}
+            onEditMetadata={() => openEditMetadata(liveBook)}
+            onManageGroups={() => {
+              if (liveBook) openGroupManager([liveBook.id]);
+            }}
+            onDownload={async (book) => {
+              await onDownloadCoReading(book.coReadingBookId ?? book.id);
+              closeBookSheet();
+            }}
+            onRelink={async (book) => {
+              closeBookSheet();
+              await onRelinkFile(book.id).catch(() => setDropNotice("关联文件失败，请重试。"));
+            }}
+            onToggleFinished={async (book) => {
+              closeBookSheet();
+              await onMarkFinished([book.id], !book.isFinished).catch(() =>
+                setDropNotice("标记失败，请重试。"),
+              );
+            }}
+            onResetProgress={async (book) => {
+              closeBookSheet();
+              await onResetProgress(book.id).catch(() =>
+                setDropNotice("重置阅读进度失败，请重试。"),
+              );
+            }}
+            onRemove={removeBook}
+            removeBusy={removeBusy}
+            onSaveMetadata={async (book, { coverDataUrl, ...metadata }) => {
+              const saved = await onUpdateMetadata(book.id, {
+                ...metadata,
+                ...(coverDataUrl !== undefined && { coverUrl: coverDataUrl }),
+              });
+              if (saved !== false)
+                setEditSession((current) => (current?.id === editSession?.id ? null : current));
+            }}
+            onCreateGroup={onCreateGroup}
+            onDeleteGroup={onDeleteGroup}
+            onAssignGroup={(ids, groupId) => {
+              if (!groupDialog?.batch) return onAssignGroup(ids, groupId);
+              if (groupDialog.id !== groupSequence.current) return Promise.resolve();
+              return runBatch((targets) => onAssignGroup(targets, groupId));
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

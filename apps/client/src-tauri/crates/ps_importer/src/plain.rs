@@ -1,6 +1,5 @@
 use super::*;
 use std::sync::OnceLock;
-const MAX_LINE_BYTES: usize = 1024 * 1024;
 const CHUNK_SPLIT_BYTES: usize = 1024 * 1024;
 fn heading_regex() -> &'static regex::Regex {
     static RE: OnceLock<regex::Regex> = OnceLock::new();
@@ -94,79 +93,100 @@ fn format_chunk_title(base: &str, part: usize) -> String {
     }
 }
 
-pub(super) fn read_text_line<R: BufRead>(reader: &mut R, raw: &mut Vec<u8>) -> Result<usize> {
-    raw.clear();
-    let mut consumed = 0usize;
-    loop {
-        let buf = reader.fill_buf()?;
-        if buf.is_empty() {
-            return Ok(consumed);
+// Fresh imports discover boundaries. Restore and re-decode replay the stored
+// paragraph counts, even if the new encoding changes heading recognition.
+pub(super) struct TxtChapters<R> {
+    lines: txt::TextLines<R>,
+    pending: Option<txt::TextLine>,
+    base_title: String,
+    part: usize,
+    size: usize,
+}
+
+impl<R: BufRead> TxtChapters<R> {
+    pub fn new(reader: R) -> Self {
+        Self {
+            lines: txt::TextLines::new(reader),
+            pending: None,
+            base_title: String::new(),
+            part: 0,
+            size: 0,
         }
-        if let Some(pos) = buf.iter().position(|&b| b == b'\n' || b == b'\r') {
-            let term = buf[pos];
-            ensure!(raw.len() + pos < MAX_LINE_BYTES, "line too long");
-            raw.extend_from_slice(&buf[..pos]);
-            reader.consume(pos + 1);
-            consumed += pos + 1;
-            if term == b'\r' {
-                let next = reader.fill_buf()?;
-                if next.first() == Some(&b'\n') {
-                    reader.consume(1);
-                    consumed += 1;
-                }
+    }
+
+    fn next_line(&mut self) -> Result<Option<txt::TextLine>> {
+        if let Some(line) = self.pending.take() {
+            return Ok(Some(line));
+        }
+        let mut indent_bytes = 0;
+        while let Some(mut line) = self.lines.next()? {
+            ensure!(!line.text.contains('\0'), "invalid TXT encoding");
+            // A discarded prefix of whitespace doesn't turn the first visible
+            // text into a continuation. Keep counting its bytes for part splits.
+            if indent_bytes != 0 {
+                line.continuation = false;
+                line.len += indent_bytes;
             }
-            return Ok(consumed);
+            if !line.trimmed().is_empty() {
+                return Ok(Some(line));
+            }
+            indent_bytes = if line.more { line.len } else { 0 };
         }
-        let n = buf.len();
-        ensure!(raw.len() + n <= MAX_LINE_BYTES, "line too long");
-        raw.extend_from_slice(buf);
-        reader.consume(n);
-        consumed += n;
+        Ok(None)
+    }
+
+    fn read(&mut self, count: Option<usize>) -> Result<Option<(String, Vec<String>)>> {
+        let mut lines = Vec::new();
+        while let Some(line) = self.next_line()? {
+            let s = line.trimmed();
+            let heading = !line.continuation && !line.more && is_txt_heading(s);
+            if lines.is_empty() {
+                if self.part == 0
+                    || heading
+                    || (!line.continuation && self.size < CHUNK_SPLIT_BYTES)
+                {
+                    self.base_title = s.trim_start_matches('#').trim().chars().take(100).collect();
+                    self.part = 1;
+                } else if !line.continuation {
+                    self.part += 1;
+                }
+                self.size = 0;
+            } else if count.is_none() && (heading || self.size >= CHUNK_SPLIT_BYTES) {
+                self.pending = Some(line);
+                break;
+            }
+            self.size += line.len;
+            lines.push(s.to_owned());
+            if count == Some(lines.len()) {
+                break;
+            }
+        }
+        ensure!(count.is_none_or(|n| n == lines.len()), "TXT layout changed");
+        Ok((!lines.is_empty()).then(|| (format_chunk_title(&self.base_title, self.part), lines)))
+    }
+
+    pub fn chapter(&mut self, count: usize) -> Result<(String, Vec<String>)> {
+        self.read(Some(count))?.context("TXT layout changed")
+    }
+
+    pub fn finish(mut self) -> Result<()> {
+        ensure!(self.next_line()?.is_none(), "TXT layout changed");
+        Ok(())
     }
 }
 
 pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Result<Meta> {
-    let mut raw_line = Vec::with_capacity(1024);
-    let mut base_title = String::new();
-    let mut part_index = 1usize;
-    let mut lines = Vec::new();
-    let mut size = 0usize;
     if !md {
-        loop {
-            let len = read_text_line(reader, &mut raw_line)?;
-            if len == 0 {
-                break;
-            }
-            let line_str = std::str::from_utf8(&raw_line).context("invalid utf-8")?;
-            let s = line_str.trim();
-            if s.is_empty() {
-                continue;
-            }
-            let is_heading = is_txt_heading(s);
-            if is_heading && !lines.is_empty() {
-                sink.plain(&format_chunk_title(&base_title, part_index), &lines)?;
-                lines.clear();
-                size = 0;
-                part_index = 1;
-            } else if !is_heading && size >= CHUNK_SPLIT_BYTES && !lines.is_empty() {
-                sink.plain(&format_chunk_title(&base_title, part_index), &lines)?;
-                lines.clear();
-                size = 0;
-                part_index += 1;
-            }
-            if is_heading || base_title.is_empty() {
-                base_title = s.trim_start_matches('#').trim().chars().take(100).collect();
-                if is_heading {
-                    part_index = 1;
-                }
-            }
-            lines.push(s.to_owned());
-            size += len;
-        }
-        if !lines.is_empty() {
-            sink.plain(&format_chunk_title(&base_title, part_index), &lines)?;
+        let mut chapters = TxtChapters::new(reader);
+        while let Some((title, lines)) = chapters.read(None)? {
+            sink.plain(&title, &lines)?;
         }
     } else {
+        let mut reader = txt::TextLines::new(reader);
+        let mut base_title = String::new();
+        let mut part_index = 1usize;
+        let mut lines = Vec::new();
+        let mut size = 0usize;
         let mut fence_bytes = 0;
         let mut fence: Option<(u8, usize)> = None;
         let mut code_lines: Vec<String> = Vec::new();
@@ -179,15 +199,12 @@ pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Res
             }
         };
 
-        loop {
-            let len = read_text_line(reader, &mut raw_line)?;
-            if len == 0 {
-                break;
-            }
-            let line_str = std::str::from_utf8(&raw_line).context("invalid utf-8")?;
+        while let Some(line) = reader.next()? {
+            let len = line.len;
+            let line_str = line.text.as_str();
 
             if let Some((fch, flen)) = fence {
-                if is_fence_close(line_str, fch, flen) {
+                if !line.continuation && is_fence_close(line_str, fch, flen) {
                     fence = None;
                     let block = code_lines.join("\n");
                     if base_title.is_empty() && !block.is_empty() {
@@ -224,7 +241,9 @@ pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Res
                 continue;
             }
 
-            if let Some(open) = parse_fence_open(line_str) {
+            if !line.continuation
+                && let Some(open) = parse_fence_open(line_str)
+            {
                 flush_para(&mut para_buf, &mut lines, &mut size);
                 if size >= CHUNK_SPLIT_BYTES && !lines.is_empty() {
                     sink.plain(&format_chunk_title(&base_title, part_index), &lines)?;
@@ -236,14 +255,21 @@ pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Res
                 continue;
             }
 
-            let s = line_str.trim();
+            let s = line.trimmed();
             if s.is_empty() {
                 flush_para(&mut para_buf, &mut lines, &mut size);
                 continue;
             }
 
-            let md_heading = parse_md_chapter_heading(line_str);
-            let txt_heading = md_heading.is_none() && !s.starts_with('#') && is_txt_heading(s);
+            let md_heading = if line.continuation {
+                None
+            } else {
+                parse_md_chapter_heading(line_str)
+            };
+            let txt_heading = !line.continuation
+                && md_heading.is_none()
+                && !s.starts_with('#')
+                && is_txt_heading(s);
             let is_heading = md_heading.is_some() || txt_heading;
 
             if is_heading {
@@ -260,7 +286,7 @@ pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Res
                 continue;
             }
 
-            if is_md_block_start(s) || para_buf.len() >= CHUNK_SPLIT_BYTES {
+            if (!line.continuation && is_md_block_start(s)) || para_buf.len() >= CHUNK_SPLIT_BYTES {
                 flush_para(&mut para_buf, &mut lines, &mut size);
             }
 
@@ -275,7 +301,7 @@ pub(super) fn parse(reader: &mut impl BufRead, sink: &mut Sink, md: bool) -> Res
                 base_title = s.trim_start_matches('#').trim().chars().take(100).collect();
             }
 
-            if !para_buf.is_empty() {
+            if !line.continuation && !para_buf.is_empty() {
                 para_buf.push('\n');
             }
             para_buf.push_str(s);

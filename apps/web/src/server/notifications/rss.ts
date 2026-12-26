@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import type { LibsqlClient } from "../db/index.ts";
 import { resolveSiteOrigin } from "../seo/sitemap.ts";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../reading/drawer.ts";
-import { READING_GATE_SQL } from "../reading/permissions.ts";
+import { readingNotificationSql } from "../reading/permissions.ts";
 
 type Reader = Pick<LibsqlClient, "execute">;
 
@@ -148,14 +148,7 @@ export async function renderInboxRss(client: Reader, token: string): Promise<str
                                                 WHERE c.id = mb.target_id AND c.visibility = 'published') END
                          AND w.visibility = 'published'
                     ))
-                    OR (mb.target_type = 'book_chapter' AND EXISTS (
-                      SELECT 1 FROM reading_chapters ch
-                      JOIN reading_books b ON b.id = ch.book_id
-                      LEFT JOIN reading_enrollments enr ON enr.book_id = b.id AND enr.user_id = n.recipient_user_id
-                       WHERE ch.id = mb.target_id AND b.status <> 'taken_down' AND b.deleted_at IS NULL
-                         AND (${READING_GATE_SQL}
-                              OR (enr.id IS NULL AND mb.user_id = n.recipient_user_id))
-                    ))
+                    OR (mb.target_type = 'book_chapter' AND ${readingNotificationSql()})
                   )
               ))
               OR (n.target_type='askbox' AND ${notificationAccess()} AND EXISTS (SELECT 1 FROM askbox_items i WHERE i.id=n.target_id AND ${published(false)}))

@@ -1,4 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
+import { unstable_rethrow } from "next/navigation";
+import { connection } from "next/server";
 import sanitizeHtml from "sanitize-html";
 import {
   MOBILE_V3_ENDPOINTS,
@@ -14,6 +16,7 @@ import {
 import { sanitizeWorkHtml } from "../../lib/server/workskin-sandbox";
 import { notificationAccess } from "../askbox/policy";
 import { withWriteTransaction } from "../auth/identity";
+import { enforceActionRateLimit } from "../auth/rate-limit";
 import { getSessionActor } from "../auth/session";
 import { schedulePendingTagDrain } from "../cache/drain";
 import { mergePendingTagsInTransaction } from "../cache/pending-tags";
@@ -24,7 +27,11 @@ import { normalizeAnthologySlugs } from "../queries/anthology";
 import { loadAllPublicBulletins } from "../queries/home";
 import { loadSalonThreadDetailView } from "../queries/salon";
 import { WITHDRAWN_BUBBLE_PLACEHOLDER } from "../reading/bubbles";
-import { READING_GATE_SQL, readingInteractionSql } from "../reading/permissions";
+import {
+  READING_GATE_SQL,
+  readingInteractionSql,
+  readingNotificationSql,
+} from "../reading/permissions";
 import { PERSONAL_COLLECTION_TAG } from "../salon/collections";
 import { createSalonReply } from "../salon/write";
 import { plainText } from "../works/adjacent";
@@ -46,12 +53,18 @@ class ApiError extends Error {
     readonly status: number,
     readonly code: MobileErrorCodeV3,
     readonly currentRevision?: number,
+    readonly retryAfterSec?: number,
   ) {
     super(code);
   }
 }
-function fail(status: number, code: MobileErrorCodeV3, revision?: number): never {
-  throw new ApiError(status, code, revision);
+function fail(
+  status: number,
+  code: MobileErrorCodeV3,
+  revision?: number,
+  retryAfterSec?: number,
+): never {
+  throw new ApiError(status, code, revision, retryAfterSec);
 }
 function missing(): never {
   return fail(404, "not_found");
@@ -65,6 +78,7 @@ function failure(error: ApiError) {
         code: error.code,
         message: error.code,
         retryable: error.status === 429 || error.status >= 500,
+        ...(error.retryAfterSec === undefined ? {} : { retryAfterSec: error.retryAfterSec }),
         ...(error.currentRevision === undefined
           ? {}
           : { details: { currentRevision: error.currentRevision } }),
@@ -92,6 +106,40 @@ function queryInput(request: Request) {
   return raw;
 }
 
+const MAX_JSON_BODY_BYTES = 5 * 1024 * 1024 + 16 * 1024;
+
+async function readBoundedJson(request: Request): Promise<unknown> {
+  if (Number(request.headers.get("content-length")) > MAX_JSON_BODY_BYTES) {
+    void request.body?.cancel().catch(() => undefined);
+    fail(413, "payload_too_large");
+  }
+  const reader = request.body?.getReader();
+  if (!reader) fail(400, "invalid_input");
+  const decoder = new TextDecoder();
+  let size = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      // Count bytes before decoding, even when Content-Length is absent or inaccurate.
+      size += value.byteLength;
+      if (size > MAX_JSON_BODY_BYTES) {
+        void reader.cancel().catch(() => undefined);
+        fail(413, "payload_too_large");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (error) {
+    unstable_rethrow(error);
+    if (error instanceof ApiError) throw error;
+    fail(400, "invalid_input");
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 // The registry owns authentication policy, input parsing and the final strict DTO boundary.
 function endpoint<I extends MobileV3EndpointId>(
   id: I,
@@ -99,9 +147,10 @@ function endpoint<I extends MobileV3EndpointId>(
 ) {
   const spec = MOBILE_V3_ENDPOINTS.find((entry) => entry.id === id)!;
   return async (request: Request) => {
+    // NextRequest has a request scope. Direct callers also pass plain Web Requests.
+    if ("nextUrl" in request) await connection();
     async function dispatch(ctx: Viewer) {
-      const raw =
-        spec.method === "GET" ? queryInput(request) : await request.json().catch(() => null);
+      const raw = spec.method === "GET" ? queryInput(request) : await readBoundedJson(request);
       const parsed = spec.input.safeParse(raw);
       if (!parsed.success) fail(400, "invalid_input");
       const data = await run(ctx, parsed.data as MobileV3Request<I>, request);
@@ -116,7 +165,13 @@ function endpoint<I extends MobileV3EndpointId>(
       );
       return response.status === 401 ? failure(new ApiError(401, "unauthorized")) : response;
     } catch (error) {
-      return failure(error instanceof ApiError ? error : new ApiError(500, "internal_error"));
+      unstable_rethrow(error);
+      const apiError = error instanceof ApiError ? error : new ApiError(500, "internal_error");
+      if (apiError.status === 500) {
+        // Only log registry constants. Exception text can contain request or account data.
+        console.error(id, apiError.code);
+      }
+      return failure(apiError);
     }
   };
 }
@@ -162,6 +217,13 @@ function mutation<I extends Mutation>(
         if (id === "POST circle/shares") return readShare(db, ctx.user, saved.kind, saved.id);
         return saved;
       }
+      const limited = await enforceActionRateLimit(db, {
+        scopeKey: `mobile_circle_write:${ctx.user}`,
+        actionType: "mobile_circle_write",
+        limit: 60,
+        windowMs: 60_000,
+      });
+      if (!limited.allowed) fail(429, "rate_limited", undefined, limited.retryAfterSeconds);
       const result = await run({ ...ctx, db }, input);
       MOBILE_V3_ENDPOINTS.find((e) => e.id === id)!.output.parse({
         version: "v3",
@@ -189,17 +251,36 @@ function mutation<I extends Mutation>(
   });
 }
 
-async function page(db: DB, input: CursorPageRequest, source: string, args: Args, numeric = false) {
+async function page(
+  db: DB,
+  input: CursorPageRequest,
+  source: string,
+  args: Args,
+  uniqueSequence = false,
+) {
   const limit = input.limit ?? 30;
   const cursor = input.cursor;
-  if (cursor && typeof cursor.sortKey !== (numeric ? "number" : "string"))
-    fail(400, "invalid_cursor");
-  const where = cursor ? "WHERE (sort_key,ref)<(?,?)" : "";
-  if (cursor) args.push(cursor.sortKey, cursor.id);
+  let where = "";
+  if (cursor) {
+    if (uniqueSequence) {
+      // Circle's seq is unique. Its cursor ID may have been redacted after revocation.
+      if (typeof cursor.sortKey !== "number") fail(400, "invalid_cursor");
+      where = "WHERE sort_key<?";
+      args.push(cursor.sortKey);
+    } else {
+      if (typeof cursor.sortKey !== "string") fail(400, "invalid_cursor");
+      where = "WHERE (sort_key,ref)<(?,?)";
+      args.push(cursor.sortKey, cursor.id);
+    }
+  }
   const { rows } = await db.execute({
     sql: `SELECT * FROM (${source}) ${where} ORDER BY sort_key DESC,ref DESC LIMIT ?`,
     args: [...args, limit + 1],
   });
+  return pageResult(rows, limit);
+}
+
+function pageResult(rows: Row[], limit: number) {
   const last = rows[limit - 1];
   return {
     rows: rows.slice(0, limit),
@@ -231,7 +312,21 @@ const liveItems = `circle_book_list_items i JOIN local_reading_shares s
 const nonempty = `EXISTS(SELECT 1 FROM ${liveItems} WHERE i.list_id=l.id AND i.user_id=l.user_id)`;
 const publicList = "l.visibility IN ('public','members_only') AND l.deleted_at IS NULL";
 
+function listCardQuery(ids: string[], owner?: string) {
+  return {
+    sql: `SELECT l.id,l.title AS list_title,l.description,l.visibility,l.revision,i.share_id,i.recommendation,${fields}
+      FROM ${liveItems} JOIN circle_book_lists l ON i.list_id=l.id AND i.user_id=l.user_id
+      WHERE l.id IN (SELECT value FROM json_each(?)) AND l.deleted_at IS NULL
+       AND ${owner ? "l.user_id=?" : publicList} ORDER BY l.id,i.sort_order`,
+    args: owner ? [JSON.stringify(ids), owner] : [JSON.stringify(ids)],
+  };
+}
+
 async function listCards(db: DB, ids: string[], owner?: string) {
+  return buildListCards(ids.length ? (await db.execute(listCardQuery(ids, owner))).rows : []);
+}
+
+function buildListCards(rows: Row[]) {
   const cards = new Map<
     string,
     {
@@ -244,14 +339,6 @@ async function listCards(db: DB, ids: string[], owner?: string) {
       items: { shareId: string; recommendation: string; book: ReturnType<typeof metadata> }[];
     }
   >();
-  if (!ids.length) return cards;
-  const { rows } = await db.execute({
-    sql: `SELECT l.id,l.title AS list_title,l.description,l.visibility,l.revision,i.share_id,i.recommendation,${fields}
-      FROM ${liveItems} JOIN circle_book_lists l ON i.list_id=l.id AND i.user_id=l.user_id
-      WHERE l.id IN (SELECT value FROM json_each(?)) AND l.deleted_at IS NULL
-       AND ${owner ? "l.user_id=?" : publicList} ORDER BY l.id,i.sort_order`,
-    args: owner ? [JSON.stringify(ids), owner] : [JSON.stringify(ids)],
-  });
   for (const row of rows) {
     const listId = String(row.id);
     let card = cards.get(listId);
@@ -556,12 +643,7 @@ export const reactExcerptV3 = mutation(
   async ({ db, user }, { excerptRef, desiredState, entityKind }) => {
     if (entityKind === "list" || entityKind === "salon") {
       if (entityKind === "salon") {
-        const target = (
-          await db.execute({
-            sql: `SELECT channel FROM (${salonSource(user)}) WHERE ref=?`,
-            args: [user, user, excerptRef],
-          })
-        ).rows[0];
+        const target = (await db.execute(salonByRef(user, excerptRef))).rows[0];
         if (!target) missing();
         const channel =
           target.channel === "notes" || target.channel === "threads" ? target.channel : "folios";
@@ -708,42 +790,55 @@ async function feedInteractions(db: DB, visible: Row[], user: string) {
   return byEntry;
 }
 
-export const feedV3 = device("GET circle/feed", async ({ db, user }, input) => {
-  const { rows, nextCursor } = await page(
-    db,
-    input,
-    `SELECT f.seq sort_key,f.entity_ref ref,f.kind,f.created_at activity_at,
-    m.display_name,m.quote_exact,m.note_text bubble_note,b.slug,ch.chapter_index,
-      COALESCE(m.user_id,x.user_id,l.user_id) AS actor,
-      ${excerptFields}
-    FROM mobile_circle_feed f
+const feedKeys =
+  "f.seq sort_key,f.entity_ref ref,f.kind,COALESCE(m.user_id,x.user_id,l.user_id) actor";
+const visibleFeed = `FROM mobile_circle_feed f
     LEFT JOIN margin_bubbles m ON f.kind='bubble' AND m.id=f.entity_ref
     LEFT JOIN reading_chapters ch ON m.target_id=ch.id
     LEFT JOIN reading_books b ON b.id=ch.book_id
-    LEFT JOIN users viewer ON viewer.id=?
+    JOIN users viewer ON viewer.id=? AND viewer.status='active' AND viewer.is_active=1
     LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=viewer.id
     LEFT JOIN circle_book_lists l ON f.kind='list' AND l.id=f.entity_ref
     LEFT JOIN local_reading_excerpts x ON f.kind='excerpt' AND x.id=f.entity_ref
     LEFT JOIN local_reading_shares s ON s.id=x.share_id AND s.user_id=x.user_id
     LEFT JOIN users u ON u.id=COALESCE(l.user_id,x.user_id)
-    WHERE (? IS NULL OR f.kind=?) AND (
+    WHERE (
       (f.kind='bubble' AND m.target_type='book_chapter' AND m.visibility='co_reading_shared' AND m.note_text<>?
        AND (f.root_ref IS NULL OR m.target_id=f.root_ref) AND ${readingInteractionSql()})
       OR (f.kind='excerpt' AND ${visibleExcerpt} AND s.policy_mask>0 AND (f.root_ref IS NULL OR x.share_id=f.root_ref))
-      OR (f.kind='list' AND ${publicList} AND ${nonempty}))`,
-    [user, input.kind ?? null, input.kind ?? null, WITHDRAWN_BUBBLE_PLACEHOLDER],
+      OR (f.kind='list' AND ${publicList} AND ${nonempty}))`;
+
+export const feedV3 = device("GET circle/feed", async ({ db, user }, input) => {
+  const gateArgs = [user, WITHDRAWN_BUBBLE_PLACEHOLDER];
+  const { rows, nextCursor } = await page(
+    db,
+    input,
+    `SELECT ${feedKeys} ${visibleFeed} AND (? IS NULL OR f.kind=?)`,
+    [...gateArgs, input.kind ?? null, input.kind ?? null],
     true,
   );
-  const lists = await listCards(
-    db,
-    rows.filter((r) => r.kind === "list").map((r) => String(r.ref)),
-  );
+  if (!rows.length) return { items: [], nextCursor };
   const interactions = await feedInteractions(db, rows, user);
   const badges = await loadPublicAccountBadges(
     db,
     rows.map((row) => String(row.actor)),
   );
-  const items = rows
+  // Reapply the same gates to this page after enrichment. Read list children and
+  // the final projection in one snapshot so a withdrawn share cannot leak either.
+  const listIds = rows.filter((row) => row.kind === "list").map((row) => String(row.ref));
+  const liveQuery = {
+    sql: `SELECT ${feedKeys},f.created_at activity_at,m.display_name,m.quote_exact,
+      m.note_text bubble_note,b.slug,ch.chapter_index,${excerptFields}
+      ${visibleFeed} AND f.seq IN (SELECT value FROM json_each(?)) ORDER BY f.seq DESC`,
+    args: [...gateArgs, JSON.stringify(rows.map((row) => row.sort_key))],
+  };
+  const [live, children] = listIds.length
+    ? await db.batch([liveQuery, listCardQuery(listIds)], "read")
+    : [await db.execute(liveQuery)];
+  if (!live) fail(500, "internal_error");
+  const lists = buildListCards(children?.rows ?? []);
+  const items = live.rows
+    .filter((row) => interactions.has(`${row.kind}:${row.ref}`))
     .map((row) => {
       const activity = {
         ...interactions.get(`${row.kind}:${row.ref}`),
@@ -767,6 +862,10 @@ export const feedV3 = device("GET circle/feed", async ({ db, user }, input) => {
       return list ? { ...activity, list } : null;
     })
     .filter(Boolean);
+  // seq is unique. Keep advancing even when the boundary item vanished, without
+  // returning its revoked entity ref in the cursor.
+  if (nextCursor && !live.rows.some((row) => row.sort_key === nextCursor.sortKey))
+    return { items, nextCursor: { sortKey: nextCursor.sortKey, id: String(nextCursor.sortKey) } };
   return { items, nextCursor };
 });
 
@@ -1060,15 +1159,21 @@ export const workV3 = endpoint("GET powlshaw/library/work", async ({ db }, input
   };
 });
 
-const collectionKind = `CASE WHEN p.prefix_tag='${PERSONAL_COLLECTION_TAG}' OR p.channel='folios' THEN 'folio' WHEN p.channel='notes' THEN 'note' ELSE 'thread' END`;
+const collectionPost = `p.prefix_tag='${PERSONAL_COLLECTION_TAG}' OR p.channel='folios'`;
+const collectionKind = `CASE WHEN ${collectionPost} THEN 'folio' WHEN p.channel='notes' THEN 'note' ELSE 'thread' END`;
 
-function salonSource(user: string | null, detail = false) {
+function salonSource(user: string | null, sort: "recent" | "reply", detail = false) {
   const works = user ? "IN ('published','members_only')" : "='published'";
   const posts = user ? "IN ('public','members_only')" : "='public'";
   const snapshot = "CASE WHEN json_valid(p.source_ref_json) THEN p.source_ref_json ELSE '{}' END";
   const field = (key: string) => `json_extract(${snapshot},'$.${key}')`;
-  return `SELECT p.id ref,p.is_pinned||':'||p.last_activity_at sort_key,${collectionKind} kind,p.title,
-    p.display_name author,p.visibility,p.created_at,p.updated_at,NULL slug,NULL version,
+  // createSalonReply and deleteSalonReply maintain this in their write transaction.
+  const lastReplyAt = "COALESCE(p.last_activity_at,p.created_at)";
+  const postKey = `p.is_pinned||':'||${sort === "reply" ? lastReplyAt : "p.created_at"}`;
+  const published = "COALESCE(w.initial_published_at,w.created_at)";
+  const workKey = `w.folio_pinned||':'||${published}`;
+  const postFields = `p.id ref,${postKey} sort_key,${collectionKind} kind,p.title,
+    p.display_name author,p.visibility,p.created_at,${lastReplyAt} last_reply_at,p.updated_at,NULL slug,NULL version,
     CASE WHEN ${field("targetType")}='book_chapter' THEN 0
          WHEN ${field("targetType")}='work_chapter' THEN EXISTS(
            SELECT 1 FROM work_chapters c WHERE c.work_id=p.source_work_id
@@ -1078,8 +1183,9 @@ function salonSource(user: string | null, detail = false) {
     ${detail ? "p.body_markdown" : "substr(p.body_markdown,1,160)"} summary,
     p.body_markdown,p.body_html,p.source_ref_json,p.source_work_id,p.referenced_work_ids_json,p.collection_notes_json,
     p.user_id,p.prefix_tag,p.channel,p.replies_count reply_count,p.is_pinned pinned,
-    CASE WHEN p.channel='threads' THEN '\u8BA8\u8BBA' ELSE '\u968F\u7B14' END category_label
-    FROM salon_posts p WHERE p.deleted_at IS NULL AND p.is_collapsed=0 AND p.channel IN ('notes','threads','folios') AND p.visibility ${posts}
+    CASE WHEN ${collectionPost} THEN '${PERSONAL_COLLECTION_TAG}'
+         WHEN p.channel='threads' THEN '讨论' ELSE '随笔' END category_label`;
+  const postGate = `p.deleted_at IS NULL AND p.is_collapsed=0 AND p.channel IN ('notes','threads','folios') AND p.visibility ${posts}
     AND (p.source_ref_json IS NULL OR json_valid(p.source_ref_json))
     AND CASE
       WHEN ${field("targetType")}='book_chapter' THEN
@@ -1093,15 +1199,77 @@ function salonSource(user: string | null, detail = false) {
           AND (COALESCE(${field("targetType")},'')<>'work_chapter' OR EXISTS(SELECT 1 FROM work_chapters c
             WHERE c.work_id=w.id AND c.slug=${field("chapterSlug")} AND c.visibility ${works})))
       ELSE 1
-    END
-    UNION ALL SELECT 'work:'||w.slug,w.folio_pinned||':'||COALESCE(w.initial_published_at,w.created_at),'folio',w.title,
+    END`;
+  const workFields = `'work:'||w.slug ref,${workKey} sort_key,'folio' kind,w.title,
       NULL,CASE WHEN w.visibility='published' THEN 'public' ELSE 'members_only' END,
-      COALESCE(w.initial_published_at,w.created_at),NULL,w.slug,w.version,w.visibility='published',
+      ${published},NULL,NULL,w.slug,w.version,w.visibility='published',
       ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),w.content_html)" : "NULL"} body,
       ${detail ? "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,2000))" : "COALESCE(NULLIF(w.subtitle_hook,''),substr(w.content_html,1,160))"} summary,
       COALESCE(NULLIF(w.subtitle_hook,''),w.content_html),w.content_html,NULL,NULL,NULL,NULL,
-      NULL,NULL,NULL,0,w.folio_pinned,'\u5408\u96C6' category_label
-      FROM works w WHERE w.folio_listed=1 AND w.visibility ${works}`;
+      NULL,NULL,NULL,0,w.folio_pinned,'个人发布' category_label`;
+  const workGate = `w.folio_listed=1 AND w.visibility ${works}`;
+  return { postFields, postGate, postKey, workFields, workGate, workKey, published };
+}
+
+function salonByRef(user: string | null, ref: string, detail = false) {
+  const { postFields, postGate, workFields, workGate } = salonSource(user, "recent", detail);
+  return {
+    sql: `SELECT ${detail ? postFields : "p.channel"} FROM salon_posts p WHERE p.id=? AND ${postGate}
+      UNION ALL SELECT ${detail ? workFields : "NULL"} FROM works w WHERE w.slug=? AND ${workGate}`,
+    args: [ref, user, user, ref.startsWith("work:") ? ref.slice(5) : null],
+  };
+}
+
+async function salonPage(
+  db: DB,
+  user: string | null,
+  input: MobileV3Request<"GET powlshaw/salon/list">,
+) {
+  const { kind, month, cursor, sort = "recent", limit = 30 } = input;
+  if (cursor && typeof cursor.sortKey !== "string") fail(400, "invalid_cursor");
+  const { postFields, postGate, postKey, workFields, workGate, workKey, published } = salonSource(
+    user,
+    sort,
+  );
+  const args: Args = [user, user];
+  const order = "ORDER BY sort_key DESC,ref DESC LIMIT ?";
+  function bounds(created: string, key: string, ref: string) {
+    let sql = "";
+    if (month) {
+      sql += ` AND ${created} GLOB ?`;
+      args.push(`${month}-*`);
+    }
+    if (cursor) {
+      sql += ` AND (${key},${ref})<(?,?)`;
+      args.push(cursor.sortKey, cursor.id);
+    }
+    args.push(limit + 1);
+    return sql;
+  }
+  let channel = "";
+  if (kind === "folio") channel = ` AND (${collectionPost})`;
+  else if (kind) {
+    channel = " AND p.channel=? AND p.prefix_tag IS NOT ?";
+    args.push(kind === "note" ? "notes" : "threads", PERSONAL_COLLECTION_TAG);
+  }
+  // Bound each branch before merging narrow keys. Only the winning IDs need bodies.
+  const posts = `SELECT * FROM (SELECT p.id ref,${postKey} sort_key,NULL work_slug
+    FROM salon_posts p WHERE ${postGate}${channel}${bounds("p.created_at", postKey, "p.id")} ${order})`;
+  const includeWorks = !kind || kind === "folio";
+  const works = includeWorks
+    ? `UNION ALL SELECT * FROM (SELECT 'work:'||w.slug ref,${workKey} sort_key,w.slug work_slug
+      FROM works w WHERE ${workGate}${bounds(published, workKey, "'work:'||w.slug")} ${order})`
+    : "";
+  const workRows = includeWorks
+    ? `UNION ALL SELECT ${workFields} FROM winners k JOIN works w ON w.slug=k.work_slug`
+    : "";
+  const { rows } = await db.execute({
+    sql: `WITH winners AS (${posts} ${works} ${order})
+      SELECT ${postFields} FROM winners k JOIN salon_posts p ON p.id=k.ref WHERE k.work_slug IS NULL
+      ${workRows} ORDER BY sort_key DESC,ref DESC`,
+    args: [...args, limit + 1],
+  });
+  return pageResult(rows, limit);
 }
 
 type SalonRich = {
@@ -1318,18 +1486,13 @@ function postCard(
     likeCount: rich.likeCount,
     viewerLiked: rich.viewerLiked,
     replyCount: Number(row.reply_count ?? 0),
+    lastReplyAt: row.last_reply_at == null ? null : String(row.last_reply_at),
     pinned: Number(row.pinned ?? 0) === 1,
     categoryLabel: String(row.category_label ?? ""),
   };
 }
 export const salonListV3 = endpoint("GET powlshaw/salon/list", async ({ db, user }, input) => {
-  const { rows, nextCursor } = await page(
-    db,
-    input,
-    `SELECT * FROM (${salonSource(user)}) WHERE (? IS NULL OR kind=?)
-      AND (? IS NULL OR substr(created_at,1,7)=?)`,
-    [user, user, input.kind ?? null, input.kind ?? null, input.month ?? null, input.month ?? null],
-  );
+  const { rows, nextCursor } = await salonPage(db, user, input);
   const names = await penNames(
     db,
     rows.filter((r) => r.slug).map((r) => String(r.slug)),
@@ -1353,13 +1516,7 @@ async function actorFor({ db, token }: Viewer) {
 }
 export const salonDetailV3 = endpoint("GET powlshaw/salon/detail", async (ctx, input) => {
   const { db, user } = ctx;
-  const row =
-    (
-      await db.execute({
-        sql: `SELECT * FROM (${salonSource(user, true)}) WHERE ref=?`,
-        args: [user, user, input.postRef],
-      })
-    ).rows[0] ?? missing();
+  const row = (await db.execute(salonByRef(user, input.postRef, true))).rows[0] ?? missing();
   if (row.slug) {
     const names = await penNames(db, [String(row.slug)]);
     const rich = (await salonRichRows(db, [row], user)).get(String(row.ref))!;
@@ -1483,10 +1640,7 @@ export const inboxV3 = device("GET inbox/list", async ({ db, user }, input) => {
     WHERE n.recipient_user_id=? AND (?='all' OR n.read_at IS NULL) AND (? IS NULL OR n.recipient_author_id=?)
     AND ${notificationAccess()} AND (n.target_type<>'bubble' OR EXISTS(
       SELECT 1 FROM margin_bubbles mb WHERE mb.id=n.target_id AND mb.note_text<>?
-      AND (mb.target_type<>'book_chapter' OR EXISTS(SELECT 1 FROM reading_chapters ch
-        JOIN reading_books b ON b.id=ch.book_id LEFT JOIN reading_enrollments enr ON enr.book_id=b.id AND enr.user_id=n.recipient_user_id
-        WHERE ch.id=mb.target_id AND b.status<>'taken_down' AND b.deleted_at IS NULL
-          AND (${READING_GATE_SQL} OR (enr.id IS NULL AND mb.user_id=n.recipient_user_id))))))`,
+      AND (mb.target_type<>'book_chapter' OR ${readingNotificationSql()})))`,
     [user, input.filter ?? "all", authorId, authorId, WITHDRAWN_BUBBLE_PLACEHOLDER],
   );
   return {

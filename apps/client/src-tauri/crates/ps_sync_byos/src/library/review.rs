@@ -165,7 +165,108 @@ fn matches_text(db: &Connection, row: &Value, loc: &Value) -> Result<bool> {
     }))
 }
 
+// Merge a complete entity at a time, independent of archive order. Trial,
+// confirmation and direct restore use exactly the same admission decisions.
+pub(super) fn merge_table(
+    db: &Connection,
+    table: &str,
+    mut review: Option<&mut BackupReview>,
+) -> Result<()> {
+    let mut keys = db
+        .prepare_cached("SELECT DISTINCT entity FROM restore_input WHERE kind=? ORDER BY entity")?;
+    let mut input = db.prepare_cached(
+        "SELECT data FROM restore_input WHERE kind=? AND entity=? ORDER BY rowid",
+    )?;
+    // An archive may contain dependent rows without the parent book. Check
+    // the destination too, even when no metadata was available to validate.
+    let mut invalid = db.prepare_cached(
+        "SELECT 1 FROM restore_invalid WHERE id=?1
+         UNION ALL SELECT 1 FROM local_books WHERE id=?1
+           AND (status='taken_down' OR availability='quarantine')",
+    )?;
+    let mut incoming_head = db.prepare_cached(
+        "SELECT 1 FROM journal_ops o JOIN restore_batch b ON b.id=o.id
+         WHERE o.entity=? AND o.live=1",
+    )?;
+    let mut batch = db.prepare_cached("INSERT OR IGNORE INTO restore_batch VALUES(?)")?;
+    for key in keys.query_map([table], |r| r.get::<_, String>(0))? {
+        let entity = key?;
+        let before = applied(db, &entity)?;
+        if before.is_some() {
+            db.execute_batch("SAVEPOINT backup_entity")?;
+        }
+        let mut admitted = false;
+        let mut rows = input.query(params![table, entity])?;
+        while let Some(r) = rows.next()? {
+            let op: Operation = serde_json::from_str(&r.get::<_, String>(0)?)?;
+            if invalid.exists([op.book_id()])?
+                || !locator_available(db, &op)?
+                || (table == "preferences" && op.row["key"] == "golden_metadata")
+                || (table == "marks" && !op.deleted() && op.row["owned"] != 1)
+            {
+                continue;
+            }
+            admitted = true;
+            batch.execute([&op.operation_id])?;
+            if table == "marks"
+                && op.deleted()
+                && let Some(stats) = review.as_deref_mut()
+            {
+                stats.visit_mark_deletion(db, op)?;
+            } else {
+                merge(db, op)?;
+            }
+        }
+        let Some(base) = before else { continue };
+        if admitted {
+            let live = live_versions(db, &entity)?;
+            if !incoming_head.exists([&entity])? {
+                // An old archive can contain just the retired base of an
+                // unapplied cloud edit. It must not fork or project that edit.
+                db.execute_batch("ROLLBACK TO backup_entity")?;
+            } else if live.iter().all(|(op, _)| same_value(op, &base.0)) {
+                // No change. Discard the entire incoming chain, including
+                // trigger writes, but retain the existing book for file repair
+                // and the existing mark for notes-only duplicate detection.
+                db.execute_batch("ROLLBACK TO backup_entity")?;
+                if matches!(table, "local_books" | "marks") {
+                    batch.execute([&base.0.operation_id])?;
+                }
+            } else if let Some((equivalent, _)) =
+                live.iter().find(|(op, _)| same_value(op, &base.0))
+            {
+                // The backup may join a branch that superseded the applied
+                // hash without changing its value, alongside another edit.
+                if !live.iter().any(|(_, hash)| hash == &base.1) {
+                    remember(db, equivalent)?;
+                }
+            } else if !live
+                .iter()
+                .any(|(op, _)| op.table == "marks" && op.deleted())
+            {
+                // Even a causal successor from a backup requires consent to
+                // replace local content. Preserve the applied value as a fork
+                // of that base, without claiming the backup as its parent.
+                let local = descendant(base.0.clone(), &writer(db)?, &[base])?;
+                enqueue(db, local)?;
+            }
+        }
+        db.execute_batch("RELEASE backup_entity")?;
+    }
+    Ok(())
+}
+
 impl BackupReview {
+    pub(crate) fn record_conflicts(&mut self, db: &Connection) -> Result<()> {
+        // Equal counts do not imply the same versions were reviewed.
+        let mut st = db.prepare("SELECT data FROM journal_conflicts ORDER BY id")?;
+        for data in st.query_map([], |r| r.get::<_, String>(0))? {
+            self.changes.update(Sha256::digest(data?.as_bytes()));
+            self.conflicts += 1;
+        }
+        Ok(())
+    }
+
     // Mark tombstones take effect in merge itself, before materialization.
     pub(crate) fn visit_mark_deletion(&mut self, db: &Connection, op: Operation) -> Result<()> {
         let id = field(&op.row, "id");
@@ -242,10 +343,14 @@ impl BackupReview {
         let mut existing = db.prepare(
             "SELECT book_id,locator_json,quote,note FROM marks WHERE owned=1 AND state='active'",
         )?;
+        let mut imported = HashSet::new();
         let mut cursor = existing.query([])?;
         while let Some(r) = cursor.next()? {
             let row = json!({"book_id":r.get::<_,Option<String>>(0)?,"locator_json":r.get::<_,Option<String>>(1)?,"quote":r.get::<_,Option<String>>(2)?,"note":r.get::<_,Option<String>>(3)?});
             if let Some(loc) = location(&row) {
+                if let Some(source) = loc["sourceMarkId"].as_str() {
+                    imported.insert((field(&row, "book_id"), source.to_owned()));
+                }
                 seen.insert(signature(&row, &loc));
             }
         }
@@ -276,12 +381,13 @@ impl BackupReview {
                 continue;
             }
             self.notes.unmatched -= 1;
-            if !seen.insert(signature(&row, &loc)) {
+            if imported.contains(&(book.clone(), id.clone())) || !seen.insert(signature(&row, &loc))
+            {
                 self.notes.duplicates += 1;
                 continue;
             }
             loc["bookId"] = json!(book);
-            loc["id"] = json!(id);
+            loc["sourceMarkId"] = json!(id);
             loc["exact"] = row["quote"].clone();
             loc["visibility"] = json!("private_self");
             row["visibility"] = json!("private_self");
@@ -297,9 +403,22 @@ impl BackupReview {
     }
     pub(crate) fn add_notes(self, db: &Connection, undo: &mut NoteUndo) -> Result<()> {
         let cols = columns(db, "marks")?;
-        for row in self.rows {
+        for mut row in self.rows {
+            // Allocate only after checking the preview. An undone copy has its
+            // own permanent tombstone, so a later import also needs a fresh id.
+            let id: String =
+                db.query_row("SELECT 'import_' || lower(hex(randomblob(16)))", [], |r| {
+                    r.get(0)
+                })?;
+            let mut loc = location(&row).context("missing import locator")?;
+            ensure!(row["id"] != id);
+            row["id"] = json!(id);
+            loc["id"] = json!(id);
+            if loc.get("markId").is_some() {
+                loc["markId"] = json!(id);
+            }
+            row["locator_json"] = json!(loc.to_string());
             ensure!(insert_row(db, "marks", &cols, &row)? == 1);
-            let id = field(&row, "id");
             let saved = note(db, &cols, &id)?.context("missing note")?;
             undo.inserted
                 .push((id, digest(serde_json::to_vec(&saved)?)));

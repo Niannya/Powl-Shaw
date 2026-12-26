@@ -82,7 +82,10 @@ fn notes_are_private_exact_idempotent_and_undo_keeps_subsequent_edits() -> Resul
     let repeated = preview_library(&b, bytes.as_slice())?;
     assert_eq!(repeated.notes.matched, 0);
     assert_eq!(count(&b)?, 2);
-    b.db.execute("UPDATE marks SET note='edit' WHERE id='a'", [])?;
+    let imported_a: String =
+        b.db.query_row("SELECT id FROM marks WHERE note='灯'", [], |r| r.get(0))?;
+    assert_ne!(imported_a, "a");
+    b.db.execute("UPDATE marks SET note='edit' WHERE id=?", [&imported_a])?;
     assert_eq!(undo.undo(&b)?, 1);
     assert_eq!(undo.undo(&b)?, 0);
     assert_eq!(count(&b)?, 1);

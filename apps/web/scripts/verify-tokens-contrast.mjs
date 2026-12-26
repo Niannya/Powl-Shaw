@@ -3,8 +3,19 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import postcss from "postcss";
-import { converter, formatHex, wcagContrast } from "culori";
+import culori from "culori/require";
+import {
+  DAY_READING_PAPERS,
+  HIGHLIGHT_SWATCHES,
+  INTERFACE_PAPERS,
+  NIGHT_READING_PAPERS,
+  getReadingSurfaceCssVars,
+  resolveRailSurfaceHex,
+  resolveReadingPaperPalette,
+} from "../../client/src/lib/v3-tokens.ts";
 
+// Use Culori's single-file bundle to keep CLI startup cheap on Windows.
+const { converter, formatHex, wcagContrast } = culori;
 const toRgb = converter("rgb");
 const toOklab = converter("oklab");
 
@@ -308,8 +319,9 @@ function checkPalette(tokens, palette, label, issues) {
 
 // Resolve the two-colour OKLab surface recipes used by the gate. Compositing
 // translucent strokes over their canvas is a separate sRGB operation.
-function surface(tokens, name) {
+function surface(tokens, name, base) {
   const value = tokens[name]?.replace(/var\((--[\w-]+)\)/g, (_, key) => tokens[key]);
+  if (value?.trim().toLowerCase() === "transparent" && base) return base;
   if (/^#[\da-f]{6}$/.test(value)) return value;
   const mix = value?.match(/^color-mix\(in oklab, (#[\da-f]{6}) ([\d.]+)%, (#[\da-f]{6})\)$/);
   if (!mix) throw new Error("Unsupported colour for " + name + ": " + value);
@@ -522,14 +534,20 @@ function checkDimPalette(audit, label, paper, marks, sheet, level, issues) {
   }
 }
 
-async function auditMobileSources(root, issues, prefix = "apps/mobile/src/") {
-  let entries;
-  try {
-    entries = await readdir(root, { recursive: true, withFileTypes: true });
-  } catch (error) {
-    if (error.code === "ENOENT" && error.path === root) return 0;
-    throw error;
+// Bound open files and memory while preserving the scan's diagnostic order.
+async function* readSources(files, preloaded) {
+  const batchSize = 12;
+  for (let i = 0; i < files.length; i += batchSize) {
+    const batch = files.slice(i, i + batchSize);
+    const sources = await Promise.all(
+      batch.map((path) => preloaded?.get(path) ?? readFile(path, "utf8")),
+    );
+    for (const [index, path] of batch.entries()) yield [path, sources[index]];
   }
+}
+
+async function auditMobileSources(root, issues, prefix, preloaded) {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
   const rules = [
     ["small-caps", /\bfont-?variant-?caps["']?\s*:\s*["']?(?:all-)?small-caps\b/i],
     ["grain", /--washi-grain-image\b(?!\s*:)/],
@@ -540,18 +558,19 @@ async function auditMobileSources(root, issues, prefix = "apps/mobile/src/") {
     ["oklch", /color-mix\(\s*in\s+oklch\b/i],
     ["lucide", /\b(?:from|import|require)\s*(?:\(\s*)?["']lucide-react(?:["']|\/)/],
   ];
-  let scanned = 0;
+  const files = [];
   for (const entry of entries) {
     if (!entry.isFile() || !/\.(?:[cm]?[jt]sx?|s?css|less|html?|vue|svelte)$/i.test(entry.name))
       continue;
-    const path = join(entry.parentPath, entry.name);
+    files.push(join(entry.parentPath, entry.name));
+  }
+  for await (const [path, raw] of readSources(files, preloaded)) {
     const rel = relative(root, path).replaceAll("\\", "/");
-    const source = stripCommentsPreserveLines(await readFile(path, "utf8"), rel.endsWith(".css"));
+    const source = stripCommentsPreserveLines(raw, rel.endsWith(".css"));
     const iconPrimitive =
       rel === "components/primitives/Icon.tsx" ||
       (rel === "components/primitives/index.tsx" &&
         /\bexport\s+(?:function|const)\s+Icon\b/.test(source));
-    scanned++;
     for (const [name, pattern] of rules) {
       if (name === "lucide" && iconPrimitive) continue;
       const match = pattern.exec(source);
@@ -561,18 +580,212 @@ async function auditMobileSources(root, issues, prefix = "apps/mobile/src/") {
       }
     }
   }
-  return scanned;
+  if (!files.length) issues.push("[scan] No source files in " + root);
+  return files.length;
+}
+
+// V3 inherits the web palette, then overrides the rail and calendar in CSS.
+// The reader sets its own inline properties, including the solved dim colors.
+function readClientRules(css) {
+  const rules = new Map();
+  postcss.parse(css).walkRules((rule) => {
+    for (const selector of rule.selectors) {
+      const values = rules.get(selector) ?? {};
+      rule.walkDecls(({ prop, value }) => {
+        values[prop] = value.replace(/\s+/g, " ");
+      });
+      rules.set(selector, values);
+    }
+  });
+  return rules;
+}
+
+function auditV3Contrast({ shellCss, readerCss, editorialCss }, web, issues) {
+  const shell = readClientRules(shellCss);
+  const reader = readClientRules(readerCss);
+  const editorial = readClientRules(editorialCss);
+  let assertions = 0;
+  let readingPalettes = 0;
+  const check = (label, color, bg, min = 4.5) => {
+    if (![color, bg].every((value) => /^#[\da-f]{6}$/i.test(value))) {
+      throw new Error("[v3] Missing or invalid color for " + label + ": " + color + " on " + bg);
+    }
+    const ratio = wcagContrast(color, bg);
+    assertions++;
+    if (ratio < min)
+      issues.push(`[v3] ${label}: ${ratio.toFixed(3)}:1 < ${min}:1 (${color} on ${bg})`);
+  };
+  function checkSurface(label, tokens, bg) {
+    for (const role of [
+      "--ink-primary",
+      "--ink-secondary",
+      "--ink-muted",
+      "--zone-salon-ink",
+      "--accent-vermilion-ink",
+    ]) {
+      check(label + " " + role, tokens[role], bg);
+    }
+    check(label + " --border-control", tokens["--border-control"], bg, 3);
+  }
+  function requireKeys(label, keys, expected) {
+    if (!isDeepStrictEqual(keys.sort(), expected.sort())) {
+      throw new Error("[v3] Incomplete " + label + " matrix: " + keys.join(", "));
+    }
+  }
+  requireKeys(
+    "interface",
+    INTERFACE_PAPERS.map((p) => p.key),
+    ["washi", "porcelain", "dawn", "gallery"],
+  );
+  requireKeys(
+    "day",
+    DAY_READING_PAPERS.map((p) => p.key),
+    ["default", "warm", "sage", "mist", "sepia"],
+  );
+  requireKeys(
+    "night",
+    NIGHT_READING_PAPERS.map((p) => p.key),
+    ["default", "warm", "sage", "indigo", "obsidian"],
+  );
+  requireKeys(
+    "marks",
+    HIGHLIGHT_SWATCHES.map((s) => s.color),
+    ["red", "green", "yellow", "gray"],
+  );
+
+  const darkRoot = ':root[data-theme="dark"]';
+  for (const paper of INTERFACE_PAPERS) {
+    const selector = `[data-paper="${paper.key}"]`;
+    const day = { ...web.get(":root"), ...web.get(":root" + selector), ...shell.get(":root") };
+    const night = {
+      ...day,
+      ...web.get(darkRoot),
+      ...web.get(darkRoot + selector),
+      ...shell.get(darkRoot),
+      ...shell.get(darkRoot + selector),
+    };
+    for (const [mode, tokens] of [
+      ["day", day],
+      ["night", night],
+    ]) {
+      const label = paper.key + " " + mode;
+      const palette = paper[mode];
+      for (const name of ["page", "sheet", "whisper"]) {
+        check(label + " native " + name, palette.ink, palette[name]);
+        checkSurface(label + " " + name, tokens, tokens["--bg-" + name]);
+      }
+      check(
+        label + " native rail",
+        palette.ink,
+        resolveRailSurfaceHex(paper.key, mode === "night"),
+      );
+      checkSurface(label + " rail", tokens, tokens["--ps-surface-rail"]);
+      for (const tier of [1, 2, 3]) {
+        check(
+          label + " calendar " + tier,
+          tokens["--ink-primary"],
+          surface(tokens, "--ps-cal-tier" + tier),
+        );
+      }
+      const background = (selector, base = tokens["--bg-page"]) =>
+        surface({ ...tokens, background: editorial.get(selector)?.background }, "background", base);
+      checkSurface(label + " Library", tokens, background(".ps-library-surface"));
+      check(
+        label + " Library stripe",
+        tokens["--accent-vermilion"],
+        background(".ps-library-entry"),
+        3,
+      );
+      const salonPreview = background(".ps-salon-entry[data-preview]");
+      check(label + " Salon stripe", tokens["--zone-salon-accent"], salonPreview, 3);
+      check(
+        label + " Salon tag",
+        tokens["--zone-salon-ink"],
+        background(".ps-salon-tag", salonPreview),
+      );
+      for (const name of ["canvas", "cite", "reply"]) {
+        const bg = surface(tokens, "--surface-salon-" + name);
+        check(label + " Salon " + name, tokens["--zone-salon-ink"], bg);
+        check(label + " Salon " + name + " control", tokens["--border-control"], bg, 3);
+      }
+    }
+  }
+
+  const fill = reader.get('.reader-mark[data-style="fill"]')?.["--fill"];
+  if (fill !== "color-mix(in oklab, var(--mark-hue) var(--ps-fill-strength), var(--bg-sheet))") {
+    issues.push("[v3] Unexpected reader highlight mix: " + fill);
+  }
+  for (const { color } of HIGHLIGHT_SWATCHES) {
+    const rule = reader.get(`.reader-mark[data-color="${color}"]`);
+    const stroke = `var(--ps-mark-${color})`;
+    if (
+      rule?.["--mark-stroke"] !== stroke ||
+      rule["--mark-hue"] !== `var(--ps-fill-${color}, ${stroke})`
+    ) {
+      issues.push("[v3] Missing reader mark binding for " + color);
+    }
+  }
+  for (const isDark of [false, true]) {
+    const papers = isDark ? NIGHT_READING_PAPERS : DAY_READING_PAPERS;
+    const strength = isDark ? 24 : 36;
+    for (const { key } of papers) {
+      for (const extraDim of isDark ? [0, 15, 30, 45] : [0]) {
+        const label = `${isDark ? "night" : "day"} ${key} dim=${extraDim}%`;
+        const palette = resolveReadingPaperPalette({
+          isDark,
+          dayPaper: isDark ? "default" : key,
+          nightPaper: isDark ? key : "obsidian",
+          extraDim,
+        });
+        if (
+          palette.key !== key ||
+          palette.extraDim !== extraDim ||
+          palette.theme !== (isDark ? "dark" : "light")
+        ) {
+          issues.push("[v3] Incorrect resolved reading palette for " + label);
+        }
+        const tokens = getReadingSurfaceCssVars(palette);
+        const sheet = tokens["--bg-sheet"];
+        checkSurface(label + " sheet", tokens, sheet);
+        checkSurface(label + " whisper", tokens, tokens["--bg-whisper"]);
+        readingPalettes++;
+        const actual = tokens["--ps-fill-strength"];
+        if (actual !== strength + "%" && !(extraDim && actual === "14%")) {
+          throw new Error("[v3] Unexpected fill strength for " + label + ": " + actual);
+        }
+        for (const { color } of HIGHLIGHT_SWATCHES) {
+          const stroke = tokens["--ps-mark-" + color];
+          check(label + " " + color + " stroke", stroke, sheet, 3);
+          // Check the rendered fill and retain the full 24% stress case for
+          // every dim tier, even when the runtime reduces the mix to 14%.
+          for (const pct of new Set([parseFloat(actual), strength])) {
+            const bg = mixOklabOnBackdrop(tokens["--ps-fill-" + color], pct, sheet);
+            check(`${label} ${color} ${pct}% fill`, tokens["--ink-primary"], bg);
+          }
+        }
+      }
+    }
+  }
+  return { assertions, readingPalettes };
 }
 
 export async function verifyTokensContrast() {
   const webRoot = fileURLToPath(new URL("..", import.meta.url));
   const srcRoot = join(webRoot, "src");
-  const tokensPath = join(srcRoot, "styles", "tokens.css");
-  const zoneTokensPath = join(srcRoot, "config", "zone-tokens.ts");
-
-  const [tokensCss, zoneTokensTs] = await Promise.all([
-    readFile(tokensPath, "utf8"),
-    readFile(zoneTokensPath, "utf8"),
+  const clientRoot = join(webRoot, "../client/src");
+  // Structural checks and static scans must see the same source text.
+  const preloaded = new Map();
+  async function preload(path) {
+    const source = await readFile(path, "utf8");
+    preloaded.set(path, source);
+    return source;
+  }
+  const [tokensCss, zoneTokensTs, shellCss, readerCss, editorialCss] = await Promise.all([
+    preload(join(srcRoot, "styles/tokens.css")),
+    preload(join(srcRoot, "config/zone-tokens.ts")),
+    preload(join(clientRoot, "styles/v3-tokens.css")),
+    preload(join(clientRoot, "reader/reader.css")),
+    preload(join(clientRoot, "features/powlshaw/powlshaw-editorial.css")),
   ]);
 
   const issues = [];
@@ -1118,10 +1331,9 @@ export async function verifyTokensContrast() {
 
   // 4. Full-source Layer 0 static scan across `apps/web/src/**`
   const sourceFiles = await listSourceFiles(srcRoot);
-  for (const filePath of sourceFiles) {
+  for await (const [filePath, raw] of readSources(sourceFiles, preloaded)) {
     const rel = relative(webRoot, filePath).replaceAll("\\", "/");
     const isCss = rel.endsWith(".css");
-    const raw = await readFile(filePath, "utf8");
     const clean = stripCommentsPreserveLines(raw, isCss);
     const lines = clean.split(/\r?\n/);
 
@@ -1199,10 +1411,12 @@ export async function verifyTokensContrast() {
       }
 
       // Enforce 5-zone whitelist on `data-zone="..."`
-      for (const match of line.matchAll(/data-zone\s*=\s*["']([^"']+)["']/g)) {
-        const zone = match[1];
-        if (zone && !REGISTERED_ZONES.has(zone)) {
-          issues.push(`[scan:zone-whitelist] ${loc} uses unregistered data-zone="${zone}"`);
+      if (line.includes("data-zone")) {
+        for (const match of line.matchAll(/data-zone\s*=\s*["']([^"']+)["']/g)) {
+          const zone = match[1];
+          if (zone && !REGISTERED_ZONES.has(zone)) {
+            issues.push(`[scan:zone-whitelist] ${loc} uses unregistered data-zone="${zone}"`);
+          }
         }
       }
     }
@@ -1213,11 +1427,7 @@ export async function verifyTokensContrast() {
     issues,
     "apps/mobile/src/",
   );
-  const clientFiles = await auditMobileSources(
-    join(webRoot, "../client/src"),
-    issues,
-    "apps/client/src/",
-  );
+  const clientFiles = await auditMobileSources(clientRoot, issues, "apps/client/src/", preloaded);
   for (const p of V6_PAPERS) {
     for (const [mode, cfg, accent, pcts] of [
       ["day", p.day, "#b2342c", [8, 15, 24]],
@@ -1236,13 +1446,16 @@ export async function verifyTokensContrast() {
   const matrixAssertions = categories.reduce((sum, c) => sum + c.assertions, 0);
   const running = mobile.running.summary();
   const totalContrast = contrastChecks + matrixAssertions + running.assertions;
+  const legacyAssertions = totalContrast + mobile.paletteChecks;
+  const v3 = auditV3Contrast({ shellCss, readerCss, editorialCss }, rules, issues);
   if (
     contrastChecks < 1118 ||
     mobileGroups !== 404 ||
     matrixAssertions !== 1732 ||
     running.assertions !== 20 ||
     mobile.paletteChecks !== 30 ||
-    totalContrast < 2670
+    totalContrast < 2670 ||
+    legacyAssertions < 2924
   ) {
     issues.push("[contrast] incomplete web or mobile coverage");
   }
@@ -1257,13 +1470,15 @@ export async function verifyTokensContrast() {
     modesPerPaper: 2,
     surfacesPerMode: 3,
     webContrastChecks: contrastChecks,
-    contrastChecks: totalContrast,
+    contrastChecks: totalContrast + v3.assertions,
     mobileGroups,
     matrixAssertions,
     categories: [...categories, running],
     minChannel: mobile.minChannel,
     paletteChecks: mobile.paletteChecks,
-    totalAssertions: totalContrast + mobile.paletteChecks,
+    legacyAssertions,
+    v3,
+    totalAssertions: legacyAssertions + v3.assertions,
     mobileFiles,
     clientFiles,
     sourceFilesScanned: sourceFiles.length,
@@ -1279,5 +1494,5 @@ if (import.meta.main) {
       `[mobile] ${name} (${groups} groups, ${assertions} assertions) min ${ratios.join(" ")}`,
     );
   }
-  console.log("[verify-tokens-contrast] V6 + V2.3 0 violations:", JSON.stringify(summary));
+  console.log("[verify-tokens-contrast] V6 + V2.3 + V3 0 violations:", JSON.stringify(summary));
 }
