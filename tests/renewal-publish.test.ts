@@ -8,6 +8,7 @@ import { upsertReview } from "../apps/web/src/server/reviews/write";
 import { loadEventCountsById } from "../apps/web/src/server/events/queries";
 import { getReviewEventView } from "../apps/web/src/server/reviews/queries";
 import type { DatabaseHandle } from "../packages/db/src/client";
+import { historicalPenMatches } from "../apps/web/src/server/works/bylines";
 import { publishWork, type PublishWorkPayload } from "../apps/web/src/server/works/publish";
 import {
   P2_NOW,
@@ -906,9 +907,17 @@ describe("D77–D79 free publishing", () => {
       ["隐藏", true],
     ] as const) {
       const authorId = await seedAuthor(handle.client, { displayName });
-      const workId = await seedWork(handle.client, { visibility: "published" });
+      const workId = await seedWork(handle.client, {
+        visibility: "published",
+        slug: hidden ? "zzz" : "aaa",
+      });
       await seedWorkAuthor(handle.client, { authorId, workId, isRevealed: hidden ? 0 : 1 });
     }
+    // The catalog index can return equal-date works in reverse slug order.
+    expect(await historicalPenMatches(handle.client, ["隐藏", "未匹配", "同名", "隐藏"])).toEqual([
+      "隐藏",
+      "同名",
+    ]);
     const result = await publishWork(handle.client, {
       actorId,
       existingWorkId: null,
