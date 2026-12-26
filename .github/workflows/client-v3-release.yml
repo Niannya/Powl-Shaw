@@ -149,6 +149,7 @@ jobs:
           node scripts/verify-client-chunks.mjs
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
           pnpm verify
+          node --import ./scripts/ts-run.mjs apps/web/scripts/db-migrate.ts
           CIRCLE_NODE_TOTAL=2 pnpm build
       - name: Rust Workspace Format, Clippy & Unit Tests
         working-directory: apps/client/src-tauri
