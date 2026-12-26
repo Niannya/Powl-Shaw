@@ -770,6 +770,27 @@ html:has(.ps-reader-root) {
   }
 }
 
+/* Six 44px controls plus the capsule border fit in 266px. */
+.reader-selection {
+  container-type: inline-size;
+}
+@container (width < 320px) {
+  .ps-dock-swatches {
+    padding-inline: 0;
+  }
+  .ps-dock-swatches > div {
+    gap: 0;
+  }
+  .ps-dock-swatches > div > span {
+    display: none;
+  }
+}
+/* Leave the colour and delete buttons reachable after consecutive saves. */
+body:has([data-selection-bottom]) [data-toast-viewport] {
+  top: calc(var(--ps-safe-top, 0px) + 12px);
+  bottom: auto;
+}
+
 /* The dock's only More action on co-reading books is an unlinked excerpt. */
 [data-coreading-selection] .ps-dock-capsule > .grid {
   grid-template-columns: repeat(4, minmax(0, 1fr));

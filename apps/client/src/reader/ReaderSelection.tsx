@@ -169,9 +169,12 @@ function PositionedSelectionDock({
       <div
         ref={host}
         data-coreading-selection={props.isCoReading || undefined}
+        data-selection-bottom={
+          (layout && (layout.strip || layout.position.y > window.innerHeight / 2)) || undefined
+        }
         className={`fixed z-50 [&>.reader-selection]:static [&>.reader-selection]:w-full ${
           layout?.strip
-            ? "overflow-auto overscroll-contain rounded-t-[14px] bg-[var(--ps-surface-mist)] [&>.reader-selection]:min-w-[320px] [&_.ps-dock-capsule>span]:hidden"
+            ? "overflow-auto overscroll-contain rounded-t-[14px] bg-[var(--ps-surface-mist)] [&>.reader-selection]:min-w-[266px] [&_.ps-dock-capsule>span]:hidden"
             : ""
         }`}
         style={layout?.style ?? { visibility: "hidden" }}

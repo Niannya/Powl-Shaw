@@ -1240,6 +1240,7 @@ export function ToastViewport({
     <div
       role="region"
       aria-label="通知提示"
+      data-toast-viewport=""
       aria-live="polite"
       className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--ps-bottom-nav-h)+var(--ps-safe-bottom)+14px)] z-[60] flex flex-col items-center gap-2 px-4 sm:right-6 sm:bottom-6 sm:left-auto sm:items-end sm:px-0"
     >
