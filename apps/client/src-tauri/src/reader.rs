@@ -317,6 +317,55 @@ pub fn plain(html: &str) -> Vec<String> {
     }
     lines
 }
+/// Look up settings and the winning local cover in a single statement. Bind
+/// only the ids that survived the shelf query, including single-book edits.
+fn shelf_details(p: &Partition, books: &[ps_db::ShelfBook]) -> Result<HashMap<String, V>> {
+    let requested: Vec<_> = books
+        .iter()
+        .map(|b| {
+            (
+                &b.id,
+                b.cover_url
+                    .as_deref()
+                    .and_then(|v| v.strip_prefix("cover:")),
+            )
+        })
+        .collect();
+    let mut query = p.db.prepare_cached(
+        "WITH requested(id, asset) AS (
+             SELECT json_extract(value,'$[0]'),json_extract(value,'$[1]') FROM json_each(?1)
+         )
+         SELECT r.id,h.value,m.value,f.value,c.value,
+         CASE WHEN r.asset IS NOT NULL THEN coalesce(
+           (SELECT relative_path FROM cover_variants WHERE book_id=r.id ORDER BY width DESC LIMIT 1),
+           (SELECT relative_path FROM assets WHERE book_id=r.id AND id=r.asset AND kind='cover' AND state='ready'))
+         END
+         FROM requested r
+         LEFT JOIN client_settings h ON h.key='hide:'||r.id
+         LEFT JOIN client_settings m ON m.key='memo:'||r.id
+         LEFT JOIN client_settings f ON f.key='finished:'||r.id
+         LEFT JOIN client_settings c ON c.key='cover:'||r.id")?;
+    let mut rows = query.query([serde_json::to_string(&requested)?])?;
+    let mut details = HashMap::with_capacity(books.len());
+    while let Some(row) = rows.next()? {
+        let setting = |i: usize, default: V| -> Result<V> {
+            Ok(match row.get::<_, Option<String>>(i)? {
+                Some(raw) => serde_json::from_str(&raw)?,
+                None => default,
+            })
+        };
+        details.insert(
+            row.get(0)?,
+            json!({
+                "hide":setting(1,json!(false))?, "memo":setting(2,json!(""))?,
+                "finished":setting(3,V::Null)?, "cover":setting(4,V::Null)?,
+                "file":row.get::<_,Option<String>>(5)?,
+            }),
+        );
+    }
+    Ok(details)
+}
+
 impl Client {
     pub fn close_book(&mut self, book: &str) {
         for k in [
@@ -333,46 +382,53 @@ impl Client {
         let mut out = Vec::new();
         let mut cache = Vec::new();
         for p in self.parts() {
-            for b in p.books()? {
+            let books = p.books_filtered(only)?;
+            if books.is_empty() {
+                continue;
+            }
+            let mut details = shelf_details(p, &books)?;
+            for b in books {
                 if self.denied(p, &b.id)? {
-                    continue;
-                }
-                if only.is_some_and(|ids| !ids.contains(&b.id)) {
                     continue;
                 }
                 let mut value = json!(b);
                 let key = &b.id;
-                value["hideAnnotations"] = get(p, &format!("hide:{key}"), json!(false))?;
-                value["bookMemo"] = get(p, &format!("memo:{key}"), json!(""))?;
-                if get(p, &format!("finished:{key}"), V::Null)? == true {
+                let mut detail = details.remove(key).context("book details")?;
+                value["hideAnnotations"] = detail["hide"].take();
+                value["bookMemo"] = detail["memo"].take();
+                if detail["finished"] == true {
                     value["isFinished"] = json!(true);
                     value["progressPercent"] = json!(100);
                 }
-                value["coverUrl"] = get(p, &format!("cover:{key}"), V::Null)?;
+                value["coverUrl"] = detail["cover"].take();
                 if value["coverUrl"].is_null()
-                    && let Some(asset) = b
-                        .cover_url
-                        .as_deref()
-                        .and_then(|s| s.strip_prefix("cover:"))
+                    && let Some(path) = detail["file"].as_str()
                 {
                     let slot = format!("cover:{key}");
-                    if let Some(t)=self.sessions.get(&slot){
-                        value["coverUrl"]=json!(url(t,"cover"))
-                    } else if let Some((path,_mime))=p.db.query_row(
-                        "SELECT relative_path,mime FROM (SELECT relative_path,'image/png' mime,width FROM cover_variants WHERE book_id=?1 UNION ALL SELECT relative_path,mime,0 FROM assets WHERE book_id=?1 AND id=?2 AND kind='cover' AND state='ready') ORDER BY width DESC LIMIT 1",
-                        params![key,asset],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?
-                        && let Ok(file)=confined(&p.dir,&path)
-                        && (file.starts_with(p.dir.join("covers")) || file.starts_with(p.dir.join("reading")))
+                    if let Some(t) = self
+                        .sessions
+                        .get(&slot)
+                        .filter(|t| self.host.has_session(t))
                     {
-                        let load:Loader=Box::new(move||{
-                            let mut bytes=Vec::new();
-                            File::open(&file)?.take((8<<20)+1).read_to_end(&mut bytes)?;
-                            ensure!(bytes.len()<=8<<20);
+                        value["coverUrl"] = json!(url(t, "cover"))
+                    } else if let Ok(file) = confined(&p.dir, path)
+                        && (file.starts_with(p.dir.join("covers"))
+                            || file.starts_with(p.dir.join("reading")))
+                    {
+                        let load: Loader = Box::new(move || {
+                            let mut bytes = Vec::new();
+                            File::open(&file)?
+                                .take((8 << 20) + 1)
+                                .read_to_end(&mut bytes)?;
+                            ensure!(bytes.len() <= 8 << 20);
                             checked_image(bytes)
                         });
-                        let token=self.host.open_pages(b.co_reading_book_id.as_deref().unwrap_or(key),HashMap::from([("cover".into(),load)]))?;
-                        value["coverUrl"]=json!(url(&token,"cover"));
-                        cache.push((slot,token));
+                        let token = self.host.open_pages(
+                            b.co_reading_book_id.as_deref().unwrap_or(key),
+                            HashMap::from([("cover".into(), load)]),
+                        )?;
+                        value["coverUrl"] = json!(url(&token, "cover"));
+                        cache.push((slot, token));
                     }
                 }
                 out.push(value)
@@ -832,14 +888,19 @@ pub fn execute(c: &Client, name: &str, a: &V) -> Result<V> {
                 if p.scope != "device" {
                     other_devices += reading_sync::additional_seconds(p)?;
                 }
-                finished += p.books()?.iter().filter(|b| b.is_finished).count();
-                notes += marks(c, p, None)?.len();
-                let mut st=p.db.prepare("SELECT date(started_at/1000,'unixepoch','localtime'),credited_seconds,coalesce(book_id,'') FROM reading_sessions")?;
-                let mut rows = st.query([])?;
-                while let Some(row) = rows.next()? {
-                    let day = days.entry(row.get(0)?).or_default();
-                    day.0 += row.get::<_, u64>(1)?;
-                    day.1.insert(row.get(2)?);
+                if p.scope == "device" {
+                    let (complete_count, owned) = p.stats_counts()?;
+                    finished += complete_count;
+                    notes += owned;
+                } else {
+                    // Account notes may have to be filtered even after the SQL read.
+                    finished += p.books()?.iter().filter(|b| b.is_finished).count();
+                    notes += marks(c, p, None)?.len();
+                }
+                for (date, seconds, book) in p.daily_reading_stats()? {
+                    let day = days.entry(date).or_default();
+                    day.0 += seconds;
+                    day.1.insert(book);
                 }
             }
             let month = &now()[..7];

@@ -108,3 +108,15 @@ CREATE TABLE IF NOT EXISTS epub_notes(
  FOREIGN KEY(book_id,chapter_index) REFERENCES spine_items(book_id,ordinal) ON DELETE CASCADE
 ) STRICT;
 CREATE INDEX IF NOT EXISTS epub_notes_chapter ON epub_notes(book_id,chapter_index);
+
+CREATE INDEX IF NOT EXISTS shelf_books_by_book ON shelf_books(book_id) WHERE deleted_at IS NULL;
+CREATE INDEX IF NOT EXISTS recent_owned_marks ON marks(book_id,updated_at DESC) WHERE owned=1 AND state='active';
+CREATE INDEX IF NOT EXISTS visible_shelf ON local_books(source_kind,last_opened_at DESC)
+ WHERE availability!='quarantine' AND status!='taken_down';
+CREATE INDEX IF NOT EXISTS sessions_by_start ON reading_sessions(started_at,book_id,credited_seconds);
+CREATE INDEX IF NOT EXISTS bookmarks_by_chapter ON bookmarks(book_id,chapter_index);
+CREATE TRIGGER IF NOT EXISTS forget_bookmark_locator AFTER DELETE ON bookmarks
+BEGIN
+ DELETE FROM preferences WHERE target_kind='book' AND target_id=OLD.book_id
+    AND key='bookmark.locator:'||OLD.id;
+END;

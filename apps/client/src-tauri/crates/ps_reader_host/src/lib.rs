@@ -244,6 +244,9 @@ impl ReaderHost {
             ],
         })
     }
+    pub fn has_session(&self, token: &str) -> bool {
+        self.0.read().unwrap().sessions.contains_key(token)
+    }
     pub fn close(&self, token: &str) {
         self.0.write().unwrap().sessions.remove(token);
     }
