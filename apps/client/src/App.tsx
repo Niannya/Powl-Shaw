@@ -2116,17 +2116,17 @@ export function App() {
                   const out = await port.exportLocalBackup(inc);
                   notify(`已导出 ${out.filename}`, "success");
                 }}
-                onImportBackup={async () => {
-                  const result = await port.importLocalBackup();
-                  if (result.restored) {
-                    await refreshAllLocal();
-                    notify(
-                      `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组`,
-                      "success",
-                    );
-                  }
-                  return result;
-                }}
+                {...(isTauriRuntime()
+                  ? {
+                      onImportBackup: async (request) => {
+                        const result = await port.importLocalBackup(request);
+                        if (result.restored || "undone" in result) {
+                          await refreshAllLocal();
+                        }
+                        return result;
+                      },
+                    }
+                  : {})}
                 {...readingTools}
                 updateInfo={updateInfo}
                 updateIgnoredVersion={ignoredUpdateVersion}

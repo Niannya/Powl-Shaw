@@ -359,9 +359,36 @@ export interface CircleFeedEntry {
   }[];
 }
 
+export type LocalBackupRequest =
+  { action: "preview" } | { action: "cancel" | "restore" | "notes" | "undo"; ticket: string };
+
+export interface LocalBackupPreview {
+  readonly restored: false;
+  readonly ticket: string;
+  readonly preview: {
+    readonly books: number;
+    readonly marks: number;
+    readonly groups: number;
+    readonly originals: number;
+    readonly conflicts: number;
+    readonly removed: number;
+    readonly invalidBooks: number;
+    readonly notes: { matched: number; duplicates: number; unmatched: number };
+  };
+}
+
 export type LocalBackupImportResult =
+  | LocalBackupPreview
   | { restored: false; cancelled: true }
-  | { restored: true; booksRestored: number; marksRestored: number; groupsRestored: number };
+  | { restored: false; undone: number; kept: number }
+  | {
+      restored: true;
+      booksRestored: number;
+      marksRestored: number;
+      groupsRestored: number;
+      booksFailed?: number;
+      undoTicket?: string;
+    };
 
 export interface PowlshawBulletinItem {
   readonly id: string;

@@ -3,6 +3,8 @@ import type { HighlightColor } from "@/lib/v3-tokens";
 import { getClientPort, isTauriRuntime } from "@/ports/client-port";
 import type {
   AppLockConfig,
+  LocalBackupImportResult,
+  LocalBackupRequest,
   AppearancePrefs,
   ByosProviderKind,
   ByosStatus,
@@ -124,13 +126,7 @@ export interface ProfileDashboardViewProps {
   ) => Promise<void>;
   readonly onDisconnectByos: () => Promise<void>;
   readonly onExportBackup: (includeOriginals: boolean) => Promise<void>;
-  readonly onImportBackup?: () => Promise<{
-    restored: boolean;
-    cancelled?: boolean;
-    booksRestored?: number;
-    marksRestored?: number;
-    groupsRestored?: number;
-  }>;
+  readonly onImportBackup?: (request: LocalBackupRequest) => Promise<LocalBackupImportResult>;
   readonly onClearCache: () => Promise<void>;
   readonly onSaveAppLock: (config: AppLockConfig, newPin?: string) => Promise<void>;
   readonly onAddWatchRoot: () => Promise<void>;
@@ -201,7 +197,10 @@ export function ProfileDashboardView(props: ProfileDashboardViewProps) {
   const savePng = props.onSavePng ?? (isTauriRuntime() ? getClientPort().savePng : undefined);
   const nativeBackup =
     !props.onImportBackup && isTauriRuntime()
-      ? { onImportBackup: () => getClientPort().importLocalBackup() }
+      ? {
+          onImportBackup: (request: LocalBackupRequest) =>
+            getClientPort().importLocalBackup(request),
+        }
       : {};
   const { books, stats, marks, isDark, onNotify, onUpdateMark, onDeleteMark } = props;
 

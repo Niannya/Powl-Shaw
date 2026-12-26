@@ -11,7 +11,12 @@ import {
 } from "@/components/primitives";
 import { INTERFACE_PAPERS } from "@/lib/v3-tokens";
 import { getClientPort, isTauriRuntime, useBackHandler } from "@/ports/client-port";
-import type { AppLockConfig, CustomReadingFont } from "@/ports/types";
+import type {
+  AppLockConfig,
+  CustomReadingFont,
+  LocalBackupPreview,
+  LocalBackupRequest,
+} from "@/ports/types";
 import type {
   ProfileDashboardViewProps as Dashboard,
   ProfileUpdateInfo,
@@ -323,62 +328,144 @@ function About({
 }
 
 function RestoreBackup({ onImportBackup }: Pick<Dashboard, "onImportBackup">) {
-  const [confirming, setConfirming] = useState(false);
-  const { run, busy, status, clear } = useProfileAction();
-  const failed = "恢复未完成，部分内容可能已合并。请先核对本机书架和笔记，再检查备份文件并重试。";
-
-  function restore() {
-    if (!onImportBackup) return;
-    setConfirming(false);
+  const [proposal, setProposal] = useState<LocalBackupPreview>();
+  const [undo, setUndo] = useState<string>();
+  const { run, busy, status } = useProfileAction();
+  const pending = useRef<(() => void) | undefined>(undefined);
+  const open = useRef(false);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+      pending.current?.();
+    };
+  }, []);
+  function request(input: LocalBackupRequest) {
+    if (!onImportBackup || busy) return;
+    const send = onImportBackup;
+    const reading = input.action === "preview";
+    const applying = input.action === "restore";
+    const undoing = input.action === "undo";
+    const failed = reading
+      ? "无法读取备份。请检查文件是否完整。"
+      : undoing
+        ? "撤回未完成，请核对本机笔记。"
+        : applying
+          ? "恢复未完成，书库可能已有变动。请核对内容后重新预览。"
+          : "笔记未导入。请重新预览并核对匹配结果。";
     void run(
-      "正在读取并合并备份…",
-      ({ restored, cancelled, booksRestored, marksRestored, groupsRestored }) => {
-        if (cancelled) return { state: "neutral", message: "已取消恢复。" };
-        if (!restored) return { state: "error", message: failed };
-        const counts = [
-          booksRestored != null && `${booksRestored} 本书`,
-          marksRestored != null && `${marksRestored} 条笔记`,
-          groupsRestored != null && `${groupsRestored} 个分组`,
-        ].filter(Boolean);
-        return {
-          state: "neutral",
-          message:
-            (counts.length ? `已处理 ${counts.join("、")}。` : "已读取备份。") +
-            "请核对书架和笔记，内容不同的记录可能仍保留原来的版本。",
-        };
+      reading ? "正在核对备份…" : undoing ? "正在撤回…" : applying ? "正在合并书库…" : "正在处理…",
+      (result) => {
+        if ("preview" in result) {
+          const cancel = () => {
+            void send({ action: "cancel", ticket: result.ticket }).catch(() => {});
+          };
+          if (open.current) {
+            setProposal(result);
+            pending.current = cancel;
+          } else cancel();
+          return { state: "neutral", message: "" };
+        }
+        if ("cancelled" in result) return { state: "neutral", message: "已取消恢复。" };
+        if ("undone" in result) {
+          setUndo(undefined);
+          return {
+            state: "success",
+            message: `已撤回 ${result.undone} 条笔记，保留 ${result.kept} 条后来有改动的记录。`,
+          };
+        }
+        setUndo(result.undoTicket);
+        if (result.undoTicket)
+          return {
+            state: "success",
+            message: `已导入 ${result.marksRestored} 条仅自己可见的笔记。离开此页前可以撤回。`,
+          };
+        const counts = `已恢复 ${result.booksRestored} 本书、${result.marksRestored} 条笔记和 ${result.groupsRestored} 个分组。`;
+        return result.booksFailed
+          ? {
+              state: "error",
+              message: counts + `另有 ${result.booksFailed} 本书未恢复，请检查原文件。`,
+            }
+          : { state: "success", message: counts };
       },
       failed,
-      onImportBackup,
+      () => {
+        if (!reading) {
+          pending.current = undefined;
+          setProposal(undefined);
+        }
+        if (applying) setUndo(undefined);
+        return send(input);
+      },
     );
   }
-
+  const plan = proposal?.preview;
   return (
     <>
       <ProfileRow
         title="从本地备份恢复"
-        hint={onImportBackup ? "将备份中的书籍和笔记合并到本机" : "请在破晓客户端中恢复备份"}
+        hint={onImportBackup ? "选择文件，预览后再决定恢复范围" : "请在破晓客户端中恢复备份"}
         icon="file-up"
-        disabled={!onImportBackup || busy}
-        expanded={confirming}
-        onClick={() => {
-          clear();
-          setConfirming(!confirming);
-        }}
+        disabled={!onImportBackup || busy || !!plan}
+        expanded={!!plan}
+        onClick={() => request({ action: "preview" })}
       />
-      {confirming && (
-        <div className="profile-stack pb-4">
+      {plan && proposal && (
+        <div className="profile-stack pb-4" aria-live="polite">
           <p>
-            将把书籍、笔记和分组合并到本机。若两边都有修改，可能只保留一版。建议先导出本机备份。
+            预计新增 {plan.books} 本书、{plan.marks} 条笔记和 {plan.groups} 个分组。备份包含{" "}
+            {plan.originals} 份原文件。
+          </p>
+          {plan.conflicts > 0 && <p>合并后还有 {plan.conflicts} 项冲突待处理。</p>}
+          {plan.invalidBooks > 0 && <p>将跳过 {plan.invalidBooks} 本信息不完整的书。</p>}
+          {plan.removed > 0 && (
+            <p role="alert">
+              合并书库将按备份中的删除记录移除本机 {plan.removed} 条记录。建议先导出本机备份。
+            </p>
+          )}
+          <p>
+            只导入笔记时，按原书和原文位置匹配。可导入 {plan.notes.matched} 条，重复{" "}
+            {plan.notes.duplicates} 条，未匹配 {plan.notes.unmatched} 条。阅读进度保持原样。
           </p>
           <div className="flex flex-wrap items-center justify-end gap-4">
-            <button type="button" className="profile-link" onClick={() => setConfirming(false)}>
+            <button
+              type="button"
+              disabled={busy}
+              className="profile-link"
+              onClick={() => request({ action: "cancel", ticket: proposal.ticket })}
+            >
               取消
             </button>
-            <ArictiaButton onClick={restore}>选择备份并恢复</ArictiaButton>
+            {plan.notes.matched > 0 && (
+              <button
+                type="button"
+                className="profile-link"
+                disabled={busy}
+                onClick={() => request({ action: "notes", ticket: proposal.ticket })}
+              >
+                只导入匹配的笔记
+              </button>
+            )}
+            <ArictiaButton
+              disabled={busy}
+              onClick={() => request({ action: "restore", ticket: proposal.ticket })}
+            >
+              合并书库
+            </ArictiaButton>
           </div>
         </div>
       )}
       {status}
+      {undo && !proposal && (
+        <button
+          type="button"
+          className="profile-link"
+          disabled={busy}
+          onClick={() => request({ action: "undo", ticket: undo })}
+        >
+          撤回上次导入的笔记
+        </button>
+      )}
     </>
   );
 }

@@ -87,7 +87,7 @@ commands!(
     byos_resolve_conflict("conflictId", "resolution"),
     byos_disconnect(),
     backup_export_local("includeOriginals"),
-    backup_import_local(),
+    backup_import_local("request"),
     storage_get_usage(),
     storage_clear_cache(),
     applock_get_config(),

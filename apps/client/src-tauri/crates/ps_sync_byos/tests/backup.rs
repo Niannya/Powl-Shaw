@@ -293,9 +293,7 @@ fn native_zip_wrapper_checks_size_and_ratio_before_passing_the_member_to_restore
     let (_, zip) = source
         .split_once("letmuttmp=tempfile::tempfile_in(&p.dir)?;")
         .unwrap();
-    let (checks, _) = zip
-        .split_once("ps_sync_byos::restore_library_report(")
-        .unwrap();
+    let (checks, _) = zip.split_once("ps_sync_byos::preview_library(").unwrap();
     for guard in [
         "stream.take(MAX_BACKUP_INPUT+1)",
         "size<=MAX_BACKUP_INPUT",

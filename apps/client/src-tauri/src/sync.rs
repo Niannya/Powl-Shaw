@@ -385,82 +385,175 @@ impl<R: Read> Read for ZipMember<R> {
     }
 }
 
-pub(crate) fn restore_backup(p: &mut ps_db::Partition, file: impl Read) -> Result<V> {
-    use std::io::{BufReader, Seek};
-    ensure!(p.scope == "device");
-    let before = library_state(p)?;
-    let mut input = BufReader::new(file);
-    // The native export is a streaming PSV3 archive. A ZIP may wrap exactly one
-    // such archive. No entry names are ever extracted onto the filesystem.
-    let mut magic = [0; 4];
-    input.read_exact(&mut magic)?;
-    let stream = magic.as_slice().chain(input);
-    let report = if &magic == b"PSV3" {
-        ps_sync_byos::restore_library_report(p, stream)?
-    } else {
-        ensure!(&magic == b"PK\x03\x04", "invalid backup");
-        // Android content providers are not necessarily seekable.
-        let mut tmp = tempfile::tempfile_in(&p.dir)?;
-        let size = std::io::copy(&mut stream.take(MAX_BACKUP_INPUT + 1), &mut tmp)?;
-        ensure!(size <= MAX_BACKUP_INPUT, "backup ZIP too large");
-        tmp.rewind()?;
-        let mut zip = zip::ZipArchive::new(tmp)?;
-        ensure!(zip.len() == 1, "expected one archive");
-        let member = zip.by_index(0)?;
-        let expanded = member.size();
-        let compressed = member.compressed_size();
-        ensure!(
-            member.is_file()
-                && member.enclosed_name().is_some()
-                && compressed > 0
-                && compressed <= size
-                && expanded <= MAX_BACKUP_EXPANDED
-                && expanded <= compressed.saturating_mul(MAX_BACKUP_RATIO),
-            "invalid archive or expansion budget exceeded"
-        );
-        ps_sync_byos::restore_library_report(
-            p,
-            BufReader::new(ZipMember {
+#[derive(Default)]
+pub(crate) struct BackupSession {
+    pending: Option<(String, Prepared)>,
+    undo: Option<(String, ps_sync_byos::NoteUndo)>,
+}
+struct Prepared {
+    file: std::fs::File,
+    review: ps_sync_byos::BackupReview,
+}
+
+impl Prepared {
+    fn read(p: &ps_db::Partition, file: impl Read) -> Result<Self> {
+        use std::io::{BufReader, Seek};
+        ensure!(p.scope == "device");
+        // Freeze the selected bytes once. A changed file or a second system
+        // picker can never substitute content after the user's review.
+        let mut frozen = tempfile::tempfile_in(&p.dir)?;
+        let mut input = BufReader::new(file);
+        // The native export is a streaming PSV3 archive. A ZIP may wrap exactly one
+        // such archive. No entry names are ever extracted onto the filesystem.
+        let mut magic = [0; 4];
+        input.read_exact(&mut magic)?;
+        let stream = magic.as_slice().chain(input);
+        if &magic == b"PSV3" {
+            let n = std::io::copy(&mut stream.take(MAX_BACKUP_EXPANDED + 1), &mut frozen)?;
+            ensure!(n <= MAX_BACKUP_EXPANDED, "backup too large");
+        } else {
+            ensure!(&magic == b"PK\x03\x04", "invalid backup");
+            // Android content providers are not necessarily seekable.
+            let mut tmp = tempfile::tempfile_in(&p.dir)?;
+            let size = std::io::copy(&mut stream.take(MAX_BACKUP_INPUT + 1), &mut tmp)?;
+            ensure!(size <= MAX_BACKUP_INPUT, "backup ZIP too large");
+            tmp.rewind()?;
+            let mut zip = zip::ZipArchive::new(tmp)?;
+            ensure!(zip.len() == 1, "expected one archive");
+            let member = zip.by_index(0)?;
+            let expanded = member.size();
+            let compressed = member.compressed_size();
+            ensure!(
+                member.is_file()
+                    && member.enclosed_name().is_some()
+                    && compressed > 0
+                    && compressed <= size
+                    && expanded <= MAX_BACKUP_EXPANDED
+                    && expanded <= compressed.saturating_mul(MAX_BACKUP_RATIO),
+                "invalid archive or expansion budget exceeded"
+            );
+            let mut reader = ZipMember {
                 inner: member,
                 remaining: expanded,
-            }),
-        )?
-    };
-    let conflicts = report.conflicts;
-    let failed = report
-        .failed_book_ids
-        .into_iter()
-        .collect::<std::collections::BTreeSet<_>>();
-    let mut added = [0usize; 3];
-    for (kind, id, _) in library_state(p)?.difference(&before) {
-        if *kind == 0 && failed.contains(id) {
-            continue;
+            };
+            ensure!(std::io::copy(&mut reader, &mut frozen)? == expanded);
         }
-        added[*kind] += 1;
+        frozen.rewind()?;
+        let review = ps_sync_byos::preview_library(p, BufReader::new(&mut frozen))?;
+        frozen.rewind()?;
+        Ok(Self {
+            file: frozen,
+            review,
+        })
     }
-    let mut result = json!({
-        "restored": true,
-        "booksRestored": added[0],
-        "marksRestored": added[1],
-        "groupsRestored": added[2]
-    });
-    if !failed.is_empty() {
-        result["booksFailed"] = json!(failed.len());
-        result["failedBookIds"] = json!(failed);
-        result["partial"] = json!(true);
+    fn apply(self, p: &mut ps_db::Partition) -> Result<V> {
+        let before = library_state(p)?;
+        let report =
+            ps_sync_byos::restore_reviewed(p, std::io::BufReader::new(self.file), &self.review)?;
+        let conflicts = report.conflicts;
+        let failed = report
+            .failed_book_ids
+            .into_iter()
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut added = [0usize; 3];
+        for (kind, id, _) in library_state(p)?.difference(&before) {
+            if *kind == 0 && failed.contains(id) {
+                continue;
+            }
+            added[*kind] += 1;
+        }
+        let mut result = json!({
+            "restored": true,
+            "booksRestored": added[0],
+            "marksRestored": added[1],
+            "groupsRestored": added[2]
+        });
+        if !failed.is_empty() {
+            result["booksFailed"] = json!(failed.len());
+            result["failedBookIds"] = json!(failed);
+            result["partial"] = json!(true);
+        }
+        if !conflicts.is_empty() {
+            result["conflicts"] = serde_json::to_value(conflicts)?;
+        }
+        Ok(result)
     }
-    if !conflicts.is_empty() {
-        result["conflicts"] = serde_json::to_value(conflicts)?;
+}
+
+#[cfg(test)]
+pub(crate) fn restore_backup(p: &mut ps_db::Partition, file: impl Read) -> Result<V> {
+    Prepared::read(p, file)?.apply(p)
+}
+
+impl BackupSession {
+    pub fn handle(
+        &mut self,
+        p: &mut ps_db::Partition,
+        request: &V,
+        pick: impl FnOnce() -> Result<Option<std::fs::File>>,
+    ) -> Result<V> {
+        ensure!(p.scope == "device");
+        let action = text(request, "action")?;
+        let cancelled = json!({"restored":false,"cancelled":true});
+        if action == "preview" {
+            self.pending = None;
+            let Some(file) = pick()? else {
+                return Ok(cancelled);
+            };
+            let prepared = Prepared::read(p, file)?;
+            let ticket = id();
+            let result = json!({"restored":false,"ticket":ticket,"preview":prepared.review});
+            self.pending = Some((ticket, prepared));
+            return Ok(result);
+        }
+        let ticket = text(request, "ticket")?;
+        if action == "undo" {
+            let (expected, undo) = self.undo.as_ref().context("no import")?;
+            ensure!(ticket == expected);
+            let removed = undo.undo(p)?;
+            let kept = undo.count() - removed;
+            self.undo = None;
+            return Ok(json!({"restored":false,"undone":removed,"kept":kept}));
+        }
+        if action == "cancel" && !self.pending.as_ref().is_some_and(|(t, _)| t == ticket) {
+            return Ok(cancelled);
+        }
+        ensure!(
+            self.pending.as_ref().is_some_and(|(t, _)| ticket == t),
+            "preview expired"
+        );
+        let (_, prepared) = self.pending.take().context("no preview")?;
+        match action {
+            "cancel" => Ok(cancelled),
+            "restore" => {
+                self.undo = None;
+                prepared.apply(p)
+            }
+            "notes" => {
+                ensure!(prepared.review.notes.matched > 0, "no exact matches");
+                let undo = ps_sync_byos::import_notes(
+                    p,
+                    std::io::BufReader::new(prepared.file),
+                    &prepared.review,
+                )?;
+                let result = json!({"restored":true,"booksRestored":0,"groupsRestored":0,"marksRestored":undo.count(),"undoTicket":ticket});
+                self.undo = Some((ticket.to_owned(), undo));
+                Ok(result)
+            }
+            _ => anyhow::bail!("invalid restore mode"),
+        }
     }
-    Ok(result)
 }
 
 pub fn execute(c: &mut Client, name: &str, a: &V, app: &AppHandle) -> Result<V> {
     if name == "backup_import_local" {
-        let Some(file) = native::pick_backup(app)? else {
-            return Ok(json!({"restored":false,"cancelled":true}));
-        };
-        return restore_backup(&mut c.personal, file);
+        use tauri::Manager;
+        return app
+            .state::<crate::State>()
+            .backups
+            .lock()
+            .map_err(|_| anyhow::anyhow!("locked"))?
+            .handle(&mut c.personal, &a["request"], || native::pick_backup(app));
     }
     let p = &c.personal;
     let mut status = get(p, "byos", empty())?;
@@ -714,6 +807,39 @@ mod tests {
                 })?,
             0
         );
+        Ok(())
+    }
+
+    #[test]
+    fn backup_ticket_binds_a_frozen_file_and_cancel_releases_it() -> Result<()> {
+        let t = tempfile::tempdir()?;
+        let src = ps_db::Partition::open(&t.path().join("a"), "device")?;
+        let mut dst = ps_db::Partition::open(&t.path().join("b"), "device")?;
+        src.db.execute(
+            "INSERT INTO marks(id,kind,note,updated_at) VALUES('a','note','first',0)",
+            [],
+        )?;
+        let path = t.path().join("test.psv3");
+        Journal::open(&src.db)?.export(std::fs::File::create(&path)?, &[])?;
+        let mut ui = BackupSession::default();
+        let preview = json!({"action":"preview"});
+        let pick = || Ok(Some(std::fs::File::open(&path)?));
+        let first = ui.handle(&mut dst, &preview, pick)?;
+        assert_eq!(first["preview"]["marks"], 1);
+        let cancel = json!({"action":"cancel","ticket":first["ticket"]});
+        ui.handle(&mut dst, &cancel, || unreachable!())?;
+        assert!(ui.pending.is_none());
+        let second = ui.handle(&mut dst, &preview, pick)?;
+        ui.handle(&mut dst, &cancel, || unreachable!())?;
+        assert!(ui.pending.is_some());
+        std::fs::write(path, "substitute")?;
+        let apply = json!({"action":"restore","ticket":second["ticket"]});
+        assert_eq!(
+            ui.handle(&mut dst, &apply, || unreachable!())?["marksRestored"],
+            1
+        );
+        assert!(ui.handle(&mut dst, &apply, || unreachable!()).is_err());
+        assert!(ui.handle(&mut dst, &preview, || Ok(None))?["cancelled"] == true);
         Ok(())
     }
 

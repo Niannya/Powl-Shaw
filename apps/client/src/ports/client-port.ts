@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import type {
   CustomReadingFont,
   LocalBackupImportResult,
+  LocalBackupRequest,
   PngSaveResult,
   AppLockConfig,
   AppUpdateInfo,
@@ -279,7 +280,7 @@ export interface ClientPort {
     resolution: "keep_both" | "keep_local" | "keep_remote",
   ): Promise<ByosStatus>;
   disconnectByos(): Promise<ByosStatus>;
-  importLocalBackup(): Promise<LocalBackupImportResult>;
+  importLocalBackup(request: LocalBackupRequest): Promise<LocalBackupImportResult>;
   exportLocalBackup(includeOriginals: boolean): Promise<{ filename: string; bytes: number }>;
   getStorageUsage(): Promise<StorageUsageBreakdown>;
   clearCache(): Promise<StorageUsageBreakdown>;
@@ -2026,7 +2027,7 @@ function createTauriClientAdapter(): ClientPort {
     resolveByosConflict: (conflictId, resolution) =>
       tauriInvoke("byos_resolve_conflict", { conflictId, resolution }),
     disconnectByos: () => tauriInvoke("byos_disconnect"),
-    importLocalBackup: () => tauriInvoke("backup_import_local"),
+    importLocalBackup: (request) => tauriInvoke("backup_import_local", { request }),
     exportLocalBackup: (includeOriginals) =>
       tauriInvoke("backup_export_local", { includeOriginals }),
     getStorageUsage: () => tauriInvoke("storage_get_usage"),

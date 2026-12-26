@@ -2,6 +2,10 @@ mod changes;
 mod library;
 mod transport;
 use anyhow::{Context, Result, ensure};
+use library::review::Restoring;
+pub use library::review::{
+    BackupReview, NoteUndo, import_notes, preview_library, restore_reviewed,
+};
 pub use library::{RestoreReport, restore_library, restore_library_report};
 use ps_migration::{Candidate, Decision, LegacyDemoFilter};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -803,12 +807,26 @@ impl Journal<'_> {
         out.write_all(&0u64.to_be_bytes())?;
         Ok(())
     }
-    pub fn restore(&self, mut input: impl Read, dir: &Path) -> Result<Vec<SyncConflictItem>> {
+    pub fn restore(&self, input: impl Read, dir: &Path) -> Result<Vec<SyncConflictItem>> {
+        self.read_backup(input, dir, Restoring::Direct)
+    }
+    fn read_backup(
+        &self,
+        mut input: impl Read,
+        dir: &Path,
+        mode: Restoring<'_>,
+    ) -> Result<Vec<SyncConflictItem>> {
         let mut input = input.by_ref().take(MAX_BACKUP_EXPANDED + 1);
         let mut buf = [0; 4];
         input.read_exact(&mut buf)?;
         ensure!(&buf == b"PSV3");
         let tx = self.0.unchecked_transaction()?;
+        let mut review = BackupReview::default();
+        let inspect = !matches!(mode, Restoring::Direct);
+        let trial = matches!(mode, Restoring::Preview(_) | Restoring::Notes(_, _));
+        if trial {
+            tx.execute_batch("SAVEPOINT backup_trial")?;
+        }
         if tx.table_exists(None, "partition_identity")? {
             library::capture(&tx)?;
         }
@@ -857,6 +875,14 @@ impl Journal<'_> {
                 break;
             }
             budget.original(len)?;
+            review.originals += 1;
+            if trial {
+                ensure!(
+                    io::copy(&mut input.by_ref().take(len), &mut io::sink())? == len,
+                    "short original"
+                );
+                continue;
+            }
             let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
             let mut hash = Sha256::new();
             let mut limited = input.by_ref().take(len);
@@ -895,12 +921,45 @@ impl Journal<'_> {
                     "INSERT OR IGNORE INTO restore_batch VALUES(?)",
                     [&op.operation_id],
                 )?;
-                merge(&tx, op)?;
+                if inspect
+                    && personal
+                    && op.table == "marks"
+                    && op.vault_id == "personal-backup"
+                    && op.deleted()
+                {
+                    review.visit_mark_deletion(&tx, op)?;
+                } else {
+                    merge(&tx, op)?;
+                }
             }
         }
         tx.execute("DELETE FROM restore_input", [])?;
         if personal {
-            library::restore_rows(&tx)?;
+            if inspect {
+                review.review_notes(&tx, matches!(mode, Restoring::Notes(_, _)))?;
+            }
+            library::restore_rows(&tx, inspect.then_some(&mut review))?;
+        }
+        if inspect {
+            review.conflicts = Journal(&tx).pending_conflicts()?.len();
+            review.invalid_books =
+                tx.query_row("SELECT count(*) FROM restore_invalid", [], |r| r.get(0))?;
+            match mode {
+                Restoring::Preview(out) => {
+                    tx.rollback()?;
+                    *out = review;
+                    return Ok(vec![]);
+                }
+                Restoring::Confirm(expected) => review.ensure_same(expected)?,
+                Restoring::Notes(expected, undo) => {
+                    review.ensure_same_notes(expected)?;
+                    tx.execute_batch("ROLLBACK TO backup_trial; RELEASE backup_trial")?;
+                    review.add_notes(&tx, undo)?;
+                    tx.commit()?;
+                    return Ok(vec![]);
+                }
+                Restoring::Direct => unreachable!(),
+            }
         }
         for (tmp, path) in files {
             if !path.exists() {

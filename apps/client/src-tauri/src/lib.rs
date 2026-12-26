@@ -16,6 +16,7 @@ use tauri::{
 #[derive(Default)]
 struct State {
     client: Mutex<Option<commands::Client>>,
+    backups: Mutex<sync::BackupSession>,
     host: Arc<ReaderHost>,
 }
 

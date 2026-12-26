@@ -1,5 +1,6 @@
 //! Only personal reading records cross devices. Files and grants are never represented as paths.
 use super::*;
+pub(crate) mod review;
 use rusqlite::{params_from_iter, types::Value as SqlValue};
 
 pub struct RestoreReport {
@@ -17,11 +18,18 @@ pub fn restore_library(
 /// Successful imports commit individually. A retry with the same backup only
 /// visits missing originals belonging to that backup, never unrelated books.
 pub fn restore_library_report(p: &mut ps_db::Partition, input: impl Read) -> Result<RestoreReport> {
+    restore_with(p, input, Restoring::Direct)
+}
+fn restore_with(
+    p: &mut ps_db::Partition,
+    input: impl Read,
+    mode: Restoring<'_>,
+) -> Result<RestoreReport> {
     ensure!(p.scope == "device");
     // Never reuse leftovers from another restore or retain unreferenced/filtered files.
     let incoming = tempfile::tempdir_in(p.dir.join("originals"))?;
     let staging = incoming.path();
-    let conflicts = Journal::open(&p.db)?.restore(input, staging)?;
+    let conflicts = Journal::open(&p.db)?.read_backup(input, staging, mode)?;
     let has_originals = std::fs::read_dir(staging)?.next().transpose()?.is_some();
     p.db.execute_batch(
         "CREATE TABLE IF NOT EXISTS journal_restore_failures(
@@ -490,11 +498,11 @@ fn apply(db: &Connection, op: &Operation, cols: &[String], exists: bool) -> Resu
     Ok(())
 }
 
-pub(super) fn restore_rows(db: &Connection) -> Result<()> {
-    materialize(db, false)
+pub(super) fn restore_rows(db: &Connection, review: Option<&mut BackupReview>) -> Result<()> {
+    materialize(db, false, review)
 }
 
-fn materialize(db: &Connection, cloud: bool) -> Result<()> {
+fn materialize(db: &Connection, cloud: bool, mut review: Option<&mut BackupReview>) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS client_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL) STRICT")?;
     for &table in TABLES {
         let cols = columns(db, table)?;
@@ -549,6 +557,9 @@ fn materialize(db: &Connection, cloud: bool) -> Result<()> {
                     "uncaptured edit"
                 );
             }
+            if let Some(stats) = review.as_deref_mut() {
+                stats.visit(&op, local.as_ref())?;
+            }
             apply(db, &op, &cols, local.is_some())?;
             remember(db, &op)?;
         }
@@ -588,7 +599,7 @@ impl Journal<'_> {
         let tx = self.0.unchecked_transaction()?;
         // Include edits made after staging the upload or during download.
         capture(&tx)?;
-        materialize(&tx, true)?;
+        materialize(&tx, true, None)?;
         // This transaction captured every local edit before applying received
         // rows. The resulting trigger entries are echoes of that same snapshot.
         tx.execute("DELETE FROM journal_project", [])?;
