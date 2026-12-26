@@ -599,6 +599,8 @@ function Storage({
 function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSaveAppLock">) {
   const biometricSupported = appLock.biometricSupported === true;
   const [pin, setPin] = useState("");
+  const [again, setAgain] = useState("");
+  const mismatch = again.length >= pin.length && again !== pin;
   const [current, setCurrent] = useState("");
   const { run, busy, status } = useProfileAction();
   async function save(patch: Partial<AppLockConfig>, newPin?: string) {
@@ -624,7 +626,10 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
         );
       },
     );
-    if (ok && newPin) setPin("");
+    if (ok && newPin) {
+      setPin("");
+      setAgain("");
+    }
   }
   return (
     <fieldset className="profile-stack" disabled={busy}>
@@ -652,7 +657,7 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
         className="profile-stack"
         onSubmit={(event) => {
           event.preventDefault();
-          void save({ enabled: true }, pin);
+          if (again === pin) void save({ enabled: true }, pin);
         }}
       >
         <label className="profile-field">
@@ -668,7 +673,25 @@ function Privacy({ appLock, onSaveAppLock }: Pick<Dashboard, "appLock" | "onSave
             onChange={(event) => setPin(event.target.value)}
           />
         </label>
-        <button className="profile-button" type="submit" disabled={!/^[0-9]{4,8}$/.test(pin)}>
+        <label className="profile-field">
+          再输入一次
+          <input
+            type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            required
+            maxLength={8}
+            value={again}
+            aria-invalid={mismatch}
+            onChange={(event) => setAgain(event.target.value)}
+          />
+          {mismatch && <span role="alert">两次输入的密码不一致</span>}
+        </label>
+        <button
+          className="profile-button"
+          type="submit"
+          disabled={!/^[0-9]{4,8}$/.test(pin) || again !== pin}
+        >
           {appLock.enabled ? "更新解锁密码" : "保存密码并启用应用锁"}
         </button>
       </form>
