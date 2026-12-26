@@ -143,7 +143,10 @@ const Paragraph = memo(function Paragraph({
   const Line = level ? (`h${level}` as "h1") : "p";
   const image = para.imageUrl;
   const noIndent = hasExplicitLineBreaks(para);
-  const renderSliceText = (slice: (typeof slices)[number], start: number, end: number) => {
+  const renderSliceText = (at: number, from: number, to: number) => {
+    const slice = slices[at]!;
+    const start = Math.max(from, slice.start);
+    const end = Math.min(to, slice.end);
     const text = (
       <InlineText
         key={`${slice.start}-${start}-${end}`}
@@ -158,7 +161,6 @@ const Paragraph = memo(function Paragraph({
     if (!primary) return text;
     const same = (other: (typeof slices)[number] | undefined) =>
       other?.primary?.color === primary.color && other.primary.style === primary.style;
-    const at = slices.indexOf(slice);
     const joined =
       start > slice.start || end < slice.end || same(slices[at - 1]) || same(slices[at + 1]);
     return (
@@ -188,9 +190,7 @@ const Paragraph = memo(function Paragraph({
         const parts: ReactNode[] = [];
         while (sliceIndex < slices.length) {
           const slice = slices[sliceIndex]!;
-          parts.push(
-            renderSliceText(slice, Math.max(start, slice.start), Math.min(end, slice.end)),
-          );
+          parts.push(renderSliceText(sliceIndex, start, end));
           if (slice.end > end) break;
           sliceIndex++;
           if (slice.end === end) break;
