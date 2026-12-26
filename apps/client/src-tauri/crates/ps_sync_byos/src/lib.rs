@@ -1,3 +1,4 @@
+mod changes;
 mod library;
 mod transport;
 use anyhow::{Context, Result, ensure};
@@ -377,8 +378,13 @@ INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
     /// Return a bounded batch. A resolution must travel even if it was edited
     /// again before the next sync, since its parents join the two histories.
     pub fn outgoing(&self, destination: &str) -> Result<Vec<Operation>> {
+        self.outgoing_after(destination, 0)
+    }
+    /// The row cursor is valid only for one pass, never a durable checkpoint.
+    /// Every retry starts at zero and checks the delivered operation ids.
+    pub fn outgoing_after(&self, destination: &str, after: i64) -> Result<Vec<Operation>> {
         self.0
-            .prepare(
+            .prepare_cached(
                 "WITH RECURSIVE lineage(hash) AS (
           SELECT hash FROM journal_ops WHERE live=1 OR id IN (SELECT id FROM journal_outbox)
           UNION
@@ -388,12 +394,12 @@ INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
           JOIN json_each(ancestor.data,'$.parents') parent
         )
       SELECT o.data FROM journal_ops o
-      WHERE (o.live=1 OR o.id IN (SELECT id FROM journal_outbox)
+      WHERE o.rowid>?2 AND (o.live=1 OR o.id IN (SELECT id FROM journal_outbox)
              OR o.hash IN (SELECT hash FROM lineage))
-        AND NOT EXISTS(SELECT 1 FROM journal_delivered d WHERE d.destination=? AND d.id=o.id)
+        AND NOT EXISTS(SELECT 1 FROM journal_delivered d WHERE d.destination=?1 AND d.id=o.id)
       ORDER BY o.rowid LIMIT 100",
             )?
-            .query_map([destination], |r| r.get::<_, String>(0))?
+            .query_map(params![destination, after], |r| r.get::<_, String>(0))?
             .map(|data| Ok(serde_json::from_str(&data?)?))
             .collect()
     }
@@ -485,7 +491,7 @@ INSERT OR IGNORE INTO journal_writer VALUES(1,lower(hex(randomblob(16))));")?;
 type Version = (Operation, String);
 
 fn live_versions(db: &Connection, entity: &str) -> Result<Vec<Version>> {
-    db.prepare("SELECT data,hash FROM journal_ops WHERE entity=? AND live=1 ORDER BY rowid")?
+    db.prepare_cached("SELECT data,hash FROM journal_ops WHERE entity=? AND live=1 ORDER BY rowid")?
         .query_map([entity], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })?
@@ -497,7 +503,7 @@ fn live_versions(db: &Connection, entity: &str) -> Result<Vec<Version>> {
 }
 
 fn applied(db: &Connection, entity: &str) -> Result<Option<Version>> {
-    let row=db.query_row("SELECT data,o.hash FROM journal_applied a JOIN journal_ops o ON a.hash=o.hash WHERE a.entity=?", [entity],
+    let row=db.prepare_cached("SELECT data,o.hash FROM journal_applied a JOIN journal_ops o ON a.hash=o.hash WHERE a.entity=?")?.query_row([entity],
         |r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()?;
     row.map(|(data, hash)| Ok((serde_json::from_str(&data)?, hash)))
         .transpose()
@@ -585,13 +591,11 @@ fn refresh_conflicts(db: &Connection, entity: &str) -> Result<()> {
 
 fn merge(db: &Connection, op: Operation) -> Result<()> {
     let entity = op.key()?;
-    let hash = digest(serde_json::to_vec(&op)?);
+    let data = serde_json::to_string(&op)?;
+    let hash = digest(data.as_bytes());
     if let Some(old) = db
-        .query_row(
-            "SELECT hash FROM journal_ops WHERE id=?",
-            [&op.operation_id],
-            |r| r.get::<_, String>(0),
-        )
+        .prepare_cached("SELECT hash FROM journal_ops WHERE id=?")?
+        .query_row([&op.operation_id], |r| r.get::<_, String>(0))
         .optional()?
     {
         ensure!(old == hash, "operation collision");
@@ -641,30 +645,30 @@ fn merge(db: &Connection, op: Operation) -> Result<()> {
             )?;
             db.execute("DELETE FROM marks WHERE id=? AND owned=1", [id])?;
         } else {
-            live = !db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM mark_tombstones WHERE id=?)",
-                [id],
-                |r| r.get::<_, bool>(0),
-            )?;
+            live = !db
+                .prepare_cached("SELECT EXISTS(SELECT 1 FROM mark_tombstones WHERE id=?)")?
+                .query_row([id], |r| r.get::<_, bool>(0))?;
         }
     }
     // Every edge retires its parent even if its child has already been
     // superseded. Thus a late intermediate ancestor closes a chain in either
     // order. Never compare generation counters belonging to different writers.
-    let data = serde_json::to_string(&op)?;
+    let first = !db
+        .prepare_cached("SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=?)")?
+        .query_row([&entity], |r| r.get::<_, bool>(0))?;
     let permanent_delete = op.table == "marks" && op.deleted();
-    let retired_mark=op.table=="marks" && db.query_row(
+    let retired_mark=!first && op.table=="marks" && db.query_row(
         "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=? AND live=1
          AND (json_extract(data,'$.op')='delete' OR json_extract(data,'$.row.deleted_at') IS NOT NULL))",
         [&entity], |r| r.get::<_,bool>(0))?;
-    if permanent_delete {
+    if !first && permanent_delete {
         db.execute(
             "UPDATE journal_ops SET live=0 WHERE entity=? AND live=1",
             [&entity],
         )?;
     } else if retired_mark {
         live = false;
-    } else {
+    } else if !first {
         let dominated=db.query_row(
             "SELECT EXISTS(SELECT 1 FROM journal_ops WHERE entity=?1 AND (
                 (?2<>'' AND json_extract(data,'$.writer')=?2 AND json_extract(data,'$.generation')>?3)
@@ -679,17 +683,19 @@ fn merge(db: &Connection, op: Operation) -> Result<()> {
                     AND (json_extract(data,'$.op')!='delete' OR json_extract(data,'$.generation')<?3)))",
             params![entity,op.writer,op.generation,data])?;
     }
-    db.execute(
-        "INSERT INTO journal_ops VALUES(?,?,?,?,?)",
-        params![op.operation_id, hash, entity, data, live],
-    )?;
+    db.prepare_cached("INSERT INTO journal_ops VALUES(?,?,?,?,?)")?
+        .execute(params![op.operation_id, hash, entity, data, live])?;
     if personal_mark && permanent_delete {
         db.execute(
             "INSERT OR REPLACE INTO journal_applied VALUES(?,?)",
             params![entity, hash],
         )?;
     }
-    refresh_conflicts(db, &entity)
+    if first {
+        Ok(())
+    } else {
+        refresh_conflicts(db, &entity)
+    }
 }
 
 // Reserve the magic and both zero-length terminators up front. Each record

@@ -191,8 +191,9 @@ fn columns(db: &Connection, table: &str) -> Result<Vec<String>> {
 }
 fn json_row(r: &rusqlite::Row<'_>, cols: &[String]) -> Result<Value> {
     let mut row = json!({});
-    for (i, key) in cols.iter().enumerate() {
-        row[key] = match r.get::<_, SqlValue>(i)? {
+    // Generated columns are visible to SELECT * but absent from table_info.
+    for key in cols {
+        row[key] = match r.get::<_, SqlValue>(key.as_str())? {
             SqlValue::Null => Value::Null,
             SqlValue::Integer(n) => json!(n),
             SqlValue::Text(s) => Value::String(s),
@@ -211,12 +212,11 @@ fn writer(db: &Connection) -> Result<String> {
 
 fn remember(db: &Connection, op: &Operation) -> Result<()> {
     let entity = op.key()?;
-    db.execute("INSERT OR REPLACE INTO journal_applied SELECT entity,hash FROM journal_ops WHERE id=? AND live=1",[&op.operation_id])?;
-    if db.query_row(
-        "SELECT count(*)>1 FROM journal_ops WHERE entity=? AND live=1",
-        [&entity],
-        |r| r.get::<_, bool>(0),
-    )? {
+    db.prepare_cached("INSERT OR REPLACE INTO journal_applied SELECT entity,hash FROM journal_ops WHERE id=? AND live=1")?.execute([&op.operation_id])?;
+    if db
+        .prepare_cached("SELECT count(*)>1 FROM journal_ops WHERE entity=? AND live=1")?
+        .query_row([&entity], |r| r.get::<_, bool>(0))?
+    {
         refresh_conflicts(db, &entity)?;
     }
     Ok(())
@@ -224,11 +224,15 @@ fn remember(db: &Connection, op: &Operation) -> Result<()> {
 
 fn enqueue(db: &Connection, op: Operation) -> Result<()> {
     merge(db, op.clone())?;
-    db.execute(
+    db.prepare_cached(
         "INSERT OR IGNORE INTO journal_outbox SELECT id FROM journal_ops WHERE id=? AND live=1",
-        [&op.operation_id],
-    )?;
-    remember(db, &op)
+    )?
+    .execute([&op.operation_id])?;
+    remember(db, &op)?;
+    // This local row already represents the version just enqueued.
+    db.prepare_cached("DELETE FROM journal_project WHERE entity=?")?
+        .execute([op.key()?])?;
+    Ok(())
 }
 
 fn snapshot_row(
@@ -321,8 +325,12 @@ fn capture_settings(db: &Connection, writer: &str) -> Result<()> {
 
 pub(super) fn capture(db: &Connection) -> Result<()> {
     let writer = writer(db)?;
+    let full = changes::install(db)?;
     for record in db
-        .prepare("SELECT id,deleted_at FROM mark_tombstones")?
+        .prepare(&format!(
+            "SELECT id,deleted_at FROM mark_tombstones{}",
+            changes::filter("mark_tombstones", full)?
+        ))?
         .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))?
     {
         let (id, deleted_at) = record?;
@@ -340,7 +348,10 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
             continue;
         }
         let cols = columns(db, table)?;
-        let mut st = db.prepare(&format!("SELECT * FROM {table}"))?;
+        let mut st = db.prepare(&format!(
+            "SELECT * FROM {table}{}",
+            changes::filter(table, full)?
+        ))?;
         let mut rows = st.query([])?;
         while let Some(r) = rows.next()? {
             let mut row = json_row(r, &cols)?;
@@ -362,10 +373,15 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
             "book_id=json_extract(o.data,'$.row.book_id') AND reading_round=json_extract(o.data,'$.row.reading_round') AND chapter_key=json_extract(o.data,'$.row.chapter_key')",
         ),
     ] {
+        let changed = if full {
+            ""
+        } else {
+            "AND a.entity IN (SELECT entity FROM journal_changes WHERE source=?1)"
+        };
         let removed = db
             .prepare(&format!(
                 "SELECT o.data FROM journal_applied a JOIN journal_ops o ON o.hash=a.hash
-       WHERE json_extract(o.data,'$.table')=? AND json_extract(o.data,'$.op')='put'
+       WHERE json_extract(o.data,'$.table')=?1 {changed} AND json_extract(o.data,'$.op')='put'
        AND NOT EXISTS(SELECT 1 FROM {table} WHERE {condition})"
             ))?
             .query_map([table], |r| r.get::<_, String>(0))?
@@ -379,6 +395,7 @@ pub(super) fn capture(db: &Connection) -> Result<()> {
             snapshot_row(db, &writer, table, key, true)?;
         }
     }
+    db.execute("DELETE FROM journal_changes", [])?;
     Ok(())
 }
 
@@ -412,7 +429,7 @@ fn current(db: &Connection, op: &Operation, cols: &[String]) -> Result<Option<Va
             })
             .transpose();
     }
-    let mut st = db.prepare(&format!(
+    let mut st = db.prepare_cached(&format!(
         "SELECT * FROM {} WHERE {}",
         op.table,
         predicate(op)?
@@ -482,7 +499,7 @@ fn materialize(db: &Connection, cloud: bool) -> Result<()> {
     for &table in TABLES {
         let cols = columns(db, table)?;
         let batch = if cloud {
-            ""
+            "AND o.entity IN (SELECT entity FROM journal_project)"
         } else {
             "AND o.id IN (SELECT id FROM restore_batch)"
         };
@@ -557,7 +574,7 @@ fn insert_row(db: &Connection, table: &str, cols: &[String], row: &Value) -> Res
         selected.join(","),
         vec!["?"; values.len()].join(",")
     );
-    Ok(db.execute(&sql, params_from_iter(values))?)
+    Ok(db.prepare_cached(&sql)?.execute(params_from_iter(values))?)
 }
 impl Journal<'_> {
     pub fn capture_local(&self) -> Result<()> {
@@ -572,6 +589,10 @@ impl Journal<'_> {
         // Include edits made after staging the upload or during download.
         capture(&tx)?;
         materialize(&tx, true)?;
+        // This transaction captured every local edit before applying received
+        // rows. The resulting trigger entries are echoes of that same snapshot.
+        tx.execute("DELETE FROM journal_project", [])?;
+        tx.execute("DELETE FROM journal_changes", [])?;
         tx.commit()?;
         Ok(())
     }

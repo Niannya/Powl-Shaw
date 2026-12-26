@@ -149,7 +149,12 @@ fn pending_schema(p: &ps_db::Partition) -> Result<()> {
     Ok(())
 }
 
-fn stage_next(p: &ps_db::Partition, stream: &str, destination: &str) -> Result<bool> {
+fn stage_next(
+    p: &ps_db::Partition,
+    stream: &str,
+    destination: &str,
+    cursor: &mut i64,
+) -> Result<bool> {
     let tx = p.db.unchecked_transaction()?;
     let journal = Journal::open(&tx)?;
     // A legacy client could commit a head before its settings checkpoint.
@@ -164,7 +169,7 @@ fn stage_next(p: &ps_db::Partition, stream: &str, destination: &str) -> Result<b
             set(p,&state_key(destination,"lastDigest"),&json!(digest))?;
         }
     }
-    let pending = journal.outgoing(destination)?;
+    let pending = journal.outgoing_after(destination, *cursor)?;
     if pending.is_empty() {
         tx.commit()?;
         return Ok(false);
@@ -188,7 +193,13 @@ fn stage_next(p: &ps_db::Partition, stream: &str, destination: &str) -> Result<b
         "INSERT INTO byos_pending VALUES(?,?,?,?,?)",
         params![destination, stream, seq, segment.path, segment.bytes],
     )?;
+    let next = tx.query_row(
+        "SELECT rowid FROM journal_ops WHERE id=?",
+        [&pending[n - 1].operation_id],
+        |r| r.get::<_, i64>(0),
+    )?;
     tx.commit()?;
+    *cursor = next;
     Ok(true)
 }
 
@@ -270,7 +281,8 @@ fn transfer_metadata(
     pending_schema(p)?;
     flush_pending(p, remote, stream_device, destination, true)?;
     journal.capture_local()?;
-    while stage_next(p, stream_device, destination)? {
+    let mut cursor = 0;
+    while stage_next(p, stream_device, destination, &mut cursor)? {
         flush_pending(p, remote, stream_device, destination, false)?;
     }
     let mut keys = remote.list("vault/journals/")?;
@@ -622,7 +634,7 @@ mod tests {
             )?;
             pending_schema(&p)?;
             Journal::open(&p.db)?.capture_local()?;
-            assert!(stage_next(&p, "stream", "dest")?);
+            assert!(stage_next(&p, "stream", "dest", &mut 0)?);
             let segment =
                 p.db.query_row("SELECT path,bytes FROM byos_pending", [], |r| {
                     Ok(Segment {
@@ -638,9 +650,9 @@ mod tests {
         flush_pending(&p, &cloud, "stream", "dest", true)?;
         assert_eq!(get(&p, &state_key("dest", "seq"), V::Null)?, 1);
         Journal::open(&p.db)?.capture_local()?;
-        assert!(stage_next(&p, "stream", "dest")?);
+        assert!(stage_next(&p, "stream", "dest", &mut 0)?);
         flush_pending(&p, &cloud, "stream", "dest", false)?;
-        assert!(!stage_next(&p, "stream", "dest")?);
+        assert!(!stage_next(&p, "stream", "dest", &mut 0)?);
         let files = cloud.0.borrow();
         assert_eq!(files.len(), 2);
         for (i, (path, body)) in files.iter().enumerate() {
