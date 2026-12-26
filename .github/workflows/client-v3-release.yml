@@ -26,10 +26,10 @@ on:
         description: "GitHub macOS runner image for macOS/iOS builds"
         type: choice
         options:
-          - macos-15-intel
           - macos-15
+          - macos-15-intel
           - macos-latest
-        default: macos-15-intel
+        default: macos-15
       publish_release:
         description: "Create or update GitHub Release (app-v<version>)"
         type: boolean
@@ -64,14 +64,14 @@ jobs:
         run: |
           set -euo pipefail
           PLATFORM="${INPUT_PLATFORM:-all}"
-          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15-intel}"
+          MACOS_RUNNER="${INPUT_MACOS_RUNNER:-macos-15}"
           SHOULD_RELEASE="${INPUT_PUBLISH_RELEASE:-true}"
           if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" == app-v* ]]; then
             VERSION="${GITHUB_REF_NAME#app-v}"
             TAG="${GITHUB_REF_NAME}"
             if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
               PLATFORM="all"
-              MACOS_RUNNER="macos-15-intel"
+              MACOS_RUNNER="macos-15"
               SHOULD_RELEASE="true"
             fi
           else
@@ -398,33 +398,15 @@ jobs:
           set -euo pipefail
           pnpm --filter @powlshaw/client build
           node scripts/verify-v3-zero-demo.mjs apps/client/dist
-          (cd apps/client/src-tauri && cargo build --release --lib --target aarch64-apple-ios)
-          pnpm --filter @powlshaw/client tauri ios init --ci
-          xcodeproj="$(find apps/client/src-tauri/gen/apple -maxdepth 2 -type d -name '*.xcodeproj' | sed -n '1p')"
-          if [[ -z "$xcodeproj" ]]; then
-            echo "::error::Tauri iOS initialization produced no Xcode project" >&2
+          pnpm --filter @powlshaw/client tauri ios build --ci --no-sign --target aarch64
+          mkdir -p "${RUNNER_TEMP}/ios-out"
+          ipa_src="$(find apps/client/src-tauri/gen/apple/build -name '*.ipa' | head -n 1)"
+          if [[ -z "$ipa_src" || ! -s "$ipa_src" ]]; then
+            echo "::error::Tauri iOS build produced no unsigned IPA" >&2
             exit 1
           fi
-          scheme="$(xcodebuild -list -project "$xcodeproj" | awk '/Schemes:/{f=1;next} f && NF{print $1; exit}')"
-          xcodebuild -project "$xcodeproj" \
-            -scheme "${scheme:-powlshaw-client_iOS}" \
-            -configuration Release \
-            -destination "generic/platform=iOS" \
-            -archivePath "${RUNNER_TEMP}/PowlShawV3.xcarchive" \
-            CODE_SIGNING_ALLOWED=NO \
-            CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGN_IDENTITY="" \
-            DEVELOPMENT_TEAM="" \
-            archive
-          app_bundle="$(find "${RUNNER_TEMP}/PowlShawV3.xcarchive/Products/Applications" -maxdepth 1 -type d -name '*.app' | sed -n '1p')"
-          if [[ -z "$app_bundle" ]]; then
-            echo "::error::Xcode archive contains no iOS app bundle" >&2
-            exit 1
-          fi
-          mkdir -p "${RUNNER_TEMP}/ios-out" "${RUNNER_TEMP}/ipa/Payload"
-          cp -R "$app_bundle" "${RUNNER_TEMP}/ipa/Payload/"
           ipa="${RUNNER_TEMP}/ios-out/PowlShaw-v${VERSION}-ios-unsigned.ipa"
-          (cd "${RUNNER_TEMP}/ipa" && zip -qry "$ipa" Payload)
+          cp "$ipa_src" "$ipa"
           test -s "$ipa"
       - uses: actions/upload-artifact@v4
         with:
