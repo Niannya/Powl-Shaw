@@ -23,6 +23,7 @@ import {
   nativeClipboardText,
   type PendingSelectionState,
 } from "./ReaderSelection";
+import { useMarkShift } from "./mark-shift";
 import { projectMarks, sliceParagraphWithMarks } from "./mark-ranges";
 import { columnGap, useMarginBubbles, useReaderLayout } from "./useReaderLayout";
 import {
@@ -100,23 +101,6 @@ function InlineText({
   });
 }
 
-function markStyle(mark: { color: string; style: string }): CSSProperties {
-  const color = `var(--ps-mark-${mark.color})`;
-  return mark.style === "fill"
-    ? {
-        backgroundColor: `color-mix(in oklab, ${color} calc(var(--ps-mark-fill-alpha) * 100%), transparent)`,
-        borderRadius: 3,
-      }
-    : {
-        backgroundColor: "transparent",
-        textDecorationLine: "underline",
-        textDecorationColor: color,
-        textDecorationStyle: mark.style === "wave" ? "wavy" : "solid",
-        textUnderlineOffset: "4px",
-        textDecorationThickness: "1.5px",
-      };
-}
-
 const Paragraph = memo(function Paragraph({
   para,
   heading,
@@ -172,10 +156,18 @@ const Paragraph = memo(function Paragraph({
     );
     const primary = slice.primary;
     if (!primary) return text;
+    const same = (other: (typeof slices)[number] | undefined) =>
+      other?.primary?.color === primary.color && other.primary.style === primary.style;
+    const at = slices.indexOf(slice);
+    const joined =
+      start > slice.start || end < slice.end || same(slices[at - 1]) || same(slices[at + 1]);
     return (
       <mark
         key={`${slice.start}-${start}-${end}`}
-        style={markStyle(primary)}
+        className="reader-mark"
+        data-color={primary.color}
+        data-style={primary.style}
+        data-joined={joined || undefined}
         data-reader-interactive="true"
         onClick={(event) => {
           event.stopPropagation();
@@ -484,6 +476,7 @@ export function ReaderCanvas({
     onPositionChange,
     typography: `${fontFamily}:${fontSize}:${readingFocusEnabled ? "focus" : "plain"}`,
   });
+  useMarkShift(track, fontFamily);
   const [footnoteOpen, setFootnoteOpen] = useState(false);
   const readingFocus = useReadingFocus({
     frame,

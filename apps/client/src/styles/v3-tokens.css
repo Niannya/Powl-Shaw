@@ -73,10 +73,13 @@
   --ps-mark-green: #2b665b;
   --ps-mark-yellow: #8c6200;
   --ps-mark-gray: #53504a;
-  --ps-mark-red-fill: color-mix(in oklab, var(--ps-mark-red) 16%, transparent);
-  --ps-mark-green-fill: color-mix(in oklab, var(--ps-mark-green) 16%, transparent);
-  --ps-mark-yellow-fill: color-mix(in oklab, var(--ps-mark-yellow) 20%, transparent);
-  --ps-mark-gray-fill: color-mix(in oklab, var(--ps-mark-gray) 15%, transparent);
+  /* Fills are lifted versions of the same four hues. The stroke colors above are dark enough
+     for a thin line, and turn muddy when spread behind text. */
+  --ps-fill-red: #dc5b4a;
+  --ps-fill-green: #4fa58f;
+  --ps-fill-yellow: #eaa91c;
+  --ps-fill-gray: #8a8375;
+  --ps-fill-strength: 36%;
 
   /* Reader overlay scrim (light enough that live text remains readable behind drawers) */
   --ps-reader-scrim: color-mix(in oklab, var(--ink-primary) 12%, transparent);
@@ -104,10 +107,12 @@
   --ps-mark-green: #82c2b5;
   --ps-mark-yellow: #ddb052;
   --ps-mark-gray: #b8b1a5;
-  --ps-mark-red-fill: color-mix(in oklab, var(--ps-mark-red) 24%, transparent);
-  --ps-mark-green-fill: color-mix(in oklab, var(--ps-mark-green) 22%, transparent);
-  --ps-mark-yellow-fill: color-mix(in oklab, var(--ps-mark-yellow) 24%, transparent);
-  --ps-mark-gray-fill: color-mix(in oklab, var(--ps-mark-gray) 20%, transparent);
+  /* Night strokes are already light, and follow the extra-dim level. */
+  --ps-fill-red: initial;
+  --ps-fill-green: initial;
+  --ps-fill-yellow: initial;
+  --ps-fill-gray: initial;
+  --ps-fill-strength: 24%;
 
   --ps-reader-scrim: rgba(0, 0, 0, 0.28);
 
@@ -204,6 +209,11 @@ dialog.ps-dialog::backdrop {
     --ps-mark-green: #82c2b5;
     --ps-mark-yellow: #ddb052;
     --ps-mark-gray: #b8b1a5;
+    --ps-fill-red: initial;
+    --ps-fill-green: initial;
+    --ps-fill-yellow: initial;
+    --ps-fill-gray: initial;
+    --ps-fill-strength: 24%;
     --ps-reader-scrim: rgba(0, 0, 0, 0.28);
   }
 }
