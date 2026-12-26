@@ -2933,6 +2933,7 @@ version = "3.0.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "percent-encoding",
  "ps_api_client",
  "ps_db",
  "ps_importer",

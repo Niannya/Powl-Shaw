@@ -421,15 +421,17 @@ function BookSearch({
       {lookup ? (
         <div className="mb-4">
           <h3 className="ps-display-title break-words text-lg">{term}</h3>
-          <Submit
-            reader={reader}
-            run={async () => {
-              if (!(await reader.onOpenSystemLookup(term)))
-                reader.onNotify("当前设备无法打开系统词典");
-            }}
-          >
-            使用系统词典查词
-          </Submit>
+          {reader.onOpenSystemLookup && (
+            <Submit
+              reader={reader}
+              run={async () => {
+                if (!(await reader.onOpenSystemLookup?.(term)))
+                  reader.onNotify("当前设备无法打开系统词典");
+              }}
+            >
+              使用系统词典查词
+            </Submit>
+          )}
           <h3 className="mt-5">本书出场记录</h3>
         </div>
       ) : (

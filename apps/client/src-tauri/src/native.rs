@@ -206,6 +206,38 @@ pub fn descriptor(app: &AppHandle, uri: &str, op: &str) -> Result<File> {
     // The private Kotlin bridge transfers ownership using ParcelFileDescriptor.detachFd().
     Ok(unsafe { File::from_raw_fd(fd) })
 }
+/// Keep iOS access to a provider URL only for the lifetime of the file.
+#[cfg(target_os = "ios")]
+pub(crate) struct ScopedAccess<'a> {
+    app: &'a AppHandle,
+    file: Option<tauri_plugin_fs::FilePath>,
+}
+#[cfg(target_os = "ios")]
+impl<'a> ScopedAccess<'a> {
+    pub fn new(app: &'a AppHandle) -> Self {
+        Self { app, file: None }
+    }
+    pub fn open(
+        &mut self,
+        file: tauri_plugin_fs::FilePath,
+        opts: tauri_plugin_fs::OpenOptions,
+    ) -> Result<File> {
+        use tauri_plugin_fs::FsExt;
+        if matches!(&file,tauri_plugin_fs::FilePath::Url(url) if url.scheme()=="file") {
+            self.file = Some(file.clone());
+        }
+        Ok(self.app.fs().open(file, opts)?)
+    }
+}
+#[cfg(target_os = "ios")]
+impl Drop for ScopedAccess<'_> {
+    fn drop(&mut self) {
+        use tauri_plugin_fs::FsExt;
+        if let Some(file) = self.file.take() {
+            let _ = self.app.fs().stop_accessing_security_scoped_resource(file);
+        }
+    }
+}
 pub fn pick_backup(app: &AppHandle) -> Result<Option<File>> {
     #[cfg(target_os = "android")]
     {
@@ -714,12 +746,13 @@ pub fn save_png(app: &AppHandle, filename: &str, base64_png: &str) -> Result<V> 
             (out, path.to_string_lossy().into_owned())
         };
         #[cfg(target_os = "ios")]
+        let mut access = ScopedAccess::new(app);
+        #[cfg(target_os = "ios")]
         let (mut out, path) = {
-            use tauri_plugin_fs::FsExt;
             let path = file.to_string();
             let mut opts = tauri_plugin_fs::OpenOptions::new();
             opts.write(true).create(true).truncate(true);
-            (app.fs().open(file, opts)?, path)
+            (access.open(file, opts)?, path)
         };
         out.write_all(&bytes)?;
         out.sync_all()?;

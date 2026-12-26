@@ -35,6 +35,7 @@ import {
   bindNativeBackBridge,
   getClientPort,
   onImportFailures,
+  supportsSystemLookup,
   isTauriRuntime,
   useBackHandler,
 } from "@/ports/client-port";
@@ -1845,7 +1846,9 @@ export function App() {
     onUpdateReaderPrefs: updateReaderPrefs,
     onToggleDark: toggleDarkQuick,
     onChromeSync: syncSystemChrome,
-    onOpenSystemLookup: (term) => port.openSystemDictionary(term),
+    ...(supportsSystemLookup()
+      ? { onOpenSystemLookup: (term: string) => port.openSystemDictionary(term) }
+      : {}),
     ...readingTools,
     onRefresh: (kind = "folio") => requireRefresh(loadSalon(kind, true)),
     initialNoteDraft: salonDraftText,
@@ -1918,7 +1921,9 @@ export function App() {
           return added;
         },
         onSearchBook: (query) => port.searchFullText(query, activeBook.id),
-        onOpenSystemLookup: (term) => port.openSystemDictionary(term),
+        ...(supportsSystemLookup()
+          ? { onOpenSystemLookup: (term: string) => port.openSystemDictionary(term) }
+          : {}),
         onUpdateBookMemo: async (memo) => {
           await port.updateBookMetadata(activeBook.id, { bookMemo: memo });
           await refreshShelf();

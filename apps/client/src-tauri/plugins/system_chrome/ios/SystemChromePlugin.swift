@@ -121,6 +121,20 @@ final class SystemChromePlugin: Plugin, UIDocumentPickerDelegate {
         }
     }
 
+    @objc func lookup(_ invoke: Invoke) throws {
+        let term = try invoke.parseArgs(VaultRequest.self).key
+        DispatchQueue.main.async { [weak self] in
+            guard let root = self?.web?.window?.rootViewController,
+                  root.presentedViewController == nil,
+                  UIReferenceLibraryViewController.dictionaryHasDefinition(forTerm: term) else {
+                invoke.resolve(["opened": false])
+                return
+            }
+            root.present(UIReferenceLibraryViewController(term: term), animated: true)
+            invoke.resolve(["opened": true])
+        }
+    }
+
     @objc func root(_ invoke: Invoke) throws {
         var url = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
                                               appropriateFor: nil, create: true)

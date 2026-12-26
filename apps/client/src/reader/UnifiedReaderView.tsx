@@ -128,7 +128,7 @@ export interface UnifiedReaderViewProps {
     excerpt: string;
   }) => Promise<boolean>;
   readonly onSearchBook: (query: string) => Promise<readonly SearchHit[]>;
-  readonly onOpenSystemLookup: (term: string) => Promise<boolean>;
+  readonly onOpenSystemLookup?: (term: string) => Promise<boolean>;
   readonly onUpdateBookMemo: (memo: string) => Promise<void>;
   readonly onCreateCoReadingBubble: (input: Omit<CoReadingBubbleInput, "bookId">) => Promise<void>;
   readonly onReplyCoReadingBubble: (bubbleId: string, body: string) => Promise<void>;

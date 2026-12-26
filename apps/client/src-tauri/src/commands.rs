@@ -386,33 +386,50 @@ impl Client {
                 let index: Option<u64> = serde_json::from_value(a["chapterIndex"].clone())?;
                 self.chapters(book, app, index)
             }
-            "reader_reload_txt_encoding" => self.reload_txt(a, |uri| {
-                #[cfg(target_os = "android")]
-                if uri.starts_with("content://") {
-                    return native::descriptor(app, uri, "r");
-                }
+            "reader_reload_txt_encoding" => {
                 #[cfg(target_os = "ios")]
-                if uri.starts_with("file://") {
-                    use tauri_plugin_fs::FsExt;
-                    let mut opts = tauri_plugin_fs::OpenOptions::new();
-                    opts.read(true);
-                    return Ok(app
-                        .fs()
-                        .open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts)?);
-                }
-                let path = std::path::Path::new(uri);
-                ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
-                Ok(std::fs::File::open(path)?)
-            }),
+                let mut access = native::ScopedAccess::new(app);
+                self.reload_txt(a, |uri| {
+                    #[cfg(target_os = "android")]
+                    if uri.starts_with("content://") {
+                        return native::descriptor(app, uri, "r");
+                    }
+                    #[cfg(target_os = "ios")]
+                    if uri.starts_with("file://") {
+                        let mut opts = tauri_plugin_fs::OpenOptions::new();
+                        opts.read(true);
+                        return access.open(tauri_plugin_fs::FilePath::Url(uri.parse()?), opts);
+                    }
+                    let path = std::path::Path::new(uri);
+                    ensure!(path.is_absolute() && path.is_file() && !path.is_symlink());
+                    Ok(std::fs::File::open(path)?)
+                })
+            }
             "reader_system_lookup" => {
-                let term = text(a, "term")?;
+                let term = text(a, "term")?.trim();
                 ensure!(!term.is_empty() && term.len() < 512);
-                #[cfg(target_os = "android")]
+                #[cfg(mobile)]
                 return Ok(
                     native::call(app, "lookup", json!({"op":"lookup","key":term}))?["opened"]
                         .clone(),
                 );
-                #[cfg(not(target_os = "android"))]
+                #[cfg(target_os = "macos")]
+                {
+                    let term = percent_encoding::utf8_percent_encode(
+                        term,
+                        percent_encoding::NON_ALPHANUMERIC,
+                    );
+                    let launched = std::process::Command::new("/usr/bin/open")
+                        .args([
+                            "-b",
+                            "com.apple.Dictionary",
+                            &format!("x-dictionary:d:{term}"),
+                        ])
+                        .status()
+                        .is_ok_and(|s| s.success());
+                    Ok(json!(launched))
+                }
+                #[cfg(all(desktop, not(target_os = "macos")))]
                 Ok(json!(false))
             }
             n if n.starts_with("reader_")

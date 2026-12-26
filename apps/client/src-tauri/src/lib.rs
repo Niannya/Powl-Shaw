@@ -122,6 +122,8 @@ include!("ipc.rs");
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default().manage(State::default());
+    #[cfg(target_os = "ios")]
+    let builder = builder.plugin(tauri_plugin_fs::init());
     #[cfg(not(target_os = "android"))]
     let builder = builder.plugin(tauri_plugin_dialog::init());
     #[cfg(mobile)]
@@ -129,7 +131,11 @@ pub fn run() {
     #[cfg(desktop)]
     let builder = builder.plugin(
         tauri::plugin::Builder::<tauri::Wry>::new("desktop-chrome")
-            .js_init_script(include_str!("window.js"))
+            .js_init_script(format!(
+                "Object.defineProperty(window,'__PS_DESKTOP_OS__',{{value:'{}'}});\n{}",
+                std::env::consts::OS,
+                include_str!("window.js")
+            ))
             .build(),
     );
     register(builder)

@@ -84,6 +84,16 @@ export function nativePlatform() {
   );
 }
 
+export function supportsSystemLookup(): boolean {
+  const platform = nativePlatform();
+  return (
+    platform === "android" ||
+    platform === "ios" ||
+    (platform === "desktop" &&
+      (window as Window & { __PS_DESKTOP_OS__?: string }).__PS_DESKTOP_OS__ === "macos")
+  );
+}
+
 async function tauriInvoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
